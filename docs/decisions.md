@@ -133,5 +133,9 @@ See [decisions-needed.md](decisions-needed.md) Section C for the options behind 
 |---|---|
 | B6 | **Decided 2026-12-13: PyTorch** on the Mac's GPU (MPS), fp16 mixed precision + `torch.compile`, model **~5M parameters** (the low end of the agreed 5–10M). See [framework-recommendation.md](framework-recommendation.md). |
 | B1–B4 | **Decided 2026-12-13** (see Game and format, Information, Teams above). Mechanic confirmed: Mega Evolution only, once per side per battle; at most one Mega per turn across both slots. |
-| B5, B7, B8 | Decided after Phase 0's measurement report (see [decisions-needed.md](decisions-needed.md) Section B) |
+| B5 | **Rule decided 2026-12-14:** use the worker count and transport Phase 0 measures as fastest sustained in the combined-load test (0.10), with 2 PPO passes per batch. Applied automatically when Phase 0 finishes. |
+| B7 | **Rule decided 2026-12-14:** use the fact code path with 0 unexplained mismatches against Showdown's battle log (0.8); if both, the faster; if neither, stop and ask. |
+| B8 | **Rule decided 2026-12-14:** run in whichever operating point (full load or performance cores only) keeps the higher throughput over the last minutes of its 30-minute run (0.6). |
+| Phase time limits | **Decided 2026-12-14:** longer phase caps proposed by the plan update (because decisions added scope) apply without asking; each is logged. |
+| After Phase 0 | **Decided 2026-12-14:** once Phase 0 finishes and B5/B7/B8 are applied by the rules above, the build continues into Phase 1 and onward without waiting for sign-off, stopping only per the plan's stop rules. |
 | In-match tool design | Deferred |
