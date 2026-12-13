@@ -113,6 +113,10 @@ See [decisions-needed.md](decisions-needed.md) Section C for the options behind 
 | C11 | Facts against the opponent's hidden spread | **Guaranteed range + probability + in-game narrowing.** Each fact gives (1) the guaranteed range over every legal spread and nature, and (2) a probability (e.g. "you outspeed 46%", "KO chance 70%") computed over the spreads people actually run on that Pokémon, weighted by usage (B3 stats), grouped into ~10–20 buckets per Pokémon. Observations during the game (who moved first, damage dealt and taken) rule out spreads that couldn't have produced them, using Showdown's own code and accounting for every speed/damage modifier and damage roll. Frozen check: over thousands of games the true spread is never ruled out (100%); if observations contradict every remaining spread, the odds reset to the usage prior. Usage stats enter the inputs only as this prior about spreads, never as play advice. |
 | C12 | Facts that can't be made exact | **Mark 'not computed'.** Every fact carries a 'not computed' marker from the start. An interaction that can't be made exact is switched to 'not computed' and listed; the 100% thresholds apply to computed facts; the build stops only if more than 1% of sampled attacks are affected. The same marker covers possibly disguised (Illusion) targets. |
 
+| C13 | What's in the pool | **Battle-different forms are separate pool entries** (Rotom-Wash vs Rotom-Heat, Arcanine vs Arcanine-Hisui); only Megas and cosmetic/gender forms fold into the base (B4). **Keep every move, item and ability the stats list**, sampled at their true rates; anything the pinned validator rejects is dropped and reported. |
+| C16 | How often rare Pokémon appear | **Mild flattening:** Pokémon weighted by usage^0.7 (same order, rare ones ~2–3× more exposure). Used for training, gate, yardstick and test-page opponent teams alike. |
+| C17 | What an "unusual" spread means | **Plausible unusual:** 10% of Pokémon in every generated team get 66 Stat Points spread randomly across HP, Defense, Sp. Def, Speed and the attacking stat its moves use; the nature never lowers that attacking stat. |
+
 ## Open
 
 | Item | Status |
