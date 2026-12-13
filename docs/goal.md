@@ -5,7 +5,7 @@
 Build a **VGC doubles battle AI** that, given your team and an opponent's team, tells you what to do to give yourself the best chance of winning:
 
 - which 4 to bring and which 2 to lead (team preview)
-- what each of your two active Pokémon should do every turn: which move, which target, when to switch, when to use the battle mechanic (Tera, Mega or whatever the format uses)
+- what each of your two active Pokémon should do every turn: which move, which target, when to switch, when to Mega Evolve (the only battle mechanic in Champions Reg M-C and M-D)
 
 It should show a **win chance** with its recommendations, so you can see how much each option matters. *(Narrowed 2026-12-14, decision C8: the first run shows one win chance for the position plus the model's odds for each option, not a separate win chance per option.)*
 
