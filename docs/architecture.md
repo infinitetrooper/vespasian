@@ -1,126 +1,219 @@
 # Architecture
 
-How Vespasian is built. For what we're building and why, see [goal.md](goal.md). For the settings, see [decisions.md](decisions.md). Items marked **TBD** are open and get settled in the phase named.
+How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). One question is still open for the user: the plan's check 4.5 on team variety, which was written for the old team sampler and conflicts with the new generator (see section 11). Everything else is decided. B5, B7 and B8 are settled by rules the user fixed on 2026-12-14; the build applies them to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
+
+Last brought in line with decisions.md on 2026-12-14.
 
 ## The training loop
 
 ```mermaid
 flowchart LR
-    TG[Team generator<br/>usage stats] -->|teams| EN
+    TG[Team generator<br/>70% Showdown random-doubles<br/>30% archetype teams] -->|teams| EN
     subgraph Node [Node workers - pnpm]
         EN[Showdown battle engine<br/>many games per worker]
         FC[Fact calculator<br/>Showdown code]
         EN --- FC
     end
-    EN -->|observations + facts| INF
-    INF[Batched inference<br/>Python] -->|actions| EN
-    INF --- M[(Model<br/>policy + value)]
+    EN -->|player's view + facts| ENC[Encoder]
+    ENC -->|inputs + legal actions| INF
+    INF[Batched inference<br/>Python, PyTorch] -->|actions| EN
+    INF --- M[(Model ~5M<br/>policy + value<br/>+ opponent prediction)]
     EN -->|every decision + result| BUF[Experience buffer]
     BUF -->|batches| PPO[PPO trainer]
     PPO -->|updated weights| M
-    PPO -->|snapshot every K updates| GATE{Gate<br/>1,000 games}
+    PPO -->|snapshot every K updates| GATE{Gate<br/>1,000 games per opponent}
     GATE -->|pass: V n+1| LG[(League<br/>V0 … Vn)]
     GATE -->|fail| PPO
-    LG -->|opponents| EN
-    YS[Yardsticks<br/>random + max-damage] -.->|logged| GATE
+    GATE -->|below 45% twice| RB[Roll back to best]
+    RB --> PPO
+    LG -->|20% of training opponents| EN
+    YS[Yardsticks<br/>random + max-damage v1] -.->|logged| GATE
+    LG -.->|rating games| RT[Strength rating]
 ```
 
-Everything runs on one M1 Mac. The Node side plays games; the Python side decides moves and learns.
+Everything runs on one M1 Mac (4 performance + 4 efficiency cores, 16 GB). The Node side plays games; the Python side decides moves and learns.
+
+## The game being played
+
+| Item | Setting |
+|---|---|
+| Format | Pokémon Champions VGC doubles, single games (Bo1) **[B1]** |
+| Rules | Reg M-D rules for every game (same mechanics as Reg M-C, with the M-C item bans lifted): Showdown format `gen9championsvgc2026regmd`. The build checks that this format id is what actually runs, in the engine and in the team validator. The pool and all usage data are Reg M-C's **[B1, C15]** |
+| Mechanic | Mega Evolution only: once per side per battle, at most one per turn across both slots |
+| Pool | The top 100 Pokémon by usage. A Mega counts with its base species; forms that battle differently (Rotom-Wash vs Rotom-Heat) are separate entries **[B4, C13]**. The list is built and tested for enough data in Phase 0, then frozen **[A3]** |
+| Team sheets | Open: both sides see species, items, abilities and moves. Spreads (Stat Points and nature) stay hidden; a filter in the bridge removes the opponent's nature, which Showdown would otherwise show **[B2]** |
+| End of game | 150-turn cap. A capped game or a tie is a draw worth 0.5 to both sides **[C2]** |
+| Pinned | Showdown commit `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`; usage stats at rating cutoff 1500, Sep–Nov 2026 blend **[A4, B3]** |
+
+## Settings chosen by rule from Phase 0's measurements
+
+Three settings depend on how this Mac actually performs. The user fixed a rule for each; the build applies the rule when Phase 0 finishes, records the result, and uses it unchanged in every later phase and in the final run.
+
+| Setting | Rule | Decision |
+|---|---|---|
+| Operating point | Run either on all cores or on the performance cores only: whichever kept the higher throughput over the last minutes of its 30-minute test run. Applied first, so the next setting is measured at the operating point that will be used. | **B8** |
+| Worker count and transport | The combination measured fastest, sustained, with the simulator, inference and training all running at once. "Fastest" is read as the highest rate at which new decisions are both made and learned from (the build's reading, listed for the user). PPO makes 2 passes over each batch. | **B5** |
+| Fact code path | The simulator's own damage function or Smogon's standalone calculator: the one with no unexplained mismatch against Showdown's battle log; if both are clean, the faster. If neither is clean, the build stops and asks. | **B7** |
 
 ## Components
 
 ### 1. Battle engine (Node)
-- Pokémon Showdown's simulator, run without a UI in several Node worker processes, each running many battles at once. The worker count gets tuned to the M1's cores in Phase 0.
-- Enforces the format's rules, including open team sheets, and gives each player only what that player is allowed to see.
-- Hosts the **fact calculator** (below). The random and max-damage yardstick bots likely live here too, since the max-damage bot needs the damage calculation. **TBD (Phase 0).**
+- Pokémon Showdown's simulator, run without a UI in several Node worker processes, each running many battles at once. The worker count is the one measured fastest under combined load **[B5]**, and the workers run at the operating point chosen by the B8 rule (all cores, or performance cores only).
+- Enforces the rules, including open team sheets, and gives each player only what that player is allowed to see.
+- Hosts the fact calculator and the two yardstick bots.
+- Every game can be replayed from its logged seed, teams and each player's choices **[A14]**. Gate, yardstick and rating games take their seeds and team pairs from fixed schedules worked out from the run seed: gate checks get fresh team pairs each time, yardstick and rating games use one fixed set for the whole run.
 
-### 2. Python ↔ Node bridge
-- Carries observations and facts from Node to Python, and actions back.
-- Protocol and transport: **TBD (Phase 0)**, picked for throughput.
+### 2. Legal actions
+- Each turn the model makes **one joint choice** over every legal pair of actions for its two active Pokémon **[A5]**. Pair rules: both can't switch to the same Pokémon; only one may Mega Evolve; a slot with nothing to choose contributes its single forced option. Any target Showdown accepts is allowed, the partner included **[C6]**.
+- Team preview is one choice among the 90 ways to bring 4 and lead 2 **[A5]**.
+- The list is built **only from what the player is shown**. Showdown sometimes hides why an option is unavailable (for example a trap that hasn't been revealed) and refuses it only when picked. That refusal is treated as new information and the model chooses again, as a human would **[C1]**.
 
-### 3. Fact calculator
-- Computes, each turn, damage ranges for every move against every target, likely speed order, type matchups and KO flags.
-- **Uses Showdown's own code** so items, abilities, weather, terrain, spread-move reduction, screens and so on are applied correctly. Which code path gives the most accurate numbers (the simulator's internal damage function or Smogon's standalone damage calculator) is **TBD (Phase 1)**.
-- Opponent stat spreads are hidden, so facts about the opponent are **ranges** over plausible spreads.
-- **Rigorously tested:** a suite of scenario tests (items, abilities, weather, spread moves, Tera/mechanic, crits excluded or included, etc.), checked against Showdown's own results. A wrong fact teaches the model something wrong.
+### 3. Python ↔ Node bridge
+- Carries the player's view, facts and legal actions from Node to Python, and actions back.
+- Holds the nature filter **[B2]**.
+- The transport is the one measured fastest under combined load **[B5]**. If a worker dies, its games are thrown away and replaced.
 
-### 4. Observation encoder
-The model's input is a fixed "form" filled in every turn:
-- **12 Pokémon tokens** (6 per side): species, types, HP, stats (exact for your own, ranges for theirs), item, ability, moves, status, stat boosts, mechanic, and whether it's active, benched or fainted.
-- **Field token:** weather, terrain, Trick Room, Tailwind, screens, turn count.
-- **Facts** attached to the relevant Pokémon and pairs.
-- **Ready for closed team sheets:** a known/unknown marker on every opponent detail, a revealed-so-far record, and a game-level **rules flag** (open/closed). During open-sheet training the markers are always "known". The point is that closed-sheet training can later continue on the same model without changing the network's shape.
+### 4. Fact calculator
+- Computed with **Showdown's own code**, so items, abilities, weather, terrain, spread-move reduction, screens and Mega Evolution are applied correctly. The code path (the simulator's own damage function or Smogon's standalone calculator) is whichever shows no unexplained mismatch against Showdown's battle log, the faster if both are clean **[B7]**.
+- **What it covers each turn [C10]:**
+  - my 2 actives' moves against their 2 actives, and theirs against mine;
+  - their actives' moves against each of my benched Pokémon;
+  - my actives' moves against each of their Pokémon that isn't on the field, with its status: seen, known to be brought, or not yet seen;
+  - a 6-against-6 table, once, at team preview;
+  - while my Mega is unused, my stone holder as its Mega form (attacking, being attacked, speed); the same for their stone holder while their Mega is unused.
+- **For each attacker and target:** damage range, sure-KO and possible-KO flags, accuracy, type multiplier, and who is faster.
+- **The opponent's spread is hidden, so each fact has two parts [C11]:**
+  1. a **guaranteed range** over every legal spread and nature (never wrong);
+  2. a **probability** ("KO chance 70%", "you outspeed 46%") over the spreads people actually run on that Pokémon, weighted by usage and grouped into about 10–20 buckets per Pokémon.
+- **Narrowing during the game [C11]:** what the player observes (who moved first, damage dealt and taken) rules out buckets that couldn't have produced it, with every speed and damage modifier and every damage roll accounted for. The true spread must never be ruled out. If observations contradict every remaining bucket (an unusual spread), the odds reset to the usage prior.
+- Usage stats enter the inputs only as this prior about spreads, never as advice on how to play.
+- **'Not computed' marker [C12]:** every fact carries one. An interaction that can't be made exact, or a target that may be disguised (Illusion), is marked 'not computed' so the model is never told something false.
+- **Rigorously tested** against Showdown's own results: a scenario suite covering everything the pool can carry, plus tens of thousands of attacks sampled from real games. A wrong fact teaches the model something wrong.
 
-### 5. Model
-- A small **transformer** over the tokens, **~5–10M parameters**.
-- **Policy head:** probabilities over legal actions for each active slot: move + target, using the mechanic, or switching. Illegal actions are masked out. Team preview (bring 4, lead 2) is also a set of policy decisions.
-- **Value head:** one number, the chance of winning from this position.
-- How slot B's choice takes slot A's into account (one joint choice vs two linked choices) is **TBD (Phase 1)**.
-- Framework: **PyTorch or MLX, decided from the M1 benchmark.**
+### 5. Observation encoder
+The model's input is a fixed "form" filled in every decision, built only from the player's view:
+- **12 Pokémon tokens** (6 per side): HP, status, stat boosts, item, ability, moves, Mega state, and whether it's active, benched, fainted, brought or not yet seen. Own stats are exact; the opponent's are ranges. A Mega Stone holder also carries its Mega form's types, stats and ability.
+- **Field token:** weather, terrain, Trick Room, Tailwind, screens, turn count, and how many turns each has left.
+- **Counters and the last 2 turns [C7]:** Protect streak, first turn on the field, last move used, locks and timers; and for each of the last 2 turns, each side's actions and targets, who moved first, and damage dealt as % of HP.
+- **Fact tokens** from the fact calculator.
+- **How things are described [C5]:**
+  - Pokémon: types, base stats and other Showdown data.
+  - Moves: properties (type, power, accuracy, category, priority, target…) plus a description vector.
+  - Items and abilities: a description vector. A Mega Stone is also described by the form it gives.
+  - Description vectors are made **once**, in Phase 4, from Showdown's text descriptions by the local Ollama model `qwen3-embedding:0.6b` (id `ac6da0dfba84`, 1,024 numbers each), and saved as a table in the project. Nothing calls Ollama during training or play.
+  - Names (learned IDs) are kept too, but hidden in a share of training games so the model can't lean on them.
+- **Dictionary with room for the future [C14]:** IDs for everything in the pinned Showdown's Champions data (all of Reg M-D), about 20% spare slots per category, a regulation marker and a generic mechanic field whose only live value is Mega. Training uses only the 100-Pokémon pool.
+- **Ready for closed team sheets:** a known/unknown marker on every opponent detail, a revealed-so-far record, and a game-level rules flag (open/closed). During open-sheet training every marker reads "known". The opponent's nature and Stat Points are not among these details: a spread is hidden under open and closed sheets alike, so it has no input field at all and reaches the model only through the fact ranges and odds **[B2, C11]**. Closed-sheet training can later continue on the same model without changing its shape.
+- Team order and move order are shuffled every game, so nothing is tied to list position.
 
-### 6. Batched inference
-- One Python process answers move requests from all running games in batches, so one model call serves many games at once. This is what makes ~5–10M parameters practical on the M1.
+### 6. Model
+- A small **transformer**, **about 5M parameters**, in **PyTorch** on the Mac's GPU (MPS) with fp16 mixed precision and `torch.compile` **[B6]**.
+- **Compact input:** 12 Pokémon tokens + field + a few fact tokens.
+- **Policy** (what to do), scored **by what each action is [C6]**: every legal option gets a score from its Pokémon, its move's description, its target and that option's facts. A pair's score is the two option scores plus a small interaction term. Illegal pairs get probability 0. Team preview scores the 90 options from the 6 own Pokémon. Because of this, what the model learns about a move carries over to any slot and any Pokémon.
+- **Value** (win chance): one number between 0 and 1 for the position. There is no separate win chance per option in the first run **[C8]**.
+- **Opponent-action prediction [C9]:** the model also predicts the opponent's joint action each turn and is graded against what the opponent actually did. It is extra training signal only: small weight, never used to pick moves, not shown on the test page. There are no other side tasks.
+- Description vectors are squeezed by a small learned layer inside the model **[C5]**.
+- No look-ahead: every action comes straight from one forward pass of the model, in training, in gate and yardstick games and on the test page. No search is built, and the build checks this.
 
-### 7. PPO trainer
-- Collects every decision: observation, action, the value estimate before and after, and the final result.
-- **Value** is trained toward real game results (win = 1, loss = 0). **Policy** is pushed toward moves whose outcome beat the value estimate (credit) and away from moves that fell short (blame).
-- PPO caps how far each update can move the policy.
-- Data is used for a few passes, then discarded, because it describes an older version of the model.
-- **Reward:** win/loss only.
-- **Starting point:** random weights.
+### 7. Batched inference
+- One Python process answers move requests from all running games in batches, so one model call serves many games at once.
+- A decision with only one legal option is answered without calling the model.
 
-### 8. League and gate
-- Every K updates, a snapshot is tested. **K is TBD (Phase 3).**
-- **Promotion:** ≥55% against the current best and never below 45% against any older version, over ~1,000 games per check.
-- Promoted versions join the **league** and are used as future training opponents. All versions are stored.
-- **Yardsticks:** every snapshot's win rate against the random and max-damage bots is logged.
-- **Stop:** after several consecutive failed gate checks. **The number is TBD.**
-- Opponent mix during training (current self vs league): **TBD (Phase 3)**.
+### 8. How a move is picked [C4]
+- **In training** the learner samples from its full probabilities.
+- **Everywhere else** (gate checks, learning proofs, yardstick games, rating games, the test page, and frozen past versions used as training opponents): **trimmed sampling**. Options under 5% of the favourite's probability are dropped, the rest rescaled, then one is sampled.
+- The win rate when always playing the top choice is logged against the two bots, as information only.
 
-### 9. Team generator
-- Built from Showdown usage stats for the chosen Champions format, limited to the top ~100 Pokémon.
-- Spreads are mostly sampled from usage stats, plus a small share of unusual ones.
-- The rules that make a team "sensible" (item clause, roles, speed control, etc.) are **TBD (Phase 1)**, depending on how detailed the data is.
+### 9. PPO trainer
+- **Starting point:** random weights. No human replays, no copying a scripted bot.
+- **Reward:** win 1, loss 0, draw 0.5. No in-game hints. The discount is fixed at 1, so the value is a true win chance **[C2]**.
+- Collects every decision: inputs, action, the value estimate, and the final result.
+- **Value** is trained toward real game results. **Policy** is pushed toward moves whose outcome beat the value estimate and away from moves that fell short. PPO caps how far each update can move the policy.
+- Data is used for 2 passes **[B5]**, then discarded.
+- **Opponents in training games [A10]:** 80% the current self, 20% past versions, weighted toward the ones it struggles against. The mix is fixed: the real-setup learning proofs in Phase 5 are passed on this same mix. Against itself, both seats' experience is used; against a past version, only the learner's seat.
+- **Not-a-number guard [C22]:** a bad update is skipped and the last checkpoint reloaded; an alert after 3 in a day.
+- The learner, not the simulator, is expected to be the bottleneck on this Mac. That is an estimate from the framework benchmark; Phase 0 measures it. Whatever it finds, the simulator, facts and encoder together must produce at least 1.5× the decisions per second the learner uses **[C18]**.
 
-### 10. Test page
-- Save your own team, then play against a random generated team controlled by the model.
-- Its shape (local web page or otherwise) is **TBD (Phase 4)**.
+### 10. League and gate
+- **Every K updates** (about 2 hours) a snapshot is tested. K is fixed once, at the end of Phase 5, from the real system's measured speed when hot, then frozen **[A8, C20]**.
+- **Promotion [A7]:** ≥ 55% over 1,000 games against the current best; then, only if that passes, 1,000 games against each of up to 10 older versions (5 newest + 5 spread through history), never below 45%. Draws count half. Training pauses during a check.
+- **Team-swapped pairs:** every evaluation plays each pair of teams twice with the teams swapped, so team strength cancels and only piloting is measured.
+- Promoted versions join the **league** and become training opponents. All are kept.
+- **Yardsticks:** every snapshot's win rate against a random bot and the max-damage bot is logged. They aren't part of the gate and their games never enter training.
+  - Random bot: uniform over the legal list.
+  - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
+- **Strength rating [C23]:** an Elo-style number per version, from gate games plus 1,000 games against each of 3 fixed reference versions at every promotion (V0, V5 and V15: the build's choice, listed for the user). All versions are fitted together and refreshed at each promotion, so they share one scale. The rating is shown in `status`, the weekly report and the plateau summary. This is the progress measure once both bots are beaten nearly every game.
+- **Step-down [C21]:** after 6 failed checks in a row, the learning rate and exploration bonus are halved (at most 3 times in the run).
+- **Rollback [C22]:** if the learner scores below 45% against the current best at two checks in a row, the best version (weights and optimiser state) is reloaded and training continues from it. These still count as failed checks.
+- **Stop [A9]:** 12 failed checks in a row. The run halts cleanly, deletes nothing and can be resumed. A promotion resets the count. There is no time limit; a weekly progress report is written.
 
-### 11. Monitoring
-- Logs and charts for gate results, yardstick win rates, losses and throughput. The tooling is **TBD**.
+### 11. Team generator [C15]
+- **70% of teams: Showdown's Champions random-doubles generator.** Its sets (moves, items, abilities) are used as written; species are limited to the pool and equally likely; one Mega per team, as the generator does it. Each Pokémon's spread is replaced by a real one for that Pokémon from the usage stats.
+- **30% of teams: 100 archetype teams** written once, in Phase 4, by Sonnet agents given the pool, the rules and the usage data. Pool Pokémon only; each passes Showdown's validator; saved as a file in the project. Spreads are re-drawn every time a team is used; moves and items stay as written.
+- The split is drawn per team, each team independently. C15 words it as a share of games; drawing per team is the build's reading, logged for the user. It gives about 49% of games random against random, 42% mixed and 9% archetype against archetype.
+- **Unusual spreads [C17]:** 10% of Pokémon in every team get a plausible unusual spread (66 Stat Points at random across HP, Defense, Sp. Def, Speed and the attacking stat its moves use; the nature never lowers that stat), so the model doesn't assume every opponent is standard.
+- The same generator supplies training, gate, yardstick and test-page teams.
+- **Open question for the user.** The plan's check 4.5 (at least 99% of 100,000 generated teams distinct; teammates go together more often than chance) was written for the old stats-based sampler. C15 replaced that sampler and C18 did not rewrite the check. With 30% of teams drawn from 100 fixed archetype teams it can't pass as written unless spreads count as a difference, and Showdown's random generator doesn't use teammate data. The build may not loosen a check, so it will stop in Phase 4 and ask unless the user answers first. The options are in [implementation-plan.md](implementation-plan.md), Phase 4.
+
+### 12. Operations
+- **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes.
+- **Disk [A13]:** every promoted version, the last 3 rolling checkpoints, the best version's optimiser state, all results and metrics, and a sample of game logs are kept; failed snapshots are deleted. The run pauses cleanly at 50 GB of project disk use, or if the Mac's free disk falls under 10 GB.
+- **Monitoring:** a one-screen `status` command shows the current version and rating, the last gate result, counts, throughput, the weekly report and any alert.
+- **Sleep, alerts, backup [A12, C26]:** nothing is built. The user keeps the Mac awake and charging; stops and alerts are files shown in `status`; there is no backup.
+
+### 13. Test page [A15, C24]
+- A minimal web page that only this Mac can reach (it listens on `localhost` only): paste and save a team in Showdown export format, then play a full game against the model on a random generated team. Buttons for legal actions only, a text battle log, and "Model thinks it wins X%" each turn. The model's odds for each of its own options are not shown (that would give away its move); they are saved in the game's log.
+- Accepts **any legal team**, with a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed show as 'not computed'.
+- The model plays with trimmed sampling; a switch makes it always play its top choice **[C4]**.
+- Uses the same encoder as training. Any league version can be picked.
 
 ## Key architectural decisions
 
 | # | Decision | Why |
 |---|---|---|
-| A1 | Use Showdown's simulator rather than writing our own engine | It's the most accurate engine available. Writing our own would take months and still have bugs. |
-| A2 | Node only for the engine; Python for everything else | Showdown is JavaScript. The ML ecosystem is Python. |
-| A3 | Central batched inference | Per-game model calls would waste the M1; batching serves hundreds of games per call. |
-| A4 | One network with policy + value heads | Standard for PPO-style self-play (actor-critic). One shared understanding of the board serves both outputs. |
-| A5 | Transformer over per-Pokémon tokens | It handles a fixed set of 12 Pokémon plus field naturally. VGC-Bench uses a similar per-Pokémon layout. |
-| A6 | Facts from Showdown's code, heavily tested | Facts make learning faster and let a smaller model work. Correctness matters more than speed. |
-| A7 | Input ready for closed sheets from day one | Avoids network "surgery" later (OpenAI Five's experience: it works but is costly and plateaued lower). |
-| A8 | PPO from random weights, win/loss reward | Pure self-play as chosen; each move gets credit or blame from the value estimate. |
-| A9 | League + two-part gate + yardsticks | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers. |
-| A10 | No look-ahead at decision time | Instant answers. DeepNash also played without search. |
+| 1 | Use Showdown's simulator rather than writing our own engine | It's the most accurate engine available. Writing our own would take months and still have bugs. |
+| 2 | Node only for the engine; Python for everything else | Showdown is JavaScript. The ML ecosystem is Python. |
+| 3 | Central batched inference | Per-game model calls would waste the M1; batching serves hundreds of games per call. |
+| 4 | One network with policy + value | Standard for PPO-style self-play. One shared understanding of the board serves both outputs. |
+| 5 | Transformer over per-Pokémon tokens, compact input | It handles 12 Pokémon plus field naturally and keeps the speed the ~5M model was measured at. |
+| 6 | One joint choice per turn, scored by what each action is | The two Pokémon's actions depend on each other; scoring by content lets knowledge about a move transfer across slots and Pokémon. |
+| 7 | Things described by properties and description vectors, with names sometimes hidden | Rare moves, items and abilities aren't blanks, and new ones can be understood without changing the network. |
+| 8 | Facts from Showdown's code, heavily tested, each exact or marked 'not computed' | Facts make learning faster and let a smaller model work. A false fact is worse than a missing one. |
+| 9 | Guaranteed range plus usage-weighted odds, narrowed by what's observed | A bound that is never wrong, and a sharper best guess the way a good player reasons about hidden spreads. |
+| 10 | Input ready for closed sheets and new data from day one | Avoids network "surgery" later (OpenAI Five: it works but is costly and plateaued lower). |
+| 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
+| 12 | League + two-part gate + yardsticks + rating | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers that keep moving. |
+| 13 | Step-down and rollback | Squeezes out late gains and recovers from drift without anyone watching. |
+| 14 | No look-ahead at decision time | Instant answers. DeepNash also played without search. |
 
-## Throughput budget (estimates, measured in Phase 0)
+## Throughput budget
+
+Estimates from the framework benchmark ([framework-recommendation.md](framework-recommendation.md)). Phase 0 measures the real numbers.
 
 | Piece | Rough expectation on the M1 |
 |---|---|
-| Simulator | ~3,000–5,000 decisions/sec across all cores |
-| Model at ~5–10M parameters | Close to the simulator's speed. May become the bottleneck; benchmark running. |
-| Games per day | Very roughly 1–3 million with the model playing |
+| Simulator alone | ~3,000–5,000 decisions/sec across all cores |
+| Self-play with the ~5M model and 2 PPO passes | ~850 decisions/sec, about ~500 when the Mac is hot |
+| Bottleneck | Expected to be the learner (training costs 4–6× more per sample than inference); Phase 0 confirms or corrects this |
 
 ## Build phases
 
-| Phase | What | Done when |
-|---|---|---|
-| 0 | Engine | Showdown running in Node workers via pnpm; random and max-damage bots; bridge to Python; real decisions/sec measured on the M1 |
-| 1 | Data and inputs | Champions format confirmed (or stop and ask); usage-based team generator; observation encoder (ready for closed sheets); fact calculator with its test suite passing |
-| 2 | Framework | PyTorch vs MLX chosen from the benchmark; model built at ~5–10M parameters |
-| 3 | Self-play | PPO loop, league, gate and yardsticks running around the clock; trains until it plateaus |
-| 4 | Test page | Save a team and play against the model |
+The phases, their checks and their pass marks are in [implementation-plan.md](implementation-plan.md). In short:
+
+| Phase | What |
+|---|---|
+| 0 | Measurements; the pool list built by the C13 rule and tested for enough data; then the B5, B7 and B8 rules are applied and the build continues without waiting for sign-off |
+| 1 | Engine, bridge, legal actions, yardstick bots; the pool list re-verified |
+| 2 | First learning proof on a thin slice |
+| 3 | Fact calculator |
+| 4 | Team generator, dictionary, description vectors, full encoder |
+| 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
+| 6 | League, gate, yardsticks, rating, plateau, step-down, rollback |
+| 7 | Around-the-clock robustness |
+| 8 | Test page |
+| 9 | 8-hour soak test and launch readiness |
+
+The build ends with a verified, ready-to-launch configuration. Every model trained during the build is deleted; the final run starts from random weights on the full 100-Pokémon pool, and launching it is the user's step **[C19, C25]**.
 
 ## Prior work this draws on
 - **TD-Gammon** (backgammon): self-play in a game with dice; hand-crafted features made it much stronger.
