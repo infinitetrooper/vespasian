@@ -22,6 +22,7 @@ The plan an unattended multi-agent workflow executes to take Vespasian from an e
 | Report | `docs/verification/phase-N.md`: goals, each check with its measured value and pass/fail, commands to reproduce, time taken, attempts used, small decisions made. Numbers are copied into the report before the data is deleted. |
 | Commit | One or more commits to `main` once the phase passes: code, tests, report. Never push. |
 | Small decisions | Made by the workflow and appended to `docs/decisions.md` under "Made during build" with a one-line reason. |
+| User decisions are never changed by the workflow | If anything the user decided (in decisions.md, Sections A–C) turns out too slow, harms training, or can't be built as decided, the workflow **stops and asks the user**. It does not fall back, swap, drop or weaken that decision on its own, even where a fallback was suggested in a recommendation. It writes `docs/verification/phase-N-QUESTION.md` with the measurements, the options and a recommendation, commits it, and stops. (Added 2026-12-14 at the user's request.) |
 | Regression | Every phase's exit also requires all earlier phases' fast tests to pass (target: whole fast suite under 5 minutes). |
 | One entry point | Each phase provides `verify phase-N` (one command) that runs its checks and writes a machine-readable pass/fail file the report is built from. |
 | Tooling | Python with `uv`; Node with `pnpm`, only for the Showdown engine side. |
