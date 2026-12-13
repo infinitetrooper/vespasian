@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-play, step by step</title>
+<meta name="claude:search" content="A hands-on guided path that teaches, from zero, how a game-playing AI learns by playing against itself. Ten short stops cover neural networks as knobs, nudging knobs downhill, rewards instead of a teacher, win-chance estimates, move probabilities, credit and blame, self-play with a league of past versions, and small safe update steps. It includes a toy duel between two made-up creatures that trains live in the browser, plus sliders, mini games and self-check questions.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e6e8ec);--soft:light-dark(#4a5060,#a3a9b5);--card:light-dark(#f3f5f8,#171b22);--line:light-dark(#d6dae2,#2c323d);--pol:light-dark(#0b4f8a,#6fb0ff);--polf:light-dark(#e3edf8,#14243a);--val:light-dark(#c1121f,#ff6b6b);--valf:light-dark(#fbe7e8,#3a181b);--moss:light-dark(#3f8f5c,#62c48a);--flint:light-dark(#a0703f,#d9a46a);--on:light-dark(#ffffff,#0f1217)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Literata,Georgia,serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--card)}
+h1{font-size:clamp(34px,4.8vw,52px);line-height:1.05;margin:0 0 16px;font-weight:700}
+h2{font-size:clamp(26px,3vw,36px);line-height:1.1;margin:0 0 14px;font-weight:700}
+h3{font-size:18px;margin:18px 0 6px;line-height:1.3}
+p{margin:0 0 14px;max-width:68ch}
+ul,ol{max-width:66ch;padding-left:1.2em;margin:0 0 14px}
+li{margin-bottom:6px}
+a{color:var(--pol)}
+.lede{font-size:18.5px}
+.soft{color:var(--soft)}
+.small{font-size:14px;color:var(--soft)}
+.step{font-size:15px;color:var(--soft);margin:0 0 6px}
+.p{color:var(--pol);font-weight:600}.v{color:var(--val);font-weight:600}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(20px,3vw,48px);align-items:center}
+.ch{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:clamp(20px,3vw,48px);align-items:start}
+@media(max-width:900px){.hero,.ch{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+svg{display:block;max-width:100%}
+.art{width:100%;height:auto;color:var(--ink)}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;padding:12px max(5vw,16px);border-block:1px solid var(--line);font-size:15px;white-space:nowrap;background:var(--bg)}
+nav a{text-decoration:none;color:var(--ink)}
+nav a:hover,nav a:focus-visible{color:var(--pol);text-decoration:underline}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+.panel{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:clamp(14px,2vw,22px)}
+.band:not(.alt) .panel{background:var(--card)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button{font:inherit;font-size:16px;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.band:not(.alt) .panel button{background:var(--bg)}
+button:hover{border-color:var(--pol)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--pol);outline-offset:2px}
+button.go{background:var(--pol)!important;color:var(--on);border-color:var(--pol);font-weight:600}
+button[aria-pressed=true]{background:var(--polf)!important;border-color:var(--pol);color:var(--ink);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+label{font-size:15px}
+input[type=range]{width:100%;accent-color:var(--pol);height:44px;margin:0}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--pol);vertical-align:middle;margin:0 8px 0 0}
+.knob{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:0 10px;align-items:center}
+.knob b{font-variant-numeric:tabular-nums;text-align:right}
+.knob span{grid-column:1/-1;font-size:15px}
+.big{font-size:clamp(30px,4vw,44px);font-weight:700;line-height:1}
+.stat{display:flex;flex-wrap:wrap;gap:6px 28px;margin:6px 0 10px}
+.stat div{display:flex;flex-direction:column}
+.stat small{font-size:14px;color:var(--soft)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-weight:600;color:var(--soft);font-size:14px}
+tr.sel td{background:var(--polf)}
+tbody tr{cursor:pointer}
+.bar{height:10px;border-radius:5px;background:var(--line);position:relative;overflow:hidden;min-width:60px}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--pol);border-radius:5px}
+.bar.vv i{background:var(--val)}
+.bar.gh i{background:var(--soft);opacity:.55}
+.pb{display:grid;grid-template-columns:5.2em minmax(0,1fr) 3.2em;gap:4px 8px;align-items:center;font-size:15px}
+.pb b{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg)}
+.card h4{margin:0 0 8px;font-size:15px;line-height:1.3}
+.card .vline{font-size:14px;margin-top:8px;color:var(--soft)}
+.card .vline b{color:var(--val)}
+.grid3{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:6px;align-items:stretch;font-size:14px;max-width:420px}
+.grid3 .h{color:var(--soft);text-align:center;align-self:end}
+.grid3 .rh{color:var(--soft);align-self:center;text-align:right;padding-right:4px;white-space:nowrap}
+.cell{border-radius:8px;padding:10px 4px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;border:2px solid transparent;line-height:1.2;transition:background .3s}
+.cell small{display:block;font-weight:400;font-size:13px;opacity:.85}
+.cell.hl{border-color:var(--pol)}
+.cell.ok{box-shadow:inset 0 0 0 2px var(--ink)}
+.log{font-size:15px;max-height:220px;overflow:auto;border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+.log p{margin:0 0 6px}
+.mv{display:inline-block;padding:1px 8px;border-radius:6px;background:var(--polf);font-size:14px;font-weight:600}
+details.q{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;max-width:68ch}
+details.q summary{cursor:pointer;font-weight:600;min-height:32px}
+details.q p{margin:8px 0 0}
+.msg{min-height:1.6em;font-weight:600}
+.dots{display:flex;flex-wrap:wrap;gap:3px;margin:8px 0}
+.dots i{width:10px;height:10px;border-radius:2px;background:var(--line)}
+.dots i.w{background:var(--pol)}.dots i.l{background:var(--val)}
+.tl{display:grid;gap:6px}
+.tr{display:grid;grid-template-columns:2.2em minmax(0,1.4fr) minmax(0,1fr) 4.2em;gap:8px;align-items:center;font-size:14.5px;padding:6px 0;border-bottom:1px solid var(--line)}
+.tr .cr{height:14px;position:relative;background:linear-gradient(90deg,transparent calc(50% - 1px),var(--line) calc(50% - 1px),var(--line) calc(50% + 1px),transparent calc(50% + 1px))}
+.tr .cr i{position:absolute;top:0;bottom:0;border-radius:3px}
+.tr b{text-align:right;font-variant-numeric:tabular-nums}
+.ver{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.ver span{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:14px;background:var(--bg)}
+.ver span.best{border-color:var(--pol);color:var(--pol);font-weight:600}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.tri{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:600px){.tri{grid-template-columns:minmax(0,1fr)}}
+.map{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;margin:16px 0}
+.map div{padding:10px 0;border-top:1px solid var(--line)}
+.map b{display:block;font-size:14px;color:var(--soft);font-weight:600}
+@media(max-width:600px){.map{grid-template-columns:minmax(0,1fr)}.map div:nth-child(even){border-top:0;padding-top:0}}
+.trainer{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+@media(max-width:1000px){.trainer{grid-template-columns:minmax(0,1fr)}}
+.explain{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 28px;margin-top:20px}
+.explain div{padding:10px 0;border-top:1px solid var(--line)}
+.explain b{display:block}
+.chart{width:100%;height:220px;color:var(--ink)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap hero">
+  <div>
+   <h1>How a game brain teaches itself, one game at a time</h1>
+   <p class="lede">Ten short stops, each with something to poke at. No maths, no prior knowledge. By the end you should be able to explain how Vespasian will train itself to play VGC by playing against itself, millions of times.</p>
+   <p>The whole path uses one tiny made-up game: <b>Moss</b> and <b>Flint</b> duel with three moves. At stop 8 a real learner trains on it, live, in this page.</p>
+   <p class="small">Two words come up everywhere. <span class="p">Policy = what to do</span> (how likely each move is). <span class="v">Value = win chance</span> (how likely you are to win from here). The full Vespasian plan is on the <a href="https://claude.ai/artifact/Y444Q5cnkvYoLSvRukY4Bj">training overview page</a>.</p>
+  </div>
+  <figure>
+   <svg class="art" id="heroArt" viewBox="0 0 640 380" role="img" aria-label="Moss and Flint face each other. Above Moss, the brain gives two answers: a policy, which is a probability for each of three moves, and a value, which is a win chance."></svg>
+  </figure>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Stops">
+ <a href="#knobs">1 Knobs</a><a href="#nudge">2 Nudging</a><a href="#teacher">3 No teacher</a><a href="#loop">4 The loop</a><a href="#value">5 Value</a><a href="#policy">6 Policy</a><a href="#credit">7 Credit</a><a href="#train">8 Self-play, live</a><a href="#steps">9 Small steps</a><a href="#vespasian">10 Vespasian</a>
+</nav>
+
+<!-- 1 -->
+<section class="band" id="knobs">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 1 · What a neural network is</p>
+   <h2>A neural network is a pile of knobs between a question and an answer</h2>
+   <p>Forget brains. A neural network is a machine with inputs on one side, an answer on the other, and a lot of adjustable knobs in between. Each knob says how much one thing should matter. Turn the knobs and the same inputs give different answers.</p>
+   <p>Here is the smallest network that can do something useful. It looks at a duel and guesses the win chance from two facts: how many hearts you have, and how many your opponent has. It has three knobs.</p>
+   <p>The table holds win chances from lots of past games (example numbers). Turn the knobs until the network's guesses match. Click a row to watch it flow through.</p>
+   <p>Vespasian's network is the same idea with about 5 to 10 million knobs, and inputs that describe a whole VGC battle.</p>
+   <details class="q"><summary>Check yourself: where does the network's "knowledge" live?</summary><p>Only in the knob settings. The wiring never changes. Learning means finding good knob settings; a trained network is just an untrained one with its knobs turned well.</p></details>
+  </div>
+  <div class="panel">
+   <svg class="art" id="nnArt" viewBox="0 0 520 210" role="img" aria-label="Two inputs, your hearts and their hearts, connect through weighted knobs to one output, the win-chance guess."></svg>
+   <div class="knob"><span>Knob 1: how much <b>your</b> hearts count</span><input type="range" id="k1" min="-3" max="3" step="0.1" value="0"><b id="k1v">0</b></div>
+   <div class="knob"><span>Knob 2: how much <b>their</b> hearts count</span><input type="range" id="k2" min="-3" max="3" step="0.1" value="0"><b id="k2v">0</b></div>
+   <div class="knob"><span>Knob 3: starting lean (optimist or pessimist)</span><input type="range" id="k3" min="-3" max="3" step="0.1" value="0"><b id="k3v">0</b></div>
+   <div class="stat"><div><small>Average miss</small><span class="big" id="missv">0</span></div><div><small>Goal</small><span class="big soft">under 5</span></div></div>
+   <p class="msg" id="missMsg"></p>
+   <div class="scroll"><table><thead><tr><th>Your hearts</th><th>Their hearts</th><th>Real win chance</th><th>Network's guess</th></tr></thead><tbody id="exT"></tbody></table></div>
+  </div>
+ </div>
+</section>
+
+<!-- 2 -->
+<section class="band alt" id="nudge">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 2 · How it learns</p>
+   <h2>Learning is nudging every knob a little in the "warmer" direction, over and over</h2>
+   <p>Turning three knobs by hand was fiddly. Ten million would be impossible. So the computer plays a game of warmer and colder with every knob at once:</p>
+   <ol>
+    <li>Measure how wrong the guesses are.</li>
+    <li>For each knob, ask: if I turned this a hair up, would the miss get smaller (warmer) or bigger (colder)?</li>
+    <li>Nudge every knob a little in its warmer direction.</li>
+    <li>Repeat thousands of times.</li>
+   </ol>
+   <p>The curve on the right shows the miss for every possible setting of knob 1, with the other knobs held where they are. The dot is where knob 1 is now. Each nudge rolls it downhill toward the bottom of the valley.</p>
+   <p class="small">Real training doesn't wiggle each knob to test it. A shortcut (called backpropagation) works out the warmer direction for all knobs in one go. The effect is the same: every knob slides a little downhill.</p>
+   <details class="q"><summary>Check yourself: why nudge a little instead of jumping straight to the bottom?</summary><p>The computer only knows which way is downhill right where it stands, not where the bottom is. A big jump can overshoot the valley. Stop 9 shows what happens when steps are too big.</p></details>
+  </div>
+  <div class="panel">
+   <svg class="chart" id="valley" role="img" aria-label="Miss plotted against knob 1, a valley shape, with a dot for the current setting."></svg>
+   <div id="nudgeKnobs"></div>
+   <div class="stat"><div><small>Nudges so far</small><span class="big" id="nudgeN">0</span></div><div><small>Average miss</small><span class="big" id="nudgeMiss">0</span></div></div>
+   <div class="row"><button class="go" id="nudge1">Nudge once</button><button id="nudgeRun" aria-pressed="false">Keep nudging</button><button id="nudgeReset">Scramble the knobs</button></div>
+  </div>
+ </div>
+</section>
+
+<!-- 3 -->
+<section class="band" id="teacher">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 3 · Learning from examples vs learning from rewards</p>
+   <h2>Vespasian has no teacher, only a result at the end of each game</h2>
+   <p>At stop 1 the table told the network the right answer for every row. That is <b>learning from examples</b>: a teacher marks each answer right or wrong, and you nudge toward the teacher.</p>
+   <p>For playing a game, that teacher would be an expert labelling every move. Vespasian deliberately has none: no human replays, no copying a scripted bot. It starts with random knobs and only finds out "won" or "lost" when a game ends. That is <b>learning from rewards</b>, also called reinforcement learning.</p>
+   <p>The upside: it can discover plays no teacher knew, and it is never capped at the teacher's level. The cost: a single result says very little about any one move. Flip the switch to see the difference.</p>
+   <details class="q"><summary>Check yourself: in reward learning, who decides whether a move was good?</summary><p>Nobody, directly. The learner has to work it out from which games it ends up winning, across many games. The next stops show how.</p></details>
+  </div>
+  <div class="panel">
+   <div class="seg" role="group" aria-label="Learning style"><button id="tchA" aria-pressed="true">With a teacher</button><button id="tchB" aria-pressed="false">With only a result</button></div>
+   <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Turn</th><th>Moss did</th><th>Feedback</th></tr></thead><tbody id="tchT"></tbody></table></div>
+   <p class="msg" id="tchMsg" style="margin-top:12px"></p>
+  </div>
+ </div>
+</section>
+
+<!-- 4 -->
+<section class="band alt" id="loop">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 4 · The loop</p>
+   <h2>A game is a chain of choices, and only the end gets scored</h2>
+   <p>Reinforcement learning is one loop: look at the <b>situation</b>, pick an <b>action</b>, see what <b>happens</b>, repeat, and get a <b>reward</b> at the end (1 for a win, 0 for a loss).</p>
+   <p>Try it. You are Moss. Both creatures pick a move at the same moment, without seeing the other's choice, just like VGC.</p>
+   <ul>
+    <li><b>Strike</b>: deal 1 damage, or 2 if you are charged (using the charge up). When both strike, a coin flip decides who is faster, and a knocked-out creature doesn't hit back.</li>
+    <li><b>Guard</b>: block any strike this turn. You can't guard two turns in a row (like Protect).</li>
+    <li><b>Charge</b>: your next strike does 2. If you're already charged, it just holds the charge, which can be a useful wait.</li>
+   </ul>
+   <p>Three hearts each. Knock the other out to win.</p>
+   <p>When the game ends, try to say which of your moves won or lost it. That question, which choice deserves the credit, is the central problem of reward learning. It's called <b>credit assignment</b>.</p>
+  </div>
+  <div class="panel">
+   <svg class="art" id="arena4" viewBox="0 0 520 240" role="img" aria-label="The duel: Moss on the left, Flint on the right, with hearts above each."></svg>
+   <div class="row" id="moves4"><button class="go" data-m="0">Strike</button><button class="go" data-m="1">Guard</button><button class="go" data-m="2">Charge</button></div>
+   <div class="row"><label for="opp4">Flint plays</label><select id="opp4" style="font:inherit;font-size:16px;min-height:44px;border-radius:8px;padding:0 10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"><option value="random">at random</option><option value="expert">like a trained player</option></select><button id="new4">New game</button></div>
+   <p class="msg" id="msg4"></p>
+   <div class="log" id="log4" aria-live="polite"></div>
+  </div>
+ </div>
+</section>
+
+<!-- 5 -->
+<section class="band" id="value">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 5 · The value</p>
+   <h2>The <span class="v">value</span> learns win chance, and its accuracy spreads backward from the end</h2>
+   <p>The first thing the learner builds is a sense of "how good is this situation for me?". That is the <span class="v">value = win chance</span> from here.</p>
+   <p>How do you learn that with no teacher? From finished games, using one trick: <b>a situation is worth about what the next situation turned out to be worth.</b> Each time a game is played, every situation in it is nudged toward the estimate of the one that came after it. The very last step is nudged toward the real result.</p>
+   <p>So the situations right before a knockout learn first (they're next to the real result). Then the ones before those, and so on back to the start. Press play and watch the squares with a 1 in them (someone nearly out) settle first, and squares like 3 vs 2 settle later. The squares where both have the same hearts start at 50% and stay there: an even fight is a coin toss.</p>
+   <p class="small">To see the value on its own, the duel is shrunk to its bare bones here: no choices, each turn a coin flip decides who lands a hit. That way the right answers are known exactly; switch on "Show the true answer" to compare. A blue outline marks squares the last game passed through; a dark ring marks squares within 5 points of the truth.</p>
+   <details class="q"><summary>Check yourself: why do squares with a 1 in them settle before the 3-vs-2 square?</summary><p>From a 1-heart square the game often ends next turn, so its "next situation" is the real result. The 3-vs-2 square is further from the end; it only learns once the squares after it have learned.</p></details>
+  </div>
+  <div class="panel">
+   <div id="grid5"></div>
+   <div class="stat"><div><small>Games played</small><span class="big" id="n5">0</span></div><div><small>Squares on target</small><span class="big" id="ok5">0 of 9</span></div></div>
+   <div class="row"><button class="go" id="g5a">Play 1 game</button><button id="g5b">Play 20</button><button id="g5c" aria-pressed="false">Keep playing</button><button id="g5r">Reset</button></div>
+   <label><input type="checkbox" id="t5">Show the true answer</label>
+   <p class="small" id="path5"></p>
+  </div>
+ </div>
+</section>
+
+<!-- 6 -->
+<section class="band alt" id="policy">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 6 · The policy</p>
+   <h2>The <span class="p">policy</span> picks moves as probabilities, on purpose</h2>
+   <p>The second output is the <span class="p">policy = what to do</span>. It doesn't name one move; it gives each move a probability, like "Strike 62%, Guard 23%, Charge 15%", and then rolls the dice.</p>
+   <p>Why dice instead of always playing the favourite?</p>
+   <ul>
+    <li><b>Exploring.</b> A learner that always plays its current favourite never finds out the others might be better. Early on, the probabilities are nearly even, so it tries everything.</li>
+    <li><b>Not being readable.</b> Both players choose at the same moment. If you always do the same thing in a spot, an opponent who notices can punish it every time. In VGC this is the Protect guess.</li>
+   </ul>
+   <p>Try the second point. Flint has a big charged hit ready. Each round Flint either fires it or waits. You win the round if you Guard when it fires, or Strike when it waits. Flint watches your habits and plays against them. Set how often you Guard and play 100 rounds.</p>
+   <details class="q"><summary>Check yourself: what's the best Guard rate against a sharp opponent here, and why?</summary><p>Half the time. Any lean is something the opponent can read and punish; at 50/50 there's nothing to read. A trained policy finds these mixes by itself, because predictable habits keep losing games against itself.</p></details>
+  </div>
+  <div class="panel">
+   <div class="knob"><span>How often you Guard</span><input type="range" id="gr6" min="0" max="100" step="5" value="90"><b id="gr6v">90%</b></div>
+   <div class="row"><button class="go" id="go6">Play 100 rounds</button></div>
+   <div class="stat"><div><small>Rounds you won</small><span class="big" id="w6">–</span></div></div>
+   <div class="dots" id="dots6" aria-label="Round results"></div>
+   <p class="msg" id="msg6"></p>
+   <h3>Your results at each Guard rate you've tried</h3>
+   <svg class="chart" id="ch6" style="height:180px" role="img" aria-label="Rounds won at each guard rate tried."></svg>
+  </div>
+ </div>
+</section>
+
+<!-- 7 -->
+<section class="band" id="credit">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 7 · Credit and blame</p>
+   <h2>Each move earns the surprise it caused: win chance after, minus win chance before</h2>
+   <p>Now the two outputs work together. Before a move, the <span class="v">value</span> says "my win chance is 50%". After both moves land it says "now it's 68%". That move gets <b>+18 points of credit</b>, and the <span class="p">policy</span> is nudged to pick it a bit more often in that situation. If the chance drops, the move gets blamed and picked a bit less.</p>
+   <p>Compare that with the blunt approach, "copy the winners": every move in a won game gets the same credit, every move in a lost game the same blame. That's all you can do while the value knows nothing, and it's how training starts. But it praises the blunder a winner got away with, and blames the great play of a loser.</p>
+   <p>The game on the right was played by a trained brain. Switch between the two ways of handing out credit.</p>
+   <p>A neat fact: the surprises always add up to the final result minus the starting guess. The credit is the same total, just placed on the moves that actually changed things.</p>
+   <h3>Why luck averages out</h3>
+   <p>Some surprises are pure luck, like winning the speed coin flip. One lucky game can make a move look brilliant. But luck goes both ways: over many games a move's lucky and unlucky surprises cancel, and what's left is how good the move really is. Try it below on "last heart each".</p>
+  </div>
+  <div class="panel">
+   <div class="seg" role="group" aria-label="Credit style"><button id="crA" aria-pressed="true">Surprise credit</button><button id="crB" aria-pressed="false">Copy the winners</button><button id="crN">Another game</button></div>
+   <p class="small" id="crHead" style="margin-top:10px"></p>
+   <div class="tl" id="crT"></div>
+   <p class="msg" id="crSum" style="margin-top:10px"></p>
+   <h3>Same spot, same move, 200 replays</h3>
+   <p class="small">Both creatures on their last heart, nobody charged. Pick Moss's move; Flint plays like a trained player. Each dot is one replay's surprise; the line is the running average.</p>
+   <div class="seg" role="group" aria-label="Move to replay"><button data-l="0">Strike</button><button data-l="1">Guard</button><button data-l="2">Charge</button></div>
+   <svg class="chart" id="luck" role="img" aria-label="Surprise from each replay with the running average."></svg>
+   <p class="msg" id="luckMsg"></p>
+  </div>
+ </div>
+</section>
+
+<!-- 8 -->
+<section class="band alt" id="train">
+ <div class="wrap">
+  <p class="step">Stop 8 · Self-play and the league</p>
+  <h2>Watch it learn: one brain plays both sides, and keeps its old selves as sparring partners</h2>
+  <p>This is a real learner, running in your browser with everything from stops 1 to 7. It starts knowing nothing (every move equally likely, every win chance 50%). One brain controls <b>both</b> Moss and Flint, so it is always playing someone exactly its own strength, and it learns from both sides of every game.</p>
+  <p>Every 20 games it updates: <span class="v">value</span> nudged toward what happened next, <span class="p">policy</span> nudged by each move's surprise. Every 300 games it saves a snapshot. A snapshot joins the league as the next version only if it beats the current best in at least 55% of games and doesn't win under 40% against any older version. Half its games are then against league members.</p>
+  <div class="trainer" style="margin-top:18px">
+   <div class="panel">
+    <svg class="art" id="arena8" viewBox="0 0 520 240" role="img" aria-label="A game the brain is currently playing against itself."></svg>
+    <div class="row"><button class="go" id="tPlay">Play</button><button id="tReset">Reset to random knobs</button></div>
+    <div class="seg" role="group" aria-label="Speed" id="tSpeed"></div>
+    <div class="stat" style="margin-top:12px"><div><small>Games played</small><span class="big" id="tGames">0</span></div><div><small>Updates</small><span class="big" id="tUpd">0</span></div><div><small>Wins vs random</small><span class="big" id="tVsR">–</span></div></div>
+    <svg class="chart" id="tChart" role="img" aria-label="Win rate against the random bot and the big-hitter bot as training goes on."></svg>
+    <p class="small">Yardsticks, measured every 100 games, never trained against: a <b>random</b> bot, and a <b>big-hitter</b> that always charges and then strikes (like a max-damage bot).</p>
+    <h3>League</h3>
+    <div class="ver" id="tLeague"></div>
+    <p class="small" id="tGate">No snapshot yet.</p>
+    <details style="margin-top:10px"><summary style="cursor:pointer;min-height:32px">Training settings</summary>
+     <div class="knob" style="margin-top:8px"><span>Step size (how far each update moves the knobs)</span><input type="range" id="tStep" min="0.5" max="20" step="0.5" value="2"><b id="tStepV">2.0</b></div>
+     <p><label><input type="checkbox" id="tPPO" checked>Small steps limit (PPO): no move's probability changes by more than 20% per update</label></p>
+     <p><label><input type="checkbox" id="tLg" checked>Play the league too (half of games vs past versions)</label></p>
+    </details>
+   </div>
+   <div class="panel">
+    <h3 style="margin-top:0">Policy: what it does in four situations (as Moss)</h3>
+    <div class="cards" id="tCards"></div>
+    <h3>Value: win chance by hearts</h3><p class="small">Averaged over the charge and guard situations it has met, weighted by how often.</p>
+    <div id="tGrid"></div>
+   </div>
+  </div>
+  <div class="explain">
+   <div><b>First few hundred games</b>Win rate against random climbs fast. It learns the easy things first, like guarding when Flint is charged and striking when Flint can't guard.</div>
+   <div><b>Watch the "Flint is charged" card</b>Guard climbs toward 90%+. Nobody told it; guarding there simply led to more wins.</div>
+   <div><b>Watch "Last heart each"</b>It's a guessing spot like stop 6, so Strike and Guard hover and trade places instead of one taking over.</div>
+   <div><b>Watch the value grid</b>It fills in from the end situations first, as at stop 5. Squares where you lead turn red (high win chance), squares where you trail go pale. Squares its own games never reach stay "not seen yet". The fresh start sits a little above 50% because half its games are against older, weaker versions.</div>
+   <div><b>Around game 1,000 to 2,000</b>Win rate settles around 80% against random. Snapshots stop passing the gate: the tiny game has little left to learn.</div>
+  </div>
+  <div class="ch" style="margin-top:36px">
+   <div>
+    <h3 style="margin-top:0">Why keep the old versions?</h3>
+    <p>Playing only your latest self has a trap: going in circles. Picture rock, paper, scissors. A version that likes rock gets beaten by a paper-lover, who gets beaten by a scissors-lover, who gets beaten by a rock-lover. Every new version beats the one before it, and after three steps you're back where you started, having learned nothing.</p>
+    <p>Mixing in past versions as opponents breaks the circle. A new version must do well against all of them at once, which pushes it toward play that no old habit can exploit. That's also why Vespasian's gate checks "doesn't lose badly to any older version".</p>
+    <p class="small">The triangle shows each version's mix of rock, paper and scissors. A dot in a corner means "almost always that one"; the centre is an even mix. Each new version is trained to beat its opponents.</p>
+   </div>
+   <div class="panel">
+    <div class="seg" role="group" aria-label="Opponents"><button id="rpsA" aria-pressed="true">Train only vs the latest version</button><button id="rpsB" aria-pressed="false">Train vs all past versions</button></div>
+    <div class="tri" style="margin-top:12px"><svg class="art" id="rpsTri" viewBox="0 0 300 270" role="img" aria-label="Path of versions inside a rock paper scissors triangle."></svg><div id="rpsList" style="font-size:14px"></div></div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- 9 -->
+<section class="band" id="steps">
+ <div class="wrap ch">
+  <div>
+   <p class="step">Stop 9 · PPO's small steps</p>
+   <h2>Small steps stop one lucky batch from wrecking what it learned</h2>
+   <p>Every update moves the knobs by some amount, the step size. Too small and learning crawls. Too big and it overshoots: it jumps past the bottom of the valley, bounces, and can fly off entirely. Try it on the valley.</p>
+   <p>For a policy, overshooting has a nastier version. Suppose a batch of games happened to go well every time Moss charged, by luck. A big step could push Charge to 99%. Now the learner almost never tries Strike again, so it never collects the games that would show Charge was overrated. It's stuck.</p>
+   <p><b>PPO</b> (the training method Vespasian uses) adds a simple brake: in one update, no move's probability may change by more than about 20%. A lucky batch can still teach something, just not everything at once. Over many batches, real lessons pile up and flukes wash out.</p>
+   <p class="small">You can switch the brake off in stop 8's training settings and raise the step size to see the live learner get jumpy.</p>
+   <details class="q"><summary>Check yourself: why is a policy at 0% on a move worse than one at 5%?</summary><p>At 0% the move is never played, so no game can ever show it was good. At 5% it still gets tried now and then, so the learner can change its mind.</p></details>
+  </div>
+  <div class="panel">
+   <h3 style="margin-top:0">Rolling down the valley</h3>
+   <div class="knob"><span>Step size</span><input type="range" id="lr9" min="0.05" max="1.15" step="0.05" value="0.3"><b id="lr9v">0.3</b></div>
+   <svg class="chart" id="val9" role="img" aria-label="A valley with the path of steps taken."></svg>
+   <div class="row"><button class="go" id="go9">Take 8 steps</button></div>
+   <p class="msg" id="msg9"></p>
+   <h3>A lucky batch for Charge</h3>
+   <p class="small">Moss's policy at the start of a game. Each press applies one batch where Charge happened to look great. Faint bars show where it started.</p>
+   <div class="knob"><span>Step size</span><input type="range" id="lr9b" min="0.5" max="8" step="0.5" value="4"><b id="lr9bv">4</b></div>
+   <p><label><input type="checkbox" id="clip9">Small steps limit (PPO)</label></p>
+   <div id="bars9"></div>
+   <div class="row"><button class="go" id="lucky9">Apply a lucky batch</button><button id="reset9">Reset</button></div>
+   <p class="msg" id="msg9b"></p>
+  </div>
+ </div>
+</section>
+
+<!-- 10 -->
+<section class="band alt" id="vespasian">
+ <div class="wrap">
+  <p class="step">Stop 10 · Putting it together</p>
+  <h2>Vespasian is this same loop, scaled up to VGC</h2>
+  <p>Everything you trained above carries over. What changes is size, and one thing that size forces: the toy keeps a separate set of knobs for each of its 144 situations, but VGC has more situations than could ever be listed. So Vespasian uses a real network that <b>generalizes</b>: knobs shared across all situations, so lessons from one battle carry over to similar ones it has never seen.</p>
+  <div class="map">
+   <div><b>Toy duel</b>3 hearts, a charge flag, a guard lock</div><div><b>Vespasian</b>Full battle state from Pokémon Showdown, plus facts Showdown computes: damage ranges, speed order, knockout flags</div>
+   <div><b>Toy duel</b>A table: 144 situations × 3 moves</div><div><b>Vespasian</b>A small transformer network, about 5 to 10 million knobs</div>
+   <div><b>Toy duel</b><span class="p">Policy</span> over 3 moves</div><div><b>Vespasian</b><span class="p">Policy</span> over moves, targets and switches for each of the 2 active Pokémon; illegal options hidden</div>
+   <div><b>Toy duel</b><span class="v">Value</span> = win chance from here</div><div><b>Vespasian</b>The same: one win-chance number per position</div>
+   <div><b>Toy duel</b>Credit = win chance after minus before</div><div><b>Vespasian</b>The same idea, with PPO's small-steps limit on every update</div>
+   <div><b>Toy duel</b>A few thousand games, under a minute</div><div><b>Vespasian</b>Millions of games on an M1 Mac, over days to weeks</div>
+   <div><b>Toy duel</b>League of snapshots and a gate</div><div><b>Vespasian</b>Same: beat the current best by a margin, don't lose badly to any older version</div>
+   <div><b>Toy duel</b>Yardsticks: random, big-hitter</div><div><b>Vespasian</b>Yardsticks: random, max-damage bot</div>
+  </div>
+  <h3>Explain it back in six sentences</h3>
+  <ol>
+   <li>A network is a pile of knobs; learning means nudging all of them, a little at a time, in whichever direction makes it less wrong.</li>
+   <li>Vespasian has no teacher; it only learns whether each game it plays was won or lost.</li>
+   <li>The <span class="v">value</span> (win chance) learns by nudging each situation toward the one after it, so accuracy spreads backward from the ends of games.</li>
+   <li>The <span class="p">policy</span> (what to do) gives probabilities, so it keeps exploring and can't be read in guessing spots.</li>
+   <li>Each move gets credit equal to the win chance after it minus before it, which singles out the moves that mattered and lets luck cancel out over many games.</li>
+   <li>It plays itself and a league of its past versions, in small PPO steps, and a new version only counts if it beats the best and doesn't collapse against older ones.</li>
+  </ol>
+  <p>The pipeline, the gate, the systems this borrows from and the build plan are on the <a href="https://claude.ai/artifact/Y444Q5cnkvYoLSvRukY4Bj">Vespasian training overview</a>.</p>
+  <p class="small">Simplified here: the toy learner uses a lookup table instead of a network, learns from each next step only (Vespasian will look a few steps ahead when assigning credit), and the PPO brake is applied in its simplest form.</p>
+ </div>
+</section>
+
+<script>
+{
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const pct=x=>Math.round(x*100)+'%';
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pick=p=>{const r=Math.random();return r<p[0]?0:r<p[0]+p[1]?1:2;};
+const MV=['Strike','Guard','Charge'];
+const NAME=['Moss','Flint'];
+
+/* ---------- drawing ---------- */
+const heart=(x,y,on,c)=>`<path transform="translate(${x} ${y})" d="M0 4C0-1-7-2-7 4C-7 8-2 11 0 14C2 11 7 8 7 4C7-2 0-1 0 4Z" fill="${on?c:'none'}" stroke="${c}" stroke-width="1.6"/>`;
+const bolt=(x,y)=>`<path transform="translate(${x} ${y})" d="M3-11L-7 2H0L-3 11L7-2H0Z" fill="#f2b705" stroke="#7a5800" stroke-width="1"/>`;
+const shield=(x,y)=>`<path transform="translate(${x} ${y})" d="M0-10L8-6V1C8 6 4 9 0 11C-4 9-8 6-8 1V-6Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path transform="translate(${x} ${y})" d="M-9-11L9 11" stroke="var(--val)" stroke-width="2"/>`;
+function moss(x,y,s,face){return `<g transform="translate(${x} ${y}) scale(${s*face} ${s})">
+<ellipse cx="0" cy="44" rx="56" ry="9" fill="currentColor" opacity=".12"/>
+<path d="M-8-44C-26-74-4-86 0-58C4-86 28-76 10-44Z" fill="var(--moss)"/><path d="M0-58L0-44" stroke="#1d4d30" stroke-width="2"/>
+<path d="M-54 26C-60-22-30-50 0-50C32-50 60-22 54 26C50 44-50 44-54 26Z" fill="var(--moss)"/>
+<path d="M-54 26C-50 44 50 44 54 26C46 36-46 36-54 26Z" fill="#0b2a18" opacity=".25"/>
+<path d="M-40-22C-30-40-12-44 2-44" stroke="#fff" stroke-width="4" fill="none" opacity=".3" stroke-linecap="round"/>
+<circle cx="4" cy="-10" r="8" fill="#fff"/><circle cx="30" cy="-10" r="8" fill="#fff"/><circle cx="7" cy="-9" r="4" fill="#10131a"/><circle cx="33" cy="-9" r="4" fill="#10131a"/>
+<path d="M10 10Q18 16 26 10" stroke="#0b2a18" stroke-width="2.4" fill="none" stroke-linecap="round"/></g>`;}
+function flint(x,y,s,face){return `<g transform="translate(${x} ${y}) scale(${s*face} ${s})">
+<ellipse cx="0" cy="44" rx="56" ry="9" fill="currentColor" opacity=".12"/>
+<path d="M-12-50L-4-70L4-54L12-72L16-48Z" fill="#f2b705" stroke="#7a5800" stroke-width="1.2" stroke-linejoin="round"/>
+<path d="M-50 38L-58-4L-30-44L14-52L52-20L56 38Z" fill="var(--flint)" stroke-linejoin="round"/>
+<path d="M14-52L52-20L56 38L18 38L22-10Z" fill="#2a1a0a" opacity=".22"/>
+<path d="M-50 30L-56-4L-30-40" stroke="#fff" stroke-width="3.5" fill="none" opacity=".3" stroke-linecap="round"/>
+<path d="M2-20L22-14M30-14L46-20" stroke="#2a1a0a" stroke-width="3" stroke-linecap="round"/>
+<circle cx="12" cy="-6" r="7" fill="#fff"/><circle cx="38" cy="-6" r="7" fill="#fff"/><circle cx="15" cy="-5" r="3.6" fill="#10131a"/><circle cx="41" cy="-5" r="3.6" fill="#10131a"/>
+<path d="M14 16H34" stroke="#2a1a0a" stroke-width="2.4" stroke-linecap="round"/></g>`;}
+
+function arena(svg,st,last,note){
+  const col=[css('--moss')||'#3f8f5c',css('--flint')||'#a0703f'];
+  let o=`<rect x="0" y="0" width="520" height="240" rx="12" fill="var(--polf)" opacity=".5"/><path d="M0 200H520" stroke="var(--line)" stroke-width="2"/>`;
+  o+=moss(130,150,.95,1)+flint(390,150,.95,-1);
+  [[0,92],[1,352]].forEach(([i,x])=>{
+    for(let k=0;k<3;k++) o+=heart(x+k*24,22,k<st.h[i],'var(--val)');
+    o+=`<text x="${x-8}" y="58" font-size="15" font-weight="700" fill="currentColor">${NAME[i]}</text>`;
+    if(st.c[i]) o+=bolt(x+86,30);
+    if(st.l[i]) o+=shield(x+86+(st.c[i]?24:0),30);
+    if(last) o+=`<text x="${i?390:130}" y="226" text-anchor="middle" font-size="15" fill="currentColor">${MV[last[i]]}</text>`;
+  });
+  if(note) o+=`<text x="260" y="112" text-anchor="middle" font-size="16" font-weight="700" fill="currentColor">${note}</text>`;
+  svg.innerHTML=o;
+}
+
+/* hero */
+(()=>{
+  const b=[['Strike',.62],['Guard',.23],['Charge',.15]];
+  let o=`<rect x="0" y="250" width="640" height="130" fill="var(--polf)"/>`;
+  o+=moss(170,292,1.15,1)+flint(480,292,1.15,-1);
+  o+=`<rect x="20" y="16" width="290" height="150" rx="12" fill="var(--bg)" stroke="var(--pol)" stroke-width="1.5"/>
+  <text x="38" y="44" font-size="17" font-weight="700" fill="var(--pol)">policy = what to do</text>`;
+  b.forEach(([n,p],k)=>{const y=66+k*32;o+=`<text x="38" y="${y+12}" font-size="15" fill="currentColor">${n}</text><rect x="112" y="${y}" width="140" height="14" rx="7" fill="var(--line)"/><rect x="112" y="${y}" width="${140*p}" height="14" rx="7" fill="var(--pol)"/><text x="292" y="${y+12}" font-size="15" text-anchor="end" font-weight="700" fill="currentColor">${pct(p)}</text>`;});
+  o+=`<rect x="330" y="16" width="290" height="110" rx="12" fill="var(--bg)" stroke="var(--val)" stroke-width="1.5"/>
+  <text x="348" y="44" font-size="17" font-weight="700" fill="var(--val)">value = win chance</text>
+  <text x="348" y="96" font-size="46" font-weight="700" fill="var(--val)">71%</text>
+  <rect x="460" y="72" width="140" height="14" rx="7" fill="var(--line)"/><rect x="460" y="72" width="99" height="14" rx="7" fill="var(--val)"/>
+  <path d="M150 166L170 214" stroke="var(--pol)" stroke-width="1.5" stroke-dasharray="4 4"/><path d="M420 126L210 222" stroke="var(--val)" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <text x="170" y="370" text-anchor="middle" font-size="16" font-weight="700" fill="currentColor">Moss (the learner)</text><text x="480" y="370" text-anchor="middle" font-size="16" font-weight="700" fill="currentColor">Flint</text>`;
+  $('heroArt').innerHTML=o;
+})();
+
+/* ---------- 1: knobs ---------- */
+const EX=[[3,1,.95],[3,2,.8],[2,2,.5],[1,1,.5],[2,3,.2],[1,3,.05]];
+const sig=x=>1/(1+Math.exp(-x));
+const guess=(k,m,t)=>sig(k[0]*m+k[1]*t+k[2]);
+const miss=k=>EX.reduce((a,[m,t,y])=>a+Math.abs(guess(k,m,t)-y),0)/EX.length;
+const sqe=k=>EX.reduce((a,[m,t,y])=>a+(guess(k,m,t)-y)**2,0)/EX.length;
+let sel1=0;
+function nnDraw(svg,k,ex){
+  const [m,t]=ex, g=guess(k,m,t);
+  const ln=(y1,kv,lab)=>`<path d="M120 ${y1}L380 105" stroke="var(--pol)" stroke-width="${1+Math.abs(kv)*2.2}" ${kv<0?'stroke-dasharray="7 6"':''} opacity="${kv===0?.25:1}"/><text x="${250}" y="${y1<105?y1+24:y1-14}" text-anchor="middle" font-size="14" fill="currentColor">${lab} ×${kv.toFixed(1)}</text>`;
+  svg.innerHTML=ln(50,k[0],'knob 1')+ln(160,k[1],'knob 2')+
+  `<circle cx="90" cy="50" r="30" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/><text x="90" y="57" text-anchor="middle" font-size="20" font-weight="700" fill="currentColor">${m}</text><text x="90" y="98" text-anchor="middle" font-size="13" fill="currentColor">your hearts</text>
+  <circle cx="90" cy="160" r="30" fill="var(--bg)" stroke="currentColor" stroke-width="1.5"/><text x="90" y="167" text-anchor="middle" font-size="20" font-weight="700" fill="currentColor">${t}</text><text x="90" y="205" text-anchor="middle" font-size="13" fill="currentColor">their hearts</text>
+  <circle cx="420" cy="105" r="44" fill="var(--valf)" stroke="var(--val)" stroke-width="2"/><text x="420" y="112" text-anchor="middle" font-size="22" font-weight="700" fill="var(--val)">${pct(g)}</text><text x="420" y="168" text-anchor="middle" font-size="13" fill="currentColor">guess (+ lean ${k[2].toFixed(1)})</text>`;
+}
+function k1Render(){
+  const k=[+$('k1').value,+$('k2').value,+$('k3').value];
+  ['k1','k2','k3'].forEach((id,i)=>$(id+'v').textContent=k[i].toFixed(1));
+  const ms=miss(k)*100; $('missv').textContent=ms.toFixed(1);
+  $('missMsg').textContent=ms<5?'Nailed it. Notice knob 1 ended up positive and knob 2 negative: more of your hearts is good, more of theirs is bad.':ms<15?'Getting warmer.':'Hint: your hearts should push the guess up, theirs should push it down.';
+  $('exT').innerHTML=EX.map(([m,t,y],i)=>{const g=guess(k,m,t);return `<tr class="${i===sel1?'sel':''}" data-i="${i}" tabindex="0"><td>${m}</td><td>${t}</td><td>${pct(y)}</td><td><div class="pb" style="grid-template-columns:3em minmax(0,1fr)"><b style="text-align:left">${pct(g)}</b><div class="bar vv"><i style="width:${g*100}%"></i></div></div></td></tr>`;}).join('');
+  nnDraw($('nnArt'),k,EX[sel1]);
+}
+['k1','k2','k3'].forEach(id=>$(id).addEventListener('input',k1Render));
+const selRow=e=>{const tr=e.target.closest('tr[data-i]');if(tr){sel1=+tr.dataset.i;k1Render();}};
+$('exT').addEventListener('click',selRow);
+$('exT').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selRow(e);}});
+k1Render();
+
+/* ---------- 2: nudging ---------- */
+let K2=[-1,1,.5], n2=0, run2=null, hist2=[];
+const KN=['Knob 1 (your hearts)','Knob 2 (their hearts)','Knob 3 (lean)'];
+function grad2(k){const h=.01;return k.map((_,j)=>{const a=[...k],b=[...k];a[j]+=h;b[j]-=h;return (sqe(a)-sqe(b))/(2*h);});}
+function draw2(){
+  const svg=$('valley'),W=svg.clientWidth||500,H=svg.clientHeight||220,pl=44,pr=12,pt=14,pb=34;
+  const xs=x=>pl+(x+4)/8*(W-pl-pr);
+  const ys=e=>pt+(1-Math.min(e,.25)/.25)*(H-pt-pb);
+  let d='';for(let i=0;i<=120;i++){const x=-4+i/15;d+=(i?'L':'M')+xs(x).toFixed(1)+' '+ys(sqe([x,K2[1],K2[2]])).toFixed(1);}
+  const cx=xs(K2[0]),cy=ys(sqe(K2));
+  svg.innerHTML=`<path d="M${pl} ${H-pb}H${W-pr}" stroke="var(--line)"/><path d="M${pl} ${pt}V${H-pb}" stroke="var(--line)"/>
+  <text x="${pl}" y="${H-10}" font-size="13" fill="var(--soft)">knob 1 at −4</text><text x="${W-pr}" y="${H-10}" font-size="13" text-anchor="end" fill="var(--soft)">+4</text>
+  <text x="${pl-6}" y="${pt+10}" font-size="13" text-anchor="end" fill="var(--soft)">wrong</text><text x="${pl-6}" y="${H-pb}" font-size="13" text-anchor="end" fill="var(--soft)">right</text>
+  <path d="${d}" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="9" fill="var(--pol)" stroke="var(--bg)" stroke-width="2"/>`;
+  const g=grad2(K2);
+  $('nudgeKnobs').innerHTML=K2.map((v,j)=>`<div class="pb" style="grid-template-columns:minmax(0,1fr) 3.5em minmax(0,1.2fr);margin:6px 0"><span>${KN[j]}</span><b>${v.toFixed(2)}</b><span class="small">${Math.abs(g[j])<.0005?'at the bottom':g[j]<0?'warmer: turn it up':'warmer: turn it down'}</span></div>`).join('');
+  $('nudgeN').textContent=n2;$('nudgeMiss').textContent=(miss(K2)*100).toFixed(1);
+}
+function nudge(){const g=grad2(K2);K2=K2.map((x,j)=>Math.max(-4,Math.min(4,x-3*g[j])));n2++;draw2();}
+$('nudge1').onclick=nudge;
+$('nudgeRun').onclick=()=>{if(run2){clearInterval(run2);run2=null;$('nudgeRun').setAttribute('aria-pressed','false');$('nudgeRun').textContent='Keep nudging';}else{run2=setInterval(()=>{nudge();if(n2>400){$('nudgeRun').click();}},60);$('nudgeRun').setAttribute('aria-pressed','true');$('nudgeRun').textContent='Stop';}};
+$('nudgeReset').onclick=()=>{K2=[Math.random()*6-3,Math.random()*6-3,Math.random()*2-1];n2=0;draw2();};
+const ro2=new ResizeObserver(draw2);ro2.observe($('valley'));
+
+/* ---------- 3: teacher ---------- */
+const TG=[['Charge','Strike','Strike would have been better'],['Strike','Guard','Right call'],['Guard','Guard','Wrong: Flint wasn\'t striking'],['Strike','Strike','Right call']];
+function draw3(t){
+  $('tchA').setAttribute('aria-pressed',t?'true':'false');$('tchB').setAttribute('aria-pressed',t?'false':'true');
+  $('tchT').innerHTML=TG.map((r,i)=>`<tr style="cursor:default"><td>${i+1}</td><td><span class="mv">${r[0]}</span></td><td>${t?`Expert: <b>${r[1]}</b>. ${r[2]}`:'<span class="soft">silence</span>'}</td></tr>`).join('')+(t?'':`<tr style="cursor:default"><td></td><td colspan="2"><b>Game over: Moss won.</b></td></tr>`);
+  $('tchMsg').textContent=t?'Every move gets its own verdict. Learning is easy, but only as good as the expert.':'One bit of news for four moves. Was the win thanks to turn 2? Despite turn 3? The learner has to figure that out across many games.';
+}
+$('tchA').onclick=()=>draw3(true);$('tchB').onclick=()=>draw3(false);draw3(true);
+
+/* ---------- game engine ---------- */
+const HP=3, NS=HP*HP*16;
+const sid=(mh,oh,mc,oc,ml,ol)=>((((mh-1)*HP+(oh-1))*2+mc)*2+oc)*4+ml*2+ol;
+const fresh=()=>({h:[HP,HP],c:[0,0],l:[0,0],t:0});
+const view=(st,i)=>{const j=1-i;return sid(Math.max(1,st.h[i]),Math.max(1,st.h[j]),st.c[i],st.c[j],st.l[i],st.l[j]);};
+const over=st=>st.h[0]<=0||st.h[1]<=0||st.t>=30;
+const result=st=>st.h[1]<=0?1:st.h[0]<=0?0:.5;
+function step(st,acts,wantLog){
+  const h=[...st.h],c=[...st.c],log=[];const struck=[0,0];
+  const order=Math.random()<.5?[0,1]:[1,0];
+  if(wantLog&&acts[0]===0&&acts[1]===0) log.push(`Both strike. Coin flip: ${NAME[order[0]]} is faster.`);
+  for(const i of order){ if(acts[i]!==0||h[i]<=0) continue; const j=1-i,d=c[i]?2:1; c[i]=0; struck[i]=1;
+    if(acts[j]===1){ if(wantLog) log.push(`${NAME[j]}'s guard blocks ${NAME[i]}'s ${d>1?'charged ':''}strike.`); }
+    else { h[j]-=d; if(wantLog){ log.push(`${NAME[i]} hits for ${d}.`); if(h[j]<=0) log.push(`${NAME[j]} is knocked out.`);} } }
+  for(const i of [0,1]){
+    if(acts[i]===2&&h[i]>0){ if(!st.c[i]) c[i]=1; if(wantLog) log.push(st.c[i]?`${NAME[i]} holds its charge.`:`${NAME[i]} charges up.`); }
+    if(wantLog&&acts[i]===1&&!struck[1-i]) log.push(`${NAME[i]} guards, but nothing comes.`);
+    if(wantLog&&acts[i]===0&&h[i]<=0&&!struck[i]) log.push(`${NAME[i]} was knocked out before it could strike.`);
+  }
+  return {h,c,l:acts.map(a=>a===1?1:0),t:st.t+1,log};
+}
+const mk=()=>({th:Array.from({length:NS},()=>[0,0,0]),v:new Float64Array(NS).fill(.5),n:new Uint32Array(NS)});
+const clone=n=>({th:n.th.map(r=>[...r]),v:Float64Array.from(n.v),n:Uint32Array.from(n.n)});
+function pol(n,s){const t=n.th[s],lk=(s>>1)&1,m=Math.max(t[0],lk?-1e9:t[1],t[2]);const e=[Math.exp(t[0]-m),lk?0:Math.exp(t[1]-m),Math.exp(t[2]-m)];const z=e[0]+e[1]+e[2];return [e[0]/z,e[1]/z,e[2]/z];}
+const BOTS={random:s=>(s>>1)&1?[.5,0,.5]:[1/3,1/3,1/3],hitter:s=>(s>>3)&1?[1,0,0]:[0,0,1]};
+function play(fa,fb,start,rec){ let st=start?{...start,h:[...start.h],c:[...start.c],l:[...start.l]}:fresh(); const T=[[],[]],turns=[];
+  while(!over(st)){ const s0=view(st,0),s1=view(st,1),p0=fa(s0),p1=fb(s1),a=pick(p0),b=pick(p1);
+    T[0].push({s:s0,a,p:p0[a]});T[1].push({s:s1,a:b,p:p1[b]});
+    const nx=step(st,[a,b],rec); if(rec) turns.push({st,acts:[a,b],nx}); st=nx; }
+  const z=result(st); return {z:[z,1-z],T,turns,end:st};
+}
+function collect(g,sides,buf){ for(const i of sides) g.T[i].forEach((x,k,A)=>buf.push({s:x.s,a:x.a,p:x.p,ns:k+1<A.length?A[k+1].s:-1,z:g.z[i]})); }
+function train(n,buf,o){
+  const adv=buf.map(x=>(x.ns<0?x.z:n.v[x.ns])-n.v[x.s]);
+  const cnt=new Uint32Array(NS), vs=new Float64Array(NS);
+  buf.forEach((x,k)=>{cnt[x.s]++;vs[x.s]+=adv[k];});
+  for(let s=0;s<NS;s++) if(cnt[s]){ n.v[s]+=o.av*vs[s]/cnt[s]; n.n[s]+=cnt[s]; }
+  const ep=o.ppo?4:1;
+  for(let e=0;e<ep;e++){
+    const g=new Map(), ps=new Map();
+    for(let s=0;s<NS;s++) if(cnt[s]){ps.set(s,pol(n,s));g.set(s,[0,0,0]);}
+    buf.forEach((x,k)=>{const p=ps.get(x.s),r=p[x.a]/x.p,A=adv[k];
+      if(o.ppo&&((A>0&&r>1.2)||(A<0&&r<.8))) return;
+      const gg=g.get(x.s); for(let b=0;b<3;b++) gg[b]+=A*((b===x.a)-p[b])/cnt[x.s];});
+    for(const [s,gg] of g){ const p=ps.get(s); const L=p.map(q=>q>0?Math.log(q):0), Hh=-(p[0]*L[0]+p[1]*L[1]+p[2]*L[2]);
+      for(let b=0;b<3;b++){ if(p[b]>0) gg[b]+=.01*(-p[b]*(L[b]+Hh)); n.th[s][b]+=o.ap/ep*gg[b]; } }
+  }
+}
+// a trained "expert" for stops 4 and 7
+const E=mk();
+(()=>{let buf=[];for(let g=1;g<=4000;g++){collect(play(s=>pol(E,s),s=>pol(E,s)),[0,1],buf);if(g%20===0){train(E,buf,{ap:2,av:.3,ppo:true});buf=[];}}})();
+
+/* ---------- 4: play ---------- */
+let S4=fresh(), turns4=[], done4=false, guess4=false;
+function render4(last,note){
+  arena($('arena4'),S4,last,note);
+  document.querySelectorAll('#moves4 button').forEach(b=>{b.disabled=done4||(+b.dataset.m===1&&S4.l[0]===1);});
+  const gb=document.querySelector('#moves4 [data-m="1"]'); gb.title=S4.l[0]?'You guarded last turn':'';
+}
+function log4(){ $('log4').innerHTML=turns4.map((t,i)=>`<p data-i="${i}" ${done4&&guess4?'tabindex="0" style="cursor:pointer"':''}><b>Turn ${i+1}</b>: you <span class="mv">${MV[t.acts[0]]}</span>, Flint <span class="mv">${MV[t.acts[1]]}</span>. ${t.log.join(' ')}</p>`).reverse().join(''); }
+document.querySelectorAll('#moves4 button').forEach(b=>b.onclick=()=>{
+  if(done4) return; const a=+b.dataset.m; const sF=view(S4,1); const p=$('opp4').value==='expert'?pol(E,sF):BOTS.random(sF); const f=pick(p);
+  const nx=step(S4,[a,f],true); turns4.push({acts:[a,f],log:nx.log}); S4=nx;
+  if(over(S4)){ done4=true; guess4=true; const z=result(S4);
+    $('msg4').textContent=(z===1?'You won':z===0?'You lost':'Draw')+` in ${turns4.length} turns. Which of your ${turns4.length} moves decided it? Click the turn you'd credit (or blame).`;
+    render4([a,f],z===1?'Moss wins':z===0?'Flint wins':'Draw');
+  } else { $('msg4').textContent=''; render4([a,f]); }
+  log4();
+});
+$('log4').addEventListener('click',e=>{const p=e.target.closest('p[data-i]');if(!p||!guess4)return;guess4=false;log4();
+  $('msg4').textContent=`You picked turn ${+p.dataset.i+1}. Maybe! But from one game nobody can be sure: Flint's choices and the coin flips mattered too. A learner settles it by seeing the same kind of situation across thousands of games. Stops 5 to 7 show how.`;});
+$('new4').onclick=()=>{S4=fresh();turns4=[];done4=false;guess4=false;$('msg4').textContent='Pick a move.';$('log4').innerHTML='';render4();};
+$('new4').click();
+
+/* ---------- value grid (shared) ---------- */
+// get(mh,oh) -> {e, tr, seen, hl}
+function gridHTML(get,opt={}){
+  let o='<div class="grid3"><div></div><div class="h">their hearts: 1</div><div class="h">2</div><div class="h">3</div>';
+  for(const mh of [3,2,1]){ o+=`<div class="rh">${mh===3?'your hearts: 3':mh}</div>`;
+    for(const oh of [1,2,3]){ const c=get(mh,oh), e=c.e;
+      if(c.seen!=null&&c.seen<10){o+=`<div class="cell" style="background:var(--bg);color:var(--soft);font-weight:400;border:1px dashed var(--line)">not seen yet</div>`;continue;}
+      const ok=c.tr!=null&&Math.abs(e-c.tr)<.05;
+      o+=`<div class="cell${c.hl?' hl':''}${ok?' ok':''}" style="background:color-mix(in srgb,var(--val) ${Math.round(e*88)}%,var(--bg));color:${e>.55?'#fff':'var(--ink)'}">${pct(e)}${opt.showT&&c.tr!=null?`<small>true ${pct(c.tr)}</small>`:''}</div>`; } }
+  return o+'</div>';
+}
+const hp=s=>[Math.floor((s>>4)/HP)+1,(s>>4)%HP+1];
+// a network's value for a hearts pair, averaged over charge/guard situations by how often each was seen
+function netCell(n,mh,oh){let w=0,t=0;for(let f=0;f<16;f++){const s=((mh-1)*HP+(oh-1))*16+f;w+=n.n[s];t+=n.n[s]*n.v[s];}return {e:w?t/w:.5,seen:w};}
+
+/* ---------- 5: value ---------- */
+// bare-bones duel: each turn a coin flip decides who lands a hit. Situations = hearts only.
+const k5=(m,o)=>(m-1)*3+(o-1);
+const TRUTH5=new Float64Array(9);
+{const P=(m,o)=>o<=0?1:m<=0?0:.5*P(m,o-1)+.5*P(m-1,o);for(let m=1;m<=3;m++)for(let o=1;o<=3;o++)TRUTH5[k5(m,o)]=P(m,o);}
+let V5,C5,n5=0,hl5=new Set(),run5=null;
+const reset5=()=>{V5=new Float64Array(9).fill(.5);C5=new Uint32Array(9);n5=0;hl5=new Set();};reset5();
+function game5(){ let m=3,o=3; const path=[[m,o]];
+  while(m>0&&o>0){ if(Math.random()<.5) o--; else m--; path.push([m,o]); }
+  const z=o<=0?1:0; hl5=new Set();
+  // Moss's view and Flint's view (mirror) both teach the same table
+  for(const side of [0,1]){ const pp=side?path.map(([a,b])=>[b,a]):path, zz=side?1-z:z;
+    for(let t=0;t<pp.length-1;t++){ const [a,b]=pp[t], [c,d]=pp[t+1]; const k=k5(a,b);
+      const tgt=(c<=0||d<=0)?zz:V5[k5(c,d)]; C5[k]++; V5[k]+=Math.max(.05,1/(C5[k]+1))*(tgt-V5[k]); if(!side) hl5.add(k); } }
+  n5++; return {path,z}; }
+function render5(g){
+  $('grid5').innerHTML=gridHTML((mh,oh)=>{const k=k5(mh,oh);return {e:V5[k],tr:TRUTH5[k],hl:hl5.has(k)};},{showT:$('t5').checked});
+  let ok=0; for(let k=0;k<9;k++) if(Math.abs(V5[k]-TRUTH5[k])<.05) ok++;
+  $('n5').textContent=n5; $('ok5').textContent=ok+' of 9';
+  if(g) $('path5').textContent='Last game, as Moss (your hearts–their hearts): '+g.path.map(p=>p.join('–')).join(' → ')+' → '+(g.z?'won':'lost');
+}
+$('g5a').onclick=()=>render5(game5());
+$('g5b').onclick=()=>{let g;for(let i=0;i<20;i++)g=game5();render5(g);};
+$('g5c').onclick=()=>{const b=$('g5c');if(run5){clearInterval(run5);run5=null;b.setAttribute('aria-pressed','false');b.textContent='Keep playing';}else{run5=setInterval(()=>render5(game5()),reduce?400:150);b.setAttribute('aria-pressed','true');b.textContent='Stop';}};
+$('g5r').onclick=()=>{reset5();$('path5').textContent='';render5();};
+$('t5').onchange=()=>render5();
+render5();
+
+/* ---------- 6: policy guessing ---------- */
+const tried6=new Map();
+function draw6(){
+  const svg=$('ch6'),W=svg.clientWidth||400,H=svg.clientHeight||180,pl=40,pr=10,pt=10,pb=30;
+  const xs=x=>pl+x*(W-pl-pr), ys=y=>pt+(1-y)*(H-pt-pb);
+  let o=`<path d="M${pl} ${H-pb}H${W-pr}" stroke="var(--line)"/><path d="M${pl} ${ys(.5)}H${W-pr}" stroke="var(--line)" stroke-dasharray="4 4"/>
+  <text x="${pl-6}" y="${ys(1)+10}" font-size="13" text-anchor="end" fill="var(--soft)">100%</text><text x="${pl-6}" y="${ys(.5)+4}" font-size="13" text-anchor="end" fill="var(--soft)">50%</text><text x="${pl-6}" y="${ys(0)}" font-size="13" text-anchor="end" fill="var(--soft)">0%</text>
+  <text x="${pl}" y="${H-8}" font-size="13" fill="var(--soft)">never guard</text><text x="${W-pr}" y="${H-8}" font-size="13" text-anchor="end" fill="var(--soft)">always guard</text>`;
+  for(const [r,w] of tried6) o+=`<circle cx="${xs(r)}" cy="${ys(w)}" r="6" fill="var(--pol)"/>`;
+  svg.innerHTML=o;
+}
+$('gr6').oninput=()=>$('gr6v').textContent=$('gr6').value+'%';
+$('go6').onclick=()=>{
+  const p=+$('gr6').value/100; let g=1,n=2,w=0,out=[];
+  for(let r=0;r<100;r++){ const est=g/n; const fire=Math.random()<(est<.45?.92:est>.55?.08:.5); const guard=Math.random()<p;
+    const win=(guard&&fire)||(!guard&&!fire); w+=win; out.push(win); g+=guard; n++; }
+  $('w6').textContent=w+'%'; $('dots6').innerHTML=out.map(x=>`<i class="${x?'w':'l'}"></i>`).join('');
+  $('msg6').textContent=p>.6?'Flint noticed you guard a lot, so it mostly waits, and your guards are wasted.':p<.4?'Flint noticed you rarely guard, so it fires, and your strikes walk into its big hit.':'Near 50/50 there is no habit to read, so Flint can\'t do better than a coin flip against you.';
+  tried6.set(p,w/100); draw6();
+};
+const ro6=new ResizeObserver(draw6);ro6.observe($('ch6'));
+
+/* ---------- 7: credit ---------- */
+let cr7=true, game7=null, luck7=null;
+function newGame7(){ for(let i=0;i<30;i++){ game7=play(s=>pol(E,s),s=>pol(E,s),null,true); if(game7.turns.length>=4&&game7.turns.length<=8) break; } draw7(); }
+function draw7(){
+  $('crA').setAttribute('aria-pressed',cr7?'true':'false');$('crB').setAttribute('aria-pressed',cr7?'false':'true');
+  const z=game7.z[0], rows=game7.turns.map(t=>{const b=E.v[view(t.st,0)],a=over(t.nx)?result(t.nx):E.v[view(t.nx,0)];return {t,b,a,c:cr7?a-b:(z-.5)};});
+  $('crHead').textContent=`Moss ${z===1?'won':z===0?'lost':'drew'} this game. Each row: Moss's move, Flint's move, Moss's win chance before → after, and the credit Moss's move gets.`;
+  $('crT').innerHTML=rows.map((r,i)=>{const w=Math.min(50,Math.abs(r.c)*100);const c=r.c>=0?'var(--pol)':'var(--val)';
+    return `<div class="tr"><span>${i+1}</span><span><span class="mv">${MV[r.t.acts[0]]}</span> vs ${MV[r.t.acts[1]]}<br><span class="small">${pct(r.b)} → ${pct(r.a)}</span></span><div class="cr"><i style="background:${c};${r.c>=0?`left:50%;width:${w}%`:`right:50%;width:${w}%`}"></i></div><b style="color:${c}">${r.c>=0?'+':'−'}${Math.round(Math.abs(r.c)*100)}</b></div>`;}).join('');
+  const tot=rows.reduce((a,r)=>a+r.c,0);
+  $('crSum').textContent=cr7?`Surprises add up to ${tot>=0?'+':'−'}${Math.round(Math.abs(tot)*100)}: the final result (${pct(z)}) minus the starting guess (${pct(rows[0].b)}). Blue = credit, red = blame.`:`Every move gets the same ${z>=.5?'credit':'blame'}, whether it helped or not.`;
+}
+$('crA').onclick=()=>{cr7=true;draw7();};$('crB').onclick=()=>{cr7=false;draw7();};$('crN').onclick=newGame7;
+function drawLuck(){
+  const svg=$('luck'),W=svg.clientWidth||400,H=svg.clientHeight||220,pl=40,pr=10,pt=12,pb=26;
+  const xs=i=>pl+i/199*(W-pl-pr), ys=y=>pt+(1-(y+.6)/1.2)*(H-pt-pb);
+  let o=`<path d="M${pl} ${ys(0)}H${W-pr}" stroke="var(--line)" stroke-width="1.5"/><text x="${pl-6}" y="${ys(.5)+4}" font-size="13" text-anchor="end" fill="var(--soft)">+50</text><text x="${pl-6}" y="${ys(0)+4}" font-size="13" text-anchor="end" fill="var(--soft)">0</text><text x="${pl-6}" y="${ys(-.5)+4}" font-size="13" text-anchor="end" fill="var(--soft)">−50</text><text x="${W-pr}" y="${H-6}" font-size="13" text-anchor="end" fill="var(--soft)">replay 200</text><text x="${pl}" y="${H-6}" font-size="13" fill="var(--soft)">replay 1</text>`;
+  if(luck7){ let s=0,d=''; luck7.forEach((y,i)=>{s+=y;o+=`<circle cx="${xs(i).toFixed(1)}" cy="${ys(y).toFixed(1)}" r="2.6" fill="${y>=0?'var(--pol)':'var(--val)'}" opacity=".55"/>`;d+=(i?'L':'M')+xs(i).toFixed(1)+' '+ys(s/(i+1)).toFixed(1);});
+    o+=`<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.5"/>`; }
+  svg.innerHTML=o;
+}
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-l]').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+  const m=+b.dataset.l, st={h:[1,1],c:[0,0],l:[0,0],t:0}, before=E.v[view(st,0)]; luck7=[];
+  for(let i=0;i<200;i++){ const f=pick(pol(E,view(st,1))); const nx=step(st,[m,f],false); luck7.push((over(nx)?result(nx):E.v[view(nx,0)])-before); }
+  const avg=luck7.reduce((a,b)=>a+b,0)/200; drawLuck();
+  const sg=x=>(x>=0?'+':'−')+Math.abs(Math.round(x*100));
+  $('luckMsg').textContent=`Single replays swing from ${sg(Math.min(...luck7))} to ${sg(Math.max(...luck7))}, but the average is ${sg(avg)}. `+(m===2?'Charging on your last heart is genuinely bad: no amount of luck rescues it on average.':Math.abs(avg)<.08?'That\'s mostly luck cancelling out: this move is about as good as the brain already expected.':avg>0?'This move is genuinely better than the brain expected here.':'This move is genuinely worse than the brain expected here.');
+});
+const ro7=new ResizeObserver(drawLuck);ro7.observe($('luck'));
+newGame7();
+
+/* ---------- 8: live trainer ---------- */
+const SPEEDS=[['One game at a time',0],['50 games a second',50],['500 a second',500],['As fast as it can',8000]];
+const CARDS=[['Fresh start, 3 hearts each',sid(3,3,0,0,0,0)],['Flint is charged (big hit ready)',sid(3,2,0,1,0,0)],['Flint just guarded, so it can\'t guard now',sid(3,3,0,0,0,1)],['Last heart each (a guessing spot)',sid(1,1,0,0,0,0)]];
+let TR, show=null, raf=null, lastDraw=0, acc=0, lastT=0;
+function trReset(){
+  TR={net:mk(),games:0,upd:0,buf:[],hist:[],league:[{name:'V0',net:mk(),at:0}],gate:'No snapshot yet. The first comes at game 300.',running:TR?TR.running:false,speed:TR?TR.speed:1};
+  TR.best=0; show=null; evalNow(); drawAll();
+}
+const opts=()=>({ap:+$('tStep').value,av:.3,ppo:$('tPPO').checked});
+function winRate(a,fb,n){let w=0;for(let i=0;i<n;i++)w+=play(s=>pol(a,s),fb).z[0];return w/n;}
+function evalNow(){TR.hist.push({g:TR.games,r:winRate(TR.net,BOTS.random,300),h:winRate(TR.net,BOTS.hitter,300)});}
+function oneGame(g){
+  let side=[0,1], opp=null;
+  if(!g){ if($('tLg').checked&&TR.league.length>1&&Math.random()<.5){opp=TR.league[1+Math.floor(Math.random()*(TR.league.length-1))].net;}
+    g=play(s=>pol(TR.net,s),opp?s=>pol(opp,s):s=>pol(TR.net,s)); if(opp) side=[0]; }
+  collect(g,side,TR.buf); TR.games++;
+  if(TR.games%20===0){train(TR.net,TR.buf,opts());TR.buf=[];TR.upd++;}
+  if(TR.games%100===0) evalNow();
+  if(TR.games%300===0) gate();
+}
+function gate(){
+  const cand=clone(TR.net), best=TR.league[TR.best];
+  const vb=winRate(cand,s=>pol(best.net,s),400);
+  let worst=1,wn='';TR.league.forEach(L=>{if(L===best)return;const w=winRate(cand,s=>pol(L.net,s),200);if(w<worst){worst=w;wn=L.name;}});
+  const nm='V'+TR.league.length;
+  if(vb>=.55&&worst>=.4){TR.league.push({name:nm,net:cand,at:TR.games});TR.best=TR.league.length-1;
+    TR.gate=`Game ${TR.games}: snapshot won ${pct(vb)} against ${best.name}${wn?`, worst ${pct(worst)} against ${wn}`:''}. Promoted to ${nm}.`;}
+  else TR.gate=`Game ${TR.games}: snapshot won ${pct(vb)} against ${best.name}${wn?`, worst ${pct(worst)} against ${wn}`:''}. ${vb<.55?'Not clearly better':'Loses badly to an old version'}, so not promoted.`;
+}
+// showcase game animated in the arena
+function newShow(){ show={g:play(s=>pol(TR.net,s),s=>pol(TR.net,s),null,true),i:0,next:performance.now()+500}; arena($('arena8'),fresh(),null,'New game'); }
+function tickShow(now){
+  if(!show) newShow();
+  if(now<show.next) return;
+  const dt=TR.speed===0?650:420;
+  if(show.i<show.g.turns.length){ const t=show.g.turns[show.i++]; const fin=show.i===show.g.turns.length;
+    arena($('arena8'),t.nx,t.acts,fin?(show.g.z[0]===1?'Moss wins':show.g.z[0]===0?'Flint wins':'Draw'):`Turn ${show.i}`); show.next=now+(fin?dt*2:dt); }
+  else { if(TR.speed===0) oneGame(show.g); newShow(); }
+}
+function loop(now){
+  if(!TR.running){raf=null;return;}
+  tickShow(now);
+  const rate=SPEEDS[TR.speed][1];
+  const dt=Math.min(1000,lastT?now-lastT:16); lastT=now;
+  if(rate){ acc+=rate*dt/1000; const t0=performance.now(); while(acc>=1&&performance.now()-t0<14){oneGame();acc--;} if(acc>rate) acc=rate/4; }
+  if(now-lastDraw>(rate>1000?250:120)){drawAll();lastDraw=now;}
+  raf=requestAnimationFrame(loop);
+}
+function drawChart(){
+  const svg=$('tChart'),W=svg.clientWidth||500,H=svg.clientHeight||220,pl=40,pr=94,pt=12,pb=26;
+  const hs=TR.hist, gmax=Math.max(1000,hs.length?hs[hs.length-1].g:0);
+  const xs=g=>pl+g/gmax*(W-pl-pr), ys=y=>pt+(1-y)*(H-pt-pb);
+  let o=`<path d="M${pl} ${ys(0)}H${W-pr}" stroke="var(--line)"/><path d="M${pl} ${ys(.5)}H${W-pr}" stroke="var(--line)" stroke-dasharray="4 4"/><path d="M${pl} ${ys(1)}H${W-pr}" stroke="var(--line)"/>
+  <text x="${pl-6}" y="${ys(1)+4}" font-size="13" text-anchor="end" fill="var(--soft)">100%</text><text x="${pl-6}" y="${ys(.5)+4}" font-size="13" text-anchor="end" fill="var(--soft)">50%</text><text x="${pl-6}" y="${ys(0)+4}" font-size="13" text-anchor="end" fill="var(--soft)">0%</text>
+  <text x="${pl}" y="${H-6}" font-size="13" fill="var(--soft)">game 0</text><text x="${W-pr}" y="${H-6}" font-size="13" text-anchor="end" fill="var(--soft)">game ${gmax.toLocaleString()}</text>`;
+  const L=hs[hs.length-1]; let yr=L?ys(L.r):0, yh=L?ys(L.h):0; if(L&&Math.abs(yr-yh)<30){const m=(yr+yh)/2,up=L.r>=L.h;yr=m+(up?-15:15);yh=m+(up?15:-15);}
+  const line=(k,col,lab,dash,ly)=>{ if(!hs.length) return; const d=hs.map((p,i)=>(i?'L':'M')+xs(p.g).toFixed(1)+' '+ys(p[k]).toFixed(1)).join('');
+    o+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" ${dash?'stroke-dasharray="6 4"':''}/><text x="${W-pr+6}" y="${ly-2}" font-size="13" fill="${col}">${lab}</text><text x="${W-pr+6}" y="${ly+13}" font-size="13" font-weight="700" fill="${col}">${pct(L[k])}</text>`; };
+  line('r','var(--pol)','vs random',false,yr);line('h','currentColor','vs big-hitter',true,yh);
+  svg.innerHTML=o;
+}
+function drawAll(){
+  $('tGames').textContent=TR.games.toLocaleString(); $('tUpd').textContent=TR.upd.toLocaleString();
+  $('tVsR').textContent=TR.hist.length?pct(TR.hist[TR.hist.length-1].r):'–';
+  $('tCards').innerHTML=CARDS.map(([t,s])=>{const p=pol(TR.net,s);return `<div class="card"><h4>${t}</h4>${MV.map((m,i)=>`<div class="pb"><span>${m}</span><div class="bar"><i style="width:${p[i]*100}%"></i></div><b>${pct(p[i])}</b></div>`).join('')}<div class="vline">value: <b>${pct(TR.net.v[s])}</b> win chance</div></div>`;}).join('');
+  $('tGrid').innerHTML=gridHTML((mh,oh)=>netCell(TR.net,mh,oh));
+  $('tLeague').innerHTML=TR.league.map((L,i)=>`<span class="${i===TR.best?'best':''}">${L.name}${L.at?` · game ${L.at}`:' · start'}</span>`).join('');
+  $('tGate').textContent=TR.gate;
+  drawChart();
+}
+$('tSpeed').innerHTML=SPEEDS.map((s,i)=>`<button data-sp="${i}">${s[0]}</button>`).join('');
+function setSpeed(i){TR.speed=i;acc=0;document.querySelectorAll('[data-sp]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.sp===i?'true':'false'));}
+document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>setSpeed(+b.dataset.sp));
+$('tPlay').onclick=()=>{TR.running=!TR.running;$('tPlay').textContent=TR.running?'Pause':'Play';if(TR.running&&!raf){lastDraw=0;lastT=0;raf=requestAnimationFrame(loop);}};
+$('tReset').onclick=()=>trReset();
+$('tStep').oninput=()=>$('tStepV').textContent=(+$('tStep').value).toFixed(1);
+const ro8=new ResizeObserver(drawChart);
+function start8(data){
+  trReset(); setSpeed(1);
+  if(data&&data.th&&data.th.length===NS){TR.net.th=data.th;TR.net.v=Float64Array.from(data.v);if(data.n)TR.net.n=Uint32Array.from(data.n);TR.games=data.games||0;TR.upd=data.upd||0;TR.hist=data.hist||[];drawAll();}
+  arena($('arena8'),fresh(),null,'Press Play');
+  ro8.observe($('tChart'));
+}
+window.claude?.hot?.snapshot?.(()=>TR?{th:TR.net.th,v:[...TR.net.v],n:[...TR.net.n],games:TR.games,upd:TR.upd,hist:TR.hist}:{});
+window.claude?.hot?.ready?window.claude.hot.ready(start8):start8(window.claude?.hot?.data??{});
+
+/* rock paper scissors */
+const RPS=[[0,-1,1],[1,0,-1],[-1,1,0]], RN=['Rock','Paper','Scissors'];
+function rpsRun(league){ const ps=[[.7,.2,.1]];
+  for(let i=1;i<16;i++){ const q=league?ps.reduce((a,p)=>a.map((x,j)=>x+p[j]/ps.length),[0,0,0]):ps[i-1];
+    const u=RPS.map(r=>r[0]*q[0]+r[1]*q[1]+r[2]*q[2]); const e=u.map(x=>Math.exp(3*x)); const z=e[0]+e[1]+e[2]; ps.push(e.map(x=>x/z)); }
+  return ps; }
+function drawRps(league){
+  $('rpsA').setAttribute('aria-pressed',league?'false':'true');$('rpsB').setAttribute('aria-pressed',league?'true':'false');
+  const ps=rpsRun(league), A=[150,30],B=[30,238],C=[270,238];
+  const xy=p=>[A[0]*p[0]+B[0]*p[1]+C[0]*p[2],A[1]*p[0]+B[1]*p[1]+C[1]*p[2]];
+  let o=`<path d="M${A}L${B}L${C}Z" fill="var(--bg)" stroke="var(--line)" stroke-width="1.5"/><circle cx="150" cy="168.7" r="4" fill="none" stroke="var(--soft)"/>
+  <text x="150" y="20" text-anchor="middle" font-size="14" fill="currentColor">Rock</text><text x="30" y="258" text-anchor="middle" font-size="14" fill="currentColor">Paper</text><text x="270" y="258" text-anchor="middle" font-size="14" fill="currentColor">Scissors</text>`;
+  const pts=ps.map(xy); o+=`<path d="M${pts.map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L')}" fill="none" stroke="var(--pol)" stroke-width="1.5" opacity=".7"/>`;
+  pts.forEach((p,i)=>{o+=`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${i===pts.length-1?7:4.5}" fill="${i===pts.length-1?'var(--val)':'var(--pol)'}"/>`;});
+  $('rpsTri').innerHTML=o;
+  const fav=p=>{const m=p.indexOf(Math.max(...p));return p[m]>.6?'mostly '+RN[m]:'mixed';};
+  $('rpsList').innerHTML=ps.filter((_,i)=>i<7||i===15).map((p,k,arr)=>{const i=k<7?k:15;return `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><b>V${i}</b> ${p.map(x=>Math.round(x*100)).join(' / ')} <span class="soft">${fav(p)}</span></div>`;}).join('')+`<p class="small" style="margin-top:8px">${league?'Mixes of rock / paper / scissors. Facing everyone at once, versions drift toward the centre: an even mix nobody can exploit.':'Mixes of rock / paper / scissors. Each version beats the one before, and V3 is back near V0. It never settles.'}</p>`;
+}
+$('rpsA').onclick=()=>drawRps(false);$('rpsB').onclick=()=>drawRps(true);drawRps(false);
+
+/* ---------- 9: small steps ---------- */
+let path9=[];
+function draw9(){
+  const svg=$('val9'),W=svg.clientWidth||400,H=svg.clientHeight||220,pl=10,pr=10,pt=12,pb=20;
+  const f=x=>(x-1)**2, xs=x=>pl+(x+4)/9*(W-pl-pr), ys=y=>pt+(1-Math.min(y,26)/26)*(H-pt-pb);
+  let d='';for(let i=0;i<=90;i++){const x=-4+i/10;d+=(i?'L':'M')+xs(x).toFixed(1)+' '+ys(f(x)).toFixed(1);}
+  let o=`<path d="${d}" fill="none" stroke="currentColor" stroke-width="2"/><path d="M${xs(1)} ${ys(0)}v8" stroke="var(--soft)"/><text x="${xs(1)}" y="${H-2}" font-size="13" text-anchor="middle" fill="var(--soft)">bottom</text>`;
+  const vis=path9.filter(x=>x>=-4&&x<=5);
+  if(path9.length>1) o+=`<path d="M${path9.map(x=>{const c=Math.max(-4,Math.min(5,x));return xs(c).toFixed(1)+' '+ys(f(c)).toFixed(1);}).join('L')}" fill="none" stroke="var(--pol)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  path9.forEach((x,i)=>{const c=Math.max(-4,Math.min(5,x));o+=`<circle cx="${xs(c).toFixed(1)}" cy="${ys(f(c)).toFixed(1)}" r="${i===path9.length-1?8:5}" fill="${i===path9.length-1?'var(--val)':'var(--pol)'}" opacity="${i===path9.length-1?1:.6}"/>`;});
+  svg.innerHTML=o; return vis;
+}
+$('lr9').oninput=()=>{$('lr9v').textContent=(+$('lr9').value).toFixed(2);path9=[-3];draw9();$('msg9').textContent='';};
+$('go9').onclick=()=>{
+  const lr=+$('lr9').value; path9=[-3]; let i=0;
+  const tick=()=>{ const x=path9[path9.length-1]; path9.push(x-lr*2*(x-1)); draw9(); if(++i<8) setTimeout(tick,reduce?0:280); else {
+    const e=Math.abs(path9[path9.length-1]-1);
+    $('msg9').textContent=lr<.12?'Too timid: still far from the bottom after 8 steps.':lr<=.5?'Just right: it slides into the bottom.':lr<1?'Overshooting: it bounces from side to side, only slowly settling.':e>4?'Blowing up: each step overshoots further than the last, flying out of the valley.':'Stuck bouncing: it jumps across the valley forever.'; } };
+  tick();
+};
+const ro9=new ResizeObserver(draw9);ro9.observe($('val9'));
+path9=[-3];
+const P0=[.4,.3,.3].map(Math.log); let th9=[...P0], n9=0;
+const sm9=t=>{const m=Math.max(...t),e=t.map(x=>Math.exp(x-m)),z=e[0]+e[1]+e[2];return e.map(x=>x/z);};
+function bars9(){ const p=sm9(th9), q=sm9(P0);
+  $('bars9').innerHTML=MV.map((m,i)=>`<div class="pb" style="margin:6px 0"><span>${m}</span><div style="display:grid;gap:3px"><div class="bar gh"><i style="width:${q[i]*100}%"></i></div><div class="bar"><i style="width:${p[i]*100}%"></i></div></div><b>${(p[i]*100).toFixed(p[i]<.01?1:0)}%</b></div>`).join(''); }
+$('lr9b').oninput=()=>$('lr9bv').textContent=$('lr9b').value;
+$('lucky9').onclick=()=>{
+  const lr=+$('lr9b').value, adv=.5, old=sm9(th9), clip=$('clip9').checked;
+  const upd=s=>th9.map((x,b)=>x+s*lr*adv*((b===2)-old[b]));
+  let s=1; if(clip){ for(let k=0;k<40;k++){const p=sm9(upd(s));const ok=p.every((x,b)=>x/old[b]<=1.2+1e-9&&x/old[b]>=.8-1e-9);if(ok)break;s*=.8;} }
+  th9=upd(s); n9++; bars9(); const p=sm9(th9);
+  $('msg9b').textContent=`After ${n9} lucky batch${n9>1?'es':''}: Strike is down to ${(p[0]*100).toFixed(p[0]<.01?1:0)}%. `+(p[0]<.03?'It will almost never try Strike again, so it can\'t learn it was wrong.':clip?'The brake keeps each change small; a real pattern would need many batches to move this far.':'');
+};
+$('reset9').onclick=()=>{th9=[...P0];n9=0;bars9();$('msg9b').textContent='';};
+bars9();
+}
+</script>
+</body>
+</html>
