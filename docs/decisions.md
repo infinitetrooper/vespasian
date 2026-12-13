@@ -108,6 +108,7 @@ See [decisions-needed.md](decisions-needed.md) Section C for the options behind 
 | C6 | How the joint policy scores an action | **By what the action is.** Compact input (12 Pokémon + field + a few fact tokens); each legal option scored from its Pokémon + move description + target + that option's facts; a pair's score = the two option scores + a small interaction term; team preview scores the 90 options from the 6 own Pokémon. Every target Showdown accepts stays legal, partner included. |
 | C7 | Current board or recent history | **Board + last 2 turns.** Explicit counters (field-effect turns left, Protect streak, first turn on the field, last move used, locks and timers) plus a summary of the last 2 turns: each side's actions, targets, who moved first, damage dealt as % HP. |
 | C8 | Win chance per option | **One win chance for the position only** (policy + value, as planned). No per-option win chances in the first run. This narrows goal.md (now noted there). |
+| C12 | Facts that can't be made exact | **Mark 'not computed'.** Every fact carries a 'not computed' marker from the start. An interaction that can't be made exact is switched to 'not computed' and listed; the 100% thresholds apply to computed facts; the build stops only if more than 1% of sampled attacks are affected. The same marker covers possibly disguised (Illusion) targets. |
 
 ## Open
 
