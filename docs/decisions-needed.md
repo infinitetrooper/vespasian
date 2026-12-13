@@ -2,6 +2,8 @@
 
 Big decisions that would otherwise stop the unattended build. Companion to [implementation-plan.md](implementation-plan.md). Nothing here changes [decisions.md](decisions.md); where an existing decision looks risky or ambiguous it's raised as a question.
 
+> **Section A answered on 2026-12-13.** The answers are recorded in [decisions.md](decisions.md#build-and-run-decisions-a1a15). Where they differ from the recommendations below: **A1** adds an independent validity review before stopping; **A5** is **joint** (not sequential); **A12**: nothing is built for sleep, battery or heat (the user handles it); **A13** caps project disk use at **50 GB**. Section B waits for Phase 0.
+
 **How to use this file**
 
 1. Answer **Section A** now. Each item has a recommendation; writing "accept" is enough.

@@ -17,7 +17,7 @@ The plan an unattended multi-agent workflow executes to take Vespasian from an e
 | Rule | Detail |
 |---|---|
 | Thresholds are frozen | Never change a threshold, delete a failing test or narrow a test to pass **[A1]**. Thresholds written as "× Phase 0 value" become numbers when the user signs off Phase 0. |
-| Failure | Max 3 fix-and-rerun attempts per failing check and a wall-clock cap per phase. Then: work to local branch `wip/phase-N`, clean up, write `docs/verification/phase-N-FAILED.md`, **stop** (Phase 8 alone may be skipped) **[A1: c]**. |
+| Failure | Max 3 fix-and-rerun attempts per failing check and a wall-clock cap per phase. **Before stopping, an independent reviewer (a separate agent that didn't write the code or the test) classifies the failing check** as: (1) **flaky/environmental** (a timing blip, a transient process or network glitch): re-run, which doesn't use an attempt, at most twice; (2) **invalid test** (the test itself is wrong, e.g. a bad expected value or a harness bug): fix the test so it checks what this plan intends, at the same threshold, and record the before/after and the reasoning in the phase report; (3) **real failure**: counts as an attempt. Only real failures that exhaust attempts stop the workflow. Then: work to local branch `wip/phase-N`, clean up, write `docs/verification/phase-N-FAILED.md`, **stop** (Phase 8 alone may be skipped) **[A1]**. |
 | Cleanup | All generated data lives under a git-ignored `runs/phase-N/`. It's deleted when the phase ends, pass or fail. Each phase's exit check includes "`runs/phase-N/` is gone and `git status` is clean". What stays: code, tests, the report. Named exceptions are listed in the phase. |
 | Report | `docs/verification/phase-N.md`: goals, each check with its measured value and pass/fail, commands to reproduce, time taken, attempts used, small decisions made. Numbers are copied into the report before the data is deleted. |
 | Commit | One or more commits to `main` once the phase passes: code, tests, report. Never push. |
@@ -25,7 +25,7 @@ The plan an unattended multi-agent workflow executes to take Vespasian from an e
 | Regression | Every phase's exit also requires all earlier phases' fast tests to pass (target: whole fast suite under 5 minutes). |
 | One entry point | Each phase provides `verify phase-N` (one command) that runs its checks and writes a machine-readable pass/fail file the report is built from. |
 | Tooling | Python with `uv`; Node with `pnpm`, only for the Showdown engine side. |
-| Power | Measurements and training runs refuse to start on battery (checked with `pmset -g batt`). |
+| Power | The user keeps the Mac awake and charging; **nothing is built to manage sleep, battery or heat [A12]**. Every measurement logs the power source (`pmset -g batt`) and thermal state, so a number taken on battery can be spotted in the report. |
 | Training purity | The learner trains by self-play only. The random and max-damage bots are yardsticks; their games never enter training data. |
 | Seeds | Every game is replayable from its logged seed, teams and actions **[A14: b]**. |
 
@@ -45,7 +45,7 @@ Ordered by risk: what could sink the project is tested first.
 | 4 | Team generator and full encoder (closed-sheet ready) | Nonsense teams; silent input bugs; inputs that can't take closed sheets later | 14 h |
 | 5 | Full model and PPO in the real setup; second learning proof | The real-size system is too slow or doesn't learn | 44 h (3 attempts × 12 h training + build) |
 | 6 | League, gate, yardsticks, plateau | Versioning statistics wrong; old versions stop loading | 14 h |
-| 7 | Around-the-clock robustness | A crash, sleep or full disk kills a multi-week run | 10 h |
+| 7 | Around-the-clock robustness | A crash, corrupted checkpoint or full disk kills a multi-week run | 10 h |
 | 8 | Test page | Low; nothing depends on it | 10 h (skippable) |
 | 9 | Soak test and launch readiness | Slow leaks, heat, drift that only show after hours | 14 h (8 h soak) |
 
@@ -103,7 +103,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | Goal | Verification (pass/fail) |
 |---|---|
 | 1.1 Pinned engine runs the chosen format with open team sheets in several workers | 10,000 random-vs-random games: 100% finish, 0 crashes, 0 hangs (per-game watchdog), 0 rejected choices. Commit hash matches Phase 0's. |
-| 1.2 Legal-action list is exactly right (sequential slots **[A5: b]**, team preview as one of 90 combinations) | (a) Soundness: ≥ 50,000 decisions chosen uniformly from our list, 0 rejected by Showdown. (b) Completeness: at 5,000 sampled decision points, try every syntactically possible choice on a copy of the battle; the accepted set equals our list in 100% of cases. (c) Named scenario tests all pass: preview; forced switch; both slots forced to switch with one Pokémon left; both can't switch to the same Pokémon; mechanic usable once; trapped; move disabled or locked; out of PP; ally targeting; one Pokémon remaining. |
+| 1.2 Legal-action list is exactly right (**joint** choice over legal pairs of slot actions **[A5]**, team preview as one of 90 combinations). Pair rules enforced: both slots can't switch to the same Pokémon; the mechanic at most once per turn; a slot with no choice (fainted, recharging, locked) contributes its single forced option | (a) Soundness: ≥ 50,000 decisions chosen uniformly from our list, 0 rejected by Showdown. (b) Completeness: at 5,000 sampled decision points, try every syntactically possible choice on a copy of the battle; the accepted set equals our list in 100% of cases. (c) Named scenario tests all pass: preview; forced switch; both slots forced to switch with one Pokémon left; both can't switch to the same Pokémon; mechanic usable once; trapped; move disabled or locked; out of PP; ally targeting; one Pokémon remaining. |
 | 1.3 Each side receives only what it's allowed to see | Observation raw data is built only from that player's own view. Test: 200 pairs of games identical except for the opponent's hidden spread give byte-identical data at team preview. Open-sheet fields match the true team in 100% of 1,000 games. |
 | 1.4 Games are replayable | Same seed, teams and actions give an identical battle log, 200 of 200 games, including across a process restart. |
 | 1.5 Bridge is correct and survives failures | 1,000,000 round trips with 0 lost, duplicated or cross-wired messages (each reply checked against its game ID). Killing a worker mid-game (`kill -9`): its games are discarded, the worker is replaced, play continues within 10 s, no deadlock (10 of 10 trials). |
@@ -135,7 +135,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | Goal | Verification (pass/fail) |
 |---|---|
 | 2.1 The model can fit data at all | Trained on 512 fixed examples it reaches ≥ 99% action accuracy and value error (mean squared) ≤ 0.01. |
-| 2.2 PPO maths is right | Advantage calculation matches hand-computed values on 5 small cases (to 1e-6). Illegal actions get probability exactly 0. The probability of a two-slot choice equals the product of its two steps (to 1e-6). On a toy game with a known best strategy, run through the same trainer, it reaches ≥ 95% of the best possible score within its step budget. |
+| 2.2 PPO maths is right | Advantage calculation matches hand-computed values on 5 small cases (to 1e-6). Illegal actions and illegal pairs get probability exactly 0; probabilities over the legal pairs sum to 1 (to 1e-6). Report the largest and median number of legal pairs per decision seen in Phase 1's games. On a toy game with a known best strategy, run through the same trainer, it reaches ≥ 95% of the best possible score within its step budget. |
 | 2.3 The pipeline learns in the real engine (diagnostic) | A throwaway run trained **against the random bot** reaches ≥ 80% against it within 60 minutes. This only proves plumbing; its weights are discarded and never used, so the pure-zero self-play decision is untouched. |
 | 2.4 **Self-play learns** | One self-play run, ≤ 8 h, evaluated every 30 minutes (400 games per yardstick) and at the end (1,000 games per yardstick, both seats). Pass **[A6: b]**: ≥ 90% vs random **and** ≥ 55% vs max-damage. The run may end early once both hold at two evaluations in a row, then confirm on 1,000 games. |
 | 2.5 It's improving against itself, not just against bots | Final snapshot beats the snapshot from a quarter of the way through ≥ 55% over 1,000 games. |
@@ -239,7 +239,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 
 | Goal | Verification (pass/fail) |
 |---|---|
-| 5.1 Model as specified | Parameter count within the size chosen in B5 (inside 5–10M unless the user decided otherwise). Policy and value outputs present under those names. Forward and backward pass unit tests; legal-action masking exact; preview head outputs 90 options. |
+| 5.1 Model as specified | Parameter count within the size chosen in B5 (inside 5–10M unless the user decided otherwise). Policy and value outputs present under those names. Forward and backward pass unit tests; joint policy over legal action pairs **[A5]** with masking exact (illegal pairs probability 0); preview head outputs 90 options. |
 | 5.2 Batched inference is correct | Output for a position is the same alone or inside a batch of 512 (difference ≤ 1e-4, or ≤ 1e-2 at half precision). No reply ever goes to the wrong game (1,000,000 requests, each checked by ID). |
 | 5.3 End-to-end speed with the learner running | Sustained 30 minutes: decisions per second ≥ 0.70 × E₀. Memory < 12 GB and flat (growth < 5% over the last 20 minutes). |
 | 5.4 Accepts closed-sheet inputs | A 10-minute training run with the rules flag "closed" and unrevealed details marked unknown runs with finite losses and unchanged shapes. (Proves readiness only; says nothing about closed-sheet strength.) |
@@ -291,9 +291,9 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 
 ## Phase 7: around-the-clock robustness
 
-**Risk retired:** a multi-week run dying from a crash, sleep, a corrupted checkpoint or a full disk. Lower than the earlier risks because the techniques are well known, but it has to be proven before the soak test, which depends on it.
+**Risk retired:** a multi-week run dying from a crash, a corrupted checkpoint or a full disk. (Sleep, battery and heat are handled by the user, not built **[A12]**.) Lower than the earlier risks because the techniques are well known, but it has to be proven before the soak test, which depends on it.
 
-**Depends on:** Phase 6; A11, A12, A13, A14.
+**Depends on:** Phase 6; A11, A13, A14.
 
 | Goal | Verification (pass/fail) |
 |---|---|
@@ -301,20 +301,19 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | 7.2 **Resume restores everything** | Run 50 updates, kill, resume: model, optimiser state, update count, league, gate history, plateau count, opponent-choice statistics, yardstick history and run configuration hash all restored (compared field by field). Work lost ≤ one checkpoint interval **[A11: 10 min]**. No duplicated or skipped version numbers. Metrics continue without a gap in step numbers. |
 | 7.3 Any process can die | `kill -9` of each in turn (a Node worker, the inference process, the trainer, and the gate runner mid-check): automatic recovery within 60 s, 5 of 5 trials each. An interrupted gate check restarts from zero; no game is counted twice. |
 | 7.4 Supervisor behaves | Restarts with back-off; after 5 crashes in 10 minutes it stops and writes an alert file (tested with a deliberately crashing child). |
-| 7.5 The Mac stays awake | While the run is active `pmset -g assertions` shows the supervisor's sleep-prevention assertion; it disappears within 10 s of a clean stop. No `sudo`, no system settings changed. |
-| 7.6 Power and heat guards | With an injected power reading "battery, 25%": clean pause within one checkpoint interval; with "mains": resume. Reading real `pmset` output parses correctly. A throughput drop below 50% of the rolling norm for 15 minutes raises a logged alert. |
-| 7.7 Disk policy | Simulated 50 snapshots with 10 promotions: exactly the files in **[A13: b]** remain. Injected "free space < 20 GB": clean pause. Measured disk growth per training hour is in the report, with a 30-day projection. |
+| 7.6 Throughput alert | A throughput drop below 50% of the rolling norm for 15 minutes raises a logged alert, visible in `status` (monitoring only; nothing is paused or changed). |
+| 7.7 Disk policy | Simulated 50 snapshots with 10 promotions: exactly the files in **[A13]** remain. Injected "project disk use ≥ 50 GB" (the cap): clean pause, resumable. Measured disk growth per training hour is in the report, with a projection of how long the 50 GB cap lasts. |
 | 7.8 Monitoring | After a 15-minute run every series has data: gate results, yardstick win rates, losses, decisions per second, games per day, memory, thermal reading. A one-screen `status` command prints the current version, last gate result, plateau count, throughput and any alert. |
 | 7.9 One frozen run configuration | A single configuration file drives the run; its hash is stamped into every checkpoint; resuming with a different hash is refused unless explicitly overridden. |
 | 7.10 Reboot helper provided, not installed | A launchd agent file and a one-line install command exist and pass a syntax check (`plutil -lint`). Nothing is installed **[A11]**. |
 
-**Tests to write first:** kill-during-write test; resume field-comparison test; kill matrix; supervisor back-off test; injected power and disk guards; retention test; monitoring smoke test.
+**Tests to write first:** kill-during-write test; resume field-comparison test; kill matrix; supervisor back-off test; injected disk-cap guard; throughput-alert test; retention test; monitoring smoke test.
 
 **Proof-of-concept runs:** short runs of minutes each; about 2 h in total.
 
 **Exit criteria:** all rows pass.
 
-**Cleanup:** everything under `runs/phase-7/`; confirm no stray `caffeinate` or worker processes remain (`pgrep` returns nothing).
+**Cleanup:** everything under `runs/phase-7/`; confirm no stray worker processes remain (`pgrep` returns nothing).
 
 **If it can't pass:** blocking; the soak test is meaningless without it.
 
@@ -362,7 +361,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | 9.2 Throughput holds | Mean decisions/s in the final hour ≥ 85% of hour 2's; no single hour below 75% of hour 2's. Hour 2's mean ≥ 0.70 × E₀. |
 | 9.3 No memory leak | Total memory growth over the last 6 h < 50 MB per hour (fitted slope); peak < 12 GB; swap growth < 1 GB; memory pressure never "critical". |
 | 9.4 Heat | Thermal reading logged every minute; minimum reported speed limit recorded. Pass/fail is by 9.2 (throttling is expected on this machine; collapse is not). |
-| 9.5 Disk | Growth matches Phase 7's measured rate within ± 25%; 30-day projection uses < 50% of free disk. |
+| 9.5 Disk | Growth matches Phase 7's measured rate within ± 25%; 30-day projection stays under 25 GB (half the 50 GB cap **[A13]**). |
 | 9.6 Recovery under real load | One planned `kill -9` of the trainer at about hour 4 and one of a Node worker during a gate check: both recover automatically; work lost ≤ 10 minutes; counters consistent afterwards. |
 | 9.7 Gate and league live | ≥ 3 gate checks completed with full records; at least V1 promoted over V0; yardstick results logged for every snapshot. |
 | 9.8 It's learning on the full pool | Win rate vs random at the end of the soak ≥ 70% (1,000 games). A weak bar on purpose: the soak proves stability, Phase 5 proved learning. |
@@ -410,7 +409,7 @@ Written to `docs/verification/launch-readiness.md` with a link to the evidence f
 
 **Operations**
 - [ ] Checkpoint and resume proven under kills (Phase 7)
-- [ ] Sleep prevention, battery pause, disk guard, retention working (Phase 7)
+- [ ] Disk cap guard (50 GB) and retention working (Phase 7)
 - [ ] Monitoring and `status` command working (Phase 7)
 - [ ] 8-hour soak passed: throughput, memory, disk, recovery (Phase 9)
 

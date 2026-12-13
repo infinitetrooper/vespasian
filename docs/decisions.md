@@ -72,12 +72,31 @@ Everything we've agreed on so far, with the reason where it matters. All decisio
 | Node packages | `pnpm` |
 | Battle engine | Pokémon Showdown's simulator, run without a UI |
 
+## Build and run decisions (A1–A15)
+
+Answered on 2026-12-13. The questions and options are in [decisions-needed.md](decisions-needed.md) Section A.
+
+| ID | Decision | Choice |
+|---|---|---|
+| A1 | When a phase can't pass | Up to 3 fix-and-rerun attempts and a time cap per phase, then **stop** (only the test page, Phase 8, may be skipped). **Before stopping, an independent review checks whether the failing check is valid.** A flaky or environmental failure is re-run. A genuinely buggy test may be fixed, preserving its intent and threshold, and logged in the phase report. Only real failures stop the workflow. Thresholds are never loosened; failing tests are never deleted or narrowed. |
+| A2 | Build budget | Continuous, day and night, full proof budgets: Phase 2 ≤ 8 h and Phase 5 ≤ 12 h of training per attempt; 8 h soak test |
+| A3 | "Thin" Champions data | Written sufficiency test at Phase 0, the only stop point for data. Sufficient = a single-game doubles Champions format exists, ≥ 200,000 battles in the latest full month, per-Pokémon detail published, and the 100th Pokémon has ≥ 2,000 team appearances. After Phase 0 the data is frozen. |
+| A4 | Versions | Pin one Showdown commit and one usage-stats month at Phase 0, for the whole build and first run |
+| A5 | Two active Pokémon | **Joint**: one choice over every legal pair of actions per turn. Team preview: one choice among the 90 bring-4/lead-2 combinations. |
+| A6 | Learning proofs (build only) | Moderate. Phase 2: ≥ 90% vs random and ≥ 55% vs max-damage. Phase 5: ≥ 95% vs random and ≥ 65% vs max-damage. Both: beats its own quarter-way snapshot ≥ 55%, and win chance calibrated. |
+| A7 | Gate opponents | 1,000 games vs the current best; only if that passes, 1,000 vs each of up to 10 older versions (5 newest + 5 spread through history). Both seats equally; draws count half; training pauses during a check. |
+| A8 | Gate frequency | About every 2 hours of training, fixed as a number of updates from Phase 0's measurements |
+| A9 | Plateau | 12 failed gate checks in a row. Halts cleanly, stays resumable, deletes nothing. |
+| A10 | Opponent mix | 80% current self, 20% past versions weighted toward the ones it struggles against (uniform if the weighting fails its tests) |
+| A11 | Crash recovery | Safe checkpoint every 10 min; a supervisor restarts crashed processes; stops with an alert after 5 crashes in 10 min. A reboot helper is written but not installed. |
+| A12 | Sleep, battery, heat | **Nothing built for it.** The user keeps the Mac awake and charging. Checkpoints only. |
+| A13 | Disk | Keep every promoted version, the last 3 rolling checkpoints, all gate/yardstick results and metrics, full logs for 1 in 1,000 training games and 20 games per gate check; delete failed snapshots. **Cap: 50 GB of project disk use**; the run pauses cleanly if it reaches the cap. Estimated 150–650 MB a day, so roughly 2.5–12 months. |
+| A14 | Seeds | Every game replayable from its logged seed, teams and actions; fixed seed schedules for gate, yardstick and test games. Training isn't bit-for-bit repeatable. |
+| A15 | Test page | Minimal local web page: paste and save a team in Showdown export format, play a full game against the model on a random generated team, buttons for legal actions only, text battle log, model's win chance. Local only. |
+
 ## Open
 
 | Item | Status |
 |---|---|
-| ML framework: PyTorch vs MLX | Being benchmarked on the M1; you decide from the results |
-| Plateau definition | How many failed gate checks in a row count as a plateau |
-| Champions format | Confirm which format has the most data, whether it's enough, and which battle mechanic it uses |
-| Opponent mix in self-play | Current self vs past versions; to tune during training |
+| B1–B8 | Decided after Phase 0's data report (see [decisions-needed.md](decisions-needed.md) Section B), including PyTorch vs MLX (B6) and which Champions format (B1) |
 | In-match tool design | Deferred |
