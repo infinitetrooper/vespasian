@@ -103,6 +103,7 @@ See [decisions-needed.md](decisions-needed.md) Section C for the options behind 
 | C1 | Hidden information in the legal-action list | **Player view only.** The action list is built only from what the player is shown. An `[Unavailable choice]` refusal is new information and the model chooses again. Checks 1.1, 1.2a and 8.3 read "0 invalid choices; unavailable refusals handled and counted". |
 | C2 | Turn limit, draws, discount | **150-turn cap; a capped game or tie is a draw worth 0.5 to both; discount fixed at 1** (not tunable), so the value stays a true win chance. Draw/cap rate logged, alert (not stop) above 1%. |
 | C3 | Max-damage yardstick bot | **Smarter bot:** each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; spread moves count damage to its partner against), prefers certain KOs, avoids two Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as possible, never switches by choice, uses only player-visible information. Random bot = uniform over the legal list. Frozen as yardstick v1. |
+| C4 | How moves are chosen outside training | **Trimmed dice** for gate checks, learning proofs, yardstick games, final tests and the test page: drop options under 5% of the favourite's probability, rescale, then sample. Frozen league opponents play the same way. Training uses full sampling. Top-choice win rate vs the bots is logged as information only. Test page has a 'top choice only' switch. |
 
 ## Open
 
