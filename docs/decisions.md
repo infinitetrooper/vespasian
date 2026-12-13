@@ -7,8 +7,8 @@ Everything we've agreed on so far, with the reason where it matters. All decisio
 | Decision | Choice | Notes |
 |---|---|---|
 | Battle type | VGC doubles | Not singles. |
-| Regulation | Pokémon Champions, whichever Champions format on Showdown has the most data | If there's too little usage data (or none), **stop and ask**. No automatic fallback. |
-| Pokémon pool | Top ~100 by usage | |
+| Regulation | Pokémon Champions, whichever Champions format on Showdown has the most data | **B1, decided 2026-12-13: VGC 2026 Reg M-C** (`gen9championsvgc2026regmc`, Bo1). It passed the A3 data test (1,063,949 battles in Nov 2026). The newer Reg M-D had no stats yet; no plan to move to it. |
+| Pokémon pool | Top ~100 by usage | **B4, decided 2026-12-13: top 100 species.** A Mega counts as part of its base species (it's an item choice), so the pool is ranked by species, not by Smogon's separate Mega entries. Ranked from the B3 stats. |
 | Match format | Single games (Bo1) | Best-of-3 sets are out of scope for now. |
 | Team preview | The model decides which 4 to bring and which 2 to lead | |
 
@@ -16,7 +16,7 @@ Everything we've agreed on so far, with the reason where it matters. All decisio
 
 | Decision | Choice | Notes |
 |---|---|---|
-| Team sheets | **Open team sheets** for the first training run | Both sides see species, items, abilities, moves and the battle-mechanic choice (e.g. Tera type / Mega). Stat spreads stay hidden. |
+| Team sheets | **Open team sheets** for the first training run | Both sides see species, items, abilities and moves. The only mechanic is Mega Evolution, shown through the held Mega Stone. Stat spreads (Stat Points **and nature**) stay hidden. **B2, decided 2026-12-13:** Showdown's Champions sheet shows nature, so a filter removes the opponent's nature from the sheet. |
 | Closed team sheets | Possibly a later training run, once there's a good open-sheet model | It would continue from the open-sheet model, with a mix of open and closed games so it doesn't forget open-sheet play. |
 | Input ready for closed sheets | **Yes, from day one** | Every opponent detail gets a known/unknown marker, plus a revealed-so-far record and a rules flag. During open-sheet training the markers are always "known". Why: adding inputs later works (OpenAI Five's "surgery"), but costs tooling, every stored past version has to be patched too, and a patched model plateaued below one built for the final setup. |
 
@@ -24,7 +24,7 @@ Everything we've agreed on so far, with the reason where it matters. All decisio
 
 | Decision | Choice | Notes |
 |---|---|---|
-| Team source | Built from Showdown usage stats | If the data isn't detailed enough, we build a generator that makes sensible teams from those stats. |
+| Team source | Built from Showdown usage stats | **B3, decided 2026-12-13:** rating cutoff **1500**, a **3-month blend (Sep, Oct, Nov 2026)** weighted by battles. Teams sampled from the detailed (chaos) distributions and checked legal by Showdown, with simple rules only where data is thin. |
 | Stat spreads | Mostly sampled from usage stats, plus a small share of unusual/random ones | So the model doesn't assume every opponent is standard. |
 
 ## Training
@@ -81,7 +81,7 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 | A1 | When a phase can't pass | Up to 3 fix-and-rerun attempts and a time cap per phase, then **stop** (only the test page, Phase 8, may be skipped). **Before stopping, an independent review checks whether the failing check is valid.** A flaky or environmental failure is re-run. A genuinely buggy test may be fixed, preserving its intent and threshold, and logged in the phase report. Only real failures stop the workflow. Thresholds are never loosened; failing tests are never deleted or narrowed. |
 | A2 | Build budget | Continuous, day and night, full proof budgets: Phase 2 ≤ 8 h and Phase 5 ≤ 12 h of training per attempt; 8 h soak test |
 | A3 | "Thin" Champions data | Written sufficiency test at Phase 0, the only stop point for data. Sufficient = a single-game doubles Champions format exists, ≥ 200,000 battles in the latest full month, per-Pokémon detail published, and the 100th Pokémon has ≥ 2,000 team appearances. After Phase 0 the data is frozen. |
-| A4 | Versions | Pin one Showdown commit and one usage-stats month at Phase 0, for the whole build and first run |
+| A4 | Versions | Pin one Showdown commit and the usage stats at Phase 0, for the whole build and first run. Pinned: Showdown `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`; stats = Sep–Nov 2026 blend (B3). |
 | A5 | Two active Pokémon | **Joint**: one choice over every legal pair of actions per turn. Team preview: one choice among the 90 bring-4/lead-2 combinations. |
 | A6 | Learning proofs (build only) | Moderate. Phase 2: ≥ 90% vs random and ≥ 55% vs max-damage. Phase 5: ≥ 95% vs random and ≥ 65% vs max-damage. Both: beats its own quarter-way snapshot ≥ 55%, and win chance calibrated. |
 | A7 | Gate opponents | 1,000 games vs the current best; only if that passes, 1,000 vs each of up to 10 older versions (5 newest + 5 spread through history). Played as **team-swapped pairs** (500 team pairs × 2, teams reversed in the second game) so team strength cancels and only piloting is measured; the same applies to yardstick measurements and learning proofs. Draws count half; training pauses during a check. |
@@ -99,5 +99,6 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 | Item | Status |
 |---|---|
 | B6 | **Decided 2026-12-13: PyTorch** on the Mac's GPU (MPS), fp16 mixed precision + `torch.compile`, model **~5M parameters** (the low end of the agreed 5–10M). See [framework-recommendation.md](framework-recommendation.md). |
-| B1–B5, B7, B8 | Decided after Phase 0's data report (see [decisions-needed.md](decisions-needed.md) Section B), including which Champions format (B1) |
+| B1–B4 | **Decided 2026-12-13** (see Game and format, Information, Teams above). Mechanic confirmed: Mega Evolution only, once per side per battle; at most one Mega per turn across both slots. |
+| B5, B7, B8 | Decided after Phase 0's measurement report (see [decisions-needed.md](decisions-needed.md) Section B) |
 | In-match tool design | Deferred |
