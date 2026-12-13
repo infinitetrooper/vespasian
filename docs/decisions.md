@@ -94,6 +94,16 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 | A14 | Seeds | Every game replayable from its logged seed, teams and actions; fixed seed schedules for gate, yardstick and test games. Training isn't bit-for-bit repeatable. |
 | A15 | Test page | Minimal local web page: paste and save a team in Showdown export format, play a full game against the model on a random generated team, buttons for legal actions only, text battle log, model's win chance. Local only. |
 
+## Full-plan review decisions (Section C)
+
+See [decisions-needed.md](decisions-needed.md) Section C for the options behind each answer.
+
+| # | Topic | Decision (2026-12-14) |
+|---|---|---|
+| C1 | Hidden information in the legal-action list | **Player view only.** The action list is built only from what the player is shown. An `[Unavailable choice]` refusal is new information and the model chooses again. Checks 1.1, 1.2a and 8.3 read "0 invalid choices; unavailable refusals handled and counted". |
+| C2 | Turn limit, draws, discount | **150-turn cap; a capped game or tie is a draw worth 0.5 to both; discount fixed at 1** (not tunable), so the value stays a true win chance. Draw/cap rate logged, alert (not stop) above 1%. |
+| C3 | Max-damage yardstick bot | **Smarter bot:** each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; spread moves count damage to its partner against), prefers certain KOs, avoids two Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as possible, never switches by choice, uses only player-visible information. Random bot = uniform over the legal list. Frozen as yardstick v1. |
+
 ## Open
 
 | Item | Status |
