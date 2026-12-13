@@ -98,5 +98,6 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 
 | Item | Status |
 |---|---|
-| B1–B8 | Decided after Phase 0's data report (see [decisions-needed.md](decisions-needed.md) Section B), including PyTorch vs MLX (B6) and which Champions format (B1) |
+| B6 | **Decided 2026-12-13: PyTorch** on the Mac's GPU (MPS), fp16 mixed precision + `torch.compile`, model **~5M parameters** (the low end of the agreed 5–10M). See [framework-recommendation.md](framework-recommendation.md). |
+| B1–B5, B7, B8 | Decided after Phase 0's data report (see [decisions-needed.md](decisions-needed.md) Section B), including which Champions format (B1) |
 | In-match tool design | Deferred |
