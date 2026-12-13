@@ -84,7 +84,7 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 | A4 | Versions | Pin one Showdown commit and one usage-stats month at Phase 0, for the whole build and first run |
 | A5 | Two active Pokémon | **Joint**: one choice over every legal pair of actions per turn. Team preview: one choice among the 90 bring-4/lead-2 combinations. |
 | A6 | Learning proofs (build only) | Moderate. Phase 2: ≥ 90% vs random and ≥ 55% vs max-damage. Phase 5: ≥ 95% vs random and ≥ 65% vs max-damage. Both: beats its own quarter-way snapshot ≥ 55%, and win chance calibrated. |
-| A7 | Gate opponents | 1,000 games vs the current best; only if that passes, 1,000 vs each of up to 10 older versions (5 newest + 5 spread through history). Both seats equally; draws count half; training pauses during a check. |
+| A7 | Gate opponents | 1,000 games vs the current best; only if that passes, 1,000 vs each of up to 10 older versions (5 newest + 5 spread through history). Played as **team-swapped pairs** (500 team pairs × 2, teams reversed in the second game) so team strength cancels and only piloting is measured; the same applies to yardstick measurements and learning proofs. Draws count half; training pauses during a check. |
 | A8 | Gate frequency | About every 2 hours of training, fixed as a number of updates from Phase 0's measurements |
 | A9 | Plateau | 12 failed gate checks in a row. Halts cleanly, stays resumable, deletes nothing. |
 | A10 | Opponent mix | 80% current self, 20% past versions weighted toward the ones it struggles against (uniform if the weighting fails its tests) |

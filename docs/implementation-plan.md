@@ -29,6 +29,7 @@ The plan an unattended multi-agent workflow executes to take Vespasian from an e
 | Power | The user keeps the Mac awake and charging; **nothing is built to manage sleep, battery or heat [A12]**. Every measurement logs the power source (`pmset -g batt`) and thermal state, so a number taken on battery can be spotted in the report. |
 | Training purity | The learner trains by self-play only. The random and max-damage bots are yardsticks; their games never enter training data. |
 | Seeds | Every game is replayable from its logged seed, teams and actions **[A14: b]**. |
+| Paired games | Every evaluation between two players (gate checks, yardstick measurements, learning proofs, same-vs-same checks) is played as **team-swapped pairs**: draw a team pair (X, Y), play A-with-X vs B-with-Y, then A-with-Y vs B-with-X, so team strength cancels and only piloting (including team preview) is measured. N games = N/2 distinct team pairs, each played exactly twice with teams swapped, with P1/P2 sides alternated as well. Team pairs come from the same generator and seed schedule as training [A14]. Decided by the user 2026-12-13. |
 
 ### End point
 The workflow ends when Phase 9 passes and `docs/verification/launch-readiness.md` is complete. **It does not launch the final run.**
@@ -108,7 +109,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | 1.3 Each side receives only what it's allowed to see | Observation raw data is built only from that player's own view. Test: 200 pairs of games identical except for the opponent's hidden spread give byte-identical data at team preview. Open-sheet fields match the true team in 100% of 1,000 games. |
 | 1.4 Games are replayable | Same seed, teams and actions give an identical battle log, 200 of 200 games, including across a process restart. |
 | 1.5 Bridge is correct and survives failures | 1,000,000 round trips with 0 lost, duplicated or cross-wired messages (each reply checked against its game ID). Killing a worker mid-game (`kill -9`): its games are discarded, the worker is replaced, play continues within 10 s, no deadlock (10 of 10 trials). |
-| 1.6 Yardstick bots exist and behave as specified | Random bot: action frequencies uniform over the legal list (chi-square p > 0.01 on 10,000 decisions at fixed states). Max-damage bot: 20 hand-built positions with a known best-damage answer, 20 of 20 correct. Sanity: random vs random = 50% ± 4% over 1,000 games; max-damage beats random ≥ 80% over 1,000 games; both results unchanged within ± 4% when seats are swapped. |
+| 1.6 Yardstick bots exist and behave as specified | Random bot: action frequencies uniform over the legal list (chi-square p > 0.01 on 10,000 decisions at fixed states). Max-damage bot: 20 hand-built positions with a known best-damage answer, 20 of 20 correct. Sanity: random vs random = 50% ± 4% over 1,000 games; max-damage beats random ≥ 80% over 1,000 games; both results unchanged within ± 4% between the two halves of the team-swapped pairs. |
 | 1.7 Throughput through the bridge | With a do-nothing Python policy, sustained for 20 minutes: ≥ 0.70 × S₀. Memory growth over the last 15 minutes < 5%. |
 
 **Tests to write first:** scenario tests for 1.2c; the soundness and completeness harnesses (1.2a, b); the hidden-information pair test (1.3); replay test (1.4); bridge echo and kill tests (1.5); bot unit tests (1.6); a throughput benchmark with a threshold (1.7).
@@ -138,12 +139,12 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | 2.1 The model can fit data at all | Trained on 512 fixed examples it reaches ≥ 99% action accuracy and value error (mean squared) ≤ 0.01. |
 | 2.2 PPO maths is right | Advantage calculation matches hand-computed values on 5 small cases (to 1e-6). Illegal actions and illegal pairs get probability exactly 0; probabilities over the legal pairs sum to 1 (to 1e-6). Report the largest and median number of legal pairs per decision seen in Phase 1's games. On a toy game with a known best strategy, run through the same trainer, it reaches ≥ 95% of the best possible score within its step budget. |
 | 2.3 The pipeline learns in the real engine (diagnostic) | A throwaway run trained **against the random bot** reaches ≥ 80% against it within 60 minutes. This only proves plumbing; its weights are discarded and never used, so the pure-zero self-play decision is untouched. |
-| 2.4 **Self-play learns** | One self-play run, ≤ 8 h, evaluated every 30 minutes (400 games per yardstick) and at the end (1,000 games per yardstick, both seats). Pass **[A6: b]**: ≥ 90% vs random **and** ≥ 55% vs max-damage. The run may end early once both hold at two evaluations in a row, then confirm on 1,000 games. |
+| 2.4 **Self-play learns** | One self-play run, ≤ 8 h, evaluated every 30 minutes (400 games per yardstick) and at the end (1,000 games per yardstick as 500 team-swapped pairs). Pass **[A6: b]**: ≥ 90% vs random **and** ≥ 55% vs max-damage. The run may end early once both hold at two evaluations in a row, then confirm on 1,000 games. |
 | 2.5 It's improving against itself, not just against bots | Final snapshot beats the snapshot from a quarter of the way through ≥ 55% over 1,000 games. |
 | 2.6 Win chance means something | On ≥ 20,000 held-out self-play positions, predicted win chance in 10 bins versus actual result: average gap ≤ 0.08. |
 | 2.7 Healthy training | No NaN or infinite values; policy randomness on non-forced decisions stays above 0.1 nats; self-play win rate between seats is 50% ± 4%. |
 
-**Tests to write first:** 2.1 and 2.2 as unit tests; evaluation harness with seat swapping and a binomial confidence interval; calibration calculation tested on synthetic data with a known answer; the toy game.
+**Tests to write first:** 2.1 and 2.2 as unit tests; evaluation harness that plays team-swapped pairs (with a test that every team pair appears exactly twice, teams reversed) and a binomial confidence interval; calibration calculation tested on synthetic data with a known answer; the toy game.
 
 **Proof-of-concept runs:** 2.3 (≤ 1 h) and 2.4 (≤ 8 h per attempt, up to 3 attempts).
 
@@ -244,7 +245,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 | 5.2 Batched inference is correct | Output for a position is the same alone or inside a batch of 512 (difference ≤ 1e-4, or ≤ 1e-2 at half precision). No reply ever goes to the wrong game (1,000,000 requests, each checked by ID). |
 | 5.3 End-to-end speed with the learner running | Sustained 30 minutes: decisions per second ≥ 0.70 × E₀. Memory < 12 GB and flat (growth < 5% over the last 20 minutes). |
 | 5.4 Accepts closed-sheet inputs | A 10-minute training run with the rules flag "closed" and unrevealed details marked unknown runs with finite losses and unchanged shapes. (Proves readiness only; says nothing about closed-sheet strength.) |
-| 5.5 **Self-play learns in the real setup** | Reduced pool (top ~25 Pokémon, teams from the real generator), full encoder with facts, full-size model, self-play with frozen earlier snapshots. ≤ 12 h. Final evaluation 1,000 games per yardstick, both seats. Pass **[A6: b]**: ≥ 95% vs random **and** ≥ 65% vs max-damage (yardstick v1). |
+| 5.5 **Self-play learns in the real setup** | Reduced pool (top ~25 Pokémon, teams from the real generator), full encoder with facts, full-size model, self-play with frozen earlier snapshots. ≤ 12 h. Final evaluation 1,000 games per yardstick as 500 team-swapped pairs. Pass **[A6: b]**: ≥ 95% vs random **and** ≥ 65% vs max-damage (yardstick v1). |
 | 5.6 Improving against itself | Final snapshot beats the quarter-way snapshot ≥ 55% over 1,000 games. |
 | 5.7 Calibration and health | Same as 2.6 and 2.7 (calibration gap ≤ 0.08; no NaN; policy randomness > 0.1 nats; seat balance 50% ± 4%). |
 
@@ -268,7 +269,7 @@ An investigation that fails its trust check after 3 attempts is reported as "inc
 
 | Goal | Verification (pass/fail) |
 |---|---|
-| 6.1 Gate rule is implemented exactly | Unit tests at the boundaries over 1,000 games: 549.5 wins vs best fails, 550 passes; 449.5 vs an older version fails, 450 passes; draws count as half; both seats played equally; older-version selection follows **[A7: b]** for league sizes 1, 2, 11 and 40. |
+| 6.1 Gate rule is implemented exactly | Unit tests at the boundaries over 1,000 games: 549.5 wins vs best fails, 550 passes; 449.5 vs an older version fails, 450 passes; draws count as half; every check is 500 team-swapped pairs (test: each team pair appears exactly twice with teams reversed and P1/P2 alternated); older-version selection follows **[A7: b]** for league sizes 1, 2, 11 and 40. |
 | 6.2 **Gate statistics behave as intended** | Simulation with coin-flip players of known strength, 100,000 trials each: at a true 50% the challenger is promoted in ≤ 0.2% of checks; at 55%, in 45–55%; at 60%, in ≥ 99.9%. Margin of error at 1,000 games confirmed as ± 3.1% (95%). |
 | 6.3 Same-versus-same on the real engine | One checkpoint against itself, 5 checks of 1,000 games: every result within 46–54%; never promoted. |
 | 6.4 **League compatibility** | Each stored version carries: schema version, model configuration, Showdown commit, yardstick version, training step. A saved version loaded in a fresh process reproduces its outputs on 100 fixed positions (difference ≤ 1e-5). Loading a version with a mismatched schema fails with a clear message rather than playing wrongly. A tiny "golden" version file is committed as a test fixture and must load and play a full game in every later phase. |
