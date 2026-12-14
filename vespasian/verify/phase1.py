@@ -383,11 +383,35 @@ class Phase1:
         m["examples"] = (r.get("examples") or [])[:3]
         return ok, m, {"points": r["points"]}, {"completeness": s}, {}
 
+    # The plan's 12 named scenarios (1.2c), each matched to the passing test(s) that cover it by the start of
+    # the test's name. Added at the Phase 1 close review (2026-12-15): 1.2c also requires every named scenario
+    # to be among the passing tests, not only a count of at least 12.
+    SCENARIOS_1_2C = {
+        "preview": "scenario: preview",
+        "forced switch": "scenario: forced switch",
+        "both slots forced to switch with one Pokémon left": "scenario: both slots forced to switch with one Pokémon left",
+        "both can't switch to the same Pokémon": "scenario: both slots cannot switch to the same Pokémon",
+        "Mega usable once": "scenario: Mega usable once",
+        "trapped by a revealed effect": "scenario: trapped by a revealed effect",
+        "trapped by an unrevealed effect": "scenario: trapped by an unrevealed effect",
+        "move disabled or locked": "scenario: move disabled or locked",
+        "move blocked by an unrevealed effect": "scenario: move blocked by an unrevealed effect",
+        "out of PP": "scenario: out of PP",
+        "ally targeting": "scenario: ally targeting",
+        "one Pokémon remaining": "scenario: both slots forced to switch with one Pokémon left, then one Pokémon remaining",
+    }
+
     def c_1_2c(self):
         r = self.node_tests("engine/test/scenarios.test.js", "^scenario:")
-        ok = r["returncode"] == 0 and r["fail"] == 0 and r["tests"] >= THRESHOLDS["1.2c"]["scenarios"]
+        passed = r["passed"] or []
+        covered = {name: [t for t in passed if t.startswith(prefix)] for name, prefix in self.SCENARIOS_1_2C.items()}
+        missing = sorted(name for name, tests in covered.items() if not tests)
+        ok = (r["returncode"] == 0 and r["fail"] == 0 and r["tests"] >= THRESHOLDS["1.2c"]["scenarios"]
+              and len(self.SCENARIOS_1_2C) == THRESHOLDS["1.2c"]["scenarios"] and not missing)
         return ok, {"tests": r["tests"], "pass": r["pass"], "fail": r["fail"], "passed": r["passed"],
-                    "failed": r["failed"], "note": "12 named scenarios in 14 tests (two C1 scenarios are also "
+                    "failed": r["failed"], "scenarios_named": len(self.SCENARIOS_1_2C),
+                    "scenarios_covered": len(self.SCENARIOS_1_2C) - len(missing), "scenarios_missing": missing,
+                    "note": f"12 named scenarios in {r['tests']} tests (two C1 scenarios are also "
                     "run through Game and decide(); 'one Pokémon remaining' is the second half of the "
                     "both-forced test)", "command": r["command"], "tail": r["tail"]}, {"tests": r["tests"]}, {}, {}
 

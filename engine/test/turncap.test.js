@@ -96,6 +96,9 @@ test('1.8a case 4: an engine tie on the 150th turn is counted once', () => {
 	const {g, ends} = scriptedGame({seed: 4, preview: 'team 1234', turnChoice: 'move 2, move 2', beforeTurn: refill, patch: tieAt(150)});
 	assert.equal(ends.length, 1, 'one result, not a tie plus a cap');
 	assert.ok(['tie', 'turncap'].includes(g.result.reason));
+	// Added 2026-12-15 (Phase 1 close review): decisions.md row "Turn cap by Showdown's own tie (U1)" says
+	// an engine tie on turn 150 is recorded once, as a tie; this pins that wording.
+	assert.equal(g.result.reason, 'tie', 'an engine tie on the cap turn is recorded as a tie');
 	assertDraw(g.result, g.result.reason, 150);
 	assert.equal(g.result.score.p1 + g.result.score.p2, 1);
 });
