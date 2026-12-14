@@ -1,0 +1,12 @@
+[project]
+name = "vespasian"
+version = "0.0.0"
+description = "Self-play PPO agent for Pokemon Champions VGC doubles"
+requires-python = ">=3.15"
+dependencies = [
+    "torch==2.15.0",
+    "numpy",
+]
+
+[tool.uv]
+package = false

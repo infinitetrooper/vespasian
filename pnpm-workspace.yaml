@@ -1,0 +1,8 @@
+# pnpm 11+ reads its own settings from here, not from .npmrc.
+# Keep the store, metadata cache and state inside the project.
+storeDir: .pnpm-store
+cacheDir: .cache/pnpm
+allowBuilds:
+  esbuild: true
+  better-sqlite3: false
+  sqlite3: false
