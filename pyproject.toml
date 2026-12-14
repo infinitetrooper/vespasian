@@ -10,3 +10,14 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Fast suite (Phase 1 on): Python tests live in tests/, the Python package in vespasian/.
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

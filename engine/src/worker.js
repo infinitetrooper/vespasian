@@ -1,0 +1,413 @@
+'use strict';
+// Simulator worker (checks 1.5, 1.7): a TCP client of the Python bridge (vespasian/bridge/server.py).
+//
+// usage: node engine/src/worker.js '<json config>'
+//   config: {mode: 'play' | 'echo', worker (index 0-7), gen (incarnation of that slot), host, port,
+//            seed (32-bit integer), games (games or echo slots in flight), teams (team pool size, play),
+//            quota (echo: requests to issue), fault (echo: null | 'drop' | 'duplicate' | 'crosswire'),
+//            faultEvery (echo, default 1000), lostMs (a request with no reply after this long is lost),
+//            statsEveryMs (default 1000), watchdogMs (play: per-game wall-clock watchdog, default 60000)}
+//
+// Frames (engine/src/protocol.js). Worker -> Python:
+//   {t:'hello', w, gen, pid, mode}            once, on connect
+//   {t:'ready', w, gen, setupMs, teamStats}   after the team pool is built (play) / at once (echo)
+//   {t:'begin', w, g}                         a game started (play)
+//   {t:'decide', w, g, s, q, f, kind, view, request, actions}
+//        a decision with more than one legal option. q is a sequence number unique within this worker
+//        incarnation (strictly increasing); f = decisions answered locally (one legal option) since this
+//        worker's previous frame; view = the player's new view lines since its previous decide for this
+//        game; request = Showdown's request for that side (what the player is shown); actions = the legal
+//        list's choice strings. (Echo mode sends the same shape with synthetic content.)
+//   {t:'end', w, g, f, reason, result, decisions}   a game finished ('win'|'tie'|'turncap') or was
+//        discarded ('crash'|'hang'|'lost')
+//   {t:'stats', w, gen, f, c, rss, heapUsed, heapTotal, external, sockBuffered, pending, games, resolved}
+//                                             every statsEveryMs; c = cumulative counters; the rest are
+//                                             memory and queue sizes (diagnostics for check 1.7b)
+//   {t:'done', w, gen, f, c}                  echo: every request issued has been answered or declared lost
+// Python -> worker:
+//   {t:'go'}                                  start (play: games; echo: requests)
+//   {t:'act', w, g, s, q, a}                  the reply to decide q: index a into its actions
+//   {t:'stop'}                                finish: send final stats and exit
+//
+// Every reply is checked against the outstanding request with the same q: its game id and side must
+// match and its index must be in range. No outstanding request with that q: 'duplicated' if q was
+// answered before, otherwise 'crosswired'. Wrong game or side: 'crosswired'. A request with no reply
+// after lostMs: 'lost' (play: its game is discarded).
+//
+// Decisions are counted as Phase 0 counted S0 (tools/phase0/inv05_worker.js): every choice sent to the
+// battle by either side, forced (single-option) ones and refused attempts included. Forced decisions
+// are answered here and never cross the bridge (agreed default); `bridged` counts the others.
+//
+// Echo mode planted faults (negative controls for check 1.5c), applied to the reply path once per
+// faultEvery replies: 'drop' discards a reply; 'duplicate' processes a reply twice; 'crosswire' hands a
+// reply to another outstanding game.
+
+const net = require('net');
+const {performance} = require('perf_hooks');
+const {encode, FrameDecoder} = require('./protocol');
+
+const cfg = JSON.parse(process.argv[2] || '{}');
+const W = cfg.worker | 0;
+const GEN = cfg.gen | 0;
+const MODE = cfg.mode || 'play';
+const IN_FLIGHT = cfg.games || 32;
+const LOST_MS = cfg.lostMs || (MODE === 'echo' ? 5000 : 30000);
+const STATS_MS = cfg.statsEveryMs || 1000;
+const WATCHDOG_MS = cfg.watchdogMs || 60000;
+const FAULT = cfg.fault || null;
+const FAULT_EVERY = cfg.faultEvery || 1000;
+const MAX_DECISIONS_PER_GAME = 20000;
+
+const C = {
+	decisions: 0, forced: 0, bridged: 0, refusedUnavailable: 0, refusedInvalid: 0,
+	gamesStarted: 0, gamesFinished: 0, draws: 0, turncaps: 0, crashes: 0, hangs: 0,
+	issued: 0, replies: 0, ok: 0, lost: 0, duplicated: 0, crosswired: 0, badIndex: 0, faultsPlanted: 0,
+};
+let forcedSinceFrame = 0;
+let q = 0;
+const pending = new Map(); // q -> {g, s, sentAt, n, ...}
+const resolved = new Map(); // recently answered q -> {g, s} (bounded; for duplicate vs cross-wired)
+const RESOLVED_KEEP = 65536;
+let sock = null;
+let running = false;
+let stopping = false;
+const outQueue = [];
+let flushScheduled = false;
+
+// ------------------------------------------------------------------ socket
+function send(obj) {
+	if (obj.t !== 'hello') {
+		obj.f = forcedSinceFrame;
+		forcedSinceFrame = 0;
+	}
+	outQueue.push(encode(obj));
+	if (!flushScheduled) {
+		flushScheduled = true;
+		setImmediate(flush);
+	}
+}
+function flush() {
+	flushScheduled = false;
+	if (!outQueue.length || !sock) return;
+	const buf = outQueue.length === 1 ? outQueue[0] : Buffer.concat(outQueue);
+	outQueue.length = 0;
+	sock.write(buf);
+}
+
+function sendStats(t = 'stats') {
+	const m = process.memoryUsage();
+	send({t, w: W, gen: GEN, c: {...C}, rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal,
+		external: m.external, sockBuffered: sock ? sock.writableLength : 0, pending: pending.size,
+		games: games.size, resolved: resolved.size});
+}
+
+function finishAndExit(code = 0) {
+	stopping = true;
+	running = false;
+	sendStats('stats');
+	flush();
+	if (sock) sock.end(() => process.exit(code));
+	setTimeout(() => process.exit(code), 2000).unref();
+}
+
+// ------------------------------------------------------------------ reply checking (both modes)
+function takeReply(m) {
+	C.replies++;
+	const p = pending.get(m.q);
+	if (!p) {
+		// No outstanding request with this q. A second reply to a request already answered (same game
+		// and side) is duplicated; anything else (another game's ids, or a q never issued) is cross-wired.
+		// Past the bounded memory, any q already issued counts as duplicated.
+		const r = resolved.get(m.q);
+		if (r) {
+			if (r.g === m.g && r.s === m.s) C.duplicated++;
+			else C.crosswired++;
+		} else if (Number.isInteger(m.q) && m.q >= 1 && m.q <= q) {
+			C.duplicated++;
+		} else {
+			C.crosswired++;
+		}
+		return null;
+	}
+	if (p.g !== m.g || p.s !== m.s || m.w !== W) {
+		C.crosswired++;
+		return null;
+	}
+	if (!(Number.isInteger(m.a) && m.a >= 0 && m.a < p.n)) {
+		C.badIndex++;
+		return null;
+	}
+	pending.delete(m.q);
+	resolved.set(m.q, {g: p.g, s: p.s});
+	if (resolved.size > RESOLVED_KEEP) resolved.delete(resolved.keys().next().value);
+	C.ok++;
+	return p;
+}
+
+// ------------------------------------------------------------------ echo mode
+let echoSlots = null;
+let faultCounter = 0;
+let doneSent = false;
+
+function echoIssue(slot) {
+	if (!running || C.issued >= cfg.quota) return;
+	const n = 2 + ((slot.k * 7 + C.issued) % 63);
+	const actions = [];
+	for (let i = 0; i < n; i++) actions.push(`move ${1 + (i % 4)} ${1 + (i % 2)}, move ${1 + ((i >> 2) % 4)} ${-1 - (i % 2)}`);
+	const myQ = ++q;
+	slot.gen++;
+	const g = `e${W}.${GEN}.${slot.k}.${slot.gen}`;
+	const s = (slot.gen & 1) ? 'p1' : 'p2';
+	pending.set(myQ, {g, s, n, sentAt: performance.now(), slot});
+	C.issued++;
+	send({t: 'decide', w: W, g, s, q: myQ, kind: 'move', view: [`|echo|${W}|${myQ}`],
+		request: {echo: true, rqid: myQ, side: {id: s}}, actions});
+}
+
+function echoMaybeDone() {
+	if (!doneSent && C.issued >= cfg.quota && pending.size === 0) {
+		doneSent = true;
+		send({t: 'done', w: W, gen: GEN, c: {...C}});
+	}
+}
+
+function echoOnReply(m) {
+	faultCounter++;
+	const planted = FAULT && faultCounter % FAULT_EVERY === FAULT_EVERY >> 1;
+	if (planted) {
+		C.faultsPlanted++;
+		if (FAULT === 'drop') return; // the reply never arrives
+		if (FAULT === 'duplicate') echoHandle(m); // the same reply arrives twice
+		if (FAULT === 'crosswire') {
+			// the reply is handed to a different outstanding game
+			for (const [oq, p] of pending) {
+				if (oq !== m.q) { m = {...m, g: p.g, s: p.s}; break; }
+			}
+		}
+	}
+	echoHandle(m);
+}
+function echoHandle(m) {
+	const p = takeReply(m);
+	if (p) echoIssue(p.slot);
+	echoMaybeDone();
+}
+
+function echoStart() {
+	echoSlots = [];
+	for (let k = 0; k < IN_FLIGHT; k++) echoSlots.push({k, gen: 0});
+	for (const slot of echoSlots) echoIssue(slot);
+	echoMaybeDone();
+}
+
+// ------------------------------------------------------------------ play mode
+let Game, TeamSource, Rng, Teams;
+let pool = null;
+let rng = null;
+let gameCounter = 0;
+const games = new Map(); // gameId -> state
+
+function setupPlay() {
+	const t0 = performance.now();
+	({Game} = require('./game'));
+	({TeamSource} = require('./teams'));
+	({Rng} = require('./rng'));
+	({Teams} = require('pokemon-showdown'));
+	rng = new Rng(cfg.seed >>> 0);
+	const src = new TeamSource({seed: (cfg.seed ^ 0x5bd1e995) >>> 0});
+	pool = [];
+	const nTeams = cfg.teams || 100;
+	for (let i = 0; i < nTeams; i++) pool.push(Teams.pack(src.next()));
+	return {setupMs: performance.now() - t0, teamStats: src.stats};
+}
+
+function newGame() {
+	if (!running) return;
+	const a = rng.int(pool.length);
+	let b = rng.int(pool.length - 1);
+	if (b >= a) b++;
+	const gameId = `${W}.${GEN}.${++gameCounter}`;
+	const st = {gameId, game: null, pending: {p1: null, p2: null}, viewFrom: {p1: 0, p2: 0},
+		decisions: 0, startedAt: performance.now()};
+	try {
+		st.game = new Game({gameId, seed: rng.u32(), teams: {p1: pool[a], p2: pool[b]}});
+	} catch (e) {
+		C.crashes++;
+		process.stderr.write(`worker ${W}: game ${gameId} failed to start: ${e.stack}\n`);
+		setImmediate(newGame);
+		return;
+	}
+	games.set(gameId, st);
+	C.gamesStarted++;
+	send({t: 'begin', w: W, g: gameId});
+	advance(st);
+}
+
+function discard(st, reason, why = '') {
+	if (!games.has(st.gameId)) return;
+	if (reason === 'crash' || reason === 'hang') {
+		// Logged with its replay record (seed, teams, choices), so the game can be replayed [A14].
+		let rec = null;
+		try { rec = st.game && st.game.record(); } catch (e) { rec = `record failed: ${e.message}`; }
+		process.stderr.write(`worker ${W}: game ${st.gameId} discarded (${reason}${why ? ': ' + why : ''}) ` +
+			`${JSON.stringify(rec)}\n`);
+	}
+	games.delete(st.gameId);
+	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
+	if (reason === 'crash') C.crashes++;
+	if (reason === 'hang') C.hangs++;
+	send({t: 'end', w: W, g: st.gameId, reason, result: null, decisions: st.decisions});
+	if (running) setImmediate(newGame);
+}
+
+function finished(st) {
+	games.delete(st.gameId);
+	const r = st.game.result;
+	C.gamesFinished++;
+	if (r.draw) C.draws++;
+	if (r.reason === 'turncap') C.turncaps++;
+	send({t: 'end', w: W, g: st.gameId, reason: r.reason,
+		result: {winner: r.winner, draw: r.draw, turns: r.turns}, decisions: st.decisions});
+	if (running) newGame();
+}
+
+function countAttempt(st, r) {
+	C.decisions++;
+	st.decisions++;
+	if (!r.ok) {
+		if (r.kind === 'unavailable') C.refusedUnavailable++;
+		else C.refusedInvalid++;
+	}
+}
+
+/** Plays the game forward until it ends or every side that owes a choice is waiting on Python. */
+function advance(st) {
+	const g = st.game;
+	try {
+		for (;;) {
+			if (g.ended) return finished(st);
+			if (st.decisions > MAX_DECISIONS_PER_GAME) return discard(st, 'hang');
+			const waiting = g.waiting();
+			if (!waiting.length) return discard(st, 'crash', 'no side owes a choice'); // a running game always waits
+			let progressed = false;
+			for (const side of waiting) {
+				if (st.pending[side] !== null) continue;
+				const {request, legal} = g.requestAndLegal(side);
+				const n = legal.actions.length;
+				if (n === 0) return discard(st, 'crash', `empty legal list for ${side}`);
+				if (n === 1) {
+					const r = g.choose(side, legal.actions[0].choice);
+					countAttempt(st, r);
+					C.forced++;
+					forcedSinceFrame++;
+					progressed = true;
+					break; // the battle may have moved on: look again
+				}
+				const myQ = ++q;
+				st.pending[side] = myQ;
+				pending.set(myQ, {g: st.gameId, s: side, n, sentAt: performance.now(), st, legal});
+				C.issued++;
+				const view = g.viewLines(side, st.viewFrom[side]);
+				st.viewFrom[side] += view.length;
+				send({t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, view,
+					request, actions: legal.actions.map(x => x.choice)});
+			}
+			if (!progressed) return; // every waiting side is now waiting on Python
+		}
+	} catch (e) {
+		process.stderr.write(`worker ${W}: game ${st.gameId} crashed: ${e.stack}\n`);
+		return discard(st, 'crash');
+	}
+}
+
+function playOnReply(m) {
+	const p = takeReply(m);
+	if (!p) return;
+	const st = p.st;
+	if (!games.has(st.gameId)) return;
+	st.pending[p.s] = null;
+	try {
+		const r = st.game.choose(p.s, p.legal.actions[m.a].choice);
+		countAttempt(st, r);
+		C.bridged++;
+	} catch (e) {
+		process.stderr.write(`worker ${W}: game ${st.gameId} crashed on a reply: ${e.stack}\n`);
+		return discard(st, 'crash');
+	}
+	advance(st); // a refused choice [C1] is asked again from the updated list
+}
+
+function playStart() {
+	for (let i = 0; i < IN_FLIGHT; i++) newGame();
+}
+
+// ------------------------------------------------------------------ timers
+function sweep() {
+	const now = performance.now();
+	for (const [pq, p] of pending) {
+		if (now - p.sentAt <= LOST_MS) continue;
+		pending.delete(pq);
+		C.lost++;
+		if (MODE === 'echo') {
+			echoIssue(p.slot);
+		} else if (p.st && games.has(p.st.gameId)) {
+			p.st.pending[p.s] = null;
+			discard(p.st, 'lost');
+		}
+	}
+	if (MODE === 'play' && running) {
+		for (const st of games.values()) if (now - st.startedAt > WATCHDOG_MS) discard(st, 'hang');
+	}
+	if (MODE === 'echo' && running) echoMaybeDone();
+}
+
+// ------------------------------------------------------------------ main
+function onMessage(m) {
+	switch (m.t) {
+	case 'act':
+		if (MODE === 'echo') echoOnReply(m);
+		else playOnReply(m);
+		break;
+	case 'go':
+		if (running || stopping) break;
+		running = true;
+		if (MODE === 'echo') echoStart();
+		else playStart();
+		break;
+	case 'stop':
+		finishAndExit(0);
+		break;
+	default:
+		break;
+	}
+}
+
+function main() {
+	let setup = {setupMs: 0, teamStats: null};
+	sock = net.createConnection({host: cfg.host || '127.0.0.1', port: cfg.port}, () => {
+		sock.setNoDelay(true);
+		send({t: 'hello', w: W, gen: GEN, pid: process.pid, mode: MODE});
+		if (MODE === 'play') setup = setupPlay();
+		send({t: 'ready', w: W, gen: GEN, setupMs: setup.setupMs, teamStats: setup.teamStats});
+	});
+	const dec = new FrameDecoder();
+	sock.on('data', chunk => {
+		let msgs;
+		try {
+			msgs = dec.push(chunk);
+		} catch (e) {
+			process.stderr.write(`worker ${W}: bad frame from the bridge: ${e.message}\n`);
+			process.exit(3);
+		}
+		for (const m of msgs) onMessage(m);
+	});
+	sock.on('error', e => {
+		process.stderr.write(`worker ${W}: socket error: ${e.message}\n`);
+		process.exit(2);
+	});
+	sock.on('close', () => process.exit(stopping ? 0 : 2));
+	setInterval(sweep, 250).unref();
+	setInterval(() => { if (!stopping) sendStats('stats'); }, STATS_MS).unref();
+}
+
+main();

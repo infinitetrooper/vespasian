@@ -1,0 +1,456 @@
+"""The Python end of the bridge: TCP server, worker launcher and supervisor (checks 1.5, 1.7).
+
+Python is the TCP server on 127.0.0.1 (the frozen transport, "tcp-loopback" [B5]); each Node worker
+(engine/src/worker.js) connects once. One thread runs everything with a selector loop: it accepts
+workers, decodes their frames, answers every 'decide' frame with the policy's index at once, and checks
+on the worker processes. If a worker process dies, its games are discarded (counted) and a replacement
+is launched (architecture.md, "Python <-> Node bridge").
+
+    srv = BridgeServer(cfg, mode="play" | "echo", policy=..., ...)   cfg from vespasian.config.run_config
+    with srv:                     # launches cfg["workers"] Node workers at default priority, no pinning
+        srv.wait_ready()          # every worker connected and set up (play: its team pool built)
+        srv.go()                  # start play / echo
+        srv.pump(timeout)         # run the loop once (also called by run_for / run_until)
+    counters: srv.totals() and srv.slots[i] (per worker slot: pid, gen, open games, last stats, ...)
+
+Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
+included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
+(single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
+current without waiting for the periodic stats frames.
+"""
+from __future__ import annotations
+
+import json
+import os
+import selectors
+import signal
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from vespasian.bridge.protocol import FrameDecoder, FrameError, encode
+from vespasian.config import FROZEN, OPERATING_POINT
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKER_JS = ROOT / "engine" / "src" / "worker.js"
+SOCK_BUF = 4 * 1024 * 1024
+MAX_RESPAWNS_PER_MIN = 10
+
+
+def worker_seed(seed: int, w: int, gen: int) -> int:
+    x = (seed * 0x9E3779B1 + w * 0x85EBCA6B + gen * 0xC2B2AE35 + 0x27D4EB2F) & 0xFFFFFFFF
+    x ^= x >> 16
+    x = (x * 0x7FEB352D) & 0xFFFFFFFF
+    x ^= x >> 15
+    return x
+
+
+def rss_bytes(pids) -> dict:
+    """Resident memory of each live pid, in bytes (`ps -o pid=,rss=`; rss is reported in KiB)."""
+    pids = [str(p) for p in pids if p]
+    if not pids:
+        return {}
+    out = subprocess.run(["ps", "-o", "pid=,rss=", "-p", ",".join(pids)], capture_output=True, text=True).stdout
+    res = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            res[int(parts[0])] = int(parts[1]) * 1024
+    return res
+
+
+class _Conn:
+    __slots__ = ("sock", "dec", "out", "slot", "writing", "closed")
+
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+        self.dec = FrameDecoder()
+        self.out = bytearray()
+        self.slot: _Slot | None = None
+        self.writing = False
+        self.closed = False
+
+
+class _Slot:
+    def __init__(self, index: int) -> None:
+        self.index = index
+        self.gen = -1
+        self.proc: subprocess.Popen | None = None
+        self.pid: int | None = None
+        self.conn: _Conn | None = None
+        self.reset()
+
+    def reset(self) -> None:
+        self.ready = False
+        self.going = False
+        self.spawned_at = time.monotonic()
+        self.ready_at: float | None = None
+        self.first_reply_at: float | None = None
+        self.last_q = 0
+        self.open_games: set[str] = set()
+        self.decides = 0
+        self.forced = 0
+        self.games_finished = 0
+        self.last_stats: dict | None = None
+        self.done: dict | None = None
+        self.ready_info: dict | None = None
+
+
+class BridgeServer:
+    def __init__(self, cfg: dict, mode: str = "play", policy=None, *, games_per_worker: int = 32,
+                 teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
+                 lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
+                 log_dir=None, node: str = "node") -> None:
+        if mode not in ("play", "echo"):
+            raise ValueError(f"mode must be 'play' or 'echo', got {mode!r}")
+        # The frozen settings this server relies on (run_config already refused any other value).
+        for k in ("workers", "transport", "operating_point", "format_id"):
+            if cfg.get(k) != FROZEN[k]:
+                raise ValueError(f"bridge needs the frozen {k} {FROZEN[k]!r}, got {cfg.get(k)!r}")
+        if policy is None:
+            from vespasian.bridge.policy import DoNothingPolicy
+            policy = DoNothingPolicy(cfg.get("seed", 0) or 0)
+        self.cfg = cfg
+        self.mode = mode
+        self.policy = policy
+        self.n_workers = cfg["workers"]
+        self.seed = int(cfg.get("seed", 0) or 0)
+        self.games_per_worker = games_per_worker
+        self.teams_per_worker = teams_per_worker
+        self.quotas = quotas
+        self.fault = fault
+        self.fault_every = fault_every
+        self.lost_ms = lost_ms
+        self.respawn = respawn
+        self.stats_every_ms = stats_every_ms
+        self.log_dir = Path(log_dir) if log_dir else None
+        self.node = node
+        self.slots = [_Slot(i) for i in range(self.n_workers)]
+        self.sel: selectors.BaseSelector | None = None
+        self.lsock: socket.socket | None = None
+        self.port: int | None = None
+        self.started = False
+        self.stopping = False
+        self.c = {"replies": 0, "forced": 0, "decides": 0, "begins": 0, "games_finished": 0,
+                  "bad_seq": 0, "frame_errors": 0, "deaths": 0, "respawns": 0, "discarded_games": 0}
+        self.ends: dict[str, int] = {}
+        self.events: list[dict] = []
+        self._respawn_times: list[float] = []
+        self._stderr_files: list = []
+
+    # ------------------------------------------------------------ life cycle
+    def __enter__(self) -> "BridgeServer":
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop()
+
+    def start(self) -> None:
+        self.sel = selectors.DefaultSelector()
+        ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(64)
+        ls.setblocking(False)
+        self.lsock = ls
+        self.port = ls.getsockname()[1]
+        self.sel.register(ls, selectors.EVENT_READ, None)
+        if self.log_dir:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+        for slot in self.slots:
+            self._spawn(slot)
+
+    def _spawn(self, slot: _Slot) -> None:
+        slot.gen += 1
+        slot.reset()
+        wcfg = {
+            "mode": self.mode, "worker": slot.index, "gen": slot.gen, "host": "127.0.0.1", "port": self.port,
+            "seed": worker_seed(self.seed, slot.index, slot.gen), "games": self.games_per_worker,
+            "teams": self.teams_per_worker, "statsEveryMs": self.stats_every_ms,
+        }
+        if self.mode == "echo":
+            wcfg["quota"] = int(self.quotas[slot.index]) if self.quotas else 0
+            wcfg["fault"] = self.fault
+            wcfg["faultEvery"] = self.fault_every
+        if self.lost_ms:
+            wcfg["lostMs"] = int(self.lost_ms)
+        stderr = None
+        if self.log_dir:
+            stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
+            self._stderr_files.append(stderr)
+        # Default priority, no core pinning: the frozen "full-load" operating point [B8].
+        slot.proc = subprocess.Popen([self.node, str(WORKER_JS), json.dumps(wcfg)], cwd=ROOT,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+        slot.pid = slot.proc.pid
+        slot.spawned_at = time.monotonic()
+
+    def stop(self, wait_s: float = 5.0) -> None:
+        if self.sel is None:
+            return
+        self.stopping = True
+        for slot in self.slots:
+            if slot.conn and not slot.conn.closed:
+                self._send(slot.conn, {"t": "stop"})
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline and any(s.proc and s.proc.poll() is None for s in self.slots):
+            self.pump(0.05)
+        for slot in self.slots:
+            if slot.proc and slot.proc.poll() is None:
+                slot.proc.kill()
+                slot.proc.wait()
+        for key in list(self.sel.get_map().values()):
+            try:
+                key.fileobj.close()
+            except OSError:
+                pass
+        self.sel.close()
+        self.sel = None
+        for f in self._stderr_files:
+            f.close()
+
+    # ------------------------------------------------------------ control
+    def all_ready(self) -> bool:
+        return all(s.ready for s in self.slots)
+
+    def wait_ready(self, timeout_s: float = 120.0) -> None:
+        deadline = time.monotonic() + timeout_s
+        while not self.all_ready():
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"workers not ready after {timeout_s} s: "
+                                   f"{[s.index for s in self.slots if not s.ready]}")
+            self.pump(0.05)
+
+    def go(self) -> None:
+        self.started = True
+        for slot in self.slots:
+            if slot.ready and not slot.going and slot.conn:
+                self._send(slot.conn, {"t": "go"})
+                slot.going = True
+        self._flush_all()
+
+    def run_for(self, seconds: float, tick=None, tick_every_s: float = 1.0) -> None:
+        end = time.monotonic() + seconds
+        next_tick = time.monotonic() + tick_every_s
+        while True:
+            now = time.monotonic()
+            if now >= end:
+                break
+            self.pump(min(0.05, end - now))
+            if tick and time.monotonic() >= next_tick:
+                tick(self)
+                next_tick += tick_every_s
+
+    def run_until(self, cond, timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while not cond(self):
+            if time.monotonic() > deadline:
+                return False
+            self.pump(0.05)
+        return True
+
+    def totals(self) -> dict:
+        t = dict(self.c)
+        t["decisions"] = self.c["replies"] + self.c["forced"]
+        t["bridged"] = self.c["replies"]
+        t["ends"] = dict(self.ends)
+        t["open_games"] = sum(len(s.open_games) for s in self.slots)
+        return t
+
+    def worker_pids(self) -> list[int]:
+        return [s.pid for s in self.slots if s.proc and s.proc.poll() is None]
+
+    # ------------------------------------------------------------ the loop
+    def pump(self, timeout: float = 0.05) -> None:
+        sel = self.sel
+        for key, mask in sel.select(timeout):
+            if key.data is None:
+                self._accept()
+                continue
+            conn: _Conn = key.data
+            if mask & selectors.EVENT_READ:
+                self._read(conn)
+            if mask & selectors.EVENT_WRITE and not conn.closed:
+                self._flush(conn)
+        self._flush_all()
+        self._supervise()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                s, _ = self.lsock.accept()
+            except BlockingIOError:
+                return
+            s.setblocking(False)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SOCK_BUF)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCK_BUF)
+            conn = _Conn(s)
+            self.sel.register(s, selectors.EVENT_READ, conn)
+
+    def _close(self, conn: _Conn) -> None:
+        if conn.closed:
+            return
+        conn.closed = True
+        try:
+            self.sel.unregister(conn.sock)
+        except (KeyError, ValueError):
+            pass
+        conn.sock.close()
+        if conn.slot and conn.slot.conn is conn:
+            conn.slot.conn = None
+
+    def _read(self, conn: _Conn) -> None:
+        try:
+            data = conn.sock.recv(1 << 20)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            data = b""
+        if not data:
+            self._close(conn)
+            return
+        try:
+            msgs = conn.dec.feed(data)
+        except FrameError as e:
+            self.c["frame_errors"] += 1
+            self.events.append({"event": "frame_error", "worker": conn.slot.index if conn.slot else None,
+                                "error": str(e), "at": time.time()})
+            self._close(conn)
+            return
+        for m in msgs:
+            self._handle(conn, m)
+
+    def _send(self, conn: _Conn, obj) -> None:
+        if not conn.closed:
+            conn.out += encode(obj)
+
+    def _flush(self, conn: _Conn) -> None:
+        if conn.out:
+            try:
+                n = conn.sock.send(conn.out)
+                del conn.out[:n]
+            except (BlockingIOError, InterruptedError):
+                pass
+            except OSError:
+                conn.out.clear()
+                self._close(conn)
+                return
+        want_write = bool(conn.out)
+        if want_write != conn.writing:
+            conn.writing = want_write
+            ev = selectors.EVENT_READ | (selectors.EVENT_WRITE if want_write else 0)
+            self.sel.modify(conn.sock, ev, conn)
+
+    def _flush_all(self) -> None:
+        for slot in self.slots:
+            conn = slot.conn
+            if conn and conn.out and not conn.closed:
+                self._flush(conn)
+
+    def _handle(self, conn: _Conn, m: dict) -> None:
+        t = m.get("t")
+        slot = conn.slot
+        if t == "decide":
+            if slot is None:
+                return
+            f = m.get("f", 0)
+            self.c["forced"] += f
+            slot.forced += f
+            q = m["q"]
+            if q <= slot.last_q:
+                self.c["bad_seq"] += 1  # a request out of order or repeated: counted as cross-wired
+            slot.last_q = q
+            self.c["decides"] += 1
+            slot.decides += 1
+            a = self.policy(m)
+            conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": q, "a": a})
+            self.c["replies"] += 1
+            if slot.first_reply_at is None:
+                slot.first_reply_at = time.monotonic()
+            return
+        if t == "hello":
+            w, gen = m.get("w"), m.get("gen")
+            if not (isinstance(w, int) and 0 <= w < self.n_workers) or self.slots[w].gen != gen:
+                self._close(conn)  # a stale or unknown worker
+                return
+            s = self.slots[w]
+            s.conn = conn
+            conn.slot = s
+            return
+        if slot is None:
+            return
+        f = m.get("f", 0)
+        self.c["forced"] += f
+        slot.forced += f
+        if t == "begin":
+            slot.open_games.add(m["g"])
+            self.c["begins"] += 1
+        elif t == "end":
+            slot.open_games.discard(m["g"])
+            reason = m.get("reason")
+            self.ends[reason] = self.ends.get(reason, 0) + 1
+            if reason in ("win", "tie", "turncap"):
+                self.c["games_finished"] += 1
+                slot.games_finished += 1
+        elif t == "stats":
+            slot.last_stats = m
+        elif t == "ready":
+            slot.ready = True
+            slot.ready_at = time.monotonic()
+            slot.ready_info = {"setup_ms": m.get("setupMs"), "team_stats": m.get("teamStats")}
+            if self.started and not slot.going:
+                self._send(conn, {"t": "go"})
+                slot.going = True
+        elif t == "done":
+            slot.done = m
+
+    # ------------------------------------------------------------ supervisor
+    def _supervise(self) -> None:
+        for slot in self.slots:
+            if slot.proc is None or slot.proc.poll() is None:
+                continue
+            if self.stopping:
+                continue
+            self._on_death(slot)
+
+    def _on_death(self, slot: _Slot) -> None:
+        code = slot.proc.returncode
+        if slot.conn:
+            self._close(slot.conn)
+        discarded = len(slot.open_games)
+        self.c["deaths"] += 1
+        self.c["discarded_games"] += discarded
+        ev = {"event": "worker_died", "worker": slot.index, "gen": slot.gen, "pid": slot.pid,
+              "returncode": code, "discarded_games": discarded, "at": time.time(), "t": time.monotonic(),
+              "last_stats": slot.last_stats}
+        self.events.append(ev)
+        slot.open_games = set()
+        slot.proc = None
+        if not self.respawn:
+            return
+        now = time.monotonic()
+        self._respawn_times = [x for x in self._respawn_times if now - x < 60] + [now]
+        if len(self._respawn_times) > MAX_RESPAWNS_PER_MIN:
+            raise RuntimeError(f"more than {MAX_RESPAWNS_PER_MIN} worker deaths in a minute; last: {ev}")
+        self._spawn(slot)
+        self.c["respawns"] += 1
+        self.events.append({"event": "worker_replaced", "worker": slot.index, "gen": slot.gen, "pid": slot.pid,
+                            "at": time.time(), "t": time.monotonic()})
+
+    def kill_worker(self, index: int) -> int:
+        """SIGKILL (kill -9) one worker; returns its pid."""
+        slot = self.slots[index]
+        pid = slot.pid
+        os.kill(pid, signal.SIGKILL)
+        return pid
+
+
+def settings_of(cfg: dict) -> dict:
+    """The settings a bridge run reports (asserted equal to the frozen values before it starts)."""
+    return {"workers": cfg["workers"], "transport": cfg["transport"],
+            "operating_point": cfg["operating_point"], "format_id": cfg["format_id"]}
+
+
+__all__ = ["BridgeServer", "rss_bytes", "settings_of", "worker_seed", "OPERATING_POINT"]
