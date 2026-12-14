@@ -6,3 +6,9 @@ node_modules/
 .cache/
 .pnpm-store/
 runs/
+# other generated folders
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+target/

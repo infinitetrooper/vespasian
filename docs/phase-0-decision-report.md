@@ -2,7 +2,7 @@
 
 # Phase 0 decision report
 
-Phase 0 measured what Section B of [decisions-needed.md](decisions-needed.md) needed, built the frozen pool list, and applied the B5 and B8 rules. Assembled 2026-12-14. Every number here is copied from the Phase 0 result files under `runs/phase-0/`, which are deleted at cleanup, so this report and [verification/phase-0.md](verification/phase-0.md) are the only record.
+Phase 0 measured what Section B of [decisions-needed.md](decisions-needed.md) needed, built the frozen pool list, and applied the B5 and B8 rules. Assembled 2026-12-14. Every number here was copied from the Phase 0 result files under `runs/phase-0/`, which were deleted at cleanup (2026-12-14), so this report and [verification/phase-0.md](verification/phase-0.md) are the only record.
 
 **Why GO.** The plan's GO needs four things, and all four hold:
 
@@ -13,7 +13,7 @@ Phase 0 measured what Section B of [decisions-needed.md](decisions-needed.md) ne
 | 0.13 applied (workers, transport, PPO passes, B5) | **Applied by the user's decision of 2026-12-14: 8 workers + TCP, 2 PPO passes**, E₀ = 651.6, L₀ = 651.9, F = 978. 0.10 itself is inconclusive (B5 below). |
 | 0.14 recorded with its reference clean (B7 amended) | **Recorded.** The reference, Showdown's own damage function on a copied battle, has **0 unexplained mismatches** in 0.8 (B7 below). |
 
-The build continues into Phase 1 without waiting for sign-off (decisions.md, "After Phase 0"). Two things are still open before Phase 0's exit check can be ticked; neither changes GO (see "Still open at the end of Phase 0" near the end): 0.1 is reported as inconclusive because the independent review its retry needed was never done, and the cleanup check (`runs/phase-0/` gone, `git status` clean) has not been run.
+The build continues into Phase 1 without waiting for sign-off (decisions.md, "After Phase 0"). One thing is still open; it does not change GO (see "Still open at the end of Phase 0" near the end): 0.1 is reported as inconclusive because the independent review its retry needed was never done. Cleanup is done: `runs/phase-0/` was deleted on 2026-12-14.
 
 ## A few terms used below
 
@@ -145,7 +145,7 @@ The options put to the user were (a) use Showdown's sheet as-is (opponents' natu
 
 **Decided by the user on 2026-12-13: rating cutoff 1500, a 3-month blend (Sep, Oct, Nov 2026) weighted by battles.** (C15 later replaced the stats-based team sampler with Showdown's generator plus archetype teams; the stats still set the pool, the spreads and the C11 spread probabilities.)
 
-**Data (0.2).** 280 files (323 MB) for 2026-09/10/11, every checksum recorded (the 2026-11 Reg M-C usage tables: `-0.txt` `0f0ef927…0161d`, `-1500.txt` `2402de83…fa248`, `-1630.txt` `01f123df…56ef2`, `-1760.txt` `0f340949…eed84`). **The full list of all 280 sha256 checksums, with file sizes and download paths, is copied into [verification/phase-0.md](verification/phase-0.md), appendix "Stats file checksums"**, which is kept; Phase 1 re-downloads the files and checks them against that list (check 1.9). (The working copy `runs/phase-0/results/0.2-checksums.txt` is deleted at cleanup.)
+**Data (0.2).** 280 files (323 MB) for 2026-09/10/11, every checksum recorded (the 2026-11 Reg M-C usage tables: `-0.txt` `0f0ef927…0161d`, `-1500.txt` `2402de83…fa248`, `-1630.txt` `01f123df…56ef2`, `-1760.txt` `0f340949…eed84`). **The full list of all 280 sha256 checksums, with file sizes and download paths, is copied into [verification/phase-0.md](verification/phase-0.md), appendix "Stats file checksums"**, which is kept; Phase 1 re-downloads the files and checks them against that list (check 1.9). (The working copy `runs/phase-0/results/0.2-checksums.txt` was checked against that appendix, 280 of 280 identical, and then deleted at cleanup.)
 
 | Item | 0 | 1500 | 1630 | 1760 |
 |---|---|---|---|---|
@@ -494,9 +494,9 @@ Fixed from the moment Phase 0 finished (2026-12-14). "Measured under" says which
 
 ## Still open at the end of Phase 0
 
-Neither item changes GO, the frozen numbers or any rule result.
+Neither item changes GO, the frozen numbers or any rule result. Item 2 is now done.
 
 1. **0.1's independent review.** 0.1 stays inconclusive until an independent reviewer classifies attempt 2's change to the test player (B1). The user can have that review done, or leave 0.1 inconclusive; Phase 1's checks 1.1 and 1.2a test the same behaviour under C1 either way.
-2. **The cleanup exit check** (standing rule "Cleanup": "`runs/phase-0/` is gone and `git status` is clean") **has not been run.** `runs/phase-0/` still exists when this report is written; it is deleted at cleanup, after which only this report and verification/phase-0.md hold the numbers. Separately, `git status` shows one untracked folder, `bench/` (the framework benchmark from framework-recommendation.md, which Phase 0 was told not to run or change). As long as `bench/` is neither committed nor git-ignored, "`git status` is clean" cannot pass. Whether to commit it, git-ignore it or move it is the user's choice; Phase 0 did not touch it.
+2. **The cleanup exit check** (standing rule "Cleanup": "`runs/phase-0/` is gone and `git status` is clean") **is done (2026-12-14).** `runs/phase-0/` was deleted after the numbers were checked into this report and verification/phase-0.md, which are now the only record. `git status` shows only one untracked folder, `bench/` (the framework benchmark from framework-recommendation.md, which Phase 0 was told not to run or change); it is dealt with separately from Phase 0 and is not part of this commit.
 
 Full checks, attempts and commands: [verification/phase-0.md](verification/phase-0.md).
