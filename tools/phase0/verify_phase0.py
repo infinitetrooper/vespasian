@@ -24,6 +24,7 @@ Usage (from the project root):
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 import sys
@@ -65,13 +66,14 @@ def check_013() -> dict:
     win = runs[RECORDED["run"]]["windows"][-1]
     e0, l0 = win["a"], win["b"] / PPO_PASSES
     rec_ok = (round(e0, 1) == RECORDED["E0"] and round(l0, 1) == RECORDED["L0"]
-              and round(1.5 * l0) == RECORDED["F"] and runs[RECORDED["run"]]["workers"] == RECORDED["workers"]
+              and math.ceil(1.5 * l0) == RECORDED["F"] and runs[RECORDED["run"]]["workers"] == RECORDED["workers"]
               and runs[RECORDED["run"]]["transport"] == RECORDED["transport"] and runs[RECORDED["run"]]["validRun"])
     r2 = {t: table[t]["endToEnd"] for t in table if t.endswith("-r2") and table[t]["validRun"]}
     best_r2 = max(r2, key=r2.get) if r2 else None
     any_trust = [t for t in table if table[t]["trustOk"] and table[t]["validRun"]]
     return {"status": "PASS" if rec_ok else "FAIL", "candidates": table,
-            "E0": round(e0, 1), "L0": round(l0, 1), "F": round(1.5 * l0, 1),
+            "E0": round(e0, 1), "L0": round(l0, 1), "F": RECORDED["F"], "F_exact": round(1.5 * l0, 2),
+            "F_rule": "1.5 x L0 rounded up to the next whole decision/s",
             "validRunsPassingTrustCheck": any_trust, "bestEndToEndReRun1": best_r2,
             "note": "0.10 inconclusive; B5 applied by the user's decision of 2026-12-14"}
 
