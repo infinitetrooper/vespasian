@@ -21,7 +21,7 @@
 //   u32 magic 0x50534556 ('VESP') | u32 frameBytes | u16 worker | u16 slot | u32 seq | u32 crc32(payload)
 //   | u16 nLegal | u16 side | u32 0 | u32 0
 //   payload = observation (16 tokens x 256 float32 = 16,384 B, the input shape the ~5M model was
-//   benchmarked at, bench/framework/common.py) + legal-action mask (2 slots x 64 = 128 B). Every
+//   benchmarked at; see inv10_model.py) + legal-action mask (2 slots x 64 = 128 B). Every
 //   byte of the payload is rewritten for every message from (worker, seq), so a stale or mixed-up
 //   buffer shows up as a checksum mismatch.
 // Frame Python -> Node: 20 bytes

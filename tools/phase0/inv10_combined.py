@@ -2,7 +2,7 @@
 """Phase 0, investigation 0.10 (throwaway measurement script, not product code): combined load (B5).
 
 Plan row 0.10: simulator workers, batched inference and training steps run AT THE SAME TIME with a
-synthetic ~5M PyTorch model (settings as in framework-recommendation.md) and 2 PPO passes per batch.
+synthetic ~5M PyTorch model (settings as in docs/architecture.md, "Model and framework settings") and 2 PPO passes per batch.
 One 15-minute run per candidate: the two fastest worker counts from 0.5 that the operating point can
 run (8 and 6; operating point full load from 0.12/0.6) x the two fastest transports from 0.7 (TCP
 loopback, stdin/stdout pipes), with a 5-minute cool-down between runs. Reg M-D. Record (a) decisions
@@ -77,11 +77,11 @@ OBS_BYTES = N_TOK * N_FEAT * 4
 MASK_BYTES = N_SLOT * N_ACT
 FRAME = 32 + OBS_BYTES + MASK_BYTES   # 16,544 B, as in 0.7
 TOTAL_GAMES = 256                     # games in flight in all (8 x 32 as in 0.7; 6 x 43 = 258)
-MAX_INFER = 512                       # framework-recommendation.md: 256-512 positions per call
+MAX_INFER = 512                       # B6 settings (docs/architecture.md): 256-512 positions per call
 PAD = 64                              # pad each inference batch to a multiple of 64 (fixed shapes)
-MIN_BATCH, MIN_WAIT_S = 256, 0.050    # framework-recommendation.md 256-512 per call: wait up to 50 ms for 256 frames
+MIN_BATCH, MIN_WAIT_S = 256, 0.050    # B6 settings 256-512 per call: wait up to 50 ms for 256 frames
 ROLLOUT = 8192                        # PPO batch (positions per update)
-MINIBATCH = 512                       # framework-recommendation.md: 512-1024; 512 measured faster here
+MINIBATCH = 512                       # B6 settings (docs/architecture.md): 512-1024; 512 measured faster here
 PPO_PASSES = 2                        # [B5]
 RING = 2 * ROLLOUT                    # one rollout being filled + one being (or about to be) trained on
 GRAD_CLIP = 0.5

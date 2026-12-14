@@ -1,9 +1,10 @@
 """Phase 0, investigation 0.10 (throwaway measurement script, not product code): the synthetic ~5M
 PyTorch model and PPO loss used in the combined-load test.
 
-Copied from bench/framework/common.py and bench/framework/models_torch.py (read-only use of bench/),
-unchanged except that the constants are inlined here and only the 5M size is kept:
-d_model 320, 4 layers, 5 heads (framework-recommendation.md), 5,061,249 parameters.
+Copied from the framework benchmark's common.py and models_torch.py (read-only use of the untracked
+bench/ folder; everything this script needs is in this file), unchanged except that the constants are inlined here
+and only the 5M size is kept: d_model 320, 4 layers, 5 heads (docs/architecture.md, "Model and
+framework settings"), 5,061,249 parameters.
 """
 import torch
 import torch.nn as nn

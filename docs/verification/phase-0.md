@@ -16,7 +16,7 @@ Phase 0 builds throwaway measurement scripts (`tools/phase0/`), not product code
 
 ## Goals (from implementation-plan.md, Phase 0)
 
-1. Measure what Section B of decisions-needed.md needs: Showdown's Champions formats (0.1), usage data and the A3 test (0.2), the mechanic (0.3), open team sheets (0.4), simulator speed (0.5), sustained speed and heat (0.6), bridge cost (0.7), fact code paths (0.8), combined load (0.10) and projections (0.11). 0.9 (framework) was already decided (B6).
+1. Measure what the Section B decisions (B1–B8 in decisions.md) need: Showdown's Champions formats (0.1), usage data and the A3 test (0.2), the mechanic (0.3), open team sheets (0.4), simulator speed (0.5), sustained speed and heat (0.6), bridge cost (0.7), fact code paths (0.8), combined load (0.10) and projections (0.11). 0.9 (framework) was already decided (B6).
 2. Build the pool list by the C13 rule and apply the A3 data test to it.
 3. Apply the B8 rule (0.12) and the B5 rule (0.13), and record B7 amended with its reference checked clean (0.14).
 4. Write the decision report with the frozen numbers.
@@ -207,7 +207,7 @@ Seeds are fixed in every script (master seeds `sodium,…` as listed in each com
 2. **Cleanup and the exit check (done 2026-12-14).** The standing rule "Cleanup" makes "`runs/phase-0/` is gone and `git status` is clean" part of every phase's exit check.
    - **`runs/phase-0/` is gone.** Before deleting it, the reports were checked against it: all 280 stats checksums in the appendix below match `0.2-checksums.txt` exactly, all 100 pool entries of `0.2-c13-pool.json` appear in the decision report, and `verify phase-0` passed every data check (0.12, 0.13, 0.14, A3) and the report check. Then the whole folder (about 1.2 GB) was deleted: the 280 stats files (`usage/`, 309 MB on disk), game logs (`inv01`, `inv01-attempt1-requestOnly-firstcode`, `mechanic`, `logs`), speed and timing logs (`inv05`, `inv06`, `inv07`, `inv08`, `inv10`, including 0.10's `run.log`, `schedule-*.stdout` and the `c8-tcp-a2` run folder), synthetic checkpoints and the `results/` working files. Python's generated `tools/phase0/__pycache__/` was deleted too. After cleanup, `verify phase-0` reports its data checks as "skipped (data deleted)" and its report check as PASS (re-run 2026-12-14). The empty `runs/` folder stays; it is git-ignored and every later phase writes into it.
    - **Measurement processes:** none were running at cleanup (checked for node and python processes from `tools/phase0` or `runs/phase-0`).
-   - **`git status`** shows only `?? bench/`: an untracked folder (the framework benchmark behind framework-recommendation.md). The plan says not to run or modify `bench/`, and Phase 0 did not touch it; it is dealt with separately from Phase 0 and is not committed here. Once it is gone, `git status` is clean.
+   - **`git status`** shows only `?? bench/`: an untracked folder (the framework benchmark behind B6; its settings and figures are kept in architecture.md, "Model and framework settings"). The plan says not to run or modify `bench/`, and Phase 0 did not touch it; it is dealt with separately from Phase 0 and is not committed here. Once it is gone, `git status` is clean.
 
 ## Appendix: Stats file checksums
 

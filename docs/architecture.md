@@ -55,6 +55,35 @@ Three settings depend on how this Mac actually performs. For two of them the use
 | Worker count and transport | The combination measured fastest, sustained, with the simulator, inference and training all running at once. "Fastest" is read as the highest rate at which new decisions are both made and learned from (the build's reading, listed for the user). PPO makes 2 passes over each batch. | **B5** |
 | Fact code path | Phase 0 measured the two existing paths: Showdown's own damage function gives about 1 decision per second; Smogon's standalone calculator gives 30–170 and was wrong on 2.6% of attacks. The learner needs about 780, so the floor is about 1,200. Neither fits, so the facts come from **our own damage calculator, written in Rust and ported from Showdown's own damage code**. Showdown's own function is the reference it is tested against; Smogon's is only a guide. | **B7 amended** |
 
+## Model and framework settings [B6]
+
+Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this Mac. The benchmark scripts were throwaway and are not part of the project; the settings and the measured facts behind them are kept here.
+
+| Setting | Choice |
+|---|---|
+| Framework | **PyTorch** on the Mac's GPU (the MPS backend). Not MLX. |
+| Model size | **About 5M parameters** (check 5.1 reads 4.5–5.5M), the low end of the agreed 5–10M. The benchmark model, also used by Phase 0's combined-load test: a transformer with **d_model 320, 4 layers, 5 heads**, feed-forward width 4 × d_model, 16 input tokens of 256 numbers each, a 2 × 64 per-slot policy head: 5,061,249 parameters (the code is in `tools/phase0/inv10_model.py`). |
+| Training precision | **fp16 mixed precision** (`torch.autocast`; PyTorch keeps a full-precision copy of the weights) **plus `torch.compile`**. |
+| Inference precision | fp32 or fp16 (about the same speed). Not bf16: the M1 has no native bf16 and it ran about 30% slower. |
+| Inference batch | About **256–512 positions per model call** (that many games in flight). |
+| PPO minibatch | **512–1024.** Not 4096: slower, and out of memory at larger model sizes. Phase 0's combined-load test used 512, which measured faster there. |
+| PPO passes per batch | **2 [B5]**. Not a tunable. |
+| Versions | Benchmark: Python 3.15.2, torch 2.15.0, mlx 0.32.5, macOS 27.2.1, M1 with a 7-core GPU, 16 GB. Project: Python 3.15.3 and torch 2.15.0 in the project `.venv` (decisions.md, "Phase 0 setup: package settings"). |
+
+**Why (benchmark figures; it ran on battery and the Mac heated up, so treat them as ±20%):**
+- **Training, not the simulator, sets the pace.** Each decision costs one forward pass in self-play plus one training pass per PPO pass, and training costs about 4–6× more per sample than inference. The benchmark's estimate of sustained self-play with 2 PPO passes (not measured end to end): ~2M model about 1,500 decisions/s (about 900 when hot); **~5M about 850 (about 500 hot)**; ~10M about 350 (about 200 hot). Phase 0 then measured the real end-to-end rate at 5M: about 825 decisions/s before the GPU heats up and **E₀ = 651.6** after (phase-0-decision-report.md, B5), with the learner the bottleneck, as expected.
+- **5M over 10M:** about 2.4× the games per hour, plenty of memory headroom, and still inside the agreed size range. A 10M model is one of the next steps the plateau summary lists if 5M clearly plateaus.
+- **PyTorch over MLX:** the two are close; PyTorch wins on safety and flexibility rather than raw speed.
+  - Training speed at 5M, batch 2048: PyTorch fp16 + compile about 1.9k samples/s against MLX's fastest about 2.0k (within 5–25% across sizes, inside the benchmark's noise).
+  - Numerical safety: PyTorch keeps a full-precision copy of the weights during fp16 training; MLX's speed came from running everything in fp16, which can be unstable and was untested on real training.
+  - fp32 fallback: PyTorch about 1.6× faster for 10M training, and uses less memory.
+  - CPU fallback: PyTorch on the CPU 1.7–3× faster than MLX on the CPU.
+  - More mature tools and RL code to borrow.
+  - Against PyTorch: about 1.5× slower per call at very small batches (about 5.5 ms against 3.5 ms at batch 1), which doesn't matter for batched self-play.
+- **Inference at 5M** (positions/s, batch 256–1024): PyTorch 7.1–8.2k, MLX 6.4–8.6k. Either is far above what the simulator produces.
+
+**Caveats.** Heat matters more than the framework: the fanless MacBook Air lost about 40% of its speed over the benchmark's 2-hour run (on battery), and Phase 0 saw the GPU slow down after 8–14 minutes in every combined-load run. The joint action head **[A5, C6]** is bigger than the benchmark's 2 × 64 head but adds well under 2% compute. MLX would be worth a second look only if training speed became the limit and a short test showed its pure-fp16 training is stable; changing the framework is the user's decision.
+
 ## Components
 
 ### 1. Battle engine (Node)
@@ -205,7 +234,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 
 ## Throughput budget
 
-Estimates from the framework benchmark ([framework-recommendation.md](framework-recommendation.md)). Phase 0 measures the real numbers.
+Estimates from the framework benchmark (see "Model and framework settings" above). Phase 0's measured numbers, frozen for later phases (S₀ = 5,828 decisions/s for the simulator alone; E₀ = 651.6 and L₀ = 651.9 end to end after the slowdown; floor F = 978), are in [phase-0-decision-report.md](phase-0-decision-report.md).
 
 | Piece | Rough expectation on the M1 |
 |---|---|

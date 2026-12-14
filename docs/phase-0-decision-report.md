@@ -2,7 +2,7 @@
 
 # Phase 0 decision report
 
-Phase 0 measured what Section B of [decisions-needed.md](decisions-needed.md) needed, built the frozen pool list, and applied the B5 and B8 rules. Assembled 2026-12-14. Every number here was copied from the Phase 0 result files under `runs/phase-0/`, which were deleted at cleanup (2026-12-14), so this report and [verification/phase-0.md](verification/phase-0.md) are the only record.
+Phase 0 measured what the Section B decisions (B1–B8 in [decisions.md](decisions.md)) needed, built the frozen pool list, and applied the B5 and B8 rules. Assembled 2026-12-14. Every number here was copied from the Phase 0 result files under `runs/phase-0/`, which were deleted at cleanup (2026-12-14), so this report and [verification/phase-0.md](verification/phase-0.md) are the only record.
 
 **Why GO.** The plan's GO needs four things, and all four hold:
 
@@ -297,7 +297,7 @@ Next in line (not in the pool): 101 Snorlax 0.617% (23,421), 102 Inteleon 0.605%
 
 Other B4 numbers (0.2, Smogon's own ranking at cutoff 0, 2026-11): cumulative usage of the top 60 / 80 / 100 / 120 entries is 77.8% / 83.3% / 87.2% / 90.0% (84.1 / 88.8 / 91.8 / 93.9% at 1500); there is no natural gap near rank 100 (largest step between ranks 70 and 131 is ×1.052).
 
-**How many moves, items and abilities the pool brings (the size of the fact test suite, decisions-needed B4).** Two counts, for two different lists:
+**How many moves, items and abilities the pool brings (the size of the fact test suite, as B4's question asked).** Two counts, for two different lists:
 - **Smogon's own top 100** (Megas separate, cutoff 0, 2026-11 only; measured in 0.2): 450 moves (348 used by ≥ 1% of some Pokémon's teams), 140 items (102) and 125 abilities (112). This is *not* the frozen pool.
 - **The frozen C13 pool** (the 100 entries below, cutoff 1500, all three months): counted while assembling this report from the stored cutoff-1500 chaos files of 2026-09, 2026-10 and 2026-11 (no measurement re-run), over all 151 members of the 100 entries (148 appear in the files; Mawile, Meganium and Pyroar appear only as their Megas). Listed with any weight at all (what C13's "keep every move, item and ability the stats list" keeps): **456 moves, 158 items (not counting "no item") and 150 abilities.** Held by ≥ 1% of a member's weighted teams in at least one month: 389 moves, 122 items, 136 abilities. Phase 1 rebuilds the full lists (check 1.9) and Phase 3's coverage check (3.1) uses them.
 
@@ -363,7 +363,7 @@ Swap growth was 0.00 GB in every run. Valid = mains power at every sample, the s
 
 ## B6. Framework and model size
 
-**Decided by the user on 2026-12-13: PyTorch on the Mac's GPU (MPS), ~5M parameters** (transformer d_model 320, 4 layers, 5 heads; 5,061,249 parameters in the benchmark model), fp16 mixed precision + `torch.compile` for training, inference batches of ~256-512, PPO minibatch 512-1024. Phase 0 measured nothing for B6 (0.9; `bench/` was not run or changed). From [framework-recommendation.md](framework-recommendation.md): at 5M, training ~1.9k samples/s (PyTorch) vs ~2.0k (MLX) at batch 2048; inference 7.1-8.2k positions/s at batch 256-1024; the learner was expected to be the bottleneck. 0.10 confirms that (B5 above).
+**Decided by the user on 2026-12-13: PyTorch on the Mac's GPU (MPS), ~5M parameters** (transformer d_model 320, 4 layers, 5 heads; 5,061,249 parameters in the benchmark model), fp16 mixed precision + `torch.compile` for training, inference batches of ~256-512, PPO minibatch 512-1024. Phase 0 measured nothing for B6 (0.9; `bench/` was not run or changed). From the framework benchmark (its settings and figures are kept in [architecture.md](architecture.md#model-and-framework-settings-b6), "Model and framework settings"): at 5M, training ~1.9k samples/s (PyTorch) vs ~2.0k (MLX) at batch 2048; inference 7.1-8.2k positions/s at batch 256-1024; the learner was expected to be the bottleneck. 0.10 confirms that (B5 above).
 
 ## B7. How facts are computed
 
@@ -437,7 +437,7 @@ Notes on these numbers:
 - The gate-check figure assumes games run at least at E₀. Training pauses during a check (A7), so the GPU only does inference (7.1-8.2k positions/s in the framework benchmark) and the simulator side, which must reach F = 978 with facts (C18), sets the pace; at exactly F a 1,000-game check takes 25,670 ÷ 978 ≈ 26 s. Either way a gate check is short next to the 2-hour interval.
 - Decisions per game come from random play. Trained players will play different-length games (0.5's max-damage-vs-random games had 16.3 decisions), so games per day and gate minutes scale with the real game length.
 - The 8,192-decision rollout is 0.10's synthetic setting; if Phase 5 uses another rollout size, "updates per 2 hours" scales with it. **The real K is fixed at the end of Phase 5 from the real system's hot speed [A8, C20].**
-- **Speed was still drifting down at minute 15** (c8-tcp-a2's GPU step: 394 ms at minute 14, 412.5 ms at minute 15; in its last window, measured minutes 11-15, figure (a) per minute was 681, 668, 747, 551, 624 and (b) ÷ 2 was 682.5, 665.5, 661.5, 635.5, 614.5, so the per-minute end-to-end rate min(a, b ÷ 2) was 681, 665.5, 661.5, 551, 614.5: 551-681). framework-recommendation.md recorded about 40% loss over 2 hours on this Mac (on battery). Later long runs (Phase 5's speed run, Phase 9's soak, the final run) should watch for further decline below E₀.
+- **Speed was still drifting down at minute 15** (c8-tcp-a2's GPU step: 394 ms at minute 14, 412.5 ms at minute 15; in its last window, measured minutes 11-15, figure (a) per minute was 681, 668, 747, 551, 624 and (b) ÷ 2 was 682.5, 665.5, 661.5, 635.5, 614.5, so the per-minute end-to-end rate min(a, b ÷ 2) was 681, 665.5, 661.5, 551, 614.5: 551-681). The framework benchmark (architecture.md, "Model and framework settings") recorded about 40% loss over 2 hours on this Mac (on battery). Later long runs (Phase 5's speed run, Phase 9's soak, the final run) should watch for further decline below E₀.
 - Facts were not part of 0.10. The Rust calculator adds CPU work to the workers; while simulator + facts stay above L₀, the learner stays the bottleneck and these projections hold.
 
 ## Numbers frozen for later phases
@@ -497,6 +497,6 @@ Fixed from the moment Phase 0 finished (2026-12-14). "Measured under" says which
 Neither item changes GO, the frozen numbers or any rule result. Item 2 is now done.
 
 1. **0.1's independent review.** 0.1 stays inconclusive until an independent reviewer classifies attempt 2's change to the test player (B1). The user can have that review done, or leave 0.1 inconclusive; Phase 1's checks 1.1 and 1.2a test the same behaviour under C1 either way.
-2. **The cleanup exit check** (standing rule "Cleanup": "`runs/phase-0/` is gone and `git status` is clean") **is done (2026-12-14).** `runs/phase-0/` was deleted after the numbers were checked into this report and verification/phase-0.md, which are now the only record. `git status` shows only one untracked folder, `bench/` (the framework benchmark from framework-recommendation.md, which Phase 0 was told not to run or change); it is dealt with separately from Phase 0 and is not part of this commit.
+2. **The cleanup exit check** (standing rule "Cleanup": "`runs/phase-0/` is gone and `git status` is clean") **is done (2026-12-14).** `runs/phase-0/` was deleted after the numbers were checked into this report and verification/phase-0.md, which are now the only record. `git status` showed only one untracked folder, `bench/` (the framework benchmark behind B6, which Phase 0 was told not to run or change); it is dealt with separately from Phase 0 and is not part of this commit. Nothing in `tools/` uses it, and its settings and figures are kept in architecture.md ("Model and framework settings"); once it is deleted, `git status` is clean.
 
 Full checks, attempts and commands: [verification/phase-0.md](verification/phase-0.md).
