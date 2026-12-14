@@ -29,7 +29,7 @@ The build continues into Phase 1 without waiting for sign-off (decisions.md, "Af
 
 | ID | Question | Result | Format measured under |
 |---|---|---|---|
-| 0.1 | Does the pinned Showdown run a Champions doubles format? | **PASS** (attempt 2). 26 Champions formats, 12 doubles; 1,000 of 1,000 games in each of the 12, 0 crashes, 0 rejected choices | all 12 Champions doubles formats |
+| 0.1 | Does the pinned Showdown run a Champions doubles format? | **PASS on attempt 2, resting on an unreviewed harness fix** (see B1). 26 Champions formats, 12 doubles; 1,000 of 1,000 games in each of the 12, 0 crashes, 0 rejected choices. If the fix is judged a narrowing, attempt 1 stands: FAIL (31 `[Unavailable choice]` refusals) | all 12 Champions doubles formats |
 | 0.2 | Is the usage data enough? | **PASS**; A3 **GO** on the C13-built pool | Reg M-C stats |
 | 0.3 | Which mechanic, and how does it show up? | **PASS**: Mega Evolution only, once per side per battle | Reg M-D and Reg M-C |
 | 0.4 | What do open team sheets reveal? | **Inconclusive** (nature shown); settled by the user's B2 answer of 2026-12-13 | Reg M-D and Reg M-C |
@@ -46,6 +46,8 @@ The build continues into Phase 1 without waiting for sign-off (decisions.md, "Af
 **Decided by the user on 2026-12-13: VGC 2026 Reg M-C (`gen9championsvgc2026regmc`, single games), for the pool, usage data and Pokémon. Amended 2026-12-14 (C15): every game is played under Reg M-D rules (`gen9championsvgc2026regmd`)**, which has the same mechanics and Pokémon as M-C but lifts M-C's 12 item bans. The plan uses `gen9championsvgc2026regmd` as a fixed setting in every phase.
 
 **Data (0.1, 0.2).** Pinned Showdown `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`. 26 of its 349 formats are Champions formats; 12 are doubles. The single-game VGC candidates are Reg M-D (newest, "Featured"), Reg M-C and Reg M-B ("Past VGC Regulations"). All 12 doubles formats finished 1,000 of 1,000 random games with 0 crashes, 0 hangs and 0 rejected choices (attempt 2; see "Carried into Phase 1" for attempt 1's hidden-information refusals).
+
+**0.1's PASS rests on a harness fix that no independent reviewer has classified.** Attempt 1's random player saw only Showdown's choice request and had 31 refusals (`[Unavailable choice]`, "you can't do that, choose again") in 26 of 12,000 games: Showdown hides some trapping and Imprison-style disabling from the request, so a player that sees only the request sometimes picks a move it isn't allowed. Attempt 2 changed the test player (the "harness", the throwaway code that runs the test) so it also reads the true trapped/disabled state from the battle: 0 refusals. The threshold (0) and what counts as "rejected" were not changed. The workflow classified this as an invalid-test fix (the plan's Failure rule, class 2), but the plan requires an **independent reviewer** to make that classification, and no reviewer verdict for 0.1 is recorded anywhere. So 0.1 is reported as PASS on attempt 2 *pending that review*; if a reviewer judges the change a narrowing of the test, attempt 1 stands and 0.1 is **FAIL (31 `[Unavailable choice]` refusals, 0 `[Invalid choice]`)**. Either way nothing a rule depends on changes: GO does not depend on 0.1, and C1 (decided later) makes Phase 1 count and handle these refusals rather than forbid them (checks 1.1, 1.2a).
 
 Battles per month in Smogon's stats (Champions formats with doubles data):
 
@@ -137,7 +139,7 @@ The options put to the user were (a) use Showdown's sheet as-is (opponents' natu
 
 **Decided by the user on 2026-12-13: rating cutoff 1500, a 3-month blend (Sep, Oct, Nov 2026) weighted by battles.** (C15 later replaced the stats-based team sampler with Showdown's generator plus archetype teams; the stats still set the pool, the spreads and the C11 spread probabilities.)
 
-**Data (0.2).** 280 files (323 MB) for 2026-09/10/11, every checksum recorded (the 2026-11 Reg M-C usage tables: `-0.txt` `0f0ef927…0161d`, `-1500.txt` `2402de83…fa248`, `-1630.txt` `01f123df…56ef2`, `-1760.txt` `0f340949…eed84`; the full list of 280 sha256 sums is in `0.2-checksums.txt`, which Phase 1 re-downloads against).
+**Data (0.2).** 280 files (323 MB) for 2026-09/10/11, every checksum recorded (the 2026-11 Reg M-C usage tables: `-0.txt` `0f0ef927…0161d`, `-1500.txt` `2402de83…fa248`, `-1630.txt` `01f123df…56ef2`, `-1760.txt` `0f340949…eed84`). **The full list of all 280 sha256 checksums, with file sizes and download paths, is copied into [verification/phase-0.md](verification/phase-0.md), appendix "Stats file checksums"**, which is kept; Phase 1 re-downloads the files and checks them against that list (check 1.9). (The working copy `runs/phase-0/results/0.2-checksums.txt` is deleted at cleanup.)
 
 | Item | 0 | 1500 | 1630 | 1760 |
 |---|---|---|---|---|
@@ -160,7 +162,7 @@ The options put to the user were (a) use Showdown's sheet as-is (opponents' natu
 | Month-to-month rank correlation reported (expect ≥ 0.8) | M-C 0.910-0.977; M-C Bo3 0.898-0.968 | no flag |
 | File checksums recorded | 280 / 280 | PASS |
 
-**What the plan does:** Phase 1 re-downloads the pinned 2026-09/10/11 files, checks them against these checksums and rebuilds the pool (check 1.9).
+**What the plan does:** Phase 1 re-downloads the pinned 2026-09/10/11 files, checks them against the 280 checksums in the appendix of verification/phase-0.md and rebuilds the pool (check 1.9).
 
 ## B4. The pool: which 100 Pokémon
 
@@ -308,12 +310,14 @@ Decisions/s, mean of 3 × 60 s (spread in brackets; no "pass" = failed). Direct 
 
 8 workers × 32 games in flight, one Python process with a do-nothing policy, a 16,544-byte observation frame each way per decision, 1,000,000 messages per transport, Reg M-D.
 
-| transport | end-to-end decisions/s | vs no bridge (6,467, same session) | transport alone, round trips/s | lost / corrupted |
-|---|---|---|---|---|
-| **TCP loopback** | **5,912** | **-8.6%** | 290,874 / 297,151 | 0 / 0 |
-| stdin/stdout pipes | 5,709 | -11.7% | 212,202 / 217,667 | 0 / 0 |
-| Unix-domain socket | 5,577 | -13.8% | 112,279 / 107,337 | 0 / 0 |
-| no bridge (first / last) | 6,477 / 6,457 | +0.2% / -0.2% | — | — |
+| transport | end-to-end decisions/s | vs no bridge (6,467, same session) | vs 0.5 (6,815: direct, 8 workers, 3 × 60 s mean; inconclusive, Reg M-C) | transport alone, round trips/s | lost / corrupted |
+|---|---|---|---|---|---|
+| **TCP loopback** | **5,912** | **-8.6%** | -13.2% | 290,874 / 297,151 | 0 / 0 |
+| stdin/stdout pipes | 5,709 | -11.7% | -16.2% | 212,202 / 217,667 | 0 / 0 |
+| Unix-domain socket | 5,577 | -13.8% | -18.2% | 112,279 / 107,337 | 0 / 0 |
+| no bridge (first / last) | 6,477 / 6,457 | +0.2% / -0.2% | -5.0% / -5.2% | — | — |
+
+The plan asks for decisions/s versus 0.5 "to give overhead"; that column is above. Because 0.5 is inconclusive (its 8-worker figure is a 3-minute burst measured under Reg M-C in another session), the overhead figure the workflow relies on is the same-session comparison with no bridge (-8.6% for TCP); the gap between the two no-bridge runs and 0.5 (-5.0% / -5.2%) is session and heat difference, not bridge cost.
 
 Ranking TCP > pipes > Unix socket held end to end and in both transport-alone runs. The transport itself carries 18-50× the simulator's rate; its cost is CPU taken from the workers (Node CPU per decision 1.217 ms without the bridge, 1.317 ms with TCP). Trust check (1,000,000 messages, 0 lost, 0 corrupted, every transport, plus negative controls that catch a flipped byte, a skipped sequence number and a dropped reply): **PASS.**
 
@@ -335,7 +339,7 @@ Simulator workers, batched inference and training of a synthetic ~5M model (PyTo
 
 Swap growth was 0.00 GB in every run. Valid = mains power at every sample, the same 20-minute cooled start with a GPU probe ≤ 277 ms, and no other process above one core.
 
-**What happened.** The first schedule's 6-worker failures were classified flaky/environmental by the independent reviewer (no attempt used; three runs were on battery). Re-run 1 (`-r2`) was valid in all four and failed the window check in all four: **attempt 1 of 3**. Attempt 2's first run (c8-tcp-a2, 15:15-15:31) failed the same way; the next run could not start because the GPU probe stayed above its start gate (279.9-299.2 ms). **The rest of attempt 2 and all of attempt 3 were stopped by the user's decision.**
+**What happened.** The first schedule's 6-worker failures were classified flaky/environmental by the independent reviewer (no attempt used; three runs were on battery). Re-run 1 (`-r2`) was valid in all four and failed the window check in all four: **attempt 1 of 3**. Attempt 2's first run (c8-tcp-a2, 15:15-15:31) failed the same way; the next run could not start because the GPU probe stayed above its 277 ms start gate (five probes at 15:52-16:01: 279.9, 282.3, 299.2, 296.5 and 278.4 ms, so 278.4-299.2 ms). **The rest of attempt 2 and all of attempt 3 were stopped by the user's decision.**
 
 **Why it is inconclusive (diagnosis; no check changed).** The learner's GPU training step is flat at about 277-282 ms, then steps up to 340-420 ms; in the valid runs the first minute above ~300 ms is minute 12, 9, 8, 8 and 9 (c8-tcp-a2: 340.8 ms at minute 9, 412.5 ms at minute 15). Throughput follows it down. The learner never waited for data (0%), the workers were blocked by back-pressure 59-63% of the time, and Node used only 1.3-1.5 of 8 cores. So the GPU (learner) sets the pace in every setup, the four setups were within 1.6% of each other in minutes 0-5 (820-833), and the last-window ranking follows when each run's GPU slowed, not the setup. macOS reported thermalState 1 ("fair") from minutes 3.7-7.8 and never 2; `pmset -g therm` recorded no warning.
 
@@ -419,7 +423,7 @@ Notes on these numbers:
 - The gate-check figure assumes games run at least at E₀. Training pauses during a check (A7), so the GPU only does inference (7.1-8.2k positions/s in the framework benchmark) and the simulator side, which must reach F ≈ 978 with facts (C18), sets the pace; at exactly F a 1,000-game check takes 25,670 ÷ 978 ≈ 26 s. Either way a gate check is short next to the 2-hour interval.
 - Decisions per game come from random play. Trained players will play different-length games (0.5's max-damage-vs-random games had 16.3 decisions), so games per day and gate minutes scale with the real game length.
 - The 8,192-decision rollout is 0.10's synthetic setting; if Phase 5 uses another rollout size, "updates per 2 hours" scales with it. **The real K is fixed at the end of Phase 5 from the real system's hot speed [A8, C20].**
-- **Speed was still drifting down at minute 15** (c8-tcp-a2's GPU step: 394 ms at minute 14, 412.5 ms at minute 15; end-to-end per minute 551-747 in minutes 10-15). framework-recommendation.md recorded about 40% loss over 2 hours on this Mac (on battery). Later long runs (Phase 5's speed run, Phase 9's soak, the final run) should watch for further decline below E₀.
+- **Speed was still drifting down at minute 15** (c8-tcp-a2's GPU step: 394 ms at minute 14, 412.5 ms at minute 15; in its last window, measured minutes 11-15, figure (a) per minute was 681, 668, 747, 551, 624 and (b) ÷ 2 was 682.5, 665.5, 661.5, 635.5, 614.5, so the per-minute end-to-end rate min(a, b ÷ 2) was 681, 665.5, 661.5, 551, 614.5: 551-681). framework-recommendation.md recorded about 40% loss over 2 hours on this Mac (on battery). Later long runs (Phase 5's speed run, Phase 9's soak, the final run) should watch for further decline below E₀.
 - Facts were not part of 0.10. The Rust calculator adds CPU work to the workers; while simulator + facts stay above L₀, the learner stays the bottleneck and these projections hold.
 
 ## Numbers frozen for later phases
@@ -429,21 +433,23 @@ Fixed from the moment Phase 0 finished (2026-12-14). "Measured under" says which
 | Item | Frozen value | Source | Measured under |
 |---|---|---|---|
 | Pinned Showdown commit **[A4]** | `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7` (package 0.11.11, git-hosted; committed upstream 2026-12-10T20:33:58Z) | setup | — |
-| Usage stats **[A4, B3]** | Reg M-C (`gen9championsvgc2026regmc`) stats, **months 2026-09, 2026-10, 2026-11, blended by battles (1,631,943 / 1,649,648 / 1,063,949); rating cutoff 1500**; sha256 of all 280 downloaded files recorded in `0.2-checksums.txt` (2026-11 `-1500.txt`: `2402de83cc285dbe403b7126827bae84288757d776e43a876de99239914fa248`) | 0.2 | Reg M-C (stats) |
+| Usage stats **[A4, B3]** | Reg M-C (`gen9championsvgc2026regmc`) stats, **months 2026-09, 2026-10, 2026-11, blended by battles (1,631,943 / 1,649,648 / 1,063,949); rating cutoff 1500**; sha256 of all 280 downloaded files copied into verification/phase-0.md, appendix "Stats file checksums" (for example 2026-11 `gen9championsvgc2026regmc-1500.txt`: `2402de83cc285dbe403b7126827bae84288757d776e43a876de99239914fa248`) | 0.2 | Reg M-C (stats) |
 | Format every game uses **[B1, C15]** | `gen9championsvgc2026regmd` (Bo1, doubles, bring 6 pick 4, level 50, open team sheets, opponent's nature filtered out) | decisions | — |
 | Pool list **[B4, C13]** | The 100 entries in B4 above, in that order (Rillaboom … Toxtricity); **100th entry Toxtricity, 14,521 team appearances (2026-11)**; A3 PASS | 0.2 rebuild | Reg M-C (stats) |
 | Operating point **[B8]** | **Full load: all 8 cores**, 8 workers at default priority, no pinning | 0.6 / 0.12 | Reg M-D |
-| Workers **[B5]** | **8** | 0.10 / 0.13 (user decision) | Reg M-D |
-| Transport **[B5]** | **TCP loopback** | 0.10 / 0.13 (user decision); 0.7 ranking | Reg M-D |
+| Workers **[B5]** | **8** | 0.10 (**inconclusive**) / 0.13 (user decision of 2026-12-14) | Reg M-D |
+| Transport **[B5]** | **TCP loopback** | 0.10 (**inconclusive**) / 0.13 (user decision of 2026-12-14); 0.7 ranking | Reg M-D |
 | PPO passes per batch **[B5]** | **2** | B5 | — |
 | Fact code path **[B7 amended]** | Our own Rust calculator ported from Showdown's damage code; **reference = Showdown's own damage function on a copied battle** (0.8: 11,277 attacks, 11 mismatches, 0 unexplained, 1,419.8 µs per calculation, ~0.7-1.3 facts-only decisions/s); Smogon's calculator = guide only (0.8: 295 mismatches, 0 unexplained, 2.6% wrong, 35.6 µs, ~29-53 decisions/s) | 0.8 / 0.14 | Reg M-D |
 | **S₀**, sustained raw simulator speed | **5,828 decisions/s** (8 workers, direct mode, random-vs-random, minutes 26-30) | 0.6 | Reg M-D |
-| **E₀**, sustained combined-load decisions/s (chosen configuration) | **651.6 decisions/s** (c8-tcp-a2, last 5-minute window, after the GPU slowdown; pre-slowdown ~825 for information only) | 0.10 / user decision | Reg M-D |
-| **L₀**, the learner's use of new decisions (2 PPO passes) | **651.9 decisions/s** (1,303.9 positions/s ÷ 2) | 0.10 / user decision | Reg M-D |
-| **F**, speed floor for checks 3.7 and 4.16 **[C18]** | **978 decisions/s** (1.5 × 651.9 = 977.9) | 0.10 / user decision | Reg M-D |
+| **E₀**, sustained combined-load decisions/s (chosen configuration) | **651.6 decisions/s** (c8-tcp-a2, last 5-minute window, after the GPU slowdown; pre-slowdown ~825 for information only) | 0.10 (**inconclusive**: no run passed the window check) / user decision of 2026-12-14 | Reg M-D |
+| **L₀**, the learner's use of new decisions (2 PPO passes) | **651.9 decisions/s** (1,303.9 positions/s ÷ 2) | 0.10 (**inconclusive**) / user decision of 2026-12-14 | Reg M-D |
+| **F**, speed floor for checks 3.7 and 4.16 **[C18]** | **978 decisions/s** (1.5 × 651.9 = 977.9) | 0.10 (**inconclusive**) / user decision of 2026-12-14 | Reg M-D |
 | Decisions per game | **25.67** (random-vs-random; 428,632 games; 10.03 turns per game) | 0.6 | Reg M-D |
 | K, updates per gate interval **[A8, C20]** | **Not frozen here.** Estimate for information: ≈ 573 updates of 8,192 decisions ≈ 2 hours at L₀. Fixed at the end of Phase 5 | 0.11 | Reg M-D |
 | 0.5 raw speed | **No frozen value (inconclusive)**: throughput at 4+ workers falls 12.7-14.9% in 3 minutes (throttling); attempts repeat within 1.5%; 9 of 20 cells pass. Information only: direct, 8 workers, 6,815 decisions/s (first window 7,398) | 0.5 | Reg M-C |
+| 0.4 open team sheets | **No frozen value (inconclusive)**: Showdown's Champions sheet shows the opponent's nature in 2,880 / 2,880 set comparisons (trust check part "spread fields absent" FAIL); Stat Points and IVs absent 2,880 / 2,880; 0 mismatches in shown fields. Settled by the user's B2 answer (2026-12-13): a bridge filter removes the opponent's nature. No rule depends on 0.4 | 0.4 | Reg M-D and Reg M-C |
+| 0.1 rejected choices | **0 in 12,000 games on attempt 2, resting on a harness fix not yet classified by an independent reviewer**; attempt 1 (player sees only the request): 31 `[Unavailable choice]` refusals in 26 games. No rule depends on 0.1 | 0.1 | all 12 Champions doubles formats |
 
 ## Carried into Phase 1
 
@@ -464,7 +470,7 @@ Fixed from the moment Phase 0 finished (2026-12-14). "Measured under" says which
 ## Other surprises
 
 - **The GPU throttles under combined load after 8-14 minutes** (0.10), and speed was still falling at minute 15. Long runs may settle below E₀; Phase 5's 30-minute speed run, Phase 9's 8-hour soak and the final run will show by how much.
-- **The 30 W power adapter cannot carry full combined load.** With "AC attached; not charging" the battery fell 6-7% per 15-minute 0.10 run (85% → 80% in c8-tcp-a2). Decisions A12 and C26 assume the Mac stays charged; over an 8-hour soak or a multi-week run, the battery may drain unless the adapter can keep up. Logged by every measurement (`pmset -g batt`); nothing is built for it (A12).
+- **The power adapter in use cannot carry full combined load.** In the 0.10 runs that started with the battery reading "AC attached; not charging", the battery fell 4-7% per 15-minute run while plugged in: c8-tcp (first schedule) 84% → 80%, c6-tcp-r2 100% → 94%, c6-pipe-r2 93% → 86%, c8-tcp-a2 85% → 80%. (The adapter's wattage was not recorded by any log; only `pmset -g batt`'s "AC attached; not charging" was.) Decisions A12 and C26 assume the Mac stays charged; over an 8-hour soak or a multi-week run, the battery may drain unless the adapter can keep up. Logged by every measurement (`pmset -g batt`); nothing is built for it (A12).
 - **The C13 reading for Indeedee-F and Basculegion-F** (B4) decides two pool members; the user may want to confirm it before Phase 1 check 1.9 freezes the code.
 - **Reg M-C traffic is falling** (1.65 million battles in October, 1.06 million in November, before Reg M-D existed); Reg M-D is now Showdown's featured format. This does not affect the pinned data (A4).
 - **Possible data/engine mismatch not checked:** Showdown's Champions v1.3.0 data update (2026-12-02) came after the stats months; 0.2 checked bans and legality (all 341 stats entries legal) but not whether existing moves, abilities or learnsets changed.
