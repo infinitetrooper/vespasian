@@ -69,7 +69,7 @@ This phase also builds the two yardstick bots (a random bot and a "max-damage" b
 | 1.9d | Plan | The list equals the frozen pool list in Phase 0's report, entry for entry and in the same order. (A mismatch can only be a bug; it is never a reason to rebuild or re-rank the pool.) | — | equal to Phase 0's frozen list entry for entry, in order | pass |
 | table | Plan (cleanup exception) | The compact stats table (kept after cleanup) reproduces the raw files' lists for all 100 entries (and each Mega entry the stats list, beside its base): every spread, move, item, ability and teammate with its blended usage weight, and it records the source files' checksums. Checked before the raw files are deleted. | 100 entries | 151 rows (100 pool + 51 Mega) checked, 0 mismatches; rebuilt table equals `data/stats-table.json.gz` (sha256 `510b17c3…`) | pass |
 | reg | Plan (standing rule) | All earlier phases' fast tests pass, and the whole fast suite passes (target: under 5 minutes; the time is reported). | — | whole fast suite passes in 54.8 s in the formal run (target 300 s). Later runs: 2026-12-14 about 15:53 UTC, 55.0 s; 19:25-19:26 UTC, 58.0 s (48 Python tests, 121 Node tests, Phase 0's script; started on battery, ended on mains); **close runs: 19:33:57-19:34:56 UTC, 58.2 s, pass; again after the last report edits, 19:36:22-19:37:17 UTC, 55.6 s, pass** (49 Python tests, 121 Node tests, Phase 0's script; on mains throughout) | pass |
-| exit | Plan | After cleanup: `runs/phase-1/` is gone and `git status` is clean (only the named exception, the stats table, is kept). Run with `verify phase-1 --exit-check` after the report is written. | — | not run yet: it runs after the commit "Phase 1: report checked, ready to close" and the deletion of `runs/phase-1/` (result filled in then) | pending |
+| exit | Plan | After cleanup: `runs/phase-1/` is gone and `git status` is clean (only the named exception, the stats table, is kept). Run with `verify phase-1 --exit-check` after the report is written. | — | run 2026-12-14 19:37:34 UTC, after the commit "Phase 1: report checked, ready to close" (`8a5ed60`) and the deletion of `runs/phase-1/`: `runs/phase-1/` absent, `git status` clean (nothing listed), the stats table `data/stats-table.json.gz` kept; on mains, heat "nominal" | pass |
 
 ### The two yardstick bots (spec copied from the plan) [C3]
 
@@ -409,8 +409,8 @@ All three only add checks; none removes or loosens one.
 | Formal run of every check (`verify phase-1`, run seed 944867619) | 14:42:49 - 15:51:30 | 1 h 9 min (of which the 10-minute idle and the 21-minute throughput run) |
 | Report filled in; stopped to ask about the 1.7 battery run | 15:51 - 15:56 | |
 | Waiting for the user's answer | 15:56 - 19:26 | about 3 h 30 min |
-| Close: parked work brought onto `main`, close review fixes, re-runs of 1.2c and 1.8a, fast suite, commit, cleanup, exit check | 19:26 - (end: filled in after the exit check) | |
-| **Whole phase** | 11:23 - (end: filled in after the exit check) | **(filled in after the exit check)**, of which about 3 h 30 min waiting for the user |
+| Close: parked work brought onto `main`, close review fixes, re-runs of 1.2c and 1.8a, fast suite, commit, cleanup, exit check | 19:26 - 19:38 | about 12 min |
+| **Whole phase** | 11:23 - 19:38 | **about 8 h 15 min**, of which about 3 h 30 min waiting for the user |
 
 **Attempts used: 0 of 3 on every check.** No check had a real failure in a formal run. The only failures seen were in the small-count smoke run (`verify phase-1 --fast`): 1.6f by chance at 50 games a half and 1.7b from a 60-second run's memory swing (both explained in "Build unit U6"); a smoke run is not a formal run and uses no attempt. `exit` was "not run" in the formal run on purpose (it can only run after cleanup); the independent reviewer classed that as flaky, no attempt used. The close-review re-runs of 1.2c and 1.8a were after tightening the checks, not after failures, and both passed first time.
 
@@ -466,5 +466,5 @@ The Mac was still on battery at 15:55 UTC ("discharging", 60%) when the run stop
 - *Fast suite:* the whole fast suite passes in 58.2 s (19:33:57-19:34:56 UTC; 49 Python tests, 121 Node tests, Phase 0's check script; on mains), and again in 55.6 s (19:36:22-19:37:17 UTC) after the last edits to this report. Target 300 s.
 - *Processes:* no process started by Phase 1 was still running at the close (checked: no Showdown worker or `vespasian` process).
 - *Committed:* "Phase 1: report checked, ready to close" on `main`. Nothing was pushed.
-- *Cleanup and exit check:* pending (next step: delete `runs/phase-1/`, then run `verify phase-1 --exit-check`).
+- *Cleanup and exit check:* `runs/phase-1/` (game logs, benchmark output, `verify.json`, `fast.json` and the 280 raw stats files) was deleted after that commit. `verify phase-1 --exit-check` then **passed** at 19:37:34 UTC: `runs/phase-1/` gone, `git status` clean, stats table kept (on mains, heat "nominal"). With it, **38 of 38 checks pass.** The exit result was then written into this report and committed as "Phase 1: exit check passed".
 - *Kept:* `data/stats-table.json.gz` (the compact stats table, checked against the raw files before they were deleted), the pinned Showdown install (`node_modules`), `.venv` and the project caches.
