@@ -34,7 +34,7 @@ Everything we've agreed on so far, with the reason where it matters. All decisio
 | Method | Reinforcement-learning self-play with PPO | Each move is graded by how much it changed the predicted win chance. Learning is continuous; versions are snapshots. |
 | Starting point | **Pure zero**: random weights | No human replays and no copying of a scripted bot first. |
 | Reward | **Win/loss only** (+1 win, 0 loss) | No in-game hints such as rewards for knockouts or HP lead. |
-| Model inputs | Raw state **plus hand-computed facts** | Facts include damage ranges, likely speed order, type matchups and KO flags. They must be computed with **Showdown's own code** (items, abilities etc. change them) and **rigorously tested** for correctness. |
+| Model inputs | Raw state **plus hand-computed facts** | Facts include damage ranges, likely speed order, type matchups and KO flags. They must match **Showdown's own code** *(B7 amended: computed by our Rust port of it, verified exactly against it)* (items, abilities etc. change them) and **rigorously tested** for correctness. |
 | Model size | Medium, **~5–10M parameters** | |
 | Output names | Keep the standard names **policy** (what to do) and **value** (win chance) | |
 
@@ -78,7 +78,7 @@ Answered on 2026-12-13. The questions and options are in [decisions-needed.md](d
 
 | ID | Decision | Choice |
 |---|---|---|
-| A1 | When a phase can't pass | Up to 3 fix-and-rerun attempts and a time cap per phase, then **stop** (only the test page, Phase 8, may be skipped). **Before stopping, an independent review checks whether the failing check is valid.** A flaky or environmental failure is re-run. A genuinely buggy test may be fixed, preserving its intent and threshold, and logged in the phase report. Only real failures stop the workflow. Thresholds are never loosened; failing tests are never deleted or narrowed. |
+| A1 | When a phase can't pass | Up to 3 fix-and-rerun attempts *(time caps removed 2026-12-14, see 'Phase time limits')*, then **stop** (only the test page, Phase 8, may be skipped). **Before stopping, an independent review checks whether the failing check is valid.** A flaky or environmental failure is re-run. A genuinely buggy test may be fixed, preserving its intent and threshold, and logged in the phase report. Only real failures stop the workflow. Thresholds are never loosened; failing tests are never deleted or narrowed. |
 | A2 | Build budget | Continuous, day and night, full proof budgets: Phase 2 ≤ 8 h and Phase 5 ≤ 12 h of training per attempt; 8 h soak test |
 | A3 | "Thin" Champions data | Written sufficiency test at Phase 0, the only stop point for data. Sufficient = a single-game doubles Champions format exists, ≥ 200,000 battles in the latest full month, per-Pokémon detail published, and the 100th Pokémon has ≥ 2,000 team appearances. After Phase 0 the data is frozen. |
 | A4 | Versions | Pin one Showdown commit and the usage stats at Phase 0, for the whole build and first run. Pinned: Showdown `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`; stats = Sep–Nov 2026 blend (B3). |

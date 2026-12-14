@@ -1,6 +1,6 @@
 # Architecture
 
-How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). One question is still open for the user: the plan's check 4.5 on team variety, which was written for the old team sampler and conflicts with the new generator (see section 11). Everything else is decided. B5, B7 and B8 are settled by rules the user fixed on 2026-12-14; the build applies them to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
+How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). One question is still open for the user: the plan's check 4.5 on team variety, which was written for the old team sampler and conflicts with the new generator (see section 11). Everything else is decided. B5 and B8 are settled by rules the user fixed on 2026-12-14; B7 was replaced on the same day, after Phase 0 measured both existing code paths, by **B7 amended**: facts come from our own Rust calculator, ported from Showdown's damage code. The build applies the two rules to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
 
 Last brought in line with decisions.md on 2026-12-14.
 
@@ -11,7 +11,7 @@ flowchart LR
     TG[Team generator<br/>70% Showdown random-doubles<br/>30% archetype teams] -->|teams| EN
     subgraph Node [Node workers - pnpm]
         EN[Showdown battle engine<br/>many games per worker]
-        FC[Fact calculator<br/>Showdown code]
+        FC[Fact calculator<br/>our own, in Rust,<br/>ported from Showdown's damage code]
         EN --- FC
     end
     EN -->|player's view + facts| ENC[Encoder]
@@ -47,20 +47,20 @@ Everything runs on one M1 Mac (4 performance + 4 efficiency cores, 16 GB). The N
 
 ## Settings chosen by rule from Phase 0's measurements
 
-Three settings depend on how this Mac actually performs. The user fixed a rule for each; the build applies the rule when Phase 0 finishes, records the result, and uses it unchanged in every later phase and in the final run.
+Three settings depend on how this Mac actually performs. For two of them the user fixed a rule; the build applies the rule when Phase 0 finishes, records the result, and uses it unchanged in every later phase and in the final run. The third, the fact code path, began as a rule and was decided directly once Phase 0 had measured it.
 
 | Setting | Rule | Decision |
 |---|---|---|
 | Operating point | Run either on all cores or on the performance cores only: whichever kept the higher throughput over the last minutes of its 30-minute test run. Applied first, so the next setting is measured at the operating point that will be used. | **B8** |
 | Worker count and transport | The combination measured fastest, sustained, with the simulator, inference and training all running at once. "Fastest" is read as the highest rate at which new decisions are both made and learned from (the build's reading, listed for the user). PPO makes 2 passes over each batch. | **B5** |
-| Fact code path | The simulator's own damage function or Smogon's standalone calculator: the one with no unexplained mismatch against Showdown's battle log; if both are clean, the faster. If neither is clean, the build stops and asks. | **B7** |
+| Fact code path | Phase 0 measured the two existing paths: Showdown's own damage function gives about 1 decision per second; Smogon's standalone calculator gives 30–170 and was wrong on 2.6% of attacks. The learner needs about 780, so the floor is about 1,200. Neither fits, so the facts come from **our own damage calculator, written in Rust and ported from Showdown's own damage code**. Showdown's own function is the reference it is tested against; Smogon's is only a guide. | **B7 amended** |
 
 ## Components
 
 ### 1. Battle engine (Node)
 - Pokémon Showdown's simulator, run without a UI in several Node worker processes, each running many battles at once. The worker count is the one measured fastest under combined load **[B5]**, and the workers run at the operating point chosen by the B8 rule (all cores, or performance cores only).
 - Enforces the rules, including open team sheets, and gives each player only what that player is allowed to see.
-- Hosts the fact calculator and the two yardstick bots.
+- Hosts the fact calculator (our Rust code, loaded into each worker as a native addon or WebAssembly, so battle state never crosses to another process) and the two yardstick bots. Showdown still runs every battle; the calculator only computes the facts the model sees.
 - Every game can be replayed from its logged seed, teams and each player's choices **[A14]**. Gate, yardstick and rating games take their seeds and team pairs from fixed schedules worked out from the run seed: gate checks get fresh team pairs each time, yardstick and rating games use one fixed set for the whole run.
 
 ### 2. Legal actions
@@ -74,7 +74,25 @@ Three settings depend on how this Mac actually performs. The user fixed a rule f
 - The transport is the one measured fastest under combined load **[B5]**. If a worker dies, its games are thrown away and replaced.
 
 ### 4. Fact calculator
-- Computed with **Showdown's own code**, so items, abilities, weather, terrain, spread-move reduction, screens and Mega Evolution are applied correctly. The code path (the simulator's own damage function or Smogon's standalone calculator) is whichever shows no unexplained mismatch against Showdown's battle log, the faster if both are clean **[B7]**.
+
+**Where the facts come from [B7 amended].**
+- **Our own damage calculator, written in Rust.** It is a port of **Pokémon Showdown's own damage code** at the pinned commit **[A4]**: the core damage formula in the simulator's battle actions, plus every damage-affecting item, ability, move and field handler (weather, terrain, screens, status, ally effects), plus the speed and move-order code. Showdown's integer arithmetic is reproduced step for step. Smogon's calculator is only a guide for reading; it is never a source of answers.
+- **Why not Showdown's code directly.** Phase 0 measured it: Showdown's own damage function on a copied battle gives about 1 decision per second, and Smogon's calculator 30–170 with 2.6% of attacks wrong. The learner uses about 780 decisions per second, so facts must come at about 1,200 or more **[C18]**.
+- **Where it runs.** Inside each Node simulator worker (a napi-rs native addon or WebAssembly; the build picks and records which). A small state reader copies what the player can see from the battle object into the calculator. Showdown still runs the battle; the calculator only reads.
+- **Built for speed.** Modifiers are worked out once per matchup (attacker + move + one specific target). The 10–20 spread guesses × 16 damage rolls are computed as one batch. Moves that depend on stats (Foul Play, Body Press, Gyro Ball and the like) are worked out per guess.
+- **Caching only if needed, and only if identical.** It is built uncached first and measured against the floor. A cache is added only if the uncached speed misses the floor, and only if cached answers are identical to uncached ones over at least 2,000,000 decisions in real games. During training 1 in 1,000 decisions is then recomputed uncached, and any difference stops the run. If caching can't be made exact it is dropped and the build stops and asks. If the exact calculator still misses the floor, the build stops and asks; facts are never cut and checks never weakened.
+- **Rust.** Installed laptop-wide by the user (Homebrew). The project uses that installation, pins nothing it can't build, keeps its crates and build output inside the project, and never removes or changes Rust.
+
+**How it is proven right.** Verification is the top priority of the whole build and takes all the time it needs. The reference is Showdown's own damage function run on a copied battle. Every check is 100%, 0 mismatches, on every computed fact:
+- **Exact equality** of all 16 damage values, and the 16 critical-hit values, with Showdown's. "The range contains the damage dealt" is not enough.
+- **Random differential testing:** at least 5,000,000 generated situations (attacker, defender, move, item, ability, weather, terrain, screens, boosts, Mega, spread targeting, ally effects), weighted towards rare effects.
+- **Real games:** at least 20,000 attacks from simulated games with known spreads, exact, and the damage actually dealt is among the values.
+- **A scenario suite and a coverage check:** every damage- or speed-affecting handler the pool can carry, and everything else legal in Reg M-D, is in a scenario or on the 'not computed' list.
+- **Speed order, the usage-weighted probabilities and the narrowing** are checked against Showdown in the same exact way.
+- **Reading the battle state** into the calculator is checked exact by a round trip against Showdown's battle object.
+- **Any Showdown upgrade re-runs all of it.** The calculator records the Showdown commit and source files it was ported from and refuses to run against any other.
+
+**What the facts are.**
 - **What it covers each turn [C10]:**
   - my 2 actives' moves against their 2 actives, and theirs against mine;
   - their actives' moves against each of my benched Pokémon;
@@ -87,8 +105,7 @@ Three settings depend on how this Mac actually performs. The user fixed a rule f
   2. a **probability** ("KO chance 70%", "you outspeed 46%") over the spreads people actually run on that Pokémon, weighted by usage and grouped into about 10–20 buckets per Pokémon.
 - **Narrowing during the game [C11]:** what the player observes (who moved first, damage dealt and taken) rules out buckets that couldn't have produced it, with every speed and damage modifier and every damage roll accounted for. The true spread must never be ruled out. If observations contradict every remaining bucket (an unusual spread), the odds reset to the usage prior.
 - Usage stats enter the inputs only as this prior about spreads, never as advice on how to play.
-- **'Not computed' marker [C12]:** every fact carries one. An interaction that can't be made exact, or a target that may be disguised (Illusion), is marked 'not computed' so the model is never told something false.
-- **Rigorously tested** against Showdown's own results: a scenario suite covering everything the pool can carry, plus tens of thousands of attacks sampled from real games. A wrong fact teaches the model something wrong.
+- **'Not computed' marker [C12]:** every fact carries one. An interaction that can't be made exact, or a target that may be disguised (Illusion), is marked 'not computed' so the model is never told something false. At most 1% of sampled attacks may be affected.
 
 ### 5. Observation encoder
 The model's input is a fixed "form" filled in every decision, built only from the player's view:
@@ -172,13 +189,13 @@ The model's input is a fixed "form" filled in every decision, built only from th
 | # | Decision | Why |
 |---|---|---|
 | 1 | Use Showdown's simulator rather than writing our own engine | It's the most accurate engine available. Writing our own would take months and still have bugs. |
-| 2 | Node only for the engine; Python for everything else | Showdown is JavaScript. The ML ecosystem is Python. |
+| 2 | Node only for the engine; Rust only for the fact calculator; Python for everything else | Showdown is JavaScript. The ML ecosystem is Python. The facts need more speed than JavaScript paths gave, with exact integer arithmetic **[B7 amended]**. |
 | 3 | Central batched inference | Per-game model calls would waste the M1; batching serves hundreds of games per call. |
 | 4 | One network with policy + value | Standard for PPO-style self-play. One shared understanding of the board serves both outputs. |
 | 5 | Transformer over per-Pokémon tokens, compact input | It handles 12 Pokémon plus field naturally and keeps the speed the ~5M model was measured at. |
 | 6 | One joint choice per turn, scored by what each action is | The two Pokémon's actions depend on each other; scoring by content lets knowledge about a move transfer across slots and Pokémon. |
 | 7 | Things described by properties and description vectors, with names sometimes hidden | Rare moves, items and abilities aren't blanks, and new ones can be understood without changing the network. |
-| 8 | Facts from Showdown's code, heavily tested, each exact or marked 'not computed' | Facts make learning faster and let a smaller model work. A false fact is worse than a missing one. |
+| 8 | Facts from our own Rust calculator, ported from Showdown's damage code and proven equal to it, each exact or marked 'not computed' **[B7 amended]** | Facts make learning faster and let a smaller model work. A false fact is worse than a missing one. Showdown's own function was about 1,000 times too slow, and Smogon's calculator was wrong on 2.6% of attacks. |
 | 9 | Guaranteed range plus usage-weighted odds, narrowed by what's observed | A bound that is never wrong, and a sharper best guess the way a good player reasons about hidden spreads. |
 | 10 | Input ready for closed sheets and new data from day one | Avoids network "surgery" later (OpenAI Five: it works but is costly and plateaued lower). |
 | 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
@@ -194,6 +211,7 @@ Estimates from the framework benchmark ([framework-recommendation.md](framework-
 |---|---|
 | Simulator alone | ~3,000–5,000 decisions/sec across all cores |
 | Self-play with the ~5M model and 2 PPO passes | ~850 decisions/sec, about ~500 when the Mac is hot |
+| Facts | Phase 0 measured: Showdown's own damage function ~1 decision/sec; Smogon's calculator 30–170. Needed: about 1,200 (1.5 × the learner's ~780) **[C18]**. Our Rust calculator must reach that uncached, or with a cache proven identical **[B7 amended]** |
 | Bottleneck | Expected to be the learner (training costs 4–6× more per sample than inference); Phase 0 confirms or corrects this |
 
 ## Build phases
@@ -202,10 +220,10 @@ The phases, their checks and their pass marks are in [implementation-plan.md](im
 
 | Phase | What |
 |---|---|
-| 0 | Measurements; the pool list built by the C13 rule and tested for enough data; then the B5, B7 and B8 rules are applied and the build continues without waiting for sign-off |
-| 1 | Engine, bridge, legal actions, yardstick bots; the pool list re-verified |
+| 0 | Measurements; the pool list built by the C13 rule and tested for enough data; then the B5 and B8 rules are applied, B7 amended is recorded, and the build continues without waiting for sign-off |
+| 1 | Engine, bridge, legal actions, yardstick bots (the max-damage bot on Smogon's calculator for now); the pool list re-verified |
 | 2 | First learning proof on a thin slice |
-| 3 | Fact calculator |
+| 3 | Our own fact calculator in Rust, ported from Showdown's damage code, built and verified exact against Showdown **[B7 amended]**; the max-damage bot switched to it and frozen |
 | 4 | Team generator, dictionary, description vectors, full encoder |
 | 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
 | 6 | League, gate, yardsticks, rating, plateau, step-down, rollback |
