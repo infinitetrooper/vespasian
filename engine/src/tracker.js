@@ -3,6 +3,7 @@
 // max-damage bot [C3]. It never sees a battle object: everything here is something the player was shown.
 //
 //   const t = new Tracker('p1'); t.update(view)   // view: the player's view string (may grow between calls)
+//   t.updateLines(lines)                           // or: only the new view lines, in order (Phase 2's obs.js)
 //   t.sides.p1 / t.sides.p2:
 //     sheet       open team sheet sets in team order (Teams.unpack of the |showteam| line; the opponent's
 //                 nature is '' because view.js filters it [B2]; Stat Points are never shown)
@@ -94,6 +95,12 @@ class Tracker {
 		}
 		this._text = text;
 		if (tail) for (const line of tail.split('\n')) if (line) this._line(line);
+		return this;
+	}
+
+	/** Reads new view lines (the lines after those already read; never a different game's). */
+	updateLines(lines) {
+		for (const line of lines) if (line) this._line(line);
 		return this;
 	}
 

@@ -15,10 +15,11 @@ from __future__ import annotations
 import pytest
 
 
-def test_smoke_run_uses_frozen_settings_and_logs_env():
+def test_smoke_run_uses_frozen_settings_and_logs_env(tmp_path):
     from vespasian.bench.throughput import run
 
-    r = run(duration_s=6, warmup_s=1, sample_every_s=1)
+    # out_dir under pytest's tmp_path so the fast suite leaves nothing in runs/phase-1/ (closed phase)
+    r = run(duration_s=6, warmup_s=1, sample_every_s=1, out_dir=tmp_path)
     assert r["settings"] == {
         "workers": 8, "transport": "tcp-loopback", "operating_point": "full-load",
         "format_id": "gen9championsvgc2026regmd",

@@ -12,6 +12,10 @@
 //   g.legal(side)        legal list from the request, minus options refused at this decision [C1]
 //   g.requestAndLegal(side)  {request, legal}: both from one copy of the request (used by the worker)
 //   g.playerInput(side)  {request, view}: everything a player or bot may use
+//   g.roundOf(side)      the decision round of the side's current request (Phase 2): requests Showdown makes
+//                        together (both sides' at one makeRequest) share a round; a later request has a
+//                        higher round. Showdown's own rqid is not set in direct mode, so the Game counts
+//                        rounds itself; an updated request after a refusal [C1] keeps its round.
 //   g.choose(side, c)    {ok: true} | {ok: false, kind: 'unavailable' | 'invalid', message}
 //   g.refusals           {unavailable, invalid}
 //   g.ended, g.result    {winner: 'p1'|'p2'|null, draw, reason: 'win'|'tie'|'turncap', score: {p1, p2}, turns}
@@ -58,6 +62,9 @@ class Game {
 		this._viewPos = 0;
 		this._views = {p1: [], p2: []};
 		this._viewText = {p1: null, p2: null};
+		this._round = 0;
+		this._roundReq = {p1: null, p2: null}; // the request object each side's round was read from
+		this._roundOf = {p1: 0, p2: 0};
 
 		this.battle = new Battle({formatid: FORMAT_SPEC, seed, send: (type, data) => this._onSend(type, data)});
 		this.formatid = this.battle.format.id;
@@ -65,6 +72,27 @@ class Game {
 		for (const s of SIDES) this.battle.setPlayer(s, {name: NAMES[s], team: this.packedTeams[s]});
 		this._syncViews();
 		this._afterChoice();
+		this._trackRounds();
+	}
+
+	/** Gives every request Showdown has made since the last look its round (one round per makeRequest). */
+	_trackRounds() {
+		let fresh = false;
+		for (const s of SIDES) if (this.battle[s].activeRequest !== this._roundReq[s]) fresh = true;
+		if (!fresh) return;
+		this._round++;
+		for (const s of SIDES) {
+			const req = this.battle[s].activeRequest;
+			if (req !== this._roundReq[s]) {
+				this._roundReq[s] = req;
+				this._roundOf[s] = this._round;
+			}
+		}
+	}
+
+	roundOf(side) {
+		if (!SIDES.includes(side)) throw new Error(`unknown side ${side}`);
+		return this._roundOf[side];
 	}
 
 	_onSend(type, data) {
@@ -145,6 +173,7 @@ class Game {
 			this._refused[side] = [];
 			this._syncViews();
 			this._afterChoice();
+			this._trackRounds();
 			return {ok: true};
 		}
 		const message = this._errorCount[side] > errorsBefore ? this._lastError[side] : `refused: ${choice}`;

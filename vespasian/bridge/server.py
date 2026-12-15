@@ -13,6 +13,21 @@ is launched (architecture.md, "Python <-> Node bridge").
         srv.pump(timeout)         # run the loop once (also called by run_for / run_until)
     counters: srv.totals() and srv.slots[i] (per worker slot: pid, gen, open games, last stats, ...)
 
+Mode "match" (Phase 2) lets Python choose every game and answer decisions in batches:
+
+    srv = BridgeServer(cfg, mode="match", batch_policy=..., scheduler=..., games_per_worker=G)
+    batch_policy(msgs) -> list of indices, one per decide frame; called once per loop pass with every
+        decide frame that has arrived (many games share one call)
+    scheduler.next_game(worker) -> game spec or None; spec {g, seed, teams: {p1, p2} (packed), players:
+        {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; each worker
+        keeps up to G games in flight; None means "nothing to start now" (asked again on the next pass)
+    scheduler.on_begin(msg), scheduler.on_end(msg): the worker's begin and end frames; when a worker
+        dies, on_end gets {t:'end', g, reason:'crash', result: None, trace: [], worker_died: True} for each
+        of its unfinished games
+    srv.run_until(predicate, timeout_s): predicate() (or predicate(srv)); raises TimeoutError in match mode
+Decide frames carry rq, obs, opts, actions and request; end frames carry reason, result and trace
+(engine/src/worker.js). Play and echo modes are unchanged.
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -20,6 +35,7 @@ current without waiting for the periodic stats frames.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import selectors
@@ -95,15 +111,18 @@ class _Slot:
         self.last_stats: dict | None = None
         self.done: dict | None = None
         self.ready_info: dict | None = None
+        self.issued: set[str] = set()  # match mode: games sent to this worker and not yet ended
 
 
 class BridgeServer:
     def __init__(self, cfg: dict, mode: str = "play", policy=None, *, games_per_worker: int = 32,
                  teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
-                 log_dir=None, node: str = "node") -> None:
-        if mode not in ("play", "echo"):
-            raise ValueError(f"mode must be 'play' or 'echo', got {mode!r}")
+                 log_dir=None, node: str = "node", batch_policy=None, scheduler=None) -> None:
+        if mode not in ("play", "echo", "match"):
+            raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
+        if mode == "match" and (batch_policy is None or scheduler is None):
+            raise ValueError("match mode needs a batch_policy and a scheduler")
         # The frozen settings this server relies on (run_config already refused any other value).
         for k in ("workers", "transport", "operating_point", "format_id"):
             if cfg.get(k) != FROZEN[k]:
@@ -114,6 +133,10 @@ class BridgeServer:
         self.cfg = cfg
         self.mode = mode
         self.policy = policy
+        self.batch_policy = batch_policy
+        self.scheduler = scheduler
+        self._decides: list[tuple[_Conn, dict]] = []  # match mode: decide frames waiting for the batch
+        self.batch_sizes: list[int] = []
         self.n_workers = cfg["workers"]
         self.seed = int(cfg.get("seed", 0) or 0)
         self.games_per_worker = games_per_worker
@@ -228,6 +251,8 @@ class BridgeServer:
             if slot.ready and not slot.going and slot.conn:
                 self._send(slot.conn, {"t": "go"})
                 slot.going = True
+        if self.mode == "match":
+            self._schedule()
         self._flush_all()
 
     def run_for(self, seconds: float, tick=None, tick_every_s: float = 1.0) -> None:
@@ -243,9 +268,14 @@ class BridgeServer:
                 next_tick += tick_every_s
 
     def run_until(self, cond, timeout_s: float) -> bool:
+        """Pumps until cond is true. cond takes the server or no argument. On timeout: False (play, echo);
+        TimeoutError (match)."""
+        call = _call_with_server(cond)
         deadline = time.monotonic() + timeout_s
-        while not cond(self):
+        while not call(self):
             if time.monotonic() > deadline:
+                if self.mode == "match":
+                    raise TimeoutError(f"condition not met after {timeout_s} s")
                 return False
             self.pump(0.05)
         return True
@@ -273,8 +303,44 @@ class BridgeServer:
                 self._read(conn)
             if mask & selectors.EVENT_WRITE and not conn.closed:
                 self._flush(conn)
+        if self.mode == "match":
+            self._answer_batch()
+            self._schedule()
         self._flush_all()
         self._supervise()
+
+    # ------------------------------------------------------------ match mode
+    def _answer_batch(self) -> None:
+        if not self._decides:
+            return
+        batch, self._decides = self._decides, []
+        msgs = [m for _, m in batch]
+        idx = list(self.batch_policy(msgs))
+        if len(idx) != len(msgs):
+            raise RuntimeError(f"batch_policy returned {len(idx)} answers for {len(msgs)} decide frames")
+        self.batch_sizes.append(len(msgs))
+        for (conn, m), a in zip(batch, idx):
+            if conn.closed:
+                continue
+            conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": m["q"], "a": int(a)})
+            self.c["replies"] += 1
+            if conn.slot is not None and conn.slot.first_reply_at is None:
+                conn.slot.first_reply_at = time.monotonic()
+
+    def _schedule(self) -> None:
+        if not self.started or self.stopping:
+            return
+        for slot in self.slots:
+            conn = slot.conn
+            if not (slot.going and conn and not conn.closed):
+                continue
+            while len(slot.issued) < self.games_per_worker:
+                spec = self.scheduler.next_game(slot.index)
+                if spec is None:
+                    break
+                g = str(spec["g"])
+                slot.issued.add(g)
+                self._send(conn, {"t": "game", **spec})
 
     def _accept(self) -> None:
         while True:
@@ -352,6 +418,20 @@ class BridgeServer:
     def _handle(self, conn: _Conn, m: dict) -> None:
         t = m.get("t")
         slot = conn.slot
+        if t == "decide" and self.mode == "match":
+            if slot is None:
+                return
+            f = m.get("f", 0)
+            self.c["forced"] += f
+            slot.forced += f
+            q = m["q"]
+            if q <= slot.last_q:
+                self.c["bad_seq"] += 1
+            slot.last_q = q
+            self.c["decides"] += 1
+            slot.decides += 1
+            self._decides.append((conn, m))
+            return
         if t == "decide":
             if slot is None:
                 return
@@ -387,6 +467,8 @@ class BridgeServer:
         if t == "begin":
             slot.open_games.add(m["g"])
             self.c["begins"] += 1
+            if self.mode == "match":
+                self.scheduler.on_begin(m)
         elif t == "end":
             slot.open_games.discard(m["g"])
             reason = m.get("reason")
@@ -394,6 +476,9 @@ class BridgeServer:
             if reason in ("win", "tie", "turncap"):
                 self.c["games_finished"] += 1
                 slot.games_finished += 1
+            if self.mode == "match":
+                slot.issued.discard(str(m["g"]))
+                self.scheduler.on_end(m)
         elif t == "stats":
             slot.last_stats = m
         elif t == "ready":
@@ -427,6 +512,13 @@ class BridgeServer:
               "last_stats": slot.last_stats}
         self.events.append(ev)
         slot.open_games = set()
+        if self.mode == "match":
+            lost = sorted(slot.issued)
+            slot.issued = set()
+            self._decides = [(c, m) for c, m in self._decides if not c.closed]
+            for g in lost:
+                self.scheduler.on_end({"t": "end", "w": slot.index, "g": g, "reason": "crash", "result": None,
+                                       "decisions": 0, "trace": [], "worker_died": True})
         slot.proc = None
         if not self.respawn:
             return
@@ -445,6 +537,16 @@ class BridgeServer:
         pid = slot.pid
         os.kill(pid, signal.SIGKILL)
         return pid
+
+
+def _call_with_server(cond):
+    """cond(server) if cond takes an argument, else cond()."""
+    try:
+        params = inspect.signature(cond).parameters.values()
+    except (TypeError, ValueError):
+        return cond
+    takes = any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL) for p in params)
+    return cond if takes else (lambda _srv: cond())
 
 
 def settings_of(cfg: dict) -> dict:

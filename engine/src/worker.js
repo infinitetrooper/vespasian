@@ -2,7 +2,7 @@
 // Simulator worker (checks 1.5, 1.7): a TCP client of the Python bridge (vespasian/bridge/server.py).
 //
 // usage: node engine/src/worker.js '<json config>'
-//   config: {mode: 'play' | 'echo', worker (index 0-7), gen (incarnation of that slot), host, port,
+//   config: {mode: 'play' | 'echo' | 'match', worker (index 0-7), gen (incarnation of that slot), host, port,
 //            seed (32-bit integer), games (games or echo slots in flight), teams (team pool size, play),
 //            quota (echo: requests to issue), fault (echo: null | 'drop' | 'duplicate' | 'crosswire'),
 //            faultEvery (echo, default 1000), lostMs (a request with no reply after this long is lost),
@@ -24,8 +24,24 @@
 //                                             every statsEveryMs; c = cumulative counters; the rest are
 //                                             memory and queue sizes (diagnostics for check 1.7b)
 //   {t:'done', w, gen, f, c}                  echo: every request issued has been answered or declared lost
+//
+// Mode 'match' (Phase 2): Python chooses every game. Differences from 'play':
+//   Python -> worker {t:'game', g, seed, teams: {p1, p2} (packed), players: {p1, p2} each 'py' | 'random' |
+//        'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; the game starts at once (or at 'go' if it
+//        arrived before). shuffle: team order and each Pokémon's move order are shuffled from the game seed.
+//   worker -> Python {t:'begin', w, g};
+//     {t:'decide', w, g, s, q, f, kind, rq, view, obs, opts, actions, request} only for 'py' sides with more
+//        than one option; rq = the decision round (game.js roundOf); obs = engine/src/obs.js's observation
+//        of that side; opts[i] = the structured form of actions[i] (engine/src/opts.js);
+//     {t:'end', w, g, f, reason, result, decisions, trace: [{s, rq, choice, outcome, forced, q}], record?}
+//        trace = every choice either side sent, in order (bots' and forced ones too; q is set only for
+//        choices Python answered); record = the game's replay record when the game frame asked for it.
+//   Bots: Phase 1's random bot and max-damage bot (with the production spreads provider, engine/src/
+//   spreads.js), seeded from botSeeds. A bot or forced decision never crosses the bridge.
+//   lostMs defaults to 600000 and watchdogMs to 1800000 in this mode (Python may pause its answers, e.g.
+//   while it trains); both can be set in the config.
 // Python -> worker:
-//   {t:'go'}                                  start (play: games; echo: requests)
+//   {t:'go'}                                  start (play: games; echo: requests; match: scheduled games)
 //   {t:'act', w, g, s, q, a}                  the reply to decide q: index a into its actions
 //   {t:'stop'}                                finish: send final stats and exit
 //
@@ -51,9 +67,9 @@ const W = cfg.worker | 0;
 const GEN = cfg.gen | 0;
 const MODE = cfg.mode || 'play';
 const IN_FLIGHT = cfg.games || 32;
-const LOST_MS = cfg.lostMs || (MODE === 'echo' ? 5000 : 30000);
+const LOST_MS = cfg.lostMs || (MODE === 'echo' ? 5000 : MODE === 'match' ? 600000 : 30000);
 const STATS_MS = cfg.statsEveryMs || 1000;
-const WATCHDOG_MS = cfg.watchdogMs || 60000;
+const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : 60000);
 const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
@@ -341,6 +357,190 @@ function playStart() {
 	for (let i = 0; i < IN_FLIGHT; i++) newGame();
 }
 
+// ------------------------------------------------------------------ match mode (Phase 2)
+let Observer, structuredOptions, RandomBot, MaxDamageBot, prodSpreads, decideFn;
+const matchQueue = []; // game frames that arrived before 'go'
+
+function setupMatch() {
+	const t0 = performance.now();
+	({Game} = require('./game'));
+	({Rng} = require('./rng'));
+	({Teams} = require('pokemon-showdown'));
+	({Observer} = require('./obs'));
+	({structuredOptions} = require('./opts'));
+	({RandomBot} = require('./bots/random'));
+	({MaxDamageBot} = require('./bots/maxdamage'));
+	({decide: decideFn} = require('./decide'));
+	prodSpreads = require('./spreads').spreads;
+	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
+	return {setupMs: performance.now() - t0, teamStats: null};
+}
+
+/** The same packed team with its order and each set's move order shuffled (seeded). */
+function shuffleTeam(packed, rng) {
+	const sets = Teams.unpack(packed);
+	if (!sets) throw new Error('shuffle: team does not unpack');
+	const shuffle = arr => {
+		for (let i = arr.length - 1; i > 0; i--) {
+			const j = rng.int(i + 1);
+			[arr[i], arr[j]] = [arr[j], arr[i]];
+		}
+		return arr;
+	};
+	for (const set of sets) set.moves = shuffle(set.moves.slice());
+	return Teams.pack(shuffle(sets));
+}
+
+function startMatchGame(m) {
+	const gameId = String(m.g);
+	if (games.has(gameId)) {
+		process.stderr.write(`worker ${W}: game ${gameId} scheduled twice; ignored\n`);
+		return;
+	}
+	const players = m.players || {};
+	const st = {gameId, game: null, pending: {p1: null, p2: null}, viewFrom: {p1: 0, p2: 0}, decisions: 0,
+		startedAt: performance.now(), players, bots: {}, obs: {}, trace: [], wantRecord: !!m.record};
+	try {
+		for (const s of ['p1', 'p2']) {
+			if (!['py', 'random', 'maxdamage'].includes(players[s])) throw new Error(`bad player ${players[s]} for ${s}`);
+		}
+		let teams = m.teams;
+		if (m.shuffle) {
+			const rng = new Rng(((m.seed >>> 0) ^ 0x2545f491) >>> 0);
+			teams = {p1: shuffleTeam(teams.p1, rng), p2: shuffleTeam(teams.p2, rng)};
+		}
+		const seeds = m.botSeeds || {};
+		for (const s of ['p1', 'p2']) {
+			if (players[s] === 'random') st.bots[s] = new RandomBot({seed: (seeds[s] >>> 0) || 0});
+			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads});
+			else st.obs[s] = new Observer(s);
+		}
+		st.game = new Game({gameId, seed: m.seed >>> 0, teams});
+	} catch (e) {
+		C.crashes++;
+		process.stderr.write(`worker ${W}: game ${gameId} failed to start: ${e.stack}\n`);
+		send({t: 'end', w: W, g: gameId, reason: 'crash', result: null, decisions: 0, trace: []});
+		return;
+	}
+	games.set(gameId, st);
+	C.gamesStarted++;
+	send({t: 'begin', w: W, g: gameId});
+	advanceMatch(st);
+}
+
+function matchDiscard(st, reason, why = '') {
+	if (!games.has(st.gameId)) return;
+	let rec = null;
+	try { rec = st.game && st.game.record(); } catch (e) { rec = `record failed: ${e.message}`; }
+	if (reason === 'crash' || reason === 'hang') {
+		process.stderr.write(`worker ${W}: game ${st.gameId} discarded (${reason}${why ? ': ' + why : ''}) ` +
+			`${JSON.stringify(rec)}\n`);
+	}
+	games.delete(st.gameId);
+	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
+	if (reason === 'crash') C.crashes++;
+	if (reason === 'hang') C.hangs++;
+	const msg = {t: 'end', w: W, g: st.gameId, reason, result: null, decisions: st.decisions, trace: st.trace};
+	if (st.wantRecord && rec && typeof rec === 'object') msg.record = rec;
+	send(msg);
+}
+
+function matchFinished(st) {
+	games.delete(st.gameId);
+	const r = st.game.result;
+	C.gamesFinished++;
+	if (r.draw) C.draws++;
+	if (r.reason === 'turncap') C.turncaps++;
+	const msg = {t: 'end', w: W, g: st.gameId, reason: r.reason, result: {winner: r.winner, draw: r.draw, turns: r.turns},
+		decisions: st.decisions, trace: st.trace};
+	if (st.wantRecord) msg.record = st.game.record();
+	send(msg);
+}
+
+/** Sends a choice and writes it to the trace. */
+function matchChoose(st, side, choice, rq, forced, myQ) {
+	const r = st.game.choose(side, choice);
+	countAttempt(st, r);
+	st.trace.push({s: side, rq, choice, outcome: r.ok ? 'accepted' : r.kind, forced, q: myQ});
+	return r;
+}
+
+function advanceMatch(st) {
+	const g = st.game;
+	try {
+		for (;;) {
+			if (g.ended) return matchFinished(st);
+			if (st.decisions > MAX_DECISIONS_PER_GAME) return matchDiscard(st, 'hang');
+			const waiting = g.waiting();
+			if (!waiting.length) return matchDiscard(st, 'crash', 'no side owes a choice');
+			let progressed = false;
+			for (const side of waiting) {
+				if (st.pending[side] !== null) continue;
+				const {request, legal} = g.requestAndLegal(side);
+				const n = legal.actions.length;
+				if (n === 0) return matchDiscard(st, 'crash', `empty legal list for ${side}`);
+				const rq = g.roundOf(side);
+				if (n === 1) {
+					matchChoose(st, side, legal.actions[0].choice, rq, true, null);
+					C.forced++;
+					forcedSinceFrame++;
+					progressed = true;
+					break; // the battle may have moved on: look again
+				}
+				if (st.players[side] !== 'py') {
+					// Phase 1's decide(): a refused choice [C1] is removed and the bot asked again
+					const before = g.choices.length;
+					decideFn(g, side, st.bots[side]);
+					for (const c of g.choices.slice(before)) {
+						C.decisions++;
+						st.decisions++;
+						if (c.outcome === 'unavailable') C.refusedUnavailable++;
+						else if (c.outcome === 'invalid') C.refusedInvalid++;
+						st.trace.push({s: side, rq, choice: c.choice, outcome: c.outcome, forced: false, q: null});
+					}
+					progressed = true;
+					break;
+				}
+				const myQ = ++q;
+				st.pending[side] = myQ;
+				pending.set(myQ, {g: st.gameId, s: side, n, sentAt: performance.now(), st, legal, rq});
+				C.issued++;
+				const view = g.viewLines(side, st.viewFrom[side]);
+				st.viewFrom[side] += view.length;
+				const ob = st.obs[side];
+				ob.update(view);
+				send({t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, view,
+					obs: ob.observe(request), opts: structuredOptions(legal, request),
+					actions: legal.actions.map(x => x.choice), request});
+			}
+			if (!progressed) return; // every waiting side is now waiting on Python
+		}
+	} catch (e) {
+		process.stderr.write(`worker ${W}: game ${st.gameId} crashed: ${e.stack}\n`);
+		return matchDiscard(st, 'crash');
+	}
+}
+
+function matchOnReply(m) {
+	const p = takeReply(m);
+	if (!p) return;
+	const st = p.st;
+	if (!games.has(st.gameId)) return;
+	st.pending[p.s] = null;
+	try {
+		matchChoose(st, p.s, p.legal.actions[m.a].choice, p.rq, false, m.q);
+		C.bridged++;
+	} catch (e) {
+		process.stderr.write(`worker ${W}: game ${st.gameId} crashed on a reply: ${e.stack}\n`);
+		return matchDiscard(st, 'crash');
+	}
+	advanceMatch(st); // a refused choice [C1] is asked again from the updated list
+}
+
+function matchStart() {
+	while (matchQueue.length) startMatchGame(matchQueue.shift());
+}
+
 // ------------------------------------------------------------------ timers
 function sweep() {
 	const now = performance.now();
@@ -352,11 +552,15 @@ function sweep() {
 			echoIssue(p.slot);
 		} else if (p.st && games.has(p.st.gameId)) {
 			p.st.pending[p.s] = null;
-			discard(p.st, 'lost');
+			if (MODE === 'match') matchDiscard(p.st, 'lost');
+			else discard(p.st, 'lost');
 		}
 	}
 	if (MODE === 'play' && running) {
 		for (const st of games.values()) if (now - st.startedAt > WATCHDOG_MS) discard(st, 'hang');
+	}
+	if (MODE === 'match' && running) {
+		for (const st of games.values()) if (now - st.startedAt > WATCHDOG_MS) matchDiscard(st, 'hang');
 	}
 	if (MODE === 'echo' && running) echoMaybeDone();
 }
@@ -366,13 +570,20 @@ function onMessage(m) {
 	switch (m.t) {
 	case 'act':
 		if (MODE === 'echo') echoOnReply(m);
+		else if (MODE === 'match') matchOnReply(m);
 		else playOnReply(m);
 		break;
 	case 'go':
 		if (running || stopping) break;
 		running = true;
 		if (MODE === 'echo') echoStart();
+		else if (MODE === 'match') matchStart();
 		else playStart();
+		break;
+	case 'game':
+		if (MODE !== 'match' || stopping) break;
+		if (running) startMatchGame(m);
+		else matchQueue.push(m);
 		break;
 	case 'stop':
 		finishAndExit(0);
@@ -388,6 +599,7 @@ function main() {
 		sock.setNoDelay(true);
 		send({t: 'hello', w: W, gen: GEN, pid: process.pid, mode: MODE});
 		if (MODE === 'play') setup = setupPlay();
+		else if (MODE === 'match') setup = setupMatch();
 		send({t: 'ready', w: W, gen: GEN, setupMs: setup.setupMs, teamStats: setup.teamStats});
 	});
 	const dec = new FrameDecoder();
