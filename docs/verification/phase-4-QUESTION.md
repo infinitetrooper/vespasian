@@ -1,5 +1,7 @@
 # Phase 4 question: Reg M-D's item clause against "species equally likely"
 
+**Status: answered.** User decision 2026-12-16: "Yes, option C with the guard". Built in `engine/src/teamgen/items.js` (see decisions.md, rows "Phase 4 G: Reg M-D's item clause in the random part" and "Phase 4 G: the item-clause guard", and verification/phase-4.md, 4.3f). The text below is the question as it was asked.
+
 Written 2026-12-16 by the Phase 4 build (track G, the team generator), branch `wip/phase-4-g`. Nothing else in Phase 4 waits on this: the rest of the generator, the verify entry point and the other tracks carry on. Only check 4.3(f) cannot pass until you choose.
 
 ## The short version

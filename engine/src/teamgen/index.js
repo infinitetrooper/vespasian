@@ -7,11 +7,17 @@
 // its row. The team goes through Showdown's Reg M-D validator and the battle gets the validator's output. A spread
 // the validator rejects is drawn again for that Pokémon (counted); a team still rejected is drawn again whole
 // (counted, with the validator's first reason) [C13]. Nothing is changed silently.
+// Reg M-D's item clause (user decision 2026-12-16, "option C with the guard"; items.js): in a random-part team the
+// second (and any later) holder of a repeated item gets another of its own usage items (recorded as itemFrom and
+// counted); if none survives the guard the team is drawn again (counted as an item-clause fallback). Archetype teams
+// are never changed.
 //
 //   teamFromSeed(seed, {pool} = {}) -> one team, a pure function of the 32-bit team seed:
 //       {team: [6 validated sets], source: 'random' | 'archetype', archetype: index | null, seed,
-//        mons: [{species, pool, row, spread: 'usage' | 'unusual', spreadText, attack}],
-//        draws: {teams, spreadRedraws, teamRedraws, reasons}}
+//        mons: [{species, pool, row, spread: 'usage' | 'unusual', spreadText, attack, itemFrom}],
+//        draws: {teams, spreadRedraws, teamRedraws, reasons, itemReplaced, itemFallbacks}}
+//     `itemFrom` is the builder's item when the item clause replaced it, else null; `itemReplaced` counts the kept
+//     team's replaced items, `itemFallbacks` the teams dropped because a repeated item had no usable replacement.
 //     `attack` is the attacking stat of an unusual spread ('atk' | 'spa'), null for a usage spread.
 //   new TeamGenerator({seed, pool = null}): next() = teamFromSeed(derive(seed, i)) for i = 0, 1, 2, ...
 //       .formatId, .validator, .pool (the list in use), .archetypesUsable, .usesArchetypes, .stats
@@ -32,6 +38,7 @@ const {Rng} = require('../rng');
 const spreads = require('./spreads');
 const random = require('./random');
 const archetype = require('./archetype');
+const items = require('./items');
 
 const RANDOM_SHARE = 0.7; // [C15], per team (workflow reading accepted in C15a)
 const UNUSUAL_SHARE = spreads.UNUSUAL_SHARE; // [C17]
@@ -90,9 +97,9 @@ function drawSpread(set, row, rng) {
 }
 
 /** Spreads for six sets, then the team validator. Returns {ok, team, mons} or {ok: false, reason}. */
-function build(raw, ctx, rng, counts) {
+function build(raw, ctx, rng, counts, itemFrom = []) {
 	const sets = [], mons = [];
-	for (const set of raw) {
+	for (const [j, set] of raw.entries()) {
 		const entry = spreads.poolEntry(set.speciesId || set.species);
 		if (!entry || !ctx.listed.has(entry)) return {ok: false, reason: `${set.species} is outside the pool list`};
 		const row = spreads.rowFor(set);
@@ -111,7 +118,7 @@ function build(raw, ctx, rng, counts) {
 		if (!chosen) return {ok: false, reason: `no spread the validator accepts for ${set.species}`};
 		sets.push(chosen.candidate);
 		mons.push({pool: entry, row, spread: chosen.sp.kind, spreadText: spreads.spreadText(chosen.sp.nature, chosen.sp.evs),
-			attack: chosen.sp.attack});
+			attack: chosen.sp.attack, itemFrom: itemFrom[j] || null});
 	}
 	const v = validateTeam(sets, ctx.validator);
 	if (!v.ok) return {ok: false, reason: v.problems[0]};
@@ -126,21 +133,35 @@ function teamFromSeed(seed, {pool = null} = {}) {
 	const archDraw = rng.u32();
 	const genSeed = rng.u32();
 	const spreadSeed = rng.u32();
+	const itemSeed = rng.u32();
 	const source = ctx.usesArchetypes && part >= RANDOM_SHARE ? 'archetype' : 'random';
 	const index = source === 'archetype' ? ctx.usable[new Rng(archDraw).int(ctx.usable.length)] : null;
 	const srng = new Rng(spreadSeed);
+	const irng = new Rng(itemSeed);
 	const gen = source === 'random' ? random.makeGenerator(genSeed, ctx.list) : null;
-	const counts = {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}};
+	const counts = {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}, itemReplaced: 0, itemFallbacks: 0};
 	for (let d = 0; d < MAX_TEAM_DRAWS; d++) {
-		let raw;
+		let raw, itemFrom = [], replacedHere = 0, r = null;
+		counts.teams++;
 		if (gen) {
 			raw = gen.getTeam();
+			const ic = items.applyItemClause(raw, irng);
+			if (ic.ok) {
+				raw = ic.sets;
+				for (const x of ic.replaced) itemFrom[x.index] = x.from;
+				replacedHere = ic.replaced.length;
+			} else {
+				counts.itemFallbacks++;
+				r = {ok: false, reason: `item clause: no usable item for ${raw[ic.index].species} (repeats ${ic.from})`};
+			}
 		} else {
 			raw = archetype.setsOf(index).map(s => ({...s, level: PLAY_LEVEL}));
 		}
-		counts.teams++;
-		const r = raw.length === 6 ? build(raw, ctx, srng, counts) : {ok: false, reason: `a team of ${raw.length}`};
-		if (r.ok) return {team: r.team, source, archetype: index, seed, mons: r.mons, draws: counts};
+		if (!r) r = raw.length === 6 ? build(raw, ctx, srng, counts, itemFrom) : {ok: false, reason: `a team of ${raw.length}`};
+		if (r.ok) {
+			counts.itemReplaced = replacedHere;
+			return {team: r.team, source, archetype: index, seed, mons: r.mons, draws: counts};
+		}
 		counts.teamRedraws++;
 		const k = String(r.reason).replace(/\d+/g, 'N').slice(0, 80);
 		counts.reasons[k] = (counts.reasons[k] || 0) + 1;
@@ -162,7 +183,8 @@ class TeamGenerator {
 		this.archetypesUsable = ctx.usable.length;
 		this.usesArchetypes = ctx.usesArchetypes;
 		this.stats = {teams: 0, byPart: {random: 0, archetype: 0}, mons: {random: 0, archetype: 0},
-			unusual: {random: 0, archetype: 0}, draws: 0, spreadRedraws: 0, teamRedraws: 0, rejectReasons: {}};
+			unusual: {random: 0, archetype: 0}, draws: 0, spreadRedraws: 0, teamRedraws: 0, rejectReasons: {},
+			itemReplaced: 0, itemFallbacks: 0};
 	}
 
 	next() {
@@ -175,6 +197,8 @@ class TeamGenerator {
 		s.draws += t.draws.teams;
 		s.spreadRedraws += t.draws.spreadRedraws;
 		s.teamRedraws += t.draws.teamRedraws;
+		s.itemReplaced += t.draws.itemReplaced;
+		s.itemFallbacks += t.draws.itemFallbacks;
 		for (const [k, n] of Object.entries(t.draws.reasons)) s.rejectReasons[k] = (s.rejectReasons[k] || 0) + n;
 		return t;
 	}

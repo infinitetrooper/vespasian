@@ -24,6 +24,9 @@
 //   randomSpecies [[6 pool entries] per random-part team] (4.5's teammate affinity, information)
 //   spreadRows {row: {draws, topText, topObserved, topWeightShare}} (information)
 //   exposure {species, moves, items, abilities: {id: count}} (4.27), draws (redraw counts and reasons)
+//   itemClause {randomMons, replaced, archetypeReplaced, fallbacks, bad, examples, from, to} (Reg M-D's item clause,
+//     user decision 2026-12-16 "option C with the guard": every replaced item checked here against the stats table,
+//     the Mega Stone rule, the user's Choice / Assault Vest rule and the earlier holder of the replaced item)
 
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -36,6 +39,7 @@ const {loadTable} = require('../spreads');
 const archetypes = require('../archetypes');
 const teamgen = require('../teamgen');
 const {unmodified, speciesPickPool} = require('../teamgen/random');
+const {pointless} = require('../teamgen/items');
 
 const DEX = Dex.mod('champions');
 const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
@@ -69,6 +73,27 @@ function oracleRow(set) {
 		if (mega && t.entries[mega]) return mega;
 	}
 	return poolEntry(sp.name, t);
+}
+
+const USER_RULE_ITEMS = new Set(['choicescarf', 'choiceband', 'choicespecs', 'assaultvest']);
+
+/** Oracle for the item clause: problems with a replaced item (independent of items.js but for its guard list). */
+function replacementProblems(team, i, from) {
+	const set = team[i];
+	const out = [];
+	const to = DEX.items.get(set.item);
+	if (!to.exists) out.push(`${set.item} is not an item`);
+	if (to.megaStone) out.push(`${set.item} is a Mega Stone`);
+	if (to.id === toID(from)) out.push('replaced by the same item');
+	const row = poolEntry(set.species, table());
+	const w = ((table().entries[row] || {}).items || {})[to.id];
+	if (!(w > 0)) out.push(`${set.item} is not one of ${row}'s usage items`);
+	if (USER_RULE_ITEMS.has(to.id) && set.moves.some(m => DEX.moves.get(m).category === 'Status')) out.push(`${set.item} with a status move`);
+	if (!team.slice(0, i).some(s => toID(s.item) === toID(from))) out.push(`no earlier holder of ${from}`);
+	if (team.some((s, j) => j !== i && toID(s.item) === to.id)) out.push(`${set.item} is held twice`);
+	const why = pointless(to.id, set);
+	if (why) out.push(`guard: ${why}`);
+	return out;
 }
 
 /** Oracle for 4.4b: problems with an unusual spread (independent of the generator's spreads.js). */
@@ -130,6 +155,7 @@ function batch(args) {
 		speciesByPart: {random: {}, archetype: {}}, randomKeys: [], randomSpecies: [],
 		spreadRows: {}, exposure: {species: {}, moves: {}, items: {}, abilities: {}},
 		draws: {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}},
+		itemClause: {randomMons: 0, replaced: 0, archetypeReplaced: 0, fallbacks: 0, bad: 0, examples: [], from: {}, to: {}},
 		fileTeams: file.teams.length,
 	};
 	const w = progress(args, count);
@@ -147,6 +173,7 @@ function batch(args) {
 		r.draws.spreadRedraws += t.draws.spreadRedraws;
 		r.draws.teamRedraws += t.draws.teamRedraws;
 		for (const [q, n] of Object.entries(t.draws.reasons)) inc(r.draws.reasons, q, n);
+		r.itemClause.fallbacks += t.draws.itemFallbacks;
 		if (t.team.length !== 6) r.notSix++;
 		// 4.1a / 4.3c: an independent validator on a copy
 		const problems = fresh.validateTeam(JSON.parse(JSON.stringify(t.team)));
@@ -173,6 +200,18 @@ function batch(args) {
 				if (r.rowExamples.length < 10) r.rowExamples.push({seed: t.seed, species: set.species, item: set.item, gen: m.row, oracle: row});
 			}
 			r.monsByPart[t.source]++;
+			if (t.source === 'random') r.itemClause.randomMons++;
+			if (m.itemFrom) {
+				if (t.source === 'archetype') r.itemClause.archetypeReplaced++;
+				else r.itemClause.replaced++;
+				inc(r.itemClause.from, toID(m.itemFrom));
+				inc(r.itemClause.to, toID(set.item));
+				const bad = replacementProblems(t.team, i, m.itemFrom);
+				if (bad.length) {
+					r.itemClause.bad++;
+					if (r.itemClause.examples.length < 10) r.itemClause.examples.push({seed: t.seed, species: set.species, from: m.itemFrom, to: set.item, problems: bad});
+				}
+			}
 			inc(r.speciesByPart[t.source], entry || `?${set.species}`);
 			const text = spreadText(set);
 			if (m.spread === 'usage') {
@@ -215,7 +254,7 @@ function batch(args) {
 			r.randomKeys.push(hash(archetypes.teamKey(t.team)));
 			r.randomSpecies.push(t.team.map(s => poolEntry(s.species, table())));
 		}
-		if (w) w.update(k + 1, {mismatches: r.invalid + r.outsidePool + r.usage.notListed + r.unusual.bad + r.archetype.changed});
+		if (w) w.update(k + 1, {mismatches: r.invalid + r.outsidePool + r.usage.notListed + r.unusual.bad + r.archetype.changed + r.itemClause.bad});
 	}
 	// spread rows: only the most common text per row is kept (information: observed share vs weight share)
 	for (const [row, s] of Object.entries(r.spreadRows)) {
@@ -226,7 +265,7 @@ function batch(args) {
 		r.spreadRows[row] = {draws: s.draws, topText: top, topObserved: s.texts[top] || 0,
 			topWeightShare: totalW > 0 && top ? spreads[top] / totalW : null};
 	}
-	if (w) w.close(count, {mismatches: r.invalid + r.outsidePool + r.usage.notListed + r.unusual.bad + r.archetype.changed});
+	if (w) w.close(count, {mismatches: r.invalid + r.outsidePool + r.usage.notListed + r.unusual.bad + r.archetype.changed + r.itemClause.bad});
 	return r;
 }
 

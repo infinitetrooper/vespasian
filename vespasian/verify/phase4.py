@@ -374,7 +374,9 @@ def merge_batches(parts: list[dict]) -> dict:
                "holders": {"random": {}, "archetype": {}}, "holdersOverOne": 0,
                "speciesByPart": {"random": {}, "archetype": {}}, "randomKeys": [], "randomSpecies": [],
                "spreadRows": {}, "exposure": {"species": {}, "moves": {}, "items": {}, "abilities": {}},
-               "draws": {"teams": 0, "spreadRedraws": 0, "teamRedraws": 0, "reasons": {}}}
+               "draws": {"teams": 0, "spreadRedraws": 0, "teamRedraws": 0, "reasons": {}},
+               "itemClause": {"randomMons": 0, "replaced": 0, "archetypeReplaced": 0, "fallbacks": 0, "bad": 0,
+                              "examples": [], "from": {}, "to": {}}}
     for p in parts:
         for k in ("teams", "valid", "invalid", "regmcRejected", "notSix", "outsidePool", "outsideList", "rowMismatch",
                   "poolMismatch", "holdersOverOne"):
@@ -404,6 +406,12 @@ def merge_batches(parts: list[dict]) -> dict:
         for k in ("teams", "spreadRedraws", "teamRedraws"):
             a["draws"][k] += p["draws"][k]
         _add_counts(a["draws"]["reasons"], p["draws"]["reasons"])
+        ic = p["itemClause"]
+        for k in ("randomMons", "replaced", "archetypeReplaced", "fallbacks", "bad"):
+            a["itemClause"][k] += ic[k]
+        a["itemClause"]["examples"] += ic["examples"][: max(0, 10 - len(a["itemClause"]["examples"]))]
+        _add_counts(a["itemClause"]["from"], ic["from"])
+        _add_counts(a["itemClause"]["to"], ic["to"])
     for k in ("archetypesUsable", "usesArchetypes", "pool", "listSize", "fileTeams", "frozen"):
         a[k] = parts[0].get(k) if parts else None
     return a
@@ -658,8 +666,24 @@ class Phase4:
                                "top_observed_share": v["topObserved"] / v["draws"] if v["draws"] else None,
                                "top_weight_share": v["topWeightShare"]} for k, v in rows.items()),
                              key=lambda z: -z["draws"])[:30]
-        ok = bool(eligible) and lo >= T["4.3f"]["min_ratio"] and hi <= T["4.3f"]["max_ratio"]
+        # Reg M-D's item clause (user decision 2026-12-16, "option C with the guard"): every replaced item must pass
+        # the harness's own checks and archetype teams are never changed. Information: the replaced share, the
+        # fallbacks (teams dropped because a repeated item had no usable replacement) and random-part draws per team.
+        ic = r["itemClause"]
+        random_teams = r["bySource"].get("random", 0)
+        item_clause = {"rule": "option C with the guard (user decision 2026-12-16)",
+                       "random_part_pokemon": ic["randomMons"], "replaced": ic["replaced"],
+                       "replaced_share": ic["replaced"] / ic["randomMons"] if ic["randomMons"] else None,
+                       "fallback_team_redraws": ic["fallbacks"],
+                       "fallbacks_per_random_team": ic["fallbacks"] / random_teams if random_teams else None,
+                       "bad_replacements": ic["bad"], "bad_examples": ic["examples"],
+                       "archetype_replaced": ic["archetypeReplaced"],
+                       "replaced_from_top10": sorted(ic["from"].items(), key=lambda z: -z[1])[:10],
+                       "replaced_to_top10": sorted(ic["to"].items(), key=lambda z: -z[1])[:10]}
+        ok = (bool(eligible) and lo >= T["4.3f"]["min_ratio"] and hi <= T["4.3f"]["max_ratio"]
+              and ic["bad"] == 0 and ic["archetypeReplaced"] == 0)
         return _res(ok, {"eligible_species": len(eligible), "random_slots": slots, "equal_share": equal,
+                         "item_clause": item_clause,
                          "min_ratio": lo, "max_ratio": hi, "outside_band": outside,
                          "lowest": sorted(ratios.items(), key=lambda z: z[1])[:10],
                          "highest": sorted(ratios.items(), key=lambda z: -z[1])[:10],
