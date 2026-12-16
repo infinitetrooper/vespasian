@@ -1,0 +1,15 @@
+[package]
+name = "vespasian_encoder"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Vespasian's Phase 4 observation encoder: a byte-identical port of vespasian/encoder"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+sha2 = "0.10"

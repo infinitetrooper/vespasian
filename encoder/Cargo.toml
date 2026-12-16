@@ -1,0 +1,16 @@
+# The Phase 4 encoder in Rust (decisions.md, "Phase 4 encoder in Rust, inside the game workers", a user decision of
+# 2026-12-16). Its own workspace, separate from calc/, so Phase 3's calculator build hash (vespasian/calc/buildhash.py
+# covers calc/ only) never changes because of it. Built only with the Homebrew cargo on the PATH through
+#   python -m vespasian.rsenc.build
+# which sets CARGO_HOME=.cache/cargo (offline crates) and runs cargo build --release --locked --offline.
+# The Python encoder (vespasian/encoder) is the answer key: this one must give byte-identical arrays
+# (docs/verification/phase-4.md, "Rust encoder"; check 4.28).
+[workspace]
+members = ["core", "node"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "fat"
+codegen-units = 1

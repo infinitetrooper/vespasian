@@ -156,6 +156,9 @@ Each plan check is split into the parts `verify phase-4` runs and records separa
 | 4.26a | Plan 4.26 | Team slot order and move order are shuffled each game: over 10,000 games all 720 team orders and, for every set, all 24 move orders occur. | 10,000 games | verify, fast | shuffle | | |
 | 4.26b | Plan 4.26 | Bench and move slots carry no position field (schema check); shuffling team and move order permutes the encoded tokens and changes nothing else. | whole schema | verify, fast | test_schema | | |
 | 4.27 | Plan 4.27 [C24] | Exposure table from the 100,000 formal teams: count per dictionary species, move, item and ability; never-seen and rarely-seen (< 1 in 10,000 team slots) flagged; saved with a checksum. | 100,000 teams | verify, fast | exposure | | |
+| 4.28a | Added (user decision "Phase 4 encoder in Rust, inside the game workers") | The Rust encoder equals the Python encoder on real games: >= 100,000 decisions with more than one legal option, from fresh seeds, both seats, every tensor and mask compared byte for byte as Python receives them (wire block decoded by `vespasian.rsenc.wire`) against `Encoder4`: **0 differing bytes, 0 differing positions, 0 positions refused by one encoder only**. Coverage: open and closed sheets each >= 40,000; names hidden (the per-game draw) >= 15,000; team preview >= 1,000; teams and moves in the worker's per-game shuffle; >= 5,000 positions also compared after 4.26b's reordering. | 100,000 decisions (8 shards) | verify | test_rsenc (sampled games) | | |
+| 4.28b | Added | Every scripted position (4.8: >= 50, 4.13: >= 15, 4.25a: >= 30) through the Rust path is byte-identical to `Encoder4`, per encoder group (mon, move, field, fact, option, preview, history), and its hand-written expectations hold on the Rust arrays (100%); 4.14b, 4.15a, 4.25b pairs and 4.24b masking repeated through Rust; refusals agree; the crate's own tests (JSON with Python's semantics, Python's float repr, the name-hiding draw on 22,000 seeds, the table checks) pass. | all scripted; small pair counts | verify, fast | test_rsenc, cargo (encoder/core/tests) | | |
+| 4.28c | Added | Over the real bridge (worker in encoder mode, facts on), the arrays Python receives equal `Encoder4`'s for every decide frame (open and closed sheets, training and evaluation; evaluation never hides names); without echo no observation, option list, view, request or facts cross the bridge; a worker reporting another schema is refused; a block of another magic, version, schema id or length is refused; 'VESB' frames round-trip with their CRC in Node and Python. | 3 x 60 frames | verify, fast | test_rsenc_bridge, encoder4.test.js | | |
 | reg | Standing rule | Every earlier phase's fast tests pass (`verify fast`); time against the 5-minute target reported. | whole suite | verify | – | | |
 | exit | Standing rule | After cleanup: `runs/phase-4/` gone, `git status` clean. | – | `verify phase-4 --exit-check` | – | | |
 
@@ -182,6 +185,7 @@ These are the clear-cut calls made while planning. Each is logged in decisions.m
 17. **4.15b "observed values or narrowed odds":** the schema marks such fields `observed: true` (shown HP, the history's damage figures, who moved first, the fact odds after narrowing). 4.15b fails naming any other field that differs.
 18. **4.20 on the real generator** reuses Phase 3's narrowing harness with the team source swapped, through a new wrapper (`engine/src/harness/gen_narrow.js`), so Phase 3's harness file is not edited while Phase 3's formal run uses it.
 19. **Reg M-D's item clause in the random part (user decision 2026-12-16, "Yes, option C with the guard").** Showdown's random-doubles builder ignores the item clause. The team is kept; the second (and any later) holder of a repeated item gets another item, drawn by usage weight from that Pokémon's own items in the pinned stats table, never one already on the team, never a Mega Stone, never one the validator refuses or the set makes pointless (the guard: no Choice item or Assault Vest with a status move or Protect, and the same logic for other items, listed in decisions.md). If no item survives, the team is dropped and drawn again (an "item-clause fallback", counted). Moves, abilities and species are unchanged; archetype teams are never changed. The question and the measurements that led to it: `docs/verification/phase-4-QUESTION.md` (answered).
+20. **The Rust encoder (user decision 2026-12-16).** Its design calls (what it receives, its own crate, the wire frame, the schema checks, name hiding and shuffling) and the added check 4.28a-c are logged in decisions.md (rows "Phase 4 Rust encoder: ..." and "Phase 4 check 4.28") and described in the section "Rust encoder" at the end of this report.
 
 ## Code layout (design)
 
@@ -336,7 +340,7 @@ Dev seed 1073353744, 1 worker, 180 s after a 30 s warm-up, starting from a cool 
 - (b) speed up the encoder; profiling shows the time goes to per-field Python loops (board, facts, options);
 - (c) move encoding into the Node workers. This changes the logged design choice "Node observes, Python encodes", so it needs the user's agreement.
 
-Recommendation: (b), then (a) if it is still short. Then run the formal 4.16. If F is still missed after that, the plan's rule applies (caching only through 3.18, then stop and ask). Nothing about F, the workers or the operating point was changed.
+**The user chose (c) on 2026-12-16** ("Move the encoder to Rust inside the workers definitely"): see "Rust encoder" at the end of this report. The recommendation written before that was: (b), then (a) if it is still short. Then run the formal 4.16. If F is still missed after that, the plan's rule applies (caching only through 3.18, then stop and ask). Nothing about F, the workers or the operating point was changed.
 
 ### Development calls of `verify phase-4 --dev`
 
@@ -372,5 +376,107 @@ Development counts and results from that call (formal counts are in the table ab
 ### What remains for the formal run
 
 1. Wait for Phase 3 to commit (including `calc/manifest.json`). Then merge `wip/phase-4` into `main`; main's uncommitted Phase 3 changes to `engine/src/worker.js` and `vespasian/bridge/server.py` may conflict.
-2. Settle the 4.16 encoder speed (options above), on a development figure first.
+2. Settle the 4.16 encoder speed (options above), on a development figure first. **Settled by the user on 2026-12-16: option (c), the encoder in Rust inside the workers** (section "Rust encoder" below; check 4.28).
 3. `python -m vespasian.verify phase-4` from the main checkout on a fresh seed with 8 processes. This runs every check at its formal count, rewrites `data/exposure-table.json` from the 100,000 formal teams (commit it with the report), and runs 4.16 last, starting cool, on the quiet machine.
+
+## Rust encoder (user decision 2026-12-16): design and the tests written first
+
+**The decision.** The user decided on 2026-12-16 ("Move the encoder to Rust inside the workers definitely, that's decided"; main checkout's decisions.md row "Phase 4 encoder in Rust, inside the game workers"): the encoder moves to Rust and runs inside each of the 8 Node game workers, next to the fact calculator; Python receives finished arrays. Why: the merge step measured the Python encoder at about 1,558 µs per decision in the bridge's single Python process, a ceiling of about 640 decisions per second, below F = 800. **The Python encoder (`vespasian/encoder`) stays exactly as it is, as the answer key**: for every position the Rust encoder must give byte-identical arrays (every tensor and mask, open and closed sheets, name hiding included). The Python-side checks (4.7b-4.27) keep running on `Encoder4`; the new check 4.28 ties the Rust encoder to it.
+
+### What the Rust side receives
+
+- **The observer stays in JavaScript.** `engine/src/obs4` (Observer4) is the information boundary: it builds the player's observation only from what the player is shown (its request, its own view lines, the open sheet with the nature filtered out), and 4.10, 4.14, 4.15 and 4.25b verify exactly that. Reading Showdown's battle state directly in Rust would duplicate the observer and step around the boundary those checks prove, for no gain: the observer is not where the time goes. So nothing about the observation changes.
+- **Per decision the worker passes three JSON texts and one flag**: obs4 (`JSON.stringify(observer.observe(request, {facts: null}))`), the options (`options4(legal)`), the facts exactly as the calculator wrote them (`FactSession.decide(game, side).text`, unchanged), and `hideNames` (the game's draw). These are the same bytes Python parses today (the decide frame's obs4, opts4 and facts), so both encoders start from identical numbers.
+- **Python's JSON semantics, in Rust.** The crate reads JSON with its own small reader that behaves like Python's `json.loads`: a number with a fraction or exponent is a float, otherwise an int (the encoder branches on this, e.g. `isinstance(acc, (int, float))`, `multihit` int or list); object key order is kept; a repeated key keeps its first place and its last value; `\u` escapes and surrogate pairs. Reason it is not serde_json: serde_json's order-keeping map needs a crate that is not in the offline cache, and its default parser is not guaranteed correctly rounded; Rust's own `str::parse::<f64>` is.
+- **Python's arithmetic, in Rust.** Every number is computed in f64 in Python's order of operations and stored as f32 at the end, like numpy's assignment (round to nearest even). Python's `min`/`max` (first argument wins ties; no NaN special case), truthiness of `x or y`, `int()` truncation, true division of ints and `bool` stores are copied as written. The fact rows' canonical order sorts by `json.dumps(row values, sort_keys=True)`; the crate writes that text exactly (Python's float repr such as `1e-07`, ints as digits, `ensure_ascii` escapes, `", "` and `": "` separators) and sorts stably, as Python does.
+- **Refusals.** Wherever `Encoder4` raises (EncodeError, or any other exception on a malformed observation), the Rust encoder returns an error. 4.28 counts a position refused by one encoder only as a difference. In the worker an encode error discards the game as a crash (counted as `encodeErrors`, the inputs written to the worker's log for replay), like a fact error: a decision never goes out unencoded.
+- Expected cost: `JSON.stringify` of obs4 and the options about 30-60 µs, parse and encode about 50-150 µs, on a worker that spends about 3,800 µs per decision on facts (about 5% more worker time).
+
+### The static tables, read once per process
+
+`Tables::load(root)` runs when the worker starts, before it connects (like the calculator), and the handle is kept for the process. It reads:
+
+- `vespasian/encoder/schema.json`: the tensors, columns and local vocabularies;
+- `data/dictionary.json`, checked against `data/dictionary.json.sha256`: IDs, aliases and the move properties the move columns use;
+- `data/desc-vectors.json`, checked against `data/desc-vectors.sha256` and linked to the dictionary's sha256 as `vespasian/dictionary/vectors.py` checks it. Only each row's (category, key) is needed, to map an entry to its row number; the vectors themselves are never read in the worker.
+
+It refuses to load (and the worker exits with a clear message, never playing) if: `schema_version` is not the crate's `SCHEMA_VERSION`; the schema's `dictionary_sha256` is not the dictionary's; any checksum fails; the layout differs from what the crate writes (every (tensor, field) the crate fills must exist at the column schema.json gives, no schema field may be one the crate does not fill, and shapes, dtypes and local vocabularies must match); or any categorical vocabulary has 65,536 values or more (the wire block carries categories as u16).
+
+The add-on embeds a **build hash** (sha256 over `encoder/`'s Cargo files, build script and sources, computed the same way as the calculator's); `engine/src/encoder4` recomputes it from the tree and refuses a stale add-on. Nothing under `calc/` is read or hashed: Phase 3's calculator build hash cannot change because of the encoder (tested).
+
+### How the arrays reach Python: a compact binary frame; the bridge stops encoding
+
+- **Frame.** A new frame kind with magic `VESB` (0x56455342) and the same 12-byte header as today (magic, body length, CRC-32 of the body). Body: u32 BE head length, a small JSON head `{t: 'decide', w, g, s, q, f, kind, n (option count), hidden}`, then the wire block. Every other frame stays JSON. Python's `FrameDecoder` gives the head as a dict with `m["enc"]` = the block.
+- **Wire block** (little-endian):
+
+| Offset | Content |
+|---|---|
+| 0 | `V4EN` |
+| 4 | u16 wire version (1) |
+| 6 | u16 schema version |
+| 8 | first 8 bytes of sha256(schema.json) |
+| 16 | u8 flags (bit 0: names hidden) |
+| 17, 18 | u8 rows used of field slot a's and slot b's options |
+| 19 | u8 team-preview rows used |
+| 20 | u16 fact rows used |
+| 22 | u16 joint options used |
+| 24 | u16 facts left out (Illusion, as `Encoder4` counts them) |
+| 26 | 12 x u8: moves per token |
+| 38 | u16 0 |
+| 40 | every tensor in sorted-name order, masks left out: categorical (int64) tensors as u16, number (float32) tensors as f32; padded tensors (fact_cat/num, joint, preview_opt, and sopt_cat/num per field slot) only their used rows; the rest whole |
+
+  Masks are not sent: in `Encoder4` every mask is a prefix of its rows (facts, joint options, preview options, each field slot's options, each token's moves) and every row past it is zero, so `vespasian.rsenc.wire.decode` rebuilds the masks from the counts and zero-fills the rest. It returns a dict of numpy arrays with exactly `Encoder4`'s names, dtypes (int64, float32, bool) and shapes, and refuses a block of another magic, wire version, schema version or schema id, or whose length does not match its counts. A typical turn is about 15-25 KB, against about 80 KB of JSON (obs4 plus facts) today.
+- **The bridge stops encoding.** In encoder mode (`BridgeServer(..., encoder={"rules", "purpose", "echo"})`, worker config `encoder`), decide frames carry only the head and the block: no obs4, options, view, request or facts cross the bridge, and Python only decodes (about 20 `np.frombuffer` calls per decision). `echo: true` (tests and 4.28 only) adds the game seed, obs4, opts4 and facts to the head so the answer key can be run on the same position. `vespasian/bench/throughput4.py` will then time decoding instead of encoding, and 4.16 measures simulator + facts + Rust encoder + decoding.
+
+### Name hiding and slot shuffling stay identical (same draws, same seeds)
+
+- **Name hiding.** The per-game draw `hides_names(game_seed, purpose)` is ported bit for bit: splitmix64's finaliser of `seed XOR "NAMEHIDE"` (the seed as 64-bit two's complement, as Python's mask gives), the top 53 bits compared with 0.25 x 2^53; `'evaluation'` never hides and a request to hide names in an evaluation game is refused. The worker draws once per game from the game seed it already has, with the purpose from its config, and the mask (every non-zero `name_id` column set to 2, history included) is applied after encoding, as `mask_names` does. Tested on 22,551 seed/purpose lines written by the Python code (negative and full 64-bit seeds included), on 4.24a's own seeds, and in every 4.28a game.
+- **Slot shuffling.** The encoder draws nothing. The production shuffle (`engine/src/shuffle.js` `gameShuffle`: team order and every set's move order from the game seed) runs in the worker before the battle starts, so both encoders read the same shuffled observation; 4.28a plays every game shuffled that way. 4.26b's reordering of a position (`shuffle_position`, Python's own seeded draw) is a test transform: in 4.28a the Python peer applies it and sends the reordered position back, and both encoders encode that text.
+
+### The schema version, checked on both sides
+
+1. The Rust encoder checks the schema at load (above).
+2. The worker's `hello` frame carries `encoder: {schemaSha256, schemaVersion, wireVersion, dictionarySha256, buildHash}`. The bridge compares it with `vespasian.rsenc.wire.expected()` (sha256 of its own `schema.json`, `schema.SCHEMA_VERSION`, the wire version; and `schema.load() == schema.build()`), and refuses a worker that differs (`EncoderMismatch` from `wait_ready`; no respawn loop).
+3. Every block carries the wire version, schema version and schema id; the decoder refuses any other.
+
+So a schema change needs the Python schema and encoder, `schema.json` and the Rust encoder to change together; until all three agree nothing runs.
+
+### Files
+
+| File | What | Kind |
+|---|---|---|
+| `encoder/Cargo.toml`, `encoder/Cargo.lock` | The encoder's own workspace (core, node), separate from `calc/`. Offline crates: napi 3, napi-derive 3, napi-build 2, sha2 (the same versions as the calculator's lock). | product |
+| `encoder/core/src/{lib,pyjson,names,tables,wire}.rs` (+ the groups: board, field, facts, options, history, mask) | The encoder. **Interface only in this step**: every entry point returns "not built yet". | product |
+| `encoder/node/{build.rs,src/lib.rs}` | The napi-rs binding (`Encoder`, `encode`, `info`, `hidesNames`, `buildHash`); the build hash. | product |
+| `engine/src/encoder4/` | Loader: build-hash check, one handle per process, `encode`, `encodeText`, `hidesNames`, `info`. Not written yet. | product |
+| `vespasian/rsenc/wire.py` | The decoder and `expected()`. Interface only (raises NotBuilt). | product |
+| `vespasian/rsenc/build.py` | `python -m vespasian.rsenc.build`: `cargo build --release --locked --offline` with the Homebrew cargo, CARGO_HOME=.cache/cargo, places `encoder/target/release/vespasian_encoder.node`. Not written yet. | product |
+| `engine/src/worker.js`, `engine/src/protocol.js`, `vespasian/bridge/{server,protocol}.py`, `vespasian/bench/throughput4.py` | Encoder mode, `VESB` frames, the hello check, the decode policy. Not changed yet. | product |
+| `engine/tools/encoder_identity.js` + `vespasian/rsenc/peer.py` | 4.28a's identity harness and its Python half. | test machinery |
+| `engine/tools/encoder_rs.js` + `vespasian/rsenc/client.py` | Positions through the Rust path for the Python tests; byte comparison naming tensor, index and field. | test machinery |
+| `tests/phase4/rsenc_fixtures.py` -> `encoder/fixtures/{pyjson,floats,hides}.tsv` | The crate's fixtures, written by the Python answer key (JSON texts written by Node). | test machinery |
+| `engine/tools/positions4.js` | Exports `scenarioPosition(file)` (the scenario command's output is unchanged, checked byte for byte). | test machinery |
+
+Build settings: Homebrew Rust only, `CARGO_HOME=/Users/akhilvarma/Developer/vespasian/.cache/cargo`, offline; in this worktree `CARGO_TARGET_DIR=/Users/akhilvarma/Developer/vespasian/.cache/cargo-target-p4enc` (verify's cargo run uses `encoder/target`, or `VESPASIAN_ENCODER_TARGET_DIR`; never `calc/target`); `cargo -j 2` while Phase 3's bug hunt has the machine. **Risk checked first:** a fresh lock file for the new workspace resolved offline (`cargo generate-lockfile --offline`: 41 packages, all in the project's cargo cache), the skeleton built in 12 s with `-j 2`, and the add-on loaded in Node (`buildHash`, `Encoder`, `hidesNames`).
+
+### Tests written first, and how they fail now
+
+| Test | What it checks | Now |
+|---|---|---|
+| `encoder/core/tests/pyjson.rs` | Parse and `json.dumps(sort_keys=True)` equal Python's on 1,872 lines (Node-written JSON, real fact rows included); Python's float repr on 8,070 doubles; ints vs floats; key order; malformed JSON refused | 4 of 5 fail ("not built"); the malformed-JSON test passes vacuously (the stub refuses everything) |
+| `encoder/core/tests/names.rs` | The name-hiding draw equals Python's on 22,551 lines; evaluation refuses hiding | 2 of 2 fail |
+| `encoder/core/tests/tables.rs` | The committed tables load with the right checksums; another schema version, a field the crate does not write, a tampered dictionary or tampered description rows are refused (and not just because the encoder is unbuilt) | 5 of 5 fail |
+| `engine/test/encoder4.test.js` | Loader, schema identity, stale add-on refused, the encoder is outside `calc/`'s build hash, block header and counts, `encode` = `encodeText`, refusals, the hiding draw, `VESB` frames with CRC | fail: `engine/src/encoder4` does not exist (the `calc/` test passes) |
+| `tests/phase4/test_rsenc.py` | (b) Every scripted position (56 values, 17 revealed, 50 history) through Rust, byte-identical, also per encoder group; the 4.8 / 4.13 / 4.25a expectations on the Rust arrays; sampled open and closed games; masked games; the hiding draw; 4.14b, 4.15a and 4.25b pairs; refusals agree; table refusals | fail: the Rust encoder is not built |
+| `tests/phase4/test_rsenc_bridge.py` | (c) Over the real bridge the arrays Python receives equal `Encoder4`'s (open, closed, evaluation); without echo only the arrays cross; another schema refused; Python `VESB` frames; foreign blocks refused | fail: no encoder mode in the bridge, no `encode_with_block`, decoder not built |
+| `engine/tools/encoder_identity.js --positions N --seed S` | (a) The identity harness of 4.28a | exits 2: "the Rust encoder is not available" |
+| `verify phase-4 --only 4.28a,4.28b,4.28c --dev` | The three new checks | fail |
+
+### Build order from here
+
+1. `pyjson` and `names` until their fixture tests pass; then `tables`.
+2. The groups in the Python order (board: tokens, mons and moves; field; facts with the closed-sheet rule and the sort key; options; history; the name mask), each run through `test_rsenc.py`'s per-group test as it lands.
+3. `wire` (both sides), `engine/src/encoder4`, `vespasian/rsenc/build.py`.
+4. Worker encoder mode, `VESB` frames, the hello check (`test_rsenc_bridge.py`, `encoder4.test.js`).
+5. The identity harness at development counts (dev seeds registered), then `throughput4` with decoding and a 4.16 development figure.
+6. The formal 4.28a (100,000 decisions, 8 shards) runs with the rest of the formal call after Phase 3 commits.

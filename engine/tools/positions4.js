@@ -125,7 +125,8 @@ function importTeam(text, what) {
 	return v.team;
 }
 
-function scenario(file) {
+/** Plays a scripted scenario and returns {obs4, opts, meta} (also used by engine/tools/encoder_rs.js). */
+function scenarioPosition(file) {
 	const sc = JSON.parse(fs.readFileSync(file, 'utf8'));
 	const name = sc.name || path.basename(file);
 	const teams = {p1: importTeam(sc.teams.p1, `${name} p1`), p2: importTeam(sc.teams.p2, `${name} p2`)};
@@ -147,8 +148,13 @@ function scenario(file) {
 	if (sc.at === 'preview' ? !pos.obs4.preview : pos.obs4.preview || pos.obs4.turn !== sc.at.turn) {
 		throw new Error(`${name}: the position is at ${pos.obs4.preview ? 'preview' : `turn ${pos.obs4.turn}`}, not ${at}`);
 	}
-	out({obs4: pos.obs4, opts: pos.opts, meta: {name, turn: pos.obs4.turn, preview: pos.obs4.preview, view: p.view(view)}});
+	const row = {obs4: pos.obs4, opts: pos.opts, meta: {name, turn: pos.obs4.turn, preview: pos.obs4.preview, view: p.view(view)}};
 	p.end();
+	return row;
+}
+
+function scenario(file) {
+	out(scenarioPosition(file));
 }
 
 // ------------------------------------------------------------------------------------------------ sample
@@ -471,4 +477,4 @@ if (require.main === module) {
 	}
 }
 
-module.exports = {run, mirrorLine, structure, randomSpread, changeDetail};
+module.exports = {run, scenarioPosition, mirrorLine, structure, randomSpread, changeDetail};

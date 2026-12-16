@@ -135,6 +135,9 @@ CHECKS = (
     ("4.26a", "Team and move order shuffled each game (all orders occur)"),
     ("4.26b", "Bench and move slots carry no position field"),
     ("4.27", "Training-exposure table for the test page"),
+    ("4.28a", "Rust encoder equals the Python encoder: >= 100,000 decisions from fresh seeds, 0 differing bytes"),
+    ("4.28b", "Rust encoder: every scripted position and the leak tests through the Rust path"),
+    ("4.28c", "Rust encoder: the arrays Python receives over the bridge equal Encoder4's"),
     ("reg", "Every earlier phase's fast tests pass"),
     ("exit", "runs/phase-4/ gone, git status clean"),
 )

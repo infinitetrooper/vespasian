@@ -82,6 +82,13 @@ PLAN = {
     "4.26a": {"games": 10_000, "team_orders": 720, "move_orders": 24},
     "4.26b": {"max_position_fields": 0},
     "4.27": {"teams": 100_000, "rare_below": 1 / 10_000},
+    # ---- the Rust encoder (added during the build; decisions.md "Phase 4 check 4.28") ------------------------
+    "4.28a": {"decisions": 100_000, "max_differing_positions": 0, "max_differing_bytes": 0,
+              "max_refusal_mismatches": 0, "rules": ("open", "closed"), "min_per_rules": 40_000,
+              "min_hidden": 15_000, "min_preview": 1_000, "min_reshuffled": 5_000},
+    "4.28b": {"min_value_positions": 50, "min_revealed_positions": 15, "min_history_positions": 30,
+              "identical_fraction": 1.0, "match_fraction": 1.0},
+    "4.28c": {"identical_fraction": 1.0, "schema_mismatch_refused": True},
     # ---- standing rules ----------------------------------------------------------------------------------
     "reg": {"fast_suite_target_s": 300},
     "exit": {"runs_dir_absent": True, "git_clean": True},

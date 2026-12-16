@@ -17,6 +17,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -40,12 +41,14 @@ DEV4 = {
     "sample_games": 16, "sample_decisions": 300, "closed_games": 4, "closed_decisions": 60, "mirror": 30,
     "pairs_detail": 8, "spread_at": {"preview": 4, "turn1": 4, "after5": 4}, "spread_observed": 8, "unobserved": 12,
     "names_games": 10_000, "shuffle_games": 10_000, "narrow_games": 2, "mask_decisions": 200, "shuffle_decisions": 100,
+    "rsenc_positions": 2_000,
 }
 # Job seeds this module derives from the run seed (registered up front by a dev call; checked by a formal call).
 JOB_SEEDS4 = ("sample:open", "sample:closed", "mirror", "pairs:item", "pairs:move", "pairs:ability",
               *(f"pairs:spread:{m}:{a}" for m in ("open", "closed") for a in ("preview", "turn1", "after5")),
-              "pairs:spread-observed", "pairs:unobserved", "names", "shuffle", "narrow", "bench")
+              "pairs:spread-observed", "pairs:unobserved", "names", "shuffle", "narrow", "bench", "rsenc")
 NARROW_SHARD = 100  # games per gen_narrow.js process
+RSENC_SHARD = 12_500  # decisions per encoder_identity.js process (4.28a)
 SAMPLE_SHARD = 250  # games per positions4.js sample process
 
 
@@ -652,6 +655,86 @@ class Phase4Checks:
                                                           "from the dev teams; the formal call writes "
                                                           "data/exposure-table.json from the 100,000 formal teams"},
                     {"teams": r["teams"]})
+
+    # ---- 4.28 the Rust encoder against the Python answer key ---------------------------------------------
+    def c_4_28a(self):
+        """Identity on real games (engine/tools/encoder_identity.js + vespasian/rsenc/peer.py), sharded; every shard's
+        seed derived from the registered job seed. In a dev call the coverage minimums scale with the asked count."""
+        marks = T["4.28a"]
+        n = self.count("4.28a", "decisions", self.n4("rsenc_positions"))
+        scale = n / marks["decisions"]
+        seed = self.seed_for("rsenc")
+        size = RSENC_SHARD if self.formal else max(1, -(-n // self.processes))
+        shards = [(i, min(size, n - a)) for i, a in enumerate(range(0, n, size))]
+        logs = self.out / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+
+        def one(i, k):
+            s = seedlib.derive(seed, f"shard{i}")
+            argv = ["node", "engine/tools/encoder_identity.js", "--positions", str(k), "--seed", str(s),
+                    "--python", sys.executable, "--progressPath", str(self.progress), "--check", f"4.28a[{i}]",
+                    "--progressEveryS", str(T["4.0c"]["progress_every_s"])]
+            started = time.time()
+            p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+            ended = time.time()
+            logf = logs / f"4.28a_{i}.log"
+            logf.write_text(f"$ {' '.join(argv)}\n--- exit {p.returncode}\n{p.stderr[-4000:]}\n")
+            lines = [x for x in p.stdout.splitlines() if x.startswith("{")]
+            r = json.loads(lines[-1]) if lines else None
+            with self.lock:
+                self.jobs.append({"name": f"rsenc[{i}]", "job": "encoder_identity", "seed": s,
+                                  "frozen": r.get("frozen") if r else None, "progress_check": f"4.28a[{i}]",
+                                  "progress_run_seed": s, "started": started, "ended": ended,
+                                  "seconds": round(ended - started, 2), "returncode": p.returncode,
+                                  "log": str(logf.relative_to(ROOT)) if logf.is_relative_to(ROOT) else str(logf)})
+            if p.returncode not in (0, 1) or r is None:
+                raise RuntimeError(f"encoder_identity.js shard {i} failed (exit {p.returncode}): {p.stderr[-1500:]}")
+            return r
+
+        parts = self.run_parallel([lambda i=i, k=k: one(i, k) for i, k in shards])
+        keys = ("positions", "forced", "variants", "games", "open", "closed", "hidden", "preview",
+                "differing_positions", "differing_bytes", "refusal_mismatches", "both_refused", "compared")
+        tot = {k: sum(p[k] for p in parts) for k in keys}
+        tot["first_diffs"] = [d for p in parts for d in p["first_diffs"]][:20]
+        tot["rust_us_per_decision"] = sum(p["rust_us_per_decision"] * p["compared"] for p in parts) / max(1, tot["compared"])
+        tot["python_us_per_decision"] = sum(p["python_us_per_decision"] * p["compared"] for p in parts) / max(1, tot["compared"])
+        tot["encoder"] = parts[0]["encoder"] if parts else None
+        need = {"per_rules": math.ceil(marks["min_per_rules"] * scale), "hidden": math.ceil(marks["min_hidden"] * scale),
+                "preview": math.ceil(marks["min_preview"] * scale),
+                "reshuffled": math.ceil(marks["min_reshuffled"] * scale)}
+        ok = tot["positions"] >= n and tot["differing_positions"] <= marks["max_differing_positions"] and \
+            tot["differing_bytes"] <= marks["max_differing_bytes"] and \
+            tot["refusal_mismatches"] <= marks["max_refusal_mismatches"] and \
+            all(tot[r] >= need["per_rules"] for r in marks["rules"]) and tot["hidden"] >= need["hidden"] and \
+            tot["preview"] >= need["preview"] and tot["variants"] >= need["reshuffled"] and all(p["passed"] for p in parts)
+        return _res(ok, {**tot, "needed": need, "shards": len(parts)}, {"decisions": tot["positions"]})
+
+    def c_4_28b(self):
+        """test_rsenc.py (pytest) and the encoder crate's own tests (cargo, encoder/core/tests). Cargo: CARGO_HOME from
+        the environment when set (a worktree has no .cache/cargo of its own), target folder encoder/target or
+        VESPASIAN_ENCODER_TARGET_DIR."""
+        from vespasian.calc.hygiene import build_env
+        r = self.tests("4.28b", py=["tests/phase4/test_rsenc.py"])
+        env = build_env(ROOT)
+        env["CARGO_TARGET_DIR"] = str(ROOT / "encoder" / "target")  # the encoder's own target folder, never calc/'s
+        for k in ("CARGO_HOME", "VESPASIAN_ENCODER_TARGET_DIR"):
+            if os.environ.get(k):
+                env["CARGO_TARGET_DIR" if k.startswith("VESPASIAN") else k] = os.environ[k]
+        argv = ["cargo", "test", "--manifest-path", "encoder/Cargo.toml", "--release", "--locked", "--offline",
+                "-j", str(self.processes), "-p", "vespasian_encoder", "--no-fail-fast"]
+        t = time.time()
+        p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
+        (self.out / "tests").mkdir(parents=True, exist_ok=True)
+        (self.out / "tests" / "4.28b.cargo.log").write_text(p.stdout + "\n" + p.stderr)
+        passed = sum(int(x) for x in re.findall(r"test result: \w+\. (\d+) passed", p.stdout))
+        failed = sum(int(x) for x in re.findall(r"(\d+) failed;", p.stdout))
+        r["cargo"] = {"returncode": p.returncode, "passed": passed, "failed": failed, "seconds": round(time.time() - t, 1)}
+        r["ok"] &= p.returncode == 0 and passed > 0 and failed == 0
+        return _res(r["ok"], r)
+
+    def c_4_28c(self):
+        r = self.tests("4.28c", py=["tests/phase4/test_rsenc_bridge.py"], node=["engine/test/encoder4.test.js"])
+        return _res(r["ok"], r)
 
     # ---- 4.16 the speed check (formal; refused without calc/manifest.json) -------------------------------
     def c_4_16(self):

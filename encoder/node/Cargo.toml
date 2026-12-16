@@ -1,0 +1,23 @@
+[package]
+name = "vespasian_encoder_node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The napi-rs binding of Vespasian's Phase 4 encoder (loaded by engine/src/encoder4)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+# A cdylib linking against Node's N-API symbols cannot be linked as a test binary; the encoder's own tests live in
+# the core crate (encoder/core/tests).
+test = false
+doctest = false
+
+[dependencies]
+vespasian_encoder = { path = "../core" }
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+sha2 = "0.10"
