@@ -84,7 +84,12 @@ def _opp_unrevealed(m: dict) -> bool:
     return m.get("item") is None or m.get("ability") is None
 
 
-def rows(ctx: Ctx, obs4: dict, tok: Tokens) -> list[Row]:
+def _illusion_not_computed(f: dict) -> bool:
+    nc = f.get("notComputed")
+    return isinstance(nc, dict) and nc.get("cause") == "illusion"
+
+
+def rows(ctx: Ctx, obs4: dict, tok: Tokens, stats: dict | None = None) -> list[Row]:
     facts = obs4.get("facts")
     if not facts:
         return []
@@ -99,8 +104,18 @@ def rows(ctx: Ctx, obs4: dict, tok: Tokens) -> list[Row]:
         tok.mons[k] is not None and tok.mons[k].get("position") is not None and _opp_unrevealed(tok.mons[k])
         for k in range(6, 12))
     out = []
+    dropped = 0
     for g, f in _decoded(facts):
-        att, tgt = _ref(f["attacker"], side, tok), _ref(f["target"], side, tok)
+        try:
+            att, tgt = _ref(f["attacker"], side, tok), _ref(f["target"], side, tok)
+        except EncodeError:
+            # Illusion (decisions.md, "Phase 4 Illusion beside its disguise"): the fact path may name a field slot the
+            # view cannot fill. Such a fact carries only the 'not computed' value (C12), so it is left out and
+            # counted; a computed fact naming nobody is still refused.
+            if _illusion_not_computed(f):
+                dropped += 1
+                continue
+            raise
         mv = toid(f["move"])
         # team-preview facts all place the two Pokémon face to face in the first field position: the group says so,
         # so they carry no what-if of their own
@@ -121,6 +136,8 @@ def rows(ctx: Ctx, obs4: dict, tok: Tokens) -> list[Row]:
                 r.known = False
         out.append(r)
     out.sort(key=Row.sort_key)
+    if stats is not None:
+        stats["facts_dropped_illusion"] = dropped
     if len(out) > S.N_FACTS:
         raise EncodeError(f"{len(out)} facts, more than the {S.N_FACTS} slots")
     seen = {}

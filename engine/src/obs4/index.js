@@ -87,17 +87,88 @@ class Observer4 {
 		this.layers = {p1: {}, p2: {}};
 		this.pp = new Map(); // own ident -> {moveid: {pp, maxpp}} as last shown in a request
 		this.shown = new Map(); // own key -> {stats, maxhp} as last shown in a request (kept for the Pokémon left behind)
+		// Illusion beside its disguise (decisions.md, "Phase 4 Illusion beside its disguise"): an opponent slot whose
+		// occupant is disguised as the teammate that came in beside it. slot -> {hp, status, fainted}
+		this.disguised = {};
 	}
 
 	update(lines) {
 		for (const line of lines) {
 			if (!line) continue;
+			if (this._disguise(line)) continue;
 			this.t.updateLines([line]);
 			this.rev.line(line);
 			this._extra(line);
 		}
 		this.history.update(lines.filter(Boolean));
 		return this;
+	}
+
+	/**
+	 * The opponent shows one name in both field slots only when an Illusion user is disguised as a teammate that is on
+	 * the field beside it (decisions.md, "Phase 4 Illusion beside its disguise"). The Tracker reads lines by name and
+	 * would merge the two Pokémon, leaving a field slot empty; this keeps the two slots apart. The view alone cannot
+	 * always tell which of the two is the Illusion user, so the observer guesses from the view only: the Pokémon that was
+	 * on the field first keeps a "shadow" record (its shown HP, status and fainting) and is shown as the side's Illusion
+	 * user; the newcomer is read by the Tracker under the name. What the view later shows settles it: |replace| in a
+	 * slot shows that slot's Pokémon is the Illusion user, and a Pokémon that faints while still disguised is the real
+	 * one (Showdown ends the Illusion before its user faints). Returns true when the line belongs to the shadow slot and
+	 * is kept away from the Tracker. The Revealed record and History read every line as before.
+	 */
+	_disguise(line) {
+		const parts = line.split('|');
+		const cmd = parts[1];
+		const id = parseIdent(parts[2]);
+		if (!id || id.side !== this.foe || id.position === null || id.position === undefined) return false;
+		const side = this.t.sides[this.foe];
+		const p = id.position, other = 1 - p;
+		if (cmd === 'switch' || cmd === 'drag' || cmd === 'replace') {
+			if (cmd === 'replace' && !this.disguised[p] && this.disguised[other]) {
+				// the Illusion user was the Tracker's slot: the shadow's Pokémon is the real one
+				const m = side.active[p];
+				const d = this.disguised[other];
+				if (m && m.position === p) {
+					Object.assign(m, {position: other, hp: d.hp ? {...d.hp} : m.hp, status: d.status, fainted: d.fainted});
+					side.active[other] = m;
+					side.active[p] = null;
+				}
+				delete this.disguised[other];
+			}
+			delete this.disguised[p];
+			const stale = side.active[p];
+			if (stale && stale.position !== p) side.active[p] = null; // its Pokémon is elsewhere now
+			const m = side.active[other];
+			if (cmd !== 'replace' && m && !m.fainted && m.position === other && m.name === id.name) {
+				this.disguised[other] = {hp: m.hp ? {...m.hp} : null, status: m.status || '', fainted: false};
+			}
+			return false;
+		}
+		const d = this.disguised[p];
+		if (!d) return false;
+		const c = cmd === '-damage' || cmd === '-heal' || cmd === '-sethp' ? parseCondition(parts[3]) : null;
+		if (cmd === 'faint' || (c && c.fainted)) {
+			// fainting while disguised: the shadow's Pokémon is the real one and the Tracker's slot is the Illusion user
+			const m = side.active[other];
+			delete this.disguised[p];
+			if (m && m.position === other) {
+				this.disguised[other] = {hp: m.hp ? {...m.hp} : null, status: m.status || '', fainted: false};
+				Object.assign(m, {position: p, hp: d.hp ? {...d.hp} : m.hp, status: d.status});
+				side.active[p] = m;
+				side.active[other] = null;
+			}
+			return false; // the Tracker now reads it for the real Pokémon
+		}
+		if (c) Object.assign(d, {hp: {now: c.now, max: c.max}, status: c.status || ''});
+		else if (cmd === '-status') d.status = parts[3] || '';
+		else if (cmd === '-curestatus') d.status = '';
+		return true;
+	}
+
+	/** The opponent's sheet entries that can be the Illusion user in a disguised slot (by species: abilities shown). */
+	_illusionUser(opp) {
+		const can = opp.filter(m => !m.fainted && m.position === null &&
+			Object.values(DEX.species.get(m.name).abilities || {}).includes('Illusion'));
+		return can.length === 1 ? can[0] : null;
 	}
 
 	_extra(line) {
@@ -123,6 +194,18 @@ class Observer4 {
 		const own = this._own(request, preview);
 		const revealedOpp = this.rev.forSheet(this.foe, {closed});
 		const opp = this._opp(preview, revealedOpp, closed);
+		for (const [slot, d] of Object.entries(this.disguised)) {
+			const u = this._illusionUser(opp);
+			if (!u || opp.some(m => m.position === Number(slot) && !m.fainted)) continue;
+			u.seen = 'field';
+			if (d.fainted) {
+				Object.assign(u, {fainted: true, hpFrac: 0, status: ''});
+			} else {
+				u.position = Number(slot);
+				if (d.hp && d.hp.max) u.hpFrac = Math.max(0, Math.min(1, d.hp.now / d.hp.max));
+				u.status = d.status || '';
+			}
+		}
 		const megaAvailOwn = !me.megaUsed && own.some(m => m.megaStone && m.megaForm && !m.fainted && m.brought && !m.isMega);
 		let megaAvailOpp = false, megaAvailOppKnown = true;
 		if (!foe.megaUsed) {

@@ -59,6 +59,7 @@ from vespasian.calc.progress import ProgressWriter
 from vespasian.calc.progress import read as read_progress
 from vespasian.config import FROZEN, OPERATING_POINT, run_config
 from vespasian.envlog import EnvLogger, snapshot
+from vespasian.verify.phase4_checks import JOB_SEEDS4, Phase4Checks
 from vespasian.verify.thresholds4 import THRESHOLDS
 
 T = THRESHOLDS
@@ -142,26 +143,17 @@ TITLES = dict(CHECKS)
 FIRST = ("4.16",)  # the speed check runs first, started cool, while nothing else of this call has run
 LAST = ("4.0a", "4.0b", "4.0c", "reg", "exit")
 
-# Checks another Phase 4 track or step builds (docs/verification/phase-4.md, "Build tracks"). Each fails loudly as
-# "not built yet" until that step writes its c_<id> function and removes the id from here.
-_E1 = "track E1 (encoder board, facts, options, markers, closed mode, leak tests)"
-_E2 = "track E2 (history, name hiding, shuffle, worker wiring)"
-_DEV = "the dev-run step (every check through verify phase-4 --dev)"
-NOT_BUILT: dict[str, str] = {
-    "4.17": _DEV, "4.21": _DEV, "4.22": _DEV, "4.23a": _DEV, "4.23b": _DEV, "4.23c": _DEV, "4.23d": _DEV,
-    "4.23e": _E2, "4.24a": _E2, "4.24b": _E2, "4.24c": _E2, "4.25a": _E2, "4.25b": _E2, "4.26a": _E2,
-    "4.18": "the archetype-coverage step (4.18)", "4.20": "the gen-narrow step (engine/src/harness/gen_narrow.js)",
-    "4.27": "the exposure step (engine/tools/exposure_build.js)", "4.16": "the bench step (vespasian/bench/throughput4.py)",
-    **{c: _E1 for c in ("4.7a", "4.7b", "4.8", "4.9", "4.10", "4.11a", "4.11b", "4.12", "4.13", "4.14a", "4.14b",
-                        "4.14c", "4.15a", "4.15b", "4.26b")},
-}
+# Checks not built yet: each fails loudly as "not built yet" until its c_<id> function exists. Every check is built
+# (the encoder, history, dictionary, vector, name, shuffle, coverage, narrowing, exposure and speed checks are in
+# vespasian/verify/phase4_checks.py, written in the merge step).
+NOT_BUILT: dict[str, str] = {}
 
 # Formal counts (thresholds4.py) and development counts. A count mark applies to the asked count in a dev call.
 FORMAL = {"teams": T["4.1a"]["teams"], "unmodified": T["4.3g"]["unmodified_teams"], "repeat": T["4.6"]["seeds"],
           "reduced": T["4.19"]["teams"], "shard": 2_500}
 DEV = {"teams": 5_000, "unmodified": 1_000, "repeat": 50, "reduced": 500, "shard": 2_500}
 # Every job seed a call derives from its run seed (registered up front by a development call).
-JOB_SEEDS = ("teams", "unmodified", "repeat", "reduced:top25")
+JOB_SEEDS = ("teams", "unmodified", "repeat", "reduced:top25", *JOB_SEEDS4)
 REDUCED_LISTS = {"top25": "the top 25 of the frozen pool (5.5's reduced pool and 6.8's list)"}
 
 _SEED_PATTERNS = (r"\bseed\w*\s*[:=]\s*(\d+)", r"--seed['\",\s]+(\d+)", r"\bseed\w*',\s*(\d+)", r"Seed\((\d+)\)",
@@ -424,7 +416,7 @@ def _shards(total: int, size: int) -> list[tuple[int, int]]:
 
 
 # ---------------------------------------------------------------------------------------------- Phase 4
-class Phase4:
+class Phase4(Phase4Checks):
     def __init__(self, out_dir: Path, run_seed: int, formal: bool):
         self.out = Path(out_dir)
         self.progress = self.out / "progress.jsonl"
@@ -561,7 +553,9 @@ class Phase4:
         for j in self.jobs:
             if j["seconds"] <= long_s:
                 continue
-            mine = [x for x in lines if x.get("check") == j["progress_check"] and x.get("run_seed") == self.run_seed
+            # Phase 3's narrowing harness (4.20, through gen_narrow.js) writes its shard seed as the run seed
+            rs = j.get("progress_run_seed", self.run_seed)
+            mine = [x for x in lines if x.get("check") == j["progress_check"] and x.get("run_seed") == rs
                     and j["started"] - 5 <= float(x.get("time", 0)) <= j["ended"] + 5]
             ok, reasons = watched_window(mine, j["started"], j["ended"], gap)
             checked.append({"job": j["name"], "seconds": j["seconds"], "lines": len(mine), "ok": ok})
@@ -823,11 +817,44 @@ class Phase4:
 
     def c_reg(self):
         from vespasian.verify import fast as fast_suite
-        r = fast_suite.run(out_path=self.out / "fast.json")
+        if self.formal:
+            r = fast_suite.run(out_path=self.out / "fast.json")
+        else:
+            r = self._fast_dev(fast_suite)
         return _res(r["passed"], {"seconds": r["seconds"], "target_s": T["reg"]["fast_suite_target_s"],
                                   "within_target": r["seconds"] <= T["reg"]["fast_suite_target_s"],
                                   "suites": [{k: s.get(k) for k in ("name", "passed", "seconds", "summary")}
                                              for s in r["suites"]]})
+
+    def _fast_dev(self, fast_suite) -> dict:
+        """The fast suite as `verify fast` runs it, held to this call's process count (a dev call shares the machine
+        with Phase 3's formal run): node --test --test-concurrency=N, cargo -j N --offline, pytest in one process."""
+        from vespasian.calc.hygiene import build_env
+        n = str(self.processes)
+        t0 = time.monotonic()
+        suites = []
+        for name, cmd, argv in fast_suite.SUITES:
+            if name == "node":
+                argv = [argv[0], "--test", f"--test-concurrency={n}", *argv[2:]]
+            elif name == "cargo":
+                argv = [*argv, "-j", n, "--offline"]
+            t = time.monotonic()
+            env = None
+            if name == "cargo":
+                env = build_env(ROOT)
+                # a worktree has no .cache/cargo of its own: the caller's CARGO_HOME / CARGO_TARGET_DIR win when set
+                for k in ("CARGO_HOME", "CARGO_TARGET_DIR"):
+                    if os.environ.get(k):
+                        env[k] = os.environ[k]
+            p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
+            out = (p.stdout or "") + (p.stderr or "")
+            (self.out / f"fast-{name}.log").write_text(out)
+            suites.append({"name": name, "command": " ".join(map(str, argv)), "returncode": p.returncode,
+                           "passed": p.returncode == 0, "seconds": round(time.monotonic() - t, 2),
+                           "summary": fast_suite._summary(name, out), "tail": out[-3000:] if p.returncode else ""})
+            _log(f"  fast {name}: {'pass' if p.returncode == 0 else 'FAIL'} in {suites[-1]['seconds']} s")
+        return {"suites": suites, "passed": all(x["passed"] for x in suites),
+                "seconds": round(time.monotonic() - t0, 2)}
 
     def c_exit(self):
         r, _ = exit_check()

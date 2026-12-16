@@ -33,6 +33,10 @@ def slot_name(s: dict, tok: Tokens) -> str:
     raise EncodeError(f"unknown slot option {s!r}")
 
 
+# Request move ids that are not moves of the dex (and so not in the dictionary, 4.21): encoded as move 'none'.
+NOT_MOVES = frozenset({"recharge"})
+
+
 def _target(s: dict, pos: int, tok: Tokens) -> tuple[int, str]:
     loc = s.get("target")
     if loc is None:
@@ -119,8 +123,10 @@ def fill(ctx: Ctx, obs4: dict, opts: list, tok: Tokens, rows: list, out: dict, m
                     if actor is None:
                         raise EncodeError(f"a move option for empty field slot {pos}")
                     mid = toid(s["id"])
-                    cat[sc["move"]] = ctx.did("moves", mid)
-                    cat[sc["move_vec"]] = ctx.desc("moves", mid)
+                    # Showdown's 'Recharge' (the turn after Hyper Beam) is no move of the dex: move and vector 'none'
+                    key = "" if mid in NOT_MOVES else mid
+                    cat[sc["move"]] = ctx.did("moves", key)
+                    cat[sc["move_vec"]] = ctx.desc("moves", key)
                     t, code = _target(s, pos, tok)
                     cat[sc["target"]] = t
                     cat[sc["target_code"]] = ctx.loc("target_code", code)

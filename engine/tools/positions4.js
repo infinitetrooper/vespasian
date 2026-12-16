@@ -448,6 +448,9 @@ function run(argv) {
 		return scenario(rest[0]);
 	}
 	const a = parseArgs(rest);
+	// 4.0a: the frozen values this run uses (Game asserts the format id), on stderr so stdout stays one JSON row a line
+	const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../src/config');
+	process.stderr.write(`frozen ${JSON.stringify({format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT})}\n`);
 	const need = (k) => {
 		if (!Number.isInteger(a[k])) throw new Error(`positions4.js ${cmd}: --${k} must be an integer`);
 		return a[k];

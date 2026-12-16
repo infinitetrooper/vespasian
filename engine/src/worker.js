@@ -8,7 +8,13 @@
 //            faultEvery (echo, default 1000), lostMs (a request with no reply after this long is lost),
 //            statsEveryMs (default 1000), watchdogMs (play: per-game wall-clock watchdog, default 60000; 600000
 //            with facts),
-//            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?}}
+//            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?},
+//            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'}}
+//   obs4 (check 4.16, the encoder in the decision path): the team pool comes from the Phase 4 generator
+//   (engine/src/teamgen) and every decide frame also carries `obs4` (engine/src/obs4: the deciding player's
+//   observation, built from its own view lines and request, with facts: null; the facts travel once, in the
+//   frame's `facts` field, and Python puts them back before encoding) and `opts4` (options4: the structured legal
+//   list with choice strings). vespasian/bench/throughput4.py encodes both with the Phase 4 encoder.
 //   facts: the fact calculator (engine/src/calc/binding.js) is loaded at start-up, before the worker connects or
 //   plays anything. If it cannot be loaded the worker writes a clear message naming the fact calculator and the
 //   cause to stderr and exits with code 4: it never plays on without facts (check 3.17d).
@@ -87,6 +93,8 @@ const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : cfg.facts ? 
 const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
+const OBS4 = MODE === 'play' && cfg.obs4 ? cfg.obs4 : null;
+let Observer4 = null, options4 = null;
 
 const C = {
 	decisions: 0, forced: 0, bridged: 0, refusedUnavailable: 0, refusedInvalid: 0,
@@ -254,7 +262,16 @@ function setupPlay() {
 	({Rng} = require('./rng'));
 	({Teams} = require('pokemon-showdown'));
 	rng = new Rng(cfg.seed >>> 0);
-	const src = new TeamSource({seed: (cfg.seed ^ 0x5bd1e995) >>> 0});
+	const teamSeed = (cfg.seed ^ 0x5bd1e995) >>> 0;
+	let src;
+	if (OBS4) {
+		({Observer4, options4} = require('./obs4'));
+		const {TeamGenerator} = require('./teamgen');
+		const gen = new TeamGenerator({seed: teamSeed});
+		src = {next: () => gen.next().team, get stats() { return gen.stats; }};
+	} else {
+		src = new TeamSource({seed: teamSeed});
+	}
 	pool = [];
 	const nTeams = cfg.teams || 100;
 	for (let i = 0; i < nTeams; i++) pool.push(Teams.pack(src.next()));
@@ -278,6 +295,7 @@ function newGame() {
 		return;
 	}
 	if (FACTS) FACTS.startGame(st.game);
+	if (OBS4) st.ob = {p1: new Observer4('p1', {rules: OBS4.rules || 'open'}), p2: new Observer4('p2', {rules: OBS4.rules || 'open'})};
 	games.set(gameId, st);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -365,6 +383,11 @@ function advance(st) {
 				st.viewFrom[side] += view.length;
 				const msg = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, view,
 					request, actions: legal.actions.map(x => x.choice)};
+				if (OBS4) {
+					st.ob[side].update(view);
+					msg.obs4 = st.ob[side].observe(request, {facts: null});
+					msg.opts4 = options4(legal);
+				}
 				send(msg, facts === undefined ? null : facts);
 			}
 			if (!progressed) return; // every waiting side is now waiting on Python

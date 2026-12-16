@@ -86,7 +86,7 @@ class Encoder4:
         meta["tokens"] = list(tok.names)
         board.mons(self.ctx, obs4, pos, tok, meta)
         board.field(self.ctx, obs4, pos)
-        rows = facts.rows(self.ctx, obs4, tok)
+        rows = facts.rows(self.ctx, obs4, tok, meta)
         facts.fill(self.ctx, rows, tok, pos)
         meta["facts"] = [r.name for r in rows]
         options.fill(self.ctx, obs4, opts or [], tok, rows, pos, meta)

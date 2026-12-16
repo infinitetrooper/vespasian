@@ -289,3 +289,88 @@ Run on 2026-12-16 in the worktree, after checking that Phase 3's 3.7 bench was n
 - Passes: `obs4.test.js` "the observer reads no battle object" (it scans `engine/src/obs4/`, which holds only the history stub; it stays a guard once the code exists).
 
 The existing suites are untouched by these files (the new tests only add files; the only existing file any track edits is `engine/src/worker.js` (E2) and `vespasian/verify/__main__.py` (G)).
+
+## Merge and finish (after the tracks), 2026-12-16
+
+The three tracks (G, E1, E2) were merged into `wip/phase-4`, and the "after" work was done in order. Everything ran in the worktree with at most 2 processes, after checking that Phase 3's speed check (3.7) was not running. Every development seed is in the main checkout's `runs/phase-4/seeds-dev.jsonl`. No formal Phase 4 check ran, and neither did the formal 4.16 speed check: both wait until Phase 3 has committed (`calc/manifest.json` does not exist yet, and `verify phase-4` refuses a formal call without it).
+
+### What was built in this step
+
+- **Merge.** `schema.json` was regenerated with the history fields (`python -m vespasian.encoder.schema --write`).
+- **History positions through the full pipeline (4.25a, 4.25b).** E2's 47 scripted history positions failed once they went through the real pipeline, because their teams broke Reg M-D's rules. Examples: Incineroar with Knock Off, and two Light Clays on one team. Each team was made legal with the smallest change that keeps the situation being tested. Every expected value is still the number Showdown itself produced. Two Illusion scenarios were added, so there are now 50. Running these positions also found two real History bugs, which are now fixed:
+  - the player's own Zoroark's turns were booked to the Pokémon it was disguised as;
+  - a choice lock did not end when the holder transformed.
+  The details are in decisions.md ("Phase 4 merge: history scenarios made legal" and "Phase 4 History: Illusion and Transform").
+- **4.18: archetype coverage.** `engine/src/harness/teamgen_coverage.js` checks the 100 archetype teams against Phase 3's own coverage rule. It counts 349 moves, items and abilities. 138 of them have a row in the calculator's handler table: 131 are ported and covered by Phase 3 scenarios, and 7 do not affect damage or speed. 0 are missing. **No scenario was added and the calculator was not changed**, so no Phase 3 suite needs re-running.
+- **4.20: narrowing on the real generator.** `engine/src/harness/gen_narrow.js` runs Phase 3's narrowing harness as it is, but with the Phase 4 generator as the team source. The fast test plays 2 games, which takes about 35 s per game.
+- **4.27: exposure table.** These files are new:
+  - `engine/src/exposure.js` builds, writes and loads the table, and refuses to load it if its checksum does not match;
+  - `engine/tools/exposure_build.js` builds the table;
+  - `engine/test/exposure.test.js` has 4 tests.
+  The committed table `data/exposure-table.json` (+ `.sha256`) is built from 100,000 **development** teams (dev seed 2112342293). Never seen: 297 of 400 species (192 of them can appear on a team sheet; the others are battle-only forms), 307 of 525 moves, 44 of 178 items, 139 of 229 abilities. 10 items are rarely seen. **The formal call rewrites the table from its own 100,000 formal teams, and that version is committed with the formal report.**
+- **4.26a: the shuffle over 10,000 games.** `engine/tools/shuffle_check.js` checks it: all 720 team orders and all 24 move orders of every Pokémon occur, and the same seed always gives the same order.
+- **The encoder in the decision path (4.16 set-up).**
+  - Play-mode workers can now attach Observer4's observation to every decision they send to Python (`BridgeServer(..., obs4={rules})`). They draw their teams from the Phase 4 generator.
+  - `vespasian/bench/throughput4.py` is Phase 3's 3.7 bench plus the encoder on every decision. `tests/phase4/test_bench4.py` passes.
+- **Three bugs the bench found, all fixed, each with its own test.**
+  1. An opponent's Zoroark disguised as a teammate standing next to it. Observer4 lost one of the two Pokémon on the field, which left facts naming an empty slot. Observer4 now keeps both, using only what the player can see.
+  2. Facts that the calculator marks "not computed because of Illusion" may name a slot the view cannot fill. The encoder now leaves those facts out and counts them. A computed fact that names nobody is still an error. A check over 100 random games with a Zoroark (2,413 decisions) found every computed fact's slots filled.
+  3. Showdown offers "recharge" as a move after Hyper Beam. The encoder now writes it as "no move" instead of stopping.
+- **Every check is wired into `verify phase-4`.** `--list` shows all checks 4.0a-4.27, and none is "not built yet". The new checks are in `vespasian/verify/phase4_checks.py`. They work in two ways:
+  - checks defined over a committed file run the fast tests that define them, by name;
+  - counted checks stream positions from `positions4.js` on seeds derived from the call's run seed.
+  In a development call, `reg` (the whole fast suite) is held to 2 processes.
+
+### Development figure for 4.16 (information only, not the formal check)
+
+Dev seed 1073353744, 1 worker, 180 s after a 30 s warm-up, starting from a cool ("nominal") machine:
+
+- **160.4 decisions per second with facts and the encoder.** The last window gave the same figure.
+- The encoder took **1,558 µs per decision**, in the bridge's single Python process.
+- The worker's facts took 3,844 µs per decision.
+- 0 errors, 0 worker deaths.
+
+**Risk for the formal 4.16 (F = 800).** At 800 decisions per second, encoding alone needs about 1.25 CPU cores. The bridge has one Python thread, so it could encode at most about 640 decisions per second even if it did nothing else. As built, the formal 4.16 will very likely miss F. Options before the formal run:
+
+- (a) encode in several Python processes;
+- (b) speed up the encoder; profiling shows the time goes to per-field Python loops (board, facts, options);
+- (c) move encoding into the Node workers. This changes the logged design choice "Node observes, Python encodes", so it needs the user's agreement.
+
+Recommendation: (b), then (a) if it is still short. Then run the formal 4.16. If F is still missed after that, the plan's rule applies (caching only through 3.18, then stop and ask). Nothing about F, the workers or the operating point was changed.
+
+### Development calls of `verify phase-4 --dev`
+
+**First call** (run seed 1023739327): 50 checks passed. Two failed:
+
+- **4.0a.** The new jobs (positions4.js, gen_narrow.js, the bench) did not record the frozen format id and Showdown commit. They now record them.
+- **reg.** Cargo was pointed at the worktree's own (empty) cargo folder; the development `reg` now uses the cargo folders it is given. Node also had **6 failing tests, all Phase 3's own unfinished work**: 3.8 ×3, because Phase 3's maxdamage bot is not tagged yet; 3.1c, because `calc/data/handler-review.json` has not been written yet; 3.13b ×2, because the planted-errors build has not been made. Those files are the same as in the Phase 3 snapshot this branch started from, so Phase 4 cannot and must not fix them. They pass once Phase 3 commits its work. Python: 491 passed. phase0: passed.
+
+Development counts and results from that call (formal counts are in the table above):
+
+| Check | What ran | Result |
+|---|---|---|
+| 4.1a-4.6, 4.3g-h, 4.19 | 5,000 development teams (5,000 valid) | pass |
+| 4.7b, 4.9, 4.12 | 16 games, 395 decisions; 1 shape set | pass: 0 out of range, 0 unknown IDs, 0 marker errors; 2.1 ms per encode |
+| 4.14a, 4.14c | 106 closed decisions; 3,099 unknown details checked | pass: 0 carrying a value |
+| 4.14b | 8 pairs each of item, move, ability | pass: 0 differing |
+| 4.15a, 4.15b | 4+4+4 pairs per mode; 8 observed-spread pairs | pass: 0 differing (outside the observed fields, for 4.15b) |
+| 4.10 | 30 mirrored positions | pass |
+| 4.20 | 2 games, 112 narrowing observations | pass: truth never ruled out; 0 errors |
+| 4.24a, 4.24c, 4.26a | the formal 10,000 games | pass: share 0.2521; evaluation never hides; 720/24 orders |
+| 4.24b, 4.26b | 201 masked, 101 shuffled positions | pass: 0 bad |
+| 4.25a, 4.25b | 50 scenarios (109 tests); 12 pairs | pass |
+| 4.8, 4.13 | 57 and 19 tests | pass |
+| 4.27 | table from the 5,000 development teams (written in the call's folder) | pass |
+
+**Second call** (run seed 771707731, after the two fixes): 49 checks passed, 3 failed, 0 not built. 4.16 is left out of a development call.
+
+- **4.0a passed.** Every job now records the frozen format id and Showdown commit.
+- **reg** failed only on the same 6 Phase 3 Node tests listed above. Everything else passed: Python 491, Node 365 of 372 (1 skipped on purpose), phase0, and cargo (now passing).
+- **4.26b** found 1 shuffled position out of 101 whose explanation "differed". The cause was **a counting race in the new check code, not the encoder.** With 2 threads, one thread could read the decision count after another thread had raised it but before the shuffled count was raised. It then shuffled a position without first taking the unshuffled explanation to compare against, and compared against nothing. The extra position (101 instead of the cap of 100) gives this away. The counters are now claimed together under one lock. Re-runs: the same seed 771707731 gives 100 shuffled positions with 0 differing (4.24b: 200 masked, 0 bad), and a fresh seed 2011157081 also gives 0 differing (4.7b, 4.9, 4.12, 4.14a, 4.24b, 4.26b all pass).
+- **4.3d** measured a random-part share of 71.08% on the 5,000 development teams, against 70% ± 1 point. At 5,000 teams one standard error is 0.65 points, so this is a 1.7-standard-error chance miss (roughly 1 call in 10 at this count). The same team stream gives **70.08% over its first 100,000 teams and 69.97% over 1,000,000**, so the generator's split is right. The first call passed 4.3d. Neither the pass mark nor the development count was changed. The formal call uses 100,000 teams, where one standard error is 0.14 points.
+
+### What remains for the formal run
+
+1. Wait for Phase 3 to commit (including `calc/manifest.json`). Then merge `wip/phase-4` into `main`; main's uncommitted Phase 3 changes to `engine/src/worker.js` and `vespasian/bridge/server.py` may conflict.
+2. Settle the 4.16 encoder speed (options above), on a development figure first.
+3. `python -m vespasian.verify phase-4` from the main checkout on a fresh seed with 8 processes. This runs every check at its formal count, rewrites `data/exposure-table.json` from the 100,000 formal teams (commit it with the report), and runs 4.16 last, starting cool, on the quiet machine.

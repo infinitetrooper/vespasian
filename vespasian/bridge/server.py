@@ -32,6 +32,10 @@ Phase 3 (U12, check 3.7): `facts={"mode": "verify" | "production", ...}` is pass
 `facts` option; in play mode each decide frame then carries the deciding player's facts, and
 totals()["fact_decisions"] counts the answered decide frames that carried them.
 
+Phase 4 (check 4.16): `obs4={"rules": "open" | "closed"}` makes play-mode workers draw their teams from the Phase 4
+generator and add `obs4` and `opts4` (the deciding player's observation and structured options, engine/src/obs4) to
+every decide frame; the policy encodes them (vespasian/bench/throughput4.py).
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -123,7 +127,7 @@ class BridgeServer:
                  teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
-                 facts: dict | None = None) -> None:
+                 facts: dict | None = None, obs4: dict | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -153,6 +157,7 @@ class BridgeServer:
         self.respawn = respawn
         self.stats_every_ms = stats_every_ms
         self.facts = dict(facts) if facts else None  # Phase 3 (U12): the workers' fact option, passed through
+        self.obs4 = dict(obs4) if obs4 else None  # Phase 4 (4.16): decide frames also carry obs4 and opts4
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -207,6 +212,8 @@ class BridgeServer:
             wcfg["lostMs"] = int(self.lost_ms)
         if self.facts:
             wcfg["facts"] = self.facts
+        if self.obs4:
+            wcfg["obs4"] = self.obs4
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")

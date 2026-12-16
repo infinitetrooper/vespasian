@@ -159,3 +159,34 @@ test('a cosmetic form is given as its base species (the dictionary has no entry 
 	assert.equal(obs.opp[0].species, 'furfrou');
 	assert.equal(obs.opp[0].name, 'Furfrou-Dandy');
 });
+
+test('Illusion beside its disguise: the opponent slot keeps its disguised Pokémon (the sheet\'s Illusion user), the newcomer is the real one', () => {
+	// Found by the 4.16 bench (merge step): Zoroark-Hisui disguised as a teammate, then that teammate switches in beside
+	// it. The view shows the same name in both slots; the one already there is the Illusion user (Illusion copies a
+	// Pokémon in the back, so the newcomer is the real one). The facts name both slots, so both must be on the board.
+	const {Teams} = require('pokemon-showdown');
+	const {Game} = require('../src/game');
+	const {Observer4} = require('../src/obs4');
+	const sc = JSON.parse(fs.readFileSync(path.join(__dirname, '../../tests/phase4/positions/history/illusion-opp-revealed.json'), 'utf8'));
+	// p2 brings Zoroark-Hisui (disguised as Sinistcha, its 4th) and Garchomp; Garchomp switches out to Sinistcha
+	const g = new Game({gameId: 'illusion-beside', seed: sc.seed, teams: {p1: Teams.import(sc.teams.p2), p2: Teams.import(sc.teams.p1)}});
+	for (const [side, choice] of [['p1', 'team 1234'], ['p2', 'team 1234'], ['p1', 'move protect, move protect'],
+		['p2', 'move protect, switch 4']]) {
+		const r = g.choose(side, choice);
+		assert.ok(r.ok, `${side} ${choice}: ${r.message || r.kind}`);
+	}
+	const lines = g.viewLines('p1', 0);
+	assert.ok(lines.some(l => l.startsWith('|switch|p2a: Sinistcha')), 'Zoroark-Hisui leads disguised as Sinistcha');
+	assert.ok(lines.some(l => l.startsWith('|switch|p2b: Sinistcha')), 'the real Sinistcha comes in beside it');
+	const ob = new Observer4('p1', {rules: 'open'});
+	ob.update(lines);
+	const o = ob.observe(g.requestAndLegal('p1').request, {facts: null});
+	const at = pos => o.opp.filter(m => m.position === pos).map(m => m.name);
+	assert.deepEqual(at(0), ['Zoroark-Hisui']);
+	assert.deepEqual(at(1), ['Sinistcha']);
+	const closed = new Observer4('p1', {rules: 'closed'});
+	closed.update(lines);
+	const c = closed.observe(g.requestAndLegal('p1').request, {facts: null});
+	assert.deepEqual(c.opp.filter(m => m.position === 0).map(m => m.name), ['Zoroark-Hisui']);
+	assert.equal(c.opp.find(m => m.name === 'Zoroark-Hisui').ability, null, 'closed: the ability stays unrevealed');
+});

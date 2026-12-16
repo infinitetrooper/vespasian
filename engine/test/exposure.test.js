@@ -36,3 +36,37 @@ test('4.27: the exposure table lists every dictionary entry with its count and f
 	const hex = crypto.createHash('sha256').update(fs.readFileSync(path.join(DATA, 'exposure-table.json'))).digest('hex');
 	assert.equal(line, `${hex}  exposure-table.json`);
 });
+
+test('4.27: the builder counts the same teams as the verify batch job for the same seed', () => {
+	const {execFileSync} = require('node:child_process');
+	const {count} = require('../tools/exposure_build');
+	const root = path.join(__dirname, '../..');
+	const out = execFileSync('node', ['engine/src/harness/teamgen.js', '--job', 'batch', '--seed', '4271', '--start', '0',
+		'--count', '12'], {cwd: root, encoding: 'utf8'});
+	const batch = JSON.parse(out.trim().split('\n').filter(l => l.startsWith('{')).pop());
+	assert.deepEqual(count(4271, 12), batch.exposure);
+});
+
+test('4.27: an id that is not a dictionary entry is refused; flags follow the counts', () => {
+	const {build} = require('../src/exposure');
+	assert.throws(() => build({teams: 1, exposure: {moves: {notamove: 1}}}), /not a dictionary entry/);
+	const t = build({teams: 20000, exposure: {species: {garchomp: 11, incineroar: 12}, moves: {protect: 1}}});
+	assert.equal(t.team_slots, 120000);
+	assert.equal(t.categories.species.garchomp.rare, true); // 11 / 120,000 < 1 / 10,000
+	assert.equal(t.categories.species.incineroar.rare, false); // 12 / 120,000 = 1 / 10,000: not below
+	assert.equal(t.categories.moves.protect.rare, true);
+	assert.equal(t.categories.items.leftovers.never, true);
+	assert.equal(t.categories.species.garchompmega.battle_only, true);
+});
+
+test('4.27: load() refuses a tampered table', () => {
+	const os = require('node:os');
+	const {build, write, load} = require('../src/exposure');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exposure-'));
+	const f = path.join(dir, 'exposure-table.json');
+	write(build({teams: 1, exposure: {}}), f);
+	assert.equal(load(f).teams, 1);
+	fs.appendFileSync(f, ' ');
+	assert.throws(() => load(f), /checksum mismatch/);
+	fs.rmSync(dir, {recursive: true});
+});
