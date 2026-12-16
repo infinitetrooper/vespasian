@@ -130,6 +130,14 @@ class Observer4 {
 			megaAvailOpp = live.some(m => m.megaStone && m.megaForm && !m.isMega);
 			if (closed && !megaAvailOpp) megaAvailOppKnown = live.every(m => m.item !== null);
 		}
+		if (request && request.side && !preview) {
+			// Illusion: the request shows the viewer's own active Pokémon as they really are (History reads view lines)
+			const list = [];
+			request.side.pokemon.forEach((p, i) => {
+				if (i < 2 && p.active) list.push({pos: i, species: String(p.details || '').split(',')[0]});
+			});
+			this.history.ownActive(list);
+		}
 		const snap = this.history.snapshot();
 		const sideConds = s => {
 			const out = {};

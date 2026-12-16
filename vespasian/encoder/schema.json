@@ -3370,6 +3370,727 @@
    "unknown_value": 0,
    "version": 1,
    "vocab": "token"
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "hist_first",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_turn_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": [
+    "",
+    "own:a",
+    "own:b",
+    "opp:a",
+    "opp:b"
+   ]
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "hist_present",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "none",
+   "tensor": "hist_turn_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "act_kind",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_act_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": [
+    "none",
+    "move",
+    "switch",
+    "cant"
+   ]
+  },
+  {
+   "column": 1,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "act_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_act_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 2,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "act_target",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_act_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": [
+    "",
+    "own:a",
+    "own:b",
+    "opp:a",
+    "opp:b"
+   ]
+  },
+  {
+   "column": 3,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "act_actor",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_act_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": [
+    "",
+    "token0",
+    "token1",
+    "token2",
+    "token3",
+    "token4",
+    "token5",
+    "token6",
+    "token7",
+    "token8",
+    "token9",
+    "token10",
+    "token11"
+   ]
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "act_mega",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_act_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 1,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "act_dmg_own_a",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_act_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 2,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "act_dmg_own_b",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_act_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 3,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "act_dmg_opp_a",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_act_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 4,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "act_dmg_opp_b",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_act_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "last_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_mon_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 1,
+   "group": "history",
+   "kind": "cat",
+   "marker": "lock_choice_known",
+   "name": "lock_choice_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "hist_mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 2,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "lock_encore_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_mon_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 3,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "lock_disable_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_mon_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 4,
+   "group": "history",
+   "kind": "cat",
+   "marker": null,
+   "name": "lock_rampage_move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "hist_mon_cat",
+   "unknown_value": null,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "protect_streak",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    10
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 1,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "first_turn",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 2,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "lock_choice_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 3,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "lock_encore_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    4
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 4,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "lock_disable_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    5
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 5,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "lock_taunt_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    4
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 6,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "lock_rampage_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    2
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 7,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "lock_rampage_turns_shown",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_mon_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "history",
+   "kind": "num",
+   "marker": "weather_turns_known",
+   "name": "weather_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0,
+    8
+   ],
+   "side": "both",
+   "tensor": "hist_field_num",
+   "unknown_value": 0,
+   "version": 1
+  },
+  {
+   "column": 1,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "weather_turns_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 2,
+   "group": "history",
+   "kind": "num",
+   "marker": "terrain_turns_known",
+   "name": "terrain_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0,
+    8
+   ],
+   "side": "both",
+   "tensor": "hist_field_num",
+   "unknown_value": 0,
+   "version": 1
+  },
+  {
+   "column": 3,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "terrain_turns_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "both",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 4,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "trick_room_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    7
+   ],
+   "side": "none",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 5,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "own_tailwind_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    6
+   ],
+   "side": "own",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 6,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "opp_tailwind_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    6
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 7,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "own_reflect_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    8
+   ],
+   "side": "own",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 8,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "own_lightscreen_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    8
+   ],
+   "side": "own",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 9,
+   "group": "history",
+   "kind": "num",
+   "marker": null,
+   "name": "own_auroraveil_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    8
+   ],
+   "side": "own",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 10,
+   "group": "history",
+   "kind": "num",
+   "marker": "opp_reflect_turns_known",
+   "name": "opp_reflect_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0,
+    8
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": 0,
+   "version": 1
+  },
+  {
+   "column": 11,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "opp_reflect_turns_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 12,
+   "group": "history",
+   "kind": "num",
+   "marker": "opp_lightscreen_turns_known",
+   "name": "opp_lightscreen_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0,
+    8
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": 0,
+   "version": 1
+  },
+  {
+   "column": 13,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "opp_lightscreen_turns_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
+  },
+  {
+   "column": 14,
+   "group": "history",
+   "kind": "num",
+   "marker": "opp_auroraveil_turns_known",
+   "name": "opp_auroraveil_turns_left",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0,
+    8
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": 0,
+   "version": 1
+  },
+  {
+   "column": 15,
+   "group": "history",
+   "kind": "flag",
+   "marker": null,
+   "name": "opp_auroraveil_turns_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0,
+    1
+   ],
+   "side": "opp",
+   "tensor": "hist_field_num",
+   "unknown_value": null,
+   "version": 1
   }
  ],
  "schema_version": 1,
@@ -3413,6 +4134,63 @@
    "shape": [
     1,
     31
+   ]
+  },
+  "hist_act_cat": {
+   "dtype": "int64",
+   "group": "history",
+   "shape": [
+    2,
+    4,
+    4
+   ]
+  },
+  "hist_act_num": {
+   "dtype": "float32",
+   "group": "history",
+   "shape": [
+    2,
+    4,
+    5
+   ]
+  },
+  "hist_field_num": {
+   "dtype": "float32",
+   "group": "history",
+   "shape": [
+    16
+   ]
+  },
+  "hist_mon_cat": {
+   "dtype": "int64",
+   "group": "history",
+   "shape": [
+    12,
+    5
+   ]
+  },
+  "hist_mon_num": {
+   "dtype": "float32",
+   "group": "history",
+   "shape": [
+    12,
+    8
+   ]
+  },
+  "hist_turn_cat": {
+   "dtype": "int64",
+   "group": "history",
+   "shape": [
+    2,
+    1
+   ]
+  },
+  "hist_turn_num": {
+   "dtype": "float32",
+   "group": "history",
+   "shape": [
+    2,
+    1
    ]
   },
   "joint": {

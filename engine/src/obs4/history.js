@@ -5,6 +5,7 @@
 //   const {History} = require('./history');
 //   const h = new History(side, {rules = 'open'});   // side 'p1' | 'p2': the viewer; 'own' = the viewer's side
 //   h.update(viewLines);                  // the player's new view lines, in order (as Game.viewLines gives them)
+//   h.ownActive([{pos, species}]);        // the viewer's own active Pokémon as its request shows them (Illusion)
 //   h.snapshot() -> {last: [T0, T1], mons: {'own:<key>' | 'opp:<key>': M}, field: F}
 //     T0 = the last completed turn, T1 = the one before; each null when there is none yet, else
 //       {turn, actions: {own: {a: A, b: A}, opp: {a: A, b: A}}, first: 'own:a' | 'own:b' | 'opp:a' | 'opp:b' | null}
@@ -46,6 +47,9 @@ function mayHaveKlutz(key) {
 	return !sp.exists || Object.values(sp.abilities).some(a => toID(a) === 'klutz');
 }
 
+/** The state that belongs to a Pokémon's current time on the field (moved by an Illusion transfer). */
+const ON_FIELD = ['hp', 'moveActions', 'activeTurns', 'lastMove', 'protectStreak', 'stall', 'choiceMove', 'encore',
+	'disable', 'taunt', 'rampage', 'actedThisTurn', 'usedRampageThisTurn'];
 const RAISES_STALL = new Set(['wideguard', 'quickguard']);
 const CHOSEN_TARGET = new Set(['normal', 'any', 'adjacentAlly', 'adjacentAllyOrSelf', 'adjacentFoe']);
 const CHOICE_ITEMS = new Set(['choiceband', 'choicespecs', 'choicescarf']);
@@ -167,11 +171,16 @@ class History {
 
 	enter(p, details, hpText) {
 		const species = String(details || '').split(',')[0];
-		const key = `${this.rel(p.side)}:${baseKey(species || p.name)}`;
+		let key = `${this.rel(p.side)}:${baseKey(species || p.name)}`;
+		// Illusion disguised as the teammate in the other slot: two slots would share one record, so this slot gets
+		// a shadow record ('<key>#<slot>') until the disguise breaks (transfer); the snapshot shows it under the
+		// name the player sees and keeps its counters apart
+		if (this.active[p.side][1 - p.pos] === key) key = `${key}#${SLOTS[p.pos]}`;
 		const prev = this.active[p.side][p.pos];
 		if (prev && prev !== key) this.leave(prev, false);
 		const m = this.mon(key);
 		if (!m.label) m.label = p.name;
+		m.hpBefore = m.hp; // restored if this entry turns out to be an Illusion disguise (transfer)
 		m.active = true; m.pos = p.pos; m.moveActions = 0; m.activeTurns = 0; m.lastMove = ''; m.choiceMove = '';
 		m.protectStreak = 0; m.stall = null;
 		const hp = parseHP(hpText);
@@ -258,6 +267,12 @@ class History {
 		case 'turn': return this.onTurn(+parts[1]);
 		case 'upkeep': return this.onUpkeep();
 		case 'switch': case 'drag': return this.onSwitch(parts, cmd === 'switch');
+		case 'replace': { // Illusion broke: the slot's Pokémon is shown as what it really is
+			const p = parseIdent(parts[1]);
+			const species = String(parts[2] || '').split(',')[0];
+			if (p && p.pos !== null && species) this.transfer(p, `${this.rel(p.side)}:${baseKey(species)}`);
+			return;
+		}
 		case 'swap': {
 			const p = parseIdent(parts[1]);
 			if (!p || p.pos === null) return;
@@ -276,6 +291,14 @@ class History {
 		}
 		case 'move': return this.onMove(parts);
 		case 'cant': return this.onCant(parts);
+		case '-transform': {
+			// Showdown ends a choice lock once the Pokémon no longer has the locked move (choicelock onDisableMove);
+			// after Transform its moves are the target's, so a lock on Transform itself ends
+			const key = this.keyOf(parts[1]);
+			const m = key && this.mons.get(key);
+			if (m && m.choiceMove === 'transform') m.choiceMove = '';
+			return;
+		}
 		case '-mega': {
 			const key = this.keyOf(parts[1]);
 			if (key && parts[3]) this.revealItem(this.mon(key), toID(parts[3]));
@@ -392,6 +415,63 @@ class History {
 			if (m.rampage) m.rampage.tentative = false;
 		}
 		this.finishTurn();
+	}
+
+	/**
+	 * Illusion. The Pokémon in slot p was shown as `from` (the slot's occupant) but is really `to`: a |replace| line
+	 * says so for both players, and the viewer's own request says so for its own side from the start. Its time on
+	 * the field (counters, locks, last move, HP) moves to `to`, the actions booked to `from` this turn and in the
+	 * last 2 turns are rebooked to `to`, and `from` goes back to how it was before the disguise came in.
+	 */
+	transfer(p, to) {
+		const act = this.active[p.side];
+		const from = act[p.pos];
+		if (!from || from === to) return;
+		const a = this.mon(from);
+		const b = this.mon(to);
+		for (const k of ON_FIELD) b[k] = a[k];
+		b.active = true; b.pos = p.pos;
+		act[p.pos] = to;
+		if (act[1 - p.pos] !== from) { // the disguise's own Pokémon is not on the field: undo what its entry did
+			a.active = false; a.pos = null; a.lastMove = ''; a.protectStreak = 0; a.stall = null; a.choiceMove = '';
+			a.encore = null; a.disable = null; a.taunt = null; a.rampage = null; a.moveActions = 0; a.activeTurns = 0;
+			a.actedThisTurn = false; a.usedRampageThisTurn = false;
+			if (a.hpBefore !== undefined) a.hp = a.hpBefore;
+		}
+		for (const T of [this.turn, ...this.last]) {
+			if (!T) continue;
+			for (const r of ['own', 'opp']) for (const x of SLOTS) if (T.actions[r][x].actor === from) T.actions[r][x].actor = to;
+		}
+		if (this.ctx && this.ctx.key === from) this.ctx.key = to;
+		if (from.includes('#')) this.mons.delete(from);
+		// the Pokémon the disguise copied may be in the other slot under a shadow record: it gets its own name back
+		const other = act[1 - p.pos];
+		if (other && other !== from && other.split('#')[0] === from) this.rename(other, from, 1 - p.pos, p.side);
+	}
+
+	/** Moves a shadow record (Illusion) back to its real key. */
+	rename(sh, key, pos, side) {
+		const a = this.mon(sh);
+		const b = this.mon(key);
+		for (const k of ON_FIELD) b[k] = a[k];
+		b.active = true; b.pos = pos;
+		this.active[side][pos] = key;
+		for (const T of [this.turn, ...this.last]) {
+			if (!T) continue;
+			for (const r of ['own', 'opp']) for (const x of SLOTS) if (T.actions[r][x].actor === sh) T.actions[r][x].actor = key;
+		}
+		if (this.ctx && this.ctx.key === sh) this.ctx.key = key;
+		this.mons.delete(sh);
+	}
+
+	/**
+	 * The viewer's own active Pokémon as its request shows them (the truth, Illusion included):
+	 * [{pos: 0 | 1, species}]. Called by the observer at each decision, before the snapshot.
+	 */
+	ownActive(list) {
+		for (const {pos, species} of list || []) {
+			if ((pos === 0 || pos === 1) && species) this.transfer({side: this.side, pos}, `own:${baseKey(species)}`);
+		}
 	}
 
 	onSwitch(parts, isSwitch) {
@@ -695,10 +775,11 @@ class History {
 		const copy = T => (T ? {turn: T.turn, first: T.first, actions: {
 			own: {a: copyA(T.actions.own.a), b: copyA(T.actions.own.b)},
 			opp: {a: copyA(T.actions.opp.a), b: copyA(T.actions.opp.b)}}} : null);
-		const copyA = A => ({kind: A.kind, move: A.move, target: A.target, mega: A.mega, actor: A.actor,
+		const shown = k => (k ? k.split('#')[0] : k); // a shadow record shows as the name the player sees
+		const copyA = A => ({kind: A.kind, move: A.move, target: A.target, mega: A.mega, actor: shown(A.actor),
 			damage: A.damage.map(d => ({target: d.target, pct: d.pct}))});
 		const mons = {};
-		for (const m of this.mons.values()) mons[m.key] = this.monState(m);
+		for (const m of this.mons.values()) if (!m.key.includes('#')) mons[m.key] = this.monState(m);
 		const tw = t => { const s = this.timerState(t); return {active: s.active, turnsLeft: s.turnsLeft}; };
 		const screens = {};
 		for (const rel of ['own', 'opp']) {

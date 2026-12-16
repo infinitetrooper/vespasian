@@ -52,6 +52,12 @@ function play(sc) {
 	}
 	const h = new History(view, {rules: sc.rules || 'open'});
 	h.update(lines);
+	// as Observer4 does: the viewer's own active Pokémon from its request (Illusion)
+	const req = g.requestAndLegal(view).request;
+	if (req && req.side && !req.teamPreview) {
+		h.ownActive(req.side.pokemon.map((p, i) => ({pos: i, species: String(p.details).split(',')[0], active: p.active}))
+			.filter(x => x.pos < 2 && x.active));
+	}
 	const tokens = [];
 	const tokenOf = {};
 	const opp = view === 'p1' ? 'p2' : 'p1';
@@ -162,14 +168,27 @@ function oracle({games, seed, turns = 25, require: need = null}) {
 			const waiting = g.waiting();
 			if (waiting.includes('p1') && g.battle.turn >= 1) {
 				decisions++;
+				// the observer passes the viewer's own active Pokémon from its request (Illusion), as Observer4 does
+				const req = g.requestAndLegal('p1').request;
+				if (req && req.side && !req.teamPreview) {
+					h.ownActive(req.side.pokemon.map((p, i) => ({pos: i, species: String(p.details).split(',')[0],
+						active: p.active})).filter(x => x.pos < 2 && x.active));
+				}
 				const s = h.snapshot();
 				const b = g.battle;
-				// Illusion: the view lines name the disguise, so the side's counters follow what is shown, not the
-				// hidden truth; such mismatches are counted apart (illusion: true) and do not fail the comparison
-				const illusion = {own: b.p1.pokemon.some(p => p.baseAbility === 'illusion'),
-					opp: b.p2.pokemon.some(p => p.baseAbility === 'illusion')};
+				// Illusion: while an opponent's disguise is up the view lines name the disguise, so that Pokémon's
+				// counters follow what is shown, not the hidden truth; those mismatches (and only those) are counted
+				// apart (illusion: true) and do not fail the comparison. The viewer's own side and an opponent whose
+				// Illusion has broken must match.
+				// (the disguised Pokémon's own record, and the record of the Pokémon it is disguised as)
+				const disguised = new Set();
+				for (const p of b.p2.active) {
+					if (!p || !p.illusion) continue;
+					disguised.add(`opp:${toID(p.baseSpecies.baseSpecies)}`);
+					disguised.add(`opp:${toID(p.illusion.baseSpecies.baseSpecies)}`);
+				}
 				const bad = (what, got, want) => out.push({game: n, seed: gseed, turn: b.turn, what, got, want,
-					illusion: /^(own|opp)/.test(what) && illusion[what.slice(0, 3)]});
+					illusion: [...disguised].some(k => what.startsWith(k + ' ') || what === k)});
 				if (b.field.weather) occurs.weather++;
 				if (b.field.terrain) occurs.terrain++;
 				if (b.field.pseudoWeather.trickroom) occurs.trickroom++;

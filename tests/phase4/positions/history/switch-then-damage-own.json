@@ -1,14 +1,14 @@
 {
  "name": "switch-then-damage-own",
- "about": "Turn 1: Garchomp switches out for Farigiraf (227 HP); Tyranitar's Seismic Toss into own a hits Farigiraf: 50/227 of its HP.",
+ "about": "Turn 1: Garchomp switches out for Charizard (155 HP); Sinistcha's Night Shade into own a hits Charizard: 50/155 of its HP. Incineroar's Protect (+4) is the first move.",
  "topics": [
   "last2_actions",
   "last2_damage",
   "last2_targets"
  ],
  "teams": {
-  "p1": "Garchomp @ Dragon Fang  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Dragon Claw  \n- Protect  \n- Earthquake  \n- Outrage  \n\nIncineroar @ Charcoal  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 32 SpD  \nCareful Nature  \n- Fake Out  \n- Protect  \n- Seismic Toss  \n- Knock Off  \n\nFarigiraf @ Light Clay  \nAbility: Sap Sipper  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nQuiet Nature  \n- Trick Room  \n- Reflect  \n- Light Screen  \n- Night Shade  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Protect  \n- Tailwind  \n- Encore  \n\nPelipper @ Damp Rock  \nAbility: Keen Eye  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nBold Nature  \n- Rain Dance  \n- Electric Terrain  \n- Super Fang  \n- Protect  \n\nKingambit @ Black Glasses  \nAbility: Defiant  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Taunt  \n- Disable  \n- Super Fang  \n- Protect  \n\n",
-  "p2": "Whimsicott @ Fairy Feather  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Tailwind  \n- Protect  \n- Encore  \n- Moonblast  \n\nSinistcha @ Miracle Seed  \nAbility: Heatproof  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Trick Room  \n- Protect  \n- Night Shade  \n- Matcha Gotcha  \n\nDragonite @ Choice Band  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Dragon Claw  \n- Outrage  \n- Iron Head  \n\nTyranitar @ Smooth Rock  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Rock Slide  \n- Knock Off  \n- Protect  \n- Seismic Toss  \n\nNinetales-Alola @ Light Clay  \nAbility: Snow Warning  \nLevel: 50  \nEVs: 32 HP / 2 SpA / 32 Spe  \nTimid Nature  \n- Aurora Veil  \n- Blizzard  \n- Protect  \n- Encore  \n\nRotom-Wash @ Terrain Extender  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpA  \nModest Nature  \n- Psychic Terrain  \n- Light Screen  \n- Night Shade  \n- Protect  \n\n"
+  "p1": "Garchomp @ Dragon Fang  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Dragon Claw  \n- Protect  \n- Earthquake  \n- Outrage  \n\nIncineroar @ Charcoal  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 32 SpD  \nCareful Nature  \n- Fake Out  \n- Protect  \n- Low Kick  \n- Darkest Lariat  \n\nFarigiraf @ Light Clay  \nAbility: Sap Sipper  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nQuiet Nature  \n- Trick Room  \n- Reflect  \n- Light Screen  \n- Night Shade  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Protect  \n- Dragon Pulse  \n- Air Slash  \n\nPelipper @ Damp Rock  \nAbility: Keen Eye  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nBold Nature  \n- Rain Dance  \n- Tailwind  \n- Hurricane  \n- Protect  \n\nSableye @ Black Glasses  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpD  \nCareful Nature  \n- Taunt  \n- Disable  \n- Encore  \n- Protect  \n\n",
+  "p2": "Whimsicott @ Fairy Feather  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Tailwind  \n- Protect  \n- Encore  \n- Moonblast  \n\nSinistcha @ Miracle Seed  \nAbility: Heatproof  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Trick Room  \n- Protect  \n- Night Shade  \n- Matcha Gotcha  \n\nDragonite @ Choice Band  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Dragon Claw  \n- Outrage  \n- Iron Head  \n\nTyranitar @ Smooth Rock  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Rock Slide  \n- Knock Off  \n- Protect  \n- Low Kick  \n\nNinetales-Alola @ Light Clay  \nAbility: Snow Warning  \nLevel: 50  \nEVs: 32 HP / 2 SpA / 32 Spe  \nTimid Nature  \n- Aurora Veil  \n- Blizzard  \n- Protect  \n- Encore  \n\nRotom-Wash @ Terrain Extender  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpA  \nModest Nature  \n- Electric Terrain  \n- Light Screen  \n- Night Shade  \n- Protect  \n\n"
  },
  "seed": 4250,
  "choices": [
@@ -18,15 +18,15 @@
   ],
   [
    "p2",
-   "team 4123"
+   "team 2134"
   ],
   [
    "p1",
-   "switch 3, move protect"
+   "switch 4, move protect"
   ],
   [
    "p2",
-   "move seismictoss 1, move tailwind"
+   "move nightshade 1, move tailwind"
   ]
  ],
  "view": "p1",
@@ -36,9 +36,9 @@
  "rules": "open",
  "expect": {
   "hist[0].own.a.kind": "switch",
-  "hist[0].own.a.actor": "own:Farigiraf",
+  "hist[0].own.a.actor": "own:Charizard",
   "hist[0].opp.a.target": "own:a",
-  "hist[0].opp.a.dmg_own_a": 0.22026431718061673,
+  "hist[0].opp.a.dmg_own_a": 0.3225806451612903,
   "hist[0].first": "own:b"
  }
 }

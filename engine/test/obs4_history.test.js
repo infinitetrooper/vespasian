@@ -223,3 +223,90 @@ test('oracle: at every p1 decision of random games, History equals Showdown\'s o
 	assert.ok(seen.weather > 0 && seen.streak > 0 && seen.choice > 0, JSON.stringify(seen));
 	assert.deepEqual(mismatches.filter(m => !m.illusion).slice(0, 10), []);
 });
+
+// Illusion (merge step: track E2's flag). The view lines name the disguise; History books what it sees and moves
+// it to the real Pokémon when the disguise breaks (|replace|, both players) or, for the viewer's own side, as soon
+// as the request shows the truth (ownActive, called by Observer4 at each decision).
+const ILLUSION_LINES = [
+	'|switch|p1a: Sinistcha|Sinistcha, L50|130/130', '|switch|p1b: Garchomp|Garchomp, L50, M|183/183',
+	'|switch|p2a: Whimsicott|Whimsicott, L50, M|100/100', '|switch|p2b: Dragonite|Dragonite, L50, M|100/100',
+	'|turn|1', '|', '|move|p1a: Sinistcha|Protect|p1a: Sinistcha', '|-singleturn|p1a: Sinistcha|Protect',
+	'|move|p2a: Whimsicott|Tailwind|p2a: Whimsicott', '|-sidestart|p2: P2|move: Tailwind', '|', '|upkeep',
+	'|turn|2', '|', '|move|p2a: Whimsicott|Moonblast|p1a: Sinistcha', '|-damage|p1a: Sinistcha|100/130',
+	'|replace|p1a: Zoroark|Zoroark-Hisui, L50, F', '|-end|p1a: Zoroark|Illusion',
+	'|move|p1a: Zoroark|Shadow Ball|p2a: Whimsicott', '|-damage|p2a: Whimsicott|60/100', '|', '|upkeep', '|turn|3',
+];
+
+test('Illusion, own side: the request\'s truth moves the disguise\'s counters and actions to the real Pokémon', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(ILLUSION_LINES.slice(0, ILLUSION_LINES.indexOf('|turn|2') + 1));
+	let s = h.snapshot();
+	assert.equal(s.mons['own:sinistcha'].lastMove, 'protect', 'before the request is seen, the view names the disguise');
+	h.ownActive([{pos: 0, species: 'Zoroark-Hisui'}, {pos: 1, species: 'Garchomp'}]);
+	s = h.snapshot();
+	assert.equal(s.mons['own:zoroark'].lastMove, 'protect');
+	assert.equal(s.mons['own:zoroark'].protectStreak, 1);
+	assert.equal(s.mons['own:zoroark'].active, true);
+	assert.equal(s.mons['own:sinistcha'].lastMove, '');
+	assert.equal(s.mons['own:sinistcha'].protectStreak, 0);
+	assert.equal(s.mons['own:sinistcha'].active, false);
+	assert.equal(s.last[0].actions.own.a.actor, 'own:zoroark');
+	h.update(ILLUSION_LINES.slice(ILLUSION_LINES.indexOf('|turn|2') + 1));
+	s = h.snapshot();
+	assert.equal(s.mons['own:zoroark'].lastMove, 'shadowball');
+	assert.equal(s.last[0].actions.own.a.actor, 'own:zoroark');
+	assert.equal(s.last[1].actions.own.a.actor, 'own:zoroark');
+});
+
+test('Illusion, opponent: the disguise is what the player sees until |replace|, then the real Pokémon', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p2');
+	h.update(ILLUSION_LINES.slice(0, ILLUSION_LINES.indexOf('|turn|2') + 1));
+	let s = h.snapshot();
+	assert.equal(s.mons['opp:sinistcha'].lastMove, 'protect');
+	assert.equal(s.last[0].actions.opp.a.actor, 'opp:sinistcha');
+	h.update(ILLUSION_LINES.slice(ILLUSION_LINES.indexOf('|turn|2') + 1));
+	s = h.snapshot();
+	assert.equal(s.mons['opp:zoroark'].lastMove, 'shadowball');
+	assert.equal(s.mons['opp:zoroark'].active, true);
+	assert.equal(s.mons['opp:sinistcha'].lastMove, '');
+	assert.equal(s.mons['opp:sinistcha'].active, false);
+	assert.equal(s.last[0].actions.opp.a.actor, 'opp:zoroark');
+	assert.equal(s.last[1].actions.opp.a.actor, 'opp:zoroark', 'the turn-1 Protect is rebooked once the truth is shown');
+});
+
+test('Illusion disguised as the teammate in the other slot: two records, joined back on |replace|', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update([
+		'|switch|p2a: Dedenne|Dedenne, L50, M|100/100', '|switch|p2b: Toxapex|Toxapex, L50, F|100/100',
+		'|switch|p1a: Pawmot|Pawmot, L50, M|156/156', '|switch|p1b: Golisopod|Golisopod, L50, F|161/161',
+		'|turn|1', '|', '|move|p2b: Toxapex|Bitter Malice|p1a: Pawmot', '|-damage|p1a: Pawmot|120/156',
+		'|move|p2a: Dedenne|Nuzzle|p1b: Golisopod', '|faint|p2a: Dedenne', '|', '|upkeep',
+		'|switch|p2a: Toxapex|Toxapex, L50, F|100/100', '|turn|2',
+	]);
+	let s = h.snapshot();
+	assert.deepEqual(Object.keys(s.mons).filter(k => k.includes('#')), [], 'no shadow record in the snapshot');
+	assert.equal(s.mons['opp:toxapex'].lastMove, 'bittermalice', 'the slot b record is the one the player saw act');
+	h.update(['|', '|move|p2a: Toxapex|Infestation|p2b: Toxapex', '|-damage|p2b: Toxapex|65/100',
+		'|replace|p2b: Zoroark|Zoroark-Hisui, L50, M', '|-end|p2b: Zoroark|Illusion', '|', '|upkeep', '|turn|3']);
+	s = h.snapshot();
+	assert.equal(s.mons['opp:zoroark'].lastMove, 'bittermalice');
+	assert.equal(s.mons['opp:zoroark'].active, true);
+	assert.equal(s.mons['opp:toxapex'].lastMove, 'infestation');
+	assert.equal(s.mons['opp:toxapex'].active, true);
+	assert.equal(s.last[1].actions.opp.b.actor, 'opp:zoroark', 'turn 1 Bitter Malice rebooked');
+	assert.equal(s.last[0].actions.opp.a.actor, 'opp:toxapex');
+});
+
+test('a choice lock on Transform ends once the Pokémon has transformed', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(['|showteam|p1|Ditto||choicescarf|imposter|transform||||||50|', '|switch|p1a: Ditto|Ditto, L50|134/134',
+		'|switch|p1b: Reuniclus|Reuniclus, L50, F|196/196', '|switch|p2a: Victreebel|Victreebel, L50, M|100/100',
+		'|turn|1', '|', '|move|p1a: Ditto|Transform|p1b: Reuniclus', '|-transform|p1a: Ditto|p1b: Reuniclus',
+		'|', '|upkeep', '|turn|2']);
+	const L = h.snapshot().mons['own:ditto'].locks;
+	assert.equal(L.choice, null);
+});
