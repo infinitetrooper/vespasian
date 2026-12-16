@@ -3,8 +3,9 @@ code). Reads records on stdin, answers on stdout (the protocol is described in e
 
     COMPARE   parse the same obs4, opts and facts texts the Rust encoder got (facts put into obs4 as the bridge did),
               encode with vespasian.encoder.Encoder4 (the answer key; hide_names as the game drew), decode the Rust
-              block with vespasian.rsenc.wire, and compare every tensor and mask byte for byte
-              (vespasian.rsenc.client.compare); reply RESULT
+              block with vespasian.rsenc.wire, and compare every tensor and mask byte for byte and the block header's
+              names-hidden flag and dropped-Illusion count (vespasian.rsenc.client.compare_block); reply RESULT
+              (header_mismatches counts the header fields that differ; any one makes the position differ)
     SHUFFLE   vespasian.encoder.shuffle_position(obs4 with its facts, opts, seed); reply SHUFFLED with the reordered
               position as JSON text (both encoders then encode exactly that text)
     END       reply SUMMARY and exit 0
@@ -73,8 +74,8 @@ def main() -> int:
     enc = Encoder4()
     schema = schema_mod.build()
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
-    s = {"compared": 0, "differing_positions": 0, "differing_bytes": 0, "py_errors": 0, "rs_errors": 0,
-         "shuffled": 0, "python_ns": 0}
+    s = {"compared": 0, "differing_positions": 0, "differing_bytes": 0, "header_mismatches": 0, "py_errors": 0,
+         "rs_errors": 0, "shuffled": 0, "python_ns": 0, "dropped_illusion": 0}
     while True:
         rec = _record(stdin)
         if rec is None or rec[0] == END:
@@ -92,7 +93,8 @@ def main() -> int:
             raise ValueError(f"peer: unknown record type {kind}")
         flags = int(f[1].decode())
         hidden, rs_refused = bool(flags & 1), bool(flags & 2)
-        res = {"differing_bytes": 0, "diffs": [], "py_error": None, "rs_error": None, "python_ns": 0}
+        res = {"differing_bytes": 0, "header_mismatches": 0, "diffs": [], "py_error": None, "rs_error": None,
+               "python_ns": 0, "dropped_illusion": 0}
         py = None
         try:
             obs4, opts = _position(f[2], f[3], f[4])
@@ -110,13 +112,16 @@ def main() -> int:
             except Exception as e:
                 res["rs_error"] = f"wire: {type(e).__name__}: {e}"
         if py is not None and rs is not None:
-            n, diffs = client.compare(py, rs, schema)
-            res["differing_bytes"], res["diffs"] = n, diffs
+            n, nh, diffs = client.compare_block(py, rs, schema, hidden)
+            res["differing_bytes"], res["header_mismatches"], res["diffs"] = n, nh, diffs
+            res["dropped_illusion"] = int(rs.dropped_illusion)
         s["compared"] += 1
         s["python_ns"] += res["python_ns"]
         s["py_errors"] += res["py_error"] is not None
         s["rs_errors"] += res["rs_error"] is not None
-        if res["differing_bytes"] or (res["py_error"] is None) != (res["rs_error"] is None):
+        s["header_mismatches"] += res["header_mismatches"]
+        s["dropped_illusion"] += res["dropped_illusion"]
+        if res["differing_bytes"] or res["header_mismatches"] or (res["py_error"] is None) != (res["rs_error"] is None):
             s["differing_positions"] += 1
             s["differing_bytes"] += res["differing_bytes"]
         _write(stdout, RESULT, [rid, json.dumps(res, default=str)])

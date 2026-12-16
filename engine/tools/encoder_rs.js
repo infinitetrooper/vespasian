@@ -17,6 +17,12 @@
 //   node engine/tools/encoder_rs.js hides < seeds
 //       one decimal game seed per stdin line; writes one line per seed: <seed> TAB <training: 1|0> TAB
 //       <evaluation: 1|0>
+//   node engine/tools/encoder_rs.js teams --count N --seed S
+//       N packed teams from the Phase 4 generator (engine/src/teamgen, seed S), one per line (check 4.28d's games)
+//   node engine/tools/encoder_rs.js shuffled < lines
+//       one JSON line {teams: {p1, p2} (packed), seed} per stdin line; writes one line per input: {p1, p2}, each side's
+//       team after the worker's per-game shuffle (engine/src/shuffle.js gameShuffle) as [[move id, ...] per Pokémon]
+//       in team order (check 4.28d: the shuffle ran before the encoder saw the game)
 // The encoder is given exactly what the worker gives it: obs4 and opts as JSON text (JSON.stringify), the facts as
 // the calculator's JSON text.
 
@@ -88,6 +94,29 @@ function hides(enc) {
 	}
 }
 
+function teams(count, seed) {
+	const {Teams} = require('pokemon-showdown');
+	const {TeamGenerator} = require('../src/teamgen');
+	const gen = new TeamGenerator({seed});
+	for (let i = 0; i < count; i++) {
+		const t = gen.next();
+		const team = t && t.team ? t.team : t;
+		process.stdout.write(`${typeof team === 'string' ? team : Teams.pack(team)}\n`);
+	}
+}
+
+function shuffled() {
+	const {Teams, Dex} = require('pokemon-showdown');
+	const {gameShuffle} = require('../src/shuffle');
+	const moves = packed => Teams.unpack(packed).map(set => set.moves.map(m => Dex.moves.get(m).id));
+	for (const raw of fs.readFileSync(0, 'utf8').split('\n')) {
+		if (!raw.trim()) continue;
+		const {teams: t, seed} = JSON.parse(raw);
+		const sh = gameShuffle(t, seed);
+		process.stdout.write(`${JSON.stringify({p1: moves(sh.p1), p2: moves(sh.p2)})}\n`);
+	}
+}
+
 function main(argv) {
 	const [cmd, ...rest] = argv;
 	const flag = k => rest.includes(`--${k}`);
@@ -95,12 +124,15 @@ function main(argv) {
 		const i = rest.indexOf(`--${k}`);
 		return i >= 0 ? rest[i + 1] : undefined;
 	};
+	if (cmd === 'teams') return teams(Number(opt('count')), Number(opt('seed')) >>> 0);
+	if (cmd === 'shuffled') return shuffled();
 	const enc = encoder(opt('root'));
 	if (cmd === 'info') return process.stdout.write(`${JSON.stringify(enc.info)}\n`);
 	if (cmd === 'filter') return filter(enc, flag('hide'));
 	if (cmd === 'scenarios') return scenarios(enc, rest.filter(x => !x.startsWith('--')));
 	if (cmd === 'hides') return hides(enc);
-	throw new Error('usage: encoder_rs.js info [--root DIR] | filter [--hide] | scenarios <dir>... | hides');
+	throw new Error('usage: encoder_rs.js info [--root DIR] | filter [--hide] | scenarios <dir>... | hides | teams --count N ' +
+		'--seed S | shuffled');
 }
 
 if (require.main === module) {

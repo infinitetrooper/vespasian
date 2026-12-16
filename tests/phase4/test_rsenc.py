@@ -32,6 +32,12 @@ SEED_SPREAD_OPEN = 42805
 SEED_SPREAD_CLOSED = 42806
 SEED_UNOBSERVED = 42807
 SEED_REFUSALS = 42808
+SEED_SPREAD_OPEN_PREVIEW = 42830
+SEED_SPREAD_OPEN_AFTER5 = 42831
+SEED_SPREAD_CLOSED_TURN1 = 42832
+SEED_SPREAD_CLOSED_AFTER5 = 42833
+SEED_SPREAD_OBSERVED = 42834
+SEED_CLOSED_UNKNOWN = 42835
 GROUP_TENSORS = {
     "mon": ("mon_cat", "mon_num"), "move": ("move_cat", "move_num", "move_mask"), "field": ("field_cat", "field_num"),
     "fact": ("fact_cat", "fact_num", "fact_mask"),
@@ -233,19 +239,69 @@ def test_leak_pairs_through_rust(kind, encoder, schema, client):
 
 
 @pytest.mark.parametrize("args", [
-    ["pairs", "--kind", "spread", "--pairs", 3, "--seed", SEED_SPREAD_OPEN, "--rules", "open", "--at", "turn1"],
-    ["pairs", "--kind", "spread", "--pairs", 3, "--seed", SEED_SPREAD_CLOSED, "--rules", "closed", "--at", "preview"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_OPEN_PREVIEW, "--rules", "open", "--at", "preview"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_OPEN, "--rules", "open", "--at", "turn1"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_OPEN_AFTER5, "--rules", "open", "--at", "after5"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_CLOSED, "--rules", "closed", "--at", "preview"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_CLOSED_TURN1, "--rules", "closed", "--at", "turn1"],
+    ["pairs", "--kind", "spread", "--pairs", 2, "--seed", SEED_SPREAD_CLOSED_AFTER5, "--rules", "closed", "--at",
+     "after5"],
     ["pairs", "--kind", "unobserved", "--pairs", 3, "--seed", SEED_UNOBSERVED],
-], ids=["4.15a-open", "4.15a-closed-preview", "4.25b"])
+], ids=["4.15a-open-preview", "4.15a-open-turn1", "4.15a-open-after5", "4.15a-closed-preview", "4.15a-closed-turn1",
+        "4.15a-closed-after5", "4.25b"])
 def test_hidden_information_pairs_through_rust(args, encoder, schema, client):
-    """4.15a and 4.25b through Rust: hidden spreads / unobserved differences encode identically."""
+    """4.15a (every sheet x timing case) and 4.25b through Rust: hidden spreads / unobserved differences encode
+    identically, and each side of each pair equals Encoder4."""
+    want = args[args.index("--pairs") + 1]
     pairs = client.filter_rows(_sample(args))
-    assert len(pairs) >= 3
+    assert len(pairs) >= want
     for p in pairs:
         a, b = client.arrays(p["a"]), client.arrays(p["b"])
         assert [k for k in a if not np.array_equal(a[k], b[k])] == [], p["meta"]
-        n, diffs = client.compare(encoder.encode(p["a"]["obs4"], p["a"]["opts"]), a, schema)
-        assert n == 0, (p["meta"], diffs)
+        for side, arr in (("a", a), ("b", b)):
+            n, diffs = client.compare(encoder.encode(p[side]["obs4"], p[side]["opts"]), arr, schema)
+            assert n == 0, (p["meta"], side, diffs)
+
+
+def test_spread_observed_pairs_differ_only_in_observed_fields_through_rust(encoder, schema, client):
+    """4.15b through Rust: where two spreads produced different observations, the Rust arrays differ only in fields
+    the schema lists as observed values or narrowed odds; each side equals Encoder4."""
+    observed = {(f["tensor"], f["column"]) for f in schema["fields"] if f["observed"]}
+    pairs = client.filter_rows(_sample(["pairs", "--kind", "spread-observed", "--pairs", 3, "--seed",
+                                        SEED_SPREAD_OBSERVED]))
+    assert len(pairs) >= 3
+    for p in pairs:
+        arr = {}
+        for side in ("a", "b"):
+            arr[side] = client.arrays(p[side])
+            n, diffs = client.compare(encoder.encode(p[side]["obs4"], p[side]["opts"]), arr[side], schema)
+            assert n == 0, (p["meta"], side, diffs)
+        bad = [f["name"] for f in schema["fields"] if (f["tensor"], f["column"]) not in observed
+               and not np.array_equal(arr["a"][f["tensor"]][..., f["column"]], arr["b"][f["tensor"]][..., f["column"]])]
+        assert bad == [], p["meta"]
+
+
+def test_closed_unknown_details_carry_the_unknown_value_on_the_rust_arrays(encoder, client):
+    """4.14a through Rust: with closed sheets every opponent detail marked unknown carries the unknown value, read from
+    the decoded Rust arrays (Encoder4's explain names), and the rules flag reads closed."""
+    from vespasian.encoder import Position4
+
+    rows = client.filter_rows(_sample(["sample", "--games", 1, "--seed", SEED_CLOSED_UNKNOWN, "--rules", "closed"]))
+    assert len(rows) >= 20
+    checked, leaks = 0, []
+    for r in rows:
+        py = encoder.encode(r["obs4"], r["opts"])
+        rs = Position4(client.arrays(r))
+        rs.meta = py.meta
+        ex = encoder.explain(rs)
+        assert ex["field.rules"] == "closed"
+        for k, v in ex.items():
+            if k.startswith("opp:") and k.endswith("_known") and v is False:
+                det = k[: -len("_known")]
+                checked += 1
+                if ex.get(det) not in ("<unknown>", 0, 0.0, None):
+                    leaks.append((det, ex.get(det)))
+    assert checked > 0 and leaks == []
 
 
 def test_refusals_agree(encoder, client):

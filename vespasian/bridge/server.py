@@ -43,6 +43,13 @@ encode every decision in Rust (engine/src/encoder4) and send binary 'VESB' decid
 vespasian.rsenc.wire.decode). With echo the head also carries gs, obs4, opts4 and facts (tests and identity runs only).
 Each worker's hello frame carries its encoder's info; wait_ready raises EncoderMismatch when a worker's schema
 identity (schema sha256, schema version, wire version) differs from vespasian.rsenc.wire.expected().
+The same option works in match mode (self-play, training and evaluation games): every game's teams are shuffled
+first (the game spec's shuffle, from its seed), each 'py' side's decisions with more than one option arrive as VESB
+frames with the head {t, w, g, s, q, f, kind, rq, n, hidden} (echo: also gs, obs4, opts4, facts) and m["enc"]; a game
+spec may carry purpose ('training' | 'evaluation') and rules ('open' | 'closed') for that game (default: the encoder
+option's). With facts={...} the match-mode workers also compute facts for these decisions (inside the arrays). End
+frames' trace entries of Python-answered choices then carry a (the index Python sent). vespasian.selfplay.actor.Actor
+consumes these frames (decoded with vespasian.rsenc.wire, through an arrays encoder such as vespasian.rsenc.Arrays4).
 
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
@@ -173,8 +180,8 @@ class BridgeServer:
         self.obs4 = dict(obs4) if obs4 else None  # Phase 4 (4.16): decide frames also carry obs4 and opts4
         self.encoder = dict(encoder) if encoder else None  # Phase 4 (4.28): the workers encode in Rust
         if self.encoder is not None:
-            if mode != "play":
-                raise ValueError("the Rust encoder option is for play mode")
+            if mode not in ("play", "match"):
+                raise ValueError("the Rust encoder option is for play and match modes")
             if self.encoder.get("rules", "open") not in ("open", "closed"):
                 raise ValueError(f"encoder rules must be 'open' or 'closed', got {self.encoder.get('rules')!r}")
             if self.encoder.get("purpose", "training") not in ("training", "evaluation"):
@@ -477,6 +484,8 @@ class BridgeServer:
             slot.last_q = q
             self.c["decides"] += 1
             slot.decides += 1
+            if "facts" in m or ("enc" in m and self.facts):  # encoder mode: the facts are inside the arrays
+                self.c["fact_decides"] += 1
             self._decides.append((conn, m))
             return
         if t == "decide":

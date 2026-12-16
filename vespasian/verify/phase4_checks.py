@@ -41,12 +41,13 @@ DEV4 = {
     "sample_games": 16, "sample_decisions": 300, "closed_games": 4, "closed_decisions": 60, "mirror": 30,
     "pairs_detail": 8, "spread_at": {"preview": 4, "turn1": 4, "after5": 4}, "spread_observed": 8, "unobserved": 12,
     "names_games": 10_000, "shuffle_games": 10_000, "narrow_games": 2, "mask_decisions": 200, "shuffle_decisions": 100,
-    "rsenc_positions": 2_000,
+    "rsenc_positions": 2_000, "rsenc_match_decisions": 20_000,
 }
 # Job seeds this module derives from the run seed (registered up front by a dev call; checked by a formal call).
 JOB_SEEDS4 = ("sample:open", "sample:closed", "mirror", "pairs:item", "pairs:move", "pairs:ability",
               *(f"pairs:spread:{m}:{a}" for m in ("open", "closed") for a in ("preview", "turn1", "after5")),
-              "pairs:spread-observed", "pairs:unobserved", "names", "shuffle", "narrow", "bench", "rsenc")
+              "pairs:spread-observed", "pairs:unobserved", "names", "shuffle", "narrow", "bench", "rsenc",
+              "rsenc:match")
 NARROW_SHARD = 100  # games per gen_narrow.js process
 RSENC_SHARD = 12_500  # decisions per encoder_identity.js process (4.28a)
 SAMPLE_SHARD = 250  # games per positions4.js sample process
@@ -693,7 +694,8 @@ class Phase4Checks:
 
         parts = self.run_parallel([lambda i=i, k=k: one(i, k) for i, k in shards])
         keys = ("positions", "forced", "variants", "games", "open", "closed", "hidden", "preview",
-                "differing_positions", "differing_bytes", "refusal_mismatches", "both_refused", "compared")
+                "differing_positions", "differing_bytes", "header_mismatches", "dropped_illusion", "refusal_mismatches",
+                "both_refused", "compared")
         tot = {k: sum(p[k] for p in parts) for k in keys}
         tot["first_diffs"] = [d for p in parts for d in p["first_diffs"]][:20]
         tot["rust_us_per_decision"] = sum(p["rust_us_per_decision"] * p["compared"] for p in parts) / max(1, tot["compared"])
@@ -703,7 +705,7 @@ class Phase4Checks:
                 "preview": math.ceil(marks["min_preview"] * scale),
                 "reshuffled": math.ceil(marks["min_reshuffled"] * scale)}
         ok = tot["positions"] >= n and tot["differing_positions"] <= marks["max_differing_positions"] and \
-            tot["differing_bytes"] <= marks["max_differing_bytes"] and \
+            tot["differing_bytes"] <= marks["max_differing_bytes"] and tot["header_mismatches"] == 0 and \
             tot["refusal_mismatches"] <= marks["max_refusal_mismatches"] and \
             all(tot[r] >= need["per_rules"] for r in marks["rules"]) and tot["hidden"] >= need["hidden"] and \
             tot["preview"] >= need["preview"] and tot["variants"] >= need["reshuffled"] and all(p["passed"] for p in parts)
@@ -735,6 +737,44 @@ class Phase4Checks:
     def c_4_28c(self):
         r = self.tests("4.28c", py=["tests/phase4/test_rsenc_bridge.py"], node=["engine/test/encoder4.test.js"])
         return _res(r["ok"], r)
+
+    def c_4_28d(self):
+        """The arrays Python receives from real match-mode workers (the self-play / training / evaluation path) with the
+        per-game shuffle on equal Encoder4's (vespasian/rsenc/match_identity.py). Formal: the frozen 8 workers; dev: one
+        worker (the call's other process is this one, which runs the answer key). Coverage minimums scale with the
+        asked count in a dev call."""
+        from vespasian.rsenc import match_identity
+        marks = T["4.28d"]
+        n = self.count("4.28d", "decisions", self.n4("rsenc_match_decisions"))
+        scale = n / marks["decisions"]
+        seed = self.seed_for("rsenc:match")
+        workers = FROZEN["workers"] if self.formal else max(1, self.processes - 1)
+        prog = ProgressWriter(self.progress, "4.28d", seed, n, None, every_s=T["4.0c"]["progress_every_s"])
+        started = time.time()
+        fast = self.tests("4.28d", py=["tests/phase4/test_rsenc_match.py"])
+        r = match_identity.run(n, seed, workers=workers, progress=prog.update)
+        prog.close(r["decisions"], r["differing_positions"])
+        ended = time.time()
+        with self.lock:
+            self.jobs.append({"name": "rsenc-match", "job": "match_identity", "seed": seed, "progress_check": "4.28d",
+                              "progress_run_seed": seed, "started": started, "ended": ended,
+                              "seconds": round(ended - started, 2), "returncode": 0 if r["passed"] else 1,
+                              "frozen": {"format_id": FROZEN["format_id"], "showdown_commit": FROZEN["showdown_commit"]},
+                              "log": None})
+        need = {"per_rules": math.ceil(marks["min_per_rules"] * scale),
+                "evaluation": math.ceil(marks["min_evaluation"] * scale),
+                "hidden": math.ceil(marks["min_hidden"] * scale), "preview": math.ceil(marks["min_preview"] * scale)}
+        shuffled = r["preview_order_shuffled"] / r["preview_checked"] if r["preview_checked"] else 0.0
+        ok = r["passed"] and r["decisions"] >= n and \
+            r["differing_positions"] <= marks["max_differing_positions"] and \
+            r["differing_bytes"] <= marks["max_differing_bytes"] and \
+            r["header_mismatches"] <= marks["max_header_mismatches"] and \
+            r["refusal_mismatches"] <= marks["max_refusal_mismatches"] and \
+            all(r[x] >= need["per_rules"] for x in marks["rules"]) and r["evaluation"] >= need["evaluation"] and \
+            r["hidden"] >= need["hidden"] and r["preview"] >= need["preview"] and \
+            r["preview_order_mismatches"] == 0 and shuffled >= marks["min_preview_shuffled_fraction"] and fast["ok"]
+        return _res(ok, {**r, "needed": need, "preview_shuffled_fraction": shuffled, "fast_tests": fast},
+                    {"decisions": r["decisions"]})
 
     # ---- 4.16 the speed check (formal; refused without calc/manifest.json) -------------------------------
     def c_4_16(self):

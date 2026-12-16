@@ -21,12 +21,18 @@
 //   - every K-th decision (--reshuffleEvery, default 10; 0 = never) is also compared after
 //     vespasian.encoder.shuffle_position (4.26b's reordering of both sides' Pokémon and moves, Python's own seeded
 //     draw): the peer reorders, and both encoders encode the reordered position.
-// `positions` counts decisions with more than one legal option (the ones a worker encodes); forced decisions are
-// compared as well and counted apart.
+// `positions` counts decisions with more than one legal option (the ones a worker encodes). A forced (single-option)
+// decision is handled exactly as the worker handles it (engine/src/worker.js advance / advanceMatch): the choice is
+// sent at once and nothing else happens: no view lines are taken, the observer is neither updated nor asked to
+// observe, no facts are computed and nothing is encoded (Observer4.observe and FactSession.decide keep state, so
+// calling them on forced decisions would let the harness's positions drift from the worker's). Forced decisions are
+// counted in `forced` and never compared. The header of every block is compared too: the names-hidden flag and the
+// dropped-Illusion count (vespasian.rsenc.client.compare_block).
 //
 // One JSON summary line on stdout: {positions, forced, variants, games, open, closed, hidden, preview,
-//   differing_positions, differing_bytes, refusal_mismatches, both_refused, first_diffs, rust_us_per_decision,
-//   python_us_per_decision, encoder: info, seed, frozen: {format_id, showdown_commit}, passed}.
+//   differing_positions, differing_bytes, header_mismatches, dropped_illusion, refusal_mismatches, both_refused,
+//   first_diffs, rust_us_per_decision, python_us_per_decision, encoder: info, seed, frozen: {format_id,
+//   showdown_commit}, passed}.
 // Exit 0 passed, 1 failed, 2 could not run (encoder or peer missing).
 //
 // Peer protocol (stdin / stdout of the peer, binary): a record = u32 BE length of the rest, u8 type, then fields,
@@ -165,7 +171,8 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 
 	const peer = new Peer(python);
 	const r = {positions: 0, forced: 0, variants: 0, games: 0, open: 0, closed: 0, hidden: 0, preview: 0,
-		differing_positions: 0, differing_bytes: 0, refusal_mismatches: 0, both_refused: 0, first_diffs: [],
+		differing_positions: 0, differing_bytes: 0, header_mismatches: 0, dropped_illusion: 0, refusal_mismatches: 0,
+		both_refused: 0, first_diffs: [],
 		rust_ns: 0, python_ns: 0, facts_calls: 0};
 	const pending = new Set();
 	let nextId = 0;
@@ -175,7 +182,9 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 		const rsErr = res.rs_error || null;
 		if (pyErr && rsErr) r.both_refused++;
 		else if (pyErr || rsErr) r.refusal_mismatches++;
-		if (res.differing_bytes > 0 || (!!pyErr !== !!rsErr)) {
+		r.header_mismatches += res.header_mismatches || 0;
+		r.dropped_illusion += res.dropped_illusion || 0;
+		if (res.differing_bytes > 0 || res.header_mismatches > 0 || (!!pyErr !== !!rsErr)) {
 			r.differing_positions++;
 			r.differing_bytes += res.differing_bytes || 0;
 			if (r.first_diffs.length < maxDiffs) r.first_diffs.push({...ctx, diffs: res.diffs, py_error: pyErr, rs_error: rsErr});
@@ -219,27 +228,29 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 		let n = 0;
 		while (!g.ended && n < 5000 && r.positions < positions) {
 			for (const side of g.waiting()) {
+				const {request, legal} = g.requestAndLegal(side);
+				if (legal.actions.length === 1) {
+					// as the worker: the only option is sent at once; nothing is observed, computed or encoded
+					g.choose(side, legal.actions[0].choice);
+					r.forced++;
+					n++;
+					break; // the battle may have moved on: look again (as the worker does)
+				}
+				const factsText = facts.decide(g, side).text;
+				r.facts_calls++;
 				const lines = g.viewLines(side, from[side]);
 				from[side] += lines.length;
 				ob[side].update(lines);
-				const {request, legal} = g.requestAndLegal(side);
-				const factsText = facts.decide(g, side).text;
-				r.facts_calls++;
 				const obs4 = ob[side].observe(request, {facts: null});
 				const opts = options4(legal);
-				const multi = legal.actions.length > 1;
 				const ctx = {game: k, gameSeed, side, turn: obs4.turn, preview: !!obs4.preview, rules: sheet, hidden, n};
 				const obsText = JSON.stringify(obs4);
 				const optsText = JSON.stringify(opts);
 				compare(ctx, hidden, obsText, optsText, factsText);
-				if (multi) {
-					r.positions++;
-					r[sheet]++;
-					if (hidden) r.hidden++;
-					if (obs4.preview) r.preview++;
-				} else {
-					r.forced++;
-				}
+				r.positions++;
+				r[sheet]++;
+				if (hidden) r.hidden++;
+				if (obs4.preview) r.preview++;
 				decisionsSeen++;
 				if (reshuffleEvery > 0 && decisionsSeen % reshuffleEvery === 0) {
 					const sid = nextId++;
@@ -260,7 +271,7 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 	await Promise.all(pending);
 	const peerSummary = await peer.end();
 	if (prog) prog.close(r.positions, {mismatches: r.differing_positions});
-	const compared = r.positions + r.forced + r.variants;
+	const compared = r.positions + r.variants;
 	const out = {
 		...r, rust_us_per_decision: compared ? r.rust_ns / compared / 1000 : 0,
 		python_us_per_decision: compared ? r.python_ns / compared / 1000 : 0, compared, peer: peerSummary,
@@ -270,7 +281,7 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 	delete out.rust_ns;
 	delete out.python_ns;
 	out.passed = out.positions >= positions && out.differing_positions === 0 && out.differing_bytes === 0 &&
-		out.refusal_mismatches === 0 && !!peerSummary && peerSummary.compared === compared;
+		out.header_mismatches === 0 && out.refusal_mismatches === 0 && !!peerSummary && peerSummary.compared === compared;
 	return out;
 }
 

@@ -138,6 +138,7 @@ CHECKS = (
     ("4.28a", "Rust encoder equals the Python encoder: >= 100,000 decisions from fresh seeds, 0 differing bytes"),
     ("4.28b", "Rust encoder: every scripted position and the leak tests through the Rust path"),
     ("4.28c", "Rust encoder: the arrays Python receives over the bridge equal Encoder4's"),
+    ("4.28d", "Rust encoder in match mode (self-play path), shuffle on: >= 20,000 decisions equal Encoder4's"),
     ("reg", "Every earlier phase's fast tests pass"),
     ("exit", "runs/phase-4/ gone, git status clean"),
 )

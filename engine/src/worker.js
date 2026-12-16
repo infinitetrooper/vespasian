@@ -10,8 +10,8 @@
 //            with facts),
 //            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?},
 //            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'},
-//            encoder (Phase 4, optional, play mode): {rules: 'open' | 'closed', purpose: 'training' | 'evaluation',
-//            echo: bool}}
+//            encoder (Phase 4, optional, play and match modes): {rules: 'open' | 'closed', purpose: 'training' |
+//            'evaluation', echo: bool}}
 //   obs4 (check 4.16, the encoder in the decision path): the team pool comes from the Phase 4 generator
 //   (engine/src/teamgen) and every decide frame also carries `obs4` (engine/src/obs4: the deciding player's
 //   observation, built from its own view lines and request, with facts: null; the facts travel once, in the
@@ -37,6 +37,17 @@
 //   identity and build), so the bridge can refuse a worker whose schema differs. A position the encoder refuses
 //   discards the game as a crash (counted in encodeErrors); the counters gain encodeCalls and encodeNs (the Rust
 //   encode calls and their nanoseconds, measured inside the add-on).
+//   encoder in match mode (self-play, training and evaluation games): the game frame's teams are shuffled first
+//   (shuffle: gameShuffle from the game seed, as without the encoder), then every 'py' side gets a Phase 4 observer
+//   (Observer4) instead of Phase 2's, and its decisions with more than one option are encoded in Rust from the
+//   shuffled game's observation, exactly as in play mode. With facts in the config the worker also runs a fact session
+//   (engine/src/calc/session.js) for these games, so the facts go into the arrays. The game frame may carry purpose
+//   ('training' | 'evaluation') and rules ('open' | 'closed') for that game; without them the config's encoder values
+//   apply. Names are hidden for the whole game when hidesNames(game frame seed, purpose) says so. Decide frames are
+//   'VESB' frames with the head {t, w, g, s, q, f, kind, rq, n, hidden} (echo adds gs, obs4, opts4 and facts); no
+//   observation, option list, view, request, legal-action list or facts cross the bridge. Bot sides and forced
+//   decisions are unchanged (never encoded, never bridged). Trace entries of choices Python answered gain a: the
+//   index Python sent (so the trajectory builder can check answers and read labels without the legal lists).
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
@@ -105,7 +116,7 @@ const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : cfg.facts ? 
 const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
-const ENC4 = MODE === 'play' && cfg.encoder ? cfg.encoder : null;
+const ENC4 = (MODE === 'play' || MODE === 'match') && cfg.encoder ? cfg.encoder : null;
 const OBS4 = MODE === 'play' && (cfg.obs4 || ENC4) ? (cfg.obs4 || {rules: ENC4.rules || 'open'}) : null;
 let ENCODER = null; // the Rust encoder handle (engine/src/encoder4), with ENC4
 let Observer4 = null, options4 = null;
@@ -494,6 +505,7 @@ function setupMatch() {
 	({MaxDamageBot} = require('./bots/maxdamage'));
 	({decide: decideFn} = require('./decide'));
 	({gameShuffle} = require('./shuffle'));
+	if (ENC4) ({Observer4, options4} = require('./obs4'));
 	prodSpreads = require('./spreads').spreads;
 	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
 	return {setupMs: performance.now() - t0, teamStats: null};
@@ -512,13 +524,20 @@ function startMatchGame(m) {
 		for (const s of ['p1', 'p2']) {
 			if (!['py', 'random', 'maxdamage'].includes(players[s])) throw new Error(`bad player ${players[s]} for ${s}`);
 		}
+		if (ENCODER) {
+			st.seed = m.seed >>> 0;
+			st.purpose = m.purpose || ENC4.purpose || 'training';
+			st.rules = m.rules || ENC4.rules || 'open';
+			if (!['open', 'closed'].includes(st.rules)) throw new Error(`bad rules ${st.rules}`);
+			st.hidden = ENCODER.hidesNames(st.seed, st.purpose); // refuses an unknown purpose
+		}
 		let teams = m.teams;
-		if (m.shuffle) teams = gameShuffle(teams, m.seed);
+		if (m.shuffle) teams = gameShuffle(teams, m.seed); // before the battle: every observation is of the shuffled teams
 		const seeds = m.botSeeds || {};
 		for (const s of ['p1', 'p2']) {
 			if (players[s] === 'random') st.bots[s] = new RandomBot({seed: (seeds[s] >>> 0) || 0});
 			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads});
-			else st.obs[s] = new Observer(s);
+			else st.obs[s] = ENCODER ? new Observer4(s, {rules: st.rules}) : new Observer(s);
 		}
 		st.game = new Game({gameId, seed: m.seed >>> 0, teams});
 	} catch (e) {
@@ -527,6 +546,7 @@ function startMatchGame(m) {
 		send({t: 'end', w: W, g: gameId, reason: 'crash', result: null, decisions: 0, trace: []});
 		return;
 	}
+	if (FACTS) FACTS.startGame(st.game);
 	games.set(gameId, st);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -542,6 +562,7 @@ function matchDiscard(st, reason, why = '') {
 			`${JSON.stringify(rec)}\n`);
 	}
 	games.delete(st.gameId);
+	if (FACTS && st.game) FACTS.endGame(st.game);
 	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
 	if (reason === 'crash') C.crashes++;
 	if (reason === 'hang') C.hangs++;
@@ -552,6 +573,7 @@ function matchDiscard(st, reason, why = '') {
 
 function matchFinished(st) {
 	games.delete(st.gameId);
+	if (FACTS) FACTS.endGame(st.game);
 	const r = st.game.result;
 	C.gamesFinished++;
 	if (r.draw) C.draws++;
@@ -562,11 +584,13 @@ function matchFinished(st) {
 	send(msg);
 }
 
-/** Sends a choice and writes it to the trace. */
-function matchChoose(st, side, choice, rq, forced, myQ) {
+/** Sends a choice and writes it to the trace (a: the index Python answered, encoder mode only). */
+function matchChoose(st, side, choice, rq, forced, myQ, a = null) {
 	const r = st.game.choose(side, choice);
 	countAttempt(st, r);
-	st.trace.push({s: side, rq, choice, outcome: r.ok ? 'accepted' : r.kind, forced, q: myQ});
+	const e = {s: side, rq, choice, outcome: r.ok ? 'accepted' : r.kind, forced, q: myQ};
+	if (ENCODER && a !== null) e.a = a;
+	st.trace.push(e);
 	return r;
 }
 
@@ -606,6 +630,17 @@ function advanceMatch(st) {
 					progressed = true;
 					break;
 				}
+				let facts;
+				if (FACTS) {
+					try {
+						facts = FACTS.decide(g, side).text;
+					} catch (e) {
+						C.factErrors++;
+						process.stderr.write(`worker ${W}: game ${st.gameId}: facts failed: ${e.stack}\n`);
+						return matchDiscard(st, 'crash', 'facts failed');
+					}
+					C.factDecisions++;
+				}
 				const myQ = ++q;
 				st.pending[side] = myQ;
 				pending.set(myQ, {g: st.gameId, s: side, n, sentAt: performance.now(), st, legal, rq});
@@ -614,6 +649,31 @@ function advanceMatch(st) {
 				st.viewFrom[side] += view.length;
 				const ob = st.obs[side];
 				ob.update(view);
+				if (ENCODER) {
+					const obs4 = JSON.stringify(ob.observe(request, {facts: null}));
+					const opts4 = JSON.stringify(options4(legal));
+					let block;
+					try {
+						block = ENCODER.encodeTimed(obs4, opts4, facts === undefined ? null : facts, st.hidden);
+					} catch (e) {
+						C.encodeErrors++;
+						pending.delete(myQ);
+						st.pending[side] = null;
+						C.issued--;
+						process.stderr.write(`worker ${W}: game ${st.gameId}: the encoder refused a position: ${e.message}\n`);
+						return matchDiscard(st, 'crash', 'encode failed');
+					}
+					const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, n, hidden: st.hidden};
+					if (ENC4.echo) {
+						head.gs = st.seed;
+						head.obs4 = JSON.parse(obs4);
+						head.opts4 = JSON.parse(opts4);
+						sendBlock(head, block, facts === undefined ? null : facts);
+					} else {
+						sendBlock(head, block);
+					}
+					continue;
+				}
 				send({t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, view,
 					obs: ob.observe(request), opts: structuredOptions(legal, request),
 					actions: legal.actions.map(x => x.choice), request});
@@ -633,7 +693,7 @@ function matchOnReply(m) {
 	if (!games.has(st.gameId)) return;
 	st.pending[p.s] = null;
 	try {
-		matchChoose(st, p.s, p.legal.actions[m.a].choice, p.rq, false, m.q);
+		matchChoose(st, p.s, p.legal.actions[m.a].choice, p.rq, false, m.q, m.a);
 		C.bridged++;
 	} catch (e) {
 		process.stderr.write(`worker ${W}: game ${st.gameId} crashed on a reply: ${e.stack}\n`);
@@ -721,7 +781,7 @@ function loadFacts() {
 	try {
 		CALC = require('./calc/binding').load({mode: cfg.facts.mode || 'production', addonPath: cfg.facts.addon,
 			manifestPath: cfg.facts.manifest});
-		if (MODE === 'play') {
+		if (MODE === 'play' || (MODE === 'match' && ENC4)) {
 			const {FactSession} = require('./calc/session');
 			FACTS = new FactSession({calc: CALC, costCounters: cfg.facts.costCounters !== false});
 		}

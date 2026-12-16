@@ -91,8 +91,8 @@ def test_arrays_python_receives_equal_encoder4(rules, purpose, seed):
         py = enc.encode(obs4, m["opts4"], hide_names=m["hidden"])
         rs = wire.decode(bytes(m["enc"]))
         assert rs.hidden == m["hidden"]
-        n, diffs = client.compare(py, rs, sch)
-        if n:
+        n, nh, diffs = client.compare_block(py, rs, sch, m["hidden"])  # header too: hidden flag, dropped Illusion
+        if n or nh:
             bad.append((m["g"], m["q"], diffs))
     assert bad == []
     if purpose == "evaluation":

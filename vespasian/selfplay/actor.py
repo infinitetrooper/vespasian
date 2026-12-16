@@ -26,6 +26,17 @@ training game and every side of every evaluation game sample trimmed ('trimmed')
 2.4c take the favourite ('top'). The modes actually used are recorded in `actor.sampling` under
 learner_train / snapshot / eval / top_choice, and asserted when a side is set up.
 
+Frames from the Rust encoder (Phase 4, check 4.28d; decisions.md "Phase 4 encoder in Rust, inside the game workers"):
+when the bridge runs the workers in encoder mode (BridgeServer(mode="match", encoder=Arrays4.server_option(...))),
+decide frames carry the wire block m["enc"] and n instead of obs, opts and actions. The actor then needs an arrays
+encoder (vespasian.rsenc.frames.Arrays4 or one built on it: `arrays = True`, position(m), collate(positions)): each
+position is the decoded block (no encoding in Python), the legal count is m["n"], and the end frame's trace carries
+the index Python answered (a), which the trajectory builder uses instead of the legal lists. A Rust frame reaching an
+observation encoder, or an observation frame reaching an arrays encoder, is refused (RuntimeError): the two never
+mix. Opponent-prediction arrays and packing positions for the learner are Phase 2-only here; with arrays the
+opponent's frames are kept for the round but no opponent arrays are built, and TrainProgram refuses to write
+Rust-frame positions to the ring until the Phase 5 learner defines their packing.
+
 The model acts on encode(obs, opts, opp=None): the opponent's options are never an input when acting (2.9b).
 For training games the opponent-prediction arrays are added afterwards from the opponent's decide frame of
 the same round (Encoder.opp_part), and full frames are dropped once their round is over, so memory stays
@@ -45,11 +56,12 @@ import torch
 
 from vespasian.model.encoder import EncodeError
 from vespasian.model.sampling import choose, full_probs, mode_for
+from vespasian.rsenc.wire import WireError
 from vespasian.selfplay.learner import pack_samples
 from vespasian.selfplay.trajectory import FINISH_REASONS, TrajectoryBuilder, reward_for
 
 SAMPLING_TAGS = ("learner_train", "snapshot", "eval", "top_choice")
-_SLIM = ("t", "g", "s", "q", "rq", "kind", "actions")
+_SLIM = ("t", "g", "s", "q", "rq", "kind", "actions", "n")
 PAD_ROWS = 32
 
 
@@ -75,6 +87,12 @@ class _Game:
     opp: dict = dataclasses.field(default_factory=dict)       # (q, opp_q) -> (osopt, oopt_ix, opv) or None
     values: list = dataclasses.field(default_factory=list)    # holdout: (side, value)
     tainted: int = 0                 # rows answered at random (encode error or non-finite output)
+    arrays: bool = False             # its decide frames are Rust-encoded (the actor's encoder reads arrays)
+
+
+def n_options(m) -> int:
+    """The number of legal options of a decide frame: n (Rust frames) or the length of its legal list."""
+    return int(m["n"]) if "n" in m else len(m["actions"])
 
 
 def subseed(seed: int, *names) -> int:
@@ -86,6 +104,7 @@ def subseed(seed: int, *names) -> int:
 class Actor:
     def __init__(self, encoder, device, seed: int):
         self.enc = encoder
+        self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
         self.device = torch.device(device)
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
@@ -118,7 +137,7 @@ class Actor:
         spec = dict(spec, g=g)
         for s, role in sides.items():
             self._assert_role(role, meta.get("purpose"))
-        G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track)
+        G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays)
         self.games[g] = G
         self.program.on_issue(G)
         self.c["games_issued"] += 1
@@ -156,14 +175,17 @@ class Actor:
         for i, m in enumerate(msgs):
             G = self.games[str(m["g"])]
             role = G.sides[m["s"]]
+            if ("enc" in m) != self.arrays:
+                raise RuntimeError(f"game {m['g']}: a {'Rust-encoded' if 'enc' in m else 'observation'} decide frame "
+                                   f"reached an actor whose encoder reads {'arrays' if self.arrays else 'observations'}")
+            n = n_options(m)
             try:
-                pos = self.enc.encode(m["obs"], m["opts"], None)
-            except EncodeError:
+                pos = self.enc.position(m) if self.arrays else self.enc.encode(m["obs"], m["opts"], None)
+            except (EncodeError, WireError):
                 self.c["encode_errors"] += 1
                 G.tainted += 1
-                answers[i] = self.rng.randrange(len(m["actions"]))
-                self._record(G, m, role, None, answers[i], -math.log(len(m["actions"])), 0.5,
-                             math.log(len(m["actions"])))
+                answers[i] = self.rng.randrange(n)
+                self._record(G, m, role, None, answers[i], -math.log(n), 0.5, math.log(n))
                 continue
             groups[role.model].append((i, m, G, role, pos))
         self.c["encode_s"] += time.perf_counter() - t0
@@ -188,7 +210,7 @@ class Actor:
                 if idx:
                     acts[idx] = choose(probs[idx], mode, self.gen)
             for j, (i, m, G, role, pos) in enumerate(rows):
-                n = len(m["actions"])
+                n = n_options(m)
                 if not bool(ok[j]):
                     self.c["rows_nonfinite"] += 1
                     G.tainted += 1
@@ -212,6 +234,8 @@ class Actor:
         MPS kernels; only the real rows and options are read back. -> (batch on the device, real mask)."""
         batch = self.enc.collate(positions)
         mask = batch.opt_mask
+        if self.arrays:  # Rust-frame positions: no Phase 2 padding (the Phase 5 model sets its own shapes)
+            return batch.to(self.device), mask
         if self.device.type != "cpu":
             from vespasian.selfplay.learner import pad_batch
             B = len(positions)
@@ -242,6 +266,9 @@ class Actor:
                 del G.full[old]
             G.cur_rq = rq
         same = G.full[rq]
+        if self.arrays:  # no opponent arrays from Rust frames yet (Phase 5's learner defines them)
+            same.append(m)
+            return
         for f in same:
             if f["s"] == m["s"]:
                 continue
@@ -349,6 +376,9 @@ class TrainProgram:
         if not self.collect:
             self.c["not_collected"] += 1
             return
+        if G.arrays:
+            raise NotImplementedError("training on Rust-encoded positions: packing them (and the opponent arrays "
+                                      "[C9]) for the learner is the Phase 5 learner's; build it before collecting")
         from vespasian.train.ppo import gae
         out = []
         for t in trajs:

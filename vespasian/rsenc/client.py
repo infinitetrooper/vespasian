@@ -9,6 +9,9 @@
     hides(seeds) -> {seed: (training, evaluation)}  the Rust per-game name-hiding draws
     arrays(obj) -> dict of numpy arrays             obj's Rust block decoded with vespasian.rsenc.wire (what the bridge
                                                     does)
+    header_diffs(py, rs, hidden) -> [diff]          the block header's names-hidden flag and dropped-Illusion count
+                                                    against the answer key's
+    compare_block(py, rs, schema, hidden) -> (differing bytes, differing header fields, diffs)   both of the above
     compare(py, rs, schema) -> (differing_bytes, [diff, ...])   every tensor and mask of Encoder4's position `py` against
                                                     the decoded Rust arrays `rs`: names, dtype, shape and bytes; each diff
                                                     names the tensor, the index and the schema field
@@ -126,3 +129,23 @@ def compare(py, rs, schema: dict, limit: int = 5) -> tuple[int, list[dict]]:
             diffs.append({"tensor": t, "index": list(where), "field": field,
                           "python": a[where].item(), "rust": b[where].item()})
     return total, diffs
+
+
+def header_diffs(py, rs, hidden: bool) -> list[dict]:
+    """The wire block's header fields that are not tensors, against what the answer key used and found: the names-hidden
+    flag (the game's draw, which Encoder4 was given as hide_names) and the number of fact rows left out for Illusion
+    (Encoder4's pos.meta['facts_dropped_illusion']). [] when both agree."""
+    out = []
+    if bool(rs.hidden) != bool(hidden):
+        out.append({"header": "hidden", "python": bool(hidden), "rust": bool(rs.hidden)})
+    want = int((getattr(py, "meta", None) or {}).get("facts_dropped_illusion", 0))
+    if int(rs.dropped_illusion) != want:
+        out.append({"header": "dropped_illusion", "python": want, "rust": int(rs.dropped_illusion)})
+    return out
+
+
+def compare_block(py, rs, schema: dict, hidden: bool, limit: int = 5) -> tuple[int, int, list[dict]]:
+    """compare() plus header_diffs(): -> (differing tensor bytes, differing header fields, diffs)."""
+    n, diffs = compare(py, rs, schema, limit)
+    head = header_diffs(py, rs, hidden)
+    return n, len(head), head + diffs

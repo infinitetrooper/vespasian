@@ -6,7 +6,9 @@ finished arrays. vespasian/encoder (Encoder4) stays unchanged as the answer key.
 
     wire     decode(block) -> the arrays (a dict of numpy arrays, Encoder4's names, dtypes and shapes); expected()
              -> the schema identity a worker's encoder must report (product code; interface only until built)
+    frames   Arrays4: the self-play actor's encoder for Rust-encoded decide frames (decode + collate; product code)
     client   test machinery: runs positions through the Rust path (engine/tools/encoder_rs.js) and compares the
              arrays with Encoder4's
     peer     test machinery: the Python half of engine/tools/encoder_identity.js (check 4.28a)
+    match_identity  test machinery: check 4.28d, real match-mode workers with the per-game shuffle against Encoder4
 """

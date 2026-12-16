@@ -89,6 +89,10 @@ PLAN = {
     "4.28b": {"min_value_positions": 50, "min_revealed_positions": 15, "min_history_positions": 30,
               "identical_fraction": 1.0, "match_fraction": 1.0},
     "4.28c": {"identical_fraction": 1.0, "schema_mismatch_refused": True},
+    "4.28d": {"decisions": 20_000, "max_differing_positions": 0, "max_differing_bytes": 0,
+              "max_header_mismatches": 0, "max_refusal_mismatches": 0, "rules": ("open", "closed"),
+              "min_per_rules": 8_000, "min_evaluation": 3_000, "min_hidden": 2_000, "min_preview": 200,
+              "min_preview_shuffled_fraction": 0.9},
     # ---- standing rules ----------------------------------------------------------------------------------
     "reg": {"fast_suite_target_s": 300},
     "exit": {"runs_dir_absent": True, "git_clean": True},

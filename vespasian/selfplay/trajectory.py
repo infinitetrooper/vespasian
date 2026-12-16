@@ -1,6 +1,9 @@
 """From game frames to training data: rewards [C2], opponent labels [C9], and real positions for the checks.
 
-Frames are those of the worker's 'match' mode (engine/src/worker.js; tests/phase2/test_trajectory.py):
+Frames are those of the worker's 'match' mode (engine/src/worker.js; tests/phase2/test_trajectory.py). In encoder
+mode (Phase 4, check 4.28d) a decide frame has n and the wire block instead of obs, opts and actions, and every trace
+entry of a choice Python answered carries a (the index sent): answers are then checked against a, and a label is the
+opponent's a.
   decide {t, w, g, s, q, f, kind, rq, obs, opts, actions, request}  a Python side owes a choice with more than
          one option; rq = the decision round (both sides' requests made together share one)
   end    {t, w, g, reason, result {winner, draw, turns}, decisions, trace: [{s, rq, choice, outcome, forced, q}],
@@ -174,7 +177,11 @@ class TrajectoryBuilder:
                 if frame is None or act is None:
                     raise TrajectoryError(f"game {g}: accepted choice q {q} has no decide frame or no answer")
                 action, logp, value = act
-                if not 0 <= action < len(frame["actions"]) or frame["actions"][action] != e["choice"]:
+                if "actions" in frame:
+                    named = 0 <= action < len(frame["actions"]) and frame["actions"][action] == e["choice"]
+                else:  # a Rust-encoded frame: no legal list; the trace carries the index Python sent
+                    named = 0 <= action < int(frame["n"]) and e.get("a") == action
+                if not named:
                     raise TrajectoryError(f"game {g}: answer {action} to q {q} is not the traced choice "
                                           f"{e['choice']!r}")
                 rq = int(e["rq"])
@@ -192,11 +199,17 @@ class TrajectoryBuilder:
                             raise TrajectoryError(f"game {g}: the opponent's accepted q {oq} has no decide frame")
                         if of["s"] != foe or int(of["rq"]) != rq:
                             raise TrajectoryError(f"game {g}: opponent frame q {oq} is not ({foe}, round {rq})")
-                        try:
-                            label = of["actions"].index(o["choice"])
-                        except ValueError:
-                            raise TrajectoryError(f"game {g}: the opponent's choice {o['choice']!r} is not in "
-                                                  f"its frame q {oq}") from None
+                        if "actions" in of:
+                            try:
+                                label = of["actions"].index(o["choice"])
+                            except ValueError:
+                                raise TrajectoryError(f"game {g}: the opponent's choice {o['choice']!r} is not in "
+                                                      f"its frame q {oq}") from None
+                        else:  # Rust-encoded: the index Python sent for the opponent's decision
+                            label = o.get("a")
+                            if not isinstance(label, int) or not 0 <= label < int(of["n"]):
+                                raise TrajectoryError(f"game {g}: the opponent's traced answer {label!r} is not an "
+                                                      f"option of its frame q {oq}")
                         step.opp_label, step.opp_q, step.opp_frame = label, oq, of
                 steps.append(step)
             self.stats["steps"] += len(steps)
