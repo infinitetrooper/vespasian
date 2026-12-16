@@ -3198,7 +3198,7 @@
      "species": "Indeedee"
     },
     {
-     "ability": "Pixilate",
+     "ability": "Synchronize",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -3430,7 +3430,7 @@
    "index": 27,
    "sets": [
     {
-     "ability": "Trace",
+     "ability": "Synchronize",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -3742,7 +3742,7 @@
      "species": "Raichu"
     },
     {
-     "ability": "Aerilate",
+     "ability": "Intimidate",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -3828,7 +3828,7 @@
      "species": "Rillaboom"
     },
     {
-     "ability": "Lightning Rod",
+     "ability": "Overgrow",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -3974,7 +3974,7 @@
      "species": "Farigiraf"
     },
     {
-     "ability": "Sheer Force",
+     "ability": "Magma Armor",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -4438,7 +4438,7 @@
    "index": 35,
    "sets": [
     {
-     "ability": "Sheer Force",
+     "ability": "Magma Armor",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -4816,7 +4816,7 @@
    "index": 38,
    "sets": [
     {
-     "ability": "Tough Claws",
+     "ability": "Clear Body",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -4942,7 +4942,7 @@
    "index": 39,
    "sets": [
     {
-     "ability": "Huge Power",
+     "ability": "Hyper Cutter",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -5068,7 +5068,7 @@
    "index": 40,
    "sets": [
     {
-     "ability": "Pixilate",
+     "ability": "Synchronize",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -5824,7 +5824,7 @@
    "index": 46,
    "sets": [
     {
-     "ability": "Tough Claws",
+     "ability": "Rock Head",
      "evs": {
       "atk": 0,
       "def": 0,
@@ -5950,7 +5950,7 @@
    "index": 47,
    "sets": [
     {
-     "ability": "Pixilate",
+     "ability": "Natural Cure",
      "evs": {
       "atk": 0,
       "def": 0,

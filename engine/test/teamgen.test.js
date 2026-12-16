@@ -280,3 +280,189 @@ test('4.19: reduced-pool mode keeps to the list and uses only archetype teams th
 	assert.equal(full.usesArchetypes, true);
 	assert.throws(() => new TeamGenerator({seed: 4192, pool: ['Pikachu']}), /pool/);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reg M-D's item clause in the random part: user decision 2026-12-16, "Yes, option C with the guard"
+// (docs/verification/phase-4-QUESTION.md, answered). Showdown's random-doubles builder ignores the item clause. The
+// team is kept; the second (and any later) holder of a repeated item gets another item, drawn by usage weight from
+// that Pokémon's own items in the pinned stats table (its pool entry's row): never an item already on the team,
+// never a Mega Stone, never an item the set makes pointless (the guard: no Choice item or Assault Vest on a set with a
+// status move or Protect, and the same logic for other items, engine/src/teamgen/items.js). If no item survives, the
+// team is dropped and drawn again (counted). Moves, abilities and species stay as written. Archetype teams untouched.
+//
+// Contract: require('../src/teamgen/items'):
+//   pointless(item, set) -> a reason string when the set makes the item pointless, else null
+//   candidates(set) -> [{id, name, weight}] the set's usage items (pool row, weight > 0, existing, not Mega Stones)
+//   applyItemClause(sets, rng) -> {ok: true, sets, replaced: [{index, from, to}]} | {ok: false, index, from}
+//   mons[i].itemFrom: the builder's item when replaced, else null; t.draws.itemReplaced, t.draws.itemFallbacks
+
+const SEED_ITEMS = 4301; // fixed test seed (read by verify's 4.0b register of fast-test seeds)
+const STATUS_RULE = ['choicescarf', 'choiceband', 'choicespecs', 'assaultvest'];
+function hasStatusMove(set) {
+	return set.moves.some(m => DEX.moves.get(m).category === 'Status');
+}
+function usageItems(species) {
+	const {poolEntry} = require('../src/calc/teams3');
+	return (table().entries[poolEntry(species, table())] || {}).items || {};
+}
+
+test('item clause guard: items the set makes pointless are refused, useful ones allowed', () => {
+	const {pointless} = require('../src/teamgen/items');
+	const set = (species, ability, moves) => ({species, ability, moves});
+	const chomp = set('Garchomp', 'Rough Skin', ['Earthquake', 'Dragon Claw', 'Rock Slide', 'Protect']);
+	const chompAtk = set('Garchomp', 'Rough Skin', ['Earthquake', 'Dragon Claw', 'Rock Slide', 'Fire Fang']);
+	// the user's rule: no Choice item or Assault Vest with a status move or Protect
+	assert.ok(pointless('Choice Scarf', chomp));
+	assert.ok(pointless('choicescarf', set('Whimsicott', 'Prankster', ['Tailwind', 'Moonblast', 'Energy Ball', 'Encore'])));
+	assert.equal(pointless('Choice Scarf', chompAtk), null);
+	assert.ok(pointless('Assault Vest', chomp));
+	assert.equal(pointless('Assault Vest', chompAtk), null);
+	// Choice Band needs a physical move, Choice Specs a special one
+	assert.ok(pointless('Choice Specs', chompAtk));
+	assert.equal(pointless('Choice Band', chompAtk), null);
+	// type boosters and gems need a damaging move of their type (after -ate abilities)
+	assert.ok(pointless('Charcoal', chompAtk) === null); // Fire Fang
+	assert.ok(pointless('Charcoal', chomp));
+	assert.ok(pointless('Mystic Water', chomp));
+	assert.equal(pointless('Soft Sand', chomp), null);
+	const sylveon = set('Sylveon', 'Pixilate', ['Hyper Voice', 'Protect', 'Quick Attack', 'Calm Mind']);
+	assert.equal(pointless('Fairy Feather', sylveon), null);
+	assert.ok(pointless('Silk Scarf', sylveon));
+	assert.ok(pointless('Normal Gem', sylveon));
+	// screens, sound, charge moves, weather and terrain setters, item users, Air Balloon on a Flying type
+	assert.ok(pointless('Light Clay', chomp));
+	assert.equal(pointless('Light Clay', set('Grimmsnarl', 'Prankster', ['Reflect', 'Light Screen', 'Spirit Break', 'Thunder Wave'])), null);
+	assert.ok(pointless('Throat Spray', chomp));
+	assert.equal(pointless('Throat Spray', sylveon), null);
+	assert.ok(pointless('Power Herb', chomp));
+	assert.equal(pointless('Power Herb', set('Venusaur', 'Chlorophyll', ['Solar Beam', 'Sludge Bomb', 'Protect', 'Sleep Powder'])), null);
+	assert.ok(pointless('Damp Rock', chomp));
+	assert.equal(pointless('Damp Rock', set('Pelipper', 'Drizzle', ['Hurricane', 'Weather Ball', 'Protect', 'Tailwind'])), null);
+	assert.equal(pointless('Heat Rock', set('Charizard', 'Blaze', ['Sunny Day', 'Heat Wave', 'Protect', 'Air Slash'])), null);
+	assert.ok(pointless('Terrain Extender', chomp));
+	assert.equal(pointless('Terrain Extender', set('Indeedee-F', 'Psychic Surge', ['Follow Me', 'Psychic', 'Protect', 'Trick Room'])), null);
+	assert.ok(pointless('Leek', chomp));
+	assert.equal(pointless('Leek', set("Sirfetch'd", 'Scrappy', ['Close Combat', 'Brave Bird', 'Protect', 'Knock Off'])), null);
+	assert.ok(pointless('Air Balloon', set('Corviknight', 'Pressure', ['Brave Bird', 'Iron Head', 'Tailwind', 'Protect'])));
+	assert.equal(pointless('Air Balloon', chomp), null);
+	assert.ok(pointless('Binding Band', chomp));
+	assert.ok(pointless('Big Root', chomp));
+	assert.equal(pointless('Big Root', set('Venusaur', 'Chlorophyll', ['Giga Drain', 'Sludge Bomb', 'Protect', 'Sleep Powder'])), null);
+	assert.ok(pointless('Life Orb', set('Whimsicott', 'Prankster', ['Tailwind', 'Encore', 'Helping Hand', 'Protect'])));
+	// items with no set-level condition stay allowed
+	for (const it of ['Sitrus Berry', 'Leftovers', 'Focus Sash', 'Life Orb', 'Rocky Helmet', 'Mental Herb', 'Psychic Seed']) {
+		assert.equal(pointless(it, chomp), null, it);
+	}
+});
+
+test('item clause: the second holder of a repeated item gets another of its usage items; nothing else changes', () => {
+	const {applyItemClause, pointless} = require('../src/teamgen/items');
+	const {makeGenerator} = require('../src/teamgen/random');
+	const {Rng} = require('../src/rng');
+	const g = makeGenerator(SEED_ITEMS);
+	let clashing = 0, replaced = 0, failed = 0;
+	for (let k = 0; k < 300; k++) {
+		const raw = g.getTeam();
+		const before = JSON.parse(JSON.stringify(raw));
+		const ids = raw.map(s => toID(s.item));
+		if (new Set(ids).size === 6) continue;
+		clashing++;
+		const r = applyItemClause(raw, new Rng(k));
+		assert.deepEqual(raw, before, 'applyItemClause must not change its input');
+		if (!r.ok) {
+			failed++;
+			// fallback only when the clashing Pokémon truly has no usable usage item
+			const firstAt = ids.indexOf(ids[r.index]);
+			assert.ok(firstAt < r.index, 'a fallback names a later holder');
+			continue;
+		}
+		const after = r.sets.map(s => toID(s.item));
+		assert.equal(new Set(after).size, 6, `items still repeat: ${after}`);
+		const originals = new Set(ids);
+		r.sets.forEach((s, i) => {
+			assert.equal(s.species, before[i].species);
+			assert.equal(s.ability, before[i].ability);
+			assert.deepEqual(s.moves, before[i].moves);
+			const rep = r.replaced.find(x => x.index === i);
+			if (!rep) {
+				assert.equal(s.item, before[i].item, `${s.species}: item changed without being listed`);
+				return;
+			}
+			replaced++;
+			assert.equal(rep.from, before[i].item);
+			assert.equal(rep.to, s.item);
+			assert.ok(ids.indexOf(toID(rep.from)) < i, `${s.species}: replaced but it was the first holder of ${rep.from}`);
+			const to = DEX.items.get(s.item);
+			assert.ok(to.exists && !to.megaStone, `${s.item} is not a usable non-Mega item`);
+			assert.ok(!originals.has(to.id), `${s.item} was already on the team`);
+			assert.ok(usageItems(s.species)[to.id] > 0, `${s.item} is not one of ${s.species}'s usage items`);
+			assert.equal(pointless(to.id, s), null);
+			if (STATUS_RULE.includes(to.id)) assert.ok(!hasStatusMove(s), `${s.species}: ${s.item} with a status move`);
+		});
+		// first holders keep their items
+		const seen = new Set();
+		r.sets.forEach((s, i) => {
+			if (!seen.has(ids[i])) assert.equal(s.item, before[i].item);
+			seen.add(ids[i]);
+		});
+	}
+	assert.ok(clashing > 100, `only ${clashing} clashing raw teams`);
+	assert.ok(replaced > clashing, `${replaced} replacements over ${clashing} teams`);
+	assert.ok(failed < clashing * 0.2, `${failed} fallbacks of ${clashing}`);
+});
+
+test('item clause: no usable usage item left means the team is dropped (fallback), never a made-up item', () => {
+	const {applyItemClause} = require('../src/teamgen/items');
+	const {Rng} = require('../src/rng');
+	// Mawile's usage row holds only its Mega Stone, so a non-Mega Mawile that repeats an item has nothing to take
+	const team = [
+		{species: 'Garchomp', item: 'Life Orb', ability: 'Rough Skin', moves: ['Earthquake', 'Dragon Claw', 'Rock Slide', 'Protect']},
+		{species: 'Mawile', item: 'Life Orb', ability: 'Intimidate', moves: ['Play Rough', 'Iron Head', 'Sucker Punch', 'Protect']},
+		{species: 'Incineroar', item: 'Sitrus Berry', ability: 'Intimidate', moves: ['Fake Out', 'Flare Blitz', 'Protect', 'Parting Shot']},
+		{species: 'Sylveon', item: 'Leftovers', ability: 'Pixilate', moves: ['Protect', 'Hyper Voice', 'Moonblast', 'Quick Attack']},
+		{species: 'Farigiraf', item: 'Focus Sash', ability: 'Armor Tail', moves: ['Protect', 'Psychic', 'Trick Room', 'Hyper Voice']},
+		{species: 'Kingambit', item: 'Lum Berry', ability: 'Defiant', moves: ['Protect', 'Kowtow Cleave', 'Sucker Punch', 'Iron Head']},
+	];
+	const r = applyItemClause(team, new Rng(1));
+	assert.equal(r.ok, false);
+	assert.equal(r.index, 1);
+	assert.equal(r.from, 'Life Orb');
+	// with no clash nothing changes
+	const fine = applyItemClause(team.map((s, i) => (i === 1 ? {...s, item: 'Mawilite'} : s)), new Rng(1));
+	assert.equal(fine.ok, true);
+	assert.deepEqual(fine.replaced, []);
+});
+
+test('item clause in generated teams: replacements recorded, archetype teams untouched, about one draw per team', () => {
+	const {teams, gen} = batch();
+	let randomTeams = 0, randomDraws = 0, rep = 0, mons = 0;
+	for (const t of teams) {
+		assert.equal(new Set(t.team.map(s => toID(s.item))).size, 6, `team seed ${t.seed}: repeated item`);
+		t.mons.forEach((m, i) => {
+			assert.ok(Object.hasOwn(m, 'itemFrom'), 'mons carry itemFrom');
+			if (t.source === 'archetype') {
+				assert.equal(m.itemFrom, null);
+				return;
+			}
+			mons++;
+			if (m.itemFrom === null) return;
+			rep++;
+			const set = t.team[i];
+			const to = DEX.items.get(set.item);
+			assert.notEqual(toID(m.itemFrom), to.id);
+			assert.ok(!to.megaStone);
+			assert.ok(usageItems(set.species)[to.id] > 0, `${set.species}: ${set.item} not a usage item`);
+			if (STATUS_RULE.includes(to.id)) assert.ok(!hasStatusMove(set));
+			// the item it replaced is still held by an earlier teammate (it was the later holder)
+			assert.ok(t.team.slice(0, i).some(s => toID(s.item) === toID(m.itemFrom)), `${set.species}: from ${m.itemFrom}`);
+		});
+		if (t.source === 'random') {
+			randomTeams++;
+			randomDraws += t.draws.teams;
+			assert.ok(Number.isInteger(t.draws.itemReplaced) && Number.isInteger(t.draws.itemFallbacks));
+		}
+	}
+	assert.ok(rep > 0 && rep < mons * 0.5, `${rep} replaced of ${mons}`);
+	assert.ok(randomDraws / randomTeams < 1.5, `${randomDraws / randomTeams} draws per random-part team`);
+	assert.ok(Number.isInteger(gen.stats.itemReplaced) && Number.isInteger(gen.stats.itemFallbacks));
+});
