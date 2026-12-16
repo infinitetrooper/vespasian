@@ -1,0 +1,540 @@
+{
+	"name": "spread_my_rock_slide",
+	"topic": "spread_reduction",
+	"description": "my Rock Slide hits both of theirs at 0.75",
+	"setup": {
+		"seed": 1,
+		"p1": [
+			{
+				"name": "",
+				"species": "Garchomp",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Rock Slide",
+					"Swords Dance"
+				],
+				"nature": "Jolly",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Raichu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			}
+		],
+		"p2": [
+			{
+				"name": "",
+				"species": "Charizard",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Swords Dance",
+					"Air Slash"
+				],
+				"nature": "Modest",
+				"gender": "",
+				"evs": {
+					"hp": 16,
+					"atk": 0,
+					"def": 3,
+					"spa": 21,
+					"spd": 0,
+					"spe": 26
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Talonflame",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Swords Dance"
+				],
+				"nature": "Jolly",
+				"gender": "",
+				"evs": {
+					"hp": 1,
+					"atk": 29,
+					"def": 3,
+					"spa": 0,
+					"spd": 1,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Raichu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			}
+		],
+		"steps": []
+	},
+	"choices": [
+		{
+			"p1": "move 1, move 1",
+			"p2": "move 1, move 1"
+		}
+	],
+	"observations": [
+		{
+			"viewer": "p1",
+			"type": "hit",
+			"k": 0
+		},
+		{
+			"viewer": "p1",
+			"type": "hit",
+			"k": 1
+		},
+		{
+			"viewer": "p2",
+			"type": "hit",
+			"k": 0
+		},
+		{
+			"viewer": "p2",
+			"type": "hit",
+			"k": 0
+		},
+		{
+			"viewer": "p1",
+			"type": "order",
+			"k": 1
+		},
+		{
+			"viewer": "p2",
+			"type": "order",
+			"k": 0
+		}
+	],
+	"expected": {
+		"events": [
+			{
+				"viewer": "p1",
+				"type": "hit",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p1",
+				"type": "hit",
+				"k": 1,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p2",
+				"type": "hit",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p2",
+				"type": "hit",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p1",
+				"type": "order",
+				"k": 1,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p2",
+				"type": "order",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			}
+		],
+		"truth": {
+			"p1:0": 0,
+			"p1:1": null,
+			"p1:2": null,
+			"p1:3": null,
+			"p2:0": 2,
+			"p2:1": 0,
+			"p2:2": null,
+			"p2:3": null
+		},
+		"expect": {
+			"hits": 2
+		}
+	}
+}

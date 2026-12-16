@@ -1,0 +1,100 @@
+{
+ "rows": {
+  "condition:arceus": {
+   "status": "not_computed",
+   "cause": "Arceus's type handler: Arceus cannot be in a Reg M-D battle (not in the pinned Champions data)"
+  },
+  "condition:dynamax": {
+   "status": "not_computed",
+   "cause": "Dynamax: the Champions format has no Dynamax, so a Dynamaxed Pokemon cannot be in a Reg M-D battle"
+  },
+  "condition:partiallytrapped": {
+   "status": "not_affecting",
+   "reason": "its only damage-path code is in Battle.spreadDamage (sim/battle.ts), which prints the '-damage ... [partiallytrapped]' log line for the residual damage the condition itself deals; it changes no damage value, accuracy, type or speed of a move"
+  },
+  "condition:rolloutstorage": {
+   "status": "not_computed",
+   "cause": "Rollout / Ice Ball's power storage: neither move is in the pinned Champions data, so it cannot be in a Reg M-D battle"
+  },
+  "condition:silvally": {
+   "status": "not_computed",
+   "cause": "Silvally's type handler: Silvally cannot be in a Reg M-D battle (not in the pinned Champions data)"
+  },
+  "item:focusband": {
+   "status": "not_computed",
+   "cause": "Focus Band: in Showdown's Damage step (Battle.spreadDamage, runEvent('Damage')) its onDamage draws randomChance(1, 10) for the holder to survive at 1 HP whenever it takes move damage, so the damage it takes is a random draw that neither the reference nor the calculator can make exact [C12]"
+  },
+  "item:oranberry": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events, onTryEatItem, runs only while the Oran Berry itself is being eaten (its own onUpdate at half HP, or a move such as Bug Bite after the hit); nothing inside a damage computation (the move's preparation, getDamage, modifyDamage, the accuracy step, spreadDamage) eats it, so it changes no damage value, accuracy, type or speed"
+  },
+  "item:sitrusberry": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events, onTryEatItem, runs only while the Sitrus Berry itself is being eaten (its own onUpdate at half HP, or a move such as Bug Bite after the hit); nothing inside a damage computation (the move's preparation, getDamage, modifyDamage, the accuracy step, spreadDamage) eats it, so it changes no damage value, accuracy, type or speed"
+  },
+  "ability:berserk": {
+   "status": "not_affecting",
+   "reason": "its damage-path handlers are onDamage (the Champions mod's: data/mods/champions/abilities.ts), run in Battle.spreadDamage on the target of a move's hit, which only records effectState.checkedBerserk (for a later healing berry) and returns nothing, and onTryEatItem (data/abilities.ts, added to the table with the item-use events in U6), which returns checkedBerserk only for a healing berry (Aguav, Enigma, Figy, Iapapa, Mago, Sitrus, Wiki, Oran, Berry Juice) and true for every other item; the only berries eaten inside a damage computation are the resist berries and Chilan Berry (their onSourceModifyDamage), for which it returns true, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7; onTryEatItem reviewed at the U6-U8 merge)"
+  },
+  "ability:gluttony": {
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, run in Battle.spreadDamage; it only sets abilityState.gluttony (for a later berry) and returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  "ability:magicguard": {
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which returns false only when the damage's effect is not a move (effect.effectType !== 'Move'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  "ability:poisonheal": {
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which acts only on poison damage (effect.id 'psn' or 'tox'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  "ability:rockhead": {
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which acts only on recoil damage (effect.id 'recoil', dealt to the attacker after its move); for a move's hit on its target it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  "ability:damp": {
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onAnyDamage, which acts only on Aftermath's damage (effect.name 'Aftermath'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (its onAnyTryMove stops Explosion-like moves from being used: whether a move can be used is the move's choice, not a damage fact) (U7)"
+  },
+  "move:attract": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:block": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:embargo": {
+   "status": "not_computed",
+   "cause": "Embargo's volatile (Pokemon.ignoringItem): Embargo is not in the pinned Champions data (isNonstandard 'Past'), so it cannot be in a Reg M-D battle"
+  },
+  "move:ficklebeam": {
+   "status": "not_computed",
+   "cause": "Fickle Beam: its onBasePower draws a random number (randomChance(3, 10): double power 30% of the time) inside the damage function, so Showdown's values depend on a random draw that is neither the roll nor the critical hit (decisions.md, 'Made during build', U8)"
+  },
+  "move:leechseed": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:meanlook": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:octolock": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:switcheroo": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "move:telekinesis": {
+   "status": "not_computed",
+   "cause": "Telekinesis's volatile (Pokemon.isGrounded, its Accuracy handler): Telekinesis is not in the pinned Champions data (isNonstandard 'Past'), so it cannot be in a Reg M-D battle"
+  },
+  "move:trick": {
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  }
+ }
+}

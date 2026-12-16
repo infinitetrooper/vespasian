@@ -21,6 +21,8 @@
 //   g.ended, g.result    {winner: 'p1'|'p2'|null, draw, reason: 'win'|'tie'|'turncap', score: {p1, p2}, turns}
 //   g.record()           {gameId, formatid, seed, turnCap, teams (packed), choices: [{side, choice, outcome}], result}
 //   g.protocolLog()      Showdown's full log without wall-clock '|t:|' lines
+//   g.factInput(side, opts)  the fact calculator's input for that player (engine/src/calc/state.js, readState
+//                        on this game's battle: raw fields only, the player's view; opts.trueSpreads is test-only)
 //   g.battle             the Showdown Battle; for tests only — product code outside this file never uses it.
 //
 // The 150-turn cap [C2]: a game still running after its 150th turn has resolved (the battle has moved
@@ -33,6 +35,7 @@ const {FORMAT_ID, FORMAT_SPEC, TURN_CAP, DRAW_SCORE, assertFormatId} = require('
 const {legalActions} = require('./actions');
 const {viewLines} = require('./view');
 const {seedString} = require('./teams');
+const {readState} = require('./calc/state');
 
 const SIDES = ['p1', 'p2'];
 const NAMES = {p1: 'P1', p2: 'P2'};
@@ -220,6 +223,11 @@ class Game {
 			choices: this.choices.map(c => ({...c})),
 			result: this.result ? {...this.result, score: {...this.result.score}} : null,
 		};
+	}
+
+	factInput(side, opts = {}) {
+		if (!SIDES.includes(side)) throw new Error(`unknown side ${side}`);
+		return readState(this.battle, side, opts);
 	}
 
 	protocolLog() {

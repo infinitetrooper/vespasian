@@ -1,0 +1,15 @@
+# The fact calculator (implementation-plan.md, Phase 3; decisions.md rows "Phase 3 Rust layout" and
+# "Phase 3 binding: napi-rs native addon"). Built only with the Homebrew cargo on the PATH through
+#   python -m vespasian.calc.build
+# which sets CARGO_HOME=.cache/cargo and CARGO_TARGET_DIR=calc/target and runs cargo build --release --locked.
+[workspace]
+members = ["core", "node"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+debug = false
+# (U12, check 3.7) whole-program optimisation: the same code and the same integer and floating-point arithmetic
+# (Rust never reorders floating-point operations), only inlined across crates and compiled as one unit
+lto = "fat"
+codegen-units = 1

@@ -1,0 +1,26 @@
+[package]
+name = "vespasian_calc_node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The napi-rs binding of Vespasian's fact calculator (loaded by engine/src/calc/binding.js)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+# A cdylib that links against Node's N-API symbols cannot be linked as a test binary; the calculator's own
+# tests live in the core crate (calc/core/tests).
+test = false
+doctest = false
+
+[features]
+planted = ["vespasian_calc/planted"]
+
+[dependencies]
+vespasian_calc = { path = "../core" }
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+sha2 = "0.10"

@@ -20,7 +20,7 @@ FROZEN = MappingProxyType({
     "s0": 5828,            # sustained raw simulator decisions/s (0.6, minutes 26-30, full load)
     "e0": 651.6,           # sustained combined-load decisions/s (0.10 / 0.13, user decision)
     "l0": 651.9,           # learner's use of new decisions/s, 2 PPO passes
-    "f": 978,              # speed floor for checks 3.7 and 4.16 [C18]
+    "f": 800,              # speed floor for checks 3.7 and 4.16 [C18; user decision 2026-12-16: 800, measured cool]
     "workers": 8,          # [B5] simulator workers
     "transport": "tcp-loopback",  # [B5]
     "operating_point": "full-load",  # [B8] all 8 cores

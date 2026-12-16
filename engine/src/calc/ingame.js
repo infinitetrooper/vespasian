@@ -1,0 +1,277 @@
+'use strict';
+// In-game narrowing for production play [C11] (U12): what the narrowing harness (engine/src/harness/calc_narrow.js,
+// its Watcher in 'calc' mode) does to keep each player's remaining buckets, without any of its checks and without
+// the reference. Built for check 3.7, which measures the whole C10/C11 scope (facts and narrowing) in the
+// simulator workers; the facts of a decision read `narrowing(viewer)` (engine/src/calc/index.js opts.narrowing).
+//
+// Both players narrow (one Narrowing each, engine/src/calc/narrow.js), from the player's view only, exactly as the
+// harness does (decisions.md, "Made during build", rows "Phase 3 hidden spreads: the guesses, the guaranteed range
+// and narrowing (U11)" and "Phase 3 U12 in-game narrowing for production"):
+//   - at the start of each move action, each player's view (Game.factInput(viewer), no true spreads) and the HP of
+//     the Pokémon on the field;
+//   - hit: the action's first HP line for a target ('-damage', no '[from]'; a multi-hit move's first damage line
+//     only), one of attacker / target the viewer's and the other the opponent's, the action's first '|move|' line
+//     the attacker's own (naming the action's move, no '[from]', once);
+//   - order: two move actions of equal order and priority, one per side, the second's move line seen naming its
+//     queued move; committed at the end of the turn (its residual action) unless the player's log of the turn shows
+//     a move-order effect (After You, Quash, Instruct, Round, the Pledges, Dancer, Quick Claw / Custap Berry / Quick
+//     Draw); the speeds come from the calculator's speed port (CalcSpeedSource).
+// It only reads the battle (its log, its queue and the state reader's view); it never changes the battle, copies it
+// or calls Showdown's damage code. An error inside it is counted (`errors`, with the last message) and the
+// observation skipped, so a fault rules nothing out (narrowing only ever keeps more buckets) and never stops the
+// game; the bench and the equivalence test require 0 errors.
+//
+//   new InGameNarrowing(game, {calc, table?}) -> hooks game.battle.runAction
+//   .narrowing(viewer) -> the viewer's Narrowing (pass as computeFacts' opts.narrowing)
+//   .stats -> {p1: Narrowing stats, p2: ..., errors, lastError, ms: {read, hit, order}}
+
+const {performance} = require('node:perf_hooks');
+const {viewLines} = require('../view');
+const odds = require('./odds');
+const pack = require('./pack');
+const {Narrowing} = require('./narrow');
+const {CalcSpeedSource} = require('./speedsource');
+
+const ORDER_MOVES = new Set(['afteryou', 'quash', 'instruct', 'round', 'firepledge', 'waterpledge', 'grasspledge']);
+const ORDER_EFFECTS = /quickclaw|custapberry|quickdraw|Quick Claw|Custap Berry|Quick Draw|ability: Dancer/;
+const SLOTS = 'abcdef';
+const SIDES = ['p1', 'p2'];
+const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+const slotOf = p => p.side.id + SLOTS[p.position];
+
+function parseShown(hp) {
+	if (/^0( |$)/.test(hp)) return [0, ''];
+	const m = /^(\d+)\/100([yrg]?)/.exec(hp);
+	return m ? [Number(m[1]), m[2]] : null;
+}
+
+function parseExact(hp) {
+	if (/^0( |$)/.test(hp)) return 0;
+	const m = /^(\d+)\/(\d+)/.exec(hp);
+	return m ? Number(m[1]) : null;
+}
+
+/** The view lines of one action parsed into HP lines, crit lines and move lines. */
+function parseAction(lines) {
+	const out = {hp: [], crit: [], moves: []};
+	lines.forEach((line, i) => {
+		const parts = line.split('|');
+		const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
+		if (['-damage', '-heal', '-sethp'].includes(parts[1]) && slot) {
+			out.hp.push({i, slot: slot[1], kind: parts[1], hp: parts[3], from: parts.slice(4).some(x => x.startsWith('[from]'))});
+		} else if (parts[1] === '-crit' && slot) {
+			out.crit.push({i, slot: slot[1]});
+		} else if (parts[1] === 'move' && slot) {
+			out.moves.push({i, slot: slot[1], move: parts[3], from: parts.slice(4).some(x => x.startsWith('[from]'))});
+		}
+	});
+	return out;
+}
+
+class InGameNarrowing {
+	constructor(game, {calc, table = odds.loadTable()}) {
+		this.game = game;
+		this.battle = game.battle;
+		this.calc = calc;
+		this.table = table;
+		odds.attach(calc, table);
+		this.narrow = {p1: new Narrowing({calc, viewer: 'p1', table}), p2: new Narrowing({calc, viewer: 'p2', table})};
+		this.speedSource = new CalcSpeedSource(calc);
+		this.pendingOrder = [];
+		this.turnSeen = -1;
+		this.turnStart = 0;
+		this.errors = 0;
+		this.lastError = null;
+		this.ms = {read: 0, hit: 0, order: 0};
+		this.install();
+	}
+
+	narrowing(viewer) {
+		return this.narrow[viewer];
+	}
+
+	get stats() {
+		return {p1: {...this.narrow.p1.stats}, p2: {...this.narrow.p2.stats}, errors: this.errors, lastError: this.lastError,
+			ms: {...this.ms}};
+	}
+
+	_error(e) {
+		this.errors++;
+		this.lastError = String((e && e.stack) || e);
+	}
+
+	install() {
+		const self = this;
+		const battle = this.battle;
+		const orig = battle.runAction;
+		battle.runAction = function (action) {
+			if (action.choice === 'residual') {
+				try {
+					self.commitOrders();
+				} catch (e) {
+					self._error(e);
+				}
+			}
+			let pend = null;
+			if (action.choice === 'move' && action.pokemon && !action.pokemon.fainted && action.pokemon.isActive && action.move) {
+				try {
+					pend = self.before(action);
+				} catch (e) {
+					self._error(e);
+				}
+			}
+			const r = orig.call(this, action);
+			if (pend) {
+				try {
+					self.after(pend);
+				} catch (e) {
+					self._error(e);
+				}
+			}
+			return r;
+		};
+	}
+
+	_newTurn() {
+		if (this.battle.turn !== this.turnSeen) {
+			this.turnSeen = this.battle.turn;
+			this.pendingOrder = []; // a turn that ended without a residual action (the game ended) commits nothing
+			this.turnStart = this.battle.log.length;
+		}
+	}
+
+	before(action) {
+		this._newTurn();
+		const t0 = performance.now();
+		const battle = this.battle;
+		const A = action.pokemon;
+		const aSlot = slotOf(A);
+		const inputs = {p1: this.game.factInput('p1'), p2: this.game.factInput('p2')};
+		for (const v of SIDES) this.narrow[v]._rows(inputs[v]);
+		const pend = {action, A, aSlot, move: action.move.id, logStart: battle.log.length, inputs, hp: new Map()};
+		for (const side of battle.sides) for (const p of side.active) if (p) pend.hp.set(slotOf(p), p.hp);
+		// order: queued move actions of equal order and priority on the other side
+		for (const Y of battle.queue.list) {
+			if (Y.choice !== 'move' || !Y.pokemon || Y.pokemon.fainted || !Y.pokemon.isActive || Y.pokemon.side === A.side) continue;
+			if (Y.order !== action.order || Y.priority !== action.priority) continue;
+			for (const v of SIDES) {
+				const hiddenFirst = A.side.id !== v;
+				const H = hiddenFirst ? A : Y.pokemon;
+				const mine = hiddenFirst ? Y.pokemon : A;
+				this.pendingOrder.push({v, Y: Y.pokemon, yMove: Y.move.id, hiddenFirst, input: inputs[v],
+					hiddenIndex: H.side.team.indexOf(H.set), hSlot: slotOf(H), mSlot: slotOf(mine),
+					moves: {[aSlot]: action.move.id, [slotOf(Y.pokemon)]: Y.move.id}});
+			}
+		}
+		this.ms.read += performance.now() - t0;
+		return pend;
+	}
+
+	after(pend) {
+		const slice = this.battle.log.slice(pend.logStart);
+		for (const v of SIDES) {
+			const act = parseAction(viewLines(slice, v));
+			this._orders(v, pend, act);
+			this._hits(v, pend, act);
+		}
+	}
+
+	_validMove(pend, act) {
+		const first = act.moves[0];
+		const name = this.battle.dex.moves.get(pend.move).name;
+		return first && first.slot === pend.aSlot && first.move === name && !first.from &&
+			act.moves.filter(m => m.slot === pend.aSlot).length === 1;
+	}
+
+	_orders(v, pend, act) {
+		for (const o of this.pendingOrder) {
+			if (o.v !== v || o.Y !== pend.A || o.seen !== undefined) continue;
+			o.seen = this._validMove(pend, act) && pend.move === o.yMove;
+		}
+	}
+
+	commitOrders() {
+		const pending = this.pendingOrder;
+		this.pendingOrder = [];
+		if (!pending.length) return;
+		const excluded = {};
+		for (const v of SIDES) {
+			excluded[v] = viewLines(this.battle.log.slice(this.turnStart), v).some(l => {
+				const p = l.split('|');
+				return (p[1] === 'move' && ORDER_MOVES.has(toID(p[3]))) || ORDER_EFFECTS.test(l);
+			});
+		}
+		for (const o of pending) {
+			if (!o.seen || excluded[o.v]) continue;
+			const t0 = performance.now();
+			try {
+				this._orderObservation(o.v, o);
+			} catch (e) {
+				this._error(e);
+			}
+			this.ms.order += performance.now() - t0;
+		}
+	}
+
+	_orderObservation(v, o) {
+		const n = this.narrow[v];
+		if (!n.rowOf(o.hiddenIndex)) return;
+		const guess = stats => ({slot: o.hSlot, side: o.hSlot.slice(0, 2), index: o.hiddenIndex, stats});
+		const slots = [o.hSlot, o.mSlot];
+		const packed = pack.packState(o.input);
+		const keys = stats => {
+			const k = this.speedSource.orderKeys(o.input, guess(stats), slots, null, o.moves, packed);
+			if (k.notComputed) return k;
+			return {hidden: k[o.hSlot].speed, mine: k[o.mSlot].speed};
+		};
+		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst, keys});
+	}
+
+	_hits(v, pend, act) {
+		if (!this._validMove(pend, act)) return;
+		const m = this.battle.dex.moves.get(pend.move);
+		const multi = !!m.multihit || m.id === 'beatup' || !!m.smartTarget;
+		const seen = new Set();
+		const damageLines = act.hp.filter(x => x.kind === '-damage' && !x.from);
+		const input = pend.inputs[v];
+		for (const [tSlot] of pend.hp) {
+			if (tSlot === pend.aSlot) continue;
+			const aMine = pend.aSlot.startsWith(v), tMine = tSlot.startsWith(v);
+			if (aMine === tMine) continue; // one must be mine and the other the opponent's
+			const first = act.hp.find(x => x.slot === tSlot);
+			if (!first || first.kind !== '-damage' || first.from) continue;
+			if (multi && damageLines.indexOf(first) !== 0) continue;
+			if (seen.has(tSlot)) continue;
+			seen.add(tSlot);
+			const crit = act.crit.some(c => c.slot === tSlot && c.i < first.i);
+			let observation;
+			if (tMine) {
+				const after = parseExact(first.hp);
+				const before = odds.slotMonOf(input, tSlot).hp;
+				if (after === null || !Number.isInteger(before)) continue;
+				observation = {kind: 'exact', loss: before - after, crit};
+			} else {
+				const after = parseShown(first.hp);
+				const tm = odds.slotMonOf(input, tSlot);
+				if (!after || !tm) continue;
+				observation = {kind: 'shown', before: [tm.hpPercent, tm.hpMark || ''], after, crit};
+			}
+			this._hitObservation(v, pend, tSlot, observation);
+		}
+	}
+
+	_hitObservation(v, pend, tSlot, observation) {
+		const hiddenSlot = observation.kind === 'exact' ? pend.aSlot : tSlot;
+		const side = this.battle.sides[Number(hiddenSlot[1]) - 1];
+		const H = side.active[SLOTS.indexOf(hiddenSlot[2])] || null;
+		if (!H) return;
+		const k = H.side.team.indexOf(H.set);
+		if (!this.narrow[v].rowOf(k)) return;
+		const t0 = performance.now();
+		this.narrow[v].observeHit({input: pend.inputs[v], request: {attacker: pend.aSlot, target: tSlot, move: pend.move, hit: 1},
+			observation});
+		this.ms.hit += performance.now() - t0;
+	}
+}
+
+module.exports = {InGameNarrowing, parseAction, parseShown, parseExact};

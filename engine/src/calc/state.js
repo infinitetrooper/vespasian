@@ -1,0 +1,472 @@
+'use strict';
+// The state reader (implementation-plan.md, Phase 3, "What is built" 3; checks 3.15a-d, 3.6a): reads a Showdown
+// battle into the calculator's input, from one player's point of view. Called in product code through
+// Game.factInput (engine/src/game.js) and the fact path's computeFacts (engine/src/calc/index.js, U10), both reads
+// only (decisions.md, "Made during build", rows "Phase 3 state reader through Game" and "Phase 3 U10 the fact path
+// entry").
+//
+//   readState(battle, side, {trueSpreads = false} = {}) -> input (plain, JSON-serialisable; see SCHEMA)
+//   INPUT_FIELDS   every field path the calculator receives (3.15c reads it): 'input.*', 'field.*', 'side.*', 'mon.*'
+//   FIELD_SOURCES  {path: the Showdown field it is read from}
+//   SCHEMA         the input's exact shape (pack.js packs by it; the harness checks every input against it)
+//
+// Rules (each checked field by field against the battle by engine/src/harness/calc_state.js):
+// - Raw fields only. No Showdown getter that runs an event is called (Phase 0 found event-running getters such
+//   as getTypes under Roost can change the battle); the only Showdown function called is
+//   battle.actions.canMegaEvo on a plain stand-in object, for a sheet entry that has no Pokémon in the battle
+//   (it reads the species and the item only). The battle is unchanged afterwards (3.6a).
+// - sides[s].mons is the open team sheet in sheet order (battle[s].team), all six, for both sides.
+// - Own side: everything is known. A sheet entry with a Pokémon in the battle (all six at team preview, the
+//   four brought afterwards) is read from that Pokémon (inPlay true); one left behind keeps its sheet values,
+//   with no HP (inPlay false).
+// - Opponent: only what the player has been shown. An entry is read from its Pokémon once that Pokémon has been
+//   on the field (previouslySwitchedIn > 0 or active; inPlay true). Before that it has its sheet values only
+//   (full HP shown as 100, no status, no boosts, the sheet's item and ability, its species' types and weight),
+//   whether or not it was brought, so an entry never tells whether it was brought. Its gender is the one shown
+//   at team preview (the '|poke|' lines of the battle log; Showdown drops the Pokémon left behind from the
+//   battle after preview). Its HP is the percentage Showdown shows (Champions: floor(100 * hp / maxhp), at
+//   least 1, with the colour mark Showdown adds at 20 and 50). Its exact HP, max HP, stats and spread are null
+//   unless the test-only option trueSpreads is set [B2, C11].
+// - trueSpreads (TEST ONLY; the exact checks "with the true spreads known"): adds, for both sides, every
+//   spread (nature, Stat Points, IVs) from the sheet sets, and the exact HP, max HP and stats of every Pokémon in
+//   the battle.
+// - Illusion [C12]: an opponent's active Pokémon under Illusion is shown as the Pokémon it imitates: the
+//   active slot points at that sheet entry, whose identity (species, types, item, ability, moves, level,
+//   gender, weight) is the imitated Pokémon's and whose shown state (HP, status, boosts, volatiles, turns on
+//   the field) is the active Pokémon's. sides[opp].illusion is true while the opponent's sheet holds an
+//   Illusion user not known to have fainted; facts touching that side are for U10's 'not computed' rule.
+//   The Illusion user's own entry is read by the rules above (a known limit, flagged by that marker).
+// - Volatiles: every volatile's id with the parts of its state the handlers read so far (layers, the boosted
+//   stat of Protosynthesis / Quark Drive, the move of a lock, the Metronome item's last move and count, and
+//   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096).
+//   Per-Pokémon turn state the damage handlers read (turnState below) and the within-turn state of a decision
+//   in the middle of a turn: Showdown's queue and who hit whom (withinTurn below). Side conditions, pseudo-weathers, weather and
+//   terrain with their turns left (Showdown's duration; null when it has none).
+
+const {Dex} = require('pokemon-showdown/dist/sim/dex');
+
+const DEX = Dex.mod('champions');
+const SIDES = ['p1', 'p2'];
+const BOOSTS = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
+const STATS5 = ['atk', 'def', 'spa', 'spd', 'spe'];
+const STATS6 = ['hp', ...STATS5];
+const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// ---------------------------------------------------------------------------------------------------------
+// The input's shape. Leaf types: 'str', 'int', 'int?' (int or null), 'bool'. {obj: [[key, type], ...]},
+// {list: type}, {nullable: type}.
+const BOOSTS_T = {obj: BOOSTS.map(b => [b, 'int'])};
+const MON = {obj: [
+	['name', 'str'],
+	['sheetSpecies', 'str'], ['sheetItem', 'str'], ['sheetAbility', 'str'],
+	['speciesId', 'str'], ['baseSpeciesId', 'str'], ['level', 'int'], ['gender', 'str'],
+	['inPlay', 'bool'],
+	['types', {list: 'str'}], ['addedType', 'str'],
+	['hp', 'int?'], ['maxhp', 'int?'], ['hpPercent', 'int?'], ['hpMark', 'str'], ['fainted', 'bool'],
+	['status', 'str'],
+	['boosts', BOOSTS_T],
+	['item', 'str'], ['lastItem', 'str'], ['itemKnockedOff', 'bool'], ['ateBerry', 'bool'],
+	['ability', 'str'], ['baseAbility', 'str'],
+	['moves', {list: 'str'}],
+	['volatiles', {list: {obj: [['id', 'str'], ['layers', 'int?'], ['stat', 'str'], ['move', 'str'], ['count', 'int?'],
+		['multiplier', 'int?']]}}],
+	['activeTurns', 'int'], ['activeMoveActions', 'int'],
+	['canMega', 'str'], ['transformed', 'bool'], ['weighthg', 'int'],
+	['proteanUsed', 'bool'], ['fallen', 'int'], ['timesAttacked', 'int'], ['moveLastTurnResult', 'int?'],
+	['abilityCounter', 'int'], ['berryWeaken', 'bool'],
+	['newlySwitched', 'bool'], ['hurtThisTurn', 'bool'], ['statsRaisedThisTurn', 'bool'],
+	['statsLoweredThisTurn', 'bool'], ['willMove', 'int?'],
+	['attackedBy', {list: {obj: [['side', 'str'], ['index', 'int'], ['move', 'str'], ['slot', 'str'],
+		['thisTurn', 'bool'], ['hit', 'bool'], ['damage', 'int?']]}}],
+	['stats', {nullable: {obj: STATS5.map(s => [s, 'int'])}}],
+	['spread', {nullable: {obj: [['nature', 'str'], ['evs', {obj: STATS6.map(s => [s, 'int'])}],
+		['ivs', {obj: STATS6.map(s => [s, 'int'])}]]}}],
+]};
+const SIDE = {obj: [
+	['active', {list: 'int?'}],
+	['megaUsed', 'bool'], ['illusion', 'bool'], ['totalFainted', 'int'],
+	['conditions', {list: {obj: [['id', 'str'], ['turns', 'int?'], ['layers', 'int?']]}}],
+	['mons', {list: MON}],
+]};
+const FIELD = {obj: [
+	['weather', 'str'], ['weatherTurns', 'int?'], ['terrain', 'str'], ['terrainTurns', 'int?'],
+	['pseudoWeather', {list: {obj: [['id', 'str'], ['turns', 'int?']]}}],
+]};
+const SCHEMA = {obj: [
+	['side', 'str'], ['turn', 'int'], ['preview', 'bool'],
+	['field', FIELD],
+	['sides', {obj: [['p1', SIDE], ['p2', SIDE]]}],
+]};
+
+// Where each input field comes from in Showdown (3.15c: a handler's reads may name either).
+const MON_SOURCES = {
+	name: 'pokemon.set.name', sheetSpecies: 'pokemon.set.species', sheetItem: 'pokemon.set.item',
+	sheetAbility: 'pokemon.set.ability', speciesId: 'pokemon.species', baseSpeciesId: 'pokemon.baseSpecies',
+	level: 'pokemon.level', gender: 'pokemon.gender', inPlay: 'pokemon.previouslySwitchedIn',
+	types: 'pokemon.types', addedType: 'pokemon.addedType', hp: 'pokemon.hp', maxhp: 'pokemon.maxhp',
+	hpPercent: 'pokemon.getHealth', hpMark: 'pokemon.getHealth', fainted: 'pokemon.fainted', status: 'pokemon.status',
+	boosts: 'pokemon.boosts', item: 'pokemon.item', lastItem: 'pokemon.lastItem',
+	itemKnockedOff: 'pokemon.itemKnockedOff', ateBerry: 'pokemon.ateBerry', ability: 'pokemon.ability',
+	baseAbility: 'pokemon.baseAbility', moves: 'pokemon.moveSlots', volatiles: 'pokemon.volatiles',
+	activeTurns: 'pokemon.activeTurns', activeMoveActions: 'pokemon.activeMoveActions',
+	canMega: 'pokemon.canMegaEvo', transformed: 'pokemon.transformed', weighthg: 'pokemon.weighthg',
+	proteanUsed: 'pokemon.abilityState.protean', fallen: 'pokemon.abilityState.fallen',
+	abilityCounter: 'pokemon.abilityState.counter', berryWeaken: 'pokemon.abilityState.berryWeaken',
+	timesAttacked: 'pokemon.timesAttacked', moveLastTurnResult: 'pokemon.moveLastTurnResult',
+	newlySwitched: 'pokemon.newlySwitched', hurtThisTurn: 'pokemon.hurtThisTurn',
+	statsRaisedThisTurn: 'pokemon.statsRaisedThisTurn', statsLoweredThisTurn: 'pokemon.statsLoweredThisTurn',
+	willMove: 'battle.queue', attackedBy: 'pokemon.attackedBy',
+	stats: 'pokemon.storedStats', spread: 'pokemon.set',
+};
+const SIDE_SOURCES = {
+	active: 'side.active', megaUsed: 'side.pokemon.canMegaEvo', illusion: 'side.team.ability',
+	totalFainted: 'side.totalFainted', conditions: 'side.sideConditions', mons: 'side.team',
+};
+const FIELD_SOURCES_TOP = {
+	weather: 'field.weather', weatherTurns: 'field.weatherState.duration', terrain: 'field.terrain',
+	terrainTurns: 'field.terrainState.duration', pseudoWeather: 'field.pseudoWeather',
+};
+const INPUT_SOURCES = {side: 'side.id', turn: 'battle.turn', preview: 'battle.turn'};
+
+function fieldPaths() {
+	const fields = [], sources = {};
+	function walk(type, path, source) {
+		fields.push(path);
+		sources[path] = source;
+		const t = type.nullable || type;
+		if (t.obj) for (const [k, sub] of t.obj) walk(sub, `${path}.${k}`, `${source}.${k}`);
+		else if (t.list && t.list.obj) for (const [k, sub] of t.list.obj) walk(sub, `${path}.${k}`, `${source}.${k}`);
+	}
+	for (const [k, t] of SCHEMA.obj) if (!['field', 'sides'].includes(k)) walk(t, `input.${k}`, INPUT_SOURCES[k]);
+	for (const [k, t] of FIELD.obj) walk(t, `field.${k}`, FIELD_SOURCES_TOP[k]);
+	for (const [k, t] of SIDE.obj) if (k !== 'mons') walk(t, `side.${k}`, SIDE_SOURCES[k]);
+	fields.push('side.mons');
+	sources['side.mons'] = SIDE_SOURCES.mons;
+	for (const [k, t] of MON.obj) walk(t, `mon.${k}`, MON_SOURCES[k]);
+	return {fields, sources};
+}
+const {fields: INPUT_FIELDS, sources: FIELD_SOURCES} = fieldPaths();
+
+// ---------------------------------------------------------------------------------------------------------
+const speciesCache = new Map();
+function species(name) {
+	let s = speciesCache.get(name);
+	if (!s) {
+		const sp = DEX.species.get(name);
+		s = {id: sp.id, name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, sp};
+		speciesCache.set(name, s);
+	}
+	return s;
+}
+
+/** What Showdown shows of a Pokémon's HP to the other player (Champions' Pokemon.getHealth, read raw). */
+function shownHealth(hp, maxhp) {
+	if (!hp) return {pct: 0, mark: ''};
+	const pct = Math.floor(100 * hp / maxhp) || 1;
+	let mark = '';
+	if (pct === 20) mark = hp * 5 > maxhp ? 'y' : 'r';
+	else if (pct === 50) mark = hp * 2 > maxhp ? 'g' : 'y';
+	return {pct, mark};
+}
+
+/** Genders shown at team preview, by side and sheet position (the '|poke|' lines of the battle log). */
+function previewGenders(battle) {
+	const out = {p1: [], p2: []};
+	const log = battle.log;
+	for (let i = 0; i < log.length; i++) {
+		const line = log[i];
+		if (line.startsWith('|poke|')) {
+			const parts = line.split('|');
+			const side = parts[2];
+			const details = parts[3].split(', ');
+			const g = details.slice(1).find(x => x === 'M' || x === 'F') || '';
+			if (out[side]) out[side].push(g);
+		} else if (line === '|start' || line.startsWith('|turn|')) {
+			break;
+		}
+	}
+	return out;
+}
+
+/** The species a sheet entry would Mega Evolve into (Showdown's own canMegaEvo, on a stand-in), or ''. */
+function sheetMega(battle, set) {
+	const sp = DEX.species.get(set.species);
+	const item = DEX.items.get(set.item);
+	const stand = {baseSpecies: sp, species: sp, getItem: () => item, baseMoves: (set.moves || []).map(toID)};
+	return toID(battle.actions.canMegaEvo(stand) || '');
+}
+
+function spreadOf(set) {
+	const evs = {}, ivs = {};
+	for (const s of STATS6) {
+		evs[s] = set.evs && Number.isInteger(set.evs[s]) ? set.evs[s] : 0;
+		ivs[s] = set.ivs && Number.isInteger(set.ivs[s]) ? set.ivs[s] : 31;
+	}
+	return {nature: String(set.nature || ''), evs, ivs};
+}
+
+function zeroBoosts() {
+	return {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0};
+}
+
+/**
+ * A volatile's effectState.multiplier (Helping Hand: 1.5, then x 1.5 on each restart; Fury Cutter: 1, 2, 4) as an
+ * integer: multiplier x 4096. Exact: Showdown's chainModify(multiplier) uses trunc(multiplier * 4096) and nothing
+ * else reads it, and every value the pinned data sets is a whole number of 1/4096ths; any other is refused loudly
+ * (added in U5).
+ */
+function multiplier4096(id, m) {
+	if (m === undefined || m === null) return null;
+	const x = m * 4096;
+	if (typeof m !== 'number' || !Number.isInteger(x) || x < 0 || x > 0x7fffffff) {
+		throw new Error(`state reader: volatile ${id} has multiplier ${m}, not a whole number of 1/4096ths`);
+	}
+	return x;
+}
+
+function volatilesOf(p) {
+	return Object.keys(p.volatiles).sort().map(id => {
+		const st = p.volatiles[id];
+		return {
+			id,
+			layers: Number.isInteger(st.layers) ? st.layers : null,
+			stat: typeof st.bestStat === 'string' ? st.bestStat : '',
+			// the move of a lock; the Metronome item's volatile keeps its last move as lastMove
+			move: typeof st.move === 'string' ? st.move : typeof st.lastMove === 'string' ? st.lastMove : '',
+			count: Number.isInteger(st.numConsecutive) ? st.numConsecutive : null, // the Metronome item's count
+			multiplier: multiplier4096(id, st.multiplier), // Helping Hand's (and Fury Cutter's) multiplier x 4096
+		};
+	});
+}
+
+/**
+ * Per-Pokémon state the damage handlers read that is not a volatile: Protean / Libero used this time in,
+ * Supreme Overlord's fallen count (taken when it came in), Slow Start's turns left (abilityState.counter; 0 when
+ * none) and Ripen's halving still to apply after a resist berry was eaten (abilityState.berryWeaken) (both added
+ * in U7), times hit (Rage Fist), last turn's move result
+ * (Stomping Tantrum, Temper Flare, the Metronome item: null when none, 1 when it worked, 0 when it failed),
+ * and this turn's flags (Payback, Assurance, Burning Jealousy, Lash Out). All shown to the player by the log.
+ * hurtThisTurn is only whether it was hurt (Showdown keeps the HP left, which is hidden for the opponent).
+ */
+function turnState(p) {
+	const a = p.abilityState || {};
+	const r = p.moveLastTurnResult;
+	return {
+		proteanUsed: !!(a.protean || a.libero), fallen: Number.isInteger(a.fallen) ? a.fallen : 0,
+		abilityCounter: Number.isInteger(a.counter) ? a.counter : 0, berryWeaken: !!a.berryWeaken,
+		timesAttacked: p.timesAttacked || 0, moveLastTurnResult: r === true ? 1 : r === false ? 0 : null,
+		newlySwitched: !!p.newlySwitched, hurtThisTurn: !!p.hurtThisTurn,
+		statsRaisedThisTurn: !!p.statsRaisedThisTurn, statsLoweredThisTurn: !!p.statsLoweredThisTurn,
+	};
+}
+const SHEET_TURN_STATE = Object.freeze({proteanUsed: false, fallen: 0, abilityCounter: 0, berryWeaken: false,
+	timesAttacked: 0, moveLastTurnResult: null,
+	newlySwitched: false, hurtThisTurn: false, statsRaisedThisTurn: false, statsLoweredThisTurn: false,
+	willMove: 0});
+
+/**
+ * Whether the player knows which Pokémon still have a move to make this turn. Showdown runs every switch
+ * before any move (no Pursuit in this format). Unknown only in the switch part of a turn: since the last
+ * '|turn|' line (or the start) a Pokémon came in ('|switch|' / '|drag|') and no move has been tried ('|move|',
+ * '|cant|') and the turn has not ended ('|upkeep|'); then the opponent may still have a switch queued, which is
+ * hidden. Otherwise the actions left in the queue are the moves of Pokémon that have not acted yet (none at the
+ * start of a turn), which the player has been shown.
+ */
+function queueKnown(battle) {
+	const log = battle.log;
+	let switched = false;
+	for (let i = log.length - 1; i >= 0; i--) {
+		const l = log[i];
+		if (l.startsWith('|turn|')) break;
+		if (l.startsWith('|move|') || l.startsWith('|cant|') || l.startsWith('|upkeep|')) return true;
+		if (l.startsWith('|switch|') || l.startsWith('|drag|')) switched = true;
+	}
+	return !switched;
+}
+
+/**
+ * Within-turn state for a Pokémon on the field (Payback and Analytic read Showdown's queue; Avalanche,
+ * Comeuppance and Metal Burst read who hit it). `view`: {own, exact, movePhase (= queueKnown), viewer}.
+ * - willMove: 1 when Showdown's queue holds a move action for it this turn, else 0. For the opponent's
+ *   Pokémon it is null while queueKnown is false (a pending switch is hidden).
+ * - attackedBy: Showdown's record of who hit it (side and sheet index of the attacker, as the player saw it under
+ *   Illusion; the move; the attacker's slot; this turn or not; whether the hit did damage); the damage is exact
+ *   for the own side and with trueSpreads, else null (the opponent's exact HP is hidden).
+ */
+function withinTurn(battle, p, view) {
+	const wm = battle.queue.willMove(p) ? 1 : 0;
+	return {
+		willMove: view.own || view.exact || view.movePhase ? wm : null,
+		attackedBy: (p.attackedBy || []).map(a => {
+			const src = a.source;
+			const shownSet = src.side.id !== view.viewer && src.illusion ? src.illusion.set : src.set;
+			const hit = typeof a.damageValue === 'number';
+			return {
+				side: src.side.id, index: src.side.team.indexOf(shownSet), move: a.move || '', slot: a.slot || '',
+				thisTurn: !!a.thisTurn, hit, damage: view.own || view.exact ? a.damage : null,
+			};
+		}),
+	};
+}
+
+/** A sheet entry with its sheet values only (not yet seen, or left behind). */
+function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
+	const sp = species(set.species);
+	return {
+		name: String(set.name || ''),
+		sheetSpecies: sp.id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		speciesId: sp.id, baseSpeciesId: sp.id, level: set.level, gender,
+		inPlay: false,
+		types: sp.types.slice(), addedType: '',
+		hp: null, maxhp: null, hpPercent: own ? null : 100, hpMark: '', fainted: false,
+		status: '',
+		boosts: zeroBoosts(),
+		item: toID(set.item), lastItem: '', itemKnockedOff: false, ateBerry: false,
+		ability: toID(set.ability), baseAbility: toID(set.ability),
+		moves: (set.moves || []).map(toID),
+		volatiles: [],
+		activeTurns: 0, activeMoveActions: 0,
+		canMega: megaUsed ? '' : sheetMega(battle, set), transformed: false, weighthg: sp.weighthg,
+		...SHEET_TURN_STATE, attackedBy: [],
+		stats: null,
+		spread: own || trueSpreads ? spreadOf(set) : null,
+	};
+}
+
+/** A sheet entry read from its Pokémon. `shown`: the Pokémon whose shown state is used (Illusion). */
+function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer}) {
+	const exact = own || trueSpreads;
+	const h = shownHealth(shown.hp, shown.maxhp);
+	return {
+		name: String(set.name || ''),
+		sheetSpecies: species(set.species).id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		speciesId: p.species.id, baseSpeciesId: p.baseSpecies.id, level: p.level, gender: p.gender,
+		inPlay: true,
+		types: p.types.slice(), addedType: p.addedType || '',
+		hp: exact ? shown.hp : null, maxhp: exact ? shown.maxhp : null, hpPercent: h.pct, hpMark: h.mark,
+		fainted: !!shown.fainted,
+		status: shown.status || '',
+		boosts: {...shown.boosts},
+		item: p.item, lastItem: p.lastItem || '', itemKnockedOff: !!p.itemKnockedOff, ateBerry: !!p.ateBerry,
+		ability: p.ability, baseAbility: p.baseAbility,
+		moves: p.moveSlots.map(m => m.id),
+		volatiles: volatilesOf(shown),
+		activeTurns: shown.activeTurns, activeMoveActions: shown.activeMoveActions,
+		canMega: toID(p.canMegaEvo || ''), transformed: !!p.transformed, weighthg: p.weighthg,
+		...turnState(shown),
+		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer}),
+		stats: exact ? {...p.storedStats} : null,
+		spread: exact ? spreadOf(set) : null,
+	};
+}
+
+function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
+	const side = battle[sid];
+	const own = sid === viewer;
+	const team = side.team;
+	const byIndex = new Map();
+	for (const p of side.pokemon) {
+		const k = team.indexOf(p.set);
+		if (k < 0) throw new Error(`readState: a Pokémon of ${sid} is not on its sheet`);
+		byIndex.set(k, p);
+	}
+	const megaUsed = side.pokemon.some(p => p.canMegaEvo === false);
+	const mons = team.map((set, k) => {
+		const p = byIndex.get(k);
+		const gender = genders[sid][k] !== undefined ? genders[sid][k] : (p ? p.gender : '');
+		const visible = p && (own || p.previouslySwitchedIn > 0 || p.isActive);
+		return visible ? pokemonMon(p, set, {own, trueSpreads, battle, movePhase, viewer}) :
+			sheetMon(battle, set, gender, {own, megaUsed, trueSpreads});
+	});
+	if (trueSpreads) {
+		// test only: exact numbers for every Pokémon in the battle, seen or not
+		for (const [k, p] of byIndex) {
+			const m = mons[k];
+			if (m.inPlay) continue;
+			m.hp = p.hp;
+			m.maxhp = p.maxhp;
+			m.stats = {...p.storedStats};
+		}
+	}
+	const active = side.active.map(p => (p ? team.indexOf(p.set) : null));
+	if (!own) {
+		for (let i = 0; i < side.active.length; i++) {
+			const p = side.active[i];
+			if (!p || !p.illusion) continue;
+			const k = team.indexOf(p.illusion.set);
+			const disguise = p.illusion;
+			const base = disguise.previouslySwitchedIn > 0 || disguise.isActive ?
+				pokemonMon(disguise, disguise.set, {own, trueSpreads, battle, movePhase, viewer}) :
+				sheetMon(battle, disguise.set, genders[sid][k] !== undefined ? genders[sid][k] : disguise.gender,
+					{own, megaUsed, trueSpreads});
+			const h = shownHealth(p.hp, p.maxhp);
+			Object.assign(base, {
+				inPlay: true, hpPercent: h.pct, hpMark: h.mark, fainted: !!p.fainted, status: p.status || '',
+				boosts: {...p.boosts}, volatiles: volatilesOf(p), activeTurns: p.activeTurns,
+				activeMoveActions: p.activeMoveActions, ...turnState(p),
+				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer}),
+				hp: trueSpreads ? p.hp : null, maxhp: trueSpreads ? p.maxhp : null,
+			});
+			if (trueSpreads && !base.stats) base.stats = {...disguise.storedStats};
+			mons[k] = base;
+			active[i] = k;
+		}
+	}
+	const illusion = !own && team.some((set, k) => toID(set.ability) === 'illusion' &&
+		!(byIndex.has(k) && byIndex.get(k).fainted));
+	const conditions = Object.keys(side.sideConditions).sort().map(id => {
+		const st = side.sideConditions[id];
+		return {id, turns: Number.isInteger(st.duration) ? st.duration : null,
+			layers: Number.isInteger(st.layers) ? st.layers : null};
+	});
+	return {active, megaUsed, illusion, totalFainted: side.totalFainted, conditions, mons};
+}
+
+function readState(battle, side, {trueSpreads = false} = {}) {
+	if (!SIDES.includes(side)) throw new Error(`readState: unknown side ${side}`);
+	const f = battle.field;
+	const genders = previewGenders(battle);
+	const movePhase = queueKnown(battle);
+	const turns = st => (st && Number.isInteger(st.duration) ? st.duration : null);
+	return {
+		side,
+		turn: battle.turn,
+		preview: battle.turn === 0,
+		field: {
+			weather: f.weather || '', weatherTurns: f.weather ? turns(f.weatherState) : null,
+			terrain: f.terrain || '', terrainTurns: f.terrain ? turns(f.terrainState) : null,
+			pseudoWeather: Object.keys(f.pseudoWeather).sort().map(id => ({id, turns: turns(f.pseudoWeather[id])})),
+		},
+		sides: {
+			p1: readSide(battle, 'p1', side, genders, !!trueSpreads, movePhase),
+			p2: readSide(battle, 'p2', side, genders, !!trueSpreads, movePhase),
+		},
+	};
+}
+
+/** Problems with an input's shape against SCHEMA: [{path, problem}] (empty when it fits exactly). */
+function schemaProblems(input, type = SCHEMA, path = 'input') {
+	const out = [];
+	const bad = problem => out.push({path, problem});
+	if (type === 'str') { if (typeof input !== 'string') bad('not a string'); return out; }
+	if (type === 'int') { if (!Number.isInteger(input)) bad('not an integer'); return out; }
+	if (type === 'int?') { if (input !== null && !Number.isInteger(input)) bad('not an integer or null'); return out; }
+	if (type === 'bool') { if (typeof input !== 'boolean') bad('not a boolean'); return out; }
+	if (type.nullable) return input === null ? out : schemaProblems(input, type.nullable, path);
+	if (type.list) {
+		if (!Array.isArray(input)) { bad('not a list'); return out; }
+		input.forEach((x, i) => out.push(...schemaProblems(x, type.list, `${path}[${i}]`)));
+		return out;
+	}
+	if (!input || typeof input !== 'object' || Array.isArray(input)) { bad('not an object'); return out; }
+	const keys = type.obj.map(x => x[0]);
+	for (const k of Object.keys(input)) if (!keys.includes(k)) out.push({path: `${path}.${k}`, problem: 'not in the schema'});
+	for (const [k, sub] of type.obj) {
+		if (!(k in input)) out.push({path: `${path}.${k}`, problem: 'missing'});
+		else out.push(...schemaProblems(input[k], sub, `${path}.${k}`));
+	}
+	return out;
+}
+
+module.exports = {readState, INPUT_FIELDS, FIELD_SOURCES, SCHEMA, schemaProblems, shownHealth, previewGenders,
+	BOOSTS, STATS5, STATS6};

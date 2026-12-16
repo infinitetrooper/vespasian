@@ -16,7 +16,7 @@ EXPECTED = {
     "s0": 5828,
     "e0": 651.6,
     "l0": 651.9,
-    "f": 978,
+    "f": 800,
     "workers": 8,
     "transport": "tcp-loopback",
     "operating_point": "full-load",

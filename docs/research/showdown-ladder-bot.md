@@ -6,7 +6,7 @@ Research note, 2026-12-14. **Nothing here is decided or built yet.** The plan ([
 
 The user wants an outside measure of how strong Vespasian is: a **rating** (a number that goes up when you win and down when you lose) earned by playing real opponents on Pokémon Showdown's public **ladder** (Showdown's ranked matchmaking queue). Each new release should earn a higher rating than the last. This is separate from the plan's own evaluation and **never blocks or slows training**: it happens after training, and only when the user starts it.
 
-### The user's direction so far (2026-12-14, not yet recorded in decisions.md)
+### The user's direction (2026-12-14; recorded in decisions.md 2026-12-15 as "Phase 8 is a Showdown bot", with a one-command local mode)
 
 - Ladder play is run **at the end**, after training, and again for each new release.
 - **Don't build the local test page.** Replace Phase 8 with the **integration needed to play on Showdown**.
