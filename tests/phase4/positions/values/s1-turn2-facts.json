@@ -1,0 +1,52 @@
+{
+ "name": "s1-turn2-facts",
+ "about": "Turn 2 facts with fixed damage: Night Shade and Seismic Toss do 50 (the level). Against an opponent the fraction is of its max HP over every legal spread (Rotom-Wash 125-157: 50/157 to 50/125); against Sableye (157 HP) exactly 50/157. Snorlax is immune to Night Shade. Sableye (70 Speed) is slower than any Rotom-Wash (at least 95).",
+ "groups": [
+  "facts"
+ ],
+ "teams": {
+  "p1": "Sableye @ Light Clay  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpD  \nCalm Nature  \n- Night Shade  \n- Protect  \n- Reflect  \n- Light Screen  \n\nMachamp @ Life Orb  \nAbility: No Guard  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Seismic Toss  \n- Protect  \n- Close Combat  \n- Bulk Up  \n\nWhimsicott @ Mental Herb  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Tailwind  \n- Protect  \n- Moonblast  \n- Helping Hand  \n\nIncineroar @ Sitrus Berry  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 32 SpD  \nCareful Nature  \n- Fake Out  \n- Parting Shot  \n- Protect  \n- Flare Blitz  \n\nTyranitar @ Smooth Rock  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Rock Slide  \n- Protect  \n- Knock Off  \n- Low Kick  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Protect  \n- Solar Beam  \n- Air Slash  \n\n",
+  "p2": "Rotom-Wash @ Sitrus Berry  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Night Shade  \n- Protect  \n- Will-O-Wisp  \n- Hydro Pump  \n\nSnorlax @ Leftovers  \nAbility: Thick Fat  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nRelaxed Nature  \n- Protect  \n- Body Slam  \n- Curse  \n- Yawn  \n\nGarchomp @ Choice Scarf  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Earthquake  \n- Dragon Claw  \n- Rock Slide  \n- Stomping Tantrum  \n\nDragonite @ Lum Berry  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Protect  \n- Dragon Claw  \n- Fire Punch  \n\nSinistcha @ Rocky Helmet  \nAbility: Hospitality  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Matcha Gotcha  \n- Rage Powder  \n- Trick Room  \n- Protect  \n\nPelipper @ Damp Rock  \nAbility: Drizzle  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Hurricane  \n- Protect  \n- Tailwind  \n- Hydro Pump  \n\n"
+ },
+ "seed": 11,
+ "choices": [
+  [
+   "p1",
+   "team 1234"
+  ],
+  [
+   "p2",
+   "team 1234"
+  ],
+  [
+   "p1",
+   "move nightshade 2, move seismictoss 1"
+  ],
+  [
+   "p2",
+   "move nightshade 1, move curse"
+  ]
+ ],
+ "view": "p1",
+ "at": {
+  "turn": 2
+ },
+ "rules": "open",
+ "expect": {
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].dmg_lo": 0.3184713375796178,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].dmg_hi": 0.4,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].kind": "damage",
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].known": true,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].not_computed": false,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].accuracy": 1.0,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].p_faster": 0.0,
+  "fact[active|own:Sableye|opp:Rotom-Wash|nightshade].p_slower": 1.0,
+  "fact[active|own:Sableye|opp:Snorlax|nightshade].kind": "immune",
+  "fact[active|opp:Rotom-Wash|own:Sableye|nightshade].dmg_lo": 0.3184713375796178,
+  "fact[active|opp:Rotom-Wash|own:Sableye|nightshade].dmg_hi": 0.3184713375796178,
+  "fact[active|opp:Rotom-Wash|own:Sableye|nightshade].dealt_known": true,
+  "fact[active|opp:Rotom-Wash|own:Sableye|nightshade].dealt_lo": 0.3184713375796178,
+  "fact[active|opp:Rotom-Wash|own:Sableye|nightshade].certain_ko": false,
+  "fact[active|own:Machamp|opp:Rotom-Wash|seismictoss].dmg_hi": 0.4
+ }
+}

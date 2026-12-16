@@ -1,0 +1,50 @@
+{
+ "name": "s8-turn2-mega-sun",
+ "about": "Turn 2: Charizard became Charizard-Mega-Y and its Drought set sun; the opponent set Tailwind and Trick Room.",
+ "groups": [
+  "mega_state",
+  "weather",
+  "trick_room",
+  "tailwind"
+ ],
+ "teams": {
+  "p1": "Sableye @ Light Clay  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpD  \nCalm Nature  \n- Night Shade  \n- Protect  \n- Reflect  \n- Light Screen  \n\nMachamp @ Life Orb  \nAbility: No Guard  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Seismic Toss  \n- Protect  \n- Close Combat  \n- Bulk Up  \n\nWhimsicott @ Mental Herb  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Tailwind  \n- Protect  \n- Moonblast  \n- Helping Hand  \n\nIncineroar @ Sitrus Berry  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 32 SpD  \nCareful Nature  \n- Fake Out  \n- Parting Shot  \n- Protect  \n- Flare Blitz  \n\nTyranitar @ Smooth Rock  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Rock Slide  \n- Protect  \n- Knock Off  \n- Low Kick  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Protect  \n- Solar Beam  \n- Air Slash  \n\n",
+  "p2": "Rotom-Wash @ Sitrus Berry  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Night Shade  \n- Protect  \n- Will-O-Wisp  \n- Hydro Pump  \n\nSnorlax @ Leftovers  \nAbility: Thick Fat  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nRelaxed Nature  \n- Protect  \n- Body Slam  \n- Curse  \n- Yawn  \n\nGarchomp @ Choice Scarf  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Earthquake  \n- Dragon Claw  \n- Rock Slide  \n- Stomping Tantrum  \n\nDragonite @ Lum Berry  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Protect  \n- Dragon Claw  \n- Fire Punch  \n\nSinistcha @ Rocky Helmet  \nAbility: Hospitality  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Matcha Gotcha  \n- Rage Powder  \n- Trick Room  \n- Protect  \n\nPelipper @ Damp Rock  \nAbility: Drizzle  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Hurricane  \n- Protect  \n- Tailwind  \n- Hydro Pump  \n\n"
+ },
+ "seed": 14,
+ "choices": [
+  [
+   "p1",
+   "team 5634"
+  ],
+  [
+   "p2",
+   "team 6512"
+  ],
+  [
+   "p1",
+   "move protect, move protect mega"
+  ],
+  [
+   "p2",
+   "move tailwind, move trickroom"
+  ]
+ ],
+ "view": "p1",
+ "at": {
+  "turn": 2
+ },
+ "rules": "open",
+ "expect": {
+  "field.weather": "sunnyday",
+  "own:Charizard.is_mega": true,
+  "own:Charizard.species": "charizardmegay",
+  "own:Charizard.ability": "drought",
+  "own:Charizard.type2": "flying",
+  "field.trick_room": true,
+  "field.tailwind_opp": 1.0,
+  "field.mega_used_own": true,
+  "field.mega_available_own": false,
+  "own:Charizard.base_spa": 0.6235294117647059
+ }
+}

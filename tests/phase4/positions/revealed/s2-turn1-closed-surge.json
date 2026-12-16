@@ -1,0 +1,35 @@
+{
+ "name": "s2-turn1-closed-surge",
+ "about": "Closed sheets, turn 1: Grassy Surge announced itself (known); Kangaskhan's ability and Rillaboom's item are still unknown.",
+ "kinds": [
+  "ability_triggers",
+  "nothing_early"
+ ],
+ "teams": {
+  "p1": "Indeedee-F @ Psychic Seed  \nAbility: Psychic Surge  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpD  \nCalm Nature  \n- Follow Me  \n- Helping Hand  \n- Protect  \n- Trick Room  \n\nNinetales-Alola @ Light Clay  \nAbility: Snow Warning  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Aurora Veil  \n- Blizzard  \n- Protect  \n- Moonblast  \n\nGengar @ Gengarite  \nAbility: Cursed Body  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Night Shade  \n- Protect  \n- Sludge Bomb  \n- Shadow Ball  \n\nTorkoal @ Charcoal  \nAbility: Drought  \nLevel: 50  \nEVs: 32 HP / 32 SpA / 2 SpD  \nQuiet Nature  \n- Eruption  \n- Protect  \n- Heat Wave  \n- Earth Power  \n\nKingambit @ Black Glasses  \nAbility: Defiant  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Kowtow Cleave  \n- Protect  \n- Sucker Punch  \n- Iron Head  \n\nClefable @ Leftovers  \nAbility: Unaware  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nBold Nature  \n- Moonblast  \n- Protect  \n- Follow Me  \n- Calm Mind  \n\n",
+  "p2": "Rillaboom @ Miracle Seed  \nAbility: Grassy Surge  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Fake Out  \n- Wood Hammer  \n- Grassy Glide  \n- Protect  \n\nKangaskhan @ Kangaskhanite  \nAbility: Scrappy  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Fake Out  \n- Double-Edge  \n- Protect  \n- Sucker Punch  \n\nHatterene @ Focus Sash  \nAbility: Magic Bounce  \nLevel: 50  \nEVs: 32 HP / 32 SpA / 2 SpD  \nQuiet Nature  \n- Trick Room  \n- Dazzling Gleam  \n- Protect  \n- Psychic  \n\nPincurchin @ Wise Glasses  \nAbility: Electric Surge  \nLevel: 50  \nEVs: 32 HP / 32 SpA / 2 SpD  \nModest Nature  \n- Rising Voltage  \n- Protect  \n- Sucker Punch  \n- Spikes  \n\nCorviknight @ Rocky Helmet  \nAbility: Mirror Armor  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nImpish Nature  \n- Brave Bird  \n- Tailwind  \n- Protect  \n- Roost  \n\nExcadrill @ Choice Band  \nAbility: Sand Rush  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- High Horsepower  \n- Iron Head  \n- Rock Slide  \n- Protect  \n\n"
+ },
+ "seed": 21,
+ "choices": [
+  [
+   "p1",
+   "team 1234"
+  ],
+  [
+   "p2",
+   "team 2134"
+  ]
+ ],
+ "view": "p1",
+ "at": {
+  "turn": 1
+ },
+ "rules": "closed",
+ "expect": {
+  "opp:Rillaboom.ability_known": true,
+  "opp:Rillaboom.ability": "grassysurge",
+  "opp:Kangaskhan.ability_known": false,
+  "opp:Rillaboom.item_known": false,
+  "opp:Rillaboom.ability_revealed": true
+ }
+}
