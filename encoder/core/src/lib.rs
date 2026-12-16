@@ -4,9 +4,6 @@
 //! encoder must give byte-identical arrays (every tensor and mask, open and closed sheets, name hiding included).
 //! Design: docs/verification/phase-4.md, section "Rust encoder". Check 4.28.
 //!
-//! STATUS: interface only. Every function returns `Err(NOT_BUILT)` until the encoder is written; the tests under
-//! encoder/core/tests (and the Node and Python tests named in the design) were written first and fail until then.
-//!
 //! Public API:
 //!   Tables::load(root) -> Tables          reads, once per process, vespasian/encoder/schema.json, data/dictionary.json
 //!                                         (+ .sha256) and data/desc-vectors.json (+ desc-vectors.sha256); checks the
@@ -14,21 +11,24 @@
 //!                                         dictionary link; refuses anything else
 //!   encode(&tables, obs4, opts, facts, hide_names) -> wire block (Vec<u8>)   one decision; obs4 / opts / facts are
 //!                                         the JSON texts Python would parse (facts None: obs4's own `facts`)
+//!   encode_pos(...) -> enc::Pos           the same, as arrays (tests)
 //!   hides_names(game_seed, purpose) -> bool   vespasian/encoder/names.py's draw, bit for bit
 //!   pyjson::{parse, dumps_sorted, float_repr}  JSON read with Python's json semantics (int vs float, key order),
 //!                                         and Python's json.dumps(sort_keys=True) text (the fact rows' sort key)
 //!   wire::{WIRE_VERSION, MAGIC, HEADER_LEN}   the compact block's layout (vespasian/rsenc/wire.py reads it)
+//! Modules: py (Python's semantics on parsed JSON), layout (the tensors and columns), tables, enc (the encoder:
+//! board, field, facts, options, history, name mask), wire.
 
+pub mod enc;
+pub mod layout;
 pub mod names;
+pub mod py;
 pub mod pyjson;
 pub mod tables;
 pub mod wire;
 
 /// The schema version this crate writes (vespasian/encoder/schema.py SCHEMA_VERSION).
 pub const SCHEMA_VERSION: u32 = 1;
-
-/// Returned by every entry point until the encoder is written.
-pub const NOT_BUILT: &str = "the Rust encoder is not built yet (interface only)";
 
 /// Why a position was not encoded: the Python encoder raises EncodeError (or another exception) for the same
 /// position; the identity check counts a refusal on one side only as a difference.
@@ -43,11 +43,23 @@ impl std::fmt::Display for EncodeError {
 
 /// Encodes one decision into the wire block (docs/verification/phase-4.md, "Rust encoder", wire format).
 pub fn encode(
-    _tables: &tables::Tables,
-    _obs4: &str,
-    _opts: &str,
-    _facts: Option<&str>,
-    _hide_names: bool,
+    tables: &tables::Tables,
+    obs4: &str,
+    opts: &str,
+    facts: Option<&str>,
+    hide_names: bool,
 ) -> Result<Vec<u8>, EncodeError> {
-    Err(EncodeError(NOT_BUILT.to_string()))
+    let pos = enc::encode_pos(tables, obs4, opts, facts, hide_names).map_err(EncodeError)?;
+    wire::write(tables, &pos).map_err(EncodeError)
+}
+
+/// The same decision as arrays (tests and tools).
+pub fn encode_pos(
+    tables: &tables::Tables,
+    obs4: &str,
+    opts: &str,
+    facts: Option<&str>,
+    hide_names: bool,
+) -> Result<enc::Pos, EncodeError> {
+    enc::encode_pos(tables, obs4, opts, facts, hide_names).map_err(EncodeError)
 }

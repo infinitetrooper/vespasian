@@ -477,12 +477,12 @@ So a schema change needs the Python schema and encoder, `schema.json` and the Ru
 | File | What | Kind |
 |---|---|---|
 | `encoder/Cargo.toml`, `encoder/Cargo.lock` | The encoder's own workspace (core, node), separate from `calc/`. Offline crates: napi 3, napi-derive 3, napi-build 2, sha2 (the same versions as the calculator's lock). | product |
-| `encoder/core/src/{lib,pyjson,names,tables,wire}.rs` (+ the groups: board, field, facts, options, history, mask) | The encoder. **Interface only in this step**: every entry point returns "not built yet". | product |
+| `encoder/core/src/{lib,pyjson,py,layout,tables,enc,names,wire}.rs` | The encoder: `pyjson` (JSON with Python's semantics), `py` (Python's arithmetic, truthiness and lookups on parsed JSON), `layout` (every tensor and column), `tables` (schema, dictionary, description rows, checked at load), `enc` (tokens, mons and moves, field, facts, options, history, name mask, in the Python order), `names` (the hiding draw), `wire` (the block). **Built.** | product |
 | `encoder/node/{build.rs,src/lib.rs}` | The napi-rs binding (`Encoder`, `encode`, `info`, `hidesNames`, `buildHash`); the build hash. | product |
-| `engine/src/encoder4/` | Loader: build-hash check, one handle per process, `encode`, `encodeText`, `hidesNames`, `info`. Not written yet. | product |
-| `vespasian/rsenc/wire.py` | The decoder and `expected()`. Interface only (raises NotBuilt). | product |
-| `vespasian/rsenc/build.py` | `python -m vespasian.rsenc.build`: `cargo build --release --locked --offline` with the Homebrew cargo, CARGO_HOME=.cache/cargo, places `encoder/target/release/vespasian_encoder.node`. Not written yet. | product |
-| `engine/src/worker.js`, `engine/src/protocol.js`, `vespasian/bridge/{server,protocol}.py`, `vespasian/bench/throughput4.py` | Encoder mode, `VESB` frames, the hello check, the decode policy. Not changed yet. | product |
+| `engine/src/encoder4/` | Loader: build-hash check, one handle per process, `encode`, `encodeText`, `encodeTimed` / `encodeTake` (the worker's cost counters), `hidesNames`, `info`. **Built.** | product |
+| `vespasian/rsenc/wire.py` | The decoder and `expected()`. **Built.** | product |
+| `vespasian/rsenc/build.py` | `python -m vespasian.rsenc.build`: `cargo build --release --locked --offline` with the Homebrew cargo, CARGO_HOME=.cache/cargo, places `encoder/target/release/vespasian_encoder.node` and checks its embedded build hash. **Built.** | product |
+| `engine/src/worker.js`, `engine/src/protocol.js`, `vespasian/bridge/{server,protocol}.py`, `vespasian/bench/throughput4.py` | Encoder mode, `VESB` frames, the hello check, the decode policy. **Built.** | product |
 | `engine/tools/encoder_identity.js` + `vespasian/rsenc/peer.py` | 4.28a's identity harness and its Python half. | test machinery |
 | `engine/tools/encoder_rs.js` + `vespasian/rsenc/client.py` | Positions through the Rust path for the Python tests; byte comparison naming tensor, index and field. | test machinery |
 | `tests/phase4/rsenc_fixtures.py` -> `encoder/fixtures/{pyjson,floats,hides}.tsv` | The crate's fixtures, written by the Python answer key (JSON texts written by Node). | test machinery |
@@ -511,3 +511,36 @@ Build settings: Homebrew Rust only, `CARGO_HOME=/Users/akhilvarma/Developer/vesp
 4. Worker encoder mode, `VESB` frames, the hello check (`test_rsenc_bridge.py`, `encoder4.test.js`).
 5. The identity harness at development counts (dev seeds registered), then `throughput4` with decoding and a 4.16 development figure.
 6. The formal 4.28a (100,000 decisions, 8 shards) runs with the rest of the formal call after Phase 3 commits.
+
+## Rust encoder: built (2026-12-16)
+
+Everything in "Build order from here" steps 1-5 is done in the worktree (at most 2 processes; Phase 3's 3.7 speed run was not running). The Python encoder is unchanged and stays the answer key.
+
+**What was built.** The crate `encoder/core` (a line-by-line port of `vespasian/encoder`: JSON with Python's semantics, Python's arithmetic and lookups, the layout, the tables, tokens, mons and moves, field, facts with the closed-sheet rule and the canonical sort key, options, history, the name mask, the wire block), the add-on `encoder/node`, the loader `engine/src/encoder4`, the decoder `vespasian/rsenc/wire.py`, the build command `vespasian/rsenc/build.py`, `VESB` frames in both protocol files, the worker's encoder mode, the bridge's `encoder=` option with the hello check (`EncoderMismatch`), and `throughput4` with decoding. Small build decisions are in decisions.md ("Made during build", the rows starting "Phase 4 Rust encoder:" and "Phase 4 throughput4 with the Rust encoder").
+
+**Tests.** Every test written first now passes, unchanged: the crate's own tests (pyjson 5, names 2, tables 5), `encoder4.test.js` (8), `test_rsenc.py` (29), `test_rsenc_bridge.py` (7), and `test_bench4.py`.
+
+**4.28a identity at the full count (development seeds, information only).** Two shards of 50,000 decisions on the registered development seeds 533572030 and 136781393, rules alternating open and closed by game, names hidden by the per-game draw, teams and moves in the worker's per-game shuffle, every 10th decision also compared after 4.26b's reordering:
+
+| | Shard 533572030 | Shard 136781393 | Total |
+|---|---|---|---|
+| Decisions with more than one option | 50,000 | 50,000 | 100,000 |
+| Also compared: forced decisions / reordered variants | 3,214 / 5,321 | 3,139 / 5,313 | 6,353 / 10,634 |
+| Open / closed | 25,046 / 24,954 | 25,113 / 24,887 | 50,159 / 49,841 |
+| Names hidden / team preview | 13,366 / 4,062 | 11,865 / 4,042 | 25,231 / 8,104 |
+| Games | 2,031 | 2,021 | 4,052 |
+| **Differing positions / differing bytes / one-sided refusals** | **0 / 0 / 0** | **0 / 0 / 0** | **0 / 0 / 0** |
+
+Every coverage minimum of 4.28a is met. A first 3,000-decision check (seed 9101) also gave 0 differences.
+
+**`verify phase-4 --dev --only 4.28a,4.28b,4.28c,reg`** (run seed 347326862): 4.28a, 4.28b and 4.28c pass. `reg` fails only on the same 6 Phase 3 Node tests as in the earlier development calls (3.8 x3, 3.1c, 3.13b x2: Phase 3's unfinished work, not in this branch). Everything else passed: Python 529, Node 373 of 380 (1 skipped on purpose), phase0, cargo.
+
+**Encoder cost (information only; the machine was under heavy load from Phase 3's runs, load average 10-48, so every figure is inflated).**
+
+- In the worker (`throughput4`, 2 workers, 180 s, development seed 808427676, rules open): the Rust encoder took **1,143 µs per decision** (the add-on's own counters), and decoding in the bridge took **103 µs**. There were 0 encode errors and 0 worker deaths, and the run gave 121.8 decisions per second with facts and arrays. The same run's facts cost 9,239 µs per decision, against 3,844 µs on the quiet machine in the earlier development figure, so the load inflated costs about 2.4 times. The quiet-machine Rust figure is probably near 500 µs.
+- In the identity harness (same position, same process): Rust 1,540 / 1,740 µs and Python 4,114 / 4,636 µs per decision (shards 1 / 2). Both figures include parsing the facts text.
+- The Python side of the bridge no longer encodes. It now spends about 100 µs per decision decoding, against 1,558 µs encoding before (quiet machine). That was the bottleneck the 4.16 risk note named.
+- Not counted in the figure above: the worker's `JSON.stringify` of obs4 and options before each call.
+- Possible further speed-up, not done (not needed for correctness, and no quiet machine to measure on): pass the observation without the JSON round trip. Profiling shows most of the remaining time is in JSON parsing and the facts sort key.
+
+**Not done here.** The formal 4.28a (100,000 decisions, 8 shards, fresh seeds) runs with the rest of the formal call after Phase 3 commits. The formal 4.16 runs started cool on the quiet machine.

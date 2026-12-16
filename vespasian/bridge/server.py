@@ -36,6 +36,14 @@ Phase 4 (check 4.16): `obs4={"rules": "open" | "closed"}` makes play-mode worker
 generator and add `obs4` and `opts4` (the deciding player's observation and structured options, engine/src/obs4) to
 every decide frame; the policy encodes them (vespasian/bench/throughput4.py).
 
+Phase 4 (check 4.28; decisions.md "Phase 4 encoder in Rust, inside the game workers"):
+`encoder={"rules": "open" | "closed", "purpose": "training" | "evaluation", "echo": bool}` makes play-mode workers
+encode every decision in Rust (engine/src/encoder4) and send binary 'VESB' decide frames: a small JSON head
+{t, w, g, s, q, f, kind, n, hidden} and the wire block, which the policy sees as m["enc"] (bytes; decode it with
+vespasian.rsenc.wire.decode). With echo the head also carries gs, obs4, opts4 and facts (tests and identity runs only).
+Each worker's hello frame carries its encoder's info; wait_ready raises EncoderMismatch when a worker's schema
+identity (schema sha256, schema version, wire version) differs from vespasian.rsenc.wire.expected().
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -54,6 +62,10 @@ import time
 from pathlib import Path
 
 from vespasian.bridge.protocol import FrameDecoder, FrameError, encode
+
+
+class EncoderMismatch(RuntimeError):
+    """A worker's Rust encoder writes arrays for another schema than this Python side reads."""
 from vespasian.config import FROZEN, OPERATING_POINT
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,6 +132,7 @@ class _Slot:
         self.done: dict | None = None
         self.ready_info: dict | None = None
         self.issued: set[str] = set()  # match mode: games sent to this worker and not yet ended
+        self.encoder_info: dict | None = None  # Phase 4 (4.28): the worker's Rust encoder (its hello frame)
 
 
 class BridgeServer:
@@ -127,7 +140,7 @@ class BridgeServer:
                  teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
-                 facts: dict | None = None, obs4: dict | None = None) -> None:
+                 facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -158,6 +171,18 @@ class BridgeServer:
         self.stats_every_ms = stats_every_ms
         self.facts = dict(facts) if facts else None  # Phase 3 (U12): the workers' fact option, passed through
         self.obs4 = dict(obs4) if obs4 else None  # Phase 4 (4.16): decide frames also carry obs4 and opts4
+        self.encoder = dict(encoder) if encoder else None  # Phase 4 (4.28): the workers encode in Rust
+        if self.encoder is not None:
+            if mode != "play":
+                raise ValueError("the Rust encoder option is for play mode")
+            if self.encoder.get("rules", "open") not in ("open", "closed"):
+                raise ValueError(f"encoder rules must be 'open' or 'closed', got {self.encoder.get('rules')!r}")
+            if self.encoder.get("purpose", "training") not in ("training", "evaluation"):
+                raise ValueError(f"encoder purpose must be 'training' or 'evaluation', got "
+                                 f"{self.encoder.get('purpose')!r}")
+            from vespasian.rsenc import wire
+            self._encoder_expected = wire.expected()
+        self.encoder_mismatch: str | None = None
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -214,6 +239,10 @@ class BridgeServer:
             wcfg["facts"] = self.facts
         if self.obs4:
             wcfg["obs4"] = self.obs4
+        if self.encoder:
+            wcfg["encoder"] = {"rules": self.encoder.get("rules", "open"),
+                               "purpose": self.encoder.get("purpose", "training"),
+                               "echo": bool(self.encoder.get("echo", False))}
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
@@ -255,6 +284,8 @@ class BridgeServer:
     def wait_ready(self, timeout_s: float = 120.0) -> None:
         deadline = time.monotonic() + timeout_s
         while not self.all_ready():
+            if self.encoder_mismatch:
+                raise EncoderMismatch(self.encoder_mismatch)
             if time.monotonic() > deadline:
                 raise TimeoutError(f"workers not ready after {timeout_s} s: "
                                    f"{[s.index for s in self.slots if not s.ready]}")
@@ -460,7 +491,7 @@ class BridgeServer:
             slot.last_q = q
             self.c["decides"] += 1
             slot.decides += 1
-            if "facts" in m:
+            if "facts" in m or ("enc" in m and self.facts):  # encoder mode: the facts are inside the arrays
                 self.c["fact_decides"] += 1
             a = self.policy(m)
             conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": q, "a": a})
@@ -473,9 +504,20 @@ class BridgeServer:
             if not (isinstance(w, int) and 0 <= w < self.n_workers) or self.slots[w].gen != gen:
                 self._close(conn)  # a stale or unknown worker
                 return
+            if self.encoder is not None:
+                got = m.get("encoder") or {}
+                want = self._encoder_expected
+                have = {"schema_sha256": got.get("schemaSha256"), "schema_version": got.get("schemaVersion"),
+                        "wire_version": got.get("wireVersion")}
+                if have != want:
+                    self.encoder_mismatch = (f"worker {w}'s Rust encoder writes {have}, but this side reads {want}: "
+                                             f"rebuild the encoder or regenerate the schema")
+                    self._close(conn)
+                    return
             s = self.slots[w]
             s.conn = conn
             conn.slot = s
+            s.encoder_info = m.get("encoder")
             return
         if slot is None:
             return

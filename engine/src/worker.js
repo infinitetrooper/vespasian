@@ -9,7 +9,9 @@
 //            statsEveryMs (default 1000), watchdogMs (play: per-game wall-clock watchdog, default 60000; 600000
 //            with facts),
 //            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?},
-//            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'}}
+//            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'},
+//            encoder (Phase 4, optional, play mode): {rules: 'open' | 'closed', purpose: 'training' | 'evaluation',
+//            echo: bool}}
 //   obs4 (check 4.16, the encoder in the decision path): the team pool comes from the Phase 4 generator
 //   (engine/src/teamgen) and every decide frame also carries `obs4` (engine/src/obs4: the deciding player's
 //   observation, built from its own view lines and request, with facts: null; the facts travel once, in the
@@ -25,6 +27,16 @@
 //   `facts`: the session's counters (fact count, 'not computed' count, the cost split in nanoseconds).
 //   An error while computing facts discards the game as a crash (counted in factErrors): a decision never
 //   goes out without its facts.
+//   encoder (check 4.28, decisions.md "Phase 4 encoder in Rust, inside the game workers"): implies obs4 (the Phase 4
+//   team generator and observer, with encoder.rules). The Rust encoder (engine/src/encoder4) is loaded at start-up
+//   like the calculator (a failure: exit 4, nothing played). Every decide frame is a binary 'VESB' frame: a JSON head
+//   {t, w, g, s, q, f, kind, n, hidden} and the wire block (the decision's finished arrays). Names are hidden for a
+//   whole game when hidesNames(game seed, purpose) says so (evaluation never). With echo (tests and identity runs
+//   only) the head also carries gs (the game seed), obs4, opts4 and facts; without it no observation, option list,
+//   view, request, legal-action list or facts cross the bridge. The hello frame carries encoder: its info (schema
+//   identity and build), so the bridge can refuse a worker whose schema differs. A position the encoder refuses
+//   discards the game as a crash (counted in encodeErrors); the counters gain encodeCalls and encodeNs (the Rust
+//   encode calls and their nanoseconds, measured inside the add-on).
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
@@ -78,7 +90,7 @@
 
 const net = require('net');
 const {performance} = require('perf_hooks');
-const {encode, encodeBody, FrameDecoder} = require('./protocol');
+const {encode, encodeBody, encodeBodyWithBlock, FrameDecoder} = require('./protocol');
 
 const cfg = JSON.parse(process.argv[2] || '{}');
 const W = cfg.worker | 0;
@@ -93,14 +105,16 @@ const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : cfg.facts ? 
 const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
-const OBS4 = MODE === 'play' && cfg.obs4 ? cfg.obs4 : null;
+const ENC4 = MODE === 'play' && cfg.encoder ? cfg.encoder : null;
+const OBS4 = MODE === 'play' && (cfg.obs4 || ENC4) ? (cfg.obs4 || {rules: ENC4.rules || 'open'}) : null;
+let ENCODER = null; // the Rust encoder handle (engine/src/encoder4), with ENC4
 let Observer4 = null, options4 = null;
 
 const C = {
 	decisions: 0, forced: 0, bridged: 0, refusedUnavailable: 0, refusedInvalid: 0,
 	gamesStarted: 0, gamesFinished: 0, draws: 0, turncaps: 0, crashes: 0, hangs: 0,
 	issued: 0, replies: 0, ok: 0, lost: 0, duplicated: 0, crosswired: 0, badIndex: 0, faultsPlanted: 0,
-	factDecisions: 0, factErrors: 0,
+	factDecisions: 0, factErrors: 0, encodeErrors: 0, encodeCalls: 0, encodeNs: 0,
 };
 let forcedSinceFrame = 0;
 let q = 0;
@@ -132,6 +146,17 @@ function send(obj, factsText = null) {
 		setImmediate(flush);
 	}
 }
+// a 'VESB' frame: obj's JSON (factsText spliced in as above) as the head, and the wire block
+function sendBlock(obj, block, factsText = null) {
+	obj.f = forcedSinceFrame;
+	forcedSinceFrame = 0;
+	const head = JSON.stringify(obj);
+	outQueue.push(encodeBodyWithBlock(factsText === null ? head : `${head.slice(0, -1)},"facts":${factsText}}`, block));
+	if (!flushScheduled) {
+		flushScheduled = true;
+		setImmediate(flush);
+	}
+}
 function flush() {
 	flushScheduled = false;
 	if (!outQueue.length || !sock) return;
@@ -146,6 +171,13 @@ function sendStats(t = 'stats') {
 		external: m.external, sockBuffered: sock ? sock.writableLength : 0, pending: pending.size,
 		games: games.size, resolved: resolved.size};
 	if (FACTS) msg.facts = FACTS.countersWith([...games.values()].map(x => x.game).filter(Boolean));
+	if (ENCODER) {
+		const {calls, ns} = ENCODER.encodeTake();
+		C.encodeCalls += calls;
+		C.encodeNs += ns;
+		msg.c.encodeCalls = C.encodeCalls;
+		msg.c.encodeNs = C.encodeNs;
+	}
 	send(msg);
 }
 
@@ -287,7 +319,8 @@ function newGame() {
 	const st = {gameId, game: null, pending: {p1: null, p2: null}, viewFrom: {p1: 0, p2: 0},
 		decisions: 0, startedAt: performance.now()};
 	try {
-		st.game = new Game({gameId, seed: rng.u32(), teams: {p1: pool[a], p2: pool[b]}});
+		st.seed = rng.u32();
+		st.game = new Game({gameId, seed: st.seed, teams: {p1: pool[a], p2: pool[b]}});
 	} catch (e) {
 		C.crashes++;
 		process.stderr.write(`worker ${W}: game ${gameId} failed to start: ${e.stack}\n`);
@@ -296,6 +329,7 @@ function newGame() {
 	}
 	if (FACTS) FACTS.startGame(st.game);
 	if (OBS4) st.ob = {p1: new Observer4('p1', {rules: OBS4.rules || 'open'}), p2: new Observer4('p2', {rules: OBS4.rules || 'open'})};
+	if (ENCODER) st.hidden = ENCODER.hidesNames(st.seed, ENC4.purpose || 'training');
 	games.set(gameId, st);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -381,6 +415,32 @@ function advance(st) {
 				C.issued++;
 				const view = g.viewLines(side, st.viewFrom[side]);
 				st.viewFrom[side] += view.length;
+				if (ENCODER) {
+					st.ob[side].update(view);
+					const obs4 = JSON.stringify(st.ob[side].observe(request, {facts: null}));
+					const opts4 = JSON.stringify(options4(legal));
+					let block;
+					try {
+						block = ENCODER.encodeTimed(obs4, opts4, facts === undefined ? null : facts, st.hidden);
+					} catch (e) {
+						C.encodeErrors++;
+						pending.delete(myQ);
+						st.pending[side] = null;
+						C.issued--;
+						process.stderr.write(`worker ${W}: game ${st.gameId}: the encoder refused a position: ${e.message}\n`);
+						return discard(st, 'crash', 'encode failed');
+					}
+					const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, n, hidden: st.hidden};
+					if (ENC4.echo) {
+						head.gs = st.seed;
+						head.obs4 = JSON.parse(obs4);
+						head.opts4 = JSON.parse(opts4);
+						sendBlock(head, block, facts === undefined ? null : facts);
+					} else {
+						sendBlock(head, block);
+					}
+					continue;
+				}
 				const msg = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, view,
 					request, actions: legal.actions.map(x => x.choice)};
 				if (OBS4) {
@@ -642,6 +702,19 @@ function onMessage(m) {
 let CALC = null;
 let FACTS = null;
 
+/** Loads the Rust encoder if the config asks for it; on failure the worker stops before playing anything. */
+function loadEncoder() {
+	if (!ENC4) return;
+	try {
+		ENCODER = require('./encoder4').load();
+		ENCODER.hidesNames(0, ENC4.purpose || 'training'); // refuses an unknown purpose now, not at the first game
+	} catch (e) {
+		process.stderr.write(`worker ${W}: the Rust encoder could not be loaded, so this worker plays nothing: ` +
+			`${e.message}\n`);
+		process.exit(4);
+	}
+}
+
 /** Loads the calculator if the config asks for facts; on failure the worker stops before playing anything. */
 function loadFacts() {
 	if (!cfg.facts) return;
@@ -661,10 +734,13 @@ function loadFacts() {
 
 function main() {
 	loadFacts();
+	loadEncoder();
 	let setup = {setupMs: 0, teamStats: null};
 	sock = net.createConnection({host: cfg.host || '127.0.0.1', port: cfg.port}, () => {
 		sock.setNoDelay(true);
-		send({t: 'hello', w: W, gen: GEN, pid: process.pid, mode: MODE});
+		const hello = {t: 'hello', w: W, gen: GEN, pid: process.pid, mode: MODE};
+		if (ENCODER) hello.encoder = ENCODER.info;
+		send(hello);
 		if (MODE === 'play') setup = setupPlay();
 		else if (MODE === 'match') setup = setupMatch();
 		send({t: 'ready', w: W, gen: GEN, setupMs: setup.setupMs, teamStats: setup.teamStats});
