@@ -1,0 +1,74 @@
+{
+ "name": "weather-sand-turn3",
+ "about": "Sand from the lead Tyranitar (Smooth Rock: 8 turns), two ends of turn later: 6 left. Whimsicott's Tailwind on turn 1 (4 turns): 2 left. Turn 2: Garchomp Dragon Claw into Whimsicott (opp b), Incineroar Seismic Toss into Whimsicott, Tyranitar Seismic Toss into Garchomp (50 of 185 HP), Whimsicott Protect (+4, first). Turn 1: four Protect/Tailwind; Protect is +4, Garchomp the fastest of the three Protect users, so it went first.",
+ "topics": [
+  "weather_turns_left",
+  "tailwind_turns_left",
+  "last2_actions",
+  "last2_targets",
+  "last2_first",
+  "last2_damage"
+ ],
+ "teams": {
+  "p1": "Garchomp @ Dragon Fang  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Dragon Claw  \n- Protect  \n- Earthquake  \n- Outrage  \n\nIncineroar @ Charcoal  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 32 SpD  \nCareful Nature  \n- Fake Out  \n- Protect  \n- Seismic Toss  \n- Knock Off  \n\nFarigiraf @ Light Clay  \nAbility: Sap Sipper  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nQuiet Nature  \n- Trick Room  \n- Reflect  \n- Light Screen  \n- Night Shade  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Protect  \n- Tailwind  \n- Encore  \n\nPelipper @ Damp Rock  \nAbility: Keen Eye  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nBold Nature  \n- Rain Dance  \n- Electric Terrain  \n- Super Fang  \n- Protect  \n\nKingambit @ Black Glasses  \nAbility: Defiant  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Taunt  \n- Disable  \n- Super Fang  \n- Protect  \n\n",
+  "p2": "Whimsicott @ Fairy Feather  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Tailwind  \n- Protect  \n- Encore  \n- Moonblast  \n\nSinistcha @ Miracle Seed  \nAbility: Heatproof  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Trick Room  \n- Protect  \n- Night Shade  \n- Matcha Gotcha  \n\nDragonite @ Choice Band  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Dragon Claw  \n- Outrage  \n- Iron Head  \n\nTyranitar @ Smooth Rock  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 SpD  \nAdamant Nature  \n- Rock Slide  \n- Knock Off  \n- Protect  \n- Seismic Toss  \n\nNinetales-Alola @ Light Clay  \nAbility: Snow Warning  \nLevel: 50  \nEVs: 32 HP / 2 SpA / 32 Spe  \nTimid Nature  \n- Aurora Veil  \n- Blizzard  \n- Protect  \n- Encore  \n\nRotom-Wash @ Terrain Extender  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpA  \nModest Nature  \n- Psychic Terrain  \n- Light Screen  \n- Night Shade  \n- Protect  \n\n"
+ },
+ "seed": 4250,
+ "choices": [
+  [
+   "p1",
+   "team 1234"
+  ],
+  [
+   "p2",
+   "team 4123"
+  ],
+  [
+   "p1",
+   "move protect, move protect"
+  ],
+  [
+   "p2",
+   "move protect, move tailwind"
+  ],
+  [
+   "p1",
+   "move dragonclaw 2, move seismictoss 2"
+  ],
+  [
+   "p2",
+   "move seismictoss 1, move protect"
+  ]
+ ],
+ "view": "p1",
+ "at": {
+  "turn": 3
+ },
+ "rules": "open",
+ "expect": {
+  "field.weather_turns_left": 6,
+  "field.weather_turns_known": true,
+  "field.opp.tailwind_turns_left": 2,
+  "field.own.tailwind_turns_left": 0,
+  "hist[0].present": true,
+  "hist[1].present": true,
+  "hist[0].own.a.kind": "move",
+  "hist[0].own.a.move": "dragonclaw",
+  "hist[0].own.a.target": "opp:b",
+  "hist[0].own.b.move": "seismictoss",
+  "hist[0].own.b.target": "opp:b",
+  "hist[0].opp.a.move": "seismictoss",
+  "hist[0].opp.a.target": "own:a",
+  "hist[0].opp.a.actor": "opp:Tyranitar",
+  "hist[0].opp.a.dmg_own_a": 0.2702702702702703,
+  "hist[0].opp.a.dmg_own_b": 0.0,
+  "hist[0].opp.b.move": "protect",
+  "hist[0].opp.b.target": "",
+  "hist[0].first": "opp:b",
+  "hist[1].own.a.move": "protect",
+  "hist[1].own.b.move": "protect",
+  "hist[1].opp.a.move": "protect",
+  "hist[1].opp.b.move": "tailwind",
+  "hist[1].first": "own:a"
+ }
+}

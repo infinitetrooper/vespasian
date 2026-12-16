@@ -397,7 +397,7 @@ function playStart() {
 }
 
 // ------------------------------------------------------------------ match mode (Phase 2)
-let Observer, structuredOptions, RandomBot, MaxDamageBot, prodSpreads, decideFn;
+let Observer, structuredOptions, RandomBot, MaxDamageBot, prodSpreads, decideFn, gameShuffle;
 const matchQueue = []; // game frames that arrived before 'go'
 
 function setupMatch() {
@@ -410,24 +410,10 @@ function setupMatch() {
 	({RandomBot} = require('./bots/random'));
 	({MaxDamageBot} = require('./bots/maxdamage'));
 	({decide: decideFn} = require('./decide'));
+	({gameShuffle} = require('./shuffle'));
 	prodSpreads = require('./spreads').spreads;
 	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
 	return {setupMs: performance.now() - t0, teamStats: null};
-}
-
-/** The same packed team with its order and each set's move order shuffled (seeded). */
-function shuffleTeam(packed, rng) {
-	const sets = Teams.unpack(packed);
-	if (!sets) throw new Error('shuffle: team does not unpack');
-	const shuffle = arr => {
-		for (let i = arr.length - 1; i > 0; i--) {
-			const j = rng.int(i + 1);
-			[arr[i], arr[j]] = [arr[j], arr[i]];
-		}
-		return arr;
-	};
-	for (const set of sets) set.moves = shuffle(set.moves.slice());
-	return Teams.pack(shuffle(sets));
 }
 
 function startMatchGame(m) {
@@ -444,10 +430,7 @@ function startMatchGame(m) {
 			if (!['py', 'random', 'maxdamage'].includes(players[s])) throw new Error(`bad player ${players[s]} for ${s}`);
 		}
 		let teams = m.teams;
-		if (m.shuffle) {
-			const rng = new Rng(((m.seed >>> 0) ^ 0x2545f491) >>> 0);
-			teams = {p1: shuffleTeam(teams.p1, rng), p2: shuffleTeam(teams.p2, rng)};
-		}
+		if (m.shuffle) teams = gameShuffle(teams, m.seed);
 		const seeds = m.botSeeds || {};
 		for (const s of ['p1', 'p2']) {
 			if (players[s] === 'random') st.bots[s] = new RandomBot({seed: (seeds[s] >>> 0) || 0});
