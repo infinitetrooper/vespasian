@@ -22,9 +22,11 @@ import build_desc_vectors as bdv  # noqa: E402  (the only module that talks to O
 GOOD = (
     "NAME                      ID              SIZE      MODIFIED\n"
     "other:latest              fc53b2f75ed4    7.0 GB    7 days ago\n"
+    "qwen3-embedding:8b        64b933495768    4.7 GB    1 hour ago\n"
     "qwen3-embedding:0.6b      ac6da0dfba84    639 MB    3 weeks ago\n"
 )
-WRONG_ID = GOOD.replace("ac6da0dfba84", "000000000000")
+WRONG_ID = GOOD.replace("64b933495768", "000000000000")
+OLD_ONLY = GOOD.replace("qwen3-embedding:8b        64b933495768    4.7 GB    1 hour ago\n", "")
 MISSING = "NAME   ID   SIZE   MODIFIED\nother:latest    fc53b2f75ed4    7.0 GB    7 days ago\n"
 
 
@@ -34,6 +36,8 @@ def test_ollama_list_parser():
         bdv.check_model(WRONG_ID)
     with pytest.raises(bdv.StopAndAsk):
         bdv.check_model(MISSING)
+    with pytest.raises(bdv.StopAndAsk):  # the 0.6B model alone is not enough
+        bdv.check_model(OLD_ONLY)
     with pytest.raises(bdv.StopAndAsk):
         bdv.check_model("")
 
@@ -45,6 +49,14 @@ def test_builder_embeds_nothing_when_the_model_check_fails(monkeypatch, tmp_path
     with pytest.raises(bdv.StopAndAsk):
         bdv.build(out_dir=tmp_path)
     assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+def test_embed_request_asks_for_1024_numbers_and_unloads(monkeypatch):
+    sent = []
+    monkeypatch.setattr(bdv, "_post", lambda path, body: sent.append((path, body)) or {"embeddings": [[0.0]] * 2})
+    bdv.embed_batch(["a", "b"])
+    assert sent == [("/api/embed", {"model": "qwen3-embedding:8b", "input": ["a", "b"], "truncate": False,
+                                    "dimensions": 1024, "keep_alive": 0})]
 
 
 @pytest.fixture(scope="module")
@@ -76,6 +88,13 @@ def test_all_finite_none_zero(table):
     assert int((np.abs(arr).sum(axis=1) == 0).sum()) == 0
 
 
+def test_unit_length(table):
+    # Ollama's "dimensions" option keeps the first 1,024 of 4,096 numbers and L2-normalises them again
+    arr, _ = table
+    norms = np.linalg.norm(arr.astype(np.float64), axis=1)
+    assert float(np.abs(norms - 1.0).max()) < 1e-5
+
+
 def row(table, cat, key):
     arr, meta = table
     for i, r in enumerate(meta["rows"]):
@@ -95,8 +114,8 @@ def test_choice_band_closer_to_choice_specs_than_leftovers(table):
 
 def test_metadata_model_and_id_exact(table):
     _, meta = table
-    assert meta["model"] == "qwen3-embedding:0.6b"
-    assert meta["model_id"] == "ac6da0dfba84"
+    assert meta["model"] == "qwen3-embedding:8b"
+    assert meta["model_id"] == "64b933495768"
     assert isinstance(meta["ollama_version"], str) and meta["ollama_version"]
 
 
@@ -158,7 +177,7 @@ def test_loader_never_calls_ollama():
         "import sys; sys.path.insert(0, %r)\n"
         "from vespasian.dictionary import vectors\n"
         "a, m = vectors.load()\n"
-        "assert a.shape[1] == 1024 and m['model'] == 'qwen3-embedding:0.6b'\n"
+        "assert a.shape[1] == 1024 and m['model'] == 'qwen3-embedding:8b'\n"
         "assert 'build_desc_vectors' not in sys.modules\n"
         "print('ok')\n"
     ) % str(ROOT)

@@ -94,7 +94,7 @@ While Phase 3 was still building, Phase 4's one-off jobs were built early in a s
 | 4.17 | `data/archetype-teams.json` (+ `.sha256`): 100 teams, each with an archetype label chosen by Sonnet, all pool species, all passing the Reg M-D validator, placeholder spreads (Hardy, 0 Stat Points). Rewrite count 28 (all validator rejections in the writers' own checks; the gate rejected 0). Loader and checks: `engine/src/archetypes.js`; tools `engine/tools/archetype_brief.js`, `archetype_gate.js`. | `engine/test/archetypes.test.js` (16 tests) |
 | 4.21 | `data/dictionary.json` (+ `.sha256`): species 400 live of 512 slots, moves 525/704, items 178/256, abilities 229/320, types 19/64, regulation and mechanic 1/8 each. Reserved IDs 0 none, 1 unknown, 2 name hidden. Builder `engine/tools/dict_build.js`; loader `vespasian/dictionary/`. | `engine/test/dictionary.test.js`, `tests/phase4/test_dictionary.py` |
 | 4.22 | Every listed property of every entry copied from Showdown's Dex; Mega Stones carry the forms they give. | `engine/test/dictionary.test.js` |
-| 4.23 | `data/desc-vectors.npy`, `.json`, `.sha256`: 932 vectors of 1,024 float32 numbers from `qwen3-embedding:0.6b` (id `ac6da0dfba84`), built once; loader `vespasian/dictionary/vectors.py` has no network code. | `tests/phase4/test_desc_vectors.py` |
+| 4.23 | `data/desc-vectors.npy`, `.json`, `.sha256`: 932 vectors of 1,024 float32 numbers, each of length 1, from `qwen3-embedding:8b` (id `64b933495768`), built once (rebuilt 2026-12-16; it was `qwen3-embedding:0.6b`, see "Description vectors rebuilt with Qwen3-Embedding 8B" below); loader `vespasian/dictionary/vectors.py` has no network code. | `tests/phase4/test_desc_vectors.py` |
 
 **Their formal checks still run in Phase 4's formal run** (on the merged code, from the main checkout, after Phase 3 commits), like every other row. Nothing Phase 4 builds now changes these files; the encoder only reads them.
 
@@ -128,7 +128,7 @@ Each plan check is split into the parts `verify phase-4` runs and records separa
 | 4.20 | Plan 4.20 | Check 3.11's never-rule-out test on ≥ 2,000 games with teams from the finished generator (both parts): 100%. | 2,000 games | verify | gen_narrow | | |
 | 4.21 | Plan 4.21 | Dictionary: 0 missing (exhaustive), ≥ 20% spare per category, regulation marker reads the training format, mechanic field with Mega only, pool entries resolve. | exhaustive | verify, fast | dictionary (Node, Python) | | |
 | 4.22 | Plan 4.22 | Every listed property of every entry equals Showdown's data; Mega Stones carry the forms they give (100%). | exhaustive | verify, fast | dictionary | | |
-| 4.23a | Plan 4.23 | The model and id the table was built with are `qwen3-embedding:0.6b` / `ac6da0dfba84` (recorded in the table; the build refused otherwise). | 1 | verify, fast | test_desc_vectors | | |
+| 4.23a | Plan 4.23 | The model and id the table was built with are `qwen3-embedding:8b` / `64b933495768` (recorded in the table; the build refused otherwise). User decision 2026-12-16; the plan text above still names the 0.6B model. | 1 | verify, fast | test_desc_vectors | | |
 | 4.23b | Plan 4.23 | One vector of exactly 1,024 numbers per dictionary move, item and ability, from Showdown's text (Mega Stones name the forms they give); 0 non-finite; 0 all-zero. | all 932 | verify, fast | test_desc_vectors | | |
 | 4.23c | Plan 4.23 | cos(Choice Band, Choice Specs) > cos(Choice Band, Leftovers). | 1 | verify, fast | test_desc_vectors | | |
 | 4.23d | Plan 4.23 | Saved with a checksum, model name and id and the exact text per entry; loading twice gives byte-identical data. | 1 | verify, fast | test_desc_vectors | | |
@@ -372,6 +372,37 @@ Development counts and results from that call (formal counts are in the table ab
 - **reg** failed only on the same 6 Phase 3 Node tests listed above. Everything else passed: Python 491, Node 365 of 372 (1 skipped on purpose), phase0, and cargo (now passing).
 - **4.26b** found 1 shuffled position out of 101 whose explanation "differed". The cause was **a counting race in the new check code, not the encoder.** With 2 threads, one thread could read the decision count after another thread had raised it but before the shuffled count was raised. It then shuffled a position without first taking the unshuffled explanation to compare against, and compared against nothing. The extra position (101 instead of the cap of 100) gives this away. The counters are now claimed together under one lock. Re-runs: the same seed 771707731 gives 100 shuffled positions with 0 differing (4.24b: 200 masked, 0 bad), and a fresh seed 2011157081 also gives 0 differing (4.7b, 4.9, 4.12, 4.14a, 4.24b, 4.26b all pass).
 - **4.3d** measured a random-part share of 71.08% on the 5,000 development teams, against 70% ± 1 point. At 5,000 teams one standard error is 0.65 points, so this is a 1.7-standard-error chance miss (roughly 1 call in 10 at this count). The same team stream gives **70.08% over its first 100,000 teams and 69.97% over 1,000,000**, so the generator's split is right. The first call passed 4.3d. Neither the pass mark nor the development count was changed. The formal call uses 100,000 teams, where one standard error is 0.14 points.
+
+### Description vectors rebuilt with Qwen3-Embedding 8B (2026-12-16)
+
+The user decided to rebuild the description-vector table with a larger embedding model (decisions.md, "Description vectors: Qwen3-Embedding 8B at 1,024 numbers"). They also asked that Ollama run only when needed, to save RAM.
+
+- **Model:** `qwen3-embedding:8b`, Ollama id `64b933495768` (4.7 GB, Q4_K_M, 7.6B parameters), on Ollama 0.40.22. It replaces `qwen3-embedding:0.6b` (`ac6da0dfba84`). `tools/phase4/build_desc_vectors.py` refuses to embed anything unless `ollama list` shows exactly this name and id.
+- **How it gets 1,024 numbers:** the model's own output has 4,096 numbers. The build sends `"dimensions": 1024` to `/api/embed`. A probe on two texts showed that Ollama keeps the first 1,024 numbers and rescales them to length 1. That equals doing the same thing by hand to within 1e-8. Qwen3-Embedding is trained so that its first numbers work on their own ("Matryoshka" training). The build now also refuses any vector whose length is not 1 (within 1e-5).
+- **Same file layout:** 932 rows of 1,024 float32 numbers, each of length 1. The row order, the text embedded for each row and the JSON keys are unchanged; only `model`, `model_id` and the checksums differ. So the encoder's `desc_vectors` row numbers (Python and Rust) are unchanged.
+- **Memory:** every request sends `keep_alive: 0`, so Ollama unloads the model after each batch. `ollama ps` showed nothing loaded after the build. While loaded, the model took about 5.7 GB (`ollama ps`); the Ollama processes peaked at about 5.6 GB resident.
+- **Time:** 1,304.5 s (about 22 min) for 30 batches of 32. The 0.6B model took about 1.7 s per batch; this one takes about 40 s per batch, with a reload before each batch because of `keep_alive: 0`.
+- **Tests:** `tests/phase4/test_desc_vectors.py` now pins the 8B name and id. It also adds three new tests, so nothing is weaker than before:
+  - the stored vectors have length 1;
+  - the request asks for `dimensions: 1024` and `keep_alive: 0`;
+  - an `ollama list` that shows only the 0.6B model is refused.
+- **Still to update:** the 4.23a row of the pass-mark table, in both `vespasian/verify/thresholds4.py` and `tests/phase4/test_thresholds4.py`, still records `qwen3-embedding:0.6b` / `ac6da0dfba84`. Those two files were outside this change's scope, and the Rust-encoder build was editing them at the time. The check itself already holds the 8B model, because 4.23a runs `test_metadata_model_and_id_exact`, which pins the new name and id. Both rows should change together to `qwen3-embedding:8b` / `64b933495768`.
+- **Sanity check (information only):** cosine similarity of a related pair vs an unrelated one, old table → new table. Related beats unrelated in 12 of 12 triples for both tables. The average gap is +0.246 for the old table and +0.237 for the new one.
+
+| Related pair vs unrelated | 0.6B | 8B |
+|---|---|---|
+| Choice Band ~ Choice Specs vs Leftovers | 0.878 vs 0.563 | 0.893 vs 0.571 |
+| Choice Band ~ Choice Scarf vs Sitrus Berry | 0.844 vs 0.525 | 0.858 vs 0.469 |
+| Protect ~ Detect vs Body Slam (Protect and Detect have the same text) | 1.000 vs 0.646 | 1.000 vs 0.653 |
+| Protect ~ Wide Guard vs Facade | 0.919 vs 0.598 | 0.934 vs 0.580 |
+| Protect ~ Spiky Shield vs Flamethrower | 0.980 vs 0.655 | 0.965 vs 0.589 |
+| Surf ~ Muddy Water vs Trick Room | 0.641 vs 0.492 | 0.607 vs 0.500 |
+| Tailwind ~ Trick Room vs Earthquake | 0.729 vs 0.619 | 0.737 vs 0.672 |
+| Drizzle ~ Drought vs Intimidate | 0.826 vs 0.613 | 0.868 vs 0.715 |
+| Swift Swim ~ Chlorophyll vs Clear Body | 0.868 vs 0.577 | 0.877 vs 0.593 |
+| Intimidate ~ Moxie vs Levitate | 0.666 vs 0.580 | 0.741 vs 0.716 |
+
+(Tackle is not in the Champions dictionary, so Body Slam stands in as the plain attack.)
 
 ### What remains for the formal run
 

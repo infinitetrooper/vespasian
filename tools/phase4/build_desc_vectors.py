@@ -2,10 +2,14 @@
 
     uv run python tools/phase4/build_desc_vectors.py
 
-1. `ollama list` must show qwen3-embedding:0.6b with ID ac6da0dfba84. If not: StopAndAsk, nothing is embedded.
+1. `ollama list` must show qwen3-embedding:8b with ID 64b933495768. If not: StopAndAsk, nothing is embedded.
 2. Embeds the exact text of every live dictionary move, item and ability (vespasian.dictionary.compose_text)
-   through POST /api/embed, truncate false, batches of 32, no instruction prefix.
-3. Checks the model again, then writes data/desc-vectors.npy, desc-vectors.json and desc-vectors.sha256.
+   through POST /api/embed, truncate false, batches of 32, no instruction prefix, dimensions 1024, keep_alive 0.
+   The model's native size is 4,096; Ollama's "dimensions" option returns the first 1,024 numbers L2-normalised
+   again (Matryoshka truncation, which Qwen3-Embedding is trained for; checked against doing it by hand: equal to
+   1e-8). keep_alive 0 unloads the model after each request, so it holds no memory once the build ends.
+3. Checks the model again and that every vector has unit length, then writes data/desc-vectors.npy,
+   desc-vectors.json and desc-vectors.sha256.
 A log (versions, timings) goes to runs/phase-4-early/vectors/.
 """
 from __future__ import annotations
@@ -24,8 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from vespasian import dictionary as dmod  # noqa: E402
 
-MODEL = "qwen3-embedding:0.6b"
-MODEL_ID = "ac6da0dfba84"
+MODEL = "qwen3-embedding:8b"
+MODEL_ID = "64b933495768"
 DIM = 1024
 BATCH = 32
 HOST = "http://127.0.0.1:11434"
@@ -62,7 +66,8 @@ def ollama_version() -> str:
 
 
 def embed_batch(texts: list[str]) -> list[list[float]]:
-    out = _post("/api/embed", {"model": MODEL, "input": texts, "truncate": False})["embeddings"]
+    out = _post("/api/embed", {"model": MODEL, "input": texts, "truncate": False, "dimensions": DIM,
+                               "keep_alive": 0})["embeddings"]
     if len(out) != len(texts):
         raise RuntimeError(f"asked for {len(texts)} vectors, got {len(out)}")
     return out
@@ -95,6 +100,9 @@ def build(out_dir: Path | str | None = None, data_dir: Path | str | None = None,
         raise RuntimeError(f"table shape {arr.shape}, expected {(len(rows), DIM)}")
     if not np.isfinite(arr).all() or (np.abs(arr).sum(axis=1) == 0).any():
         raise RuntimeError("non-finite value or all-zero vector")
+    norms = np.linalg.norm(arr.astype(np.float64), axis=1)
+    if np.abs(norms - 1.0).max() > 1e-5:
+        raise RuntimeError(f"vectors are not unit length (norms {norms.min():.6f}..{norms.max():.6f})")
     out.mkdir(parents=True, exist_ok=True)
     npy = out / "desc-vectors.npy"
     np.save(npy, arr, allow_pickle=False)
@@ -110,7 +118,8 @@ def build(out_dir: Path | str | None = None, data_dir: Path | str | None = None,
     logd = Path(log_dir) if log_dir is not None else ROOT / "runs" / "phase-4-early" / "vectors"
     logd.mkdir(parents=True, exist_ok=True)
     (logd / "build.json").write_text(json.dumps(
-        {"ollama_version": version, "rows": len(rows), "seconds": round(secs, 1), "batch": BATCH}, indent=1) + "\n")
+        {"ollama_version": version, "model": MODEL, "model_id": MODEL_ID, "dimensions": DIM, "rows": len(rows),
+         "seconds": round(secs, 1), "batch": BATCH}, indent=1) + "\n")
     return meta
 
 
