@@ -1,0 +1,38 @@
+{
+ "name": "preview-basics",
+ "about": "Team preview from p1's view under open sheets: full HP, sheet items and abilities shown for both sides, no field effects, turn 0.",
+ "groups": [
+  "hp",
+  "status",
+  "item",
+  "ability",
+  "weather",
+  "terrain",
+  "turn"
+ ],
+ "teams": {
+  "p1": "Garchomp @ Choice Scarf  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Earthquake  \n- Dragon Claw  \n- Rock Slide  \n- Stomping Tantrum  \n\nIncineroar @ Sitrus Berry  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 2 Atk / 16 Def / 16 SpD  \nCareful Nature  \n- Fake Out  \n- Flare Blitz  \n- Protect  \n- Parting Shot  \n\nSylveon @ Leftovers  \nAbility: Pixilate  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Protect  \n- Hyper Voice  \n- Moonblast  \n- Quick Attack  \n\nFarigiraf @ Focus Sash  \nAbility: Armor Tail  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nQuiet Nature  \n- Protect  \n- Psychic  \n- Trick Room  \n- Hyper Voice  \n\nKingambit @ Lum Berry  \nAbility: Defiant  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Protect  \n- Kowtow Cleave  \n- Sucker Punch  \n- Iron Head  \n\nCharizard @ Charizardite Y  \nAbility: Blaze  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Heat Wave  \n- Solar Beam  \n- Protect  \n- Air Slash  \n\n",
+  "p2": "Whimsicott @ Mental Herb  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 Spe  \nTimid Nature  \n- Protect  \n- Tailwind  \n- Moonblast  \n- Helping Hand  \n\nSinistcha @ Rocky Helmet  \nAbility: Hospitality  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Matcha Gotcha  \n- Rage Powder  \n- Trick Room  \n- Protect  \n\nDragonite @ Choice Band  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Dragon Claw  \n- Stomping Tantrum  \n- Iron Head  \n\nGengar @ Gengarite  \nAbility: Cursed Body  \nLevel: 50  \nEVs: 2 HP / 32 SpA / 32 Spe  \nTimid Nature  \n- Shadow Ball  \n- Sludge Bomb  \n- Protect  \n- Icy Wind  \n\nTyranitar @ Assault Vest  \nAbility: Sand Stream  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nAdamant Nature  \n- Rock Slide  \n- Knock Off  \n- Low Kick  \n- Ice Punch  \n\nRotom (Rotom-Wash) @ Sitrus Berry  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpA  \nModest Nature  \n- Hydro Pump  \n- Thunderbolt  \n- Will-O-Wisp  \n- Protect  \n\n"
+ },
+ "seed": 4801,
+ "choices": [],
+ "view": "p1",
+ "at": "preview",
+ "rules": "open",
+ "expect": {
+  "field.rules": "open",
+  "field.preview": true,
+  "field.turn": 0.0,
+  "field.weather": "",
+  "field.terrain": "",
+  "own:Garchomp.hp_frac": 1.0,
+  "own:Garchomp.status": "",
+  "own:Garchomp.item": "choicescarf",
+  "own:Garchomp.ability": "roughskin",
+  "opp:Tyranitar.hp_frac": 1.0,
+  "opp:Tyranitar.item": "assaultvest",
+  "opp:Tyranitar.ability": "sandstream",
+  "opp:Tyranitar.item_known": true,
+  "opp:Tyranitar.ability_known": true
+ }
+}
