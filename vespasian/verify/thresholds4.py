@@ -59,7 +59,7 @@ THRESHOLDS = MappingProxyType({
     # ---- dictionary and descriptions [C5, C14] -------------------------------------------------------------
     "4.21": _ro({"max_missing": 0, "min_spare_fraction": 0.20}),
     "4.22": _ro({"equal_fraction": 1.0}),
-    "4.23a": _ro({"model": "qwen3-embedding:0.6b", "model_id": "ac6da0dfba84"}),
+    "4.23a": _ro({"model": "qwen3-embedding:8b", "model_id": "64b933495768"}),
     "4.23b": _ro({"dim": 1024, "max_nonfinite": 0, "max_all_zero": 0}),
     "4.23c": _ro({"anchor": "choiceband", "closer": "choicespecs", "farther": "leftovers"}),
     "4.23d": _ro({"identical_loads": 2}),
