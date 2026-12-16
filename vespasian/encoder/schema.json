@@ -1,0 +1,3681 @@
+{
+ "constants": {
+  "damage_saturation": 4.0,
+  "facts": 288,
+  "joint_options": 676,
+  "moves": 4,
+  "preview_options": 90,
+  "slot_options": 26,
+  "tokens": 12
+ },
+ "dictionary_sha256": "8947c594463057852740a65f132adda51b081ebf75f5f95b8b1296fc510def2a",
+ "fields": [
+  {
+   "about": "current species (Mega form once Mega Evolved)",
+   "column": 0,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "species_known",
+   "name": "species",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "species"
+  },
+  {
+   "about": "held item ('' none: never held or removed)",
+   "column": 1,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "item",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "items"
+  },
+  {
+   "column": 2,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "item_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "column": 3,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "ability_known",
+   "name": "ability",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "abilities"
+  },
+  {
+   "column": 4,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "ability_known",
+   "name": "ability_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "about": "current types as shown",
+   "column": 5,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "type1",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "types"
+  },
+  {
+   "column": 6,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "type2",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "types"
+  },
+  {
+   "column": 7,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "status",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "status"
+  },
+  {
+   "about": "preview | active | bench (own: brought, not active) | fainted | not_brought (own: left behind) | off_field (opp: not on the field)",
+   "column": 8,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "state",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "state"
+  },
+  {
+   "about": "opponent: field (has been on the field) | brought (the brought count shows it must be) | unseen; own: ''",
+   "column": 9,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "seen",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "opp",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "seen"
+  },
+  {
+   "about": "field position of an active Pok\u00e9mon; '' otherwise",
+   "column": 10,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "active_pos",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "active_pos"
+  },
+  {
+   "column": 11,
+   "group": "mon",
+   "kind": "cat",
+   "marker": null,
+   "name": "side",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "side"
+  },
+  {
+   "about": "the Mega form the held stone gives",
+   "column": 12,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "mega_species",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "species"
+  },
+  {
+   "column": 13,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "mega_type1",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "types"
+  },
+  {
+   "column": 14,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "mega_type2",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "types"
+  },
+  {
+   "column": 15,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "mega_ability",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "abilities"
+  },
+  {
+   "column": 16,
+   "group": "mon",
+   "kind": "cat",
+   "marker": "item_known",
+   "name": "mega_ability_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "mon_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "about": "own: exact HP / max HP; opponent: the shown percentage / 100",
+   "column": 0,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "hp_frac",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 1,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 2,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 3,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 4,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 5,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 6,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_accuracy",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "stage / 6",
+   "column": 7,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "boost_evasion",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 8,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_hp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 9,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 10,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 11,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 12,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "current species' base stat / 255",
+   "column": 13,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "base_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 14,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_hp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 15,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 16,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 17,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 18,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "lowest value over every legal spread / 400",
+   "column": 19,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_lo_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 20,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_hp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 21,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 22,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 23,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 24,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest value over every legal spread / 400",
+   "column": 25,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "range_hi_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 26,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_hp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 27,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 28,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 29,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 30,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own exact stat (hp: max HP) / 400; 0 on opponent tokens",
+   "column": 31,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "own_stat_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 32,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "species_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 33,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "item_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 34,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "ability_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "the revealed-so-far record: shown to the other player",
+   "column": 35,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "item_revealed",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 36,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "ability_revealed",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 37,
+   "group": "mon",
+   "kind": "flag",
+   "marker": null,
+   "name": "is_mega",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 38,
+   "group": "mon",
+   "kind": "flag",
+   "marker": "item_known",
+   "name": "mega_stone",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own: the request offers Mega Evolution; opponent: holds a stone its form can use, not yet Mega, side's Mega unused, not fainted",
+   "column": 39,
+   "group": "mon",
+   "kind": "flag",
+   "marker": "item_known",
+   "name": "can_mega",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 40,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_hp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 41,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_atk",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 42,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_def",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 43,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_spa",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 44,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_spd",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 45,
+   "group": "mon",
+   "kind": "num",
+   "marker": "item_known",
+   "name": "mega_base_spe",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 46,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_substitute",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 47,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_confusion",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 48,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_taunt",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 49,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_encore",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 50,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_leechseed",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 51,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_yawn",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 52,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_disable",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 53,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_healblock",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 54,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_torment",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 55,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_focusenergy",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 56,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_saltcure",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "perish: count / 3; others 0 / 1",
+   "column": 57,
+   "group": "mon",
+   "kind": "num",
+   "marker": null,
+   "name": "vol_perish",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "mon_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "move",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "move_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 1,
+   "group": "move",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "move_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "move_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "column": 2,
+   "group": "move",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "type",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "move_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "types"
+  },
+  {
+   "column": 3,
+   "group": "move",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "category",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "move_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "category"
+  },
+  {
+   "column": 4,
+   "group": "move",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "target",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "move_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "move_target"
+  },
+  {
+   "about": "base power / 250",
+   "column": 0,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "power",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 1,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "accuracy",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 2,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "always_hits",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "priority / 7",
+   "column": 3,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "priority",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "crit ratio / 4",
+   "column": 4,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "crit_ratio",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "/ 10",
+   "column": 5,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "multihit_min",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 6,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "multihit_max",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 7,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "drain",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 8,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "recoil",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 9,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "heal",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 10,
+   "group": "move",
+   "kind": "num",
+   "marker": "move_known",
+   "name": "secondary_chance",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 11,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "self_switch",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 12,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "breaks_protect",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 13,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "ignore_ability",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 14,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_contact",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 15,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_sound",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 16,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_punch",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 17,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_bite",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 18,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_slicing",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 19,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_bullet",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 20,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_pulse",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 21,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_wind",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 22,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_protect",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 23,
+   "group": "move",
+   "kind": "flag",
+   "marker": "move_known",
+   "name": "flag_powder",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "own: PP left / max as last shown; 1 when not yet shown",
+   "column": 24,
+   "group": "move",
+   "kind": "num",
+   "marker": null,
+   "name": "pp_frac",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 25,
+   "group": "move",
+   "kind": "flag",
+   "marker": null,
+   "name": "disabled",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "used in front of the other player (the revealed-so-far record)",
+   "column": 26,
+   "group": "move",
+   "kind": "flag",
+   "marker": null,
+   "name": "revealed",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 27,
+   "group": "move",
+   "kind": "flag",
+   "marker": null,
+   "name": "move_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "move_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "field",
+   "kind": "cat",
+   "marker": null,
+   "name": "weather",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "none",
+   "tensor": "field_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "weather"
+  },
+  {
+   "column": 1,
+   "group": "field",
+   "kind": "cat",
+   "marker": null,
+   "name": "terrain",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "none",
+   "tensor": "field_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "terrain"
+  },
+  {
+   "about": "the game's team-sheet rules flag",
+   "column": 2,
+   "group": "field",
+   "kind": "cat",
+   "marker": null,
+   "name": "rules",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "none",
+   "tensor": "field_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "rules"
+  },
+  {
+   "column": 3,
+   "group": "field",
+   "kind": "cat",
+   "marker": null,
+   "name": "regulation",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "none",
+   "tensor": "field_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "regulation"
+  },
+  {
+   "column": 4,
+   "group": "field",
+   "kind": "cat",
+   "marker": null,
+   "name": "mechanic",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "none",
+   "tensor": "field_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "mechanic"
+  },
+  {
+   "about": "turn / 150; 0 at team preview",
+   "column": 0,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "turn",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 1,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "preview",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 2,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "trick_room",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 3,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "gravity",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 4,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "magicroom",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 5,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "wonderroom",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "none",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 6,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "tailwind_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 7,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "tailwind_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 8,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "reflect_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 9,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "reflect_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 10,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "lightscreen_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 11,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "lightscreen_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 12,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "auroraveil_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 13,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "auroraveil_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 14,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "safeguard_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 15,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "safeguard_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 16,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "mist_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 17,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "mist_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 18,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "stealthrock_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 19,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "stealthrock_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "layers / 3",
+   "column": 20,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "spikes_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "layers / 3",
+   "column": 21,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "spikes_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "layers / 2",
+   "column": 22,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "toxicspikes_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "layers / 2",
+   "column": 23,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "toxicspikes_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 24,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "stickyweb_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 25,
+   "group": "field",
+   "kind": "num",
+   "marker": null,
+   "name": "stickyweb_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 26,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "mega_used_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 27,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "mega_used_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 28,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "mega_available_own",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 29,
+   "group": "field",
+   "kind": "flag",
+   "marker": "mega_available_opp_known",
+   "name": "mega_available_opp",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 30,
+   "group": "field",
+   "kind": "flag",
+   "marker": null,
+   "name": "mega_available_opp_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "opp",
+   "tensor": "field_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "group",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "fact_group"
+  },
+  {
+   "column": 1,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "attacker",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 2,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "target",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 3,
+   "group": "fact",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 4,
+   "group": "fact",
+   "kind": "cat",
+   "marker": "move_known",
+   "name": "move_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "column": 5,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "target_status",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "target_status"
+  },
+  {
+   "about": "'' the field as it stands; place: a bench Pok\u00e9mon placed in a field position; mega: a Pok\u00e9mon Mega Evolved in a field position",
+   "column": 6,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "whatif",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "whatif"
+  },
+  {
+   "about": "the field position of the what-if placement",
+   "column": 7,
+   "group": "fact",
+   "kind": "cat",
+   "marker": null,
+   "name": "whatif_pos",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "active_pos"
+  },
+  {
+   "column": 8,
+   "group": "fact",
+   "kind": "cat",
+   "marker": "known",
+   "name": "kind",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "side": "both",
+   "tensor": "fact_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "fact_kind"
+  },
+  {
+   "column": 0,
+   "group": "fact",
+   "kind": "flag",
+   "marker": null,
+   "name": "move_known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "closed sheets: 0 when the fact depends on an unrevealed opponent detail (its values then read neutral)",
+   "column": 1,
+   "group": "fact",
+   "kind": "flag",
+   "marker": null,
+   "name": "known",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "the calculator's 'not computed' marker [C12]",
+   "column": 2,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "not_computed",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "guaranteed range, lowest damage / the target's max HP (opponent target: / the highest max HP over legal spreads); saturates at 4",
+   "column": 3,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "dmg_lo",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "highest damage / max HP (opponent target: / the lowest max HP over legal spreads)",
+   "column": 4,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "dmg_hi",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 5,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "crit_lo",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 6,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "crit_hi",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "the values after Showdown's damage step are known (own target)",
+   "column": 7,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "dealt_known",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 8,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "dealt_lo",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 9,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "dealt_hi",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 10,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "certain_ko",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 11,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "possible_ko",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 12,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "prob_known",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 13,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "p_certain_ko",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 14,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "p_possible_ko",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 15,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "accuracy",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 16,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "always_hits",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "about": "type effectiveness exponent (2 = x4, -1 = x0.5)",
+   "column": 17,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "type_mod",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    -4.0,
+    4.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 18,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "faster_known",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 19,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "p_faster",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 20,
+   "group": "fact",
+   "kind": "num",
+   "marker": "known",
+   "name": "p_slower",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 21,
+   "group": "fact",
+   "kind": "flag",
+   "marker": "known",
+   "name": "multi_hit",
+   "name_id": false,
+   "observed": true,
+   "opp_detail": true,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "both",
+   "tensor": "fact_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "kind",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "opt_kind"
+  },
+  {
+   "about": "the token standing in this field slot",
+   "column": 1,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "actor",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 2,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "move",
+   "name_id": true,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 1,
+   "version": 1,
+   "vocab": "moves"
+  },
+  {
+   "column": 3,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "move_vec",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "desc_vectors"
+  },
+  {
+   "about": "the token at the chosen target location, if any",
+   "column": 4,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "target",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 5,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "target_code",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "target_code"
+  },
+  {
+   "column": 6,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "switch_in",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "about": "the option's fact rows (its move against each foe it can hit)",
+   "column": 7,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "fact_link1",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "fact_row"
+  },
+  {
+   "column": 8,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "fact_link2",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "both",
+   "tensor": "sopt_cat",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "fact_row"
+  },
+  {
+   "column": 0,
+   "group": "option",
+   "kind": "flag",
+   "marker": null,
+   "name": "mega",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "side": "own",
+   "tensor": "sopt_num",
+   "unknown_value": 0.0,
+   "version": 1
+  },
+  {
+   "column": 0,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "a",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "joint",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "sopt_index"
+  },
+  {
+   "column": 1,
+   "group": "option",
+   "kind": "cat",
+   "marker": null,
+   "name": "b",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "joint",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "sopt_index"
+  },
+  {
+   "column": 0,
+   "group": "preview",
+   "kind": "cat",
+   "marker": null,
+   "name": "lead1",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "preview_opt",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 1,
+   "group": "preview",
+   "kind": "cat",
+   "marker": null,
+   "name": "lead2",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "preview_opt",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 2,
+   "group": "preview",
+   "kind": "cat",
+   "marker": null,
+   "name": "back1",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "preview_opt",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  },
+  {
+   "column": 3,
+   "group": "preview",
+   "kind": "cat",
+   "marker": null,
+   "name": "back2",
+   "name_id": false,
+   "observed": false,
+   "opp_detail": false,
+   "side": "own",
+   "tensor": "preview_opt",
+   "unknown_value": 0,
+   "version": 1,
+   "vocab": "token"
+  }
+ ],
+ "schema_version": 1,
+ "tensors": {
+  "fact_cat": {
+   "dtype": "int64",
+   "group": "fact",
+   "rows_mask": "fact_mask",
+   "shape": [
+    288,
+    9
+   ]
+  },
+  "fact_mask": {
+   "dtype": "bool",
+   "mask": true,
+   "shape": [
+    288
+   ]
+  },
+  "fact_num": {
+   "dtype": "float32",
+   "group": "fact",
+   "rows_mask": "fact_mask",
+   "shape": [
+    288,
+    22
+   ]
+  },
+  "field_cat": {
+   "dtype": "int64",
+   "group": "field",
+   "shape": [
+    1,
+    5
+   ]
+  },
+  "field_num": {
+   "dtype": "float32",
+   "group": "field",
+   "shape": [
+    1,
+    31
+   ]
+  },
+  "joint": {
+   "dtype": "int64",
+   "group": "option",
+   "rows_mask": "joint_mask",
+   "shape": [
+    676,
+    2
+   ]
+  },
+  "joint_mask": {
+   "dtype": "bool",
+   "mask": true,
+   "shape": [
+    676
+   ]
+  },
+  "mon_cat": {
+   "dtype": "int64",
+   "group": "mon",
+   "shape": [
+    12,
+    17
+   ]
+  },
+  "mon_num": {
+   "dtype": "float32",
+   "group": "mon",
+   "shape": [
+    12,
+    58
+   ]
+  },
+  "move_cat": {
+   "dtype": "int64",
+   "group": "move",
+   "rows_mask": "move_mask",
+   "shape": [
+    12,
+    4,
+    5
+   ]
+  },
+  "move_mask": {
+   "dtype": "bool",
+   "mask": true,
+   "shape": [
+    12,
+    4
+   ]
+  },
+  "move_num": {
+   "dtype": "float32",
+   "group": "move",
+   "rows_mask": "move_mask",
+   "shape": [
+    12,
+    4,
+    28
+   ]
+  },
+  "preview_mask": {
+   "dtype": "bool",
+   "mask": true,
+   "shape": [
+    90
+   ]
+  },
+  "preview_opt": {
+   "dtype": "int64",
+   "group": "preview",
+   "rows_mask": "preview_mask",
+   "shape": [
+    90,
+    4
+   ]
+  },
+  "sopt_cat": {
+   "dtype": "int64",
+   "group": "option",
+   "rows_mask": "sopt_mask",
+   "shape": [
+    2,
+    26,
+    9
+   ]
+  },
+  "sopt_mask": {
+   "dtype": "bool",
+   "mask": true,
+   "shape": [
+    2,
+    26
+   ]
+  },
+  "sopt_num": {
+   "dtype": "float32",
+   "group": "option",
+   "rows_mask": "sopt_mask",
+   "shape": [
+    2,
+    26,
+    1
+   ]
+  }
+ },
+ "vocabs": {
+  "abilities": {
+   "dictionary": "abilities"
+  },
+  "active_pos": [
+   "",
+   "a",
+   "b"
+  ],
+  "category": [
+   "",
+   "Physical",
+   "Special",
+   "Status"
+  ],
+  "desc_vectors": {
+   "size": "rows of data/desc-vectors.npy + 1"
+  },
+  "fact_group": [
+   "",
+   "active",
+   "theirToMyBench",
+   "myToTheirNonActive",
+   "preview",
+   "ownMega",
+   "theirMega"
+  ],
+  "fact_kind": [
+   "",
+   "damage",
+   "immune",
+   "nodamage",
+   "cannot",
+   "mixed"
+  ],
+  "fact_row": {
+   "size": 289
+  },
+  "items": {
+   "dictionary": "items"
+  },
+  "mechanic": {
+   "dictionary": "mechanic"
+  },
+  "move_target": [
+   "",
+   "normal",
+   "any",
+   "self",
+   "allAdjacentFoes",
+   "allAdjacent",
+   "adjacentAlly",
+   "adjacentAllyOrSelf",
+   "adjacentFoe",
+   "all",
+   "allySide",
+   "foeSide",
+   "allies",
+   "allyTeam",
+   "randomNormal",
+   "scripted"
+  ],
+  "moves": {
+   "dictionary": "moves"
+  },
+  "opt_kind": [
+   "",
+   "move",
+   "switch",
+   "pass"
+  ],
+  "regulation": {
+   "dictionary": "regulation"
+  },
+  "rules": [
+   "",
+   "open",
+   "closed"
+  ],
+  "seen": [
+   "",
+   "field",
+   "brought",
+   "unseen"
+  ],
+  "side": [
+   "",
+   "own",
+   "opp"
+  ],
+  "sopt_index": {
+   "size": 26
+  },
+  "species": {
+   "dictionary": "species"
+  },
+  "state": [
+   "",
+   "preview",
+   "active",
+   "bench",
+   "fainted",
+   "not_brought",
+   "off_field"
+  ],
+  "status": [
+   "",
+   "brn",
+   "par",
+   "slp",
+   "frz",
+   "psn",
+   "tox"
+  ],
+  "target_code": [
+   "",
+   "auto",
+   "foe",
+   "ally",
+   "self",
+   "foe_empty",
+   "ally_empty"
+  ],
+  "target_status": [
+   "",
+   "seen",
+   "brought",
+   "unseen"
+  ],
+  "terrain": [
+   "",
+   "electricterrain",
+   "grassyterrain",
+   "mistyterrain",
+   "psychicterrain"
+  ],
+  "token": {
+   "size": 13
+  },
+  "types": {
+   "dictionary": "types"
+  },
+  "weather": [
+   "",
+   "sunnyday",
+   "raindance",
+   "sandstorm",
+   "snowscape",
+   "desolateland",
+   "primordialsea",
+   "deltastream"
+  ],
+  "whatif": [
+   "",
+   "place",
+   "mega"
+  ]
+ }
+}

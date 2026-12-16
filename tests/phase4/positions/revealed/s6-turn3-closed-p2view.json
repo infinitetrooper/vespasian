@@ -1,0 +1,49 @@
+{
+ "name": "s6-turn3-closed-p2view",
+ "about": "Closed sheets, turn 3 from p2's side: Toxic Orb poisoned Hydreigon (item known); Levitate has not shown itself.",
+ "kinds": [
+  "item_activates",
+  "nothing_early"
+ ],
+ "teams": {
+  "p1": "Pawmot @ Sitrus Berry  \nAbility: Volt Absorb  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Nuzzle  \n- Fake Out  \n- Close Combat  \n- Protect  \n\nGyarados @ Flame Orb  \nAbility: Intimidate  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Protect  \n- Waterfall  \n- Dragon Dance  \n- Thunder Wave  \n\nHydreigon @ Toxic Orb  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 32 SpA / 2 Spe  \nModest Nature  \n- Protect  \n- Dark Pulse  \n- Draco Meteor  \n- Tailwind  \n\nGlimmora @ Focus Sash  \nAbility: Toxic Debris  \nLevel: 50  \nEVs: 32 HP / 32 SpA / 2 Spe  \nModest Nature  \n- Toxic Spikes  \n- Protect  \n- Power Gem  \n- Sludge Bomb  \n\nTalonflame @ Sharp Beak  \nAbility: Gale Wings  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Tailwind  \n- Brave Bird  \n- Protect  \n- Will-O-Wisp  \n\nMeowstic @ Light Clay  \nAbility: Prankster  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpD  \nCalm Nature  \n- Reflect  \n- Light Screen  \n- Fake Out  \n- Protect  \n\n",
+  "p2": "Rotom-Wash @ Sitrus Berry  \nAbility: Levitate  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Night Shade  \n- Protect  \n- Will-O-Wisp  \n- Hydro Pump  \n\nSnorlax @ Leftovers  \nAbility: Thick Fat  \nLevel: 50  \nEVs: 32 HP / 32 Def / 2 SpD  \nRelaxed Nature  \n- Protect  \n- Body Slam  \n- Curse  \n- Yawn  \n\nGarchomp @ Choice Scarf  \nAbility: Rough Skin  \nLevel: 50  \nEVs: 2 HP / 32 Atk / 32 Spe  \nJolly Nature  \n- Earthquake  \n- Dragon Claw  \n- Rock Slide  \n- Stomping Tantrum  \n\nDragonite @ Lum Berry  \nAbility: Inner Focus  \nLevel: 50  \nEVs: 32 HP / 32 Atk / 2 Spe  \nAdamant Nature  \n- Extreme Speed  \n- Protect  \n- Dragon Claw  \n- Fire Punch  \n\nSinistcha @ Rocky Helmet  \nAbility: Hospitality  \nLevel: 50  \nEVs: 32 HP / 16 Def / 18 SpD  \nRelaxed Nature  \n- Matcha Gotcha  \n- Rage Powder  \n- Trick Room  \n- Protect  \n\nPelipper @ Damp Rock  \nAbility: Drizzle  \nLevel: 50  \nEVs: 32 HP / 2 Def / 32 SpA  \nModest Nature  \n- Hurricane  \n- Protect  \n- Tailwind  \n- Hydro Pump  \n\n"
+ },
+ "seed": 41,
+ "choices": [
+  [
+   "p1",
+   "team 1234"
+  ],
+  [
+   "p2",
+   "team 2134"
+  ],
+  [
+   "p1",
+   "move nuzzle 2, move protect"
+  ],
+  [
+   "p2",
+   "move yawn 1, move protect"
+  ],
+  [
+   "p1",
+   "move nuzzle 1, switch 3"
+  ],
+  [
+   "p2",
+   "move curse, move nightshade 1"
+  ]
+ ],
+ "view": "p2",
+ "at": {
+  "turn": 3
+ },
+ "rules": "closed",
+ "expect": {
+  "opp:Hydreigon.item_known": true,
+  "opp:Hydreigon.item": "toxicorb",
+  "opp:Hydreigon.ability_known": false
+ }
+}

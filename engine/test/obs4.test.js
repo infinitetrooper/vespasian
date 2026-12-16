@@ -133,3 +133,29 @@ test('the observer reads no battle object and no simulator internals', () => {
 		assert.doesNotMatch(src, /\.battle\b|sim\/battle|factInput|readState/, `${f} reaches into the battle`);
 	}
 });
+
+test('own Pokémon left behind at team preview keep the stats and max HP the preview request showed', () => {
+	const rows = play({n: 6});
+	const first = rows[0].obs;
+	const later = rows.find(r => !r.obs.preview);
+	assert.ok(later, 'a turn decision');
+	const left = later.obs.own.filter(m => !m.brought);
+	assert.equal(left.length, 2);
+	for (const m of left) {
+		const atPreview = first.own.find(x => x.key === m.key);
+		assert.ok(m.stats && m.maxhp, `${m.name} keeps its stats`);
+		assert.deepEqual(m.stats, atPreview.stats);
+		assert.equal(m.maxhp, atPreview.maxhp);
+	}
+});
+
+test('a cosmetic form is given as its base species (the dictionary has no entry for the form itself)', () => {
+	const {Observer4} = require('../src/obs4');
+	const {Teams} = require('pokemon-showdown');
+	const ob = new Observer4('p1', {rules: 'open'});
+	const team = Teams.pack(Teams.import('Furfrou-Dandy @ Leftovers\nAbility: Fur Coat\nLevel: 50\n- Protect\n'));
+	ob.update(['|player|p1|P1||', '|player|p2|P2||', `|showteam|p2|${team}`, '|poke|p2|Furfrou-Dandy, L50, M|']);
+	const obs = ob.observe({teamPreview: true, side: {pokemon: []}}, {facts: null});
+	assert.equal(obs.opp[0].species, 'furfrou');
+	assert.equal(obs.opp[0].name, 'Furfrou-Dandy');
+});
