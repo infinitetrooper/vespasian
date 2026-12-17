@@ -164,7 +164,7 @@ All new product code is in `vespasian/league/` (Python); nothing in `engine/`, `
 | `purity.py` | 6.6, 6.13 | `TRAINABLE`, `NEVER_TRAINED`, `PurityError`, `assert_trainable`, `training_positions(game)`, `TrainingFeed` |
 | `play.py` | 6.1, 6.3, 6.6 | `ForwardCounter`, `teams_for_seeds(seeds, pool=None)`, `play_games(a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool)`, `play_one_game(version_path, opponent, seed)` |
 | `report.py` | 6.14 | `WeeklyReports(dir, every_days=7)` with `tick(status, run_time_s)`, `reports`, `to_json` / `from_json` |
-| `loop.py` | 6.7b, 6.8, 6.11b, 6.15e | after the parts: the league loop over two small protocols, a **Trainer** (`train_updates(n)`, `snapshot()`, `pause()`, `resume()`, `load(weights, optimizer_state)`, `set_hparams(lr, entropy_coef)`, `state()`) and a **Player** (`play.play_games`), so its bookkeeping is tested with a scripted trainer and player before any real run; adapters: the stand-in (Phase 2's runner) now, Phase 5's trainer after integration |
+| `loop.py` | 6.7b, 6.8, 6.11b, 6.15e | after the parts: the league loop over two small protocols, a **Trainer** (`train_updates(n)`, `snapshot()`, `pause()`, `resume()`, `load(weights, optimizer_state)`, `set_hparams(lr, entropy_coef)`, `state()`; added in the after step: a `paused` attribute, `add_opponent(version, path)` and `restore(state)`) and a **Player** (`play.play_games`), so its bookkeeping is tested with a scripted trainer and player before any real run; adapters: the stand-in (Phase 2's runner) now, Phase 5's trainer after integration |
 
 ### Verify entry point (after the parts)
 
@@ -220,6 +220,68 @@ No part imports another part's module: `test_play.py` builds its two-pair schedu
   - `cargo test --release --locked --offline -j 2` on `calc/`: all 18 tests pass;
   - `python -I tools/phase0/verify_phase0.py`: pass.
 - One note on the "is the speed check running?" test: `pgrep -fl "throughput|vespasian.bench"` also matches other agents' pytest commands that merely name `test_throughput.py` in their arguments (Phase 5's worktree did so during this setup). Such a match is not Phase 3's speed check; the build treats only a running `vespasian.bench` / throughput program, or a `runs/QUIET-*` file, as the signal to wait.
+
+## After the parts: what was built (2026-12-18)
+
+All of it in `wip/phase-6` (worktree `.cache/worktrees/p6`), tests written first and seen to fail before the code existed (each new module was moved away and its tests run: `test_loop.py` 18 failed, `test_verify_cli6.py` 6 failed and 8 errors, `test_standin.py` 2 failed).
+
+1. **Merge.** Parts A, B and C merged without conflicts (merge commits 03df7ce, e27a481, 85a5fda). Four small interface changes were made for the loop (decisions.md, row "Phase 6 parts merged"): the gate check takes its pair count as a keyword (500 in every formal check), the not-a-number guard can count a trigger for a trainer that undoes a bad update itself, the rating store can be rebuilt from its JSON, and `play_games(..., record=True)` now reports for every game the seed the engine actually built the battle from and whether the two teams it actually played are the scheduled ones.
+2. **The league loop** (`vespasian/league/loop.py`, tests `tests/phase6/test_loop.py`, 18 tests with a scripted trainer and a scripted player): train K updates, pause, gate check, the challenger's two yardstick measurements, the state machine's actions (promote with top-choice and reference games and a joint rating refit, step down, roll back, stop with the plateau summary), the weekly report, all kept in one file (`league.json`) written atomically at the end of every check. A crash at any point resumes cleanly; an interrupted check is replayed from the first game of its schedule with the same challenger. Every logged game is checked against its schedule (a difference stops the loop), and the trainer's training data is checked at every commit (any evaluation game or schedule seed in it stops the loop). Also in loop.py: 6.8's judge (`judge_6_8`), 6.3's same-versus-same (`same_vs_same`) and 6.9's worst-case measurement (`measure_gate_cost`), and a small command line (`python -m vespasian.league.loop status|continue <run folder>`).
+3. **The stand-in trainer** (`vespasian/league/standin.py`, tests `tests/phase6/test_standin.py`): the loop's trainer protocol on Phase 2's actor, trajectory builder and PPOTrainer, in one process, with the league's opponent mix, generated teams from the top-25 pool and training seeds only.
+4. **A scripted trainer and player for verify** (`vespasian/league/scripted.py`): the checks judged on the loop's bookkeeping alone (6.7b, 6.11b, 6.15e's replay) run on them inside `verify`, as the fast tests do with their own copy.
+5. **The verify entry point** (`vespasian/verify/phase6.py`, wired into `python -m vespasian.verify phase-6`, tests `tests/phase6/test_verify_cli6.py`, 14 tests): `--list` gives exactly this report's 44 ids, none "not built yet"; `--dev` writes `runs/phase-6/dev/verify.json` marked `"formal": false` and registers its seeds; a formal call is refused while the model is the stand-in, without `calc/manifest.json`, without K from 5.11, on a reused seed or with attempts used up.
+
+**Bugs found while building and fixed** (each would have given wrong results without any test failing before):
+- The games' "logged" seeds were copied from the schedule, so 6.15e could not fail. Now the engine's own record is used. Writing an engine test for it (`test_recorded_games_carry_the_engines_seed_and_teams`) then showed that the team comparison failed on every real game: the generator writes move IDs ("highhorsepower"), the engine's record writes names ("HighHorsepower"). Teams are now compared as Showdown IDs (with a unit test that a different item or spread still differs).
+- The previous best's optimiser state was deleted before the check's commit; a crash in between would have left a run whose best could no longer be rolled back to. Files are now removed only after the commit.
+- After a rollback the stand-in trainer would have trained on buffered games played by the rolled-back weights. Loading new weights now drops them.
+
+## Stand-ins used until integration
+
+Every check runs now; the ones whose real version needs Phase 5 run on a stand-in and say so in `verify.json` ("integration") and in `phase6.INTEGRATION`:
+
+| Check | Now | After integration |
+|---|---|---|
+| 6.1d, 6.6c | Phase 6's forward-pass counter, 2 pairs, stand-in model | a full 1,000-game check / yardstick measurement with 5.12's counter (formal) |
+| 6.3 | stand-in model (tiny in development, standard formally) | a Phase 5 checkpoint, 5 checks of 1,000 games (proof run) |
+| 6.4a, 6.4b, 6.4d, 6.5d, 6.12 | stand-in model (golden fixture: tiny stand-in, 821,977 bytes) | re-run on Phase 5's model; golden fixture rebuilt at its smallest configuration |
+| 6.5c, 6.6b, 6.13c, 6.15f in the loop | the stand-in trainer's training-data counts | Phase 5's trainer's |
+| 6.6a, 6.8, 6.13d, 6.15e (engine part) | a tiny loop (at most 7 minutes plus its last check) on the stand-in trainer | the 3-hour proof run with Phase 5's trainer |
+| 6.9 | arithmetic only | timed formally at K from 5.11, started cool and alone |
+| 6.15d | the final schedule's fingerprint | used by Phase 5's learning proofs |
+
+The integration step must also give `vespasian.selfplay.kfix` a K record path (`K_PATH` or `K_RECORD`) or set `VESPASIAN_K_RECORD`: Phase 5 does not define one yet, and the formal call refuses to start without K.
+
+## Development results (information only; nothing here is a formal result)
+
+All development runs used registered seeds (appended to the main checkout's `runs/phase-6/seeds-dev.jsonl` and to this worktree's), one game in flight through the frozen bridge, at most 2 processes, each started only after the quiet checks (no `runs/QUIET-*` file and no speed-check process, twice in a row, 60 s apart).
+
+- **Tiny 6.3** (run seed 1392757308; one check of 10 pairs = 20 games, tiny stand-in against itself, 14 s): 11 of 20 = 55.0%, which "promotes" at this size. At 20 games one result has a margin of error of about ±22 points, so neither the band nor "never promoted" can be judged here; the full `--dev` call's 6.3 gave 13 of 20 (65%). Both are inside what chance gives at 20 games; the formal check plays 5 x 1,000 games. (Self-review below adds a larger development run of this.)
+- **Tiny 6.8** (run seed 775224375, loop seed 984766147 derived from it; at most 7 minutes of loop, then its last check): 8 checks in 381 s, 16 learner updates from 93 training games (75 self-play, 18 against V0 = exactly 1 in 5), 1 step-down at the 6th failed check, 1 promotion (V1 at check 8, rated +226 over V0), 78 evaluation games logged, all 78 on their schedule (engine seed and teams), 0 evaluation games and 0 schedule seeds in the training data.
+- **Full `python -m vespasian.verify phase-6 --dev`** (run seed 2117765731, `runs/phase-6/dev/verify.json`): 42 of 43 checks pass; `reg` fails only on Phase 3's 6 known Node failures (below). Its loop (6.8): 11 checks in 400 s, 22 updates, 133 training games (26 against past versions), 2 promotions (V1 +55, V2 +153 over V0), 112 evaluation games all on schedule, training-data counts 0 for every evaluation kind. 6.2a at its full formal count: promoted in 0.081% at 50%, 51.4% at 55%, 99.935% at 60%; 6.2b: 3.1% by formula and by simulation. 6.5b counts by learner win rate (low to high): 996, 597, 318, 68, 21. 6.12: 5 of 5 for the loss and for a gradient, alert at the 3rd trigger. 6.4d: 821,977 bytes, outputs identical, one full game played.
+- **The whole fast suite** (run inside that call as `reg`, 2 processes at most: pytest in one process, `node --test --test-concurrency=2`, `cargo test -j 2 --offline`, the Phase 0 script; 24 minutes on a machine shared with Phase 3's formal run and other agents, so the 5-minute target is not judged here): pytest **695 passed, 0 failed** (the 540 earlier tests plus Phase 6's 155); Node 380 tests, **373 passed, 6 failed, 1 skipped**, the 6 being exactly Phase 3's known ones in this branch (3.8 x3, 3.1c, 3.13b x2; none is Phase 6's); cargo all 18 passed; the Phase 0 script passed. `reg` therefore reads "fail" in a development call of this branch and will pass once Phase 3's work is in `main`.
+- `tests/phase6` holds 155 tests: the parts' (gate 20, gate statistics 6, schedules 10, state 16, rating 7, cost 4, summary 6, versions 13, mix 11, guard 5, purity 9, play 8 with the two new engine-record tests, report 3, thresholds 3), the loop's 18, the stand-in trainer's 2 and the verify entry point's 14; all pass.
+
+## What remains for the formal and proof runs
+
+- **Integration (after Phase 5 is merged):** model_api re-pointed to Phase 5's model; golden fixture rebuilt; 5.12's counter; a Phase 5 trainer adapter in place of `standin.py` (same protocol: `paused`, `train_updates`, `snapshot`, `pause`, `resume`, `load`, `set_hparams`, `add_opponent`, `state` with `feed_counts` and `schedule_seeds_in_training`, `restore`); K's record path; then 6.4 re-run on the real model. Phase 5's trainer must draw every training seed from `schedule.training_seed` for 6.15f to hold in its games.
+- **Formal call** (after Phase 3 commits and Phases 5 and 6 are in `main`): `python -m vespasian.verify phase-6` on fresh seeds, every check at its formal count, 6.9's timed measurement first, started cool and alone.
+- **Proof runs:** 6.3 (5 checks of 1,000 games) and 6.8 (at most 3 hours on the top-25 pool, K for a check about every 15 minutes, at least 3 promotions, V3 above V0 against the random bot and in rating).
+- **Cleanup:** `runs/phase-6/` in this worktree and in the main checkout (the development seed register included) after the formal run.
+
+## Self-review of the silent-bug areas (2026-12-18)
+
+What was checked for wrong numbers that no test would catch, and what was found:
+
+- **Who a score belongs to.** Every evaluation game's score is side A's, read from side A's seat (`reward_for(result, seat_of["A"])`), and in every call the loop makes side A is the version being measured (the challenger in gate and yardstick games, the promoted version in top-choice and reference games); the rating rows carry the same orientation (`a` = the measured version). Checked by reading `play.py`, `loop.py` and `rating.py` together. Also checked on the engine: the tiny stand-in against itself over 3 checks of 100 pairs (600 games, registered seed 964770020, information only) scored 50.5%, 51.0% and 46.0% (49.2% in all), none promoted: no seat or side bias.
+- **The gate's numbers.** Exact fractions at 550 / 549.5 and 450 / 449.5 of 1,000 (6.1a); A7's choice spot-checked by hand (league 40: V0, V8, V17, V25, V33 and V34-V38); older versions only after the best passes; a development check plays the first pairs of the same schedule, and only a development call can pass fewer than 500 pairs.
+- **The state machine.** The plan's numbers reproduced by scripted outcomes inside verify (6.7a, 6.10, 6.11a): stop at exactly the 12th failure, step-down at exactly the 6th with both values halved, never a 4th, rollback at two checks in a row below 45% and not at exactly 45.0%, nothing reset by step-downs or rollbacks, counts kept across a restart.
+- **The schedule really played.** Found that the "logged" seeds were copies of the schedule (6.15e could not fail); now the engine's own record is compared, which then exposed the ID-versus-name team comparison bug (fixed, with tests). In the development loops 78 and 112 of 78 and 112 evaluation games matched their schedule.
+- **Rollback.** Weights byte-identical and the best's optimiser state restored, the current learning rate and exploration bonus applied after (6.11b); found and fixed the crash window in which the best's optimiser state could be deleted, and the stale buffered games after a rollback.
+- **Training data.** Training-game counts are taken only when a game's samples actually reach the training data; the past-version share in the loops was exactly 1 in 5 (18 of 93, 26 of 133); evaluation games run on their own bridge while the trainer is paused and its bridge stopped, so they cannot reach the training program; every training seed came from `training_seed` (0 schedule seeds in 133 games).
+- **Ratings.** Each stored rating equals an independent refit of all stored results (test and 6.13b); reference games against V5 and V15 are played only by later versions; references never change.
+- **Run time.** The loop's clock counts only its own run time, which the weekly report and the 3-hour limit use; a run stops before a check that would cross the limit.
+- **Not checkable now:** Phase 5's trainer drawing its seeds from `training_seed` (an integration item above), and the K record path (refused, not guessed).
 
 ## Exit criteria, cleanup and named exceptions
 
