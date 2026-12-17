@@ -1,0 +1,203 @@
+# Phase 5 verification: full model and PPO in the real setup; second learning proof
+
+Branch `wip/phase-5` (made from `wip/phase-4` at 61c5b91), worktree `.cache/worktrees/p5`.
+
+## How this phase is being built (read this first)
+
+This phase is **built ahead**, alongside Phase 3's clean formal run, which is using the machine. While that run is on:
+
+- Every test and run here uses **at most 2 processes** (pytest without parallel workers, `node --test --test-concurrency=2`, `cargo -j 2`, at most 2 game workers), and at most 1 for anything over a minute. Before anything that runs more than a few seconds, the build waits while a `runs/QUIET-*` file exists or a throughput benchmark is running.
+- **No formal check, no timed pass/fail check and no proof-of-concept run is run now.** 5.3 (30 minutes of speed), 5.4 (10 minutes, closed sheets), 5.5 (the learning proof, up to 12 hours per attempt), 5.10 (the full-pool check, 3 hours per attempt) and the formal `verify phase-5` run later, after Phase 3 commits its formal pass (which writes `calc/manifest.json`) and Phase 4's formal run. Until then the build gets each of them ready and proves it with a tiny development version of a few minutes (`--dev`).
+- Timings measured now are **information only**: the machine is shared, so they say nothing about pass or fail.
+- Who runs what (user decision, "Sonnet/Opus split"): the model and PPO (5.1, 5.2), check 5.12 and the picking of settings are built and judged on Opus; 5.3 and 5.4 (and the development runs) are run on Sonnet.
+
+## What this phase is for (in plain English)
+
+Phase 2 showed that a small model can learn to beat simple bots on a tiny setup. This phase does the same with the real thing: the full-size model (about 5 million numbers), the full inputs (every fact the calculator gives, descriptions of moves, abilities and items), generated teams, and the real game workers sending their positions as compact arrays from the Rust encoder. It checks that this real system is fast enough (5.3), works with hidden team sheets (5.4), learns (5.5 to 5.9), also learns on the full 100-Pokémon pool (5.10), and never looks ahead in a game (5.12). It also fixes K, how many learner updates pass between Phase 6's gates (5.11).
+
+## Goals (copied from implementation-plan.md, Phase 5)
+
+**Risk retired:** that the real-size system (about 5M parameters, full inputs with facts, generated teams, central batched inference) is too slow or doesn't learn, even though the thin slice did.
+
+**Depends on:** Phases 2, 3, 4; B5 (the worker count and transport from 0.13; 2 PPO passes), B8 (the operating point from 0.12), B6, B7 amended (the verified Rust calculator; if caching is on, the 1-in-1,000 uncached audit of 3.18 runs in every training run from here on and a difference stops that run); A5, A6; C5, C6, C8, C9, C19, C20.
+
+| Goal | Verification (pass/fail) |
+|---|---|
+| 5.1 Model as specified | Parameter count about 5M (4.5–5.5M) [B6]. Outputs: policy and value under those names, plus the opponent-action prediction [C9]. One value for the position, between 0 and 1; no per-option win chance [C8]. Compact input: 12 Pokémon tokens + field + a few fact tokens. Each legal option is scored from its Pokémon, its move's properties and description vector, its target and that option's facts; a pair's score is the two option scores plus a small interaction term; preview scores the 90 options from the 6 own Pokémon [A5, C6]. Description vectors are squeezed by a small learned layer inside the model [C5]. Masking exact (illegal pairs probability 0). Shuffling move order and slot order leaves every action's probability unchanged (≤ 1e-4). Forward and backward pass unit tests. |
+| 5.2 Batched inference is correct | Output for a position is the same alone or inside a batch of 512 (difference ≤ 1e-4, or ≤ 1e-2 at half precision). No reply ever goes to the wrong game (1,000,000 requests, each checked by ID). |
+| 5.3 End-to-end speed with the learner running | Run at the B8 operating point with the B5 worker count and transport and 2 PPO passes (all asserted equal to the values recorded in 0.12 and 0.13). Sustained 30 minutes: decisions per second ≥ 0.70 × E₀. Memory < 12 GB and flat (growth < 5% over the last 20 minutes). |
+| 5.4 Accepts closed-sheet inputs | A 10-minute training run with the rules flag "closed" and unrevealed details marked unknown runs with finite losses and unchanged shapes. (Proves readiness only; says nothing about closed-sheet strength.) |
+| 5.5 Self-play learns in the real setup | Reduced pool (top 25 species; 3 of them held out of training for 5.9, so 22 are trained), teams from the real generator in reduced-pool mode (4.19), full encoder with facts, full-size model, self-play with frozen earlier snapshots at the decided mix (80% current self, 20% earlier snapshots [A10]; asserted in the run configuration and measured within ± 2 points over the run's games), opponent prediction on. ≤ 12 h. Final evaluation 1,000 games per yardstick as 500 team-swapped pairs, trimmed sampling. Pass [A6]: ≥ 95% vs random and ≥ 65% vs max-damage (yardstick v1). Top-choice win rates reported (information only). |
+| 5.6 Improving against itself | Final snapshot beats the quarter-way snapshot ≥ 55% over 1,000 games. |
+| 5.7 Calibration and health | Same as 2.6 and 2.7 (calibration gap ≤ 0.08; no NaN; policy randomness > 0.1 nats; seat balance 50% ± 4%). |
+| 5.8 Opponent prediction logged [C9] | Label test of 2.9 passes on the full model. Accuracy is logged at every evaluation and reported next to the accuracy of always guessing the opponent's most common action. No threshold. |
+| 5.9 Hold-out report (report only) [C5] | 3 of the 25 reduced-pool species (picked by a fixed seed, recorded) never appear in 5.5's training games: 0 appearances (asserted). After 5.5, 1,000 team-swapped games per yardstick with teams that each contain at least one held-out species, once with names shown and once with names hidden. Win rates are reported beside 5.5's. No pass mark. |
+| 5.10 Full-pool check [C19] | A separate 3-hour run from random weights on the full 100-Pokémon pool with the full 70/30 generator. Its first attempt uses exactly the settings that passed 5.5. Then 1,000 team-swapped games against the random bot, trimmed sampling: ≥ 70%. If a later attempt changes a setting through the attempt menu, 5.5 is run again with the changed settings and must pass at its own marks (and 5.6, 5.7 with it) before the phase can pass. The settings written to the final run configuration are the one set that passed both 5.5 and 5.10. The re-run is never skipped for time. |
+| 5.11 K is fixed here [C20] | Updates per hour measured over the final hour of 5.10's run (the real system, hot); 5.3's figure is reported beside it. K = that number × 2 ("about 2 hours" [A8]), rounded, written into the run configuration and frozen for Phases 6, 9 and the final run. The report shows the arithmetic. |
+| 5.12 No look-ahead | In 1,000 decisions each of evaluation play, frozen-opponent play and learner play: exactly one model forward pass per decision that has more than one legal option (counted by an instrumented wrapper), and the action played is drawn from that pass's policy output alone. While an action is being chosen, no battle is copied or stepped forward for it: the engine's step count for the game is the same with the model choosing as with the same choices replayed from the log (200 games). The fact calculator is our own Rust code [B7 amended]: it makes no use of the simulator's code and copies no battle (its calls are counted separately; 0 battle copies over the same games, as in 3.6). The code has no search module (automated search, 0 hits). The same wrapper is reused in 6.1 and 8.4. |
+
+**Proof-of-concept runs (plan):** 5.3 (30 min), 5.4 (10 min), 5.5 (≤ 12 h per attempt, up to 3 attempts, same attempt menu and same exclusions as Phase 2, plus model depth within the 4.5–5.5M size, and without the snapshot share, which is fixed at 20% here [A10]), 5.10 (3 h per attempt, up to 3 attempts, same menu; a changed setting means 5.5 is run again).
+
+**Exit criteria (plan):** all rows pass; learning curves in the report; the one set of hyperparameters that passed both 5.5 and 5.10, and K, are written to the run configuration used from here on.
+
+**If it can't pass (plan):** blocking. After 3 failed attempts at 5.5 or 5.10 the build stops and asks; nothing outside the menu is tried, and opponent prediction is never switched off by the workflow [C9]. After each failed attempt at 5.5 or 5.10 the opponent-prediction trigger of Phase 2 is applied (prediction loss above 50% of the gradient reaching the shared layers, averaged over the attempt): if triggered, the workflow writes `phase-5-QUESTION.md` and stops before the next attempt. The failure report compares against Phase 2's curves at equal numbers of games.
+
+**Cleanup (plan):** everything under `runs/phase-5/` (checkpoints, buffers, logs). The development seed register `runs/phase-5/seeds-dev.jsonl` in the main checkout is kept until the formal run has checked against it, then removed with the rest.
+
+## Every check
+
+Each plan check is split into parts that `verify` runs and records separately (one row per part in `runs/phase-5/verify.json`, or in the attempt's own folder for 5.5–5.11). The wording of every part is the plan's; rows marked **Added** are this phase's additions (the plan allows adding checks, never removing or loosening them). "Run by": **verify** = `python -m vespasian.verify phase-5` at the formal count on fresh seeds; **attempt** = `python -m vespasian.verify phase-5-attempt K`; **fullpool** = `python -m vespasian.verify phase-5-fullpool K`; **fast** = a small-count test in the fast suite (fast tests never replace the formal run). Every row records the run seed and the seeds derived from it, the counts, the pass mark, the power and heat readings, and the start and end times. Marks are pinned in `vespasian/verify/thresholds5.py` and by `tests/phase5/test_thresholds5.py`.
+
+| ID | Source | What is checked (pass mark) | Formal count | Run by | Tests (fast) | Measured | Result |
+|---|---|---|---|---|---|---|---|
+| 5.0a | Added | Frozen settings: every run asserts format `gen9championsvgc2026regmd`, Showdown commit `24c80ee…`, 8 workers, TCP loopback, the full-load operating point, 2 PPO passes, calculator caching off (so 3.18's audit is not needed; if caching were on, the audit would run in every training run and a difference would stop it). A run asking for anything else is refused. | every run | verify, attempt, fullpool | test_thresholds5 | | |
+| 5.0b | Added | Fresh seeds: every formal run's seeds come from a fresh run seed recorded in its report; none is in Phase 5's or Phase 4's development-seed register or among the fast tests' fixed seeds. | every formal run | verify, attempt, fullpool | test_verify_cli5 | | |
+| 5.0c | Added | Progress: a run longer than 5 minutes prints a progress line at least every 60 seconds (never a gap over 5 minutes); a learner whose updates are all skipped for 30 minutes stops itself and says why (Phase 2's health stop). | every long run | verify, attempt, fullpool | test_thresholds5 | | |
+| 5.1a | 5.1 | Parameter count 4.5–5.5M [B6] (the description table is a fixed buffer, not counted). | the model | verify | test_model5 | | |
+| 5.1b | 5.1 | Outputs policy and value under those names plus the opponent-action prediction [C9]; one value per position in 0–1; no per-option win chance [C8]. | 1,000 positions | verify | test_model5 | | |
+| 5.1c | 5.1 | Compact input: 12 Pokémon tokens + the field token + 1–8 fact tokens (measured at the first transformer block's input). | 1,000 positions | verify | test_model5 | | |
+| 5.1d | 5.1 | Each option scored from its Pokémon, move (properties and description vector), target and its facts; a pair's score = slot-a score + slot-b score + small interaction (to 1e-5); preview scores the 90 options from the 6 own Pokémon. | 1,000 positions | verify | test_model5 | | |
+| 5.1e | 5.1 | Description vectors (1,024 numbers, Qwen3-Embedding 8B, data/desc-vectors.npy) squeezed by a small learned layer inside the model [C5]. | the model | verify | test_model5 | | |
+| 5.1f | 5.1 | Masking exact: every illegal option has probability exactly 0; legal probabilities sum to 1 (1e-6). | 1,000 positions | verify | test_model5 | | |
+| 5.1g | 5.1 | Shuffling team-slot and move order leaves every action's probability unchanged (≤ 1e-4). | 1,000 positions | verify | test_model5 | | |
+| 5.1h | 5.1 | Forward and backward pass: finite losses, finite gradients on every parameter, prediction head separable (dropping it leaves policy and value exactly unchanged). | the model | verify | test_model5 | | |
+| 5.1i | Added | Legal index rule on real Rust frames: legal choice i is option row i (joint rows at a turn, preview rows at team preview); the frame's legal count equals the option-row count. | 20,000 decisions | verify | test_batch5, test_frames5_bridge | | |
+| 5.2a | 5.2 | A position's output alone equals its output inside a batch of 512 (≤ 1e-4 at full precision; ≤ 1e-2 at half precision on the Mac's GPU). | 1,000 positions | verify | test_batch5 | | |
+| 5.2b | 5.2 | No reply ever goes to the wrong game: 1,000,000 requests through the real bridge, each checked by ID (a probe model whose answer depends only on the position): 0 wrong, 0 crossed, 0 duplicated, 0 lost. | 1,000,000 requests | verify | test_routing5 | | |
+| 5.3a | 5.3 | Sustained 30 minutes, the learner running: decisions per second ≥ 0.70 × E₀ = 456.12 (E₀ = 651.6). Timed: quiet machine only. | 30 min | verify (Sonnet) | test_throughput5 | | |
+| 5.3b | 5.3 | Memory < 12 GB at every sample and flat (growth < 5% over the last 20 minutes). | the same run | verify (Sonnet) | test_throughput5 | | |
+| 5.3c | 5.3 | The run used 8 workers, TCP loopback, the full-load operating point and 2 PPO passes (asserted equal to 0.12/0.13's records). | the same run | verify (Sonnet) | test_throughput5 | | |
+| 5.4 | 5.4 | A 10-minute training run with rules "closed" (unrevealed details marked unknown): finite losses, at least one update, array shapes unchanged. | 10 min | verify (Sonnet) | test_throughput5, test_model5 | | |
+| 5.5a | 5.5 | Reduced pool, ≤ 12 h training; final evaluation vs random, 1,000 games as 500 team-swapped pairs, trimmed sampling: ≥ 95% [A6]. | ≤ 12 h + 1,000 games | attempt | test_verify_cli5 | | |
+| 5.5b | 5.5 | The same final model vs max-damage (yardstick v1), 1,000 games, 500 pairs: ≥ 65% [A6]. | 1,000 games | attempt | | | |
+| 5.5c | 5.5 | Mix 80% current self / 20% earlier snapshots [A10]: 0.2 asserted in the run configuration and the measured snapshot-game share within ± 2 points. | the run's games | attempt | test_mix5 | | |
+| 5.5d | 5.5 | Top-choice win rates vs both yardsticks reported (information only). | 1,000 games each | attempt | | | |
+| 5.6 | 5.6 | Final snapshot vs the quarter-way snapshot: ≥ 55% over 1,000 games. | 1,000 games | attempt | | | |
+| 5.7a | 5.7 | Calibration gap ≤ 0.08 (as 2.6: 20,000 positions of held-out self-play, 10 bins). | 20,000 positions | attempt | | | |
+| 5.7b | 5.7 | No NaN or infinite value anywhere in the run (as 2.7a). | the run | attempt | test_ppo5 | | |
+| 5.7c | 5.7 | Policy randomness > 0.1 nats (as 2.7b). | the run | attempt | | | |
+| 5.7d | 5.7 | Seat balance: p1's score in learner-vs-learner games 50% ± 4% (as 2.7c). | the run's games | attempt | | | |
+| 5.8a | 5.8 | Label test of 2.9 on the full model: the stored label is the opponent's actual choice in 100% of 1,000 decisions. | 1,000 decisions | attempt | test_opp5, test_learner5 | | |
+| 5.8b | 5.8 | Prediction accuracy logged at every evaluation beside the most-common-action baseline (information only). | every evaluation | attempt | | | |
+| 5.9a | 5.9 | The 3 held-out species (fixed seed, recorded) appear 0 times in 5.5's training games (asserted over every team of every training game). | the run's games | attempt | test_holdout5 | | |
+| 5.9b | 5.9 | After 5.5: 1,000 team-swapped games per yardstick with teams that each hold a held-out species, names shown and names hidden; win rates reported beside 5.5's (no pass mark). | 4 × 1,000 games | attempt | test_holdout5 | | |
+| 5.10a | 5.10 | Separate 3-hour run from random weights on the full 100-Pokémon pool, full 70/30 generator; 1,000 team-swapped games vs random, trimmed: ≥ 70%. | 3 h + 1,000 games | fullpool | test_verify_cli5 | | |
+| 5.10b | 5.10 | Its first attempt used exactly 5.5's passing settings; a changed setting means 5.5 (with 5.6, 5.7) is run again and passes; the final settings passed both. | the attempt records | fullpool | test_verify_cli5 | | |
+| 5.11 | 5.11 | K = updates in the final hour of 5.10's run × 2, rounded (halves up), computed by code from the run's log, written to the run configuration and frozen; 5.3's figure shown beside it. | 5.10's log | fullpool | test_k5 | | |
+| 5.12a | 5.12 | Exactly one forward pass per decision with more than one legal option, and the action is one the sampler can give from that pass (1,000 decisions each of evaluation play, frozen-opponent play and learner play). | 3 × 1,000 decisions | verify | test_onepass5 | | |
+| 5.12b | 5.12 | Engine step count per game with the model choosing equals the step count of the same choices replayed from the record (200 games). | 200 games | verify | test_onepass5, test_frames5_bridge | | |
+| 5.12c | 5.12 | 0 battle copies during play over the same games, counted in the worker (the calculator is our Rust code and is counted separately: 0 simulator damage calls, as 3.6). | 200 games | verify | test_frames5_bridge, test_onepass5 | | |
+| 5.12d | 5.12 | No search module: automated scan of our code, 0 hits (with a planted negative control that must be found). | the code | verify | test_onepass5 | | |
+| 5.13 | Added | Opponent-prediction arrays from Rust frames equal the answer key (Python's Encoder4 on the same observations, tokens matched by the observations' keys): 0 differences. | 20,000 decisions (≥ 5,000 paired rounds) | verify | test_opp5, test_frames5_bridge | | |
+| 5.14 | Added | Learner speed-up identity proof: the fast trainer and the reference trainer, same weights and same batches of real positions, give the same losses and weights after 20 updates (≤ 1e-4 at full precision; ≤ 1e-2 at half precision) and the same model outputs on 1,000 positions. | 20 updates | verify | test_ppo5 | | |
+| c9 | Plan (if it can't pass) | After a failed 5.5 or 5.10 attempt: the prediction share of the gradient at the shared layers, averaged over the attempt, is ≤ 50%; above it the workflow writes phase-5-QUESTION.md and stops. | each failed attempt | attempt, fullpool | | | |
+| curves | Exit | Learning curves (win rate vs games and vs hours, both yardsticks) in the report, beside Phase 2's at equal numbers of games (information only). | every attempt | attempt, fullpool | | | |
+| reg | Standing rule | The fast suite (all phases) passes and runs in about 5 minutes or less. | the suite | verify | | | |
+| exit | Plan (cleanup) | `runs/phase-5/` removed and git status clean at the end. | once | verify --exit-check | test_verify_cli5 | | |
+
+## Readings (small decisions; logged in decisions.md under "Made during build", block "Phase 5 (built ahead, alongside Phase 3's formal run)")
+
+1. **Legal index rule.** The model's legal choice i is option row i: row i of `joint` at a turn, row i of `preview_opt` at team preview. Phase 4's Node side builds the option rows one-to-one in the legal list's order (`engine/src/obs4/index.js`), so no mapping table is needed; 5.1i checks it on real frames.
+2. **Opponent-prediction arrays from Rust frames [C9].** The learner's two sides in a training game each get a Rust frame per round. The prediction target is the opponent's options at the same round, seen through the learner's own tokens. The worker adds a 12-entry `tk` list to each decide head (each token's Pokémon key); Python moves every token reference in the opponent's option rows to the learner's token with the same Pokémon (own and opponent swap), sets fact links to 0 (the opponent's facts are not in the learner's input), and keeps every other column. A key the learner cannot see stops the run (never a guess). No label when the opponent was forced or sent no frame. Answer key: Python's Encoder4 on the echoed observations (5.13).
+3. **Ring records.** A training record keeps each step's wire block exactly as the worker sent it, plus the opponent arrays (only their used rows) and the numbers. The learner decodes the block with the same decoder the actor used, so it trains on the very arrays the model acted on. A record says its layout version; another version is refused.
+4. **Teams.** Training and evaluation teams come from a long-lived `node engine/tools/teams5.js` process (the Phase 4 generator's own stream, with the reduced-pool list or the full pool). Python reads each team's species, so 5.9a's hold-out can be asserted on every game.
+5. **Top 25 = ranks 1–25 of the frozen pool list** (Phase 0's report table). The 3 held-out species are `random.Random("holdout:<seed>").sample` of them; the seed is recorded in the run configuration.
+6. **Model shape (Opus, part A).** 12 Pokémon tokens and 1 field token carry the history arrays; facts are pooled into up to 8 fact tokens by fact group; the description table is a fixed buffer squeezed by a learned layer; the option scorer reads each option's actor token, move (id, description vector and its properties matched from the actor's move list), target, target code, switch-in, linked fact rows and Mega flag; value reads the position only. Width chosen so the count is about 5.0M at 4 layers (depth and width are on the attempt menu within 4.5–5.5M).
+7. **Calculator caching is off.** Phase 3 built the calculator uncached (caching is added only if the uncached speed misses F, check 3.18). 5.0a asserts it off in every Phase 5 run, so 3.18's 1-in-1,000 audit is not needed. If Phase 3's formal pass ever adds caching, the audit is wired into every training run as the plan says (B7 amended), and a difference stops the run.
+8. **5.12's "drawn from that pass alone"** is checked as: the played action is one `sampling.choose` can give from that pass's logits in the recorded mode (the favourite for top-choice, inside the trimmed support for trimmed, inside the full support for training).
+9. **K's rounding:** halves up (the plan says "rounded"; Python's own `round` would round 2.5 to 2).
+10. **5.3's memory** is the sum over every process of the run (Python main, learner, 8 workers), sampled every minute.
+
+## Learner speed-up (standing rule "Speed up long runs before running them")
+
+The 5.5 attempts can take up to 12 hours each, and the learner is the part this phase adds. Before any long run, the learner is made faster **without changing the maths**:
+
+- Move each rollout to the Mac's GPU once (no copy per minibatch); prepare all minibatch index orders for both passes at once on the GPU.
+- Fewer waits between the CPU and the GPU: losses and statistics stay on the GPU and are read once per update (the reference trainer already reads once; the fast one also avoids per-minibatch `.item()` in statistics and the shuffle).
+- Bucketed array shapes (option rows to multiples of 64, fact rows to multiples of 32), so the compiled model is not recompiled for every new shape and the padding stays small.
+- Fused or grouped optimizer and gradient-clipping kernels where PyTorch offers them on the Mac's GPU, with a check that they give the same numbers.
+- Decoding the next batch's ring records on a helper thread while the GPU works on the current one.
+
+All of this is in `vespasian/train/ppo5.py` (`FastPPOTrainer`), with Phase 2's `PPOTrainer` kept as the answer key. One identity proof covers the combined change (check 5.14; fast form in `tests/phase5/test_ppo5.py`). A ready benchmark, `python -m vespasian.bench.learner5`, measures samples per second for both trainers; it is run on the quiet machine later (timings now are information only).
+
+**Not done (they would change how the model learns; for the user to decide, with the benchmark's numbers):**
+
+| Option | What it changes | Expected gain (to be measured by the benchmark) |
+|---|---|---|
+| Minibatch 1,024 instead of 512 | fewer, larger optimizer steps | about 1.3–1.6× learner samples per second (fewer steps; the GPU is better used at larger batches) |
+| One PPO pass instead of 2 | frozen B5 value | about 2× learner speed; not allowed (frozen) |
+| Smaller model (about 4.5M, the menu's low end) | model size | about 10% |
+| bfloat16 or lower precision beyond fp16 autocast | precision | uncertain on the Mac's GPU |
+| Larger batches per update (more samples per update) | batch size (on the attempt menu) | fewer updates per hour, so K changes |
+
+## Code layout (design)
+
+### Data contract (written now): `vespasian/model5/layout.py`
+The Phase 4 array names, the legal-row rule, the opponent array names and shapes, the token-key field `tk`, the padding buckets and the ring record version. Every other module imports its names from here.
+
+### Part A, the model (Opus)
+- `vespasian/model5/batch.py`: `Batch5` (dict of tensors; `.index`, `.to`, `len`), `collate5(positions, ns=None, opp=None, pad=True)`, `legal_rows(arrays)`.
+- `vespasian/model5/net.py`: `FullNet`, `make_model5(seed, arch=None)`, `DEFAULT_ARCH`; outputs `policy`/`logits`, `value`, `pred_logits`; `pair_parts`, `token_layout`, `blocks`, `desc_table` (buffer), `desc_squeeze`, `shared_parameters`, `drop_prediction_head`, `param_count`.
+
+### Part B, the Rust-frame path and the learner speed-up (Opus)
+- `engine/src/worker.js`: decide heads carry `tk`; with `countSteps`, end frames carry `steps`, `copies` and `record` (5.12b/c).
+- `vespasian/bridge/server.py`: `count_steps=` option passed to the workers.
+- `vespasian/model5/opp.py`: `token_keys`, `opp_arrays`, `no_label`, `OppMapError`.
+- `vespasian/model5/pack.py`: `pack5`, `unpack5`, `bytes_per_decision`, `PackError`.
+- `vespasian/model5/frames.py`: `Frames5` (the arrays encoder for the actor: `position`, `opp_part`, `collate`, `pack`, `server_option`).
+- `vespasian/selfplay/actor.py`: opponent arrays from the two sides' Rust frames; `TrainProgram` writes pack5 records; a team-source hook so programs can take teams from a stream.
+- `vespasian/selfplay/learner.py`: `make_model(kind=...)`, `make_rollout5`, `learner_main` with `spec["model"]` and `spec["trainer"]`.
+- `vespasian/train/ppo5.py`: `FastPPOTrainer`.
+- `vespasian/bench/learner5.py`: `run(...)`, `identity(...)`, command line.
+
+### Part C, runs, evaluation, 5.12 and the verify entry (Opus)
+- `engine/tools/teams5.js` and `vespasian/teams5.py`: the team stream, `top25`, `pick_holdout`, `assert_no_holdout`.
+- `engine/tools/steps5.js`: replays game records and counts engine steps and battle copies.
+- `vespasian/model5/onepass.py`: `PassCounter`, `one_pass_report`, `scan_for_search`.
+- `vespasian/model5/routing.py`: `ProbeModel`, `probe_action`, `RoutingAudit`, `run_routing`.
+- `vespasian/selfplay/run5.py`: run configuration (`run_config5`, `SNAPSHOT_SHARE`), `mix_report`, the 5.5 attempt (reduced pool, hold-out, snapshots, evaluations, 5.6–5.9, c9, curves) and the 5.10 full-pool attempt.
+- `vespasian/selfplay/kfix.py`: `k_from_log`, `round_half_up`, `record_k`.
+- `vespasian/bench/throughput5.py`: `judge_5_3`, `judge_5_4`, `run`.
+- `vespasian/verify/phase5.py`, `vespasian/verify/thresholds5.py`, `vespasian/verify/__main__.py` (the three commands).
+
+### Verify entry point
+- `python -m vespasian.verify phase-5 [--dev] [--only ids] [--list] [--out DIR] [--seed N] [--exit-check]`: every check that is not part of an attempt (5.0–5.4, 5.12–5.14, reg, exit). Formal mode needs `calc/manifest.json`, fresh seeds and (for 5.3, 5.4) a quiet machine.
+- `python -m vespasian.verify phase-5-attempt K [--config FILE] [--dev] [--seed N] [--out DIR]`: 5.5–5.9, c9, curves.
+- `python -m vespasian.verify phase-5-fullpool K [--dev] [--seed N] [--out DIR]`: 5.10, 5.11.
+- `--dev` uses development counts, writes under the worktree's `runs/phase-5/dev/`, and appends each run seed as `{"run_seed", "purpose", "time"}` to `runs/phase-5/seeds-dev.jsonl` and to the main checkout's register given by `VESPASIAN_DEV_SEED_REGISTER`.
+
+## Tests written before the code (loop step 3)
+
+| Test file | Checks | Part | How it fails now |
+|---|---|---|---|
+| tests/phase5/test_batch5.py | 5.1i, 5.2a | A | `vespasian.model5.batch` missing |
+| tests/phase5/test_model5.py | 5.1a–h, 5.4 shapes | A | `vespasian.model5.net` missing |
+| tests/phase5/test_opp5.py | 5.13, 5.8a | B | `vespasian.model5.opp` missing |
+| tests/phase5/test_pack5.py | ring records | B | `vespasian.model5.pack` missing |
+| tests/phase5/test_frames5_bridge.py | 5.1i, 5.13, 5.12b/c (worker half), ring records end to end | B (last test after the merge) | no `tk` in decide heads; `count_steps` unknown; `vespasian.model5.frames` missing |
+| tests/phase5/test_ppo5.py | 5.14, 5.7b | B | `vespasian.train.ppo5` missing |
+| tests/phase5/test_learner5.py | learner on Rust frames | B (after the merge) | `make_model(kind=)` and `make_rollout5` missing |
+| tests/phase5/test_holdout5.py, engine/test/teams5.test.js | 5.9a, 5.5 pool, 5.10 pool | C | `vespasian.teams5` and `engine/tools/teams5.js` missing |
+| tests/phase5/test_mix5.py | 5.5c | C | `vespasian.selfplay.run5` missing |
+| tests/phase5/test_k5.py | 5.11 | C | `vespasian.selfplay.kfix` missing |
+| tests/phase5/test_onepass5.py | 5.12a–d | C (last test after the merge) | `vespasian.model5.onepass` missing |
+| tests/phase5/test_routing5.py | 5.2b | C | `vespasian.model5.routing` missing |
+| tests/phase5/test_throughput5.py | 5.3, 5.4 judging | C | `vespasian.bench.throughput5` missing |
+| tests/phase5/test_thresholds5.py | all marks | C | `vespasian.verify.thresholds5` missing |
+| tests/phase5/test_verify_cli5.py | 5.0b, entry points, exit | C | `phase-5` command and `vespasian.verify.phase5` missing |
+
+The tests that need real positions use Phase 4's tools at fixed seeds (`tests/phase5/conftest.py`): positions sampled by `engine/tools/positions4.js`, Rust frames made by `engine/tools/encoder_rs.js filter`. Bridge tests use 1 or 2 workers.
+
+## Build parts (loop step 4)
+
+Three parts own separate files (listed above). After them, in order: merge the parts; run the full fast suite; the after-merge tests (`test_frames5_bridge`'s ring test, `test_learner5`, `test_onepass5`'s replay test); the identity proof of the learner speed-up on the full model (5.14, development count); tiny development versions of 5.3, 5.4, 5.5 and 5.10 (a few minutes each, Sonnet for 5.3/5.4); `verify phase-5 --dev`. The formal runs wait for Phase 3's commit and Phase 4's formal run.
+
+## Run before the code (loop step 3 results)
+
+Setup on 2026-12-18 (built ahead; shared machine, load from Phase 3's formal run):
+- `pnpm install --offline` (177 packages reused from the project store), `uv sync --offline` (torch 2.15.0; the Mac's GPU available).
+- Calculator add-on built with `cargo -j 2 --offline --locked` into `.cache/cargo-target-p5` (1 min 35 s); its embedded build hash matches the source (2bbb0621e1411597); calculator source untouched. Encoder add-on built the same way (33 s), hash checked.
+- Python fast suite (phases 1-4, one process): all 525 tests run pass (18 min 27 s under the shared load). Left out under the 2-process limit (they start 8 or 4 game workers): `tests/phase1/test_bridge.py`, `tests/phase1/test_throughput.py`, `tests/phase2/test_bridge_match.py`, `tests/phase2/test_runner.py`, `tests/phase2/test_positions.py`, `tests/phase2/test_defect_run1.py::test_a_run_whose_updates_are_all_skipped_stops_itself_and_says_why`; they run in the merge step's full suite on a free machine. In a first try (stopping at the first red), `tests/phase1/test_bridge.py::test_kill_one_worker_recovers` was red once (recovery 11.9 s against a 10 s mark) under the shared load; not this phase's.
+- Node fast suite (`--test-concurrency=2`, 19 min 29 s): 380 tests, 373 pass, 1 skipped, 6 red, all Phase 3's unfinished checks as Phase 4's report lists: 3.1c (independent review), 3.13b ×2 (planted errors), 3.8 ×3 (the max-damage bot, switched after Phase 3's formal pass). None is this phase's.
+- Phase 0's check script passes; the calculator's Rust tests (`cargo test --release --locked -j 2`) pass.
+- The Phase 5 tests fail now, each for the reason in the table: 72 of the 74 Python tests fail (missing modules, the missing `phase-5` command, `count_steps` unknown to the bridge); the 2 that pass are guards on things that already exist (the report's check table lists every pinned id; Phase 2's TrainProgram already spreads snapshot games exactly). The 3 Node tests of `engine/test/teams5.test.js` fail (`engine/tools/teams5.js` missing). The real-position fixture (positions from `positions4.js`, Rust frames from `encoder_rs.js filter`) works.

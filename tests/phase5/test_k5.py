@@ -1,0 +1,82 @@
+"""Check 5.11: K, the number of updates between Phase 6's gates, computed by code from 5.10's run log (never by hand).
+Written before the code.
+
+Contract (vespasian/selfplay/kfix.py):
+    k_from_log(metrics_path) -> {"k", "updates_last_hour", "window_start", "window_end", "updates_per_hour"}
+        metrics_path: the learner's metrics.jsonl (one line per update: {"update": int, "t": unix seconds, ...},
+        plus lines without "update" that are ignored). The window is the final hour of the run: from the last update's
+        t minus 3600 s (exclusive) to the last update's t (inclusive). K = updates in that window x 2 (two hours of
+        updates), rounded to the nearest whole number with halves rounded up (the plan's rule). Refuses (KError) a log
+        that covers less than one hour, has no updates, or whose update numbers or times go backwards.
+    record_k(result, path) -> writes the K record (k, the window, the log's sha256) as JSON; refuses to overwrite a
+        different K (K is fixed for Phase 6 once recorded).
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+
+def _log(tmp_path, times, extra=()):
+    p = tmp_path / "metrics.jsonl"
+    lines = [json.dumps({"update": i + 1, "t": t, "policy_loss": 0.1}) for i, t in enumerate(times)]
+    lines[1:1] = [json.dumps(e) for e in extra]
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+def test_counts_the_final_hour_and_doubles_it(tmp_path):
+    from vespasian.selfplay.kfix import k_from_log
+
+    t0 = 1_000_000.0
+    times = [t0 + 30 * i for i in range(241)]  # one update every 30 s for two hours: 120 updates per hour
+    r = k_from_log(_log(tmp_path, times, extra=[{"event": "snapshot", "t": t0 + 5}]))
+    assert r["updates_last_hour"] == 120  # (t_last - 3600, t_last]: 3600 / 30 = 120 updates
+    assert r["k"] == 240
+    assert r["window_end"] == times[-1] and r["window_start"] == times[-1] - 3600
+
+
+def test_window_edges(tmp_path):
+    from vespasian.selfplay.kfix import k_from_log
+
+    t_last = 10_000.0
+    times = [t_last - 3600, t_last - 3599.5, t_last - 10, t_last]  # the first lies exactly on the open edge
+    r = k_from_log(_log(tmp_path, [t_last - 7200] + times))
+    assert r["updates_last_hour"] == 3 and r["k"] == 6
+
+
+def test_halves_round_up():
+    from vespasian.selfplay.kfix import round_half_up
+
+    assert round_half_up(240.5) == 241
+    assert round_half_up(241.49) == 241
+    assert round_half_up(2.5) == 3  # Python's round() would give 2
+    assert round_half_up(3.5) == 4
+
+
+def test_refusals(tmp_path):
+    from vespasian.selfplay.kfix import KError, k_from_log
+
+    with pytest.raises(KError):
+        k_from_log(_log(tmp_path, [0.0, 100.0, 200.0]))  # less than an hour
+    with pytest.raises(KError):
+        k_from_log(_log(tmp_path, [0.0, 4000.0, 3999.0]))  # time goes backwards
+    p = tmp_path / "empty.jsonl"
+    p.write_text(json.dumps({"event": "start", "t": 0}) + "\n")
+    with pytest.raises(KError):
+        k_from_log(p)
+
+
+def test_k_is_recorded_once(tmp_path):
+    from vespasian.selfplay.kfix import KError, k_from_log, record_k
+
+    times = [1000.0 + 60 * i for i in range(121)]
+    r = k_from_log(_log(tmp_path, times))
+    out = tmp_path / "k.json"
+    record_k(r, out)
+    rec = json.loads(out.read_text())
+    assert rec["k"] == r["k"] == 120 and len(rec["log_sha256"]) == 64
+    record_k(r, out)  # the same K again is fine
+    with pytest.raises(KError):
+        record_k(dict(r, k=r["k"] + 1), out)
