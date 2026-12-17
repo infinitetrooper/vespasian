@@ -31,6 +31,28 @@ The Trainer protocol (a stand-in on Phase 2's pieces now, league/standin.py; Pha
     set_hparams(lr, entropy_coef)                     add_opponent(version, path)   (a promoted version joins the mix)
     state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"
     restore(state)                                     (optional) its state() back after a restart
+Phase 7 additions (docs/verification/phase-7.md; checks 7.2, 7.9). With store=None the loop is Phase 6's exactly:
+    League(..., *, store=None, checkpoint_every_s=600, chunk_updates=1, hooks=None, config_hash=None,
+           config_override=None, witness=False, session=None)
+        store: an ops.ckpt.RollingStore (.store). Every persist point then writes one rolling checkpoint and mirrors
+            league.json (no trainer-checkpoint.pt): the start, a check's begin, each attempt's start, each commit, a
+            pause (PauseRun), a continue after a plateau, and during training whenever the run time since the last
+            checkpoint plus the last chunk's duration would pass checkpoint_every_s. Payload: {"format",
+            "config_hash", "session", "run_time_s", "reason", "league": the league document, "trainer": {"weights",
+            "optimizer", "step", "state"}, "segment": {"check", "target", "done", "updates", "games"}}.
+            Training runs in chunks of chunk_updates; a resumed segment trains only its remaining updates.
+            A folder whose store holds a valid checkpoint resumes from the newest one (.resumed_from = its sidecar;
+            None on a fresh start). Its configuration hash is checked through ops.runcfg.History: a different
+            config_hash raises runcfg.ConfigMismatch unless config_override (a reason) is given, which starts the
+            next numbered segment of run-history.json. A fresh start writes segment 1.
+        session: unique to this League object ("<unix time>-<pid>"); every games.jsonl line and check record carries
+            it beside the attempt number (in every mode).
+        witness=True (tests and verify only): rolling/witness-<seq>.json = ops.resume.fields_of(league) at every
+            checkpoint, written before the checkpoint's sidecar (so a valid checkpoint always has its witness).
+        hooks: a LoopHooks (no-op base): before_chunk(league) and after_chunk(league, info) may raise PauseRun (a
+            checkpoint is written, then it is re-raised; nothing is deleted); info = {"step" (the trainer's update
+            count after the chunk), "session", "run_time_s", "chunk_s", "state"}; on_checkpoint(league, sidecar);
+            on_check(league, record) after a check commits; on_event(league, event) for each league event.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
 
@@ -75,6 +97,49 @@ class LeagueError(RuntimeError):
 
 class ScheduleMismatch(AssertionError):
     """A played game's seed, teams or seats differ from its schedule (6.15e)."""
+
+
+class PauseRun(RuntimeError):
+    """A clean pause asked for by a hook (disk cap, low free disk, a stop alert): the loop writes a rolling
+    checkpoint and re-raises; nothing is deleted and the run resumes from that checkpoint."""
+
+    def __init__(self, reason: str = "pause", **data):
+        super().__init__(reason)
+        self.reason = str(reason)
+        self.data = dict(data)
+
+
+class LoopHooks:
+    """Phase 7's hooks into the loop (no-op base class; ops/run.py wires the heartbeat, metrics, alerts and guards)."""
+
+    def before_chunk(self, league) -> None:
+        pass
+
+    def after_chunk(self, league, info: dict) -> None:
+        pass
+
+    def on_checkpoint(self, league, sidecar: dict) -> None:
+        pass
+
+    def on_check(self, league, record: dict) -> None:
+        pass
+
+    def on_event(self, league, event: dict) -> None:
+        pass
+
+
+PAYLOAD_FORMAT = "vespasian-rolling-payload/1"
+_SESSIONS: set = set()
+
+
+def new_session() -> str:
+    """'<unix time>-<pid>', unique within this process."""
+    while True:
+        s = f"{time.time():.6f}-{os.getpid()}"
+        if s not in _SESSIONS:
+            _SESSIONS.add(s)
+            return s
+        time.sleep(1e-6)
 
 
 @dataclasses.dataclass
@@ -168,7 +233,10 @@ def _model_from(weights: dict, config: dict):
 
 # ---------------------------------------------------------------------------------------------- the loop
 class League:
-    def __init__(self, run_dir, config: LoopConfig, trainer, player=None, clock=time.monotonic, progress=None):
+    def __init__(self, run_dir, config: LoopConfig, trainer, player=None, clock=time.monotonic, progress=None, *,
+                 store=None, checkpoint_every_s: float = 600, chunk_updates: int = 1, hooks=None,
+                 config_hash: str | None = None, config_override: str | None = None, witness: bool = False,
+                 session: str | None = None):
         from vespasian.league import play
 
         self.run_dir = Path(run_dir)
@@ -184,7 +252,30 @@ class League:
         self.reports = WeeklyReports(self.run_dir / "reports", every_days=config.report_every_days)
         self._t_mark = float(self.clock())
         self._drop_after_commit: list = []
-        if self.path.exists():
+        # ---- Phase 7
+        if isinstance(chunk_updates, bool) or not isinstance(chunk_updates, int) or chunk_updates < 1:
+            raise ValueError(f"chunk_updates must be a positive integer, got {chunk_updates!r}")
+        if isinstance(checkpoint_every_s, bool) or not isinstance(checkpoint_every_s, (int, float)) \
+                or not checkpoint_every_s > 0:
+            raise ValueError(f"checkpoint_every_s must be a positive number, got {checkpoint_every_s!r}")
+        self.store = store
+        self.checkpoint_every_s = float(checkpoint_every_s)
+        self.chunk_updates = chunk_updates
+        self.hooks = hooks if hooks is not None else LoopHooks()
+        self._hooked = hooks is not None
+        self.config_hash = config_hash
+        self.config_override = config_override
+        self.witness = bool(witness)
+        self.session = session if session is not None else new_session()
+        self.resumed_from = None
+        self._seg = None                    # the training segment in progress {"check", "target", "done", ...}
+        self._ckpt_run_time = 0.0           # run time at the last rolling checkpoint
+        self._last_chunk_s = 0.0
+        if store is not None:
+            if not isinstance(config_hash, str) or not config_hash:
+                raise ValueError("a League with a rolling store needs config_hash (the run configuration's hash, 7.9)")
+            self._open_or_start_store()
+        elif self.path.exists():
             self._open()
         else:
             self._start()
@@ -197,7 +288,10 @@ class League:
                 "run_time_s": self.run_time_s, "eval_games": self.eval_games, "events": self.events,
                 "reports": self.reports.to_json(), "trainer": self.trainer_state, "segments": self.segments}
 
-    def _commit(self) -> None:
+    def _commit(self, reason: str = "commit") -> None:
+        if self.store is not None:
+            self._checkpoint(reason)
+            return
         now = float(self.clock())
         self.run_time_s += max(0.0, now - self._t_mark)
         self._t_mark = now
@@ -210,6 +304,22 @@ class League:
         d = json.loads(self.path.read_text())
         if d.get("format") != FORMAT:
             raise LeagueError(f"{self.path}: not a league file ({d.get('format')!r})")
+        self._load_doc(d)
+        raw = torch.load(self.ckpt, map_location="cpu", weights_only=True)
+        if raw.get("format") != guard.CHECKPOINT_FORMAT:
+            raise LeagueError(f"{self.ckpt}: not a trainer checkpoint")
+        guard.assert_finite(raw["model"], "trainer checkpoint weights")
+        self.trainer.load(raw["model"], raw["optimizer"])
+        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        if self.trainer_state is not None and hasattr(self.trainer, "restore"):
+            self.trainer.restore(self.trainer_state)
+        self._check_best_optimizer()
+        self.progress(f"resumed {self.run_dir} at check {self.state.last_check}"
+                      + (f" (check {self.in_progress['check']} is replayed from its start)" if self.in_progress else ""))
+
+    def _load_doc(self, d: dict) -> None:
+        if d.get("format") != FORMAT:
+            raise LeagueError(f"{self.path}: not a league document ({d.get('format')!r})")
         if d["config"] != _jsonable(self.cfg.identity()):
             raise LeagueError(f"{self.path} was started with {d['config']}, not {self.cfg.identity()}; refused")
         self.state = LeagueState.from_json(d["state"])
@@ -224,21 +334,149 @@ class League:
         self.trainer_state = d["trainer"]
         self.segments = d.get("segments", [])
         self.reports = WeeklyReports.from_json(d["reports"], self.run_dir / "reports")
-        raw = torch.load(self.ckpt, map_location="cpu", weights_only=True)
-        if raw.get("format") != guard.CHECKPOINT_FORMAT:
-            raise LeagueError(f"{self.ckpt}: not a trainer checkpoint")
-        guard.assert_finite(raw["model"], "trainer checkpoint weights")
-        self.trainer.load(raw["model"], raw["optimizer"])
-        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
-        if self.trainer_state is not None and hasattr(self.trainer, "restore"):
-            self.trainer.restore(self.trainer_state)
+
+    def _check_best_optimizer(self) -> None:
         for r in self.records:
             if r["version"] != self.best:
                 continue
             if not versions.optim_path(r["path"]).exists():
                 raise LeagueError(f"the best version V{self.best}'s optimiser state is missing")
-        self.progress(f"resumed {self.run_dir} at check {self.state.last_check}"
-                      + (f" (check {self.in_progress['check']} is replayed from its start)" if self.in_progress else ""))
+
+    # ---- Phase 7: the rolling store -------------------------------------------------------------------------------
+    def _open_or_start_store(self) -> None:
+        from vespasian.ops import runcfg
+        from vespasian.ops.ckpt import NoValidCheckpoint
+
+        hist = runcfg.History(self.run_dir)
+        try:
+            meta, payload = self.store.latest()
+        except NoValidCheckpoint:
+            meta, payload = None, None
+        if meta is None:
+            if self.path.exists():
+                raise LeagueError(f"{self.path} exists but {self.store.dir} holds no valid rolling checkpoint; refused "
+                                  f"(a fresh start would overwrite this run)")
+            if hist.current() is None:
+                hist.start(self.config_hash)
+            else:                           # a fresh start killed before its first checkpoint
+                hist.check(self.config_hash, self.config_override)
+            self._start()
+            return
+        if payload.get("format") != PAYLOAD_FORMAT:
+            raise LeagueError(f"{meta['path']}: not a rolling checkpoint of the league loop ({payload.get('format')!r})")
+        if hist.current() is None:
+            hist.start(payload["config_hash"])
+        hist.check(self.config_hash, self.config_override)       # runcfg.ConfigMismatch unless overridden
+        self.resumed_from = meta
+        self._load_doc(payload["league"])
+        tr = payload["trainer"]
+        guard.assert_finite(tr["weights"], "rolling checkpoint weights")
+        guard.assert_finite(tr["optimizer"], "rolling checkpoint optimiser state")
+        self.trainer.load(tr["weights"], tr["optimizer"])
+        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        self.trainer_state = tr["state"]
+        if self.trainer_state is not None and hasattr(self.trainer, "restore"):
+            self.trainer.restore(self.trainer_state)
+        self._check_best_optimizer()
+        self.run_time_s = float(payload["run_time_s"])
+        self._ckpt_run_time = self.run_time_s
+        seg = payload.get("segment") or {}
+        if self.in_progress is None and seg.get("check") == self.state.last_check + 1:
+            self._seg = dict(seg)
+        self.events.append({"check": self.state.last_check, "event": "resume", "session": self.session,
+                            "from_seq": meta["seq"], "from_session": payload.get("session"),
+                            "run_time_s": self.run_time_s})
+        self.progress(f"resumed {self.run_dir} from rolling checkpoint {meta['seq']} at check {self.state.last_check}"
+                      + (f" (check {self.in_progress['check']} is replayed from its start)" if self.in_progress else "")
+                      + (f" ({seg.get('done')} of {seg.get('target')} updates of check {seg.get('check')} done)"
+                         if self._seg else ""))
+
+    def _run_time(self) -> float:
+        return self.run_time_s + max(0.0, float(self.clock()) - self._t_mark)
+
+    def _checkpoint(self, reason: str) -> dict:
+        """One rolling checkpoint (and the league.json mirror after it)."""
+        now = float(self.clock())
+        self.run_time_s += max(0.0, now - self._t_mark)
+        self._t_mark = now
+        snap = self.trainer.snapshot()
+        weights = guard._cpu(snap["weights"])
+        opt = guard._cpu(snap["optimizer"])
+        guard.assert_finite(weights, "rolling checkpoint weights")          # a bad value is never written (6.12)
+        guard.assert_finite(opt, "rolling checkpoint optimiser state")
+        self.trainer_state = self._trainer_state()
+        doc = _jsonable(self._doc())
+        seg = dict(self._seg) if self._seg else {"check": None, "target": None, "done": None}
+        payload = {"format": PAYLOAD_FORMAT, "config_hash": self.config_hash, "session": self.session,
+                   "run_time_s": self.run_time_s, "reason": reason, "league": doc,
+                   "trainer": {"weights": weights, "optimizer": opt, "step": int(snap["step"]),
+                               "state": self.trainer_state},
+                   "segment": seg}
+        before = None
+        if self.witness:
+            from vespasian.ops import resume
+
+            fields = resume.fields_of(self)
+
+            def before(seq):
+                self.store.write_witness(seq, fields)
+        side = self.store.write(payload, before_sidecar=before)
+        _atomic_json(self.path, doc)
+        self._ckpt_run_time = self.run_time_s
+        self.hooks.on_checkpoint(self, side)
+        return side
+
+    def _checkpoint_due(self) -> bool:
+        return (self._run_time() - self._ckpt_run_time) + self._last_chunk_s > self.checkpoint_every_s
+
+    def _event(self, ev: dict) -> None:
+        self.events.append(ev)
+        self.hooks.on_event(self, ev)
+
+    def _pause(self, e: "PauseRun") -> None:
+        self.trainer.pause()
+        self._event({"check": self.state.last_check, "event": "pause", "reason": e.reason, "session": self.session,
+                     "data": _jsonable(e.data)})
+        self._commit("pause")
+        self.progress(f"paused: {e.reason} (a rolling checkpoint was written; the run resumes from it)")
+
+    def _train_segment(self, c: int) -> dict:
+        """Train check c's K updates in chunks (only the remaining ones after a resume), with the hooks around each
+        chunk and a rolling checkpoint whenever the next chunk could take the run past the interval."""
+        seg = self._seg
+        if seg is None or seg.get("check") != c:
+            seg = {"check": c, "target": int(self.cfg.k_updates), "done": 0, "updates": 0, "games": 0}
+        self._seg = seg
+        while seg["done"] < seg["target"]:
+            if self.store is not None and self._checkpoint_due():
+                self._commit("interval")
+            try:
+                self.hooks.before_chunk(self)
+            except PauseRun as e:
+                self._pause(e)
+                raise
+            n = min(self.chunk_updates, seg["target"] - seg["done"])
+            t0 = float(self.clock())
+            tr = self.trainer.train_updates(n) or {}
+            chunk_s = max(0.0, float(self.clock()) - t0)
+            self._last_chunk_s = chunk_s
+            seg["done"] += n
+            seg["updates"] = int(seg.get("updates") or 0) + int(tr.get("updates", n) or 0)
+            seg["games"] = int(seg.get("games") or 0) + int(tr.get("games", 0) or 0)
+            if self._hooked:
+                st = self.trainer.state()
+                step = st.get("updates") if isinstance(st, dict) else None
+                if step is None:
+                    step = getattr(self.trainer, "updates", None)
+                info = {"step": step, "session": self.session, "run_time_s": self._run_time(), "chunk_s": chunk_s,
+                        "state": st}
+                try:
+                    self.hooks.after_chunk(self, info)
+                except PauseRun as e:
+                    self._pause(e)
+                    raise
+        self._seg = None
+        return {"updates": seg["updates"], "games": seg["games"]}
 
     def _start(self) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -271,7 +509,7 @@ class League:
                              "reference": True})
         self.trainer.add_opponent(0, str(path))
         self.trainer_state = self._trainer_state()
-        self._commit()
+        self._commit("start")
 
     def _trainer_state(self):
         st = self.trainer.state()
@@ -283,7 +521,8 @@ class League:
         check_games_against(sched, out["games"], where)
         lines = []
         for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
-            lines.append(json.dumps({"check": check, "attempt": attempt, "kind": s["kind"], "index": s["index"],
+            lines.append(json.dumps({"check": check, "attempt": attempt, "session": self.session,
+                                     "kind": s["kind"], "index": s["index"],
                                      "purpose": purpose, "a": a, "b": b, "game": i, "battle_seed": g["battle_seed"],
                                      "team_seed": g["team_seed"], "seat_of": g["seat_of"],
                                      "logged_seed": g["logged_seed"], "teams_ok": g["teams_ok"], "score": sc}))
@@ -327,14 +566,17 @@ class League:
         self.in_progress = {"check": c, "attempt": 0, "path": str(path), "challenger_sha256": meta["weights_sha256"],
                             "step": int(snap["step"])}
         self.trainer_state = self._trainer_state()
-        self._commit()
+        self._commit("begin")
 
     def _play_check(self) -> list:
         ip = self.in_progress
         c = int(ip["check"])
         ip["attempt"] = int(ip["attempt"]) + 1
         attempt = ip["attempt"]
-        _atomic_json(self.path, _jsonable(self._doc()))       # the attempt number, before any game
+        if self.store is not None:                            # the attempt number, before any game
+            self._commit("attempt")
+        else:
+            _atomic_json(self.path, _jsonable(self._doc()))
         cand, cmeta = versions.load_version(ip["path"])
         if cmeta["weights_sha256"] != ip["challenger_sha256"]:
             raise LeagueError(f"check {c}: the challenger file changed")
@@ -357,7 +599,7 @@ class League:
                              pairs=self.cfg.pairs)
         yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS}
         actions = self.state.on_gate(res)
-        rec = {"check": c, "attempt": attempt, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
+        rec = {"check": c, "attempt": attempt, "session": self.session, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
                "vs_best": res["vs_best"], "vs_older": res["vs_older"], "older_selected": res["older_selected"],
                "promoted": res["promoted"], "failed_rule": res["failed_rule"], "best": self.best,
                "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
@@ -368,7 +610,7 @@ class League:
             self._promote(c, attempt, cand, cand_opt, ip, res, yard)
         if "stepdown" in actions:
             self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
-            self.events.append({"check": c, "event": "stepdown", "lr": self.state.lr,
+            self._event({"check": c, "event": "stepdown", "lr": self.state.lr,
                                 "entropy_coef": self.state.entropy_coef, "stepdowns": self.state.stepdowns})
         if "rollback" in actions:
             path = self._version_path(self.best)
@@ -378,11 +620,11 @@ class League:
                 raise LeagueError(f"rollback: V{self.best}'s optimiser state is not on disk")
             self.trainer.load(bm.state_dict(), bopt)
             self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
-            self.events.append({"check": c, "event": "rollback", "to_version": self.best,
+            self._event({"check": c, "event": "rollback", "to_version": self.best,
                                 "weights_sha256": bmeta["weights_sha256"], "rollbacks": self.state.rollbacks})
         if "stop" in actions:
             keep_candidate = True
-            self.events.append({"check": c, "event": "stop", "reason": self.state.stopped})
+            self._event({"check": c, "event": "stop", "reason": self.state.stopped})
         rec["eval_seconds"] = round(time.monotonic() - t0, 3)
         self.trainer_state = self._trainer_state()
         self._assert_purity()
@@ -392,13 +634,14 @@ class League:
         if "stop" in actions:
             self._write_summary()
         self._tick_reports()
-        self._commit()
+        self._commit("commit")
         drop = list(self._drop_after_commit)
         self._drop_after_commit.clear()
         if not keep_candidate:
             drop += [Path(ip["path"]), versions.optim_path(ip["path"])]
         for p in drop:
             p.unlink(missing_ok=True)
+        self.hooks.on_check(self, rec)
         self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}")
         return actions
 
@@ -550,7 +793,10 @@ class League:
                 t_cycle = float(self.clock())
                 c = self.state.last_check + 1
                 self.trainer.resume()
-                tr = self.trainer.train_updates(self.cfg.k_updates)
+                if self.store is None and not self._hooked:          # Phase 6: one call per check
+                    tr = self.trainer.train_updates(self.cfg.k_updates)
+                else:                                                # Phase 7: chunks, hooks, rolling checkpoints
+                    tr = self._train_segment(c)
                 self.trainer.pause()
                 self.segments.append({"check": c, "updates": tr.get("updates"), "games": tr.get("games")})
                 self.trainer_state = self._trainer_state()
@@ -569,8 +815,11 @@ class League:
 
     def continue_after_plateau(self, reason: str) -> None:
         self.state.continue_after_plateau(reason)
-        self.events.append({"check": self.state.last_check, "event": "continue", "reason": reason})
-        _atomic_json(self.path, _jsonable(self._doc()))
+        self._event({"check": self.state.last_check, "event": "continue", "reason": reason})
+        if self.store is not None:
+            self._commit("continue")
+        else:
+            _atomic_json(self.path, _jsonable(self._doc()))
 
 
 class _OptState:
@@ -711,6 +960,14 @@ def measure_gate_cost(model, run_seed: int, out_dir, sizes=(1, 11, 40), pairs: i
 
 
 # ---------------------------------------------------------------------------------------------- command line
+def _store_of(run_dir):
+    """The run folder's rolling store when it holds a valid checkpoint (Phase 7), else None (a Phase 6 folder)."""
+    from vespasian.ops.ckpt import RollingStore
+
+    st = RollingStore(Path(run_dir) / "rolling")
+    return st if st.valid() else None
+
+
 def main(argv=None) -> int:
     import argparse
     import sys
@@ -733,6 +990,12 @@ def main(argv=None) -> int:
                           "lr": st["lr"], "entropy_coef": st["entropy_coef"], "run_days": d["run_time_s"] / 86_400,
                           "in_progress": d["in_progress"]}, indent=1))
         return 0
+    store = _store_of(a.run_dir)
+    if store is not None:
+        # Phase 7: the run resumes from its newest rolling checkpoint, so the continue goes into a new checkpoint
+        # (same configuration hash), and league.json mirrors it
+        meta, payload = store.latest()
+        d = payload["league"]
     st = LeagueState.from_json(d["state"])
     try:
         st.continue_after_plateau(a.reason)
@@ -741,6 +1004,10 @@ def main(argv=None) -> int:
         return 2
     d["state"] = st.to_json()
     d["events"].append({"check": st.last_check, "event": "continue", "reason": a.reason})
+    if store is not None:
+        payload["league"] = d
+        payload["reason"] = "continue"
+        store.write(payload)
     _atomic_json(path, d)
     print(f"continued: the next run of the training command on {a.run_dir} plays check {st.last_check + 1}")
     return 0

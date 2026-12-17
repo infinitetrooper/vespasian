@@ -344,3 +344,96 @@ def test_kill_9_after_50_updates_then_resume_field_by_field(tmp_path):
     assert seq == max(v["seq"] for v in lg2.store.valid())
     assert resume.compare(_witness(run, seq), resume.fields_of(lg2)) == []
     assert (last - lg2.trainer.updates) * 37.0 <= 600.0
+
+
+# ---- added with the code (Part A) -------------------------------------------------------------------------------
+def test_tensor_sha256_is_canonical_and_sensitive():
+    import torch
+
+    from vespasian.ops import resume
+
+    a = {"w": torch.arange(4, dtype=torch.float32), "n": 3, "t": (1, 2)}
+    assert resume.tensor_sha256(a) == resume.tensor_sha256({"t": (1, 2), "n": 3, "w": torch.arange(4.0)})
+    for other in ({**a, "w": torch.arange(4, dtype=torch.float64)}, {**a, "w": torch.arange(4.0).reshape(2, 2)},
+                  {**a, "n": 3.0}, {**a, "t": [1, 2]}, {**a, "w": torch.arange(4.0) + 1e-7}):
+        assert resume.tensor_sha256(other) != resume.tensor_sha256(a)
+
+
+def test_a_continue_after_a_plateau_survives_a_resume(tmp_path):
+    """In store mode the loop resumes from its newest rolling checkpoint, not from league.json, so a continue (by
+    the method or by `python -m vespasian.league.loop continue`) is written into a new checkpoint."""
+    from vespasian.league import loop
+
+    run = tmp_path / "run"
+    stop12 = gate_script(30)                                   # every check fails: the plateau stop at check 12
+    clock = FakeClock()
+    lg = _league(run, ScriptedTrainer7(seed=1, clock=clock), clock, script=stop12, k=1)
+    assert lg.run(checks=20)["ended_by"] == "plateau"
+    lg2 = _league(run, ScriptedTrainer7(seed=2, clock=FakeClock()), FakeClock(), script=stop12, k=1)
+    assert lg2.state.stopped == "plateau"
+    lg2.continue_after_plateau("smaller steps")
+    lg3 = _league(run, ScriptedTrainer7(seed=3, clock=FakeClock()), FakeClock(), script=stop12, k=1)
+    assert lg3.state.stopped is None and lg3.state.consecutive_failures == 0
+    assert lg3.run(checks=12)["ended_by"] == "plateau"
+    p = subprocess.run([sys.executable, "-m", "vespasian.league.loop", "continue", str(run), "--reason", "again"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    lg4 = _league(run, ScriptedTrainer7(seed=4, clock=FakeClock()), FakeClock(), script=stop12, k=1)
+    assert lg4.state.stopped is None and [e["reason"] for e in lg4.events if e["event"] == "continue"] == \
+        ["smaller steps", "again"]
+    assert isinstance(lg4, loop.League)
+
+
+def test_a_league_json_without_a_valid_checkpoint_is_refused(tmp_path):
+    from vespasian.league import loop
+
+    run = tmp_path / "run"
+    clock = FakeClock()
+    _league(run, ScriptedTrainer7(seed=1, clock=clock), clock).run(checks=1)
+    for p in (run / "rolling").glob("ckpt-*.json"):
+        p.unlink()
+    with pytest.raises(loop.LeagueError):
+        _league(run, ScriptedTrainer7(seed=1, clock=FakeClock()), FakeClock())
+
+
+def test_hooks_see_every_chunk_checkpoint_check_and_event(tmp_path):
+    from vespasian.league import loop
+
+    class All(loop.LoopHooks):
+        def __init__(self):
+            self.n = {"before": 0, "after": 0, "ckpt": 0, "check": 0, "event": []}
+
+        def before_chunk(self, league):
+            self.n["before"] += 1
+
+        def after_chunk(self, league, info):
+            self.n["after"] += 1
+            assert set(info) == {"step", "session", "run_time_s", "chunk_s", "state"}
+
+        def on_checkpoint(self, league, sidecar):
+            self.n["ckpt"] += 1
+
+        def on_check(self, league, record):
+            self.n["check"] += 1
+            assert record["session"] == league.session
+
+        def on_event(self, league, event):
+            self.n["event"].append(event["event"])
+
+    h = All()
+    clock = FakeClock()
+    _league(tmp_path / "run", ScriptedTrainer7(seed=1, clock=clock), clock, hooks=h, k=3,
+            script=gate_script(10, below45=(1, 2, 3))).run(checks=3)
+    assert h.n["before"] == h.n["after"] == 9 and h.n["check"] == 3
+    assert h.n["ckpt"] >= 1 + 3 * 3 and h.n["event"] == ["rollback", "rollback"]
+
+
+def test_the_verify_job_passes(tmp_path):
+    """resume.run_checks: 7.2a-d with a real kill -9 of its own child, and the loop's side of 7.9a and 7.9b."""
+    from vespasian.ops import resume
+
+    pids = []
+    rows = resume.run_checks(7272, tmp_path, dev=True, updates=36, record_pid=lambda pid, what: pids.append(pid))
+    assert [r["id"] for r in rows] == ["7.2a", "7.2b", "7.2c", "7.2d", "7.9a:loop", "7.9b:loop"]
+    assert all(r["pass"] for r in rows), [r for r in rows if not r["pass"]]
+    assert len(pids) == 1

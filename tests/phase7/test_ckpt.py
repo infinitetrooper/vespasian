@@ -188,3 +188,41 @@ def test_kill_9_during_checkpoint_writing_always_leaves_a_valid_checkpoint(tmp_p
         assert r["sha_ok"], r
         assert r["latest"]["seq"] >= r["begun"] - 1, r           # a finished checkpoint is never lost
         assert 1 <= len(r["valid"]) <= 3, r
+
+
+# ---- added with the code (Part A) -------------------------------------------------------------------------------
+def test_never_more_than_keep_valid_checkpoints_at_any_moment(tmp_path):
+    """While a new checkpoint is being written (data on disk, sidecar not yet) at most keep - 1 older valid ones
+    remain, so a kill at that moment leaves at most 3 valid and at least 1."""
+    st = _store(tmp_path)
+    seen = []
+    for i in range(1, 7):
+        st.write(_payload(i), before_sidecar=lambda seq: seen.append([v["seq"] for v in st.valid()]))
+    assert all(1 <= len(v) <= 2 for v in seen[2:]), seen
+    assert [v["seq"] for v in st.valid()] == [6, 5, 4]
+
+
+def test_witness_files_follow_their_checkpoints(tmp_path):
+    st = _store(tmp_path)
+    for i in range(1, 6):
+        st.write(_payload(i), before_sidecar=lambda seq: st.witness_path(seq).write_text("{}"))
+    roll = tmp_path / "rolling"
+    assert sorted(p.name for p in roll.glob("witness-*")) == [f"witness-{i:08d}.json" for i in (3, 4, 5)]
+
+
+def test_the_7_1b_job_passes_and_can_fail(tmp_path, monkeypatch):
+    from vespasian.ops import ckpt
+
+    assert ckpt.keep_three(tmp_path / "a")["ok"] is True
+    monkeypatch.setattr(ckpt.RollingStore, "_prune", lambda self, keep: None)        # a store that never prunes
+    r = ckpt.keep_three(tmp_path / "b")
+    assert r["ok"] is False and r["problems"]
+
+
+def test_the_7_1a_job_runs_a_real_kill(tmp_path):
+    from vespasian.ops import ckpt
+
+    rows = ckpt.run_checks(71, tmp_path, dev=True, trials=1)
+    assert [r["id"] for r in rows] == ["7.1a", "7.1b"]
+    assert all(r["pass"] for r in rows), rows
+    assert rows[0]["measured"]["trials"] == 1

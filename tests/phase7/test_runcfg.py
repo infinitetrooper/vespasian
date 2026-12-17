@@ -170,3 +170,33 @@ def test_history_override_starts_a_new_numbered_segment(tmp_path):
     assert again.check("b" * 64)["n"] == 2 and len(again.segments) == 2
     doc = json.loads((tmp_path / "run-history.json").read_text())
     assert [s["config_hash"] for s in doc["segments"]] == ["a" * 64, "b" * 64]
+
+
+# ---- added with the code (Part A) -------------------------------------------------------------------------------
+def test_past_share_is_fixed_and_dev_must_be_a_bool():
+    from vespasian.ops import runcfg
+
+    for bad in ({"opponent_mix": {"past_share": 0.3}}, {"dev": "yes"}, {"run_seed": -1}, {"k_updates": 0}):
+        with pytest.raises(runcfg.ConfigError):
+            runcfg.validate(runcfg.template(**{"run_seed": 11, **bad}))
+    assert runcfg.validate(runcfg.template(run_seed=11, k_updates=400))["k_updates"] == 400
+
+
+def test_write_and_load_round_trip(tmp_path):
+    from vespasian.ops import runcfg
+
+    cfg = runcfg.template(run_seed=11, calculator_build_hash="c" * 64)
+    runcfg.write(tmp_path / "run-config.json", cfg)
+    assert runcfg.load(tmp_path / "run-config.json") == cfg
+    bad = dict(cfg, caching="maybe")
+    with pytest.raises(runcfg.ConfigError):
+        runcfg.write(tmp_path / "bad.json", bad)
+    assert not (tmp_path / "bad.json").exists()
+
+
+def test_the_verify_jobs_pass(tmp_path):
+    from vespasian.ops import runcfg
+
+    rows = runcfg.run_checks(709, tmp_path)
+    assert [r["id"] for r in rows] == ["7.0a", "7.9a", "7.9b"]
+    assert all(r["pass"] for r in rows), rows
