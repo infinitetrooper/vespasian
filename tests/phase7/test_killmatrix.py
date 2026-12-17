@@ -135,3 +135,26 @@ def test_judge_needs_every_role_five_times_within_60_s():
     assert j["ok"] is False and j["missing"] == ["trainer"]
     failed = ok[:-1] + [{"role": "gate_runner", "ok": False, "recovery_s": None}]
     assert killmatrix.judge(failed)["ok"] is False
+
+
+def test_gate_integrity_flags_a_game_against_an_opponent_the_record_does_not_name(tmp_path):
+    from vespasian.ops import killmatrix
+
+    (tmp_path / "league.json").write_text(json.dumps({
+        "checks": [{"check": 1, "session": "s", "attempt": 1, "vs_best": {"opponent": 0, "games": 1}, "vs_older": []}],
+        "eval_games": {"gate": 1}}))
+    lines = [{"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "V0", "game": 0},
+             {"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "V7", "game": 0}]
+    (tmp_path / "games.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    g = killmatrix.gate_integrity(tmp_path)
+    assert g["ok"] is False and g["mismatched"] == [1] and g["double_counted"] == 0
+
+
+def test_a_kill_is_refused_for_a_process_outside_the_harness(tmp_path):
+    """The harness's only kill path refuses the test runner's own parent (never ours to kill) and sends nothing."""
+    import os
+
+    from vespasian.ops import procs
+
+    with pytest.raises(procs.NotOurs):
+        procs.kill_descendant(os.getppid(), os.getpid())

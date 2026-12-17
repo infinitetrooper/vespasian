@@ -219,3 +219,30 @@ def test_growth_per_training_hour_and_the_projection():
     assert g["bytes_per_hour"] == pytest.approx(100e6, rel=1e-6)
     assert g["days_to_cap"] == pytest.approx((50 * GB - g["end_bytes"]) / 100e6 / 24, rel=1e-6)
     assert disk.growth([(0.0, GB), (3600.0, GB)])["days_to_cap"] is None
+
+
+def test_prune_never_follows_a_link_out_of_the_run_folder(tmp_path):
+    """A symbolic link inside the run folder to an outside folder of deletable-looking files: nothing outside is
+    touched."""
+    import os
+
+    from vespasian.ops import disk
+
+    rd = tmp_path / "run"
+    _simulated_run(rd)
+    outside = tmp_path / "elsewhere" / "train"
+    for g in range(50):
+        _touch(outside / f"game-{g}.log")
+    os.symlink(outside, rd / "gamelogs" / "linked")
+    disk.prune(rd)
+    assert len(list(outside.iterdir())) == 50
+
+
+def test_a_missing_promoted_version_shows_in_expected_files(tmp_path):
+    from vespasian.ops import disk
+
+    rd = tmp_path / "run"
+    keep = _simulated_run(rd)
+    (rd / "versions" / "V4.pt").unlink()
+    exp = disk.expected_files(rd)
+    assert "versions/V4.pt" in exp and exp == keep

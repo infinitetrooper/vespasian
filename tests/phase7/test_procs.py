@@ -66,10 +66,12 @@ def test_descendants_are_recognised_and_others_refused(tmp_path):
             "time.sleep(30)\n")
     child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
     grandchild = int(child.stdout.readline())
-    # an orphan this test started: its parent exits at once, so it is re-parented away from us
+    # an orphan this test started: its parent exits at once, so it is re-parented away from us. Its output goes to
+    # /dev/null: if it inherited the capture pipe, subprocess.run would wait for the orphan's 30 s sleep to end.
     orphan_starter = subprocess.run(
         [sys.executable, "-c", "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
-                               "'import time; time.sleep(30)'], start_new_session=True); print(p.pid)"],
+                               "'import time; time.sleep(30)'], start_new_session=True, "
+                               "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid)"],
         capture_output=True, text=True, timeout=60)
     orphan = int(orphan_starter.stdout.strip())
     try:
