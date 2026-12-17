@@ -274,6 +274,9 @@ class StandinTrainer:
                 "step": self.updates}
 
     def load(self, weights, optimizer_state) -> None:
+        """New weights (a rollback or a restart): samples played by the weights being replaced are dropped."""
+        self.buffer = _ListRing()
+        self.carry = []
         self.model.load_state_dict(weights)
         if optimizer_state is not None:
             self.trainer.opt.load_state_dict(optimizer_state)

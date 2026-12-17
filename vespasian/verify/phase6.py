@@ -630,7 +630,8 @@ class Phase6:
 
     # ---- 6.7, 6.10, 6.11a (the state machine, scripted outcomes) -------------------------------------------
     @staticmethod
-    def _outcome(check, promoted, rate=0.5, games=1000):
+    def _outcome(check, promoted, rate=None, games=1000):
+        rate = (0.6 if promoted else 0.5) if rate is None else rate
         return {"check": check, "promoted": promoted, "best_score": rate * games, "best_games": games,
                 "failed_rule": None if promoted else "best"}
 
