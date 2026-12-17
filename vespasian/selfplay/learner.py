@@ -13,8 +13,19 @@ guard and the training log (Phase 2; checks 2.2b in a real run, 2.7a-b, 2.9c-d, 
                                              batch_size (whole trajectories; the rest is kept for the next
                                              batch), one PPOTrainer.update with exactly 2 passes [B5],
                                              publish, log one metrics.jsonl row
-    make_model(width, seed) / weights_sha256(model) / save_weights / load_weights
+    make_model(width, seed, kind="thin", arch=None) / weights_sha256(model) / save_weights / load_weights
     pack_samples(...) / unpack_samples(...)  the ring's record format: one trajectory's positions and arrays
+
+Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
+    make_model(width, seed, kind="full5", arch)  vespasian.model5.net.make_model5(seed, arch) (width ignored)
+    make_rollout5(payloads) -> (Rollout, mean entropy)   from pack5 ring records (vespasian.model5.pack): the batch
+                                             is collate5 of the decoded wire blocks with the opponent arrays [C9]
+                                             (opp_label -1 where there is no label)
+    rollout5_from_samples(samples)           the same from unpack5's samples (what learner_main carries over)
+    learner_main: spec["model"] ("thin" default, or "full5" with spec["arch"]) picks the model and the record
+        format (pack_samples or pack5); spec["trainer"] ("fast" default = vespasian.train.ppo5.FastPPOTrainer, the
+        learner speed-up with the maths unchanged; "reference" = PPOTrainer) picks the trainer. Both trainers give
+        the same updates (check 5.14).
 
 Every update logs a row in metrics.jsonl: update, training_s (the training clock: evaluation pauses don't
 count), wall_s, decisions (total trained on), entropy (mean entropy in nats of the full policy that chose the
@@ -93,8 +104,20 @@ class SkipWatch:
 
 
 # ---------------------------------------------------------------------------------------------- weights
-def make_model(width: int, seed: int):
-    """Fresh random weights from the seed, on the CPU (the same in every process)."""
+MODEL_KINDS = ("thin", "full5")
+TRAINERS = ("fast", "reference")
+
+
+def make_model(width: int, seed: int, kind: str = "thin", arch=None):
+    """Fresh random weights from the seed, on the CPU (the same in every process). kind "thin": Phase 2's ThinNet of
+    that width; "full5": Phase 5's FullNet (vespasian.model5.net.make_model5(seed, arch); width is not used)."""
+    if kind not in MODEL_KINDS:
+        raise ValueError(f"unknown model kind {kind!r} (expected one of {MODEL_KINDS})")
+    if kind == "full5":
+        from vespasian.model5.net import make_model5
+        return make_model5(seed=int(seed), arch=arch)
+    if arch is not None:
+        raise ValueError("arch is for the full model (kind 'full5')")
     from vespasian.model.net import ThinNet
     g = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
@@ -200,6 +223,54 @@ def make_rollout(samples, pad: bool):
     return ro, entropy
 
 
+def rollout5_from_samples(samples):
+    """unpack5 samples [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...] -> (Rollout with a
+    Batch5 holding the opponent arrays, mean entropy). Positions without a label get no opponent rows (o_n = 0)."""
+    from vespasian.model5.batch import collate5
+    from vespasian.train.ppo import Rollout
+    if not samples:
+        raise ValueError("no samples")
+    arrays = [s[0] for s in samples]
+    opp = [s[1] if s[7] >= 0 else None for s in samples]
+    batch = collate5(arrays, opp=opp)
+    col = list(zip(*[s[2:] for s in samples]))
+    ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
+                 old_logp=torch.tensor(col[1], dtype=torch.float32),
+                 old_value=torch.tensor(col[2], dtype=torch.float32),
+                 advantages=torch.tensor(col[3], dtype=torch.float32),
+                 returns=torch.tensor(col[4], dtype=torch.float32),
+                 opp_label=torch.tensor(col[5], dtype=torch.long))
+    return ro, float(np.mean(col[6]))
+
+
+def raw_samples5(payload) -> list:
+    """One pack5 record -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy), ...] without decoding
+    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays)."""
+    from vespasian.model5.pack import unpack5_raw
+    blocks, ns, opp, nums = unpack5_raw(payload)
+    return [(blocks[i], ns[i], opp[i], int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
+             float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]))
+            for i in range(len(blocks))]
+
+
+def rollout5_from_raw(raw):
+    """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
+    decoder the actor used), then rollout5_from_samples."""
+    from vespasian.rsenc import wire
+    samples = []
+    for b, n, *rest in raw:
+        a = wire.decode(b)
+        a.n = int(n)
+        a.kind = "preview" if a["preview_mask"].any() else "turn"
+        samples.append((a, *rest))
+    return rollout5_from_samples(samples)
+
+
+def make_rollout5(payloads):
+    """pack5 ring records -> (Rollout, mean entropy) (see rollout5_from_samples)."""
+    return rollout5_from_raw([s for p in payloads for s in raw_samples5(p)])
+
+
 # ---------------------------------------------------------------------------------------------- the process
 def training_s(clock) -> float:
     acc, start = clock[0].value, clock[1].value
@@ -208,7 +279,8 @@ def training_s(clock) -> float:
 
 def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     """The learner process. spec: width, init_seed, trainer_seed, ppo (PPOConfig fields), batch_size,
-    device, amp, compile, weights_path, metrics_path, threads."""
+    device, amp, compile, weights_path, metrics_path, threads; Phase 5: model ("thin" | "full5"), arch (full5),
+    trainer ("fast" | "reference")."""
     from vespasian.config import FROZEN
     from vespasian.selfplay.ring import Ring
     from vespasian.train.ppo import PPO_PASSES, PPOConfig, PPOTrainer
@@ -217,16 +289,29 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     try:
         torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
-        model = make_model(spec["width"], spec["init_seed"])
+        kind = spec.get("model", "thin")
+        tname = spec.get("trainer", "fast")
+        if tname not in TRAINERS:
+            raise ValueError(f"unknown trainer {tname!r} (expected one of {TRAINERS})")
+        model = make_model(spec["width"], spec["init_seed"], kind=kind, arch=spec.get("arch"))
         start_sha = weights_sha256(model)
         dev = spec["device"]
         model.to(dev)
-        trainer = PPOTrainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
-                             compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
+        if tname == "fast":
+            from vespasian.train.ppo5 import FastPPOTrainer as Trainer
+        else:
+            Trainer = PPOTrainer
+        trainer = Trainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
+                          compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
+        if kind == "full5":
+            unpack = raw_samples5
+        else:
+            unpack = unpack_samples
         wpath = Path(spec["weights_path"])
         save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
-        msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev})
+        msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
+                  "trainer": tname})
         ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")
@@ -249,10 +334,13 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                     time.sleep(0.003)
                     continue
                 for payload, _n in ring.get(need):
-                    carry.extend(unpack_samples(payload))
+                    carry.extend(unpack(payload))
             samples, carry = carry[:bs], carry[bs:]
             t0 = time.monotonic()
-            ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
+            if kind == "full5":
+                ro, entropy = rollout5_from_raw(samples)
+            else:
+                ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
             st = trainer.update(ro, measure_share=(update % GRAD_SHARE_EVERY == 0))
             if not st["skipped"]:
                 save_weights(cpu_state(model), wpath)
