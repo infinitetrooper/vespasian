@@ -38,6 +38,21 @@ python -m vespasian.verify phase-4 [--list | --dev | --only ids | --out DIR | --
                         4.16 is left out unless asked with --only (then refused without calc/manifest.json)
   phase-4 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-4 --exit-check  after cleanup: runs/phase-4/ is gone and git status is clean
+python -m vespasian.verify phase-5 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-5               every Phase 5 check that is not part of a proof run, at its formal count, fresh seeds ->
+                        runs/phase-5/verify.json; refused (exit 2) without calc/manifest.json, on a reused seed, when
+                        a check's attempts are used up, or (5.3, 5.4) while the machine is not quiet
+  phase-5 --dev         development counts and seeds -> runs/phase-5/dev/verify.json (never formal); seeds registered
+                        in runs/phase-5/seeds-dev.jsonl and VESPASIAN_DEV_SEED_REGISTER; 5.3 and 5.4 only with --only
+  phase-5 --only a,b    just those checks; an unknown id is an error (exit 2)
+  phase-5 --exit-check  after cleanup: runs/phase-5/ is gone and git status is clean
+python -m vespasian.verify phase-5-attempt K [--config FILE] [--dev] [--out DIR] [--seed N]
+  the 5.5 learning proof (5.5-5.9, c9, curves), attempt K of 3 -> runs/phase-5/attempt-K/. The config holds Phase 5
+  menu values only (lr, entropy_coef, batch_size, gae_lambda, width, depth; snapshot_share is fixed at 0.2).
+  --dev = the tiny development version (minutes; never an attempt) -> runs/phase-5/dev/attempt-K/
+python -m vespasian.verify phase-5-fullpool K [--config FILE] [--dev] [--out DIR] [--seed N]
+  the 5.10 full-pool check and 5.11 (K), attempt K of 3 -> runs/phase-5/fullpool-K/; attempt 1 uses 5.5's passing
+  settings (5.10b)
 """
 from __future__ import annotations
 
@@ -49,6 +64,7 @@ from vespasian.verify import fast as fast_suite
 from vespasian.verify import phase1, phase2
 from vespasian.verify import phase3
 from vespasian.verify import phase4
+from vespasian.verify import phase5
 
 
 def main(argv=None) -> int:
@@ -98,6 +114,23 @@ def main(argv=None) -> int:
     p4.add_argument("--out", default=None, help="output folder (default runs/phase-4/, with --dev runs/phase-4/dev/)")
     p4.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
     p4.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-4/ gone, git status clean")
+    p5 = sub.add_parser("phase-5", help="Phase 5 checks that are not part of a proof run")
+    p5.add_argument("--list", action="store_true", help="print every check id in report order")
+    p5.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p5.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p5.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
+    p5.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p5.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-5/ gone, git status clean")
+    for name, what in (("phase-5-attempt", "the 5.5 learning proof (5.5-5.9, c9, curves): attempt K of 3"),
+                       ("phase-5-fullpool", "the 5.10 full-pool check and 5.11 (K): attempt K of 3")):
+        pp = sub.add_parser(name, help=what)
+        pp.add_argument("k", help="attempt number, 1-3")
+        pp.add_argument("--config", default=None,
+                        help="JSON file with Phase 5 menu values only (lr, entropy_coef, batch_size, gae_lambda, width, "
+                             "depth); default: attempt 1's values (full-pool: 5.5's passing settings)")
+        pp.add_argument("--dev", action="store_true", help="the tiny development version (minutes; never an attempt)")
+        pp.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
+        pp.add_argument("--seed", type=int, default=None, help="attempt seed (default: fresh, recorded)")
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
@@ -118,6 +151,9 @@ def main(argv=None) -> int:
 
     if a.cmd == "phase-4":
         return _phase4(a)
+
+    if a.cmd in ("phase-5", "phase-5-attempt", "phase-5-fullpool"):
+        return _phase5(a)
 
     if a.cmd == "phase-2-attempt":
         try:
@@ -242,6 +278,40 @@ def _phase4(a) -> int:
         print(f"{cid:6} {x['status']}" + (" (not built yet)" if x.get("not_built") else ""))
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}, "
           f"not built {len(s['not_built'])}")
+    return code
+
+
+def _phase5(a) -> int:
+    if a.cmd in ("phase-5-attempt", "phase-5-fullpool"):
+        fn = phase5.attempt if a.cmd == "phase-5-attempt" else phase5.fullpool
+        try:
+            r, code = fn(a.k, config=a.config, out_dir=a.out, seed=a.seed, dev=a.dev)
+        except phase5.Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 2
+        print(json.dumps({"attempt": r.get("attempt"), "kind": r.get("kind"), "formal": r.get("formal"),
+                          "passed": r.get("passed"), "c9": r.get("c9"),
+                          "checks": {c: x.get("status") for c, x in (r.get("checks") or {}).items()}}, indent=1))
+        return code
+    if a.list:
+        print("\n".join(phase5.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase5.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase5.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase5.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase5.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        print(f"{cid:6} {v['checks'][cid]['status']}")
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
     return code
 
 

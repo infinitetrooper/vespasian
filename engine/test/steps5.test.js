@@ -54,3 +54,31 @@ test('5.12c negative control: a copied battle stepped forward is counted', () =>
 	assert.ok(r.outcomesMatch);
 	assert.ok(live.steps > r.steps, `live ${live.steps} replay ${r.steps}`);
 });
+
+test('5.8a: legalChoices gives each choice with the legal list it was picked from', () => {
+	const {legalChoices} = require('../tools/steps5');
+	const gen = new TeamGenerator({seed: SEED + 2});
+	const g = new Game({gameId: 'lc', seed: SEED + 9, teams: {p1: Teams.pack(gen.next().team), p2: Teams.pack(gen.next().team)}});
+	const want = [];
+	let i = 0;
+	while (!g.ended && i < 5000) {
+		for (const s of g.waiting()) {
+			const rq = g.roundOf(s);
+			const l = g.legal(s).actions.map(a => a.choice);
+			const pick = l[(i * 5 + 1) % l.length];
+			g.choose(s, pick);
+			want.push({side: s, rq, choice: pick, legal: l});
+			i++;
+		}
+	}
+	const got = legalChoices(g.record());
+	assert.equal(got.length, want.length);
+	for (let j = 0; j < want.length; j++) {
+		assert.equal(got[j].side, want[j].side);
+		assert.equal(got[j].rq, want[j].rq);
+		assert.equal(got[j].choice, want[j].choice);
+		assert.equal(got[j].outcome, 'accepted');
+		assert.deepEqual(got[j].legal, want[j].legal);
+		assert.equal(got[j].legal.indexOf(got[j].choice) >= 0, true);
+	}
+});

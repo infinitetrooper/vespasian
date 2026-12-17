@@ -18,6 +18,13 @@
 //                battle serialised to be copied). fromJSON calls are also reported on their own.
 // A replay that steps a different number of times than the live game did means the live game moved the engine for
 // something other than the choices it played (a look-ahead); 5.12b compares the two counts game by game.
+//
+//   node engine/tools/steps5.js --legal < records.jsonl
+//     check 5.8a's independent source: stdout {gameId, choices: legalChoices(record)} or {gameId, error} per record.
+//     legalChoices(record) -> [{side, rq, choice, outcome, legal}]: every recorded choice re-sent in order to a fresh
+//     Game (as engine/src/harness/rqchoices.js does), with the side's legal list (choice strings, in order) just
+//     before it was sent. A stored label i is right when legal[i] of the opponent's accepted choice at that round is
+//     the choice it made. A replay whose outcome differs from the record throws.
 
 const readline = require('node:readline');
 const {Battle} = require('pokemon-showdown/dist/sim/battle');
@@ -68,18 +75,43 @@ function replayOne(record) {
 		mismatches: r.mismatches.slice(0, 5)};
 }
 
+function legalChoices(record) {
+	const {Game} = require('../src/game');
+	if (!record || !Array.isArray(record.choices)) throw new Error('steps5: a Game record is required');
+	const g = new Game({gameId: `lc-${record.gameId}`, seed: record.seed, teams: record.teams,
+		turnCap: record.turnCap || undefined});
+	const out = [];
+	for (const [i, c] of record.choices.entries()) {
+		if (g.ended) throw new Error(`steps5: game ${record.gameId} ended before choice ${i}`);
+		const rq = g.roundOf(c.side);
+		const legal = g.requestAndLegal(c.side).legal.actions.map(a => a.choice);
+		const r = g.choose(c.side, c.choice);
+		const outcome = r.ok ? 'accepted' : r.kind;
+		if (c.outcome && c.outcome !== outcome) {
+			throw new Error(`steps5: game ${record.gameId} choice ${i} (${c.side} ${c.choice}) replayed as ${outcome}, ` +
+				`recorded as ${c.outcome}`);
+		}
+		out.push({side: c.side, rq, choice: c.choice, outcome, legal});
+	}
+	return out;
+}
+
 function main() {
-	installCounters();
+	const legal = process.argv.includes('--legal');
+	if (!legal) installCounters();
 	const rl = readline.createInterface({input: process.stdin});
 	let bad = 0;
 	rl.on('line', line => {
 		if (!line.trim()) return;
 		let out;
 		try {
-			out = replayOne(JSON.parse(line));
+			const rec = JSON.parse(line);
+			out = legal ? {gameId: rec.gameId, choices: legalChoices(rec)} : replayOne(rec);
 		} catch (e) {
 			bad++;
-			out = {gameId: null, error: String(e && e.stack || e).slice(0, 2000)};
+			let id = null;
+			try { id = JSON.parse(line).gameId; } catch { /* not JSON */ }
+			out = {gameId: id, error: String(e && e.stack || e).slice(0, 2000)};
 		}
 		process.stdout.write(JSON.stringify(out) + '\n');
 	});
@@ -88,4 +120,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = {installCounters, countsBetween, replayOne};
+module.exports = {installCounters, countsBetween, replayOne, legalChoices};
