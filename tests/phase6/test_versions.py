@@ -199,3 +199,13 @@ def test_golden_fixture_plays_a_full_game():
     assert r["decisions"] >= 1
     assert r["one_pass_share"] == 1.0
     json.dumps(r)
+
+
+def test_verify_jobs_6_4abc_pass_on_the_stand_in(tmp_path):
+    """The verify entry point's jobs for 6.4a-c (versions.run_checks) pass at development size."""
+    from vespasian.league import versions
+
+    res = versions.run_checks(60404, tmp_path, dev=True)
+    assert [r["id"] for r in res] == ["6.4a", "6.4b", "6.4c"]
+    assert all(r["pass"] for r in res), res
+    json.dumps(res)
