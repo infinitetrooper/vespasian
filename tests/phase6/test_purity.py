@@ -48,3 +48,11 @@ def test_self_play_trains_both_seats_past_version_games_only_the_learner():
     assert feed.counts == {"train_self": 1, "train_past": 1}
     assert feed.positions == ["a1", "a2", "b1", "b1"]
     assert purity.NEVER_TRAINED.isdisjoint(purity.TRAINABLE)
+
+
+def test_verify_jobs_6_6b_and_6_13c_pass():
+    from vespasian.league import purity
+
+    res = purity.run_checks()
+    assert [r["id"] for r in res] == ["6.6b", "6.13c"] and all(r["pass"] for r in res)
+    assert all(v == 0 for v in res[0]["measured"]["never_trained_counts"].values())

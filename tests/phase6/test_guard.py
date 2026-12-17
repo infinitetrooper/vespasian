@@ -130,3 +130,13 @@ def test_the_third_trigger_within_24_hours_writes_an_alert(tmp_path):
     assert alert["kind"] == "nan-guard" and alert["triggers_in_window"] == M["alert_at"]
     g2 = guard.NanGuard.from_json(g.to_json(), tmp_path / "alerts", clock=clock)
     assert g2.triggers == g.triggers
+
+
+def test_verify_job_6_12_passes(tmp_path):
+    """The verify entry point's job for 6.12 (guard.run_checks) passes, and its scripted alert timing is exact."""
+    from vespasian.league import guard
+
+    (r,) = guard.run_checks(60406, tmp_path, dev=True)
+    assert r["id"] == "6.12" and r["pass"], r
+    assert r["measured"]["alerts_after_each_trigger"] == [0, 0, 0, 1]
+    json.dumps(r)

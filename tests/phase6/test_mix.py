@@ -169,3 +169,15 @@ def test_frozen_weights_are_byte_identical_after_100_updates(tmp_path):
     assert model_api.weights_sha256(frozen) == before
     assert pool.get("V0") is frozen
     assert len(pool.keys()) <= M["max_loaded"]
+
+
+def test_verify_jobs_6_5_pass(tmp_path):
+    """The verify entry point's jobs for 6.5a-e (mix.run_checks) pass at the plan's counts."""
+    import json
+
+    from vespasian.league import mix
+
+    res = mix.run_checks(60405, tmp_path, dev=True)
+    assert [r["id"] for r in res] == ["6.5a", "6.5b", "6.5c", "6.5d", "6.5e"]
+    assert all(r["pass"] for r in res), res
+    json.dumps(res)
