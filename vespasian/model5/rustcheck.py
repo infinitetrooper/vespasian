@@ -2,7 +2,7 @@
 Test machinery that part C's `verify phase-5` calls at the formal counts; the fast tests run them at small counts.
 
     opp_check(decisions, seed, *, workers=1, games_per_worker=8, n_teams=200, facts=None, timeout_s=7200,
-              progress=None) -> summary                                                         (5.13 and 5.1i)
+              progress=None, min_paired_rounds=1) -> summary   (formal: 20,000 decisions, min_paired_rounds=5000)                                                         (5.13 and 5.1i)
         Python-vs-Python match-mode games with the Rust encoder (echo on, so every frame also carries the observation
         and options it was encoded from), the per-game shuffle on, rules alternating open / closed, purpose training
         (names hidden by the game's own draw). Every decide frame: its tk must equal token_keys(obs4) (the head's keys),
@@ -165,7 +165,7 @@ class _OppRun:
 
 
 def opp_check(decisions: int, seed: int, *, workers: int = 1, games_per_worker: int = 8, n_teams: int = 200,
-              facts=None, timeout_s: float = 7200.0, progress=None) -> dict:
+              facts=None, timeout_s: float = 7200.0, progress=None, min_paired_rounds: int = 1) -> dict:
     from vespasian.rsenc import match_identity
 
     if progress:
@@ -197,7 +197,8 @@ def opp_check(decisions: int, seed: int, *, workers: int = 1, games_per_worker: 
                          and out["map_errors"] == 0 and out["tk_mismatches"] == 0 and out["legal_row_mismatches"] == 0
                          and out["n_mismatches"] == 0 and out["encode_errors"] == 0 and out["fact_errors"] == 0
                          and out["games_crashed"] == 0 and out["worker_deaths"] == 0
-                         and out["preview_pairs"] > 0 and out["turn_pairs"] > 0)
+                         and out["preview_pairs"] > 0 and out["turn_pairs"] > 0
+                         and out["paired_rounds"] >= int(min_paired_rounds))
     return out
 
 

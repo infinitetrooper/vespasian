@@ -166,7 +166,8 @@ SEED_STEPS = 51304
 
 def test_end_frames_count_engine_steps_when_asked():
     """5.12b/c's worker half: with worker config countSteps (BridgeServer(..., count_steps=True)) and one game at a
-    time, every end frame carries `steps` (Battle.prototype.makeChoices calls the worker process made during that game,
+    time, every end frame carries `steps` (Battle.prototype.commitChoices calls the worker process made during that game
+    (decisions.md "Phase 5 B: what an engine step is": play goes through Battle.choose, which never calls makeChoices),
     on any Battle object, so a copied battle stepped forward would count too), `copies` (Battle objects made during
     the game other than the game's own: constructor calls, Battle.fromJSON, Battle.prototype.toJSON calls) and `record`
     (the game record engine/src/replay.js takes). engine/tools/steps5.js (part C) replays a record and counts the same
