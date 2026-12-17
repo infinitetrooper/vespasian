@@ -201,7 +201,11 @@ class Ratings:
 
     @classmethod
     def load(cls, path) -> "Ratings":
-        d = json.loads(Path(path).read_text())
+        return cls.from_json(json.loads(Path(path).read_text()), path)
+
+    @classmethod
+    def from_json(cls, d: dict, path) -> "Ratings":
+        """The store from its to_json() (the league loop keeps it inside its one atomically written state file)."""
         if d.get("format") != FORMAT:
             raise ValueError(f"not a rating store ({FORMAT}): format is {d.get('format')!r}")
         st = cls(path)

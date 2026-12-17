@@ -26,11 +26,18 @@
             "seconds", "replays", "tainted"}
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
+
+    With record=True (the league loop always asks for it; check 6.15e) the workers also send each finished game's
+    record (Game.record(): the seed the battle was built from and the two packed teams it played) and every game
+    in the result carries "logged_seed" (that seed string) and "teams_ok": both logged teams equal the scheduled
+    teams once the per-game shuffle of team and move order is undone (canonical_team). seed_string(n) is the
+    engine's own seed string for a battle seed (engine/src/teams.js seedString).
 """
 from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import time
 from collections import defaultdict
@@ -139,7 +146,7 @@ class LeaguePlayer:
     """The bridge's scheduler and batch policy for one list of scheduled games (BridgeServer match mode)."""
 
     def __init__(self, models: dict, modes: dict, bot_b, schedule: list, teams: dict, max_in_flight: int,
-                 encoder, counter: ForwardCounter) -> None:
+                 encoder, counter: ForwardCounter, record: bool = False) -> None:
         self.models = models                    # "A" / "B" -> model
         self.modes = modes                      # "A" / "B" -> sampling mode
         self.bot_b = bot_b                      # None or the bot playing side B
@@ -148,6 +155,7 @@ class LeaguePlayer:
         self.max_in_flight = int(max_in_flight)
         self.enc = encoder
         self.counter = counter
+        self.record = bool(record)
         self.queue = list(range(len(schedule)))[::-1]
         self.games: dict[str, _Game] = {}
         self.results: dict[int, dict] = {}
@@ -178,6 +186,8 @@ class LeaguePlayer:
         self._n += 1
         spec = {"g": g, "seed": bs, "teams": teams, "players": players,
                 "botSeeds": {"p1": _subseed(bs, "bot", "p1"), "p2": _subseed(bs, "bot", "p2")}, "shuffle": True}
+        if self.record:
+            spec["record"] = True
         self.games[g] = _Game(g, i, spec, sides, gens)
         self.c["issued"] += 1
         return spec
@@ -211,6 +221,14 @@ class LeaguePlayer:
                            "seat_of": dict(game["seat_of"]), "reason": msg["reason"], "result": res,
                            "turns": res.get("turns"), "score": reward_for(res, game["seat_of"]["A"]),
                            "replays": self.replays.get(i, 0)}
+        if self.record:
+            rec = msg.get("record") or {}
+            logged = rec.get("teams") or {}
+            sa, sb = game["seat_of"]["A"], game["seat_of"]["B"]
+            want = {sa: self.teams[int(game["team_seed"]["A"])], sb: self.teams[int(game["team_seed"]["B"])]}
+            ok = all(isinstance(logged.get(s), str) and canonical_team(logged[s]) == canonical_team(want[s])
+                     for s in ("p1", "p2"))
+            self.results[i].update(logged_seed=rec.get("seed"), teams_ok=bool(ok))
 
     # ---- batch policy
     def __call__(self, msgs):
@@ -263,13 +281,42 @@ class LeaguePlayer:
         return answers
 
 
+def seed_string(n: int) -> str:
+    """The engine's seed string for a battle seed (engine/src/teams.js seedString): what a game's record logs."""
+    return f"sodium,{int(n) & 0xFFFFFFFF:032x}"
+
+
+def _to_id(x: str) -> str:
+    """Showdown's toID: lower case, letters and digits only ("High Horsepower", "HighHorsepower" -> "highhorsepower")."""
+    return re.sub(r"[^a-z0-9]", "", str(x).lower())
+
+
+_ID_FIELDS = (0, 1, 2, 3, 5, 7)   # nickname, species, item, ability, nature, gender (moves: 4, each one)
+
+
+def canonical_team(packed: str) -> tuple:
+    """A packed team with the per-game shuffle undone: its sets in sorted order, each with its moves sorted (the
+    worker shuffles team order and move order before every game, engine/src/shuffle.js). Names are compared as
+    Showdown IDs: the generator writes move IDs, the engine's record writes the packed names."""
+    mons = []
+    for mon in str(packed).split("]"):
+        f = mon.split("|")
+        for k in _ID_FIELDS:
+            if k < len(f):
+                f[k] = _to_id(f[k])
+        if len(f) > 4:
+            f[4] = ",".join(sorted(_to_id(m) for m in f[4].split(",")))
+        mons.append("|".join(f))
+    return tuple(sorted(mons))
+
+
 def _is_model(x) -> bool:
     return isinstance(x, torch.nn.Module)
 
 
 def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str = "trimmed", max_in_flight: int = 1,
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
-               log_dir=None, stall_s: float = STALL_S) -> dict:
+               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -297,7 +344,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for m in models.values():
         m.eval()
     player = LeaguePlayer(models, {"A": sampling_a, "B": sampling_b}, b if isinstance(b, str) else None, schedule,
-                          teams, max_in_flight, model_api.play_encoder(), counter)
+                          teams, max_in_flight, model_api.play_encoder(), counter, record=record)
     cfg = run_config(seed=_subseed(int(schedule[0]["battle_seed"]), "league-bridge"))
     workers = cfg["workers"]
     threads = torch.get_num_threads()
@@ -328,7 +375,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
-                                        "replays")})
+                                        "replays", "logged_seed", "teams_ok") if k in r})
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
             "decisions": summ["decisions"], "one_pass_share": summ["share"],
             "counter": {**summ, "extra_passes": [list(k) for k in summ["extra_passes"]],
@@ -363,7 +410,8 @@ def play_one_game(version_path, opponent: str = "random", seed: int = 0, *, pool
             "team_seed": game["team_seed"], "opponent": opponent, "seconds": r["seconds"], "tainted": r["tainted"]}
 
 
-__all__ = ["ForwardCounter", "teams_for_seeds", "play_games", "play_one_game", "LeaguePlayer"]
+__all__ = ["ForwardCounter", "teams_for_seeds", "play_games", "play_one_game", "LeaguePlayer", "seed_string",
+           "canonical_team"]
 
 
 # ---------------------------------------------------------------------------------------------- verify job (counter)

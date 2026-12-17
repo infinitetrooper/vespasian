@@ -163,13 +163,21 @@ class NanGuard:
         reload()
         if self._bad_weight(model) is not None:      # the reload must leave a finite model
             raise NonFinite(f"after the reload the model still holds a non-finite weight ({self._bad_weight(model)})")
+        self.record(what)
+        return False
+
+    def record(self, what: str) -> list:
+        """Count one trigger (an update skipped for a non-finite value, its last good state already restored by the
+        caller): its time by `clock`, and an alert file when the triggers inside the sliding window reach alert_at.
+        Used by step() and by trainers that skip and restore an update themselves (the league's stand-in trainer:
+        Phase 2's PPOTrainer undoes a non-finite update exactly). -> the triggers inside the window."""
         now = float(self.clock())
         self.triggers.append(now)
-        self.events.append({"time": now, "what": what})
+        self.events.append({"time": now, "what": str(what)})
         recent = [t for t in self.triggers if now - t <= self.window_s]
         if len(recent) >= self.alert_at:
-            self._alert(now, recent, what)
-        return False
+            self._alert(now, recent, str(what))
+        return recent
 
     def _alert(self, now: float, recent: list, what: str) -> None:
         self.alert_dir.mkdir(parents=True, exist_ok=True)

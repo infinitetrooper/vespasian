@@ -1,0 +1,750 @@
+"""The league loop (Phase 6; checks 6.7b, 6.8, 6.11b, 6.15e, and 6.5c / 6.6b / 6.13c asserted while it runs).
+
+It ties the parts together: train K updates, take a snapshot (the challenger), pause training, play the gate check
+(gate.py, on the gate schedule of its check number), measure the challenger against both yardsticks, feed the outcome
+to the state machine (state.py) and do what it says (promote / step down / roll back / stop), refresh the joint
+rating (rating.py), write the weekly report (report.py) and, at a plateau, the summary (summary.py).
+
+    LoopConfig(run_seed, k_updates, pairs=500, eval_pairs=500, rating_pairs=500, max_in_flight=1, pool=None,
+               model_config=None, lr=3e-4, entropy_coef=0.01, round_robin_pairs=50, max_checks=None, max_seconds=None,
+               top_choice=True, report_every_days=7)
+        pairs: team-swapped pairs per gate check (the plan's 500; development runs use fewer, the schedule is then the
+        first pairs of the same gate schedule); eval_pairs: per yardstick measurement and top-choice measurement
+        (reading 14: 500 pairs = 1,000 games); rating_pairs: per reference (the reading of C23: 1,000 games each).
+    League(run_dir, config, trainer, player=play.play_games, clock=time.monotonic, progress=None)
+        A fresh folder starts a run: V0 is the trainer's start weights (version file with its optimiser state), it is
+        measured against both yardsticks and fixed as the first rating reference. A folder holding league.json resumes
+        the run: the trainer gets its checkpoint, settings and state back, and a check that was interrupted is played
+        again from the first game of its schedule with the same challenger (6.15e).
+        .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau", "checks", "versions"}
+            raises state.Halted on a run that has stopped on the plateau rule (continue_after_plateau first).
+        .continue_after_plateau(reason)
+        .records / .checks / .state / .ratings / .best / .run_dir
+    games_log(run_dir) -> [logged game]          judge_6_8(run_dir, min_promotions=3) -> {"ok", ...}
+    same_vs_same(model, run_seed, checks=5, pairs=500, player=..., max_in_flight=1) -> {"ok", "checks"}   (6.3)
+    measure_gate_cost(model, run_seed, out_dir, sizes=(1, 11, 40), pairs=500, player=..., clock=...)       (6.9)
+
+The Trainer protocol (a stand-in on Phase 2's pieces now, league/standin.py; Phase 5's trainer after integration):
+    paused (bool attribute; every evaluation game asserts it)
+    train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"}
+    pause() / resume()                                load(weights, optimizer_state)
+    set_hparams(lr, entropy_coef)                     add_opponent(version, path)   (a promoted version joins the mix)
+    state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"
+    restore(state)                                     (optional) its state() back after a restart
+The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
+log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
+
+Bookkeeping (docs/decisions.md, Phase 6 block):
+  - Everything the loop knows is in one file, league.json, written atomically at the end of every check (the commit);
+    the trainer's checkpoint (trainer-checkpoint.pt, with the state machine's stamp) is written just before it.
+  - A check's challenger is written to checks/check-NNNN.pt (with its optimiser state) before its first game, so an
+    interrupted check replays with the same weights. When its check commits it is removed unless the check promoted
+    it (the version file is then versions/V<n>.pt) or the run stopped at that check (a halt deletes nothing).
+  - Only the current best keeps its optimiser state beside its version file (agreed default [C22]); the previous
+    best's is removed after the new one is on disk.
+  - Training is paused from the first evaluation game of a check to its last (gate, yardsticks, rating, top-choice).
+  - Every logged game must equal its schedule (battle seed, team seeds, seats, the seed the engine logged and the
+    teams it played); a difference raises ScheduleMismatch. The trainer's training feed must count 0 games of every
+    evaluation kind and 0 schedule seeds; otherwise purity.PurityError.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+
+import torch
+
+from vespasian.league import gate, guard, model_api, purity, rating, schedule, summary, versions
+from vespasian.league.report import WeeklyReports
+from vespasian.league.state import Halted, LeagueState
+
+FORMAT = "vespasian-league/1"
+BOTS = ("random", "maxdamage")
+BOT_INDEX = {"random": 0, "maxdamage": 1}
+ROUND_ROBIN_NEWEST = 8
+ROUND_ROBIN_INDEX0 = 100            # final-kind schedule indices 100+ are the plateau round robin (reading)
+
+
+class LeagueError(RuntimeError):
+    """The run folder does not belong to this configuration, or the loop cannot continue as asked."""
+
+
+class ScheduleMismatch(AssertionError):
+    """A played game's seed, teams or seats differ from its schedule (6.15e)."""
+
+
+@dataclasses.dataclass
+class LoopConfig:
+    run_seed: int
+    k_updates: int
+    pairs: int = 500
+    eval_pairs: int = 500
+    rating_pairs: int = 500
+    max_in_flight: int = 1
+    pool: object = None
+    model_config: dict | None = None
+    lr: float = 3e-4
+    entropy_coef: float = 0.01
+    round_robin_pairs: int = 50
+    max_checks: int | None = None
+    max_seconds: float | None = None
+    top_choice: bool = True
+    report_every_days: float = 7
+
+    def __post_init__(self):
+        if self.model_config is None:
+            self.model_config = model_api.standard_config()
+        for name in ("k_updates", "pairs", "eval_pairs", "rating_pairs", "max_in_flight"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ValueError(f"{name} must be a positive integer, got {v!r}")
+        if isinstance(self.round_robin_pairs, bool) or not isinstance(self.round_robin_pairs, int) \
+                or self.round_robin_pairs < 0:
+            raise ValueError(f"round_robin_pairs must be an integer >= 0, got {self.round_robin_pairs!r}")
+
+    def identity(self) -> dict:
+        """What must match for a folder to be resumed with this configuration."""
+        return {"run_seed": int(self.run_seed), "pairs": self.pairs, "eval_pairs": self.eval_pairs,
+                "rating_pairs": self.rating_pairs, "pool": self.pool, "model_config": dict(self.model_config)}
+
+
+def _atomic_json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    with open(tmp, "w") as fh:
+        json.dump(obj, fh, indent=1, sort_keys=True, default=lambda o: list(o) if isinstance(o, (tuple, set)) else str(o))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _jsonable(x):
+    return json.loads(json.dumps(x, default=lambda o: list(o) if isinstance(o, (tuple, set)) else str(o)))
+
+
+def disk_bytes(d: Path) -> int:
+    return sum(p.stat().st_size for p in Path(d).rglob("*") if p.is_file())
+
+
+def games_log(run_dir) -> list:
+    p = Path(run_dir) / "games.jsonl"
+    if not p.exists():
+        return []
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+
+
+def check_games_against(sched: list, games: list, where: str) -> int:
+    """6.15e: every played game equals its schedule entry; raises ScheduleMismatch naming the first difference."""
+    if len(games) != len(sched):
+        raise ScheduleMismatch(f"{where}: {len(games)} games played for a schedule of {len(sched)}")
+    for i, (s, g) in enumerate(zip(sched, games)):
+        for k in ("battle_seed", "team_seed", "seat_of"):
+            if g.get(k) != s[k]:
+                raise ScheduleMismatch(f"{where}, game {i}: {k} {g.get(k)!r} is not the schedule's {s[k]!r}")
+        if "logged_seed" not in g or g["logged_seed"] != _seed_string(s["battle_seed"]):
+            raise ScheduleMismatch(f"{where}, game {i}: the engine logged seed {g.get('logged_seed')!r}, the schedule "
+                                   f"says {_seed_string(s['battle_seed'])!r}")
+        if g.get("teams_ok") is not True:
+            raise ScheduleMismatch(f"{where}, game {i}: the teams the engine played are not the scheduled teams")
+    return len(games)
+
+
+def _seed_string(n: int) -> str:
+    from vespasian.league.play import seed_string
+
+    return seed_string(n)
+
+
+def _model_from(weights: dict, config: dict):
+    m = model_api.build(config, seed=0)
+    m.load_state_dict(weights)
+    m.eval()
+    return m
+
+
+# ---------------------------------------------------------------------------------------------- the loop
+class League:
+    def __init__(self, run_dir, config: LoopConfig, trainer, player=None, clock=time.monotonic, progress=None):
+        from vespasian.league import play
+
+        self.run_dir = Path(run_dir)
+        self.cfg = config
+        self.trainer = trainer
+        self.player = player or play.play_games
+        self.clock = clock
+        self.progress = progress or (lambda msg: None)
+        self.path = self.run_dir / "league.json"
+        self.ckpt = self.run_dir / "trainer-checkpoint.pt"
+        self.vdir = self.run_dir / "versions"
+        self.cdir = self.run_dir / "checks"
+        self.reports = WeeklyReports(self.run_dir / "reports", every_days=config.report_every_days)
+        self._t_mark = float(self.clock())
+        self._drop_after_commit: list = []
+        if self.path.exists():
+            self._open()
+        else:
+            self._start()
+
+    # ---- persistence ------------------------------------------------------------------------------------------
+    def _doc(self) -> dict:
+        return {"format": FORMAT, "config": self.cfg.identity(), "k_updates": self.cfg.k_updates,
+                "state": self.state.to_json(), "ratings": self.ratings.to_json(), "records": self.records,
+                "checks": self.checks, "best": self.best, "in_progress": self.in_progress,
+                "run_time_s": self.run_time_s, "eval_games": self.eval_games, "events": self.events,
+                "reports": self.reports.to_json(), "trainer": self.trainer_state, "segments": self.segments}
+
+    def _commit(self) -> None:
+        now = float(self.clock())
+        self.run_time_s += max(0.0, now - self._t_mark)
+        self._t_mark = now
+        snap = self.trainer.snapshot()
+        guard.save_checkpoint(self.ckpt, _model_from(snap["weights"], self.cfg.model_config),
+                              _OptState(snap["optimizer"]), stamp={**self.state.stamp(), "step": snap["step"]})
+        _atomic_json(self.path, _jsonable(self._doc()))
+
+    def _open(self) -> None:
+        d = json.loads(self.path.read_text())
+        if d.get("format") != FORMAT:
+            raise LeagueError(f"{self.path}: not a league file ({d.get('format')!r})")
+        if d["config"] != _jsonable(self.cfg.identity()):
+            raise LeagueError(f"{self.path} was started with {d['config']}, not {self.cfg.identity()}; refused")
+        self.state = LeagueState.from_json(d["state"])
+        self.ratings = rating.Ratings.from_json(d["ratings"], self.run_dir / "ratings.json")
+        self.records = d["records"]
+        self.checks = d["checks"]
+        self.best = d["best"]
+        self.in_progress = d["in_progress"]
+        self.run_time_s = float(d["run_time_s"])
+        self.eval_games = d["eval_games"]
+        self.events = d["events"]
+        self.trainer_state = d["trainer"]
+        self.segments = d.get("segments", [])
+        self.reports = WeeklyReports.from_json(d["reports"], self.run_dir / "reports")
+        raw = torch.load(self.ckpt, map_location="cpu", weights_only=True)
+        if raw.get("format") != guard.CHECKPOINT_FORMAT:
+            raise LeagueError(f"{self.ckpt}: not a trainer checkpoint")
+        guard.assert_finite(raw["model"], "trainer checkpoint weights")
+        self.trainer.load(raw["model"], raw["optimizer"])
+        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        if self.trainer_state is not None and hasattr(self.trainer, "restore"):
+            self.trainer.restore(self.trainer_state)
+        for r in self.records:
+            if r["version"] != self.best:
+                continue
+            if not versions.optim_path(r["path"]).exists():
+                raise LeagueError(f"the best version V{self.best}'s optimiser state is missing")
+        self.progress(f"resumed {self.run_dir} at check {self.state.last_check}"
+                      + (f" (check {self.in_progress['check']} is replayed from its start)" if self.in_progress else ""))
+
+    def _start(self) -> None:
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.state = LeagueState.new(self.cfg.lr, self.cfg.entropy_coef)
+        self.ratings = rating.Ratings(self.run_dir / "ratings.json")
+        self.records, self.checks, self.events, self.segments = [], [], [], []
+        self.in_progress = None
+        self.run_time_s = 0.0
+        self.eval_games = {"gate": 0, "yardstick": 0, "rating": 0, "top_choice": 0, "final": 0}
+        self.best = 0
+        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        self.trainer.pause()
+        snap = self.trainer.snapshot()
+        model = _model_from(snap["weights"], self.cfg.model_config)
+        path = self.vdir / "V0.pt"
+        meta = versions.save_version(path, model, version=0, training_step=int(snap["step"]),
+                                     optimizer_state=snap["optimizer"])
+        yard = {bot: self._yardstick(model, "V0", bot, check=0, attempt=1) for bot in BOTS}
+        top = {bot: self._yardstick(model, "V0", bot, check=0, attempt=1, top=True) for bot in BOTS} \
+            if self.cfg.top_choice else {}
+        self.ratings.fix_reference(0, meta["weights_sha256"])
+        self.ratings.refresh(0)
+        self.records.append({"version": 0, "promoted_at_check": 0, "training_step": int(snap["step"]),
+                             "path": str(path), "weights_sha256": meta["weights_sha256"],
+                             "games": {"gate": 0, "yardstick": sum(y["games"] for y in yard.values()),
+                                       "rating": 0, "top_choice": sum(y["games"] for y in top.values())},
+                             "vs_best": None, "vs_older": [], "yardsticks": {b: y["rate"] for b, y in yard.items()},
+                             "yardstick_detail": yard, "top_choice": {b: y["rate"] for b, y in top.items()},
+                             "rating": 0.0, "rating_references": [0], "optim_on_disk": versions.optim_path(path).exists(),
+                             "reference": True})
+        self.trainer.add_opponent(0, str(path))
+        self.trainer_state = self._trainer_state()
+        self._commit()
+
+    def _trainer_state(self):
+        st = self.trainer.state()
+        return _jsonable(st)
+
+    # ---- evaluation games -------------------------------------------------------------------------------------
+    def _log_games(self, sched, out, *, check, attempt, a, b, purpose) -> None:
+        where = f"check {check} {purpose} {a} vs {b}"
+        check_games_against(sched, out["games"], where)
+        lines = []
+        for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
+            lines.append(json.dumps({"check": check, "attempt": attempt, "kind": s["kind"], "index": s["index"],
+                                     "purpose": purpose, "a": a, "b": b, "game": i, "battle_seed": g["battle_seed"],
+                                     "team_seed": g["team_seed"], "seat_of": g["seat_of"],
+                                     "logged_seed": g["logged_seed"], "teams_ok": g["teams_ok"], "score": sc}))
+        with open(self.run_dir / "games.jsonl", "a") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def _play(self, a_model, b, sched, *, check, attempt, a, b_label, purpose, role, sampling_a="trimmed") -> dict:
+        if not getattr(self.trainer, "paused", True):
+            raise LeagueError("an evaluation game would be played while training runs (6.1d)")
+        out = self.player(a_model, b, sched, sampling_a=sampling_a, sampling_b="trimmed",
+                          max_in_flight=self.cfg.max_in_flight, pool=self.cfg.pool, record=True,
+                          label={"a": a, "b": b_label, "role": role, "purpose": purpose},
+                          log_dir=self.run_dir / "workers")
+        self._log_games(sched, out, check=check, attempt=attempt, a=a, b=b_label, purpose=purpose)
+        kind = "top_choice" if purpose == "top_choice" else sched[0]["kind"]
+        self.eval_games[kind] = self.eval_games.get(kind, 0) + len(sched)
+        return out
+
+    def _yardstick(self, model, a, bot, *, check, attempt, top=False) -> dict:
+        sched = schedule.schedule(self.cfg.run_seed, "yardstick", BOT_INDEX[bot], pairs=self.cfg.eval_pairs)
+        out = self._play(model, bot, sched, check=check, attempt=attempt, a=a, b_label=bot,
+                         purpose="top_choice" if top else "yardstick", role="yardstick",
+                         sampling_a="top" if top else "trimmed")
+        s = gate.score(out["scores"])
+        return {"games": len(out["scores"]), "score": s, "rate": gate.rate(s, len(out["scores"])),
+                "sampling": "top" if top else "trimmed"}
+
+    def _version_path(self, v: int) -> str:
+        for r in self.records:
+            if r["version"] == v:
+                return r["path"]
+        raise LeagueError(f"no version V{v}")
+
+    # ---- one check ------------------------------------------------------------------------------------------
+    def _begin_check(self, c: int) -> None:
+        snap = self.trainer.snapshot()
+        model = _model_from(snap["weights"], self.cfg.model_config)
+        path = self.cdir / f"check-{c:04d}.pt"
+        meta = versions.save_version(path, model, version=len(self.records), training_step=int(snap["step"]),
+                                     optimizer_state=snap["optimizer"])
+        self.in_progress = {"check": c, "attempt": 0, "path": str(path), "challenger_sha256": meta["weights_sha256"],
+                            "step": int(snap["step"])}
+        self.trainer_state = self._trainer_state()
+        self._commit()
+
+    def _play_check(self) -> list:
+        ip = self.in_progress
+        c = int(ip["check"])
+        ip["attempt"] = int(ip["attempt"]) + 1
+        attempt = ip["attempt"]
+        _atomic_json(self.path, _jsonable(self._doc()))       # the attempt number, before any game
+        cand, cmeta = versions.load_version(ip["path"])
+        if cmeta["weights_sha256"] != ip["challenger_sha256"]:
+            raise LeagueError(f"check {c}: the challenger file changed")
+        cand_opt = versions.load_optimizer_state(ip["path"])
+        label = f"C{c}"
+        sched = schedule.schedule(self.cfg.run_seed, "gate", c, pairs=self.cfg.pairs)
+        league = [r["version"] for r in self.records]
+        t0 = time.monotonic()
+
+        def play(opponent, s, sampling):
+            if sampling != gate.SAMPLING:
+                raise LeagueError(f"gate games sample {gate.SAMPLING!r}, not {sampling!r}")
+            opp, _ = versions.load_version(self._version_path(opponent))
+            out = self._play(cand, opp, s, check=c, attempt=attempt, a=label, b_label=f"V{opponent}",
+                             purpose="gate", role="best" if opponent == self.best else "older")
+            return out["scores"]
+
+        self.trainer.pause()
+        res = gate.run_check(c, self.best, league, sched, play, pause=lambda: None, resume=lambda: None,
+                             pairs=self.cfg.pairs)
+        yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS}
+        actions = self.state.on_gate(res)
+        rec = {"check": c, "attempt": attempt, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
+               "vs_best": res["vs_best"], "vs_older": res["vs_older"], "older_selected": res["older_selected"],
+               "promoted": res["promoted"], "failed_rule": res["failed_rule"], "best": self.best,
+               "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
+               "actions": actions, "lr": self.state.lr, "entropy_coef": self.state.entropy_coef,
+               "schedule_fingerprint": schedule.fingerprint(sched)}
+        keep_candidate = False
+        if "promote" in actions:
+            self._promote(c, attempt, cand, cand_opt, ip, res, yard)
+        if "stepdown" in actions:
+            self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+            self.events.append({"check": c, "event": "stepdown", "lr": self.state.lr,
+                                "entropy_coef": self.state.entropy_coef, "stepdowns": self.state.stepdowns})
+        if "rollback" in actions:
+            path = self._version_path(self.best)
+            bm, bmeta = versions.load_version(path)
+            bopt = versions.load_optimizer_state(path)
+            if bopt is None:
+                raise LeagueError(f"rollback: V{self.best}'s optimiser state is not on disk")
+            self.trainer.load(bm.state_dict(), bopt)
+            self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+            self.events.append({"check": c, "event": "rollback", "to_version": self.best,
+                                "weights_sha256": bmeta["weights_sha256"], "rollbacks": self.state.rollbacks})
+        if "stop" in actions:
+            keep_candidate = True
+            self.events.append({"check": c, "event": "stop", "reason": self.state.stopped})
+        rec["eval_seconds"] = round(time.monotonic() - t0, 3)
+        self.trainer_state = self._trainer_state()
+        self._assert_purity()
+        rec["feed_counts"] = dict(self.trainer_state.get("feed_counts", {}))
+        self.checks.append(rec)
+        self.in_progress = None
+        if "stop" in actions:
+            self._write_summary()
+        self._tick_reports()
+        self._commit()
+        drop = list(self._drop_after_commit)
+        self._drop_after_commit.clear()
+        if not keep_candidate:
+            drop += [Path(ip["path"]), versions.optim_path(ip["path"])]
+        for p in drop:
+            p.unlink(missing_ok=True)
+        self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}")
+        return actions
+
+    def _promote(self, c, attempt, cand, cand_opt, ip, res, yard) -> None:
+        n = len(self.records)
+        path = self.vdir / f"V{n}.pt"
+        meta = versions.save_version(path, cand, version=n, training_step=int(ip["step"]), optimizer_state=cand_opt)
+        if meta["weights_sha256"] != ip["challenger_sha256"]:
+            raise LeagueError(f"V{n}: stored weights differ from the challenger's")
+        rows = [{"a": n, "b": res["vs_best"]["opponent"], "score": res["vs_best"]["score"],
+                 "games": res["vs_best"]["games"], "kind": "gate"}]
+        rows += [{"a": n, "b": o["opponent"], "score": o["score"], "games": o["games"], "kind": "gate"}
+                 for o in res["vs_older"]]
+        top = {bot: self._yardstick(cand, f"V{n}", bot, check=c, attempt=attempt, top=True) for bot in BOTS} \
+            if self.cfg.top_choice else {}
+        rgames = 0
+        for ref in self.ratings.references:
+            rs = schedule.schedule(self.cfg.run_seed, "rating", ref, pairs=self.cfg.rating_pairs)
+            refm, _ = versions.load_version(self._version_path(ref))
+            out = self._play(cand, refm, rs, check=c, attempt=attempt, a=f"V{n}", b_label=f"V{ref}",
+                             purpose="rating", role="reference")
+            s = gate.score(out["scores"])
+            rows.append({"a": n, "b": ref, "score": s, "games": len(out["scores"]), "kind": "reference"})
+            rgames += len(out["scores"])
+        self.ratings.add(rows)
+        if n in rating.REFERENCES:
+            self.ratings.fix_reference(n, meta["weights_sha256"])
+        stored = self.ratings.refresh(n)
+        prev_best = self.best
+        self.records.append({"version": n, "promoted_at_check": c, "training_step": int(ip["step"]), "path": str(path),
+                             "weights_sha256": meta["weights_sha256"],
+                             "games": {"gate": sum(r["games"] for r in rows if r["kind"] == "gate"),
+                                       "yardstick": sum(y["games"] for y in yard.values()), "rating": rgames,
+                                       "top_choice": sum(y["games"] for y in top.values())},
+                             "vs_best": res["vs_best"], "vs_older": res["vs_older"],
+                             "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
+                             "top_choice": {b: y["rate"] for b, y in top.items()}, "rating": None,
+                             "rating_references": None, "optim_on_disk": versions.optim_path(path).exists(),
+                             "reference": n in rating.REFERENCES})
+        for r in self.records:
+            r["rating"] = stored[r["version"]]["rating"]
+            r["rating_references"] = list(stored[r["version"]]["references"])
+        self.best = n
+        if prev_best != n:          # removed only after this check commits (a crash before it keeps the old best's)
+            self._drop_after_commit.append(versions.optim_path(self._version_path(prev_best)))
+        self.trainer.add_opponent(n, str(path))
+
+    def _assert_purity(self) -> None:
+        st = self.trainer_state or {}
+        fc = st.get("feed_counts", {}) or {}
+        bad = {k: v for k, v in fc.items() if k in purity.NEVER_TRAINED and v}
+        unknown = {k: v for k, v in fc.items() if k not in purity.TRAINABLE and k not in purity.NEVER_TRAINED and v}
+        if bad or unknown:
+            raise purity.PurityError(f"the training feed holds evaluation games {bad or unknown}: gate, yardstick, "
+                                     f"rating, final and top-choice games are never trained on (6.6b, 6.13c)")
+        if int(st.get("schedule_seeds_in_training", 0) or 0):
+            raise purity.PurityError(f"{st['schedule_seeds_in_training']} training games used a schedule seed (6.15f)")
+
+    def _tick_reports(self) -> None:
+        now = float(self.clock())
+        run_time = self.run_time_s + max(0.0, now - self._t_mark)
+        latest = self.ratings.latest()
+        self.reports.tick({"rating": float(latest.get(self.best, 0.0)), "promotions": self.state.promotions,
+                           "games": self.games_played(), "disk_bytes": disk_bytes(self.run_dir),
+                           "stepdowns": self.state.stepdowns, "rollbacks": self.state.rollbacks}, run_time)
+
+    def games_played(self) -> int:
+        tr = (self.trainer_state or {}).get("games", 0) or 0
+        return int(tr) + int(sum(self.eval_games.values()))
+
+    # ---- the plateau summary -----------------------------------------------------------------------------------
+    def _round_robin(self) -> dict:
+        vs = [r["version"] for r in self.records][-ROUND_ROBIN_NEWEST:]
+        out = {"versions": vs, "pairs_per_pairing": self.cfg.round_robin_pairs, "results": []}
+        if self.cfg.round_robin_pairs <= 0 or len(vs) < 2:
+            return out
+        k = 0
+        for i, a in enumerate(vs):
+            for b in vs[i + 1:]:
+                sched = schedule.schedule(self.cfg.run_seed, "final", ROUND_ROBIN_INDEX0 + k,
+                                          pairs=self.cfg.round_robin_pairs)
+                am, _ = versions.load_version(self._version_path(a))
+                bm, _ = versions.load_version(self._version_path(b))
+                res = self._play(am, bm, sched, check=self.state.last_check, attempt=0, a=f"V{a}", b_label=f"V{b}",
+                                 purpose="round_robin", role="round_robin")
+                s = gate.score(res["scores"])
+                out["results"].append({"a": a, "b": b, "games": len(sched), "score_a": s,
+                                       "rate_a": gate.rate(s, len(sched))})
+                k += 1
+        return out
+
+    def _write_summary(self) -> Path:
+        hist = self.state.history
+        latest = self.ratings.latest()
+        rr = self._round_robin()
+        ratings_now = [latest.get(r["version"], 0.0) for r in self.records]
+        info = {
+            "reason": (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
+                       f"run after 12 [A9]); the best version is V{self.best}"),
+            "versions": [{"version": r["version"], "rating": latest.get(r["version"]),
+                          "promoted_at_check": r["promoted_at_check"], "path": r["path"]} for r in self.records],
+            "yardsticks": [{"version": r["version"], "random": r["yardsticks"]["random"],
+                            "maxdamage": r["yardsticks"]["maxdamage"]} for r in self.records],
+            "gate_results": [{"check": h["check"], "promoted": h["promoted"], "best_rate": h["best_rate"],
+                              "failed_rule": h["failed_rule"]} for h in hist],
+            "days": round(self.run_time_s / 86_400, 3), "games": self.games_played(),
+            "disk_bytes": disk_bytes(self.run_dir),
+            "speed": {"updates": (self.trainer_state or {}).get("updates"),
+                      "updates_per_hour": ((self.trainer_state or {}).get("updates") or 0)
+                      / max(self.run_time_s / 3600, 1e-9)},
+            "round_robin": rr,
+            "commands": {
+                "status": f"python -m vespasian.league.loop status {self.run_dir}",
+                "continue": f"python -m vespasian.league.loop continue {self.run_dir} --reason \"...\"",
+                "resume": "start the run's training command again on this folder: it resumes from league.json",
+                "play": f"the Phase 8 bot in local mode with the version file {self._version_path(self.best)}",
+            },
+            "next_steps": [
+                f"resume with smaller steps (learning rate now {self.state.lr:g}, exploration bonus "
+                f"{self.state.entropy_coef:g}, {self.state.stepdowns} step-downs so far)",
+                f"a 10M model: the rating rose from {ratings_now[0]:.0f} (V0) to {max(ratings_now):.0f} over "
+                f"{len(self.records) - 1} promotions",
+                f"a closed-sheet run: the best version wins {self.records[-1]['yardsticks']['random']:.1%} against the "
+                f"random bot and {self.records[-1]['yardsticks']['maxdamage']:.1%} against max-damage",
+            ],
+        }
+        return summary.write(self.run_dir, info)
+
+    # ---- driving -------------------------------------------------------------------------------------------
+    def run(self, checks: int | None = None) -> dict:
+        if self.state.stopped is not None:
+            raise Halted(f"the run in {self.run_dir} stopped ({self.state.stopped}) at check {self.state.last_check}; "
+                         f"continue it first (continue_after_plateau)")
+        done = 0
+        ended = None
+        last_cycle = 0.0
+        while True:
+            if self.in_progress is None:
+                if checks is not None and done >= checks:
+                    ended = "checks"
+                    break
+                if self.cfg.max_checks is not None and self.state.checks >= self.cfg.max_checks:
+                    ended = "max_checks"
+                    break
+                if self.cfg.max_seconds is not None and \
+                        self.run_time_s + (float(self.clock()) - self._t_mark) + last_cycle > self.cfg.max_seconds:
+                    ended = "max_seconds"
+                    break
+                t_cycle = float(self.clock())
+                c = self.state.last_check + 1
+                self.trainer.resume()
+                tr = self.trainer.train_updates(self.cfg.k_updates)
+                self.trainer.pause()
+                self.segments.append({"check": c, "updates": tr.get("updates"), "games": tr.get("games")})
+                self.trainer_state = self._trainer_state()
+                self._assert_purity()
+                self._begin_check(c)
+            else:
+                t_cycle = float(self.clock())
+            self._play_check()
+            last_cycle = float(self.clock()) - t_cycle
+            done += 1
+            if self.state.stopped is not None:
+                ended = self.state.stopped
+                break
+        return {"ended_by": ended, "checks": self.state.checks, "versions": [r["version"] for r in self.records],
+                "best": self.best, "run_time_s": self.run_time_s}
+
+    def continue_after_plateau(self, reason: str) -> None:
+        self.state.continue_after_plateau(reason)
+        self.events.append({"check": self.state.last_check, "event": "continue", "reason": reason})
+        _atomic_json(self.path, _jsonable(self._doc()))
+
+
+class _OptState:
+    """Lets guard.save_checkpoint write an optimiser state dict it was handed (it calls .state_dict())."""
+
+    def __init__(self, sd):
+        self._sd = sd
+
+    def state_dict(self):
+        return self._sd
+
+
+# ---------------------------------------------------------------------------------------------- 6.8's judge
+RECORD_FIELDS = ("games", "vs_best", "vs_older", "yardsticks", "rating")
+
+
+def judge_6_8(run_dir, min_promotions: int = 3) -> dict:
+    """6.8 on a run folder: at least 3 promotions, each with a complete record; version numbers without gaps or
+    duplicates; win rate vs random higher at V3 than at V0; the best's optimiser state on disk after every promotion;
+    every version rated and V3 above V0 (6.13d); every logged game on its schedule (6.15e); 0 evaluation games and 0
+    schedule seeds in the training feed."""
+    d = json.loads((Path(run_dir) / "league.json").read_text())
+    recs = d["records"]
+    vs = [r["version"] for r in recs]
+    gaps = [v for v in range(max(vs) + 1) if v not in vs] if vs else []
+    dups = sorted({v for v in vs if vs.count(v) > 1})
+    promos = len([r for r in recs if r["version"] > 0])
+    incomplete = {}
+    for r in recs[1:]:
+        miss = [f for f in RECORD_FIELDS if r.get(f) is None]
+        if r.get("yardsticks") and set(r["yardsticks"]) != set(BOTS):
+            miss.append("yardsticks")
+        if r.get("games") and not (r["games"].get("gate") and r["games"].get("rating")
+                                   and r["games"].get("yardstick")):
+            miss.append("games")
+        if miss:
+            incomplete[r["version"]] = miss
+    by_v = {r["version"]: r for r in recs}
+    v0r = by_v.get(0, {}).get("yardsticks", {}).get("random")
+    v3r = by_v.get(3, {}).get("yardsticks", {}).get("random")
+    log = games_log(run_dir)
+    matched = sum(1 for g in log if g.get("teams_ok") is True and g.get("logged_seed") == _seed_string(g["battle_seed"]))
+    feed = (d.get("trainer") or {}).get("feed_counts", {}) or {}
+    feed_bad = {k: v for k, v in feed.items() if k in purity.NEVER_TRAINED and v}
+    failed = []
+    if promos < min_promotions:
+        failed.append(f"promotions_{promos}_below_{min_promotions}")
+    if gaps or dups:
+        failed.append("version_numbers")
+    if incomplete:
+        failed.append("incomplete_records")
+    if v0r is None or v3r is None or not v3r > v0r:
+        failed.append("v3_random_not_above_v0")
+    if not all(r.get("optim_on_disk") for r in recs):
+        failed.append("optimiser_state_missing_at_a_promotion")
+    if not versions.optim_path(by_v[d["best"]]["path"]).exists():
+        failed.append("best_optimiser_state_missing_now")
+    if any(not isinstance(r.get("rating"), (int, float)) for r in recs):
+        failed.append("unrated_version")
+    if 3 in by_v and not by_v[3]["rating"] > by_v[0]["rating"]:
+        failed.append("v3_rating_not_above_v0")
+    if not log or matched != len(log):
+        failed.append("schedule_match")
+    if feed_bad or (d.get("trainer") or {}).get("schedule_seeds_in_training"):
+        failed.append("training_feed")
+    return {"ok": not failed, "failed": failed, "promotions": promos, "versions": vs, "gaps": gaps,
+            "duplicates": dups, "incomplete": incomplete, "v0_random": v0r, "v3_random": v3r,
+            "ratings": {r["version"]: r.get("rating") for r in recs},
+            "schedule_match": (matched / len(log)) if log else None, "games_logged": len(log),
+            "feed_counts": feed, "checks": len(d["checks"]), "run_time_s": d["run_time_s"]}
+
+
+# ---------------------------------------------------------------------------------------------- 6.3 and 6.9
+def same_vs_same(model, run_seed: int, checks: int = 5, pairs: int = 500, player=None, max_in_flight: int = 1,
+                 pool=None, log_dir=None) -> dict:
+    """6.3: one checkpoint against itself, `checks` gate checks of 2 x pairs games on the gate schedules 1..checks
+    of `run_seed`: every result within 45-55% [C18] and never promoted."""
+    from vespasian.league import play
+    from vespasian.verify.thresholds6 import THRESHOLDS as T
+
+    player = player or play.play_games
+    lo, hi = T["6.3"]["band"]
+    twin = model_api.build(model_api.config_of(model), seed=0)
+    twin.load_state_dict(model.state_dict())
+    twin.eval()
+    out = []
+    for c in range(1, checks + 1):
+        sched = schedule.schedule(run_seed, "gate", c, pairs=pairs)
+        logged = {}
+
+        def play_fn(opponent, s, sampling, c=c):
+            r = player(model, twin, s, sampling_a=sampling, sampling_b=sampling, max_in_flight=max_in_flight,
+                       pool=pool, record=True, label={"a": "C", "b": "V0", "role": "best", "purpose": "same_vs_same"},
+                       log_dir=log_dir)
+            check_games_against(s, r["games"], f"6.3 check {c}")
+            logged["seconds"] = r.get("seconds")
+            return r["scores"]
+
+        res = gate.run_check(c, 0, [0], sched, play_fn, pause=lambda: None, resume=lambda: None, pairs=pairs)
+        rate_ = res["vs_best"]["rate"]
+        out.append({"check": c, "games": res["vs_best"]["games"], "score": res["vs_best"]["score"], "rate": rate_,
+                    "promoted": res["promoted"], "in_band": lo <= rate_ <= hi, "seconds": logged.get("seconds")})
+    return {"ok": all(x["in_band"] and not x["promoted"] for x in out), "checks": out, "band": [lo, hi]}
+
+
+def measure_gate_cost(model, run_seed: int, out_dir, sizes=(1, 11, 40), pairs: int = 500, player=None,
+                      clock=time.monotonic, max_in_flight: int = 1, pool=None, log_dir=None) -> dict:
+    """6.9's measurement: time of one check at each league size in its worst case (the check against the best
+    passes, so every older version A7 selects is played). The league is made of copies of `model` (the plan: extra
+    versions made by copying), stored as version files in out_dir; every game runs on the engine through `player`."""
+    from vespasian.league import play
+
+    player = player or play.play_games
+    out_dir = Path(out_dir)
+    base = out_dir / "V0.pt"
+    versions.save_version(base, model, version=0, training_step=0)
+    paths = {0: base}
+    check_s, opponents = {}, {}
+    for size in sizes:
+        for v in range(1, size):
+            if v not in paths:
+                paths[v] = out_dir / f"V{v}.pt"
+                shutil.copyfile(base, paths[v])
+        league = list(range(size))
+        best = league[-1]
+        opps = [best] + gate.select_older(league, best)
+        sched = schedule.schedule(run_seed, "gate", size, pairs=pairs)
+        t0 = float(clock())
+        for o in opps:
+            om, _ = versions.load_version(paths[o])
+            r = player(model, om, sched, sampling_a="trimmed", sampling_b="trimmed", max_in_flight=max_in_flight,
+                       pool=pool, record=True, label={"a": "C", "b": f"V{o}", "role": "best" if o == best else "older",
+                                                      "purpose": "gate_cost"}, log_dir=log_dir)
+            check_games_against(sched, r["games"], f"6.9 size {size} vs V{o}")
+        check_s[size] = float(clock()) - t0
+        opponents[size] = len(opps)
+    return {"check_s": check_s, "opponents": opponents, "pairs": pairs}
+
+
+# ---------------------------------------------------------------------------------------------- command line
+def main(argv=None) -> int:
+    import argparse
+    import sys
+
+    ap = argparse.ArgumentParser(prog="python -m vespasian.league.loop")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("status", help="print a run folder's state")
+    s.add_argument("run_dir")
+    c = sub.add_parser("continue", help="continue a run that stopped on the plateau rule (resets the failed-check count)")
+    c.add_argument("run_dir")
+    c.add_argument("--reason", required=True)
+    a = ap.parse_args(argv)
+    path = Path(a.run_dir) / "league.json"
+    d = json.loads(path.read_text())
+    if a.cmd == "status":
+        st = d["state"]
+        print(json.dumps({"best": d["best"], "versions": [r["version"] for r in d["records"]],
+                          "checks": st["checks"], "stopped": st["stopped"], "consecutive_failures":
+                          st["consecutive_failures"], "stepdowns": st["stepdowns"], "rollbacks": st["rollbacks"],
+                          "lr": st["lr"], "entropy_coef": st["entropy_coef"], "run_days": d["run_time_s"] / 86_400,
+                          "in_progress": d["in_progress"]}, indent=1))
+        return 0
+    st = LeagueState.from_json(d["state"])
+    try:
+        st.continue_after_plateau(a.reason)
+    except ValueError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    d["state"] = st.to_json()
+    d["events"].append({"check": st.last_check, "event": "continue", "reason": a.reason})
+    _atomic_json(path, d)
+    print(f"continued: the next run of the training command on {a.run_dir} plays check {st.last_check + 1}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

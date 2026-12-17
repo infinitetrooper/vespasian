@@ -109,3 +109,30 @@ def test_play_refuses_full_sampling_outside_training():
     m = model_api.build(model_api.tiny_config(), seed=9)
     with pytest.raises(ValueError):
         play.play_games(m, "random", _sched(1, 60403), sampling_a="train")
+
+
+def test_canonical_team_undoes_the_shuffle_only():
+    """The worker shuffles team order and move order; canonical_team undoes exactly that and nothing else."""
+    from vespasian.league import play
+
+    a = "Mon1|SPA|item1|abil|m1,m2,m3,m4|Adamant|4,,,,,|||||]Mon2|SPB|item2|abil|n1,n2|Bold|,,,,,|||||"
+    b = "Mon2|SPB|item2|abil|n2,n1|Bold|,,,,,|||||]Mon1|SPA|item1|abil|m3,m1,m4,m2|Adamant|4,,,,,|||||"
+    c = "Mon2|SPB|item9|abil|n2,n1|Bold|,,,,,|||||]Mon1|SPA|item1|abil|m3,m1,m4,m2|Adamant|4,,,,,|||||"
+    named = "Mon2|SPB|item2|abil|N 2,n1|Bold|,,,,,|||||]Mon1|SPA|Item1|abil|M3,m1,m-4,m2|Adamant|4,,,,,|||||"
+    assert play.canonical_team(a) == play.canonical_team(b) == play.canonical_team(named)   # IDs vs names
+    assert play.canonical_team(a) != play.canonical_team(c)
+    assert play.canonical_team(a) != play.canonical_team(a.replace("4,,,,,", "8,,,,,"))   # spreads compared as-is
+    assert play.seed_string(0xAB43EC10) == "sodium,000000000000000000000000ab43ec10"
+
+
+def test_recorded_games_carry_the_engines_seed_and_teams():
+    """record=True (what the league loop asks): every game reports the seed string the engine built the battle from
+    and whether the two teams it played (shuffle undone) are the scheduled ones (6.15e)."""
+    from vespasian.league import model_api, play
+
+    m = model_api.build(model_api.tiny_config(), seed=9)
+    sched = _sched(1, 60404)
+    r = play.play_games(m, "random", sched, sampling_a="trimmed", max_in_flight=1, record=True)
+    for g, s in zip(r["games"], sched):
+        assert g["logged_seed"] == play.seed_string(s["battle_seed"])
+        assert g["teams_ok"] is True

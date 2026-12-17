@@ -38,6 +38,14 @@ python -m vespasian.verify phase-4 [--list | --dev | --only ids | --out DIR | --
                         4.16 is left out unless asked with --only (then refused without calc/manifest.json)
   phase-4 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-4 --exit-check  after cleanup: runs/phase-4/ is gone and git status is clean
+python -m vespasian.verify phase-6 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-6               every Phase 6 check at its formal count, fresh seeds -> runs/phase-6/verify.json; refused
+                        (exit 2) while the model is the stand-in, without calc/manifest.json, without K from 5.11,
+                        on a reused seed, or when a check's attempts are used up
+  phase-6 --dev         development counts and seeds -> runs/phase-6/dev/verify.json (never formal); its seeds are
+                        registered in runs/phase-6/seeds-dev.jsonl and in VESPASIAN_DEV_SEED_REGISTER when set
+  phase-6 --only a,b    just those checks; an unknown id is an error (exit 2)
+  phase-6 --exit-check  after cleanup: runs/phase-6/ is gone and git status is clean
 """
 from __future__ import annotations
 
@@ -49,6 +57,7 @@ from vespasian.verify import fast as fast_suite
 from vespasian.verify import phase1, phase2
 from vespasian.verify import phase3
 from vespasian.verify import phase4
+from vespasian.verify import phase6
 
 
 def main(argv=None) -> int:
@@ -98,6 +107,13 @@ def main(argv=None) -> int:
     p4.add_argument("--out", default=None, help="output folder (default runs/phase-4/, with --dev runs/phase-4/dev/)")
     p4.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
     p4.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-4/ gone, git status clean")
+    p6 = sub.add_parser("phase-6", help="Phase 6 checks (league, gate, yardsticks, rating, plateau)")
+    p6.add_argument("--list", action="store_true", help="print every check id in report order")
+    p6.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p6.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p6.add_argument("--out", default=None, help="output folder (default runs/phase-6/, with --dev runs/phase-6/dev/)")
+    p6.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p6.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-6/ gone, git status clean")
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
@@ -118,6 +134,8 @@ def main(argv=None) -> int:
 
     if a.cmd == "phase-4":
         return _phase4(a)
+    if a.cmd == "phase-6":
+        return _phase6(a)
 
     if a.cmd == "phase-2-attempt":
         try:
@@ -242,6 +260,30 @@ def _phase4(a) -> int:
         print(f"{cid:6} {x['status']}" + (" (not built yet)" if x.get("not_built") else ""))
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}, "
           f"not built {len(s['not_built'])}")
+    return code
+
+
+def _phase6(a) -> int:
+    if a.list:
+        print("\n".join(phase6.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase6.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase6.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase6.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase6.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
     return code
 
 

@@ -151,13 +151,15 @@ def _vs(opponent, scores: Sequence, expected_games: int, passed_fn: Callable) ->
 
 
 def run_check(check: int, best, league: Sequence[int], schedule: Sequence[dict], play: Callable,
-              pause: Callable, resume: Callable) -> dict:
+              pause: Callable, resume: Callable, *, pairs: int = PAIRS) -> dict:
     """One gate check of the challenger.
 
     play(opponent, schedule, sampling) plays the schedule against `opponent` and returns the challenger's per-game
     scores (1 / 0.5 / 0). pause() is called before the first game and resume() after the last, also on error.
+    `pairs` is the plan's 500 in every formal check; only a development run passes a smaller count (its schedule is
+    the first `pairs` pairs of the same gate schedule, vespasian/league/schedule.py).
     """
-    validate_pairs(schedule, pairs=PAIRS)
+    validate_pairs(schedule, pairs=pairs)
     kind, index = schedule[0]["kind"], schedule[0]["index"]
     if kind != "gate" or index != check:
         raise ScheduleError(f"check {check} must play gate schedule {check}; got {kind} schedule {index}")
