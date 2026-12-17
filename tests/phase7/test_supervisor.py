@@ -197,3 +197,22 @@ def test_the_supervisor_never_signals_outside_its_child_group(tmp_path):
     sup, launch, _, _, killed = _sup(tmp_path, [1, 1, 0])
     sup.run()
     assert {k[0] for k in killed} <= set(launch.started)
+
+
+def test_stop_during_the_back_off_wait_ends_without_another_start(tmp_path):
+    """A stop that arrives while the supervisor waits to restart a crashed run ends it at once: no new start."""
+    from vespasian.ops import supervisor
+
+    sup = supervisor.Supervisor([sys.executable, "-c", "import sys; sys.exit(1)"], tmp_path,
+                                alert=lambda *a, **k: None, backoff_s=(30,))
+    out = {}
+    th = threading.Thread(target=lambda: out.setdefault("code", sup.run()))
+    th.start()
+    deadline = time.monotonic() + 30
+    while not any(e["event"] == "restart" for e in sup.events) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    t0 = time.monotonic()
+    sup.stop(grace_s=5)
+    th.join(timeout=20)
+    assert out.get("code") == 0 and time.monotonic() - t0 < 10
+    assert [e["event"] for e in sup.events].count("start") == 1 and sup.events[-1]["event"] == "stopped"
