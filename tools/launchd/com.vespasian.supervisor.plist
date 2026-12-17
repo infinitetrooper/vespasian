@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+	</dict>
+	<key>KeepAlive</key>
+	<false/>
+	<key>Label</key>
+	<string>com.vespasian.supervisor</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/akhilvarma/Developer/vespasian/.venv/bin/python</string>
+		<string>-m</string>
+		<string>vespasian.ops.supervisor</string>
+		<string>/Users/akhilvarma/Developer/vespasian/runs/final</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/akhilvarma/Developer/vespasian/runs/final/launchd.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/akhilvarma/Developer/vespasian/runs/final/launchd.out.log</string>
+	<key>WorkingDirectory</key>
+	<string>/Users/akhilvarma/Developer/vespasian</string>
+</dict>
+</plist>
