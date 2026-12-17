@@ -201,3 +201,28 @@ Setup on 2026-12-18 (built ahead; shared machine, load from Phase 3's formal run
 - Node fast suite (`--test-concurrency=2`, 19 min 29 s): 380 tests, 373 pass, 1 skipped, 6 red, all Phase 3's unfinished checks as Phase 4's report lists: 3.1c (independent review), 3.13b ×2 (planted errors), 3.8 ×3 (the max-damage bot, switched after Phase 3's formal pass). None is this phase's.
 - Phase 0's check script passes; the calculator's Rust tests (`cargo test --release --locked -j 2`) pass.
 - The Phase 5 tests fail now, each for the reason in the table: 72 of the 74 Python tests fail (missing modules, the missing `phase-5` command, `count_steps` unknown to the bridge); the 2 that pass are guards on things that already exist (the report's check table lists every pinned id; Phase 2's TrainProgram already spreads snapshot games exactly). The 3 Node tests of `engine/test/teams5.test.js` fail (`engine/tools/teams5.js` missing). The real-position fixture (positions from `positions4.js`, Rust frames from `encoder_rs.js filter`) works.
+
+## Part A results: the full model and Batch5 (development, built ahead)
+
+Branch `wip/phase-5-model` (worktree `.cache/worktrees/p5-model`, from `wip/phase-5` at fa89d18). Files: `vespasian/model5/batch.py` (Batch5, collate5, legal_rows), `vespasian/model5/net.py` (FullNet, make_model5, DEFAULT_ARCH, check_arch), `vespasian/model5/checks_a.py` (5.1a–5.1i and 5.2a on sampled real positions, for `verify phase-5`), `tests/phase5/test_model5_part_a.py` (part A's own tests). Design rows: decisions.md, Phase 5 block, rows marked "(part A)".
+
+**The model in one paragraph.** 12 Pokémon tokens + 1 field token + 7 fact tokens (20 in all) go through a 4-layer transformer of width 224 (7 heads of 32): **5,014,343 parameters**. The history of the last two turns is folded into the Pokémon and field tokens. Fact rows are embedded narrow (64 numbers) and averaged by fact group into the 7 fact tokens. Each slot option is scored from its Pokémon, its move (id, description vector, and the move's properties found in the Pokémon's own move list), its target, target code, switch-in, its linked fact rows and its Mega flag; a pair's score is the two option scores plus a small interaction (about 0.006 on average at the start). Team preview scores the 90 options from the 6 own tokens. The value is one win chance from the position only. The opponent-prediction head has the same shape with its own weights.
+
+**Tests (test-first).** Before the code, all 19 tests of `test_batch5.py` and `test_model5.py` failed (module missing). Now all 19 pass, plus the 6 of `test_model5_part_a.py` (move matching with names shown and hidden, the 4.5–5.5M size rule of the attempt menu, the description table left out of the state dict, opponent arrays in a batch, prediction scores the same alone or in a batch).
+
+**Development run** (registered dev seed 590101, with its derived seeds; 4 games, 84 decisions, 82 with more than one option; `python -m vespasian.model5.checks_a --games 4 --seed 590101 --register`): every check passes.
+
+| Check | Measured (development count) |
+|---|---|
+| 5.1a | 5,014,343 parameters |
+| 5.1b | policy / value / prediction outputs, value in 0–1, no prediction in an acting batch (82 positions) |
+| 5.1c | 12 + 1 + 7 tokens; the first block receives [20, 224] |
+| 5.1d | s1 + s2 + inter equals the logits exactly (difference 0); 0 slot-dependence and 0 preview violations; every move option matched exactly one move; 39 single-option input changes each moved only that option's score and never the value |
+| 5.1e | table [933, 1024] (row 0 zero) as a buffer; squeeze Linear(1024, 64), learned |
+| 5.1f | illegal probability exactly 0; largest |sum − 1| = 2.2e-16 |
+| 5.1g | largest probability change after shuffling 8.2e-08 (all 82 inputs moved) |
+| 5.1h | finite losses and gradients; dropping the prediction head leaves policy and value exactly unchanged |
+| 5.1i | 84 decisions, 0 mismatches |
+| 5.2a | alone vs inside 512: 1.5e-06 (fp32, CPU), 9.4e-04 (fp16 autocast, the Mac's GPU) |
+
+**Speed (information only: the machine and its GPU were shared with Phase 3's formal run and other agents' benchmarks).** At 512 positions, fp16 autocast on the Mac's GPU, eager: one training step with the prediction head about 1.25–1.35 s (about 400 samples per second; trunk about 0.7 s of it, policy heads about 0.27 s, prediction heads about 0.35 s); inference about 0.31–0.34 s (about 1,500–1,600 positions per second). Phase 2's ThinNet (width 128, 3 layers, 13 tokens) took 0.19 s per training step in the same conditions. `torch.compile` works (after merging the embedding lookups, see decisions.md) but on this PyTorch (2.15) its training step was slower (about 2.4 s) and its inference slightly faster (about 0.28 s); which mode the learner uses is part B's call, proved by 5.14. If the quiet-machine benchmark shows the learner cannot keep up, model-side options are: narrower option scorers and prediction head (they are about 45% of a training step), and packing fact rows without padding (same numbers; a smaller gain, since turn-only batches were only about 5% faster).
