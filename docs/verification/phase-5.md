@@ -110,15 +110,34 @@ Each plan check is split into parts that `verify` runs and records separately (o
 
 ## Learner speed-up (standing rule "Speed up long runs before running them")
 
-The 5.5 attempts can take up to 12 hours each, and the learner is the part this phase adds. Before any long run, the learner is made faster **without changing the maths**:
+The 5.5 attempts can take up to 12 hours each, and the learner is the part this phase adds. Before any long run, the learner is made faster **without changing the maths** (part B, `vespasian/train/ppo5.py`, `FastPPOTrainer`; decisions.md rows "Phase 5 B: learner speed-up, what was built" and "Phase 5 B: prefetching the next batch not adopted"):
 
-- Move each rollout to the Mac's GPU once (no copy per minibatch); prepare all minibatch index orders for both passes at once on the GPU.
-- Fewer waits between the CPU and the GPU: losses and statistics stay on the GPU and are read once per update (the reference trainer already reads once; the fast one also avoids per-minibatch `.item()` in statistics and the shuffle).
-- Bucketed array shapes (option rows to multiples of 64, fact rows to multiples of 32), so the compiled model is not recompiled for every new shape and the padding stays small.
-- Fused or grouped optimizer and gradient-clipping kernels where PyTorch offers them on the Mac's GPU, with a check that they give the same numbers.
-- Decoding the next batch's ring records on a helper thread while the GPU works on the current one.
+- The rollout's per-sample numbers travel to the Mac's GPU as two stacked tensors, once per update; every minibatch order of both passes is drawn from the same random generator in the reference's order and copied to the GPU at once (the reference copies 32 small index tensors one by one).
+- The not-a-number guard keeps its copy of the weights and of Adam's state in buffers made once and filled with grouped copies (the reference clones every tensor and deep-copies the optimizer state every update); the "are all weights finite" test is one kernel instead of one per weight tensor.
+- Gradient clipping computes the same per-weight norms, the same total and the same factor with grouped kernels.
+- On the Mac's GPU only, Adam runs as PyTorch's fused kernel (one launch for all weights; PyTorch's default there is a loop over the weights). Its rounding can differ in the last bits, so it is kept only because the identity proof shows the same numbers within tolerance (see the measurements below). On the CPU the reference Adam is kept.
+- Losses and statistics stay on the GPU and are read once per update (as the reference already did).
+- The learner keeps the ring's raw records (wire blocks, about a fifth of the decoded size) and decodes them only when a batch is built.
 
-All of this is in `vespasian/train/ppo5.py` (`FastPPOTrainer`), with Phase 2's `PPOTrainer` kept as the answer key. One identity proof covers the combined change (check 5.14; fast form in `tests/phase5/test_ppo5.py`). A ready benchmark, `python -m vespasian.bench.learner5`, measures samples per second for both trainers; it is run on the quiet machine later (timings now are information only).
+**Measured so far (part B, development runs on the shared machine, thin model width 64, batch 2,048 or 4,096, Mac GPU; information only):**
+
+| Comparison | Updates | Largest statistic difference | Largest weight difference | Largest output difference | Mark |
+|---|---|---|---|---|---|
+| fast vs reference, full precision (seed 52104) | 10 | 1.7e-7 | 1.3e-6 | 7.5e-6 | 1e-4: passes |
+| reference vs itself, full precision (seed 52104) | 10 | 8.2e-8 | 1.4e-6 | 8.8e-6 | |
+| fast vs reference, fp16 autocast (seed 52104) | 20 | 7.3e-4 | 6.1e-3 | 2.5e-2 | 1e-2: fails |
+| reference vs itself, fp16 autocast (seed 52104) | 20 | 6.9e-4 | 5.0e-3 | 2.0e-2 | 1e-2: fails |
+| fast vs reference, fp16 autocast (seed 52105) | 20 | 9.8e-4 | 7.0e-3 | 1.4e-2 | 1e-2: fails |
+| reference vs itself, fp16 autocast (seed 52105) | 20 | 9.8e-4 | 8.8e-3 | 3.1e-2 | 1e-2: fails |
+| fast with fused Adam vs reference, fp16 (seed 7) | 10 | 4.9e-4 | 5.0e-3 | 3.7e-3 | |
+| fast with plain Adam vs reference, fp16 (seed 7) | 10 | 4.9e-4 | 3.8e-3 | 9.6e-3 | |
+| reference vs itself, fp16 (seed 7) | 10 | 2.4e-4 | 4.0e-3 | 4.4e-3 | |
+
+The Mac's GPU does not give the same numbers twice: PyTorch's embedding backward there has no deterministic version (`torch.use_deterministic_algorithms(True)` refuses it), so two runs of the *same* reference trainer on the same data drift apart. At full precision the drift is about 1e-6, far inside 1e-4, and the fast trainer's differences are the same size: the maths is the same. With fp16 autocast the drift grows to 2e-2 to 3e-2 in the outputs after 20 updates, so 5.14's half-precision mark (1e-2) is failed by the reference trainer against itself; the fast trainer's differences are the same size as that drift (fused Adam included: it is no further from the reference than the plain Adam is). This is returned as a question (the mark is pinned and is not changed here). Speed (information only, loaded machine, thin model, fp16): reference 1,126 samples/s, fast 1,243 samples/s (update 3.64 s against 3.30 s); the full model's numbers come after the merge.
+
+**Considered and not adopted:** building the next batch on a helper thread while the current one trains. It would take the next batch out of the ring early, so the actor (held back while a whole batch waits in the ring) could play one more batch ahead: training data would be up to one weight version older. That changes learning, so it is in the options table below instead.
+
+Phase 2's `PPOTrainer` stays the answer key. One identity proof covers the combined change (check 5.14; fast form in `tests/phase5/test_ppo5.py`; the full-model proof is `python -m vespasian.bench.learner5 identity --model full5 ...` after the merge). A ready benchmark, `python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600`, measures samples per second for both trainers (decode and collate time included for the full model, reported apart as `prep_s`); it is run on the quiet machine later (timings now are information only).
 
 **Not done (they would change how the model learns; for the user to decide, with the benchmark's numbers):**
 
@@ -129,6 +148,7 @@ All of this is in `vespasian/train/ppo5.py` (`FastPPOTrainer`), with Phase 2's `
 | Smaller model (about 4.5M, the menu's low end) | model size | about 10% |
 | bfloat16 or lower precision beyond fp16 autocast | precision | uncertain on the Mac's GPU |
 | Larger batches per update (more samples per update) | batch size (on the attempt menu) | fewer updates per hour, so K changes |
+| Prefetch the next batch on a helper thread | data age: the actor may run one more batch ahead (training data up to one weight version older) | hides the decode and collate time (`prep_s` of the benchmark) behind the GPU's update time |
 
 ## Code layout (design)
 

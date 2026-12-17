@@ -22,7 +22,11 @@ machine later with the command below.
         must agree within the tolerance: 1e-4 at full precision, 1e-2 with fp16 autocast (absolute, or relative to
         the value when it is larger than 1). "skipped", "passes" and "minibatches" must be equal.
         Keys: passed, updates, tolerance, max_stat_diff, max_weight_diff, max_output_diff, worst (where the largest
-        difference was), per_update, device, amp, compile, model, seed, positions.
+        difference was), per_update, device, amp, compile, model, seed, positions, noise_floor.
+        noise_floor=True also runs the reference against itself on the same data and reports its differences
+        (information only: on the Mac's GPU the reference is not bit-repeatable run to run, because PyTorch's
+        embedding backward there has no deterministic version; with fp16 autocast its own spread after 20 updates of
+        the thin model was 5e-3 to 9e-3 in the weights and 2e-2 to 3e-2 in the outputs, seeds 52104 and 52105).
     real_pool(n, seed) -> list of raw samples (block, n, opp, ...) from engine/tools/positions4.js sample (random-bot
         games, both seats) through the Rust encoder (engine/tools/encoder_rs.js filter); the opponent arrays of a
         position come from the other seat's position of the same game and turn (vespasian.model5.opp), when there is
@@ -151,6 +155,17 @@ def _trainer(name: str, model, cfg, device, amp, compile, seed):
     return cls(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
 
 
+def _weight_diff(ma, mb):
+    wd, wname = 0.0, ""
+    for (n1, p1), (n2, p2) in zip(ma.named_parameters(), mb.named_parameters()):
+        if n1 != n2 or p1.shape != p2.shape:
+            return float("inf"), n1
+        d = float((p1.detach().float() - p2.detach().float()).abs().max())
+        if d > wd:
+            wd, wname = d, n1
+    return wd, wname
+
+
 def _sync(device):
     if torch.device(device).type == "mps":
         torch.mps.synchronize()
@@ -257,7 +272,7 @@ def _out_diff(oa, ob) -> tuple[float, str]:
 
 def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size: int = 8192, device: str = "cpu",
              amp: bool = False, compile: bool = False, seed: int = 0, arch=None, positions: int = 2000,
-             n_outputs: int = 1000, data=None) -> dict:
+             n_outputs: int = 1000, data=None, noise_floor: bool = False, _pair=("reference", "fast")) -> dict:
     from vespasian.train.ppo import PPOConfig
 
     tol = 1e-2 if amp else 1e-4
@@ -265,8 +280,8 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
     base = _make(model, width, seed, arch, "cpu")
     ma, mb = copy.deepcopy(base).to(device), copy.deepcopy(base).to(device)
     cfg = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=int(batch_size), gae_lambda=0.95)
-    ref = _trainer("reference", ma, cfg, device, amp, compile, seed)
-    fast = _trainer("fast", mb, cfg, device, amp, compile, seed)
+    ref = _trainer(_pair[0], ma, cfg, device, amp, compile, seed)
+    fast = _trainer(_pair[1], mb, cfg, device, amp, compile, seed)
     keys = ("policy_loss", "value_loss", "pred_loss", "entropy", "approx_kl", "clip_frac", "grad_norm", "pred_acc",
             "pred_acc_first_pass")
     per, worst_stat, worst = [], 0.0, ""
@@ -287,15 +302,9 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
             if d > worst_stat:
                 worst_stat, worst = d, f"update {k} {key}"
         per.append(row)
-    wd, wname = 0.0, ""
-    for (n1, p1), (n2, p2) in zip(ma.named_parameters(), mb.named_parameters()):
-        if n1 != n2 or p1.shape != p2.shape:
-            ok = False
-            wd, wname = float("inf"), n1
-            break
-        d = float((p1.detach().float() - p2.detach().float()).abs().max())
-        if d > wd:
-            wd, wname = d, n1
+    wd, wname = _weight_diff(ma, mb)
+    if wd == float("inf"):
+        ok = False
     ma.eval()
     mb.eval()
     eb = data.eval_batch(int(n_outputs)).to(device)
@@ -303,7 +312,12 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
         oa, ob = ma(eb), mb(eb)
     od, oname = _out_diff(oa, ob)
     passed = bool(ok and worst_stat <= tol and wd <= tol and od <= tol)
-    return {"passed": passed, "updates": int(updates), "tolerance": tol, "max_stat_diff": worst_stat,
+    floor = None
+    if noise_floor:   # information: the reference against itself on the same data (the GPU is not bit-repeatable)
+        f = identity(model, width, updates, batch_size, device, amp, compile, seed, arch, positions, n_outputs,
+                     data=data, _pair=("reference", "reference"))
+        floor = {k: f[k] for k in ("max_stat_diff", "max_weight_diff", "max_output_diff", "worst")}
+    return {"passed": passed, "noise_floor": floor, "updates": int(updates), "tolerance": tol, "max_stat_diff": worst_stat,
             "max_weight_diff": wd, "max_output_diff": od,
             "worst": {"stat": worst, "weight": wname, "output": oname}, "per_update": per, "device": str(device),
             "amp": bool(amp), "compile": bool(compile), "model": model, "seed": int(seed),
@@ -328,11 +342,12 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--what-if-minibatch", type=int, default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--noise-floor", action="store_true", help="identity: also run the reference against itself")
     a = ap.parse_args(argv)
     common = dict(model=a.model, width=a.width, batch_size=a.batch_size, device=a.device, amp=a.amp,
                   compile=a.compile, seed=a.seed, positions=a.positions)
     if a.what == "identity":
-        r = identity(updates=a.updates, **common)
+        r = identity(updates=a.updates, noise_floor=a.noise_floor, **common)
         r = {k: v for k, v in r.items() if k != "per_update"}
     elif a.what == "run":
         r = run(trainer=a.trainer, duration_s=a.duration, out_dir=a.out, what_if_minibatch=a.what_if_minibatch,
