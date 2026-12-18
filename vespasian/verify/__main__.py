@@ -53,6 +53,15 @@ python -m vespasian.verify phase-5-attempt K [--config FILE] [--dev] [--out DIR]
 python -m vespasian.verify phase-5-fullpool K [--config FILE] [--dev] [--out DIR] [--seed N]
   the 5.10 full-pool check and 5.11 (K), attempt K of 3 -> runs/phase-5/fullpool-K/; attempt 1 uses 5.5's passing
   settings (5.10b)
+python -m vespasian.verify phase-8 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-8               every Phase 8 check at its formal count, fresh seeds -> runs/phase-8/verify.json; refused
+                        (exit 2) while the bot's model source is the stand-in (Phase 6 not joined), without
+                        calc/manifest.json, on a reused seed, when a check's attempts are used up, or (8.7a) while the
+                        machine is not quiet
+  phase-8 --dev         development counts and seeds -> runs/phase-8/dev/verify.json (never formal); seeds registered
+                        in runs/phase-8/seeds-dev.jsonl and the main checkout's register; 8.7a and 8.7b only with --only
+  phase-8 --only a,b    just those checks; an unknown id is an error (exit 2)
+  phase-8 --exit-check  after cleanup: runs/phase-8/ is gone and git status is clean
 """
 from __future__ import annotations
 
@@ -131,6 +140,13 @@ def main(argv=None) -> int:
         pp.add_argument("--dev", action="store_true", help="the tiny development version (minutes; never an attempt)")
         pp.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
         pp.add_argument("--seed", type=int, default=None, help="attempt seed (default: fresh, recorded)")
+    p8 = sub.add_parser("phase-8", help="Phase 8 checks (the Showdown bot and local mode)")
+    p8.add_argument("--list", action="store_true", help="print every check id in report order")
+    p8.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p8.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p8.add_argument("--out", default=None, help="output folder (default runs/phase-8/, with --dev runs/phase-8/dev/)")
+    p8.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p8.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-8/ gone, git status clean")
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
@@ -154,6 +170,9 @@ def main(argv=None) -> int:
 
     if a.cmd in ("phase-5", "phase-5-attempt", "phase-5-fullpool"):
         return _phase5(a)
+
+    if a.cmd == "phase-8":
+        return _phase8(a)
 
     if a.cmd == "phase-2-attempt":
         try:
@@ -312,6 +331,32 @@ def _phase5(a) -> int:
     for cid in s["this_call"]["ran"]:
         print(f"{cid:6} {v['checks'][cid]['status']}")
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
+    return code
+
+
+def _phase8(a) -> int:
+    from vespasian.verify import phase8   # imported here: its check list is read from the Phase 8 report
+    if a.list:
+        print("\n".join(phase8.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase8.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase8.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase8.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase8.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (not built yet)" if x.get("not_built") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}, "
+          f"not built {len(s['not_built'])}")
     return code
 
 
