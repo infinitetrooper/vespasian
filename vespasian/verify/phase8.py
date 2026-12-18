@@ -494,7 +494,10 @@ class Phase8:
         games = self.out / "games" / name
         s = sess.LocalSession(rt, model=model, seed=self.seed(f"session:{name}"), league=self._league(), team=None,
                               games_dir=games, calc_mode=self.calc_mode, page=page, chat=True,
-                              mode="top" if top else "trimmed")
+                              mode="top" if top else "trimmed",
+                              # development calls: the main games also keep each decision's full inputs, so 8.4a can
+                              # name a differing field (local files only; formal calls compare the hashes alone)
+                              record_inputs=(not self.formal and name == "main"))
         rec = {"name": name, "model": model, "page": page, "started": _now()}
         counter = None
         t0 = time.monotonic()

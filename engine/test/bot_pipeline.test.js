@@ -224,6 +224,29 @@ test('non-view lines change nothing; the opponent\'s nature never reaches the ob
 	assert.equal(a.stats.natureFiltered, 1);
 });
 
+test('unmarked_facts (8.2c): 0 on real facts, a planted fact with neither a kind nor a mark is counted', () => {
+	const {compareEngineGames} = require('../src/harness/bot_inputs');
+	const {unmarkedFacts} = require('../src/bot/pipeline');
+	const texts = [];
+	compareEngineGames({games: 1, seed: SEED_OPEN + 30, maxPositions: 12,
+		onPosition: ({bot}) => { if (bot.facts) texts.push(bot.facts); }});
+	assert.ok(texts.length >= 5);
+	let rows = 0;
+	for (const t of texts) {
+		assert.equal(unmarkedFacts(t), 0);
+		rows += Object.values(JSON.parse(t).groups).reduce((a, g) => a + (g ? g.length : 0), 0);
+	}
+	assert.ok(rows > 50, `only ${rows} fact rows seen`);
+	const w = JSON.parse(texts[texts.length - 1]);
+	const kind = w.fields.indexOf('kind'), nc = w.fields.indexOf('notComputed');
+	const g = Object.values(w.groups).find(x => x && x.some(r => r[kind] !== null && !r[nc]));
+	const row = g.find(r => r[kind] !== null && !r[nc]);
+	row[kind] = null;   // dropped without a mark
+	assert.equal(unmarkedFacts(JSON.stringify(w)), 1);
+	row[nc] = true;     // marked 'not computed': fine
+	assert.equal(unmarkedFacts(JSON.stringify(w)), 0);
+});
+
 test('a forced decision gives no block and no facts', () => {
 	const {compareEngineGames} = require('../src/harness/bot_inputs');
 	const r = compareEngineGames({games: 1, seed: SEED_OPEN + 10, rules: 'open'});
