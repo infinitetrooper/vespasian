@@ -494,7 +494,15 @@ class Phase7:
     # ---- 7.7 ------------------------------------------------------------------------------------------------
     def c_7_7a(self):
         from vespasian.ops import checks7
-        return self.from_rows("7.7a", "7.7a", lambda d, progress: checks7.j_7_7a(d, self.seed_for("7.7a")))
+        start = self.seed_for("7.7a")
+        seed = checks7.full_log_seed(start, taken=self.taken)
+        if seed != start:
+            # the derived seed draws no training full log in 300 games: the next seed that does (7.0b sees it)
+            self.seeds["7.7a:run"] = seed
+            if not self.formal:
+                register_dev_seed(seed, f"verify phase-7 --dev 7.7a run seed (searched from {start} for a training "
+                                        "full log)")
+        return self.from_rows("7.7a", "7.7a", lambda d, progress: checks7.j_7_7a(d, seed))
 
     def _disk_pauses(self, d, progress):
         from vespasian.ops import checks7

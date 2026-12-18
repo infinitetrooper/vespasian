@@ -274,6 +274,18 @@ def j_7_6(out_dir) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- 7.7a
+def full_log_seed(start: int, taken=frozenset()) -> int:
+    """The first run seed from `start` (not in `taken`) under which the 1-in-1,000 draw keeps at least one of 7.7a's
+    training games, so the retention check has a training full log to keep. The caller registers it before use."""
+    from vespasian.ops import disk
+
+    games = T["7.7"]["snapshots"] * 2 * 3
+    seed = int(start)
+    while seed in taken or not any(disk.keep_full_log(seed, g) for g in range(games)):
+        seed += 1
+    return seed
+
+
 def j_7_7a(out_dir, run_seed: int) -> dict:
     """The real loop (scripted trainer and player): 50 snapshots (checks), 10 promotions; files A13 does not keep
     are planted; prune; the folder equals the list A13 keeps, computed here from the run's records (and
@@ -286,9 +298,10 @@ def j_7_7a(out_dir, run_seed: int) -> dict:
     every = n_checks // (promote + 1)            # promotions spread out, never 12 failures in a row
     prom = tuple(every * (i + 1) for i in range(promote))
     games = n_checks * 2 * 3
-    seed = run_seed
-    while not any(disk.keep_full_log(seed, g) for g in range(games)):
-        seed += 1                              # a run seed under which a training game is drawn for a full log
+    seed = int(run_seed)
+    if not any(disk.keep_full_log(seed, g) for g in range(games)):
+        raise ValueError(f"run seed {seed} draws no training full log in {games} games: choose it with "
+                         "full_log_seed() (and register it) first")
     rd = out / "run"
     _scripted(rd, seed, 2, max_checks=n_checks, gate_script={str(c): 0.6 for c in prom}, gate_pairs=11)
     code = _go(rd)
