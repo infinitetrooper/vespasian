@@ -1,0 +1,1653 @@
+'use strict';
+// The fact calculator's input rebuilt from what a player is shown (Phase 8, Part A; checks 8.4a, 8.4c). The bot on a
+// Showdown server has no Battle object: it gets the battle room's lines and its own requests. This module reads them
+// and gives the calculator's input (engine/src/calc/state.js SCHEMA) as the training path's state reader would give
+// it for the same player at the same moment (readState(battle, side)), field by field, and the same input at the
+// start of every move action (what the in-game narrowing, engine/src/calc/ingame.js, reads there).
+//
+//   const st = new ProtocolState(side, {team (the bot's own packed team or sets, sheet order), rules});
+//   st.line(line)                 one view line (non-view lines and the opponent's nature already removed)
+//   st.request(request)           the bot's own request at a decision (own Pokémon: HP, item, ability, moves, stats)
+//   st.input() -> input           the calculator's input now
+//   st.onMoveAction = fn(ev)      called at the start of each move action, before its first line is read:
+//                                 ev = {slot: 'p1a', side, k, input: <the input then>, turn, line (its first line)}
+//   st.onLine = fn(line, parts)   called for each line before it is read (after an action it starts has begun)
+//   st.willAct(slot)              the Pokémon there still has its move action of this turn to run
+//   st.trace                      what the reader could not follow (unknown lines are ignored, never guessed)
+//
+// Rules (each mirrors Showdown's own bookkeeping, pinned commit; checked against the state reader by the Phase 8
+// harness engine/src/harness/bot_inputs.js at every decision and every move action of engine games):
+// - Sheets: the own team as uploaded; the opponent's from its |showteam| line (open sheets; nature removed before
+//   anything reads it [B2]). Closed sheets: the opponent's entries carry the species, gender and level shown at
+//   team preview and only what the view has revealed since.
+// - A Pokémon is "seen" (read from its tracked state) once it has been on the field; the own side's are all read
+//   at team preview and the brought four afterwards (the request lists them).
+// - Every per-Pokémon counter the state reader reads (activeTurns, activeMoveActions, timesAttacked, attackedBy,
+//   newlySwitched, hurtThisTurn, statsRaised/LoweredThisTurn, moveLastTurnResult, Protean, Supreme Overlord's
+//   fallen count) follows Showdown's rule for when it is set and cleared (switch-in, switch-out, faint, the turn's
+//   end), from the lines that show those events.
+// - Volatiles: started and ended by the lines that show them; the ones Showdown keeps silently (Protect's stall
+//   counter, a choice lock, a two-turn move's charge, a flinch, Unburden) from the lines that cause them; the ones
+//   that end silently when their duration runs out are counted down at the end of each turn, as Showdown does.
+// - willMove: the Pokémon on the field that chose a move this turn and have not acted yet (switches run first, so
+//   it is known once the move part of the turn has begun; the state reader's queueKnown rule for the opponent).
+
+const {Dex} = require('pokemon-showdown/dist/sim/dex');
+const {Teams} = require('pokemon-showdown/dist/sim/teams');
+
+const DEX = Dex.mod('champions');
+const SIDES = ['p1', 'p2'];
+const BROUGHT = 4; // VGC: four of the six are brought
+const SLOTS = 'abcdef';
+const BOOSTS = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
+const STATS5 = ['atk', 'def', 'spa', 'spd', 'spe'];
+const STATS6 = ['hp', ...STATS5];
+const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+const other = s => (s === 'p1' ? 'p2' : 'p1');
+
+const PROTECT_SIDE = new Set(['quickguard', 'wideguard', 'craftyshield', 'matblock']);
+const RESTORE_STATUS = new Set(['slp', 'frz']);
+// the blocks that stop a move without making it fail (Showdown's NOT_FAIL: the move's result is null)
+const PROTECTS = new Set(['protect', 'detect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap', 'burningbulwark',
+	'obstruct', 'maxguard', 'wideguard', 'quickguard', 'matblock', 'craftyshield']);
+// the moves that add Showdown's 'stall' counter when they work (stallingMove)
+const STALLING = new Set(['protect', 'detect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap', 'burningbulwark',
+	'obstruct', 'maxguard', 'endure']);
+// lines that show a move did something to a target (a status move's or a heal's 'attacked by' record needs one)
+const EFFECT_LINES = new Set(['-heal', '-status', '-boost', '-unboost', '-start', '-singleturn', '-item', '-enditem',
+	'-activate', '-setboost', '-clearboost', '-clearpositiveboost', '-clearnegativeboost', '-transform', '-swapboost',
+	'-curestatus', '-sethp', '-copyboost', '-invertboost', '-singlemove', '-formechange', 'drag', '-ability']);
+// a target's block shown as '-activate' that makes the move fail on it (terrains, Safeguard, the veils)
+const FAIL_ACTIVATE = new Set(['psychicterrain', 'electricterrain', 'mistyterrain', 'safeguard', 'sweetveil', 'flowerveil',
+	'aromaveil', 'pastelveil']);
+const ABSORB_BOOST = new Set(['lightningrod', 'stormdrain', 'motordrive', 'sapsipper', 'wellbakedbody', 'windrider']);
+const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
+// move targets that do not go through the per-target hit loop (no 'attacked by' record)
+const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
+// volatiles that end without a line: counted down at each turn's end as Showdown does (the rest end with a line)
+const SILENT_END = new Set(['stall', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
+	'burningbulwark', 'obstruct', 'maxguard', 'endure', 'helpinghand', 'followme', 'ragepowder', 'roost', 'twoturnmove',
+	'mustrecharge', 'focuspunch', 'spotlight', 'powder', 'electrify', 'magiccoat', 'snatch', 'quash', 'instruct', 'grudge',
+	'rage']);
+
+// ------------------------------------------------------------------------------------------------ parsing
+function parseIdent(s) {
+	const m = /^(p[1-4])([a-f]?): ?(.*)$/.exec(String(s || '').trim());
+	if (!m) return null;
+	return {side: m[1], pos: m[2] ? SLOTS.indexOf(m[2]) : null, name: m[3]};
+}
+
+function parseDetails(d) {
+	const parts = String(d || '').split(',').map(x => x.trim());
+	let level = 100, gender = '';
+	for (const p of parts.slice(1)) {
+		if (/^L\d+$/.test(p)) level = Number(p.slice(1));
+		else if (p === 'M' || p === 'F') gender = p;
+	}
+	return {species: parts[0], level, gender};
+}
+
+/** '154/172 par' (own, exact) or '54/100y par' (opponent, shown) or '0 fnt'. */
+function parseHP(cond) {
+	const s = String(cond || '').trim();
+	const [hpPart, status] = s.split(/\s+/);
+	if (hpPart === '0' || status === 'fnt') return {hp: 0, max: null, mark: '', status: '', fainted: true};
+	const m = /^(\d+)\/(\d+)([yrg]?)$/.exec(hpPart || '');
+	if (!m) return null;
+	return {hp: Number(m[1]), max: Number(m[2]), mark: m[3], status: status || '', fainted: false};
+}
+
+/** What Showdown shows of a Pokémon's HP to the other player (state.js shownHealth). */
+function shownHealth(hp, maxhp) {
+	if (!hp) return {pct: 0, mark: ''};
+	const pct = Math.floor(100 * hp / maxhp) || 1;
+	let mark = '';
+	if (pct === 20) mark = hp * 5 > maxhp ? 'y' : 'r';
+	else if (pct === 50) mark = hp * 2 > maxhp ? 'g' : 'y';
+	return {pct, mark};
+}
+
+/** The tags of a line ('[from] item: Life Orb' -> from: 'item: Life Orb'). */
+function tagsOf(parts, start) {
+	const t = {};
+	for (const p of parts.slice(start)) {
+		const m = /^\[(\w+)\]\s?(.*)$/.exec(p);
+		if (m) t[m[1]] = m[2];
+	}
+	return t;
+}
+
+/** 'move: Taunt' -> 'taunt'; 'ability: Flash Fire' -> 'flashfire'. */
+function effectId(name) {
+	return toID(String(name || '').replace(/^(move|ability|item):\s*/i, ''));
+}
+
+// ------------------------------------------------------------------------------------------------ dex helpers
+const speciesCache = new Map();
+function species(name) {
+	let s = speciesCache.get(name);
+	if (!s) {
+		const sp = DEX.species.get(name);
+		s = {id: sp.id, name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, baseSpecies: toID(sp.baseSpecies),
+			sp, baseStats: sp.baseStats};
+		speciesCache.set(name, s);
+	}
+	return s;
+}
+
+function trunc(num, bits = 0) {
+	if (bits) return (num >>> 0) % (2 ** bits);
+	return num >>> 0;
+}
+
+/** Champions' stat formula (data/mods/champions/scripts.js statModify, the Reg M-D rule table: no level clause mod). */
+function statsOf(set, sp) {
+	const nature = DEX.natures.get(set.nature);
+	const out = {};
+	for (const s of STATS6) {
+		const evs = set.evs && Number.isInteger(set.evs[s]) ? set.evs[s] : 0;
+		let stat = sp.baseStats[s];
+		if (s === 'hp') { out.hp = stat + evs + 75; continue; }
+		stat = stat + evs + 20;
+		if (nature.plus === s) stat = trunc(trunc(stat * 110, 16) / 100);
+		else if (nature.minus === s) stat = trunc(trunc(stat * 90, 16) / 100);
+		out[s] = stat;
+	}
+	return out;
+}
+
+/** The species a set would Mega Evolve into (Champions actions.canMegaEvo), or ''. */
+function megaOf(speciesName, itemId) {
+	const sp = DEX.species.get(speciesName);
+	const item = DEX.items.get(itemId || '');
+	return toID((item.megaStone && item.megaStone[sp.name]) || '');
+}
+
+function spreadOf(set) {
+	const evs = {}, ivs = {};
+	for (const s of STATS6) {
+		evs[s] = set.evs && Number.isInteger(set.evs[s]) ? set.evs[s] : 0;
+		ivs[s] = set.ivs && Number.isInteger(set.ivs[s]) ? set.ivs[s] : 31;
+	}
+	return {nature: String(set.nature || ''), evs, ivs};
+}
+
+/** A copy of a Pokémon's tracked state (its identity fields left out). */
+function snapshotMon(m) {
+	const out = {};
+	for (const [f, v] of Object.entries(m)) {
+		if (f === 'preSwitch' || f === 'k' || f === 'name' || f === 'shownName') continue;
+		if (v instanceof Map) out[f] = new Map([...v].map(([a, b]) => [a, b && typeof b === 'object' ? {...b} : b]));
+		else if (Array.isArray(v)) out[f] = v.map(x => (x && typeof x === 'object' ? {...x} : x));
+		else if (v && typeof v === 'object') out[f] = {...v};
+		else out[f] = v;
+	}
+	return out;
+}
+
+function zeroBoosts() {
+	return {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0};
+}
+
+function moveData(id) {
+	return DEX.moves.get(id);
+}
+
+/** The volatile Showdown adds for a move's protection (Protect, Detect -> 'protect'; King's Shield -> 'kingsshield'). */
+function protectVolatile(moveId) {
+	const m = moveData(moveId);
+	return m.exists && m.volatileStatus ? m.volatileStatus : null;
+}
+
+function durationOf(id) {
+	const c = DEX.conditions.get(id);
+	return c && c.exists && Number.isInteger(c.duration) ? c.duration : null;
+}
+
+// ------------------------------------------------------------------------------------------------ the state
+class ProtocolState {
+	constructor(side, {team, rules = 'open'} = {}) {
+		if (!SIDES.includes(side)) throw new Error(`ProtocolState: unknown side ${side}`);
+		this.me = side;
+		this.foe = other(side);
+		this.rules = rules;
+		const sets = typeof team === 'string' ? Teams.unpack(team) : team ? team.map(s => ({...s})) : null;
+		this.turn = 0;
+		this.started = false;
+		this.field = {weather: '', weatherTurns: null, terrain: '', terrainTurns: null, pseudo: new Map()};
+		this.sides = {};
+		for (const s of SIDES) {
+			this.sides[s] = {id: s, own: s === side, sheet: s === side ? sets : null, preview: [], mons: new Map(),
+				active: [null, null], conditions: new Map(), totalFainted: 0, megaUsed: false, names: new Map(),
+				brought: null};
+		}
+		this.onMoveAction = null;
+		this.onLine = null; // fn(line, parts): each line, after an action it starts has begun and before it is read
+		this.expected = new Map(); // own slot -> the sheet index the bot chose to switch in there (Illusion shows another)
+		this.trace = {unknownLines: 0, notes: []};
+		this.act = null; // the move action being read: {slot, side, k, move, targets, ...}
+		this.actStack = []; // the actions a bounced move interrupted
+		this.actedThisTurn = new Set(); // slots whose move action has run this turn ('p1a')
+		this.movePhase = false; // a move action has started this turn (the switch part is over)
+		this.switchedThisTurn = false;
+		this.residual = false;
+	}
+
+	// ---------------------------------------------------------------------------------------- lookup
+	_side(id) {
+		return this.sides[id];
+	}
+
+	/** The sheet index of a Pokémon named in a line ('p2a: Name'); null when unknown. */
+	_k(ident) {
+		const id = typeof ident === 'string' ? parseIdent(ident) : ident;
+		if (!id || !this.sides[id.side]) return null;
+		const sd = this.sides[id.side];
+		if (id.pos !== null && id.pos !== undefined && sd.active[id.pos] !== null) {
+			const k = sd.active[id.pos];
+			const m = sd.mons.get(k);
+			if (m && m.shownName === id.name) return k;
+		}
+		const k = sd.names.get(id.name);
+		return k === undefined ? null : k;
+	}
+
+	_mon(ident) {
+		const id = typeof ident === 'string' ? parseIdent(ident) : ident;
+		if (!id) return null;
+		const k = this._k(id);
+		return k === null ? null : this.sides[id.side].mons.get(k) || null;
+	}
+
+	/** The sheet index a switch-in's details point at (by species, then base species; own side by name). */
+	_sheetIndex(sd, name, details) {
+		const {species: spName} = parseDetails(details);
+		const sheet = sd.sheet || [];
+		const sp = DEX.species.get(spName);
+		if (sd.own) {
+			const byName = sheet.findIndex(s => (s.name || s.species) === name);
+			if (byName >= 0) return byName;
+		}
+		let k = sheet.findIndex(s => DEX.species.get(s.species).id === sp.id);
+		if (k < 0) k = sheet.findIndex(s => toID(DEX.species.get(s.species).baseSpecies) === toID(sp.baseSpecies));
+		if (k < 0 && !sd.own) {
+			k = sd.preview.findIndex(p => toID(DEX.species.get(p.species).baseSpecies) === toID(sp.baseSpecies));
+		}
+		return k < 0 ? null : k;
+	}
+
+	_newMon(sd, k) {
+		const set = sd.sheet ? sd.sheet[k] : null;
+		const pv = sd.preview[k] || {};
+		const spName = set ? set.species : pv.species;
+		const sp = species(spName);
+		const own = sd.own;
+		const stats = own ? statsOf(set, sp.sp) : null;
+		const item = set ? toID(set.item) : '';
+		const ability = set ? toID(set.ability) : '';
+		const m = {
+			k, name: set ? String(set.name || '') : sp.name, shownName: set ? String(set.name || set.species) : sp.name,
+			sheetSpecies: sp.id, sheetItem: item, sheetAbility: ability,
+			speciesId: sp.id, baseSpeciesId: sp.id, level: set ? set.level : pv.level, gender: pv.gender || (set && set.gender !== 'N' && set.gender) || '',
+			types: sp.types.slice(), addedType: '',
+			hp: own ? stats.hp : null, maxhp: own ? stats.hp : null, pct: 100, mark: '', fainted: false, status: '',
+			boosts: zeroBoosts(), item, lastItem: '', itemKnockedOff: false, ateBerry: false,
+			ability, baseAbility: ability,
+			moves: set ? (set.moves || []).map(toID) : [], baseMoves: null,
+			volatiles: new Map(),
+			activeTurns: 0, activeMoveActions: 0,
+			canMega: set && !sd.megaUsed ? megaOf(set.species, set.item) : '', transformed: false, weighthg: sp.weighthg,
+			proteanUsed: false, fallen: 0, timesAttacked: 0, moveLastTurnResult: null, moveThisTurnResult: undefined,
+			abilityCounter: 0, berryWeaken: false,
+			newlySwitched: true, hurtThisTurn: false, statsRaisedThisTurn: false, statsLoweredThisTurn: false,
+			attackedBy: [], stats: stats ? {atk: stats.atk, def: stats.def, spa: stats.spa, spd: stats.spd, spe: stats.spe} : null,
+			seen: own, onField: false, position: null, lastMove: '',
+		};
+		m.baseMoves = m.moves.slice();
+		sd.mons.set(k, m);
+		sd.names.set(m.shownName, k);
+		return m;
+	}
+
+	// ---------------------------------------------------------------------------------------- requests
+	/** The bot's own switch choice for a slot (from its request's party list): the Pokémon that will come in there. */
+	expectSwitch(slot, ident, details) {
+		const id = parseIdent(ident);
+		if (!id) return;
+		const k = this._sheetIndex(this.sides[this.me], id.name, details);
+		if (k !== null) this.expected.set(slot, k);
+	}
+
+	request(req) {
+		if (!req || !req.side || req.side.id !== this.me) return;
+		this._endAction(); // a request comes after the action that asked for it
+		if (this.afterUpkeep) this._checkFainted();
+		const sd = this.sides[this.me];
+		const listed = [];
+		for (const rp of req.side.pokemon) {
+			const id = parseIdent(rp.ident);
+			const k = this._sheetIndex(sd, id.name, rp.details);
+			listed.push(k);
+			if (k !== null && !sd.mons.get(k)) this._newMon(sd, k);
+		}
+		// the request names the Pokémon really in each slot: an Illusion user the lines showed as another is put right
+		const nActive = req.active ? req.active.length : req.forceSwitch ? req.forceSwitch.length : 0;
+		for (let pos = 0; pos < nActive && pos < listed.length; pos++) {
+			const real = listed[pos];
+			const shownK = sd.active[pos];
+			if (real === null || shownK === null || shownK === undefined || shownK === real) continue;
+			const shown = sd.mons.get(shownK);
+			const m = sd.mons.get(real);
+			if (!shown || !m || !shown.onField || m.fainted) continue;
+			this._moveShown(sd, shown, m, pos);
+			sd.active[pos] = real;
+		}
+		req.side.pokemon.forEach((rp, i) => {
+			const k = listed[i];
+			if (k === null) return;
+			const m = sd.mons.get(k);
+			const c = parseHP(rp.condition);
+			if (c) {
+				if (c.fainted) { m.hp = 0; m.fainted = true; } else { m.hp = c.hp; m.maxhp = c.max; m.fainted = false; }
+			}
+			m.item = toID(rp.item);
+			m.ability = toID(rp.ability);
+			m.baseAbility = toID(rp.baseAbility);
+			m.moves = rp.moves.map(toID);
+			if (!m.transformed) m.stats = {...rp.stats};
+		});
+		if (!req.teamPreview && sd.brought === null && this.started) sd.brought = listed.filter(k => k !== null);
+	}
+
+	/** The shown state of `prev` (an Illusion disguise) moves to `m`, the Pokémon really in slot `pos`. */
+	_moveShown(sd, prev, m, pos) {
+		for (const f of ['hp', 'pct', 'mark', 'fainted', 'status', 'boosts', 'volatiles', 'activeTurns', 'activeMoveActions',
+			'timesAttacked', 'attackedBy', 'newlySwitched', 'hurtThisTurn', 'statsRaisedThisTurn', 'statsLoweredThisTurn',
+			'moveThisTurnResult', 'moveLastTurnResult']) m[f] = prev[f];
+		if (sd.own) { m.hp = prev.hp; m.maxhp = m.maxhp || prev.maxhp; }
+		const shownName = prev.shownName;
+		if (prev.preSwitch) Object.assign(prev, snapshotMon(prev.preSwitch));
+		prev.onField = false;
+		prev.position = null;
+		m.onField = true;
+		m.position = pos;
+		m.seen = true;
+		if (sd.own) {
+			m.shownName = shownName; // still shown as the other until its Illusion ends
+		}
+		for (const s2 of SIDES) for (const mm of this.sides[s2].mons.values()) {
+			for (const e of mm.attackedBy) if (e.source === prev) { e.source = m; e.k = m.k; }
+		}
+		for (const a of [this.act, ...this.actStack]) {
+			if (!a) continue;
+			if (a.mon === prev) { a.mon = m; a.k = m.k; }
+			for (const [key, t] of [...a.targets]) {
+				if (t.mon !== prev) continue;
+				a.targets.delete(key);
+				t.mon = m;
+				t.key = sd.id + ':' + m.k;
+				a.targets.set(t.key, t);
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------- lines
+	line(line) {
+		if (!line || line[0] !== '|') return;
+		const parts = line.split('|');
+		const cmd = parts[1];
+		if (cmd === 'switch' && this.act) this._endAction(); // a switch is its own action (a drag is part of a move)
+		if (cmd !== 'turn' && this.turn > 0) this.inTurn = true;
+		this._maybeActionStart(cmd, parts, line);
+		if (this.onLine) this.onLine(line, parts);
+		if (this.act) this._actNote(cmd, parts);
+		const h = this['_' + cmd.replace(/^-/, 'x_')];
+		if (h) h.call(this, parts, line);
+		this.lastCmd = cmd;
+	}
+
+	// team preview ---------------------------------------------------------------------------
+	_poke(p) {
+		const sd = this.sides[p[2]];
+		if (!sd) return;
+		const d = parseDetails(p[3]);
+		sd.preview.push({species: d.species, level: d.level, gender: d.gender});
+	}
+
+	_showteam(p, line) {
+		const sd = this.sides[p[2]];
+		if (!sd || sd.own) return;
+		if (this.rules === 'closed') return;
+		const packed = line.slice(`|showteam|${p[2]}|`.length);
+		sd.sheet = Teams.unpack(packed);
+		sd.sheetSeen = true;
+	}
+
+	_start() {
+		this.started = true;
+		// Showdown drops the Pokémon left behind from the battle; the own side's brought four come with the request
+		const own = this.sides[this.me];
+		own.mons = new Map([...own.mons].filter(([k]) => false));
+		own.names = new Map();
+	}
+
+	_turn(p) {
+		const n = Number(p[2]);
+		this._endAction();
+		this._nextTurn();
+		this.turn = n;
+		this.actedThisTurn = new Set();
+		this.movePhase = false;
+		this.switchedThisTurn = false;
+		this.residual = false;
+		this.afterUpkeep = false;
+		this.inTurn = false;
+	}
+
+	_upkeep() {
+		this._endAction();
+		this._residualDurations();
+		this.afterUpkeep = true;
+		this._checkFainted();
+	}
+
+	/** Showdown's checkFainted (run when the turn's actions are all done): a fainted Pokémon still in its slot is shown
+	 * as 'fnt' when its side has a Pokémon left to send in. */
+	_checkFainted() {
+		for (const s of SIDES) {
+			const sd = this.sides[s];
+			if (this._benchLeft(sd) <= 0) continue;
+			for (const k of sd.active) {
+				const m = k === null ? null : sd.mons.get(k);
+				if (m && m.fainted) m.status = 'fnt';
+			}
+		}
+	}
+
+	/** How many Pokémon of a side could still be sent in (four are brought; the fainted and those on the field cannot). */
+	_benchLeft(sd) {
+		// (counted from the Pokémon themselves: Revival Blessing brings a fainted one back)
+		if (sd.own && sd.brought) {
+			return sd.brought.filter(k => { const m = sd.mons.get(k); return m && !m.fainted && !m.onField; }).length;
+		}
+		let seen = 0, left = 0;
+		for (const m of sd.mons.values()) {
+			if (!m.seen) continue;
+			seen++;
+			if (!m.fainted && !m.onField) left++;
+		}
+		return Math.max(0, BROUGHT - seen) + left;
+	}
+
+	_x_() {}
+
+	/** An empty line: Showdown writes one when the battle resumes after a decision and when the residual action
+	 * starts; either way the move action being read is over. */
+	_(p) {
+		this._endAction();
+	}
+
+	/** Showdown's nextTurn bookkeeping for the Pokémon on the field (battle.js nextTurn). */
+	_nextTurn() {
+		const newTurn = this.turn + 1;
+		for (const s of SIDES) {
+			const sd = this.sides[s];
+			for (const k of sd.active) {
+				if (k === null) continue;
+				const m = sd.mons.get(k);
+				if (!m) continue;
+				m.newlySwitched = false;
+				m.moveLastTurnResult = m.moveThisTurnResult === true ? 1 : m.moveThisTurnResult === false ? 0 : null;
+				m.moveThisTurnResult = undefined;
+				if (newTurn !== 1) {
+					m.statsRaisedThisTurn = false;
+					m.statsLoweredThisTurn = false;
+					m.hurtThisTurn = false;
+				}
+				m.attackedBy = m.attackedBy.filter(a => a.source.onField && !a.source.fainted)
+					.map(a => ({...a, thisTurn: false}));
+				const cl = m.volatiles.get('choicelock');
+				if (cl && (!CHOICE.has(m.item) || !m.moves.includes(cl.move))) m.volatiles.delete('choicelock');
+				if (!m.fainted) m.activeTurns++;
+			}
+		}
+	}
+
+	_residualDurations() {
+		for (const s of SIDES) {
+			const sd = this.sides[s];
+			for (const k of sd.active) {
+				if (k === null) continue;
+				const m = sd.mons.get(k);
+				if (m && m.onField && !m.fainted) {
+					for (const [id, v] of m.volatiles) {
+						if (!SILENT_END.has(id) || v.duration === null || v.duration === undefined) continue;
+						v.duration--;
+						if (v.duration <= 0) {
+							m.volatiles.delete(id);
+							if (id === 'twoturnmove' && v.move) m.volatiles.delete(v.move); // (twoturnmove onEnd)
+						}
+					}
+				}
+			}
+			for (const [id, c] of sd.conditions) {
+				if (c.turns === null) continue;
+				c.turns--;
+				if (c.turns <= 0) sd.conditions.delete(id);
+			}
+		}
+		const f = this.field;
+		if (f.weather && f.weatherTurns !== null) {
+			f.weatherTurns--;
+			if (f.weatherTurns <= 0) { f.weather = ''; f.weatherTurns = null; }
+		}
+		if (f.terrain && f.terrainTurns !== null) {
+			f.terrainTurns--;
+			if (f.terrainTurns <= 0) { f.terrain = ''; f.terrainTurns = null; }
+		}
+		for (const [id, t] of f.pseudo) {
+			if (t === null) continue;
+			if (t - 1 <= 0) f.pseudo.delete(id);
+			else f.pseudo.set(id, t - 1);
+		}
+	}
+
+	// switching ------------------------------------------------------------------------------
+	_switch(p) { this._switchIn(p, false); }
+	_drag(p) { this._switchIn(p, true); }
+
+	_switchIn(p) {
+		const id = parseIdent(p[2]);
+		if (!id || id.pos === null) return;
+		const sd = this.sides[id.side];
+		const d = parseDetails(p[3]);
+		const old = sd.active[id.pos] === null ? null : sd.mons.get(sd.active[id.pos]);
+		const from = tagsOf(p, 5).from || '';
+		const copy = old && old.onField && /^(Baton Pass|Shed Tail)$/.test(from) ?
+			{boosts: {...old.boosts}, volatiles: new Map([...old.volatiles].filter(([vid]) =>
+				(from === 'Shed Tail' ? vid === 'substitute' : !(DEX.conditions.get(vid).noCopy))).map(([vid, v]) => [vid, {...v}])),
+			shed: from === 'Shed Tail'} : null;
+		if (old && old.onField) this._switchOut(sd, old);
+		else if (old && !old.fainted && !old.onField) this._switchOut(sd, old); // revived into its own slot: cleared
+		else if (old && old.fainted) { old.status = ''; old.statsRaisedThisTurn = false; old.statsLoweredThisTurn = false; }
+		let k = this._sheetIndex(sd, id.name, p[3]);
+		const slot = id.side + SLOTS[id.pos];
+		let disguised = false;
+		if (sd.own && this.expected.has(slot)) {
+			// the bot's own choice says which Pokémon comes in: an Illusion user shows another's name and details
+			const want = this.expected.get(slot);
+			this.expected.delete(slot);
+			if (want !== k && p[1] === 'switch') {
+				disguised = true;
+				k = want;
+			}
+		}
+		if (k === null) { this.trace.notes.push(`unknown switch-in ${p[2]}`); return; }
+		let m = sd.mons.get(k);
+		if (!m) m = this._newMon(sd, k);
+		// what it was before this switch-in, in case the one switching in is an Illusion user in its shape
+		m.preSwitch = snapshotMon(m);
+		if (m.shownName !== id.name) {
+			sd.names.delete(m.shownName);
+			m.shownName = id.name;
+			sd.names.set(id.name, k);
+		}
+		if (!sd.own) m.name = id.name;
+		if (!disguised) {
+			const sp = species(d.species);
+			m.speciesId = sp.id;
+			m.level = d.level;
+			m.gender = d.gender;
+			m.types = sp.types.slice();
+			m.weighthg = sp.weighthg;
+		} else {
+			const sp = species(m.baseSpeciesId);
+			m.types = sp.types.slice();
+			m.weighthg = sp.weighthg;
+		}
+		m.addedType = '';
+		m.seen = true;
+		m.onField = true;
+		m.position = id.pos;
+		m.activeTurns = 0;
+		m.activeMoveActions = 0;
+		m.proteanUsed = false;
+		m.fallen = 0;
+		m.abilityCounter = 0;
+		m.berryWeaken = false;
+		m.boosts = zeroBoosts();
+		m.volatiles = new Map();
+		if (copy) {
+			// Baton Pass / Shed Tail (copyVolatileFrom: the incoming one is cleared, then takes the boosts and the
+			// volatiles that can be passed)
+			this._clearVolatile(m);
+			if (!copy.shed) m.boosts = copy.boosts;
+			m.volatiles = copy.volatiles;
+		}
+		this._hp(m, p[4]);
+		sd.active[id.pos] = k;
+		if (this.turn > 0) this.actedThisTurn.add(id.side + SLOTS[id.pos]); // a switch-in has no move this turn
+		if (!this.movePhase) this.switchedThisTurn = true;
+		// own Pokémon carrying a Metronome item: Showdown adds its volatile on switch-in
+		if (m.item === 'metronome') m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: null, multiplier: null});
+	}
+
+	/** Showdown's switch-out of a Pokémon with HP (switchIn: clearVolatile and the flags). */
+	_switchOut(sd, m) {
+		this._clearVolatile(m);
+		m.onField = false;
+		m.position = null;
+		m.statsRaisedThisTurn = false;
+		m.statsLoweredThisTurn = false;
+		if (m.fainted) m.status = '';
+	}
+
+	/** Champions clearVolatile. */
+	_clearVolatile(m) {
+		m.boosts = zeroBoosts();
+		m.moves = m.baseMoves.slice();
+		m.transformed = false;
+		m.ability = m.baseAbility;
+		m.volatiles = new Map();
+		m.moveLastTurnResult = null;
+		m.moveThisTurnResult = undefined;
+		m.attackedBy = [];
+		m.hurtThisTurn = false;
+		m.newlySwitched = true;
+		m.timesAttacked = 0;
+		m.speciesId = m.baseSpeciesId;
+		m.types = species(m.baseSpeciesId).types.slice();
+		m.weighthg = species(m.baseSpeciesId).weighthg;
+		m.addedType = '';
+		// the own Pokémon's stats return to its base forme's (Stance Change, other in-battle formes)
+		const sd = this.sides[this._sideOf(m)];
+		if (sd && sd.own && sd.sheet) {
+			const st = statsOf(sd.sheet[m.k], species(m.baseSpeciesId).sp);
+			m.stats = {atk: st.atk, def: st.def, spa: st.spa, spd: st.spd, spe: st.spe};
+		}
+	}
+
+	_replace(p) {
+		// Illusion ends: the slot's Pokémon is shown as itself
+		const id = parseIdent(p[2]);
+		if (!id || id.pos === null) return;
+		const sd = this.sides[id.side];
+		const prevK = sd.active[id.pos];
+		const prev = prevK === null ? null : sd.mons.get(prevK);
+		const k = this._sheetIndex(sd, id.name, p[3]);
+		if (k === null) return;
+		let m = sd.mons.get(k);
+		if (!m) m = this._newMon(sd, k);
+		// the shown state moves to the Pokémon really there; the disguise's own Pokémon never came in (it is as it
+		// was before that switch-in)
+		if (prev && prev !== m) this._moveShown(sd, prev, m, id.pos);
+		const d = parseDetails(p[3]);
+		const sp = species(d.species);
+		m.speciesId = sp.id;
+		m.types = sp.types.slice();
+		m.level = d.level;
+		m.gender = d.gender;
+		m.seen = true;
+		m.onField = true;
+		m.position = id.pos;
+		if (!sd.own) m.name = id.name;
+		if (m.shownName !== id.name) { sd.names.delete(m.shownName); m.shownName = id.name; sd.names.set(id.name, k); }
+		sd.active[id.pos] = k;
+	}
+
+	_swap(p) {
+		const id = parseIdent(p[2]);
+		if (!id) return;
+		const sd = this.sides[id.side];
+		const to = Number(p[3]);
+		const from = id.pos;
+		if (!(to >= 0 && to < 2) || from === null) return;
+		const a = sd.active[from], b = sd.active[to];
+		sd.active[from] = b;
+		sd.active[to] = a;
+		const sa = id.side + SLOTS[from], sb = id.side + SLOTS[to];
+		const ha = this.actedThisTurn.has(sa), hb = this.actedThisTurn.has(sb);
+		this.actedThisTurn.delete(sa); this.actedThisTurn.delete(sb);
+		if (ha) this.actedThisTurn.add(sb);
+		if (hb) this.actedThisTurn.add(sa);
+		for (const [kk, pos] of [[a, to], [b, from]]) {
+			const m = kk === null ? null : sd.mons.get(kk);
+			if (m) m.position = pos;
+		}
+	}
+
+	_detailschange(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const d = parseDetails(p[3]);
+		const sp = species(d.species);
+		m.speciesId = sp.id;
+		m.baseSpeciesId = sp.id;
+		m.types = sp.types.slice();
+		m.weighthg = sp.weighthg;
+		const sd = this.sides[parseIdent(p[2]).side];
+		if (sd.own && m.stats && !m.transformed) {
+			const st = statsOf(sd.sheet[m.k], sp.sp);
+			m.stats = {atk: st.atk, def: st.def, spa: st.spa, spd: st.spd, spe: st.spe};
+			const oldMax = m.maxhp;
+			m.maxhp = st.hp;
+			if (oldMax && m.hp) m.hp = m.hp; // Showdown keeps the HP (updateMaxHp scales only when the max changes)
+		}
+		const ab = sp.sp.abilities && sp.sp.abilities['0'];
+		if (ab && sp.sp.isMega) {
+			m.ability = toID(ab);
+			m.baseAbility = toID(ab);
+		}
+	}
+
+	_x_formechange(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const sp = species(p[3]);
+		m.speciesId = sp.id;
+		m.types = sp.types.slice();
+		m.weighthg = sp.weighthg;
+		const sd = this.sides[parseIdent(p[2]).side];
+		if (sd.own && !m.transformed) {
+			const st = statsOf(sd.sheet[m.k], sp.sp);
+			m.stats = {atk: st.atk, def: st.def, spa: st.spa, spd: st.spd, spe: st.spe};
+		}
+		const tags = tagsOf(p, 4);
+		if (tags.from && /ability:/.test(tags.from)) { /* ability stays */ }
+	}
+
+	_x_mega(p) {
+		const id = parseIdent(p[2]);
+		if (!id) return;
+		const sd = this.sides[id.side];
+		sd.megaUsed = true;
+		for (const m of sd.mons.values()) m.canMega = '';
+		const m = this._mon(p[2]);
+		if (m) m.moveThisTurnResult = true;
+	}
+
+	_faint(p) {
+		const id = parseIdent(p[2]);
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const sd = this.sides[id.side];
+		sd.totalFainted = Math.min(100, sd.totalFainted + 1);
+		m.hp = 0;
+		m.pct = 0;
+		m.mark = '';
+		m.fainted = true;
+		this._clearVolatile(m);
+		m.onField = false;
+	}
+
+	// HP and status ---------------------------------------------------------------------------
+	_hp(m, cond) {
+		const c = parseHP(cond);
+		if (!c) return;
+		const sd = this.sides[this._sideOf(m)];
+		if (c.fainted) {
+			m.hp = 0; m.pct = 0; m.mark = ''; m.fainted = true;
+			return;
+		}
+		m.fainted = false;
+		if (sd.own) {
+			m.hp = c.hp; m.maxhp = c.max;
+			const h = shownHealth(c.hp, c.max);
+			m.pct = h.pct; m.mark = h.mark;
+		} else {
+			m.pct = c.hp; m.mark = c.mark;
+		}
+		m.status = c.status;
+	}
+
+	_sideOf(m) {
+		for (const s of SIDES) if (this.sides[s].mons.get(m.k) === m) return s;
+		return null;
+	}
+
+	_x_damage(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const own = this.sides[this._sideOf(m)].own;
+		const before = m.hp;
+		this._hp(m, p[3]);
+		const tags = tagsOf(p, 4);
+		const a = this.act;
+		const direct = (a && !tags.from && a.directDamage && this._isUser(p[2])) || tags.from === 'recoil'; // (Struggle)
+		if (!direct) m.hurtThisTurn = !m.fainted;
+		if (a && m.fainted && this._isUser(p[2])) a.userKo = tags.from || 'move';
+		if (a && a.move && !tags.from && !this._isUser(p[2])) {
+			const t = this._tgt(p[2]);
+			if (t) {
+				t.dmgLines++;
+				t.damage = own && Number.isInteger(before) ? before - m.hp : 0;
+				// Fake Out always flinches what it hits (its 100% secondary) unless that is blocked
+				if (a.move === 'fakeout' && !m.fainted && !['innerfocus', 'shielddust'].includes(m.ability) &&
+					m.item !== 'covertcloak' && a.mon && a.mon.ability !== 'sheerforce') m.volatiles.set('flinch', vol('flinch'));
+			}
+		}
+	}
+
+	_x_heal(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const wasFainted = m.fainted;
+		this._hp(m, p[3]);
+		if (wasFainted && !m.fainted) m.status = ''; // Revival Blessing (its other state is kept)
+	}
+
+	_x_sethp(p) {
+		const m = this._mon(p[2]);
+		if (m) this._hp(m, p[3]);
+	}
+
+	_x_status(p) {
+		const m = this._mon(p[2]);
+		if (m) m.status = p[3];
+	}
+
+	_x_curestatus(p) {
+		const m = this._mon(p[2]);
+		if (m) m.status = '';
+		else {
+			// a benched Pokémon cured by Heal Bell / Aromatherapy ('p1: Name')
+			const id = parseIdent(p[2]);
+			if (id) {
+				const sd = this.sides[id.side];
+				const k = sd.names.get(id.name);
+				if (k !== undefined && sd.mons.get(k)) sd.mons.get(k).status = '';
+			}
+		}
+	}
+
+	_x_cureteam(p) {
+		const id = parseIdent(p[2]);
+		if (!id) return;
+		for (const m of this.sides[id.side].mons.values()) m.status = '';
+	}
+
+	// boosts ------------------------------------------------------------------------------------
+	_boost(m, stat, delta) {
+		const before = m.boosts[stat];
+		m.boosts[stat] = Math.max(-6, Math.min(6, before + delta));
+	}
+
+	/** A self-targeted stat move whose boosts all changed nothing has failed (Showdown: boost() false, no effect). */
+	_selfBoost(p, n) {
+		const a = this.act;
+		if (!a || !a.move || !this._isUser(p[2]) || tagsOf(p, 5).from) return;
+		const mv = moveData(a.move);
+		if (mv.category !== 'Status' || !mv.boosts || mv.target !== 'self') return;
+		a.selfBoosts = (a.selfBoosts || 0) + 1;
+		if (n !== 0) a.selfBoostChanged = true;
+	}
+
+	_x_boost(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const n = Number(p[4]);
+		this._selfBoost(p, n);
+		this._boost(m, p[3], n);
+		if (n > 0) m.statsRaisedThisTurn = true;
+	}
+
+	_x_unboost(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const n = Number(p[4]);
+		this._selfBoost(p, n);
+		this._boost(m, p[3], -n);
+		if (n > 0) m.statsLoweredThisTurn = true;
+	}
+
+	_x_setboost(p) {
+		const m = this._mon(p[2]);
+		if (m) m.boosts[p[3]] = Number(p[4]);
+	}
+
+	_x_clearboost(p) {
+		const m = this._mon(p[2]);
+		if (m) m.boosts = zeroBoosts();
+	}
+
+	_x_clearallboost() {
+		for (const s of SIDES) for (const k of this.sides[s].active) {
+			const m = k === null ? null : this.sides[s].mons.get(k);
+			if (m) m.boosts = zeroBoosts();
+		}
+	}
+
+	_x_clearpositiveboost(p) {
+		const m = this._mon(p[2]);
+		if (m) for (const b of BOOSTS) if (m.boosts[b] > 0) m.boosts[b] = 0;
+	}
+
+	_x_clearnegativeboost(p) {
+		const m = this._mon(p[2]);
+		if (m) for (const b of BOOSTS) if (m.boosts[b] < 0) m.boosts[b] = 0;
+	}
+
+	_x_invertboost(p) {
+		const m = this._mon(p[2]);
+		if (m) for (const b of BOOSTS) m.boosts[b] = -m.boosts[b] || 0;
+	}
+
+	_x_copyboost(p) {
+		const a = this._mon(p[2]), b = this._mon(p[3]);
+		if (a && b) a.boosts = {...b.boosts};
+	}
+
+	_x_swapboost(p) {
+		const a = this._mon(p[2]), b = this._mon(p[3]);
+		if (!a || !b) return;
+		const stats = p[4] ? p[4].split(', ').map(s => s.trim()) : BOOSTS;
+		for (const s of stats) {
+			const t = a.boosts[s];
+			a.boosts[s] = b.boosts[s];
+			b.boosts[s] = t;
+		}
+	}
+
+	// items and abilities ----------------------------------------------------------------------
+	_x_enditem(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const tags = tagsOf(p, 4);
+		const item = toID(p[3]);
+		if (tags.from === 'stealeat') {
+			m.item = ''; // Bug Bite / Pluck: taken (no lastItem) and eaten by the attacker
+			const eater = tags.of ? this._mon(tags.of) : null;
+			if (eater && DEX.items.get(item).onEat) eater.ateBerry = true;
+		} else if (tags.from === 'move: Knock Off' || /^move: (Knock Off)$/.test(tags.from || '')) {
+			m.item = ''; // (Showdown sets itemKnockedOff only in Gens 3-4)
+		} else if ('eat' in tags) {
+			m.lastItem = item;
+			m.item = '';
+			m.ateBerry = true;
+		} else if (tags.from && /^move: (Thief|Covet|Trick|Switcheroo|Bug Bite|Pluck|Incinerate|Corrosive Gas)$/.test(tags.from)) {
+			m.item = '';
+		} else if ('silent' in tags && tags.from && /^move:/.test(tags.from)) {
+			m.item = '';
+		} else if (item === 'airballoon') {
+			m.item = ''; // popped: Showdown clears the item directly (no lastItem)
+		} else if (tags.from && !/gem/i.test(tags.from)) {
+			m.item = ''; // taken (Pickpocket, Magician, moves): takeItem keeps no lastItem
+		} else {
+			m.lastItem = item;
+			m.item = '';
+		}
+		if (m.ability === 'unburden' && m.onField) m.volatiles.set('unburden', vol('unburden'));
+	}
+
+	_x_item(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const tags = tagsOf(p, 4);
+		if (tags.from && /^(move: (Trick|Switcheroo|Thief|Covet|Bestow|Recycle)|ability: (Harvest|Pickup|Pickpocket|Magician))$/.test(tags.from)) {
+			m.item = toID(p[3]);
+			if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
+		} else if (!tags.from || /^ability: Frisk/.test(tags.from)) {
+			// revealed (Air Balloon on entry, Frisk): the item is what it already was
+			if (!m.item) m.item = toID(p[3]);
+		}
+	}
+
+	_x_ability(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const tags = tagsOf(p, 5);
+		const ab = toID(p[3]);
+		if (tags.from && /^(move: (Skill Swap|Role Play|Entrainment|Simple Beam|Worry Seed|Doodle)|ability: (Trace|Mummy|Lingering Aroma|Wandering Spirit|Receiver|Power of Alchemy))$/.test(tags.from)) {
+			m.ability = ab;
+		}
+	}
+
+	_x_endability(p) {
+		const m = this._mon(p[2]);
+		if (m) m.volatiles.set('gastroacid', vol('gastroacid'));
+	}
+
+	_x_transform(p) {
+		const m = this._mon(p[2]);
+		const t = this._mon(p[3]);
+		if (!m || !t) return;
+		m.transformed = true;
+		m.speciesId = t.speciesId;
+		m.types = t.types.slice();
+		m.boosts = {...t.boosts};
+		m.moves = t.moves.slice();
+		m.ability = t.ability;
+		m.weighthg = t.weighthg;
+	}
+
+	// volatiles ---------------------------------------------------------------------------------
+	_x_start(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const eff = p[3];
+		const tags = tagsOf(p, 4);
+		const raw = String(eff);
+		if (raw === 'typechange') {
+			if ('silent' in tags && !tags.from) return; // nextTurn's re-announcement of the shown types
+			m.types = String(p[4]).split('/');
+			if (tags.from && /ability: (Protean|Libero)/.test(tags.from)) m.proteanUsed = true;
+			return;
+		}
+		if (raw === 'typeadd') { m.addedType = p[4]; return; }
+		const pm = /^perish(\d)$/.exec(raw);
+		if (pm) { m.volatiles.set('perishsong', vol('perishsong', {duration: 4})); return; }
+		const fm = /^fallen(\d)$/.exec(raw);
+		if (fm) { m.fallen = Number(fm[1]); return; }
+		const pq = /^(protosynthesis|quarkdrive)(atk|def|spa|spd|spe)$/.exec(raw);
+		if (pq) { m.volatiles.set(pq[1], vol(pq[1], {stat: pq[2]})); return; }
+		const sm = /^[Ss]tockpile(\d)$/.exec(raw);
+		if (sm) { m.volatiles.set('stockpile', vol('stockpile', {layers: Number(sm[1])})); return; }
+		const id = effectId(raw);
+		if (!id) return;
+		if (id === 'disable') { m.volatiles.set('disable', vol('disable', {move: toID(p[4])})); return; }
+		if (id === 'encore') {
+			m.volatiles.set('encore', vol('encore', {move: m.lastMove || ''}));
+			return;
+		}
+		if (id === 'confusion' && 'fatigue' in tags) m.volatiles.delete('lockedmove');
+		const cur = m.volatiles.get(id);
+		if (cur) return;
+		m.volatiles.set(id, vol(id));
+	}
+
+	_x_end(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const raw = String(p[3]);
+		const pq = /^(protosynthesis|quarkdrive)/.exec(toID(raw));
+		if (pq) { m.volatiles.delete(pq[1]); return; }
+		if (/^[Ss]tockpile$/.test(raw)) { m.volatiles.delete('stockpile'); return; }
+		let id = effectId(raw);
+		if (id === 'illusion') return;
+		if (/^perish/.test(id)) id = 'perishsong';
+		m.volatiles.delete(id);
+	}
+
+	_x_singleturn(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const id = effectId(p[3]);
+		if (PROTECT_SIDE.has(id)) {
+			const sd = this.sides[parseIdent(p[2]).side];
+			sd.conditions.set(id, {turns: 1, layers: null});
+			return;
+		}
+		if ((id === 'protect' || id === 'endure') && this.act && this.act.move) {
+			const v = protectVolatile(this.act.move) || id;
+			m.volatiles.set(v, vol(v, {duration: 1}));
+			if (this.act.stalling) {
+				const st = m.volatiles.get('stall');
+				if (st) st.duration = 2;
+				else m.volatiles.set('stall', vol('stall', {duration: 2}));
+			}
+			return;
+		}
+		if (id === 'helpinghand') {
+			const cur = m.volatiles.get('helpinghand');
+			if (cur) { cur.multiplier = Math.trunc(cur.multiplier * 1.5); return; }
+			m.volatiles.set('helpinghand', vol('helpinghand', {duration: 1, multiplier: 6144}));
+			return;
+		}
+		m.volatiles.set(id, vol(id, {duration: durationOf(id)}));
+	}
+
+	_x_singlemove(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const id = effectId(p[3]);
+		m.volatiles.set(id, vol(id));
+	}
+
+	_x_activate(p) {
+		const m = this._mon(p[2]);
+		const eff = String(p[3] || '');
+		const id = effectId(eff);
+		const tags = tagsOf(p, 4);
+		if (!m) return;
+		if (id === 'trapped') { m.volatiles.set('trapped', vol('trapped')); return; }
+		if (/^move: (Bind|Wrap|Fire Spin|Whirlpool|Sand Tomb|Clamp|Infestation|Magma Storm|Snap Trap|Thunder Cage)$/.test(eff)) {
+			m.volatiles.set('partiallytrapped', vol('partiallytrapped'));
+			return;
+		}
+		if (id === 'commander') m.volatiles.set('commanding', vol('commanding'));
+	}
+
+	_x_prepare(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const mv = toID(p[3]);
+		m.volatiles.set(mv, vol(mv));
+		m.volatiles.set('twoturnmove', vol('twoturnmove', {duration: 2, move: mv}));
+		if (this.act && this._isUser(p[2])) this.act.charging = true;
+	}
+
+	_x_mustrecharge(p) {
+		const m = this._mon(p[2]);
+		if (m) m.volatiles.set('mustrecharge', vol('mustrecharge', {duration: 2}));
+	}
+
+	// field and sides ---------------------------------------------------------------------------
+	_x_weather(p) {
+		const w = toID(p[2]);
+		const tags = tagsOf(p, 3);
+		if ('upkeep' in tags) return;
+		if (!w || w === 'none') { this.field.weather = ''; this.field.weatherTurns = null; return; }
+		this.field.weather = w;
+		this.field.weatherTurns = this._fieldDuration(w, tags);
+	}
+
+	_fieldDuration(id, tags) {
+		const c = DEX.conditions.get(id);
+		if (!c || !c.exists) return null;
+		let d = Number.isInteger(c.duration) ? c.duration : null;
+		const of = tags.of ? this._mon(tags.of) : null;
+		const src = of || (this.act ? this.sides[this.act.side].mons.get(this.act.k) : null);
+		const EXT = {raindance: 'damprock', sunnyday: 'heatrock', sandstorm: 'smoothrock', snowscape: 'icyrock', hail: 'icyrock',
+			electricterrain: 'terrainextender', grassyterrain: 'terrainextender', psychicterrain: 'terrainextender',
+			mistyterrain: 'terrainextender', reflect: 'lightclay', lightscreen: 'lightclay', auroraveil: 'lightclay'};
+		if (d !== null && EXT[id] && src && src.item === EXT[id] && !this._ignoresItem(src)) d = 8;
+		if (id === 'desolateland' || id === 'primordialsea' || id === 'deltastream') d = null;
+		return d;
+	}
+
+	_ignoresItem(m) {
+		return m.ability === 'klutz' || m.volatiles.has('embargo') || this.field.pseudo.has('magicroom');
+	}
+
+	_x_fieldstart(p) {
+		const id = effectId(p[2]);
+		const tags = tagsOf(p, 3);
+		if (/terrain$/.test(id)) {
+			this.field.terrain = id;
+			this.field.terrainTurns = this._fieldDuration(id, tags);
+		} else {
+			this.field.pseudo.set(id, this._fieldDuration(id, tags));
+		}
+	}
+
+	_x_fieldend(p) {
+		const id = effectId(p[2]);
+		if (/terrain$/.test(id)) { if (this.field.terrain === id) { this.field.terrain = ''; this.field.terrainTurns = null; } }
+		else this.field.pseudo.delete(id);
+	}
+
+	_x_sidestart(p) {
+		const s = String(p[2]).slice(0, 2);
+		const sd = this.sides[s];
+		if (!sd) return;
+		const id = effectId(p[3]);
+		const cur = sd.conditions.get(id);
+		if (cur && (id === 'spikes' || id === 'toxicspikes')) { cur.layers++; return; }
+		const layers = id === 'spikes' || id === 'toxicspikes' ? 1 : null;
+		let turns = this._fieldDuration(id, tagsOf(p, 4));
+		if (id === 'tailwind' || PROTECT_SIDE.has(id)) turns = durationOf(id);
+		sd.conditions.set(id, {turns, layers});
+	}
+
+	_x_sideend(p) {
+		const s = String(p[2]).slice(0, 2);
+		const sd = this.sides[s];
+		if (sd) sd.conditions.delete(effectId(p[3]));
+	}
+
+	_x_swapsideconditions() {
+		const a = this.sides.p1.conditions, b = this.sides.p2.conditions;
+		this.sides.p1.conditions = b;
+		this.sides.p2.conditions = a;
+	}
+
+	// moves --------------------------------------------------------------------------------------
+	/** The target record of the move action being read (created on first mention). */
+	_tgt(ident) {
+		const id = parseIdent(ident);
+		if (!id || !this.act) return null;
+		const m = this._mon(id);
+		if (!m) return null;
+		const key = id.side + ':' + m.k;
+		let t = this.act.targets.get(key);
+		if (!t) {
+			t = {key, side: id.side, mon: m, slot: id.pos === null ? null : id.side + SLOTS[id.pos], damage: 0, dmgLines: 0,
+				failed: false, neutral: false, sub: false};
+			this.act.targets.set(key, t);
+		}
+		return t;
+	}
+
+	/** What a line inside a move action says about the move's outcome on each target (Showdown's hit steps). */
+	_actNote(cmd, p) {
+		const a = this.act;
+		if (!a.move) {
+			// before the move line: the action's Pokémon could not move (Showdown: BeforeMove failed, result false)
+			if (cmd === 'cant' || (cmd === '-damage' && /confusion/.test(p[4] || ''))) a.cant = true;
+			if (cmd === 'cant' && p[3] === 'recharge') a.recharge = true;
+			return;
+		}
+		if (a.ended) return;
+		const tags = tagsOf(p, 3);
+		if (EFFECT_LINES.has(cmd) && p[2] && !this._isUser(p[2]) && !/^(item|ability): /.test(tagsOf(p, 3).from || '')) {
+			const t = this._tgt(p[2]);
+			if (t && !(cmd === '-activate' && (PROTECTS.has(effectId(p[3])) || FAIL_ACTIVATE.has(effectId(p[3]))))) t.effect = true;
+		}
+		switch (cmd) {
+		case '-immune': case '-miss': {
+			const t = this._tgt(cmd === '-miss' ? p[3] || p[2] : p[2]);
+			if (t) t.failed = true; else a.failed = true;
+			break;
+		}
+		case '-fail': {
+			const eff = String(p[3] || '');
+			if (a.stalling && this._isUser(p[2]) && this._othersPending()) a.mon.volatiles.delete('stall');
+			const mv = moveData(a.move);
+			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4))) {
+				a.neutral = true; // the move's own TryMove check (Double Shock: null)
+				break;
+			}
+			if (eff === 'unboost') { // a stat drop stopped (Clear Body, -6): the move itself went through
+				const t = p[2] && !this._isUser(p[2]) ? this._tgt(p[2]) : null;
+				if (t) t.effect = true;
+				break;
+			}
+			if (eff === 'heal' && !a.still) break; // a heal move's own check (Synthesis: NOT_FAIL), not the generic one
+			const t = p[2] && !this._isUser(p[2]) ? this._tgt(p[2]) : null;
+			if (t) t.failed = true; else a.failed = true;
+			break;
+		}
+		case '-activate': {
+			const id = effectId(p[3]);
+			const t = this._tgt(p[2]);
+			if (PROTECTS.has(id)) { if (t) t.neutral = true; else a.neutral = true; }
+			else if (FAIL_ACTIVATE.has(id) && t) { t.failed = true; t.effect = false; }
+			else if (id === 'substitute' && t && 'damage' in tagsOf(p, 4)) t.sub = true;
+			break;
+		}
+		case 'cant': {
+			// a move blocked by an ability on the target side (Queenly Majesty, Dazzling, Armor Tail): '[of]' the user
+			const of = tagsOf(p, 4).of;
+			if (of && this._isUser(of)) a.failed = true;
+			break;
+		}
+		case '-ability': {
+			// an ability that takes the move in and boosts instead (Lightning Rod, Storm Drain, Motor Drive, Sap Sipper...)
+			if (ABSORB_BOOST.has(toID(p[3]))) { const t = this._tgt(p[2]); if (t) t.failed = true; }
+			break;
+		}
+		case '-start': {
+			if (/^ability: Flash Fire$/.test(p[3] || '')) { const t = this._tgt(p[2]); if (t) t.failed = true; }
+			break;
+		}
+		case '-heal': {
+			if (/^ability: (Water Absorb|Volt Absorb|Earth Eater|Dry Skin)$/.test(tags.from || '')) {
+				const t = this._tgt(p[2]); if (t) t.failed = true;
+			}
+			break;
+		}
+		case '-hitcount': a.hitcount = Number(p[3]) || 0; break;
+		case 'move': {
+			// bounced back (Magic Bounce, Magic Coat): the target's TryHit gives null, which Showdown counts as a failure
+			if (/^(ability: Magic Bounce|move: Magic Coat)$/.test(tagsOf(p, 4).from || '')) {
+				const t = this._tgt(p[2]);
+				if (t) t.failed = true;
+				a.failed = true;
+				// the lines that follow belong to the bounced move, used by the bouncer (Showdown's useMove: it sets
+				// the bouncer's move result and makes its own 'attacked by' records)
+				const id = parseIdent(p[2]);
+				const bm = this._mon(id);
+				if (bm && id.pos !== null) {
+					this.actStack.push(a);
+					this.act = this._newAct(id.side + SLOTS[id.pos], id.side, bm.k, bm);
+					this._setMove(this.act, bm, toID(p[3]), p, tagsOf(p, 4));
+					this.act.bounced = true;
+				}
+			}
+			break;
+		}
+		case '-anim': {
+			// a charge move that fires at once (Solar Beam in sun, Electro Shot in rain): no charge turn
+			if (a.charging && this._isUser(p[2])) {
+				a.charging = false;
+				a.mon.volatiles.delete(a.move);
+				a.mon.volatiles.delete('twoturnmove');
+				if (!a.mainTarget && p[4] && parseIdent(p[4])) { a.mainTarget = p[4]; if (!this._isUser(p[4])) this._tgt(p[4]); }
+			}
+			break;
+		}
+		default:
+		}
+	}
+
+	/** Whether another Pokémon still has a move to make this turn (Showdown's queue.willAct()). */
+	_othersPending() {
+		for (const s of SIDES) {
+			const sd = this.sides[s];
+			for (let i = 0; i < sd.active.length; i++) {
+				const k = sd.active[i];
+				const m = k === null ? null : sd.mons.get(k);
+				const slot = s + SLOTS[i];
+				if (m && m.onField && !m.fainted && !this.actedThisTurn.has(slot) && !(this.act && this.act.slot === slot)) return true;
+			}
+		}
+		return false;
+	}
+
+	_isUser(ident) {
+		const id = parseIdent(ident);
+		return !!id && this.act && id.side === this.act.side && this._k(id) === this.act.k;
+	}
+
+	/** Ends the move action being read: its result (Showdown's moveThisTurnResult), the 'attacked by' records and the
+	 * hit counts (Rage Fist) on its targets. */
+	_endAction() {
+		while (this.actStack.length) {
+			this._endOne();
+			this.act = this.actStack.pop();
+		}
+		this._endOne();
+	}
+
+	_endOne() {
+		const a = this.act;
+		if (!a) return;
+		this.act = null;
+		const m = a.mon;
+		if (!m) return;
+		if (!a.move) {
+			if (a.cant) {
+				m.moveThisTurnResult = a.recharge ? null : false; // (mustrecharge's BeforeMove gives null)
+				const two = m.volatiles.get('twoturnmove');
+				if (two) { // the charged move is aborted (twoturnmove onMoveAborted, then its onEnd)
+					m.volatiles.delete('twoturnmove');
+					if (two.move) m.volatiles.delete(two.move);
+				}
+			}
+			return;
+		}
+		const mv = moveData(a.move);
+		const user = a.side + ':' + a.k;
+		const targets = [...a.targets.values()].filter(t => t.key !== user);
+		let result;
+		if (a.notarget || a.failedEarly) result = false;
+		else if (NO_HIT_LOOP.has(mv.target)) {
+			if (a.selfBoosts && !a.selfBoostChanged) a.failed = true;
+			result = a.failed ? false : a.neutral ? null : true;
+		} else {
+			let positive, listed;
+			const userTarget = a.mainTarget && this._isUserKey(this._tgtKey(a.mainTarget), a);
+			if (a.spread !== null) {
+				// '[spread]' lists the targets left after the hit steps (the move's result); a target whose effect then
+				// failed (Life Dew on a full-HP ally) gets no record
+				listed = targets.filter(t => t.slot && a.spread.includes(t.slot));
+				if (a.spread.includes(a.slot)) listed.push({self: true});
+				positive = listed.filter(t => !t.self && !t.failed);
+			} else {
+				const main = a.mainTarget ? this._tgtKey(a.mainTarget) : null;
+				positive = targets.filter(t => !t.failed && !t.neutral &&
+					(t.dmgLines > 0 || t.sub || (t.key === main && !mv.smartTarget)));
+				if (a.failed || a.neutral) positive = positive.filter(t => t.dmgLines > 0 || t.sub);
+				listed = positive.slice();
+				if (userTarget && !a.failed && !a.neutral) listed.push({self: true});
+			}
+			const anyFail = a.failed || targets.some(t => t.failed);
+			result = listed.length ? true : anyFail ? false : null;
+			if (a.charging) result = null;
+			// the per-target records Showdown makes after the hit loop (gotAttacked; Rage Fist's count)
+			for (const t of positive) {
+				if (t.sub && !t.dmgLines) continue;
+				if (!t.dmgLines && !t.effect) continue; // nothing happened to it (Pollen Puff on a full-HP ally: NOT_FAIL)
+				const hitNum = mv.category !== 'Status' && t.dmgLines > 0;
+				const tm = t.mon; // (a target that fainted from the hit still gets the record: it is made after the faint)
+				if (!tm.onField && !tm.fainted) continue; // dragged out (Whirlwind): the switch-out cleared it
+				tm.attackedBy.push({source: m, side: a.side, k: a.k, move: mv.id, slot: a.slot, thisTurn: true, hit: hitNum,
+					damage: hitNum ? t.damage : 0});
+				if (hitNum) tm.timesAttacked += a.hitcount !== null && !mv.smartTarget ? a.hitcount : t.dmgLines;
+			}
+			if (mv.self && mv.self.volatileStatus === 'lockedmove' && result === true && !m.volatiles.has('lockedmove') &&
+				!m.fainted) {
+				m.volatiles.set('lockedmove', vol('lockedmove', {move: mv.id}));
+			}
+		}
+		// a user that fainted inside its move (Rocky Helmet, Rough Skin: in the hit loop, whose faints are resolved before
+		// the result is set) keeps the result; one that fainted after it (recoil, Life Orb) was cleared afterwards
+		if (!m.fainted && !m.onField) return; // dragged out during its own action (Red Card): switching out cleared it
+		if (!m.fainted || !/^(Recoil|recoil|item: Life Orb)$/.test(a.userKo || '')) m.moveThisTurnResult = result;
+	}
+
+	_isUserKey(key, a) {
+		return key !== null && key === a.side + ':' + a.k;
+	}
+
+	_tgtKey(ident) {
+		const id = parseIdent(ident);
+		if (!id) return null;
+		const k = this._k(id);
+		return k === null ? null : id.side + ':' + k;
+	}
+
+	/** A line that starts a Pokémon's move action (before Showdown runs it): call onMoveAction with the input then. */
+	_maybeActionStart(cmd, p, line) {
+		let ident = null;
+		if (cmd === 'move') {
+			const tags = tagsOf(p, 4);
+			if (tags.from && tags.from !== 'lockedmove') return;
+			ident = p[2];
+		} else if (cmd === 'cant') {
+			if (tagsOf(p, 4).of) return; // blocked by the target's ability (Queenly Majesty): part of the user's action
+			ident = p[2];
+		}
+		else if (cmd === '-activate' && p[3] === 'confusion') ident = p[2];
+		else if (cmd === '-curestatus' && RESTORE_STATUS.has(p[3]) && p[4] === '[msg]') {
+			// thawed or woken at the start of its own move (not thawed by a hit of a Fire move or a thawing move inside
+			// another Pokémon's move: Showdown's frz onDamagingHit)
+			if (this.act && this.act.move && p[3] === 'frz') {
+				const key = this._tgtKey(p[2]);
+				const t = key ? this.act.targets.get(key) : null;
+				const mv = moveData(this.act.move);
+				if (t && t.dmgLines > 0 && (mv.thawsTarget || (mv.type === 'Fire' && mv.category !== 'Status'))) return;
+			}
+			ident = p[2];
+		} else if (cmd === '-formechange' && /^aegislash/.test(toID(p[3]))) ident = p[2]; // Stance Change, before its move
+		else return;
+		const id = parseIdent(ident);
+		if (!id || id.pos === null) return;
+		const slot = id.side + SLOTS[id.pos];
+		const real = this.actStack.length ? this.actStack[0] : this.act; // (not a bounced move inside it)
+		if (real && real.slot === slot) return; // the same action goes on
+		if (this.actedThisTurn.has(slot)) return; // a move called again (Instruct, Dancer) is not an action
+		this._endAction();
+		const k = this.sides[id.side].active[id.pos];
+		const m = k === null ? null : this.sides[id.side].mons.get(k);
+		if (cmd === 'cant' && p[3] === 'flinch' && m) m.volatiles.set('flinch', vol('flinch')); // added unseen by the hit
+		this.starting = slot; // the queue no longer holds the action being started
+		if (this.onMoveAction) this.onMoveAction({slot, side: id.side, k, turn: this.turn, input: this.input(), line});
+		this.starting = null;
+		this.movePhase = true;
+		this.actedThisTurn.add(slot);
+		if (m) {
+			m.activeMoveActions++;
+			m.volatiles.delete('glaiverush'); // removed before its next move (onBeforeMove)
+			const cl = m.volatiles.get('choicelock');
+			if (cl && !CHOICE.has(m.item)) m.volatiles.delete('choicelock');
+		}
+		this.act = this._newAct(slot, id.side, k, m);
+	}
+
+	_newAct(slot, side, k, m) {
+		return {slot, side, k, mon: m, move: null, targets: new Map(), spread: null, hitcount: null, failed: false,
+			neutral: false, cant: false, notarget: false, failedEarly: false, charging: false, mainTarget: null,
+			directDamage: false};
+	}
+
+	_move(p) {
+		const tags = tagsOf(p, 4);
+		const m = this._mon(p[2]);
+		if (!m) return;
+		const mv = toID(p[3]);
+		const id = parseIdent(p[2]);
+		const a = this.act;
+		if (a && a.slot === id.side + SLOTS[id.pos] && !a.move && (!tags.from || tags.from === 'lockedmove')) {
+			this._setMove(a, m, mv, p, tags);
+		}
+		m.lastMove = mv;
+	}
+
+	_setMove(a, m, mv, p, tags) {
+		{
+			a.move = mv;
+			a.directDamage = ['substitute', 'bellydrum', 'curse', 'shedtail', 'filletaway', 'clangoroussoul'].includes(mv);
+			a.mainTarget = p[4] && parseIdent(p[4]) ? p[4] : null;
+			if ('notarget' in tags) a.notarget = true;
+			if ('still' in tags) a.still = true;
+			if ('miss' in tags && a.mainTarget) { const t = this._tgt(a.mainTarget); if (t) t.failed = true; }
+			if ('spread' in tags) {
+				a.spread = String(tags.spread || '').split(',').map(x => x.trim()).filter(Boolean);
+				for (const slot of a.spread) {
+					const sd = this.sides[slot.slice(0, 2)];
+					const k = sd ? sd.active[SLOTS.indexOf(slot[2])] : null;
+					const tm = k === null || k === undefined ? null : sd.mons.get(k);
+					if (tm) this._tgt(`${slot}: ${tm.shownName}`);
+				}
+			} else if (a.mainTarget && !this._isUser(a.mainTarget)) this._tgt(a.mainTarget);
+			const own = !tags.from || tags.from === 'lockedmove'; // the Pokémon's own move (not a bounced one)
+			if (tags.from === 'lockedmove') {
+				const charge = m.volatiles.get(mv);
+				if (charge) m.volatiles.delete(mv); // a two-turn move's second turn
+			} else if (own) {
+				if (m.volatiles.has('lockedmove')) m.volatiles.delete('lockedmove');
+			}
+			// a choice item locks the move in when it is used (choicelock onStart)
+			if (own && CHOICE.has(m.item) && !this._ignoresItem(m) && !m.volatiles.has('choicelock')) m.volatiles.set('choicelock', vol('choicelock', {move: mv}));
+			// a stalling move's counter: set when it works, dropped when its chance fails
+			if (own && STALLING.has(mv)) a.stalling = true;
+		}
+	}
+
+	_cant(p) {
+		const m = this._mon(p[2]);
+		if (!m) return;
+		if (p[3] === 'recharge') m.volatiles.delete('mustrecharge');
+		if (p[3] === 'flinch') m.volatiles.set('flinch', vol('flinch'));
+	}
+
+	// ---------------------------------------------------------------------------------------- output
+	input() {
+		const view = {movePhase: this.movePhase || !this.switchedThisTurn};
+		const f = this.field;
+		return {
+			side: this.me,
+			turn: this.turn,
+			preview: this.turn === 0,
+			field: {
+				weather: f.weather, weatherTurns: f.weather ? f.weatherTurns : null,
+				terrain: f.terrain, terrainTurns: f.terrain ? f.terrainTurns : null,
+				pseudoWeather: [...f.pseudo.keys()].sort().map(id => ({id, turns: f.pseudo.get(id)})),
+			},
+			sides: {p1: this._readSide('p1', view), p2: this._readSide('p2', view)},
+		};
+	}
+
+	_readSide(s, view) {
+		const sd = this.sides[s];
+		const own = sd.own;
+		const sheet = sd.sheet || sd.preview.map(pv => ({name: '', species: pv.species, item: '', ability: '', moves: [], level: pv.level, gender: pv.gender}));
+		const megaUsed = sd.megaUsed;
+		const mons = sheet.map((set, k) => {
+			const m = sd.mons.get(k);
+			const gender = sd.preview[k] ? sd.preview[k].gender : (m ? m.gender : '');
+			if (m && (own || m.seen)) return this._monOut(m, set, own, view, s);
+			const out = sheetOut(set, gender, {own, megaUsed});
+			if (!own) out.name = DEX.species.get(set.species).baseSpecies; // the name is shown only when it comes in
+			return out;
+		});
+		const active = sd.active.map(k => (k === null ? null : k));
+		const illusion = !own && sheet.some((set, k) => toID(set.ability) === 'illusion' && !(sd.mons.get(k) && sd.mons.get(k).fainted));
+		const conditions = [...sd.conditions.keys()].sort().map(id => {
+			const c = sd.conditions.get(id);
+			return {id, turns: c.turns, layers: c.layers};
+		});
+		return {active, megaUsed, illusion, totalFainted: sd.totalFainted, conditions, mons};
+	}
+
+	/** The Pokémon in this slot still has its move action of this turn to run (Showdown's queue.willMove). */
+	willAct(slot) {
+		const sd = this.sides[slot.slice(0, 2)];
+		const k = sd.active[SLOTS.indexOf(slot[2])];
+		const m = k === null || k === undefined ? null : sd.mons.get(k);
+		return !!(m && this.inTurn && !this.afterUpkeep && m.onField && !m.fainted && !this.actedThisTurn.has(slot) &&
+			!(this.act && this.act.slot === slot) && this.starting !== slot);
+	}
+
+	_monOut(m, set, own, view, s) {
+		const sp = species(set.species);
+		const h = own ? shownHealth(m.hp, m.maxhp) : {pct: m.pct, mark: m.mark};
+		const willMove = this.inTurn && !this.afterUpkeep && m.onField && !m.fainted &&
+			!this.actedThisTurn.has(s + SLOTS[m.position]) && !(this.act && this.act.slot === s + SLOTS[m.position]) && this.starting !== s + SLOTS[m.position] ? 1 : 0;
+		return {
+			name: own ? String(set.name || '') : m.name,
+			sheetSpecies: sp.id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+			speciesId: m.speciesId, baseSpeciesId: m.baseSpeciesId, level: m.level, gender: m.gender,
+			inPlay: true,
+			types: m.types.slice(), addedType: m.addedType,
+			hp: own ? m.hp : null, maxhp: own ? m.maxhp : null, hpPercent: m.fainted ? 0 : h.pct, hpMark: m.fainted ? '' : h.mark,
+			fainted: m.fainted,
+			status: m.status,
+			boosts: {...m.boosts},
+			item: m.item, lastItem: m.lastItem, itemKnockedOff: m.itemKnockedOff, ateBerry: m.ateBerry,
+			ability: m.ability, baseAbility: m.baseAbility,
+			moves: m.moves.slice(),
+			volatiles: [...m.volatiles.keys()].sort().map(id => {
+				const v = m.volatiles.get(id);
+				return {id, layers: v.layers, stat: v.stat, move: v.move, count: v.count, multiplier: v.multiplier};
+			}),
+			activeTurns: m.activeTurns, activeMoveActions: m.activeMoveActions,
+			canMega: m.canMega, transformed: m.transformed, weighthg: m.weighthg,
+			proteanUsed: m.proteanUsed, fallen: m.fallen, timesAttacked: m.timesAttacked,
+			moveLastTurnResult: m.moveLastTurnResult, abilityCounter: m.abilityCounter, berryWeaken: m.berryWeaken,
+			newlySwitched: m.newlySwitched, hurtThisTurn: m.hurtThisTurn, statsRaisedThisTurn: m.statsRaisedThisTurn,
+			statsLoweredThisTurn: m.statsLoweredThisTurn,
+			willMove: own || view.movePhase ? willMove : null,
+			attackedBy: m.attackedBy.map(a => ({side: a.side, index: a.source.k, move: a.move, slot: a.slot, thisTurn: a.thisTurn,
+				hit: a.hit, damage: own ? a.damage : null})),
+			stats: own ? {...m.stats} : null,
+			spread: own ? spreadOf(set) : null,
+		};
+	}
+}
+
+function vol(id, o = {}) {
+	return {id, layers: o.layers === undefined ? null : o.layers, stat: o.stat || '', move: o.move || '',
+		count: o.count === undefined ? null : o.count, multiplier: o.multiplier === undefined ? null : o.multiplier,
+		duration: o.duration === undefined ? durationOf(id) : o.duration};
+}
+
+/** A sheet entry with its sheet values only (not yet seen, or left behind): state.js sheetMon. */
+function sheetOut(set, gender, {own, megaUsed}) {
+	const sp = species(set.species);
+	return {
+		name: String(set.name || ''),
+		sheetSpecies: sp.id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		speciesId: sp.id, baseSpeciesId: sp.id, level: set.level, gender,
+		inPlay: false,
+		types: sp.types.slice(), addedType: '',
+		hp: null, maxhp: null, hpPercent: own ? null : 100, hpMark: '', fainted: false,
+		status: '',
+		boosts: zeroBoosts(),
+		item: toID(set.item), lastItem: '', itemKnockedOff: false, ateBerry: false,
+		ability: toID(set.ability), baseAbility: toID(set.ability),
+		moves: (set.moves || []).map(toID),
+		volatiles: [],
+		activeTurns: 0, activeMoveActions: 0,
+		canMega: megaUsed ? '' : megaOf(set.species, set.item), transformed: false, weighthg: sp.weighthg,
+		proteanUsed: false, fallen: 0, abilityCounter: 0, berryWeaken: false,
+		timesAttacked: 0, moveLastTurnResult: null,
+		newlySwitched: false, hurtThisTurn: false, statsRaisedThisTurn: false, statsLoweredThisTurn: false,
+		willMove: 0, attackedBy: [],
+		stats: null,
+		spread: own ? spreadOf(set) : null,
+	};
+}
+
+module.exports = {ProtocolState, parseIdent, parseDetails, parseHP, shownHealth, statsOf, megaOf, effectId, tagsOf, SLOTS};

@@ -1,0 +1,314 @@
+'use strict';
+// The bot's one door from Showdown's messages to the model's inputs (Phase 8, Part A; checks 8.4a, 8.4c, 8.9b).
+// Opus work: a difference here is silent (the model would play on inputs it was never trained on).
+//
+//   const {BotPlayer, NON_VIEW} = require('./pipeline');
+//   const p = new BotPlayer({side = null, team (packed, the bot's own, sheet order), rules = 'open', calc, encoder,
+//                            factPath, table});
+//   p.feed(lines)            the battle room's lines in arrival order (room prefix removed). Non-view lines are ignored
+//                            (NON_VIEW); the opponent's |showteam| line has its nature removed before anything reads
+//                            it [B2]; a |player| line is kept.
+//   p.setRules('closed')     the opponent denied open sheets: closed-sheet inputs from here on
+//   p.decide(request, {refused = []}) -> {kind, legal, n, block (Buffer, null when n === 1), facts (the fact text, null
+//                            when n === 1), obs4, opts4, tk, natureFiltered (true once an opponent sheet was seen and
+//                            filtered, null before)}
+//   p.stats -> {decisions, natureFiltered, notComputedFacts, narrowingErrors}
+//   decisionRecord(d) -> the decision's line for the saved game's decisions.jsonl: {kind, n, legal (choice strings),
+//                            block_sha256, facts_sha256, obs4_sha256, opts4_sha256} (the 8.4a comparison reads it)
+//   NON_VIEW                 the line types that are not part of the player's view of the battle
+//
+// What it does at a decision, exactly as the match-mode worker does for a 'py' side (engine/src/worker.js
+// advanceMatch): the legal list from the request minus the refused choices (engine/src/actions.js); one legal option:
+// nothing else is computed (the worker answers it without the model). Otherwise: the facts of the player's view (the
+// fact calculator on the input engine/src/bot/protocol_state.js rebuilt from the lines and requests, with the player's
+// own in-game narrowing, engine/src/bot/protocol_narrowing.js), Observer4 over the view lines since the last model
+// decision, options4 of the legal list, and the Rust encoder with names shown (names are hidden only in training).
+//
+// The bot never builds or reads a Battle object: nothing here requires the simulator's battle modules, the engine's
+// Game, the Battle-reading state reader (engine/src/calc/state.js) or the Battle-hooking narrowing (calc/ingame.js).
+// The fact path's own pieces it uses (factsText from engine/src/calc/index.js and Narrowing from
+// engine/src/calc/narrow.js, both unchanged) are handed in by the caller as `factPath` (factPath() in
+// engine/src/harness/bot_inputs.js and the bot client make it), because those modules load state.js for its SCHEMA
+// constant; readState itself is never called on this path.
+
+const {Teams} = require('pokemon-showdown/dist/sim/teams');
+const {Dex} = require('pokemon-showdown/dist/sim/dex');
+const {legalActions} = require('../actions');
+const {Observer4, options4} = require('../obs4');
+const {ProtocolState} = require('./protocol_state');
+const {ProtocolNarrowing} = require('./protocol_narrowing');
+
+const NON_VIEW = ['|t:|', '|j|', '|J|', '|l|', '|L|', '|n|', '|N|', '|c|', '|c:|', '|chat|', '|raw|', '|html|', '|uhtml|',
+	'|uhtmlchange|', '|inactive|', '|inactiveoff|', '|error|', '|request|', '|title|', '|init|', '|deinit|', '|notify|',
+	'|tempnotify|', '|tempnotifyoff|', '|sentchoice|', '|timestamp|', '|:|', '|badge|', '|bigerror|', '|askreg|',
+	'|hidelines|', '|unlink|', '|noinit|', '|expire|', '|users|', '|usercount|', '|pm|'];
+const NON_VIEW_CMDS = new Set(NON_VIEW.map(p => p.split('|')[1]));
+const NATURE_FIELD = 5; // Teams.pack: name|species|item|ability|moves|nature|evs|gender|ivs|...
+const OPP = {p1: 'p2', p2: 'p1'};
+
+/** The opponent's open sheet with every nature removed (engine/src/view.js filterOpponentNature, same rule). */
+function filterOpponentNature(line, side) {
+	const prefix = `|showteam|${OPP[side]}|`;
+	if (!line.startsWith(prefix)) return line;
+	const sets = line.slice(prefix.length).split(']').map(set => {
+		const fields = set.split('|');
+		if (fields.length > NATURE_FIELD) fields[NATURE_FIELD] = '';
+		return fields.join('|');
+	});
+	return prefix + sets.join(']');
+}
+
+/** The view line a room line gives (null for a non-view line). */
+function viewLine(line) {
+	if (typeof line !== 'string' || !line.startsWith('|')) return line === '' ? null : null;
+	const cmd = line.split('|')[1];
+	if (NON_VIEW_CMDS.has(cmd)) return null;
+	return line;
+}
+
+class BotPlayer {
+	constructor({side = null, team, rules = 'open', calc = null, encoder = null, factPath = null, table = null} = {}) {
+		if (!team) throw new Error('BotPlayer: the bot\'s own packed team is required');
+		if (!['open', 'closed'].includes(rules)) throw new Error(`BotPlayer: rules must be 'open' or 'closed', not ${rules}`);
+		if (calc && !factPath) throw new Error('BotPlayer: a calculator needs its factPath (factsText and Narrowing)');
+		this.team = team;
+		this.rules = rules;
+		this.calc = calc;
+		this.encoder = encoder;
+		this.factPath = factPath;
+		this.table = table;
+		this.side = side;
+		this.pending = []; // view lines before the side is known
+		this.viewNew = []; // view lines since the last model decision (Observer4 reads them then)
+		this.sheetSeen = false;
+		this.filtered = false;
+		this.plant = null; // test only: a function changing the calculator input (negative control)
+		this.revealed = new Map(); // closed sheets: the opponent's sheet index -> the moves it has been seen to use
+		this.sheetsMade = false;
+		this._stats = {decisions: 0, natureFiltered: 0, notComputedFacts: 0, narrowingErrors: 0};
+		if (side) this._init(side);
+	}
+
+	_init(side) {
+		if (!['p1', 'p2'].includes(side)) throw new Error(`BotPlayer: unknown side ${side}`);
+		this.side = side;
+		this.obs = new Observer4(side, {rules: this.rules});
+		this.state = new ProtocolState(side, {team: this.team, rules: this.rules});
+		this.narrowing = this.calc ? new ProtocolNarrowing({viewer: side, calc: this.calc, factPath: this.factPath,
+			table: this.table, state: this.state}) : null;
+		const queued = this.pending;
+		this.pending = [];
+		for (const l of queued) this._view(l);
+	}
+
+	setRules(rules) {
+		if (!['open', 'closed'].includes(rules)) throw new Error(`BotPlayer: rules must be 'open' or 'closed', not ${rules}`);
+		if (rules === this.rules) return;
+		if (this._stats.decisions > 0) throw new Error('BotPlayer.setRules: the rules are set before the first decision');
+		this.rules = rules;
+		if (this.side) {
+			const lines = this.allLines || [];
+			this.allLines = [];
+			this.viewNew = [];
+			this._init(this.side);
+			for (const l of lines) this._view(l);
+		}
+	}
+
+	feed(lines) {
+		for (const raw of lines) {
+			const l = viewLine(raw);
+			if (l === null) continue;
+			if (!this.side) {
+				this.pending.push(l);
+				continue;
+			}
+			this._view(l);
+		}
+	}
+
+	_view(line) {
+		let l = line;
+		if (l.startsWith(`|showteam|${OPP[this.side]}|`)) {
+			l = filterOpponentNature(l, this.side);
+			this.sheetSeen = true;
+			if (!this.filtered) {
+				this.filtered = true;
+				this._stats.natureFiltered++;
+			}
+		}
+		(this.allLines = this.allLines || []).push(l);
+		this.viewNew.push(l);
+		this.state.line(l);
+		if (this.rules === 'closed' && l.includes(`|${OPP[this.side]}`)) this._reveal(l);
+	}
+
+	/** Closed sheets: an opponent's move line adds that move to what is known of its sheet entry. */
+	_reveal(line) {
+		const parts = line.split('|');
+		const cmd = parts[1];
+		const toId = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+		const opp = OPP[this.side];
+		const kOf = ident => (String(ident || '').startsWith(opp) ? this.state._k(ident) : null);
+		const entry = k => {
+			if (!this.revealed.has(k)) this.revealed.set(k, {moves: [], item: null, ability: null, itemGone: false});
+			return this.revealed.get(k);
+		};
+		// an item or ability named in a tag: the Pokémon it belongs to is the line's own, or the [of] one
+		for (const tag of parts.slice(3)) {
+			const m = /^\[from\]\s*(item|ability):\s*(.+)$/.exec(tag);
+			if (!m) continue;
+			const ofTag = parts.slice(3).find(x => x.startsWith('[of]'));
+			const owner = m[1] === 'ability' && ofTag ? ofTag.slice(4).trim() : parts[2];
+			const k = kOf(owner);
+			if (k === null) continue;
+			const e = entry(k);
+			if (m[1] === 'item' && e.item === null) e.item = toId(m[2]);
+			if (m[1] === 'ability' && e.ability === null) e.ability = toId(m[2]);
+		}
+		const k = kOf(parts[2]);
+		if (k === null) return;
+		const e = entry(k);
+		if (cmd === 'move' && !parts.slice(4).some(x => x.startsWith('[from]'))) {
+			const id = toId(parts[3]);
+			if (id && !e.moves.includes(id) && e.moves.length < 4) e.moves.push(id);
+		} else if (cmd === '-item' || cmd === '-enditem') {
+			if (e.item === null) e.item = toId(parts[3]);
+			e.itemGone = true; // the observer's tracker follows this line itself
+		} else if (cmd === '-mega' && e.item === null) {
+			e.item = toId(parts[4]);
+		} else if (cmd === '-ability' && e.ability === null && !parts.slice(4).some(x => x.startsWith('[from]'))) {
+			e.ability = toId(parts[3]);
+		}
+	}
+
+	/**
+	 * Closed sheets (no |showteam| line comes): the observer is given the bot's own sheet and, for the opponent, a
+	 * sheet of what team preview showed (species, level, gender), its moves filled in as they are seen.
+	 */
+	_closedSheets() {
+		if (this.rules !== 'closed') return;
+		const seen = (this.allLines || []).some(l => l.startsWith('|showteam|'));
+		if (!this.sheetsMade && !seen) {
+			const at = this.viewNew.findIndex(l => l.startsWith('|teampreview'));
+			if (at >= 0) {
+				const opp = this.state.sides[OPP[this.side]].preview.map(pv => ({name: '', species: pv.species, item: '',
+					ability: '', moves: [], nature: '', evs: {}, gender: pv.gender, ivs: {}, level: pv.level}));
+				const lines = {[this.side]: `|showteam|${this.side}|${this.team}`, [OPP[this.side]]: `|showteam|${OPP[this.side]}|${Teams.pack(opp)}`};
+				this.viewNew.splice(at + 1, 0, lines.p1, lines.p2);
+				this.sheetsMade = true;
+			}
+		}
+		if (this.sheetsMade) {
+			const sheet = this.obs.t.sides[OPP[this.side]].sheet || [];
+			for (const [k, e] of this.revealed) {
+				if (!sheet[k]) continue;
+				sheet[k].moves = e.moves.slice();
+				if (e.item !== null) sheet[k].item = e.item;
+				if (e.ability !== null) sheet[k].ability = e.ability;
+				// the observer's tracker took the item and ability from the sheet when it first saw the Pokémon
+				const DEX = Dex.mod('champions');
+				for (const tm of this.obs.t.sides[OPP[this.side]].mons.values()) {
+					if (tm.sheet !== sheet[k]) continue;
+					if (e.item !== null && !e.itemGone && tm.item === '') tm.item = DEX.items.get(e.item).name;
+					if (e.ability !== null && tm.ability === '') tm.ability = DEX.abilities.get(e.ability).name;
+				}
+			}
+		}
+	}
+
+	get stats() {
+		const s = {...this._stats};
+		if (this.narrowing) s.narrowingErrors = this.narrowing.errors;
+		return s;
+	}
+
+	decide(request, {refused = []} = {}) {
+		if (!request || !request.side) throw new Error('BotPlayer.decide: a request with its side is required');
+		if (!this.side) this._init(request.side.id);
+		else if (request.side.id !== this.side) throw new Error(`BotPlayer.decide: a request for ${request.side.id}, not ${this.side}`);
+		const legal = legalActions(request, {exclude: refused});
+		const n = legal.actions.length;
+		this._stats.decisions++;
+		const base = {kind: legal.kind, legal: legal.actions.map(a => a.choice), n, natureFiltered: this.filtered ? true : null};
+		if (this.narrowing) this.narrowing.flush(); // a request comes after the action that asked for it has ended
+		this.state.request(request);
+		this.lastInput = null;
+		if (n <= 1) return {...base, block: null, facts: null, obs4: null, opts4: null, tk: null};
+		let facts = null;
+		if (this.calc) {
+			let input = this.state.input();
+			if (this.plant) input = this.plant(input);
+			this.lastInput = input;
+			const out = this.factPath.factsText(this.calc, input, {narrowing: this.narrowing.narrowing, table: this.table});
+			facts = out.text;
+			this._stats.notComputedFacts += out.notComputed;
+		}
+		this._closedSheets();
+		this.obs.update(this.viewNew);
+		this.viewNew = [];
+		if (this.sheetsMade) this._closedSheets();
+		const obsObj = this.obs.observe(request, {facts: null});
+		const obs4 = JSON.stringify(obsObj);
+		const opts4 = JSON.stringify(options4(legal));
+		const block = this.encoder ? this.encoder.encodeText(obs4, opts4, facts, false) : null;
+		return {...base, block, facts, obs4: obsObj, opts4: JSON.parse(opts4), tk: tokenKeys(obsObj)};
+	}
+
+	/**
+	 * The choice the bot sent for `request` (the client calls it after sending): which of its Pokémon each switch
+	 * brings in (an Illusion user is shown as another Pokémon; the next request would also put it right) and its
+	 * queued moves this turn (the in-game narrowing reads them when its own Pokémon cannot move and the move is not
+	 * shown; the training path reads Showdown's queue).
+	 */
+	chose(choice, request) {
+		if (!request || !request.side || typeof choice !== 'string' || !this.state) return;
+		const party = request.side.pokemon || [];
+		const team = /^team\s+(\d+)/.exec(choice.trim());
+		if (request.teamPreview && team) {
+			// the first ones of the order lead (an Illusion user leading is shown as another)
+			const order = team[1].split('').map(Number);
+			for (let pos = 0; pos < 2 && pos < order.length; pos++) {
+				const p = party[order[pos] - 1];
+				if (p) this.state.expectSwitch(this.side + 'abcdef'[pos], p.ident, p.details);
+			}
+			return;
+		}
+		const parts = choice.split(',').map(x => x.trim());
+		const slots = request.active ? request.active.length : request.forceSwitch ? request.forceSwitch.length : 0;
+		for (let pos = 0; pos < slots; pos++) {
+			const c = parts[pos] || '';
+			const slot = this.side + 'abcdef'[pos];
+			let m = /^switch\s+(\d+)/.exec(c);
+			if (m && party[Number(m[1]) - 1]) {
+				const p = party[Number(m[1]) - 1];
+				this.state.expectSwitch(slot, p.ident, p.details);
+				continue;
+			}
+			m = /^move\s+(\d+)/.exec(c);
+			const act = request.active && request.active[pos];
+			if (m && this.narrowing && act && act.moves && act.moves[Number(m[1]) - 1]) {
+				this.narrowing.chose(slot, act.moves[Number(m[1]) - 1].id);
+			}
+		}
+	}
+}
+
+/** The 12 token keys of an Observer4 observation (engine/src/worker.js tokenKeys). */
+function tokenKeys(obs) {
+	const out = [];
+	for (const side of ['own', 'opp']) {
+		const mons = obs[side] || [];
+		for (let i = 0; i < 6; i++) out.push(i < mons.length ? `${side}:${mons[i].key}` : '');
+	}
+	return out;
+}
+
+function decisionRecord(d) {
+	const crypto = require('node:crypto');
+	const sha = x => (x === null || x === undefined ? null : crypto.createHash('sha256').update(x).digest('hex'));
+	return {kind: d.kind, n: d.n, legal: d.legal, block_sha256: sha(d.block), facts_sha256: sha(d.facts),
+		obs4_sha256: d.obs4 ? sha(JSON.stringify(d.obs4)) : null, opts4_sha256: d.opts4 ? sha(JSON.stringify(d.opts4)) : null};
+}
+
+module.exports = {BotPlayer, NON_VIEW, filterOpponentNature, viewLine, decisionRecord, tokenKeys};
