@@ -1,0 +1,194 @@
+"""The learner speed-up with the maths unchanged (standing rule "Speed up long runs before running them"; check 5.14,
+added; decisions.md "Phase 5 learner speed-up (maths unchanged)").
+
+    FastPPOTrainer(model, cfg, device="cpu", amp=False, compile=False, seed=None)
+        Exactly PPOTrainer's constructor and update() result; vespasian.train.ppo.PPOTrainer stays the answer key.
+        Every fixed value is the reference module's own object (PPO_PASSES, MINIBATCH, CLIP, the loss weights,
+        MAX_GRAD_NORM, ADV_EPS); the loss is ppo.ppo_losses and ppo._total; Adam's settings, the advantage
+        normalisation, the gradient clip and the not-a-number guard are the same, and the random minibatch orders are
+        drawn from the same generator in the same order, so the same weights and data give the same updates.
+
+What is faster (none of it changes a number the reference computes, except where noted and proven):
+  - Host-to-device copies: the rollout's six per-sample tensors travel as two stacked tensors (floats, integers)
+    instead of five, once per update; every minibatch index order of both passes is drawn on the CPU generator as the
+    reference draws it and copied to the device in one go (the reference copies 32 index tensors one by one).
+  - The not-a-number guard's snapshot of the weights and of Adam's state goes into buffers allocated once and filled
+    by one grouped copy (the reference clones every tensor and deep-copies the optimizer state each update); restoring
+    copies them back (the same values). The finite check of the weights after the update is one kernel over all of
+    them (the reference runs one per parameter).
+  - Gradient clipping computes the same per-parameter norms and the same total norm with grouped (foreach) kernels
+    and scales the gradients with one grouped multiply (the reference loops in Python when the device has no foreach
+    support, as the Mac's GPU in PyTorch's list does not).
+  - On the Mac's GPU (MPS) only: Adam runs with grouped (foreach) kernels instead of the per-parameter loop PyTorch
+    picks there by default; it gives bit-for-bit the loop's numbers (tests/phase5/test_ppo5.py). PyTorch's fused Adam
+    was tried first and dropped: its rounding differs in the last bits, which on the full model took fast vs reference
+    to 9.2e-5 in the outputs at full precision (dev run, 10 updates), three times the GPU's own drift and close to
+    5.14's 1e-4. On the CPU the reference's own Adam is kept unchanged.
+Losses and statistics stay on the device and are read once per update, as in the reference.
+
+Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
+benchmark's numbers): a larger minibatch, fewer passes (frozen [B5]), a smaller model, precision beyond the decided fp16
+autocast, and prefetching the next batch from the ring while the current one trains (it would let the actor run one
+more batch ahead, so training data would be one weight version older).
+"""
+from __future__ import annotations
+
+import torch
+
+from vespasian.train import ppo
+from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout)
+
+
+def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
+    """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same per-parameter 2-norms, the same
+    total (the 2-norm of their stack), the same coefficient max_norm / (total + 1e-6) clamped at 1."""
+    grads = [p.grad for p in params if p.grad is not None]
+    if not grads:
+        return torch.tensor(0.0)
+    norms = torch._foreach_norm(grads, 2.0)
+    total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
+    coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
+    torch._foreach_mul_(grads, coef.to(grads[0].device))
+    return total
+
+
+class FastPPOTrainer(PPOTrainer):
+    def __init__(self, model, cfg: PPOConfig, device="cpu", amp: bool = False, compile: bool = False,
+                 seed: int | None = None):
+        super().__init__(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
+        if self.device.type == "mps":
+            self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
+        self._saved_params = None   # the guard's buffers, allocated at the first update
+        self._saved_state = None
+
+    # ---- the not-a-number guard's snapshot, without new allocations after the first update
+    def _snapshot(self) -> None:
+        with torch.no_grad():
+            if self._saved_params is None:
+                self._saved_params = [torch.empty_like(p) for p in self.params]
+            torch._foreach_copy_(self._saved_params, [p.detach() for p in self.params])
+            st = self.opt.state
+            if not st:
+                self._saved_state = None   # Adam has no state before its first step: restoring = clearing it
+                return
+            if self._saved_state is None or set(self._saved_state) != {id(p) for p in self.params if p in st}:
+                self._saved_state = {id(p): {k: (v.detach().clone() if torch.is_tensor(v) else v)
+                                             for k, v in st[p].items()} for p in self.params if p in st}
+                return
+            src, dst = [], []
+            for p in self.params:
+                for k, v in st[p].items():
+                    b = self._saved_state[id(p)][k]
+                    if torch.is_tensor(v):
+                        src.append(v.detach())
+                        dst.append(b)
+                    else:
+                        self._saved_state[id(p)][k] = v
+            by_dev: dict = {}
+            for s, d in zip(src, dst):
+                by_dev.setdefault((s.device, s.dtype), ([], []))
+                by_dev[(s.device, s.dtype)][0].append(d)
+                by_dev[(s.device, s.dtype)][1].append(s)
+            for d, s in by_dev.values():
+                torch._foreach_copy_(d, s)
+
+    def _restore(self) -> None:
+        with torch.no_grad():
+            torch._foreach_copy_([p.data for p in self.params], self._saved_params)
+            if self._saved_state is None:
+                self.opt.state.clear()
+                return
+            for p in self.params:
+                saved = self._saved_state.get(id(p))
+                if saved is None:
+                    self.opt.state.pop(p, None)
+                    continue
+                cur = self.opt.state[p]
+                for k, v in saved.items():
+                    if torch.is_tensor(v) and k in cur and torch.is_tensor(cur[k]):
+                        cur[k].copy_(v)
+                    else:
+                        cur[k] = v.clone() if torch.is_tensor(v) else v
+
+    def update(self, rollout: Rollout, measure_share: bool = False) -> dict:
+        rollout.validate()
+        n = len(rollout)
+        if n == 0:
+            raise ValueError("empty rollout")
+        dev = self.device
+        batch = rollout.batch.to(dev)
+        fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
+                          rollout.returns.to(torch.float32)]).to(dev)
+        lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
+        old_logp, adv, ret = fl[0], fl[1], fl[2]
+        actions, label = lo[0], lo[1]
+        adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch (as the reference)
+        t = (actions, old_logp, adv, ret, label)
+
+        # the generator is drawn in the reference's order: the share's sample first, then one order per pass
+        grad_share = None
+        if measure_share:
+            idx = torch.randperm(n, generator=self.gen)[:MINIBATCH].to(dev)
+            grad_share = self._measure_share(batch, t, idx)
+        perms = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)]).to(dev)
+
+        self._snapshot()
+        self.model.train()
+        acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
+        first = torch.zeros(2, dtype=torch.float32, device=dev)
+        bad = torch.zeros((), dtype=torch.float32, device=dev)
+        minibatches = 0
+        for pass_no in range(PPO_PASSES):
+            perm = perms[pass_no]
+            for start in range(0, n, MINIBATCH):
+                idx = perm[start:start + MINIBATCH]
+                mb = batch.index(idx)
+                self.opt.zero_grad(set_to_none=True)
+                with self._autocast():
+                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
+                total.backward()
+                gnorm = _clip_grad_norm(self.params, MAX_GRAD_NORM)
+                bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
+                self.opt.step()
+                pg, ent, vl, pr, correct, nlab, kl, clip = parts
+                acc += torch.stack([pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab,
+                                    kl, clip, gnorm.detach().float()]).float()
+                if pass_no == 0:
+                    first += torch.stack([correct, nlab]).float()
+                minibatches += 1
+        with torch.no_grad():
+            params_ok = torch.isfinite(torch.cat([p.detach().reshape(-1) for p in self.params])).all()
+        vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()   # one sync
+        nonfinite = int(round(vals[9]))
+        if vals[10] < 1.0 and nonfinite == 0:
+            nonfinite = 1
+        skipped = nonfinite > 0
+        if skipped:
+            self._restore()
+            self.skipped_updates += 1
+        self.updates += 1
+        m = float(minibatches)
+        return {
+            "passes": PPO_PASSES,
+            "minibatches": minibatches,
+            "optimizer_steps": minibatches,
+            "policy_loss": vals[0] / m,
+            "value_loss": vals[1] / m,
+            "pred_loss": vals[2] / m,
+            "entropy": vals[3] / m,
+            "pred_acc": (vals[4] / vals[5]) if vals[5] > 0 else None,
+            "pred_acc_first_pass": (vals[11] / vals[12]) if vals[12] > 0 else None,
+            "pred_labels": int(round(vals[12])),
+            "nonfinite": nonfinite,
+            "skipped": skipped,
+            "grad_share": grad_share,
+            "approx_kl": vals[6] / m,
+            "clip_frac": vals[7] / m,
+            "grad_norm": vals[8] / m,
+            "samples": n,
+        }
+
+
+__all__ = ["FastPPOTrainer", "PPO_PASSES", "MINIBATCH", "CLIP", "POLICY_WEIGHT", "VALUE_WEIGHT", "PRED_WEIGHT",
+           "MAX_GRAD_NORM", "ADV_EPS", "ppo"]

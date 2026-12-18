@@ -1,15 +1,16 @@
 """Check 6.4d: the golden version, a tiny stored version committed as a test fixture (the plan's named exception to
 cleanup, [C25]). It must load, reproduce its stored outputs and play a full game in every later phase.
 
-    GOLDEN       tests/phase6/fixtures/golden-version.pt   model_api.tiny_config() built from GOLDEN_SEED, stored with
-                 versions.save_version (version 0, training step 0); must stay under 1 MB
+    GOLDEN       tests/phase6/fixtures/golden-version.pt   model_api.golden_config() (Phase 5's full model at its
+                 smallest shape, without the opponent-prediction head, which never plays) built from GOLDEN_SEED,
+                 stored with versions.save_version (version 0, training step 0); must stay under 1 MB
     OUTPUTS      tests/phase6/fixtures/golden-outputs.pt   {"n", "seed", "logits", "value", "weights_sha256", "kind"}:
                  its outputs on model_api.fixed_positions(N_POSITIONS, GOLDEN_SEED)
     GOLDEN_SEED  60400
 
     python -m vespasian.league.golden --write    rebuilds both files (after the model behind model_api changes:
-                                                 the integration step with Phase 5); refuses to write a version
-                                                 of 1 MB or more
+                                                 the integration step with Phase 5, done); refuses to write a
+                                                 version of 1 MB or more
     python -m vespasian.league.golden            checks the committed files (loads, reproduces, size) and prints JSON
 """
 from __future__ import annotations
@@ -43,14 +44,14 @@ def write(fixtures: Path = FIXTURES) -> dict:
     fixtures = Path(fixtures)
     fixtures.mkdir(parents=True, exist_ok=True)
     golden, outputs = fixtures / GOLDEN.name, fixtures / OUTPUTS.name
-    model = model_api.build(model_api.tiny_config(), seed=GOLDEN_SEED)
+    model = model_api.build(model_api.golden_config(), seed=GOLDEN_SEED)
     tmp = fixtures / (GOLDEN.name + ".candidate")
     meta = versions.save_version(tmp, model, version=0, training_step=0)
     size = tmp.stat().st_size
     if size >= MAX_BYTES:
         tmp.unlink()
         raise RuntimeError(f"the golden version would be {size:,} bytes, not under {MAX_BYTES:,}: reported, not "
-                           f"worked around (docs/verification/phase-6.md, 'Stand-in model')")
+                           f"worked around (docs/verification/phase-6.md, 'Integration with Phase 5')")
     tmp.replace(golden)
     logits, value = _outputs(model, N_POSITIONS, GOLDEN_SEED)
     guard.atomic_torch_save({"n": N_POSITIONS, "seed": GOLDEN_SEED, "logits": logits, "value": value,

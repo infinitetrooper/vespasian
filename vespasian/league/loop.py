@@ -24,7 +24,8 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
     same_vs_same(model, run_seed, checks=5, pairs=500, player=..., max_in_flight=1) -> {"ok", "checks"}   (6.3)
     measure_gate_cost(model, run_seed, out_dir, sizes=(1, 11, 40), pairs=500, player=..., clock=...)       (6.9)
 
-The Trainer protocol (a stand-in on Phase 2's pieces now, league/standin.py; Phase 5's trainer after integration):
+The Trainer protocol (league/trainer5.py on Phase 5's real self-play; a stand-in on Phase 2's pieces before the
+integration step):
     paused (bool attribute; every evaluation game asserts it)
     train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"}
     pause() / resume()                                load(weights, optimizer_state)

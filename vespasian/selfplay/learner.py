@@ -13,8 +13,19 @@ guard and the training log (Phase 2; checks 2.2b in a real run, 2.7a-b, 2.9c-d, 
                                              batch_size (whole trajectories; the rest is kept for the next
                                              batch), one PPOTrainer.update with exactly 2 passes [B5],
                                              publish, log one metrics.jsonl row
-    make_model(width, seed) / weights_sha256(model) / save_weights / load_weights
+    make_model(width, seed, kind="thin", arch=None) / weights_sha256(model) / save_weights / load_weights
     pack_samples(...) / unpack_samples(...)  the ring's record format: one trajectory's positions and arrays
+
+Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
+    make_model(width, seed, kind="full5", arch)  vespasian.model5.net.make_model5(seed, arch) (width ignored)
+    make_rollout5(payloads) -> (Rollout, mean entropy)   from pack5 ring records (vespasian.model5.pack): the batch
+                                             is collate5 of the decoded wire blocks with the opponent arrays [C9]
+                                             (opp_label -1 where there is no label)
+    rollout5_from_samples(samples)           the same from unpack5's samples (what learner_main carries over)
+    learner_main: spec["model"] ("thin" default, or "full5" with spec["arch"]) picks the model and the record
+        format (pack_samples or pack5); spec["trainer"] ("fast" default = vespasian.train.ppo5.FastPPOTrainer, the
+        learner speed-up with the maths unchanged; "reference" = PPOTrainer) picks the trainer. Both trainers give
+        the same updates (check 5.14).
 
 Every update logs a row in metrics.jsonl: update, training_s (the training clock: evaluation pauses don't
 count), wall_s, decisions (total trained on), entropy (mean entropy in nats of the full policy that chose the
@@ -22,6 +33,24 @@ batch's moves, over its decisions, all of which are non-forced: 2.7b), train_ent
 (minibatches with NaN or infinity: 2.7a), skipped, the losses, pred_acc (pass 1 only: each minibatch scored
 by weights that haven't trained on it yet), pred_acc_train (both passes), grad_share (every 100 updates,
 counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, update_s, version.
+
+Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
+Additions that change nothing for a run that does not use them:
+    ctl "until" (-1 = no limit): the learner holds, as if paused, once it has made that many updates (skipped ones
+        included), so the league trains exactly K updates; ctl "updates" and "skipped" count every update and the
+        skipped ones (non-finite: the trainer restored the state from before the update and nothing was published)
+    LearnerProc.command(cmd) while the learner holds (paused or at its limit), answered in order:
+        {"t": "save", "path"}       writes {"weights", "optimizer", "update", "version"} (CPU tensors; refused, nothing
+                                    written, when any value is not finite) -> {"ok", "update", "version"}
+        {"t": "load", "path"}       loads {"weights", "optimizer" (or None: the optimiser state is kept)} into the
+                                    model and the trainer, drops the carried-over samples (they were played by the
+                                    weights being replaced) and publishes the weights at once (a new version)
+        {"t": "hparams", "lr", "entropy_coef"}   the trainer's learning rate (every parameter group) and entropy bonus
+        {"t": "hparams?"}           -> {"lr", "entropy_coef", "param_group_lrs"} as the trainer holds them
+    spec "any_size": True lets the full model be built at any width and depth (the league's development runs use the
+        smallest); the 4.5-5.5M size rule stays the default [B6]
+    spec "nan_updates": update numbers at which one return of the batch is set to NaN before the update (checks 6.12
+        and their tests only: "a NaN injected into one update"; empty in every training run)
 
 Health watch (added after the first 2.4 run, which went on for hours with every update thrown away; see
 docs/verification/phase-2.md "2.4 run stopped for a defect"): SkipWatch follows the metrics rows; when every
@@ -93,8 +122,21 @@ class SkipWatch:
 
 
 # ---------------------------------------------------------------------------------------------- weights
-def make_model(width: int, seed: int):
-    """Fresh random weights from the seed, on the CPU (the same in every process)."""
+MODEL_KINDS = ("thin", "full5")
+TRAINERS = ("fast", "reference")
+
+
+def make_model(width: int, seed: int, kind: str = "thin", arch=None, any_size: bool = False):
+    """Fresh random weights from the seed, on the CPU (the same in every process). kind "thin": Phase 2's ThinNet of
+    that width; "full5": Phase 5's FullNet (vespasian.model5.net.make_model5(seed, arch); width is not used;
+    any_size: no 4.5-5.5M size check, for the league's development runs)."""
+    if kind not in MODEL_KINDS:
+        raise ValueError(f"unknown model kind {kind!r} (expected one of {MODEL_KINDS})")
+    if kind == "full5":
+        from vespasian.model5.net import make_model5
+        return make_model5(seed=int(seed), arch=arch, any_size=bool(any_size))
+    if arch is not None:
+        raise ValueError("arch is for the full model (kind 'full5')")
     from vespasian.model.net import ThinNet
     g = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
@@ -200,6 +242,54 @@ def make_rollout(samples, pad: bool):
     return ro, entropy
 
 
+def rollout5_from_samples(samples):
+    """unpack5 samples [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...] -> (Rollout with a
+    Batch5 holding the opponent arrays, mean entropy). Positions without a label get no opponent rows (o_n = 0)."""
+    from vespasian.model5.batch import collate5
+    from vespasian.train.ppo import Rollout
+    if not samples:
+        raise ValueError("no samples")
+    arrays = [s[0] for s in samples]
+    opp = [s[1] if s[7] >= 0 else None for s in samples]
+    batch = collate5(arrays, opp=opp)
+    col = list(zip(*[s[2:] for s in samples]))
+    ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
+                 old_logp=torch.tensor(col[1], dtype=torch.float32),
+                 old_value=torch.tensor(col[2], dtype=torch.float32),
+                 advantages=torch.tensor(col[3], dtype=torch.float32),
+                 returns=torch.tensor(col[4], dtype=torch.float32),
+                 opp_label=torch.tensor(col[5], dtype=torch.long))
+    return ro, float(np.mean(col[6]))
+
+
+def raw_samples5(payload) -> list:
+    """One pack5 record -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy), ...] without decoding
+    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays)."""
+    from vespasian.model5.pack import unpack5_raw
+    blocks, ns, opp, nums = unpack5_raw(payload)
+    return [(blocks[i], ns[i], opp[i], int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
+             float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]))
+            for i in range(len(blocks))]
+
+
+def rollout5_from_raw(raw):
+    """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
+    decoder the actor used), then rollout5_from_samples."""
+    from vespasian.rsenc import wire
+    samples = []
+    for b, n, *rest in raw:
+        a = wire.decode(b)
+        a.n = int(n)
+        a.kind = "preview" if a["preview_mask"].any() else "turn"
+        samples.append((a, *rest))
+    return rollout5_from_samples(samples)
+
+
+def make_rollout5(payloads):
+    """pack5 ring records -> (Rollout, mean entropy) (see rollout5_from_samples)."""
+    return rollout5_from_raw([s for p in payloads for s in raw_samples5(p)])
+
+
 # ---------------------------------------------------------------------------------------------- the process
 def training_s(clock) -> float:
     acc, start = clock[0].value, clock[1].value
@@ -208,7 +298,8 @@ def training_s(clock) -> float:
 
 def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     """The learner process. spec: width, init_seed, trainer_seed, ppo (PPOConfig fields), batch_size,
-    device, amp, compile, weights_path, metrics_path, threads."""
+    device, amp, compile, weights_path, metrics_path, threads; Phase 5: model ("thin" | "full5"), arch (full5),
+    trainer ("fast" | "reference")."""
     from vespasian.config import FROZEN
     from vespasian.selfplay.ring import Ring
     from vespasian.train.ppo import PPO_PASSES, PPOConfig, PPOTrainer
@@ -217,30 +308,57 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     try:
         torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
-        model = make_model(spec["width"], spec["init_seed"])
+        kind = spec.get("model", "thin")
+        tname = spec.get("trainer", "fast")
+        if tname not in TRAINERS:
+            raise ValueError(f"unknown trainer {tname!r} (expected one of {TRAINERS})")
+        model = make_model(spec["width"], spec["init_seed"], kind=kind, arch=spec.get("arch"),
+                           any_size=bool(spec.get("any_size", False)))
         start_sha = weights_sha256(model)
         dev = spec["device"]
         model.to(dev)
-        trainer = PPOTrainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
-                             compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
+        if tname == "fast":
+            from vespasian.train.ppo5 import FastPPOTrainer as Trainer
+        else:
+            Trainer = PPOTrainer
+        trainer = Trainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
+                          compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
+        if kind == "full5":
+            unpack = raw_samples5
+        else:
+            unpack = unpack_samples
         wpath = Path(spec["weights_path"])
         save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
-        msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev})
+        msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
+                  "trainer": tname})
         ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")
         carry: list = []
         update = 0
         decisions = 0
+        offset = 0                         # published version = update + 1 + offset (offset grows only at a load)
+        nan_updates = {int(x) for x in spec.get("nan_updates", ())}
         t_start = time.monotonic()
         watch = SkipWatch(float(spec.get("health_skip_s", HEALTH_SKIP_S)))
         stop, pause, idle = ctl["stop"], ctl["pause"], ctl["idle"]
+        until, cmdq = ctl.get("until"), ctl.get("cmdq")
         while not stop.is_set():
-            if pause.is_set():
+            if pause.is_set() or (until is not None and 0 <= until.value <= update):
                 idle.set()
-                while pause.is_set() and not stop.is_set():
-                    time.sleep(0.005)
+                while (pause.is_set() or (until is not None and 0 <= until.value <= update)) and not stop.is_set():
+                    if cmdq is not None:
+                        try:
+                            cmd = cmdq.get(timeout=0.005)
+                        except queue.Empty:
+                            continue
+                        reply = _command(cmd, model, trainer, wpath, ctl, carry, update)
+                        if reply.pop("_published", False):
+                            offset = ctl["version"].value - update
+                        msgq.put({"t": "reply", "id": cmd.get("id"), **reply})
+                    else:
+                        time.sleep(0.005)
                 idle.clear()
                 continue
             need = bs - len(carry)
@@ -249,14 +367,21 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                     time.sleep(0.003)
                     continue
                 for payload, _n in ring.get(need):
-                    carry.extend(unpack_samples(payload))
+                    carry.extend(unpack(payload))
             samples, carry = carry[:bs], carry[bs:]
             t0 = time.monotonic()
-            ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
+            if kind == "full5":
+                ro, entropy = rollout5_from_raw(samples)
+            else:
+                ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
+            if update in nan_updates:      # checks 6.12 only (see the module docstring)
+                ro.returns[0] = float("nan")
             st = trainer.update(ro, measure_share=(update % GRAD_SHARE_EVERY == 0))
             if not st["skipped"]:
                 save_weights(cpu_state(model), wpath)
-                ctl["version"].value = update + 1
+                ctl["version"].value = update + 1 + offset
+            elif "skipped" in ctl:
+                ctl["skipped"].value += 1
             decisions += len(samples)
             dt = time.monotonic() - t0
             ctl["last_update_s"].value = dt
@@ -272,6 +397,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             mfh.write(json.dumps(_finite_json(row)) + "\n")
             mfh.flush()
             update += 1
+            if "updates" in ctl:
+                ctl["updates"].value = update
             reason = watch.see(row["update"], row["training_s"], bool(st["skipped"]))
             if reason is not None:
                 msgq.put({"t": "health_stop", "reason": reason, "update": row["update"],
@@ -285,6 +412,47 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     finally:
         if ring is not None:
             ring.close()
+
+
+def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) -> dict:
+    """One league command while the learner holds (see the module docstring). -> the reply (without its id)."""
+    import dataclasses
+
+    from vespasian.league import guard
+    t = cmd.get("t")
+    try:
+        if t == "save":
+            weights = cpu_state(model)
+            opt = guard._cpu(trainer.opt.state_dict())
+            guard.assert_finite(weights, "learner weights")
+            guard.assert_finite(opt, "learner optimiser state")
+            guard.atomic_torch_save({"weights": weights, "optimizer": opt, "update": update,
+                                     "version": int(ctl["version"].value)}, cmd["path"])
+            return {"ok": True, "update": update, "version": int(ctl["version"].value)}
+        if t == "load":
+            raw = torch.load(cmd["path"], map_location="cpu", weights_only=True)
+            guard.assert_finite(raw["weights"], "weights to load")
+            model.load_state_dict(raw["weights"])
+            if raw.get("optimizer") is not None:
+                guard.assert_finite(raw["optimizer"], "optimiser state to load")
+                trainer.opt.load_state_dict(raw["optimizer"])
+            dropped = len(carry)
+            carry.clear()
+            save_weights(cpu_state(model), wpath)
+            ctl["version"].value = int(ctl["version"].value) + 1
+            return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True}
+        if t == "hparams":
+            lr, ent = float(cmd["lr"]), float(cmd["entropy_coef"])
+            trainer.cfg = dataclasses.replace(trainer.cfg, lr=lr, entropy_coef=ent)
+            for g in trainer.opt.param_groups:
+                g["lr"] = lr
+            return {"ok": True, "lr": lr, "entropy_coef": ent}
+        if t == "hparams?":
+            return {"ok": True, "lr": trainer.cfg.lr, "entropy_coef": trainer.cfg.entropy_coef,
+                    "param_group_lrs": [g["lr"] for g in trainer.opt.param_groups]}
+        return {"ok": False, "error": f"unknown command {t!r}"}
+    except Exception as e:     # the command fails, the learner goes on; the caller raises
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def _finite_json(row: dict) -> dict:
@@ -305,8 +473,12 @@ class LearnerProc:
         self.ring = ring
         self.ctl = {"stop": ctx.Event(), "pause": ctx.Event(), "idle": ctx.Event(),
                     "version": ctx.Value("q", -1, lock=False), "last_update_s": ctx.Value("d", 0.0, lock=False),
-                    "clock": (ctx.Value("d", 0.0, lock=False), ctx.Value("d", -1.0, lock=False))}
+                    "clock": (ctx.Value("d", 0.0, lock=False), ctx.Value("d", -1.0, lock=False)),
+                    "until": ctx.Value("q", -1, lock=False), "updates": ctx.Value("q", 0, lock=False),
+                    "skipped": ctx.Value("q", 0, lock=False), "cmdq": ctx.Queue()}
         self.msgq = ctx.Queue()
+        self.replies: dict = {}
+        self._cmd_id = 0
         self.proc = None
         self.start_sha256 = None
         self.info: dict = {}
@@ -355,6 +527,8 @@ class LearnerProc:
                 self.final = m
             elif m["t"] == "health_stop":
                 self.info["health_stop"] = m["reason"]
+            elif m["t"] == "reply":
+                self.replies[m["id"]] = m
 
     def check(self) -> None:
         self._drain()
@@ -381,6 +555,35 @@ class LearnerProc:
 
     def resume(self) -> None:
         self.ctl["pause"].clear()
+
+    # ---- the league's additions (see the module docstring)
+    def updates(self) -> int:
+        return int(self.ctl["updates"].value)
+
+    def skipped(self) -> int:
+        return int(self.ctl["skipped"].value)
+
+    def set_until(self, n: int) -> None:
+        self.ctl["until"].value = int(n)
+
+    def command(self, cmd: dict, timeout_s: float = 600.0) -> dict:
+        """Sends a command (the learner must be held: pause() first) and waits for its answer; LearnerError when
+        it fails."""
+        if not self.ctl["idle"].is_set():
+            raise LearnerError("a learner command needs the learner held (pause() first)")
+        self._cmd_id += 1
+        cid = self._cmd_id
+        self.ctl["cmdq"].put(dict(cmd, id=cid))
+        deadline = time.monotonic() + timeout_s
+        while cid not in self.replies:
+            self.check()
+            self._drain(block_s=0.05)
+            if time.monotonic() > deadline:
+                raise LearnerError(f"the learner did not answer {cmd.get('t')!r} in time")
+        r = self.replies.pop(cid)
+        if not r.get("ok"):
+            raise LearnerError(f"learner command {cmd.get('t')!r} failed: {r.get('error')}")
+        return r
 
     def stop(self, timeout_s: float = 600.0) -> None:
         if self.proc is None:

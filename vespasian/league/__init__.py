@@ -11,13 +11,14 @@ Module map (who builds what: docs/verification/phase-6.md, "Build parts"):
     cost.py       6.9  gate cost arithmetic
     summary.py    6.7  the plateau summary and its required contents
   Part B (the model side)
-    model_api.py  the only door to the model: a stand-in backed by Phase 2's ThinNet until Phase 5 is merged
+    model_api.py  the only door to the model: Phase 5's full model (FullNet) and its Rust-encoded inputs
     versions.py   6.4  stored versions: metadata, atomic save, load with mismatch refusal, optimiser state beside it
     golden.py     6.4  the committed golden fixture (tests/phase6/fixtures/)
     mix.py        6.5  the 80/20 opponent mix, struggle weighting, frozen opponents, who samples how
     guard.py      6.12 the not-a-number guard and the checkpoint writer that never writes a bad value
     purity.py     6.6, 6.13  what may enter training data
-    play.py       6.1, 6.3, 6.6  scheduled games on the real engine; the one-forward-pass counter
+    play.py       6.1, 6.3, 6.6  scheduled games on the real engine, counted by 5.12's one-forward-pass counter
+    trainer5.py   the league's trainer on Phase 5's real self-play (actor + learner process, FastPPOTrainer)
   Part C (Sonnet: formatting)
     report.py     6.14 the weekly report
   After the parts

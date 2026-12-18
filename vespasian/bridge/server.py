@@ -51,6 +51,11 @@ option's). With facts={...} the match-mode workers also compute facts for these 
 frames' trace entries of Python-answered choices then carry a (the index Python sent). vespasian.selfplay.actor.Actor
 consumes these frames (decoded with vespasian.rsenc.wire, through an arrays encoder such as vespasian.rsenc.Arrays4).
 
+Phase 5 (check 5.12b/c): `count_steps=True` (match mode, games_per_worker=1) sets the workers' countSteps: every end
+frame then carries steps (engine steps the worker process made during that game), copies (battle copies) and record
+(engine/src/stepcount.js). In match mode with the encoder every decide head also carries tk, the deciding player's 12
+token keys (vespasian/model5/opp.py).
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -147,7 +152,8 @@ class BridgeServer:
                  teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
-                 facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None) -> None:
+                 facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
+                 count_steps: bool = False) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -190,6 +196,9 @@ class BridgeServer:
             from vespasian.rsenc import wire
             self._encoder_expected = wire.expected()
         self.encoder_mismatch: str | None = None
+        self.count_steps = bool(count_steps)  # Phase 5 (5.12b/c): end frames carry steps, copies and record
+        if self.count_steps and (mode != "match" or games_per_worker != 1):
+            raise ValueError("count_steps counts one game at a time: it needs mode 'match' and games_per_worker=1")
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -250,6 +259,8 @@ class BridgeServer:
             wcfg["encoder"] = {"rules": self.encoder.get("rules", "open"),
                                "purpose": self.encoder.get("purpose", "training"),
                                "echo": bool(self.encoder.get("echo", False))}
+        if self.count_steps:
+            wcfg["countSteps"] = True
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")

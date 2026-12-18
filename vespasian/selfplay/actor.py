@@ -33,9 +33,22 @@ encoder (vespasian.rsenc.frames.Arrays4 or one built on it: `arrays = True`, pos
 position is the decoded block (no encoding in Python), the legal count is m["n"], and the end frame's trace carries
 the index Python answered (a), which the trajectory builder uses instead of the legal lists. A Rust frame reaching an
 observation encoder, or an observation frame reaching an arrays encoder, is refused (RuntimeError): the two never
-mix. Opponent-prediction arrays and packing positions for the learner are Phase 2-only here; with arrays the
-opponent's frames are kept for the round but no opponent arrays are built, and TrainProgram refuses to write
-Rust-frame positions to the ring until the Phase 5 learner defines their packing.
+mix.
+
+Phase 5 (decisions.md "Phase 5 opponent-prediction arrays from Rust frames", "Phase 5 ring records for Rust frames"):
+with vespasian.model5.frames.Frames5 as the arrays encoder, every Python side's decide frame of a training game is kept
+as a small record (its wire block, n, token keys tk and the few arrays the prediction target needs: Frames5.slim)
+until the game ends. TrainProgram then builds each labelled step's opponent-prediction arrays [C9] from the
+opponent's frame of the same round (Frames5.opp_from: the opponent's options moved into the learner's tokens by the
+keys; a key the learner cannot see raises OppMapError and stops the run) and writes one pack5 record per trajectory
+(the wire blocks exactly as sent, the opponent arrays and the numbers) to the ring. A plain Arrays4 (Phase 4) cannot
+train: TrainProgram refuses with a message. With arrays every game spec also says its purpose ('training' for
+training games, 'evaluation' otherwise, unless the program set one) so evaluation never hides names, and every
+batch given to a model carries batch["_keys"], the (game, side, q) of each row (the one-pass counter of 5.12 reads it).
+
+Team sources (Phase 5): TrainProgram and HoldoutProgram take `teams` as a list of packed teams (Phase 2: two drawn by
+index per game) or as a callable teams(k) -> k packed teams (a stream, such as part C's TeamStream); MatchProgram
+takes a list or a callable teams(i) -> the packed team of index i of its schedules.
 
 The model acts on encode(obs, opts, opp=None): the opponent's options are never an input when acting (2.9b).
 For training games the opponent-prediction arrays are added afterwards from the opponent's decide frame of
@@ -88,6 +101,19 @@ class _Game:
     values: list = dataclasses.field(default_factory=list)    # holdout: (side, value)
     tainted: int = 0                 # rows answered at random (encode error or non-finite output)
     arrays: bool = False             # its decide frames are Rust-encoded (the actor's encoder reads arrays)
+    lite: dict = dataclasses.field(default_factory=dict)      # arrays: q -> _Lite (every Python side's frame)
+    enc: object = None               # arrays: the actor's encoder (Frames5 builds the opponent arrays at the end)
+
+
+@dataclasses.dataclass
+class _Lite:
+    """What a training game keeps of one Rust decide frame until the game ends (Phase 5)."""
+    side: str
+    rq: int
+    n: int
+    tk: list
+    block: bytes
+    slim: dict
 
 
 def n_options(m) -> int:
@@ -137,7 +163,9 @@ class Actor:
         spec = dict(spec, g=g)
         for s, role in sides.items():
             self._assert_role(role, meta.get("purpose"))
-        G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays)
+        if self.arrays and "purpose" not in spec:  # the worker's per-game purpose: evaluation never hides names
+            spec["purpose"] = "training" if meta.get("purpose") == "train" else "evaluation"
+        G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays, enc=self.enc)
         self.games[g] = G
         self.program.on_issue(G)
         self.c["games_issued"] += 1
@@ -193,6 +221,8 @@ class Actor:
         for key, rows in groups.items():
             model = self.models[key]
             batch, mask = self._batch([r[4] for r in rows])
+            if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
+                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
             with torch.no_grad():
                 out = model(batch, predict=False)
             self.c["forward_passes"] += 1
@@ -233,9 +263,11 @@ class Actor:
         the first row, option lists to multiples of 64 / 16, masked out) so few distinct shapes reach the
         MPS kernels; only the real rows and options are read back. -> (batch on the device, real mask)."""
         batch = self.enc.collate(positions)
-        mask = batch.opt_mask
         if self.arrays:  # Rust-frame positions: no Phase 2 padding (the Phase 5 model sets its own shapes)
+            from vespasian.model5.layout import OPT_MASK
+            mask = batch[OPT_MASK] if OPT_MASK in batch else batch.opt_mask
             return batch.to(self.device), mask
+        mask = batch.opt_mask
         if self.device.type != "cpu":
             from vespasian.selfplay.learner import pad_batch
             B = len(positions)
@@ -248,11 +280,18 @@ class Actor:
     def _record(self, G: _Game, m, role: SideRole, pos, a, lp, v, ent) -> None:
         self.sampling[role.tag].add(role.mode)
         if G.track:
-            self._track(G, m)
             q = int(m["q"])
-            if role.train and pos is not None:
-                G.pos[q] = pos
-                G.ent[q] = ent
+            if self.arrays:
+                if pos is not None and hasattr(self.enc, "slim"):
+                    G.lite[q] = _Lite(side=m["s"], rq=int(m["rq"]), n=int(pos.n), tk=pos.tk, block=pos.block,
+                                      slim=self.enc.slim(pos))
+                if role.train and pos is not None:
+                    G.ent[q] = ent
+            else:
+                self._track(G, m)
+                if role.train and pos is not None:
+                    G.pos[q] = pos
+                    G.ent[q] = ent
             G.program.builder.decide({k: m[k] for k in _SLIM if k in m})
             G.program.builder.act(G.g, q, a, lp, v)
         G.program.on_decision(G, m, role, a, lp, v)
@@ -266,9 +305,6 @@ class Actor:
                 del G.full[old]
             G.cur_rq = rq
         same = G.full[rq]
-        if self.arrays:  # no opponent arrays from Rust frames yet (Phase 5's learner defines them)
-            same.append(m)
-            return
         for f in same:
             if f["s"] == m["s"]:
                 continue
@@ -286,6 +322,17 @@ class Actor:
 def _two_teams(rng, n):
     i, j = rng.sample(range(n), 2)
     return i, j
+
+
+def _pair_of_teams(teams, rng):
+    """Two packed teams for a game: drawn by index from a list (Phase 2), or the next two from a team source."""
+    if callable(teams):
+        got = list(teams(2))
+        if len(got) != 2:
+            raise RuntimeError(f"the team source gave {len(got)} teams, not 2")
+        return got[0], got[1]
+    ti, tj = _two_teams(rng, len(teams))
+    return teams[ti], teams[tj]
 
 
 class TrainProgram:
@@ -306,6 +353,8 @@ class TrainProgram:
         self.builder = TrajectoryBuilder(labels=True)
         self.active = True
         self.collect = True
+        self.record_games = False   # Phase 5 checks (5.8a): every game spec asks for its replay record
+        self.audit = None           # Phase 5 checks: a list -> (game, side, labels) of every record written, in order
         self.in_flight: set[str] = set()
         self.i = 0
         self.c = {"games": 0, "snapshot_games": 0, "selfplay_games": 0, "bot_games": 0, "discarded": 0,
@@ -321,7 +370,7 @@ class TrainProgram:
     def next_game(self):
         if not self.active:
             return None
-        ti, tj = _two_teams(self.rng, len(self.teams))
+        team_p1, team_p2 = _pair_of_teams(self.teams, self.rng)
         seed = self.rng.getrandbits(32)
         learner_seat = self.rng.choice(("p1", "p2"))
         other = "p2" if learner_seat == "p1" else "p1"
@@ -344,8 +393,10 @@ class TrainProgram:
             self.c["selfplay_games"] += 1
         self.i += 1
         meta["purpose"] = "train"
-        spec = {"seed": seed, "teams": {"p1": self.teams[ti], "p2": self.teams[tj]}, "players": players,
+        spec = {"seed": seed, "teams": {"p1": team_p1, "p2": team_p2}, "players": players,
                 "botSeeds": {"p1": self.rng.getrandbits(32), "p2": self.rng.getrandbits(32)}, "shuffle": True}
+        if self.record_games:
+            spec["record"] = True
         return spec, sides, meta, True
 
     def on_issue(self, G: _Game) -> None:
@@ -377,8 +428,7 @@ class TrainProgram:
             self.c["not_collected"] += 1
             return
         if G.arrays:
-            raise NotImplementedError("training on Rust-encoded positions: packing them (and the opponent arrays "
-                                      "[C9]) for the learner is the Phase 5 learner's; build it before collecting")
+            return self._write_arrays(G, trajs)
         from vespasian.train.ppo import gae
         out = []
         for t in trajs:
@@ -412,6 +462,50 @@ class TrainProgram:
             self.c["bytes_written"] += len(payload)
 
 
+    def _write_arrays(self, G: _Game, trajs) -> None:
+        """Phase 5: one pack5 record per trajectory from the game's kept Rust frames (see the module docstring)."""
+        from vespasian.train.ppo import gae
+        enc = G.enc
+        if not (hasattr(enc, "opp_from") and hasattr(enc, "pack")):
+            raise RuntimeError("training on Rust frames needs the Phase 5 arrays encoder (vespasian.model5.frames."
+                               "Frames5): it builds the opponent-prediction arrays and the ring records")
+        out = []
+        for t in trajs:
+            if not t.steps:
+                continue
+            blocks, ns, opp, labels = [], [], [], []
+            for s in t.steps:
+                me = G.lite.get(s.q)
+                if me is None:
+                    raise RuntimeError(f"game {G.g}: no kept frame for the learner's q {s.q}")
+                blocks.append(me.block)
+                ns.append(me.n)
+                if s.opp_q is None:
+                    opp.append(None)
+                    labels.append(-1)
+                    continue
+                op = G.lite.get(s.opp_q)
+                if op is None:
+                    raise RuntimeError(f"game {G.g}: no kept frame for the opponent's q {s.opp_q}")
+                if op.rq != s.rq or op.side == me.side:
+                    raise RuntimeError(f"game {G.g}: opponent frame q {s.opp_q} is not the other side's of round "
+                                       f"{s.rq}")
+                opp.append(enc.opp_from(op.slim, op.tk, me.tk, op.n))   # OppMapError stops the run
+                labels.append(int(s.opp_label))
+            values = [s.value for s in t.steps]
+            adv, ret = gae(values, t.reward, self.lam)
+            if self.audit is not None:
+                self.audit.append((G.g, t.side, list(labels)))
+            out.append((len(blocks), enc.pack(blocks, ns, opp, [s.action for s in t.steps], [s.logp for s in t.steps],
+                                             values, adv.tolist(), ret.tolist(), labels,
+                                             [G.ent[s.q] for s in t.steps])))
+        for n, payload in out:
+            self.ring.put(payload, n, wait=self.wait or (lambda: None))
+            self.c["trajectories"] += 1
+            self.c["decisions_written"] += n
+            self.c["bytes_written"] += len(payload)
+
+
 class MatchProgram:
     """Plays the games of one or more team-swapped schedules. Each entry of `plan` is (label, schedule, a, b)
     with a = SideRole of side A and b = a bot name or a SideRole. Games of all entries are interleaved."""
@@ -439,7 +533,8 @@ class MatchProgram:
             return None
         label, game, a, b = self.queue.pop()
         sa, sb = game["seat_of"]["A"], game["seat_of"]["B"]
-        teams = {sa: self.teams[game["team_of"]["A"]], sb: self.teams[game["team_of"]["B"]]}
+        pick = self.teams if callable(self.teams) else self.teams.__getitem__
+        teams = {sa: pick(game["team_of"]["A"]), sb: pick(game["team_of"]["B"])}
         players = {sa: "py", sb: "py" if isinstance(b, SideRole) else b}
         sides = {sa: a}
         if isinstance(b, SideRole):
@@ -495,9 +590,9 @@ class HoldoutProgram:
     def next_game(self):
         if len(self.pred) >= self.n:
             return None
-        ti, tj = _two_teams(self.rng, len(self.teams))
+        team_p1, team_p2 = _pair_of_teams(self.teams, self.rng)
         role = SideRole(self.key, mode_for("learner", "eval"), "eval")
-        spec = {"seed": self.rng.getrandbits(32), "teams": {"p1": self.teams[ti], "p2": self.teams[tj]},
+        spec = {"seed": self.rng.getrandbits(32), "teams": {"p1": team_p1, "p2": team_p2},
                 "players": {"p1": "py", "p2": "py"}, "botSeeds": {"p1": 0, "p2": 0}, "shuffle": True}
         return spec, {"p1": role, "p2": role}, {"purpose": "eval"}, False
 

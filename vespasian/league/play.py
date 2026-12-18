@@ -1,8 +1,13 @@
 """League games on the real engine (checks 6.1d / 6.6c's one-forward-pass part; the games behind 6.3, 6.6, 6.8 and
 6.13) and the forward-pass counter.
 
-    ForwardCounter()          a stand-in for 5.12's counter until Phase 5 is merged (reading 18; the integration
-                              step switches to 5.12's). A decision is "one pass" when exactly one model forward pass
+    The one-forward-pass count is 5.12's counter (vespasian.model5.onepass.PassCounter wraps each model; every batch
+    carries its rows' decision keys (game, side, q) as batch["_keys"], as Phase 5's actor does; one_pass_report judges
+    it: exactly one pass per decision with more than one option, the action one that pass can give in its sampling
+    mode, no pass for a forced decision, no pass over a row no decision was played for). Since the integration step;
+    before it the league's own ForwardCounter (below) stood in for it. ForwardCounter is kept as a second, independent
+    ledger: a decision counts as one pass in the result only when both agree.
+    ForwardCounter()          the league's own ledger. A decision is "one pass" when exactly one model forward pass
                               computed a row for it and the action played came from that row.
         .asked(key, n_options)    the engine asked for this decision; only decisions with more than one option count
                                   (a forced decision never reaches the model: ValueError)
@@ -15,15 +20,19 @@
     play_games(a, b, schedule, *, sampling_a="trimmed", sampling_b="trimmed", max_in_flight=1, pool=None, ...)
         a: a model; b: a model or "random" | "maxdamage". Plays every game of `schedule` (league/schedule.py's game
         dicts: team_seed {A, B}, seat_of {A, B}, battle_seed) through the bridge in match mode with the frozen
-        settings (8 workers, TCP loopback), at most max_in_flight games at once. Teams come from the team seeds,
+        settings (8 workers, TCP loopback; the workers' Rust encoder with facts, model_api.bridge_options()), at most
+        max_in_flight games at once, every game sent with purpose "evaluation" (names never hidden) and open sheets.
+        The models play on model_api.play_device() (copies are moved there; the caller's models are not touched).
+        A forced decision (one legal option) is answered without the model. Teams come from the team seeds,
         the battle from the battle seed, the bots' seeds from the battle seed, and each model side samples from a
         generator seeded by the battle seed and its seat, so a game's actions do not depend on which other games
         shared its forward passes. Sampling is "trimmed" (every league evaluation game [C4]) or "top" (the
         top-choice games of 6.6); "train" is refused: full sampling belongs to the learner in training games only.
         A game the engine discards (crash, hang) is replayed with the same spec, at most 3 times.
         -> {"scores": [A's score per game, in schedule order], "games": [{"battle_seed", "team_seed", "seat_of",
-            "reason", "result", "turns", "replays"}], "decisions", "one_pass_share", "counter": summary,
-            "seconds", "replays", "tainted"}
+            "reason", "result", "turns", "replays"}], "decisions" (with more than one option), "one_pass_share"
+            (the share both counters agree came from one pass), "counter_kind": "5.12", "onepass": 5.12's report,
+            "counter": the league ledger's summary, "seconds", "replays", "tainted"}
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
 
@@ -155,6 +164,8 @@ class LeaguePlayer:
         self.max_in_flight = int(max_in_flight)
         self.enc = encoder
         self.counter = counter
+        self.played: list = []                  # 5.12's record of every decision answered: key, n, action, mode
+        self.side_of: dict = {}                 # (game id, seat) -> "A" | "B"
         self.record = bool(record)
         self.queue = list(range(len(schedule)))[::-1]
         self.games: dict[str, _Game] = {}
@@ -181,11 +192,15 @@ class LeaguePlayer:
         teams = {sa: self.teams[int(game["team_seed"]["A"])], sb: self.teams[int(game["team_seed"]["B"])]}
         players = {sa: "py", sb: self.bot_b if self.bot_b else "py"}
         sides = {sa: "A"} if self.bot_b else {sa: "A", sb: "B"}
-        gens = {s: torch.Generator().manual_seed(_subseed(bs, "league-sampling", s)) for s in sides}
         g = f"lg{self._n}"
+        for seat, lab in sides.items():
+            self.side_of[(g, seat)] = lab
+        gens = {s: torch.Generator().manual_seed(_subseed(bs, "league-sampling", s)) for s in sides}
         self._n += 1
         spec = {"g": g, "seed": bs, "teams": teams, "players": players,
                 "botSeeds": {"p1": _subseed(bs, "bot", "p1"), "p2": _subseed(bs, "bot", "p2")}, "shuffle": True}
+        if getattr(self.enc, "arrays", False):      # the workers' Rust encoder: evaluation never hides names
+            spec.update(purpose="evaluation", rules="open")
         if self.record:
             spec["record"] = True
         self.games[g] = _Game(g, i, spec, sides, gens)
@@ -236,6 +251,7 @@ class LeaguePlayer:
     def __call__(self, msgs):
         from vespasian.model.encoder import EncodeError
         from vespasian.model.sampling import choose, full_probs
+        from vespasian.rsenc.wire import WireError
 
         answers = [0] * len(msgs)
         groups: dict[str, list] = defaultdict(list)
@@ -244,42 +260,46 @@ class LeaguePlayer:
             label = G.sides[m["s"]]
             n = int(m["n"]) if "n" in m else len(m["actions"])
             key = (G.g, int(m["q"]), m["s"])
-            if n > 1:
-                self.counter.asked(key, n)
-            else:
+            pkey = (G.g, m["s"], int(m["q"]))        # 5.12's key order, as Phase 5's actor writes it
+            mode = self.modes[label]
+            if n <= 1:                               # forced: never reaches the model
                 self.c["forced_rows"] += 1
+                answers[i] = 0
+                self.played.append({"key": pkey, "n": n, "action": 0, "mode": mode})
+                continue
+            self.counter.asked(key, n)
             try:
                 pos = self.enc.position(m) if getattr(self.enc, "arrays", False) else self.enc.encode(
                     m["obs"], m["opts"], None)
-            except (EncodeError, ValueError):
+            except (EncodeError, WireError, ValueError):
                 self.c["encode_errors"] += 1
                 G.tainted += 1
                 answers[i] = int(torch.randint(n, (1,), generator=G.gens[m["s"]]))
-                if n > 1:
-                    self.counter.played(key, None)
+                self.counter.played(key, None)
+                self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": mode})
                 continue
-            groups[label].append((i, m, G, key, n, pos))
+            groups[label].append((i, m, G, key, pkey, n, pos))
         for label, rows in groups.items():
-            batch = self.enc.collate([r[5] for r in rows])
+            batch = self.enc.collate([r[6] for r in rows])
+            batch["_keys"] = [r[4] for r in rows]
             with torch.no_grad():
                 logits, value = model_api.forward(self.models[label], batch)
             self.counter.forward([r[3] for r in rows])
             logits = logits.detach()[:len(rows)].float().cpu()
             value = value.detach()[:len(rows)].float().cpu()
             probs = full_probs(logits)
-            for j, (i, m, G, key, n, pos) in enumerate(rows):
+            for j, (i, m, G, key, pkey, n, pos) in enumerate(rows):
                 row = logits[j, :n]
                 ok = bool(torch.isfinite(row).all()) and bool(torch.isfinite(value[j]))
                 if not ok:
                     self.c["rows_nonfinite"] += 1
                     G.tainted += 1
                     answers[i] = int(torch.randint(n, (1,), generator=G.gens[m["s"]]))
-                    if n > 1:
-                        self.counter.played(key, None)
-                    continue
-                answers[i] = int(choose(probs[j, :n], self.modes[label], G.gens[m["s"]]))
-                if n > 1:
+                    self.counter.played(key, None)
+                else:
+                    answers[i] = int(choose(probs[j, :n], self.modes[label], G.gens[m["s"]]))
                     self.counter.played(key, key)
+                self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": self.modes[label]})
         return answers
 
 
@@ -316,9 +336,55 @@ def _is_model(x) -> bool:
     return isinstance(x, torch.nn.Module)
 
 
+def _on(model, device: torch.device):
+    """The model on `device`: itself when it is already there, else a copy (the caller's model is not moved)."""
+    import copy
+
+    cur = next(iter(model.parameters())).device if any(True for _ in model.parameters()) else torch.device("cpu")
+    m = model if cur == device else copy.deepcopy(model).to(device)
+    m.eval()
+    return m
+
+
+def _played_by(p: dict, player: LeaguePlayer, pc, models: dict) -> bool:
+    """Whether decision p was the model `pc`'s (by the side that made it)."""
+    G_side = player.side_of.get((p["key"][0], p["key"][1]))
+    return G_side is not None and models.get(G_side) is pc
+
+
+def one_pass_share(summ: dict, rep5: dict):
+    """The share of decisions (with more than one option) that came from exactly one forward pass, by both counters:
+    5.12's (drawn from its one pass / decisions) and the league ledger's; 0.0 when 5.12's report has a failure that is
+    not tied to one decision (a pass over rows without a key, a pass for no played decision, a forced decision with a
+    pass) or when the two counters do not count the same decisions. None when there was no such decision."""
+    n = summ["decisions"]
+    if not n:
+        return None
+    if rep5["multi_option"] != n or rep5["unkeyed_rows"] or rep5["unplayed_passes"] or rep5["single_with_pass"]:
+        return 0.0
+    return min(summ["one_pass"], rep5["drawn_from_pass"]) / n
+
+
+def _merge_reports(reps: list) -> dict:
+    if len(reps) == 1:
+        return reps[0]
+    out = {"decisions": sum(r["decisions"] for r in reps), "multi_option": sum(r["multi_option"] for r in reps),
+           "max_passes": max(r["max_passes"] for r in reps), "min_passes": min(r["min_passes"] for r in reps),
+           "drawn_from_pass": sum(r["drawn_from_pass"] for r in reps),
+           "single_with_pass": sum(r["single_with_pass"] for r in reps),
+           "unplayed_passes": sum(r["unplayed_passes"] for r in reps),
+           "unkeyed_rows": sum(r["unkeyed_rows"] for r in reps), "forward_calls": sum(r["forward_calls"] for r in reps),
+           "modes": {}, "failures": [f for r in reps for f in r["failures"]][:20],
+           "passed": all(r["passed"] for r in reps)}
+    for r in reps:
+        for k, v in r["modes"].items():
+            out["modes"][k] = out["modes"].get(k, 0) + v
+    return out
+
+
 def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str = "trimmed", max_in_flight: int = 1,
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
-               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None) -> dict:
+               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -339,12 +405,19 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
 
+    from vespasian.model5.onepass import PassCounter, one_pass_report
+
     counter = counter if counter is not None else ForwardCounter()
     t0 = time.monotonic()
     teams = teams_for_seeds([s for g in schedule for s in (g["team_seed"]["A"], g["team_seed"]["B"])], pool=pool)
-    models = {"A": a} if isinstance(b, str) else {"A": a, "B": b}
-    for m in models.values():
-        m.eval()
+    device = torch.device(device or model_api.play_device())
+    on_dev: dict = {}
+
+    def placed(m):
+        if id(m) not in on_dev:                  # a model playing both sides is placed (and counted) once
+            on_dev[id(m)] = PassCounter(_on(m, device)).eval()
+        return on_dev[id(m)]
+    models = {"A": placed(a)} if isinstance(b, str) else {"A": placed(a), "B": placed(b)}
     player = LeaguePlayer(models, {"A": sampling_a, "B": sampling_b}, b if isinstance(b, str) else None, schedule,
                           teams, max_in_flight, model_api.play_encoder(), counter, record=record)
     cfg = run_config(seed=_subseed(int(schedule[0]["battle_seed"]), "league-bridge"))
@@ -373,13 +446,17 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     finally:
         torch.set_num_threads(threads)
     summ = counter.summary()
+    reps = [one_pass_report(pc, [p for p in player.played if _played_by(p, player, pc, models)])
+            for pc in {id(x): x for x in models.values()}.values()]
+    rep5 = _merge_reports(reps)
     games = []
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
                                         "replays", "logged_seed", "teams_ok", "replay") if k in r})
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
-            "decisions": summ["decisions"], "one_pass_share": summ["share"],
+            "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5),
+            "counter_kind": "5.12", "onepass": rep5, "device": str(device),
             "counter": {**summ, "extra_passes": [list(k) for k in summ["extra_passes"]],
                         "no_pass": [list(k) for k in summ["no_pass"]], "wrong_row": [list(k) for k in summ["wrong_row"]]},
             "seconds": round(time.monotonic() - t0, 3), "replays": player.c["discarded"],
@@ -431,11 +508,17 @@ def _dev_schedule(seed: int, pairs: int, kind: str) -> list:
     return out
 
 
+def _brief(rep: dict) -> dict:
+    return {k: rep[k] for k in ("passed", "decisions", "multi_option", "drawn_from_pass", "max_passes", "min_passes",
+                                "single_with_pass", "unplayed_passes", "unkeyed_rows", "forward_calls")}
+
+
 def run_checks(seed: int, out_dir=None, dev: bool = True, pairs: int = 2, max_in_flight: int = 1) -> list:
     """The counter parts of 6.1d (model against model, both trimmed, as in a gate check) and 6.6c (model against
     each yardstick bot), at `pairs` team-swapped pairs each, plus a self-test that the counter catches a second pass
     and a decision answered without a pass. Development only: the full-size measurements (one whole check, one
-    whole yardstick measurement) run after Phase 5 is merged, with 5.12's counter.
+    whole yardstick measurement) run in the formal call. Every game is counted by 5.12's counter and the league's
+    ledger; a check passes only when 5.12's report passes too.
     -> [{"id", "pass", "measured", "threshold"}]"""
     cfg = model_api.tiny_config() if dev else model_api.standard_config()
     a = model_api.build(cfg, seed=_subseed(seed, "model", "a"))
@@ -454,9 +537,11 @@ def run_checks(seed: int, out_dir=None, dev: bool = True, pairs: int = 2, max_in
     self_test = s["extra_passes"] == [x] and s["no_pass"] == [z] and s["one_pass"] == 1
     res = []
     g = play_games(a, b, _dev_schedule(seed, pairs, "gate"), max_in_flight=max_in_flight, log_dir=log)
-    res.append({"id": "6.1d", "pass": bool(self_test and g["one_pass_share"] == 1.0 and g["decisions"] > 0),
+    res.append({"id": "6.1d", "pass": bool(self_test and g["one_pass_share"] == 1.0 and g["decisions"] > 0
+                                           and g["onepass"]["passed"]),
                 "measured": {"games": len(g["scores"]), "decisions": g["decisions"],
                              "one_pass_share": g["one_pass_share"], "counter_self_test": self_test,
+                             "counter_kind": g["counter_kind"], "onepass_5_12": _brief(g["onepass"]),
                              "seconds": g["seconds"], "full_check": False},
                 "threshold": {"one_pass_share": 1.0}})
     ys = {}
@@ -464,9 +549,9 @@ def run_checks(seed: int, out_dir=None, dev: bool = True, pairs: int = 2, max_in
         r = play_games(a, bot, _dev_schedule(seed, pairs, f"yardstick:{bot}"), max_in_flight=max_in_flight,
                        log_dir=log)
         ys[bot] = {"games": len(r["scores"]), "decisions": r["decisions"], "one_pass_share": r["one_pass_share"],
-                   "seconds": r["seconds"]}
+                   "seconds": r["seconds"], "counter_kind": r["counter_kind"], "onepass_5_12": _brief(r["onepass"])}
     res.append({"id": "6.6c", "pass": bool(self_test and all(v["one_pass_share"] == 1.0 and v["decisions"] > 0
-                                                             for v in ys.values())),
+                                                             and v["onepass_5_12"]["passed"] for v in ys.values())),
                 "measured": {**ys, "counter_self_test": self_test, "full_measurement": False},
                 "threshold": {"one_pass_share": 1.0}})
     return res

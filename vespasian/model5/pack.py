@@ -1,0 +1,165 @@
+"""Ring records for Rust-frame trajectories (decisions.md "Phase 5 ring records for Rust frames").
+
+A record is one trajectory of the learner's decisions in one game. It keeps each step's wire block exactly as the
+worker sent it (the learner decodes it with the same vespasian.rsenc.wire.decode the actor used, so it trains on the
+very arrays the model acted on), the opponent-prediction arrays [C9] with only their used rows, and the numbers.
+
+    pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) -> bytes
+        blocks: bytes per step; ns: legal counts; opp: per step vespasian.model5.opp.opp_arrays (unpadded) or None
+        (no label); the rest one number per step. Refuses (PackError) mismatched lengths, an action outside
+        0 .. n - 1, a label without opponent arrays, opponent arrays without a label, a label outside 0 .. o_n - 1,
+        and opponent arrays whose shapes are not opp_arrays'.
+    unpack5(payload) -> [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...]
+        arrays = wire.decode(block) with .n and .kind ("preview" | "turn"); opp = the dict as packed (or
+        vespasian.model5.opp.no_label() where None was packed); numbers at float32 precision. Refuses (PackError) a
+        record of another layout.RING_VERSION or a malformed one.
+    unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder)
+    bytes_per_decision(payload, steps) -> float
+
+Payload: pickle protocol 5 of (head, steps, nums) with head {"version": RING_VERSION, "steps": m}; steps[i] =
+(block, n, opp_rows or None) where opp_rows = (o_n, kind, na, nb, sopt_cat u16 [na + nb, 9], sopt_num f32
+[na + nb, 1], rows u16 [o_n, 2 | 4]); nums = {name: numpy array}.
+"""
+from __future__ import annotations
+
+import pickle
+
+import numpy as np
+
+from vespasian.model5.layout import OPP_TENSORS, RING_VERSION
+
+_NUMS = (("action", np.int64), ("logp", np.float32), ("value", np.float32), ("adv", np.float32),
+         ("ret", np.float32), ("opp_label", np.int64), ("entropy", np.float32))
+
+
+class PackError(ValueError):
+    """A trajectory that cannot be written as a ring record, or a record this reader must not read."""
+
+
+def _compact(o: dict, label: int, i: int):
+    from vespasian.model5.opp import _shapes
+
+    sh = _shapes()
+    if set(o) != set(OPP_TENSORS):
+        raise PackError(f"step {i}: opponent arrays with keys {sorted(o)}, not {sorted(OPP_TENSORS)}")
+    on = int(o["o_n"])
+    if not 0 <= label < on:
+        raise PackError(f"step {i}: label {label} outside the opponent's {on} options")
+    cat, num, mask = np.asarray(o["o_sopt_cat"]), np.asarray(o["o_sopt_num"]), np.asarray(o["o_sopt_mask"], bool)
+    if cat.shape != sh["sopt_cat"] or num.shape != sh["sopt_num"] or mask.shape != sh["sopt_mask"]:
+        raise PackError(f"step {i}: opponent slot options of shapes {cat.shape}, {num.shape}, {mask.shape}")
+    na, nb = int(mask[0].sum()), int(mask[1].sum())
+    if not (mask[0, :na].all() and mask[1, :nb].all()):
+        raise PackError(f"step {i}: an opponent slot-option mask that is not a prefix")
+    # rows past the mask are zero in opp_arrays (decoded blocks are zero-filled); a non-zero one would be lost
+    if cat[0, na:].any() or cat[1, nb:].any() or num[0, na:].any() or num[1, nb:].any():
+        raise PackError(f"step {i}: opponent slot options with data past their mask")
+    joint, prev, om = np.asarray(o["o_joint"]), np.asarray(o["o_preview_opt"]), np.asarray(o["o_opt_mask"], bool)
+    if joint.shape != (on, sh["joint_w"]) or prev.shape != (on, sh["preview_w"]) or om.shape != (on,) or not om.all():
+        raise PackError(f"step {i}: opponent option rows of shapes {joint.shape}, {prev.shape}, {om.shape}")
+    preview = bool(prev.any())
+    if preview and joint.any():
+        raise PackError(f"step {i}: opponent rows that are both joint and preview options")
+    rows = prev if preview else joint
+    if rows.size and (rows.min() < 0 or rows.max() > 65535):
+        raise PackError(f"step {i}: opponent option rows out of range")
+    c = np.concatenate([cat[0, :na], cat[1, :nb]])
+    if c.size and (c.min() < 0 or c.max() > 65535):
+        raise PackError(f"step {i}: opponent slot-option categories out of range")
+    return (on, "preview" if preview else "turn", na, nb, c.astype("<u2"),
+            np.concatenate([num[0, :na], num[1, :nb]]).astype("<f4"), rows.astype("<u2"))
+
+
+def _expand(t) -> dict:
+    from vespasian.model5.opp import _shapes, no_label
+
+    if t is None:
+        return no_label()
+    sh = _shapes()
+    on, kind, na, nb, c, num, rows = t
+    cat = np.zeros(sh["sopt_cat"], dtype=np.int64)
+    snum = np.zeros(sh["sopt_num"], dtype=np.float32)
+    mask = np.zeros(sh["sopt_mask"], dtype=bool)
+    cat[0, :na], cat[1, :nb] = c[:na], c[na:na + nb]
+    snum[0, :na], snum[1, :nb] = num[:na], num[na:na + nb]
+    mask[0, :na], mask[1, :nb] = True, True
+    rows = rows.astype(np.int64)
+    zj = np.zeros((on, sh["joint_w"]), dtype=np.int64)
+    zp = np.zeros((on, sh["preview_w"]), dtype=np.int64)
+    return {"o_sopt_cat": cat, "o_sopt_num": snum, "o_sopt_mask": mask,
+            "o_joint": zj if kind == "preview" else rows, "o_preview_opt": rows if kind == "preview" else zp,
+            "o_n": np.array(on, dtype=np.int64), "o_opt_mask": np.ones(on, dtype=bool)}
+
+
+def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) -> bytes:
+    cols = {"action": action, "logp": logp, "value": value, "adv": adv, "ret": ret, "opp_label": opp_label,
+            "entropy": entropy}
+    m = len(blocks)
+    if m == 0:
+        raise PackError("an empty trajectory")
+    for name, v in (("ns", ns), ("opp", opp), *cols.items()):
+        if len(v) != m:
+            raise PackError(f"{name} has {len(v)} entries for {m} steps")
+    nums = {}
+    for name, dt in _NUMS:
+        a = np.asarray(cols[name], dtype=dt)
+        if a.shape != (m,):
+            raise PackError(f"{name} must be one number per step")
+        if dt is np.float32 and not np.isfinite(a).all():
+            raise PackError(f"{name} holds a non-finite number")
+        nums[name] = a
+    steps = []
+    for i in range(m):
+        b = blocks[i]
+        if not isinstance(b, (bytes, bytearray, memoryview)):
+            raise PackError(f"step {i}: the wire block must be bytes, got {type(b).__name__}")
+        n = int(ns[i])
+        a = int(nums["action"][i])
+        if n < 1 or not 0 <= a < n:
+            raise PackError(f"step {i}: action {a} outside the {n} legal options")
+        lab = int(nums["opp_label"][i])
+        if opp[i] is None:
+            if lab != -1:
+                raise PackError(f"step {i}: label {lab} without the opponent's arrays")
+            steps.append((bytes(b), n, None))
+        else:
+            steps.append((bytes(b), n, _compact(opp[i], lab, i)))
+    return pickle.dumps(({"version": RING_VERSION, "steps": m}, steps, nums), protocol=5)
+
+
+def unpack5_raw(payload):
+    try:
+        head, steps, nums = pickle.loads(payload)
+    except Exception as e:
+        raise PackError(f"not a ring record: {e}") from None
+    if not isinstance(head, dict) or head.get("version") != RING_VERSION:
+        raise PackError(f"ring record of layout version {head.get('version') if isinstance(head, dict) else head!r}, "
+                        f"this reader reads version {RING_VERSION}")
+    m = int(head.get("steps", -1))
+    if len(steps) != m or any(len(nums[k]) != m for k, _ in _NUMS):
+        raise PackError(f"ring record says {m} steps and holds {len(steps)}")
+    return ([s[0] for s in steps], [int(s[1]) for s in steps], [_expand(s[2]) for s in steps], nums)
+
+
+def unpack5(payload) -> list:
+    from vespasian.rsenc import wire
+
+    blocks, ns, opp, nums = unpack5_raw(payload)
+    out = []
+    for i, (b, n, o) in enumerate(zip(blocks, ns, opp)):
+        a = wire.decode(b)
+        a.n = n
+        a.kind = "preview" if a["preview_mask"].any() else "turn"
+        out.append((a, o, int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
+                    float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]),
+                    float(nums["entropy"][i])))
+    return out
+
+
+def bytes_per_decision(payload, steps: int) -> float:
+    if steps < 1:
+        raise ValueError("steps must be at least 1")
+    return len(payload) / float(steps)
+
+
+__all__ = ["PackError", "pack5", "unpack5", "unpack5_raw", "bytes_per_decision"]
