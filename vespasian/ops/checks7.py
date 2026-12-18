@@ -192,18 +192,30 @@ def j_7_5a(out_dir, run_seed: int, record_pid=None) -> dict:
         elif kind == "cache_difference":
             _inject(rd, "alerts", [{"kind": "cache_difference", "message": "planted: a cached fact differs from its "
                                                                            "uncached recompute", "after_updates": 5}])
-        before = None
         code = _go(rd)
         judge(kind, rd, code, 3, True)
         league = json.loads((rd / "league.json").read_text())
+        stopped_at = len(league["checks"])
         before = _files(rd)
-        again = _go(rd)                       # a stopped run is not started again while the cause holds
+        cases[kind]["paused_or_stopped"] = (league["state"]["stopped"] is not None if kind == "plateau"
+                                            else any(e["event"] == "pause" and e["reason"] == kind
+                                                     for e in league["events"]))
+        again = _go(rd)
         cases[kind]["restart_exit"] = again
-        cases[kind]["nothing_deleted"] = before <= _files(rd)
-        cases[kind]["ok"] = cases[kind]["ok"] and again == 3 and cases[kind]["nothing_deleted"] and \
-            len([a for a in _alerts(rd) if a["kind"] == kind]) == 1 and \
-            (league["state"]["stopped"] is not None if kind == "plateau"
-             else any(e["event"] == "pause" and e["reason"] == kind for e in league["events"]))
+        after = json.loads((rd / "league.json").read_text())
+        if kind == "cache_difference":
+            # resumable: started again by hand it resumes from the checkpoint and plays on (the supervisor never
+            # restarts an exit-3 run: 7.4a); nothing it had was deleted by the stop itself
+            cases[kind]["resumed_and_went_on"] = len(after["checks"]) > stopped_at
+            cases[kind]["versions_kept"] = {f for f in before if f.startswith(("versions/", "alerts/", "metrics/"))} \
+                <= _files(rd)
+            ok_more = cases[kind]["resumed_and_went_on"] and cases[kind]["versions_kept"]
+        else:
+            # refused while the cause holds (disk) or halted (plateau): exit 3, no new alert, nothing changed
+            cases[kind]["nothing_deleted"] = before <= _files(rd)
+            ok_more = again == 3 and cases[kind]["nothing_deleted"] and len(after["checks"]) == stopped_at and \
+                len([a for a in _alerts(rd) if a["kind"] == kind]) == 1
+        cases[kind]["ok"] = cases[kind]["ok"] and cases[kind]["paused_or_stopped"] and ok_more
     # the crash loop: a run that crashes at once under the real supervisor (its waits recorded, not slept)
     rd = out / "crash_loop"
     _scripted(rd, run_seed, 2, max_checks=1)

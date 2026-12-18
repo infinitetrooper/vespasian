@@ -224,6 +224,8 @@ def test_7_5a_stop_alerts_exit_3_and_show_in_status(tmp_path, kind):
     script = {}
     if kind == "plateau":
         script = {str(c): 0.5 for c in range(1, 20)}
+    elif kind == "cache_difference":
+        script = {str(c): 0.6 for c in (4, 8, 12, 16)}      # promotions, so the resumed run reaches check 16
     _cfg(rd, k_updates=2, trainer="scripted", player="scripted", max_checks=16, gate_script=script)
     if kind == "disk_cap":
         _inject(rd, "disk", {"project_bytes": 60 * 10**9, "after_updates": 4})
@@ -244,6 +246,12 @@ def test_7_5a_stop_alerts_exit_3_and_show_in_status(tmp_path, kind):
         assert len([a for a in _alerts(rd) if a["kind"] == kind]) == 1
     else:
         assert any(e["event"] == "pause" and e["reason"] == kind for e in league["events"])
+    if kind == "cache_difference":
+        # resumable: started again by hand it resumes from its checkpoint and plays on, with no new alert
+        stopped_at = len(league["checks"])
+        assert _go(rd) == 0
+        assert len(json.loads((rd / "league.json").read_text())["checks"]) == 16 > stopped_at
+        assert len([a for a in _alerts(rd) if a["kind"] == kind]) == 1
 
 
 def test_7_5a_crash_loop_through_the_supervisor(tmp_path):

@@ -317,7 +317,9 @@ class Phase7:
     def rows(self, key: str, fn, target: int = 1) -> dict:
         """The rows of a job, run once per call and shared by the checks it answers."""
         if key not in self.cache:
+            import shutil
             d = self.out / "jobs" / key
+            shutil.rmtree(d, ignore_errors=True)         # a job starts from an empty folder (no earlier call's files)
             d.mkdir(parents=True, exist_ok=True)
             got = self.job(key, lambda progress: fn(d, progress), target=target)
             got = got if isinstance(got, list) else [got]
