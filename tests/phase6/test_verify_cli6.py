@@ -237,3 +237,15 @@ def test_watched_check_reads_only_this_calls_progress_lines(tmp_path):
         for x in old + [new[0], new[-1]]:
             fh.write(json.dumps(x) + "\n")
     assert not p.c_6_0c()["ok"]
+
+
+def test_formal_6_8_holds_the_plans_three_hours_exactly(tmp_path):
+    """6.8 is "a run of at most 3 h": a formal run one second over fails (no tolerance; self-review found a 5% one)."""
+    from vespasian.verify import phase6
+
+    p = phase6.Phase6(tmp_path, run_seed=111, formal=True)
+    judge = {"ok": True, "failed": [], "checks": 12, "games_logged": 100}
+    for seconds, want in ((3 * 3600.0, True), (3 * 3600.0 + 1, False)):
+        p.cache["loop68"] = {"judge": judge, "run": {"ended_by": "max_seconds"}, "seconds": seconds, "config": {},
+                             "trainer": {}}
+        assert p.c_6_8()["ok"] is want, seconds
