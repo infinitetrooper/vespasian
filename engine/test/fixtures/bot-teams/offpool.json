@@ -1,0 +1,39 @@
+[
+ {
+  "name": "offpool-1",
+  "team": "Staraptor||ChoiceScarf|Intimidate|closecombat,bravebird,finalgambit,uturn|Jolly|2,32,,,,32|M|||50|]Toxtricity||LifeOrb|PunkRock|protect,voltswitch,sludgebomb,overdrive|Modest|8,,5,32,6,15|F|||50|]Beedrill||MysticWater|Swarm|protect|Modest|32,,,32,2,|F|||50|]Blaziken||WideLens|SpeedBoost|protect,vacuumwave,closecombat,heatwave|Jolly|2,32,,,,32|F|||50|]Charizard||CharizarditeX|Blaze|dragonclaw,dragondance,flareblitz,protect|Adamant|20,18,,,4,24|M|||50|]Indeedee||FocusSash|PsychicSurge|mysticalfire,expandingforce,protect,encore|Timid|2,,,32,,32|M|||50|",
+  "entries": [
+   "Beedrill"
+  ]
+ },
+ {
+  "name": "offpool-2",
+  "team": "Indeedee||ChoiceScarf|PsychicSurge|ExpandingForce,MysticalFire,DazzlingGleam,Trick|Timid|2,,,32,,32|M|||50|]Gardevoir||Gardevoirite|Synchronize|HyperVoice,ExpandingForce,ShadowBall,Protect|Modest|29,,,32,,5||||50|]Pidgeot||SitrusBerry|KeenEye|protect|Relaxed|32,,2,,32,||||50|]Kingambit||BlackGlasses|Defiant|KowtowCleave,SuckerPunch,IronHead,Protect|Adamant|30,32,,,1,3||||50|]Sneasler||FocusSash|Unburden|DireClaw,CloseCombat,GunkShot,Protect|Jolly|2,32,,,,32||||50|]Excadrill||LifeOrb|MoldBreaker|Earthquake,IronHead,RockSlide,Protect|Adamant|2,32,,,,32||||50|",
+  "entries": [
+   "Pidgeot",
+   "Keen Eye"
+  ]
+ },
+ {
+  "name": "offpool-3",
+  "team": "Gholdengo||LifeOrb|GoodasGold|protect,focusblast,shadowball,makeitrain|Modest|17,,,17,,32|N|||50|]Volcarona||RockyHelmet|FlameBody|protect,bugbuzz,heatwave,quiverdance|Bold|32,,25,1,,8|F|||50|]Arbok||ChoiceScarf|Intimidate|protect|Adamant|32,32,,,2,|F|||50|]Kingambit||SitrusBerry|Defiant|protect,suckerpunch,ironhead,kowtowcleave|Mild|12,13,16,,11,14|F|||50|]Armarouge||ColburBerry|FlashFire|heatwave,psychic,armorcannon,energyball|Modest|32,,15,16,1,2|F|||50|]Lopunny||Lopunnite|Limber|protect,encore,closecombat,fakeout|Jolly|13,22,,,,31|F|||50|",
+  "entries": [
+   "Arbok"
+  ]
+ },
+ {
+  "name": "offpool-4",
+  "team": "Torkoal||Charcoal|Drought|protect,weatherball,solarbeam,heatwave|Quiet|32,,,32,2,|F|||50|]Toxapex||Leftovers|Regenerator|banefulbunker,infestation,toxic,recover|Impish|,2,32,,32,|M|||50|]Pikachu||LifeOrb|Static|protect|Timid|2,,,32,,32|F|||50|]Kangaskhan||Kangaskhanite|Scrappy|drainpunch,suckerpunch,fakeout,bodyslam|Adamant|31,5,,,,30|F|||50|]Toxtricity||IronBall|PunkRock|protect,psychicnoise,sludgebomb,overdrive|Modest|32,,1,32,1,|F|||50|]Weavile||FocusSash|Pickpocket|knockoff,protect,fakeout,tripleaxel|Jolly|2,32,,,,32|M|||50|",
+  "entries": [
+   "Pikachu"
+  ]
+ },
+ {
+  "name": "offpool-5",
+  "team": "Tyranitar||ChopleBerry|SandStream|RockSlide,KnockOff,LowKick,Protect|Adamant|18,17,,,,31||||50|]Gliscor||ToxicOrb|PoisonHeal|Tailwind,SwordsDance,HighHorsepower,Protect|Jolly|1,32,,,1,32||||50|]Raichu-Alola||FocusSash|SurgeSurfer|protect|Adamant|2,32,,,,32||||50|]Incineroar||SitrusBerry|Intimidate|FakeOut,FlareBlitz,PartingShot,ThroatChop|Careful|32,2,,,32,||||50|]Garchomp||LifeOrb|SandVeil|RockSlide,Earthquake,DragonClaw,Protect|Jolly|2,32,,,,32||||50|]Gholdengo||ChoiceSpecs|GoodasGold|MakeItRain,ShadowBall,PowerGem,Trick|Timid|2,,,32,,32|N|||50|",
+  "entries": [
+   "Raichu-Alola",
+   "Surge Surfer"
+  ]
+ }
+]

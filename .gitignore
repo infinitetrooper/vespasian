@@ -12,3 +12,5 @@ runs/
 .mypy_cache/
 *.egg-info/
 target/
+# Phase 8: games played against the bot in local mode (decisions.md, "Phase 8 saved games")
+/games/

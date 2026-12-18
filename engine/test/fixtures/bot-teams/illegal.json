@@ -1,0 +1,52 @@
+[
+ {
+  "name": "duplicate-species",
+  "team": "Dragonite||LifeOrb|InnerFocus|dracometeor,superpower,extremespeed,protect|Timid|2,,,32,,32|M|||50|]Dragonite||ChoiceScarf|InnerFocus|dracometeor,superpower,extremespeed,protect|Timid|2,,,32,,32|M|||50|]Rotom|RotomWash|SitrusBerry|Levitate|thunderbolt,hydropump,voltswitch,electroweb|Bold|32,,27,,,7|N|||50|]Golisopod||EjectButton|EmergencyExit|liquidation,leechlife,firstimpression,protect|Adamant|32,28,,,6,|F|||50|]Excadrill||FocusSash|MoldBreaker|highhorsepower,ironhead,protect,swordsdance|Adamant|2,32,,,,32|M|||50|]Glimmora||Glimmoranite|ToxicDebris|sludgebomb,earthpower,powergem,spikyshield|Timid|27,,6,12,1,20|M|||50|",
+  "message": "You are limited to one of each Pokemon by Species Clause."
+ },
+ {
+  "name": "duplicate-item",
+  "team": "Espathra||LifeOrb|SpeedBoost|luminacrash,dazzlinggleam,batonpass,protect|Timid|32,,2,,,32|F|||50|]Grimmsnarl||LifeOrb|Prankster|partingshot,reflect,lightscreen,spiritbreak|Impish|32,,24,,10,|M|||50|]Whimsicott||SitrusBerry|Prankster|moonblast,encore,tailwind,energyball|Timid|2,,,32,,32|M|||50|]Starmie||FocusSash|NaturalCure|icebeam,psychic,hydropump,protect|Timid|2,,,32,,32|N|||50|]Gyarados||Gyaradosite|Intimidate|dragondance,waterfall,protect,crunch|Jolly|,18,13,,3,32|M|||50|]Hippowdon||Leftovers|SandStream|slackoff,stealthrock,stoneedge,highhorsepower|Careful|32,2,,,32,|F|||50|",
+  "message": "You are limited to 1 of each item by Item Clause."
+ },
+ {
+  "name": "unlearnable-move",
+  "team": "Whimsicott||SitrusBerry|Prankster|Vcreate,encore,protect,tailwind|Modest|2,,,32,,32|M|||50|]Tsareena||MiracleSeed|QueenlyMajesty|tripleaxel,tropkick,knockoff,protect|Adamant|28,30,4,,4,|F|||50|]Milotic||Leftovers|Competitive|blizzard,coil,muddywater,recover|Modest|22,,10,16,10,8|F|||50|]Scizor||LifeOrb|Technician|bulletpunch,bugbite,swordsdance,closecombat|Adamant|18,32,,,16,|M|||50|]Glimmora||FocusSash|ToxicDebris|sludgebomb,mortalspin,powergem,spikyshield|Timid|32,,,2,,32|M|||50|]Baxcalibur||Baxcalibrite|ThermalExchange|protect,glaiverush,iceshard,iciclecrash|Jolly|1,32,,,1,32|M|||50|",
+  "message": "Whimsicott's move V-create does not exist in Gen 9."
+ },
+ {
+  "name": "too-many-stat-points",
+  "team": "Rillaboom||MiracleSeed|GrassySurge|woodhammer,grassyglide,uturn,fakeout|Jolly|32,32,32,,,|M|||50|]Toxapex||Leftovers|Regenerator|banefulbunker,recover,infestation,toxic|Bold|32,,4,,30,|M|||50|]Absol||LifeOrb|Justified|protect,suckerpunch,playrough,knockoff|Jolly|32,1,7,,1,25|F|||50|]Gengar||FocusSash|CursedBody|sludgebomb,protect,focusblast,shadowball|Mild|13,,12,11,13,17|F|||50|]Pyroar||Pyroarite|Unnerve|heatwave,fireblast,protect,hypervoice|Modest|,,,32,,32|M|||50|]Farigiraf||SitrusBerry|ArmorTail|nastyplot,psychic,trickroom,hypervoice|Bold|32,,32,2,,|M|||50|",
+  "message": "Rillaboom has 96 total Stat Points, which is more than this format's limit of 66."
+ },
+ {
+  "name": "stat-points-over-32",
+  "team": "Araquanid||MysticWater|WaterBubble|protect,liquidation,lunge,stickyweb|Brave|40,,,,,|M|||50|]Zoroark|ZoroarkHisui|LifeOrb|Illusion|hypervoice,focusblast,bittermalice,protect|Timid|2,,,32,,32|F|||50|]Volcarona||SitrusBerry|FlameBody|ragepowder,strugglebug,heatwave,tailwind|Timid|2,,,32,,32|M|||50|]Rillaboom||MiracleSeed|GrassySurge|woodhammer,uturn,grassyglide,fakeout|Adamant|32,7,5,,22,|F|||50|]Drampa||Drampanite|Berserk|roost,glare,hypervoice,dracometeor|Quiet|22,,12,32,,|M|||50|]Espathra||ElectricSeed|SpeedBoost|batonpass,dazzlinggleam,luminacrash,protect|Bold|32,,20,,9,5|M|||50|",
+  "message": "Araquanid has more than 32 Stat Points in HP."
+ },
+ {
+  "name": "wrong-ability",
+  "team": "Glimmora||FocusSash|WonderGuard|powergem,spikyshield,mortalspin,sludgebomb|Modest|31,,,20,1,14|F|||50|]Rotom|RotomWash|Leftovers|Levitate|protect,thunderbolt,nastyplot,hydropump|Modest|2,,12,18,17,17|N|||50|]Grimmsnarl||LightClay|Prankster|reflect,lightscreen,spiritbreak,partingshot|Sassy|29,,22,,15,|M|||50|]Blaziken||LifeOrb|SpeedBoost|closecombat,overheat,protect,knockoff|Adamant|2,32,,,,32|M|||50|]Gallade||SitrusBerry|Sharpness|leafblade,sacredsword,protect,psychocut|Careful|2,32,,,32,|M|||50|]Meowstic|MeowsticF|Meowsticite|Competitive|thunderbolt,psychic,alluringvoice,protect|Timid|2,,1,29,2,32|F|||50|",
+  "message": "Glimmora can't have Wonder Guard."
+ },
+ {
+  "name": "seven-pokemon",
+  "team": "Grapploct||BlackBelt|Technician|machpunch,protect,stormthrow,payback|Brave|3,32,14,,17,|F|||50|]Aegislash||LifeOrb|StanceChange|shadowsneak,flashcannon,poltergeist,kingsshield|Lonely|8,13,12,,16,17|M|||50|]Farigiraf||SitrusBerry|ArmorTail|hypervoice,nastyplot,trickroom,psychic|Bold|32,,19,15,,|M|||50|]Gholdengo||ChoiceScarf|GoodasGold|makeitrain,shadowball,thunderbolt,trick|Modest|28,,,13,25,|N|||50|]Gyarados||Gyaradosite|Intimidate|protect,crunch,waterfall,dragondance|Jolly|32,18,,,,16|M|||50|]Primarina||Leftovers|LiquidVoice|hypervoice,protect,calmmind,moonblast|Modest|28,,12,24,,2|F|||50|]Pikachu|||Static|thunderbolt|Modest|28,,12,24,,2|F|||50|",
+  "message": "You may only bring up to 6 Pokémon (your team has 7)."
+ },
+ {
+  "name": "three-pokemon",
+  "team": "Metagross||SitrusBerry|ClearBody|meteormash,psychicfangs,bulletpunch,stompingtantrum|Jolly|32,,,,2,32|N|||50|]Politoed||EjectButton|Drizzle|encore,icywind,muddywater,helpinghand|Calm|32,,32,2,,|F|||50|]Floette|FloetteEternal|ChoiceScarf|FlowerVeil|moonblast,trick,dazzlinggleam,lightofruin|Modest|2,,,32,,32|F|||50|",
+  "message": "You must bring at least 6 Pokémon (your team has 3)."
+ },
+ {
+  "name": "duplicate-move",
+  "team": "Maushold|MausholdFour|WideLens|Technician|protect,protect,encore,followme|Jolly|2,32,,,,32|N|||50|]Weavile||FocusSash|Pickpocket|fakeout,tripleaxel,knockoff,protect|Jolly|2,32,,,,32|F|||50|]Espathra||LifeOrb|SpeedBoost|shadowball,luminacrash,protect,dazzlinggleam|Timid|32,,9,,6,19|M|||50|]Blaziken||PsychicSeed|SpeedBoost|protect,closecombat,heatwave,vacuumwave|Adamant|2,32,,,,32|M|||50|]Gallade||ChoiceScarf|Sharpness|sacredsword,leafblade,trick,psychocut|Jolly|24,32,,,,10|M|||50|]Camerupt||Cameruptite|SolidRock|earthpower,protect,fireblast,heatwave|Quiet|32,,2,32,,|F|||50|",
+  "message": "Maushold has multiple copies of Protect."
+ },
+ {
+  "name": "species-not-in-format",
+  "team": "Koraidon|||OrichalcumPulse|collisioncourse|Impish|14,12,15,,16,9||||50|]Corviknight||RockyHelmet|Pressure|BraveBird,Roost,BulkUp,Tailwind|Careful|32,2,,,32,||||50|]Milotic||SitrusBerry|Competitive|Coil,Scald,Recover,Protect|Modest|30,,6,30,,||||50|]Incineroar||ChopleBerry|Intimidate|FakeOut,PartingShot,FlareBlitz,ThroatChop|Sassy|11,14,17,,11,13||||50|]Sinistcha||OccaBerry|Hospitality|RagePowder,MatchaGotcha,LifeDew,Protect|Modest|32,,2,32,,|N|||50|]Archaludon||LifeOrb|Stamina|ElectroShot,DragonPulse,FlashCannon,Protect|Calm|32,,1,2,20,11||||50|",
+  "message": "Koraidon is tagged Restricted Legendary, which is banned by Flat Rules."
+ }
+]
