@@ -1,0 +1,128 @@
+"""The league's trainer on Phase 5's real self-play (vespasian/league/trainer5.py, Trainer5): loop.py's Trainer protocol
+with Phase 5's Frames5 actor, pack5 ring records and the learner in its own process (FastPPOTrainer). These are the
+stand-in trainer's tests (formerly test_standin.py), now run against the real trainer, plus what the real one adds:
+the learner process, the opponent mix inside the real self-play (6.5) and the not-a-number guard through it (6.12).
+
+One short real-engine test, tiny full model on the CPU, one game in flight, lockstep (the learner trains only while
+no game is played, so at most one process is busy at a time): it trains from league training games (generated top-25
+teams, training seeds only), pauses (the bridge stops), and its weights, optimiser state and state survive a restart.
+"""
+from __future__ import annotations
+
+import multiprocessing as mp
+
+import pytest
+import torch
+
+from vespasian.league import model_api, schedule, versions
+
+SEED = 6061
+
+
+def test_ring_hands_out_whole_trajectories():
+    """(Was the stand-in's list ring; the real trainer uses Phase 2's shared-memory ring, with the same rule.)"""
+    from vespasian.selfplay.ring import Ring
+
+    r = Ring.create(1 << 16, mp.get_context("spawn"))
+    try:
+        for k in (3, 4, 5):
+            assert r.put(b"x" * k, k)
+        assert r.backlog() == 12
+        got = r.get(5)                     # whole trajectories until at least 5 decisions
+        assert [n for _, n in got] == [3, 4] and r.backlog() == 5
+    finally:
+        r.close()
+        r.unlink()
+
+
+def test_trainer5_trains_pauses_and_restores(tmp_path):
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    ppo = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=48, gae_lambda=0.95)
+    cfg = model_api.tiny_config()
+    tr = Trainer5(tmp_path, SEED, model_config=cfg, ppo=ppo, pool="top25", max_in_flight=1, device="cpu",
+                  lockstep=True, nan_updates=(1,))
+    tr2 = None
+    try:
+        assert tr.learner.proc.pid is not None and tr.learner.proc.is_alive()      # the learner's own process
+        start = tr.snapshot()
+        assert start["step"] == 0
+        m0 = model_api.build(cfg, seed=0)
+        m0.load_state_dict(start["weights"])
+        assert model_api.weights_sha256(m0) == model_api.weights_sha256(model_api.build(cfg, seed=tr.init_seed))
+        versions.save_version(tmp_path / "V0.pt", m0, version=0, training_step=0, optimizer_state=start["optimizer"])
+        tr.add_opponent(0, tmp_path / "V0.pt")
+        assert tr.paused
+        with pytest.raises(RuntimeError):
+            tr.train_updates(1)
+        tr.resume()
+        r = tr.train_updates(2)        # update 1 (the learner's second) gets an injected NaN: skipped, not counted
+        tr.pause()
+        assert r["updates"] == 2 and r["skipped"] == 1 and r["games"] >= 1
+        assert tr.paused and tr.srv is None
+        st = tr.state()
+        assert st["kind"] == "phase5" and st["trainer"] == "fast"
+        assert st["learner_updates"] == 3 and st["skipped"] == 1
+        assert st["nan_guard"]["triggers"] and len(st["nan_guard"]["triggers"]) == 1        # 6.12 through the learner
+        assert set(st["feed_counts"]) <= {"train_self", "train_past"} and sum(st["feed_counts"].values()) >= 1
+        # only the learner's seat of a past-version game is trained on; both seats of a self-play game (6.5c)
+        tk, fc = st["trajectories_by_kind"], st["feed_counts"]
+        assert tk.get("train_self", 0) == 2 * fc.get("train_self", 0)
+        assert tk.get("train_past", 0) == fc.get("train_past", 0)
+        assert st["schedule_seeds_in_training"] == 0 and st["training_seeds_checked"] >= 3
+        assert all(not schedule.is_schedule_seed(s) for s in tr.teams)          # every team seed a training seed
+        snap = tr.snapshot()
+        assert snap["step"] == 2
+        assert model_api.weights_sha256(snap["weights"]) != model_api.weights_sha256(start["weights"])
+        assert all(bool(torch.isfinite(v).all()) for v in snap["weights"].values() if v.is_floating_point())
+        tr.set_hparams(1.5e-4, 0.005)
+        assert tr.state()["lr"] == 1.5e-4 and tr.state()["entropy_coef"] == 0.005
+        assert tr.learner_hparams() == {"lr": 1.5e-4, "entropy_coef": 0.005, "param_group_lrs": [1.5e-4]}
+        tr2 = Trainer5(tmp_path / "again", SEED + 1, model_config=cfg, ppo=ppo, pool="top25", device="cpu",
+                       lockstep=True)
+        tr2.load(snap["weights"], snap["optimizer"])
+        tr2.restore(st)
+        assert model_api.weights_sha256(tr2.model) == model_api.weights_sha256(snap["weights"])
+        assert model_api.weights_sha256(tr2.snapshot()["weights"]) == model_api.weights_sha256(snap["weights"])
+        assert tr2.state()["mix"] == st["mix"] and tr2.updates == 2
+        s1 = snap["optimizer"]["state"]
+        s2 = tr2.snapshot()["optimizer"]["state"]
+        assert s1 and all(torch.equal(s1[k]["exp_avg"].cpu(), s2[k]["exp_avg"].cpu()) for k in s1)
+    finally:
+        tr.close()
+        if tr2 is not None:
+            tr2.close()
+    assert not tr.learner.proc.is_alive()
+
+
+def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
+    """6.5 in the real self-play: exactly 1 training game in 5 is against a promoted version (the mix's spacing), the
+    frozen version samples trimmed and the learner its full distribution [C4], only the learner's seat of such a game
+    is trained on, and the frozen version's weights are byte-identical after the learner's updates."""
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    ppo = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=160, gae_lambda=0.95)
+    cfg = model_api.tiny_config()
+    tr = Trainer5(tmp_path, SEED + 2, model_config=cfg, ppo=ppo, pool="top25", max_in_flight=1, device="cpu",
+                  lockstep=True)
+    try:
+        start = tr.snapshot()
+        m0 = model_api.build(cfg, seed=0)
+        m0.load_state_dict(start["weights"])
+        meta = versions.save_version(tmp_path / "V0.pt", m0, version=0, training_step=0)
+        tr.add_opponent(0, tmp_path / "V0.pt")
+        tr.resume()
+        while tr.state()["mix_games"]["past"] < 1:
+            tr.train_updates(1)
+        frozen = tr.frozen_models()
+        tr.pause()
+        st = tr.state()
+        assert st["mix_games"]["past"] * 5 <= st["mix_games"]["all"] < (st["mix_games"]["past"] + 1) * 5
+        assert st["feed_counts"].get("train_past", 0) >= 1
+        assert st["trajectories_by_kind"]["train_past"] == st["feed_counts"]["train_past"]
+        assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
+        assert [model_api.weights_sha256(m) for m in frozen.values()] == [meta["weights_sha256"]]
+    finally:
+        tr.close()

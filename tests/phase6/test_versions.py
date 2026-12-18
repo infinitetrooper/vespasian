@@ -5,7 +5,7 @@ STAND-IN backed by Phase 2's thin model (ThinNet); the integration step swaps in
 functions and rebuilds the golden fixture (docs/verification/phase-6.md, "Stand-in model").
 
 model_api:
-    KIND                         the model family's name ("thin-standin" until Phase 5 is merged)
+    KIND                         the model family's name ("full5": Phase 5's model; "thin-standin" before the integration step)
     tiny_config() -> dict        the smallest model (golden fixture, fast tests); standard_config() -> the real size
     build(config, seed) -> torch module with fresh weights made only from the seed (CPU)
     config_of(model) -> dict     the configuration it was built from (JSON-able; includes "kind")
@@ -201,7 +201,7 @@ def test_golden_fixture_plays_a_full_game():
     json.dumps(r)
 
 
-def test_verify_jobs_6_4abc_pass_on_the_stand_in(tmp_path):
+def test_verify_jobs_6_4abc_pass_on_phase5s_model(tmp_path):
     """The verify entry point's jobs for 6.4a-c (versions.run_checks) pass at development size."""
     from vespasian.league import versions
 

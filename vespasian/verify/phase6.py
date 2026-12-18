@@ -6,7 +6,8 @@
         DEV (dev=True): development counts and seeds -> runs/phase-6/dev/verify.json (marked "formal": false; never an
         attempt). `only`: just those ids, merged into DIR/verify.json.
         Refused (Refused, exit 2, nothing run), formal calls only:
-          - while model_api.KIND is the stand-in (Phase 2's ThinNet): the formal checks judge Phase 5's model;
+          - while model_api.KIND is the stand-in (Phase 2's ThinNet; gone since the integration step, the refusal
+            stays as a guard): the formal checks judge Phase 5's model;
           - without calc/manifest.json (Phase 3 writes it only after its whole formal suite passed);
           - without K fixed by Phase 5's check 5.11 (k_fixed() is None);
           - a seed already used in development (this phase's register, Phases 3 and 4's, or the one named by
@@ -27,7 +28,8 @@ How a call works (decisions.md "Made during build", block "Phase 6 (built ahead,
   - Attempts: every formal check's result is appended to runs/phase-6/attempts.json [A1].
   - FORMAL_ONLY: checks that can only be judged at the formal count, on a quiet machine or in a proof run; a
     development call runs their small version and marks the result "info_only" (its numbers are information).
-  - INTEGRATION: checks whose real version needs Phase 5's model or trainer; they run now on the stand-in named.
+  - INTEGRATION: checks that run on Phase 5's model or trainer, and which Phase 5 part each uses (since the
+    integration step; before it they ran on stand-ins, docs/verification/phase-6.md "Integration with Phase 5").
 """
 from __future__ import annotations
 
@@ -123,28 +125,29 @@ LAST = ("6.0a", "6.0b", "6.0c", "reg", "exit")
 # Every check is built. A check another step builds would be listed here and fail loudly as "not built yet".
 NOT_BUILT: dict[str, str] = {}
 
-_SI = "the stand-in model (Phase 2's ThinNet behind vespasian/league/model_api.py, KIND 'thin-standin')"
-_ST = "the stand-in trainer (vespasian/league/standin.py: Phase 2's actor and PPOTrainer, in one process)"
+_M5 = "Phase 5's model (vespasian/model5 FullNet behind vespasian/league/model_api.py, KIND 'full5')"
+_T5 = ("Phase 5's training system (vespasian/league/trainer5.py: Phase 5's actor with the Rust encoder and its "
+       "learner process with FastPPOTrainer)")
+_C5 = "5.12's one-forward-pass counter (vespasian/model5/onepass.py)"
 INTEGRATION = {
-    "6.1d": f"the full 1,000-game check with 5.12's counter after Phase 5 is merged; now {_SI} with Phase 6's counter",
-    "6.3": f"formal (5 checks of 1,000 games) on a Phase 5 checkpoint after integration; now {_SI}",
-    "6.4a": f"re-run on Phase 5's model after integration; now {_SI}",
-    "6.4b": f"re-run on Phase 5's model after integration; now {_SI}",
-    "6.4d": f"golden fixture rebuilt at Phase 5's smallest configuration after integration; now {_SI}",
-    "6.5c": f"asserted in the loop with Phase 5's trainer after integration; now {_ST}",
-    "6.5d": f"re-run on Phase 5's model after integration; now {_SI}",
-    "6.6a": f"the 6.8 proof run's yardsticks (1,000 games each) after integration; now the tiny loop on {_ST}",
-    "6.6b": f"asserted in the loop with Phase 5's trainer after integration; now {_ST}",
-    "6.6c": f"a full 1,000-game yardstick measurement with 5.12's counter after integration; now {_SI}",
-    "6.8": f"the at most 3-hour proof run with Phase 5's trainer after integration; now a tiny loop on {_ST}",
-    "6.9": f"timed formally at K from 5.11 on Phase 5's model, started cool and alone; now arithmetic only ({_SI})",
-    "6.12": f"re-run on Phase 5's trainer after integration; now {_SI} with the Phase 6 guard",
-    "6.13c": f"asserted in the loop with Phase 5's trainer after integration; now {_ST}",
-    "6.13d": f"the 6.8 proof run's ratings after integration; now the tiny loop on {_ST}",
-    "6.15d": "used by Phase 5's learning proofs after integration (they record the fingerprint); now the stand-in "
-             "records the fingerprint of the final schedule only",
-    "6.15e": f"the 6.8 proof run's logged games after integration; now the scripted loop and the tiny loop on {_ST}",
-    "6.15f": f"asserted in the loop with Phase 5's trainer after integration; now {_ST}",
+    "6.1d": f"{_M5}, counted by {_C5} and the league's own ledger; formal: 1,000 games",
+    "6.3": f"{_M5}; formal: 5 checks of 1,000 games on a Phase 5 checkpoint",
+    "6.4a": f"versions of {_M5}",
+    "6.4b": f"versions of {_M5}",
+    "6.4d": f"the golden fixture is {_M5} at its smallest shape, without the opponent-prediction head",
+    "6.5c": f"asserted per game inside {_T5}",
+    "6.5d": f"frozen copies of {_M5} beside its PPO updates",
+    "6.6a": f"the 6.8 run's yardsticks on {_T5}",
+    "6.6b": f"asserted per game inside {_T5}",
+    "6.6c": f"{_M5}, counted by {_C5}; formal: a 1,000-game yardstick measurement",
+    "6.8": f"the loop on {_T5}; formal: the at most 3-hour proof run",
+    "6.9": f"{_M5}; formal: timed at K from 5.11, started cool and alone",
+    "6.12": f"the guard on {_M5}, and the same NaN injections inside Phase 5's PPO trainer (FastPPOTrainer)",
+    "6.13c": f"asserted per game inside {_T5}",
+    "6.13d": f"the 6.8 run's ratings on {_T5}",
+    "6.15d": "Phase 5's learning proofs record the fingerprint; the loop records the final schedule's",
+    "6.15e": f"the scripted loop and the 6.8 run on {_T5}",
+    "6.15f": f"asserted per game inside {_T5}",
 }
 # Judged only at the formal count, on a quiet machine or in a proof run: a dev result is information only.
 FORMAL_ONLY = frozenset({"6.0b", "6.0c", "6.1d", "6.3", "6.6a", "6.6c", "6.8", "6.9", "6.13d"})
@@ -526,7 +529,7 @@ class Phase6:
 
     # ---- 6.3 ------------------------------------------------------------------------------------------------
     def c_6_3(self):
-        from vespasian.league import loop
+        from vespasian.league import loop, model_api
         model = self.model("6.3:model")
         seed = self.seed_for("6.3")
         n, pairs = self.n["same_checks"], self.n["pairs"]
@@ -539,7 +542,8 @@ class Phase6:
                 c["games"] == T["6.3"]["games"] for c in r["checks"])
         else:
             ok = games == n * 2 * pairs     # every game played on its schedule (check_games_against inside)
-        return _res(ok, {**r, "model": self.n["model"], "stand_in": True}, {"games": games}, self.note_dev("6.3"))
+        return _res(ok, {**r, "model": self.n["model"], "model_kind": model_api.KIND, "stand_in": False},
+                    {"games": games}, self.note_dev("6.3"))
 
     # ---- 6.4, 6.5, 6.12 (Part B's jobs) ------------------------------------------------------------------
     def c_6_4a(self):
@@ -563,7 +567,7 @@ class Phase6:
     def c_6_5c(self):
         r = self.from_mod("mix", "6.5", "6.5c")
         return self._with_loop_feed(r, ("train_past",), "only the learner's seat of a past-version game was trained "
-                                                        "on (the stand-in trainer's on_end asserts it per game)")
+                                                        "on (the trainer's on_end asserts it per game)")
 
     def c_6_5d(self):
         return self.from_mod("mix", "6.5", "6.5d")
@@ -833,7 +837,7 @@ class Phase6:
 
     def _loop68(self) -> dict:
         from vespasian.league import loop, model_api
-        from vespasian.league.standin import StandinTrainer
+        from vespasian.league.trainer5 import Trainer5
         from vespasian.train.ppo import PPOConfig
         seed = self.seed_for("6.8")
         d = self.out / "loop68"
@@ -848,7 +852,7 @@ class Phase6:
                                   rating_pairs=self.n["rating_pairs"], max_in_flight=self.n["in_flight"],
                                   pool=T["6.8"]["pool"], model_config=model_api.standard_config(),
                                   round_robin_pairs=self.n["round_robin_pairs"], max_seconds=self.n["loop_seconds"])
-            ppo = None
+            ppo, dev_opts = None, {}
         else:
             cfg = loop.LoopConfig(run_seed=seed, k_updates=self.n["loop_k"], pairs=self.n["loop_pairs"],
                                   eval_pairs=self.n["eval_pairs"], rating_pairs=self.n["rating_pairs"],
@@ -857,8 +861,11 @@ class Phase6:
                                   max_seconds=self.n["loop_seconds"])
             ppo = PPOConfig(lr=cfg.lr, entropy_coef=cfg.entropy_coef, batch_size=self.n["loop_batch"],
                             gae_lambda=0.95)
-        tr = StandinTrainer(d, seed, model_config=cfg.model_config, ppo=ppo, pool=cfg.pool,
-                            max_in_flight=cfg.max_in_flight)
+            # development: the tiny model on the CPU, the learner training only while no game is played (at most one
+            # busy process besides the workers); formal: the standard model on the Mac's GPU, overlapped, as Phase 5
+            dev_opts = {"device": "cpu", "lockstep": True}
+        tr = Trainer5(d, seed, model_config=cfg.model_config, ppo=ppo, pool=cfg.pool,
+                      max_in_flight=cfg.max_in_flight, **dev_opts)
         t0 = time.monotonic()
         try:
             lg = loop.League(d, cfg, tr, progress=_log)
@@ -882,8 +889,9 @@ class Phase6:
             ok = ok and lp["seconds"] <= T["6.8"]["max_hours"] * 3600          # "a run of at most 3 h", exactly
         m = {"judge": j, "ended_by": lp["run"]["ended_by"], "seconds": lp["seconds"], "config": lp["config"],
              "trainer": {k: lp["trainer"].get(k) for k in ("updates", "games", "skipped", "feed_counts",
-                                                            "schedule_seeds_in_training", "mix_games")},
-             "stand_in": True}
+                                                            "schedule_seeds_in_training", "mix_games",
+                                                            "trajectories_by_kind", "kind", "device")},
+             "stand_in": False}
         note = self.note_dev("6.8")
         if note and info_only:
             note += f"; not reached at development scale: {sorted(info_only)}"

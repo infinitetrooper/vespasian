@@ -2,8 +2,8 @@
 games with league models on the real engine. Written before the code (vespasian/league/play.py).
 
 Interface:
-    play.ForwardCounter()            the one-forward-pass counter of the league's games (a stand-in for 5.12's counter
-                                     until Phase 5 is merged; the integration step switches to 5.12's)
+    play.ForwardCounter()            the league's own one-forward-pass ledger (it stood in for 5.12's
+                                     counter until the integration step; since then a second ledger beside 5.12's)
         .forward(keys)               one model forward pass computed one row for each decision key (g, round, side)
         .asked(key, n_options)       the engine asked for this decision (only decisions with more than one option)
         .played(key, row_of_pass)    the action played for `key` came from that pass's row
@@ -90,7 +90,7 @@ def test_teams_for_seeds_are_the_generators_and_repeatable():
 
 
 def test_scheduled_games_on_the_engine_follow_the_schedule_with_one_pass_each():
-    """Two team-swapped pairs, stand-in model against the random bot, one game in flight."""
+    """Two team-swapped pairs, the tiny Phase 5 model against the random bot, one game in flight."""
     from vespasian.league import model_api, play
 
     m = model_api.build(model_api.tiny_config(), seed=9)

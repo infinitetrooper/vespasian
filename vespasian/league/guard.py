@@ -20,6 +20,13 @@
             time; every trigger at or past the 3rd inside the window writes one).
         .triggers   list of trigger times     .alerts   list of alert paths     .events   what each trigger saw
         .to_json() / NanGuard.from_json(d, alert_dir, clock)   the trigger times survive a restart (7.2)
+    trainer_trials(seed, trials=5, config=None, positions=64) -> {...}
+        6.12 in Phase 5's real PPO trainer (vespasian.train.ppo5.FastPPOTrainer, the trainer of the league's learner
+        process): a NaN injected into one update (in the loss: a NaN return; in one gradient: a hook on the value
+        head's first weight), `trials` times each, on Phase 5's model (model_api; tiny unless `config`) and real fixed
+        positions. A trial counts when the bad update is skipped, every weight and the whole optimiser state are back
+        exactly as before it (the last good state: what the learner process then keeps publishing), and the next clean
+        update trains, with every weight finite. Each skip is counted by a NanGuard (simulated clock).
 """
 from __future__ import annotations
 
@@ -169,8 +176,8 @@ class NanGuard:
     def record(self, what: str) -> list:
         """Count one trigger (an update skipped for a non-finite value, its last good state already restored by the
         caller): its time by `clock`, and an alert file when the triggers inside the sliding window reach alert_at.
-        Used by step() and by trainers that skip and restore an update themselves (the league's stand-in trainer:
-        Phase 2's PPOTrainer undoes a non-finite update exactly). -> the triggers inside the window."""
+        Used by step() and by trainers that skip and restore an update themselves (the league's trainer:
+        Phase 5's FastPPOTrainer undoes a non-finite update exactly). -> the triggers inside the window."""
         now = float(self.clock())
         self.triggers.append(now)
         self.events.append({"time": now, "what": str(what)})
@@ -221,6 +228,84 @@ class _Clock:
 
     def __call__(self) -> float:
         return self.t
+
+
+def _opt_equal(a: dict, b: dict) -> bool:
+    sa, sb = a["state"], b["state"]
+    if set(sa) != set(sb):
+        return False
+    for k in sa:
+        if set(sa[k]) != set(sb[k]):
+            return False
+        for name, v in sa[k].items():
+            w = sb[k][name]
+            if torch.is_tensor(v) != torch.is_tensor(w) or (torch.is_tensor(v) and not torch.equal(v.cpu(), w.cpu())) \
+                    or (not torch.is_tensor(v) and v != w):
+                return False
+    return True
+
+
+def trainer_trials(seed: int, trials: int = 5, config: dict | None = None, positions: int = 64) -> dict:
+    """6.12 in FastPPOTrainer (see the module docstring)."""
+    import copy
+
+    from vespasian.league import model_api
+    from vespasian.model5.batch import collate5
+    from vespasian.train.ppo import PPOConfig, Rollout
+    from vespasian.train.ppo5 import FastPPOTrainer
+
+    cfg = dict(config or model_api.tiny_config())
+    arrays = model_api.fixed_arrays(positions, seed % 1_000_003)
+    batch = collate5(arrays)
+    n = len(arrays)
+    g = torch.Generator().manual_seed(int(seed))
+    ns = torch.tensor([int(a.n) for a in arrays], dtype=torch.float32)
+    actions = (torch.rand(n, generator=g) * ns).long()
+    base = {"old_logp": -torch.log(ns), "old_value": torch.rand(n, generator=g),
+            "advantages": torch.randn(n, generator=g), "returns": torch.rand(n, generator=g)}
+
+    def rollout(nan_return: bool = False):
+        r = {k: v.clone() for k, v in base.items()}
+        if nan_return:
+            r["returns"][0] = float("nan")
+        return Rollout(batch=batch, actions=actions.clone(), opp_label=torch.full((n,), -1, dtype=torch.long), **r)
+
+    def finite(m) -> bool:
+        return all(bool(torch.isfinite(t).all()) for t in m.state_dict().values() if t.is_floating_point())
+
+    out = {"trainer": "FastPPOTrainer", "model": model_api.KIND, "config": cfg, "positions": n, "trials": int(trials)}
+    for where in ("loss", "gradient"):
+        m = model_api.build(cfg, seed=seed)
+        tr = FastPPOTrainer(m, PPOConfig(lr=1e-3, entropy_coef=0.01, batch_size=n, gae_lambda=0.95), device="cpu",
+                            seed=int(seed))
+        ng = NanGuard(Path("/nonexistent-alerts-never-written"), clock=_Clock(), window_s=1e12, alert_at=10 ** 9)
+        c = {"ok": 0, "skipped": 0, "restored_exactly": 0, "continued": 0}
+        for _ in range(int(trials)):
+            first = not tr.update(rollout())["skipped"]
+            saved_w = model_api.weights_sha256(m)
+            saved_o = copy.deepcopy(tr.opt.state_dict())
+            handle = None
+            if where == "gradient":
+                w = next(iter(m.value_head.parameters()))
+                handle = w.register_hook(lambda grad: grad * float("nan"))
+            st = tr.update(rollout(nan_return=(where == "loss")))
+            if handle is not None:
+                handle.remove()
+            skipped = bool(st["skipped"]) and st["nonfinite"] > 0
+            if skipped:
+                ng.record(f"{where}: FastPPOTrainer skipped the update")
+            restored = model_api.weights_sha256(m) == saved_w and _opt_equal(tr.opt.state_dict(), saved_o) \
+                and finite(m)
+            st2 = tr.update(rollout())
+            cont = not st2["skipped"] and model_api.weights_sha256(m) != saved_w and finite(m)
+            c["skipped"] += skipped
+            c["restored_exactly"] += restored
+            c["continued"] += cont
+            c["ok"] += bool(first and skipped and restored and cont)
+        c["guard_triggers"] = len(ng.triggers)
+        c["trainer_skipped_updates"] = tr.skipped_updates
+        out[where] = c
+    return out
 
 
 def run_checks(seed: int, out_dir, dev: bool = True) -> list:
@@ -297,7 +382,11 @@ def run_checks(seed: int, out_dir, dev: bool = True) -> list:
     g2 = NanGuard.from_json(g.to_json(), out / "alerts", clock=clock)
     measured["alerts_after_each_trigger"] = alerts_after
     measured["restart_keeps_triggers"] = g2.triggers == g.triggers
+    # the same injections inside Phase 5's real PPO trainer (the league learner's trainer)
+    tt = trainer_trials(seed, trials=M["trials"], config=cfg)
+    measured["ppo_trainer"] = tt
     ok = (all(measured[w]["ok"] == M["trials"] for w in ("loss", "gradient")) and measured["bad_write_refused"]
-          and alerts_after == [0, 0, 0, 1] and measured["restart_keeps_triggers"])
+          and alerts_after == [0, 0, 0, 1] and measured["restart_keeps_triggers"]
+          and all(tt[w]["ok"] == M["trials"] and tt[w]["guard_triggers"] == M["trials"] for w in ("loss", "gradient")))
     return [{"id": "6.12", "pass": bool(ok), "measured": measured,
              "threshold": {"trials": M["trials"], "alert_at": M["alert_at"], "window_s": M["window_s"]}}]

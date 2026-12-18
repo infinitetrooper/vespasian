@@ -11,12 +11,13 @@
     python -m vespasian.verify phase-6 --exit-check   runs/phase-6/ gone and git status clean
 
 In vespasian/verify/phase6.py:
-    CHECK_IDS, TITLES, NOT_BUILT (empty: every check is built), INTEGRATION {id: what its real version waits for and
-    the stand-in it uses now}, FORMAL_ONLY (ids whose dev numbers are information only), Refused, UnknownCheck,
+    CHECK_IDS, TITLES, NOT_BUILT (empty: every check is built), INTEGRATION {id: the Phase 5 part it runs on (before the
+    integration step: the stand-in it used)}, FORMAL_ONLY (ids whose dev numbers are information only), Refused, UnknownCheck,
     run(only=None, out_dir=None, dev=False, run_seed=None) -> (verify, exit_code), register_dev_seed, check_seeds,
     k_fixed() -> int | None (K from 5.11), and the paths DEV_DIR, RUNS_DIR, DEV_REGISTER, DEV_REGISTERS, ATTEMPTS,
     MANIFEST that the tests point elsewhere.
-A formal call is refused (Refused, nothing run) while model_api.KIND is the stand-in, without calc/manifest.json,
+A formal call is refused (Refused, nothing run) while model_api.KIND is the stand-in's (a guard kept after the
+integration step), without calc/manifest.json,
 without K from 5.11, on a reused seed, or when a check's attempts are used up.
 """
 from __future__ import annotations
@@ -73,14 +74,19 @@ def test_every_check_is_built():
         assert callable(getattr(phase6.Phase6, "c_" + cid.replace(".", "_"), None)), cid
 
 
-def test_checks_waiting_for_integration_name_their_stand_in():
-    """A check whose real version needs Phase 5 (the report's "after 5") says so and names the stand-in it uses."""
+def test_checks_on_phase5s_parts_name_them():
+    """A check whose real version needs Phase 5 (the report's "on 5": "after 5" until the integration step) says so
+    and names the Phase 5 part it runs on; none still waits for the integration or names a stand-in."""
     from vespasian.verify import phase6
 
-    for cid, when in report_rows():
-        if "after 5" in when:
+    rows = list(report_rows())
+    assert any("on 5" in when for _, when in rows)
+    for cid, when in rows:
+        assert "after 5" not in when, cid
+        if "on 5" in when:
             assert cid in phase6.INTEGRATION, cid
-            assert "stand-in" in phase6.INTEGRATION[cid], cid
+            assert "Phase 5" in phase6.INTEGRATION[cid] or "5.12" in phase6.INTEGRATION[cid], cid
+            assert "stand-in" not in phase6.INTEGRATION[cid], cid
     for cid in ("6.3", "6.8", "6.9", "6.0b", "6.0c"):
         assert cid in phase6.FORMAL_ONLY, cid
 
