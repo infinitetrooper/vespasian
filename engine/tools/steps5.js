@@ -8,14 +8,15 @@
 //             mismatches}. Each record is replayed alone (engine/src/replay.js: the same seed and packed teams, every
 //             logged choice re-sent in order, refused ones included), with the counters reset before it.
 //
-// What is counted (installCounters; the worker's countSteps option must count exactly this way):
+// What is counted (installCounters, built on engine/src/stepcount.js, the worker's countSteps counter, so both count
+// exactly the same way):
 //   steps        calls of Battle.prototype.commitChoices: one per time the engine moves the battle forward, on any
 //                Battle object (Battle.choose and Battle.makeChoices both step through it, so a copied battle stepped
 //                forward is counted too). makeChoices calls are also reported on their own.
 //   copies       Battle objects made other than the game's own (constructions beyond the first: a construction is
-//                seen through the "gametype" line Battle's constructor writes once, which also catches Battle.fromJSON
-//                and State.deserializeBattle, since both construct a Battle) plus Battle.prototype.toJSON calls (a
-//                battle serialised to be copied). fromJSON calls are also reported on their own.
+//                seen through the constructor's first '|t:|' log line, which also catches Battle.fromJSON and
+//                State.deserializeBattle, since both construct a Battle) plus Battle.fromJSON and
+//                Battle.prototype.toJSON calls (as stepcount.since counts them).
 // A replay that steps a different number of times than the live game did means the live game moved the engine for
 // something other than the choices it played (a look-ahead); 5.12b compares the two counts game by game.
 //
@@ -31,37 +32,42 @@ const {Battle} = require('pokemon-showdown/dist/sim/battle');
 
 let installed = null;
 
-/** Wraps Battle's step and copy points once per process; returns the live counters object. */
-function installCounters(B = Battle) {
+/** The live counters, built on engine/src/stepcount.js (the worker's countSteps counter) so the live game and its
+ * replay are counted by one and the same code; makeChoices calls are wrapped here as well (reported on their own). */
+function installCounters() {
 	if (installed) return installed;
-	const c = {commitChoices: 0, makeChoices: 0, constructed: 0, toJSON: 0, fromJSON: 0};
-	const P = B.prototype;
-	const wrap = (obj, name, key, pred = null) => {
-		const orig = obj[name];
-		if (typeof orig !== 'function') throw new Error(`steps5: Battle has no ${name}`);
-		obj[name] = function (...args) {
-			if (!pred || pred(args)) c[key]++;
-			return orig.apply(this, args);
-		};
+	const sc = require('../src/stepcount');
+	const k = sc.install();
+	let makeChoices = 0;
+	const P = Battle.prototype;
+	const orig = P.makeChoices;
+	if (typeof orig !== 'function') throw new Error('steps5: Battle has no makeChoices');
+	P.makeChoices = function (...args) {
+		makeChoices++;
+		return orig.apply(this, args);
 	};
-	wrap(P, 'commitChoices', 'commitChoices');
-	wrap(P, 'makeChoices', 'makeChoices');
-	wrap(P, 'toJSON', 'toJSON');
-	wrap(P, 'add', 'constructed', args => args[0] === 'gametype');
-	wrap(B, 'fromJSON', 'fromJSON');
-	installed = c;
-	return c;
+	const get = f => ({get: f, enumerable: true});
+	installed = Object.defineProperties({}, {
+		commitChoices: get(() => k.steps),
+		makeChoices: get(() => makeChoices),
+		constructed: get(() => k.constructed),
+		toJSON: get(() => k.toJSON),
+		fromJSON: get(() => k.fromJSON),
+	});
+	return installed;
 }
 
 function snapshot(c) {
 	return {...c};
 }
 
-/** The counts between two snapshots of one game played alone (its own battle is the one construction allowed). */
+/** The counts between two snapshots of one game played alone (its own battle is the one construction allowed). copies
+ * is stepcount.since's: (constructed - 1) + fromJSON + toJSON. */
 function countsBetween(before, after) {
 	const d = k => after[k] - before[k];
 	return {steps: d('commitChoices'), makeChoices: d('makeChoices'), constructed: d('constructed'),
-		fromJSON: d('fromJSON'), toJSON: d('toJSON'), copies: Math.max(0, d('constructed') - 1) + d('toJSON')};
+		fromJSON: d('fromJSON'), toJSON: d('toJSON'),
+		copies: Math.max(0, d('constructed') - 1) + d('fromJSON') + d('toJSON')};
 }
 
 function replayOne(record) {

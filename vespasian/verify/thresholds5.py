@@ -76,7 +76,12 @@ THRESHOLDS = MappingProxyType({
     "5.12d": _ro({"max_search_hits": 0}),
     # ---- added during the plan: the Rust-frame path and the learner speed-up ---------------------------------
     "5.13": _ro({"decisions": 20_000, "max_differences": 0, "min_pairs": 5_000}),
-    "5.14": _ro({"updates": 20, "positions": 1000, "tolerance_fp32": 1e-4, "tolerance_half": 1e-2}),
+    # 5.14: GPU full precision <= 1e-4 over 20 updates; half precision proven on the CPU (fp16 autocast, float16, full
+    # model, batch 1,024, 5 updates) with every statistic, weight and output exactly equal; GPU fp16 information only
+    # (the orchestrator's second decision of 2026-12-18, decisions.md "Phase 5 B: 5.14 at half precision is proven
+    # exact on the CPU").
+    "5.14": _ro({"updates": 20, "positions": 1000, "tolerance_fp32": 1e-4, "half_device": "cpu", "half_model": "full5",
+                 "half_batch": 1024, "half_updates": 5, "half_tolerance": 0.0, "half_gpu": "information_only"}),
     # ---- standing rules ------------------------------------------------------------------------------------------
     "c9": _ro({"max_mean_share": 0.5}),
     "curves": _ro({"information_only": True}),

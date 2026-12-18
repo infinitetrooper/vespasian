@@ -152,20 +152,30 @@ def attempt_config5(d=None) -> dict:
 
 
 def arch_of(cfg: dict) -> dict | None:
-    """The width/depth overrides of a menu configuration (None = the model's DEFAULT_ARCH)."""
-    a = {k: cfg[k] for k in ("width", "depth") if cfg.get(k) is not None}
+    """The width/depth overrides of a menu configuration as part A's model arch ({"width", "layers"}: the menu's
+    "depth" is the model's number of transformer layers); None = the model's DEFAULT_ARCH."""
+    a = {}
+    if cfg.get("width") is not None:
+        a["width"] = int(cfg["width"])
+    if cfg.get("depth") is not None:
+        a["layers"] = int(cfg["depth"])
     return a or None
 
 
 def model_params(arch: dict | None) -> int:
-    from vespasian.model5.net import make_model5
+    from vespasian.model5.net import arch_param_count
 
-    return int(make_model5(seed=0, arch=arch).param_count())
+    return int(arch_param_count(arch))
 
 
 def check_model_size(arch: dict | None) -> int:
+    from vespasian.model5.net import ArchError
+
     lo, hi = T["5.1a"]["min_params"], T["5.1a"]["max_params"]
-    n = model_params(arch)
+    try:
+        n = model_params(arch)
+    except ArchError as e:
+        raise RunConfigError(f"model shape {arch} is not allowed: {e}") from None
     if not lo <= n <= hi:
         raise RunConfigError(f"model size {n:,} parameters with {arch} is outside 4.5-5.5M ({lo:,}-{hi:,}) [B6]; "
                              f"width and depth may change only within that size")
@@ -231,9 +241,9 @@ def mix_report(counters: dict) -> dict:
 
 # ------------------------------------------------------------------------------------------------- teams
 class StreamTeams:
-    """A team source for Phase 2's programs (TrainProgram reads teams[i] twice per game): every access returns the
-    next team of a TeamStream, so every training game gets two fresh teams from the Phase 4 generator. Each issued
-    team's species are kept, and checked against the hold-out as they are issued (5.9a)."""
+    """A team source for the actor's programs (part B's team-source hook: TrainProgram calls teams(2) once per game):
+    every call returns the next k teams of a TeamStream, so every training game gets two fresh teams from the Phase 4
+    generator. Each issued team's species are kept, and checked against the hold-out as they are issued (5.9a)."""
 
     def __init__(self, stream: TeamStream, held_out=None):
         self.stream = stream
@@ -241,16 +251,16 @@ class StreamTeams:
         self.species: list[list[str]] = []
         self.lock = threading.Lock()
 
-    def __len__(self) -> int:
-        return 1 << 30
-
-    def __getitem__(self, i) -> str:
-        t = self.stream.next()
-        if self.held_out:
-            assert_no_holdout([t["species"]], self.held_out)
-        with self.lock:
-            self.species.append(t["species"])
-        return t["packed"]
+    def __call__(self, k: int) -> list[str]:
+        out = []
+        for _ in range(int(k)):
+            t = self.stream.next()
+            if self.held_out:
+                assert_no_holdout([t["species"]], self.held_out)
+            with self.lock:
+                self.species.append(t["species"])
+            out.append(t["packed"])
+        return out
 
     def counts(self) -> dict:
         c = Counter(s for sp in self.species for s in sp)
