@@ -173,6 +173,13 @@ class ProtocolNarrowing {
 			const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
 			if (slot) this.fraction.set(slot[1], 0.1);
 		}
+		if (cmd === '-start' && /^(move: )?Encore$/.test(parts[3] || '')) {
+			// Champions' Encore replaces a queued move with the encored one (queue.changeAction): an order pair whose
+			// second Pokémon is encored before it moves is seen only if its move did not change, which the bot knows
+			// for its own Pokémon (its choice) and not for the opponent's
+			const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
+			if (slot) for (const o of this.pendingOrder) if (o.ySlot === slot[1] && o.seen === undefined) o.encored = true;
+		}
 		if (this.turnLines && cmd !== 'turn') this.turnLines.push(line);
 		if (cmd === 'upkeep') this._commitOrders();
 	}
@@ -206,6 +213,7 @@ class ProtocolNarrowing {
 			const mSlot = hiddenFirst ? ySlot : slot;
 			const hiddenIndex = hiddenFirst ? ev.k : yCtx.k;
 			this.pendingOrder.push({ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
+				yHint: ySlot.slice(0, 2) === this.viewer ? this.ownMoves.get(ySlot) || null : null,
 				aPrio: aMove ? actionPriority(aCtx, aMove, this.fraction.get(slot) || 0) : null, hiddenFirst, input,
 				hiddenIndex, hSlot, mSlot});
 		}
@@ -235,6 +243,14 @@ class ProtocolNarrowing {
 			if (o.ySlot !== pend.slot || o.yK !== pend.k || o.seen !== undefined) continue;
 			if (!valid) { o.seen = false; continue; }
 			if (o.aPrio === null) { // the first Pokémon's move was not shown
+				o.seen = false;
+				this.ordersUnknown++;
+				continue;
+			}
+			// the second Pokémon must use the move it had queued when the first moved (the training path compares the
+			// queue's move with the one used)
+			if (o.yHint && o.yHint !== pend.move) { o.seen = false; continue; }
+			if (o.encored && !o.yHint) { // an opponent's queued move before Encore changed it is not shown
 				o.seen = false;
 				this.ordersUnknown++;
 				continue;
