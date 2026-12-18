@@ -428,7 +428,9 @@ class Phase7:
         for j in self.jobs:
             if j["seconds"] <= long_s:
                 continue
-            own = [x for x in lines if x.get("check") == j["name"]]
+            # only this call's lines for this job (the file is appended to by every call into the same folder)
+            own = [x for x in lines if x.get("check") == j["name"] and x.get("run_seed") == self.run_seed
+                   and j["started"] - 5 <= float(x.get("time", 0)) <= j["ended"] + 5]
             ok, why = watched_window(own, j["started"], j["ended"], gap)
             checked.append({"job": j["name"], "seconds": j["seconds"], "lines": len(own), "ok": ok})
             if not ok:
