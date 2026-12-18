@@ -296,3 +296,57 @@ Parts A (`wip/phase-8-inputs`), B (`wip/phase-8-showdown`) and C (`wip/phase-8-b
 | 8.4a replay: Showdown logs a locked charging move's second turn as `move electroshot`, which is refused when replayed; 2 of 25 games lost the rest of the game and showed false differences | the same 25 games | the replay retries that choice in the index form the player sent (`move 1`) and counts it; replay errors and records left over now fail 8.4a; test "a logged charging move (second turn) replays in the index form the player sent" |
 | A game's `result.json` can be written a moment after the stand-in sees the game end (the bot may be inside a decision) | `test_standin8` failed once on the loaded machine | the test and verify wait (up to 60 s) for every game's `result.json` before stopping the session |
 | A game result that cannot be read was counted as a draw | self-review | counted as "unknown", left out of the win rate, and shown |
+| After a stand-in run that left a battle with `/leave` (the server keeps that battle open), the next stand-in run under the same name was put back into it by the server and reported it as one of its own games (ended "error"); 8.10b then saw an open-sheet game among its denied-sheet games | the development `verify phase-8 --dev` call (seed 815207) | the stand-in ignores a battle that was already under way when its game began; test `test_a_game_left_earlier_is_not_reported_by_the_next_standin_run` |
+
+### 8.4 by hand at the join (development seeds; information, not a check result)
+
+- **Local-server games (8.4a's way).** 25 games through the real local server against the stand-in (session and stand-in seed 81502), each replayed in the engine from the server's own log and compared decision by decision, after the fixes above: 306 positions with more than one option, 293 identical, 13 different: 6 `illusion`, 7 `both`, 0 `unshown-queued-move`, **0 `other`**. Every game replayed to its end (0 replay errors, 0 records left over).
+- **Engine games (8.4c's way, formal size).** 2,000 open-sheet positions with non-view lines mixed in (1,500 from generator teams, seed 81510; 500 from Illusion teams, seed 81511): 1,924 identical, 76 different: 66 `illusion`, 4 `unshown-queued-move`, 6 `both`, **0 `other`**; 0 narrowing errors. As the user decided, 8.4c stays failing on these 76 until Phase 3's fix.
+
+### The fast suite and the development verify call (2026-12-18, shared machine)
+
+- **Fast suite, 2 processes, one suite at a time** (Phase 5's development deselects; load average 40-140 from the other worktrees' runs):
+  - pytest: every test passed (2,182 s).
+  - Node (`--test-concurrency=2`): 420 tests, 413 pass, 1 skipped, 6 fail (1,130 s). The 6 are Phase 3's own unfinished checks (3.1c, 3.13b x2, 3.8 x3), the same 6 as at the start. **Every Phase 8 test passes.**
+  - Phase 0's script: pass. `cargo test` in `calc/`: every test passed (already built).
+  - Total 3,313 s against the 5-minute target: the time is information only on a loaded machine; `reg` judges it at the formal run.
+- **`python -m vespasian.verify phase-8 --dev`, run seed 815207** (registered in both `seeds-dev.jsonl` files; the model is V0 from the stand-in source; 8.7a and 8.7b are not run in a development call): **30 pass, 5 fail, 0 error, 0 "not built yet"**. The five:
+  - **8.4a**: 20 positions from 2 local-server games, 18 identical; the 2 different are both cause `illusion`, 0 `other`. Expected: the user's decision 1, until Phase 3's fix.
+  - **8.4c**: 200 open-sheet positions (150 generator, 50 Illusion teams), 194 identical; the 6 different are all cause `illusion`, 0 `other`. Expected, as above.
+  - **8.2b**: the 2 development games had no Mega Evolution decision (every other kind was seen). This can only be judged at the formal count (20 games).
+  - **reg**: only the 6 known Phase 3 Node reds (as above); pytest 719 passed in that run.
+  - **8.10b**: one bug of ours. The stand-in reported an earlier game it had left as a denied-sheet game (see "Bugs found and fixed at the join"). After the fix, a second development call (run seed 815208, `--only 8.8c,8.10b,8.10a`) passed all three. The denied-sheet game was played to its end (a loss), flagged closed-sheet and off-training everywhere, counted apart (open-sheet: 3 games, 2 won; closed-sheet: 1 game, 0 won), and never given the hidden sheet.
+  - The fast suite inside that call took 2,831 s (information only, as above).
+
+### Self-review of the places where a bug would be silent
+
+What was checked, and what was fixed:
+
+- **Wrong numbers.**
+  - The cause counts always add up to the differing positions (asserted in `bot_pipeline.test`).
+  - 8.4c's two parts add up to its count (three quarters generator, one quarter Illusion), and `--max-positions` stops each part exactly there.
+  - 8.4a now fails on replay errors and on records left over, so a game cut short can no longer look clean (fixed).
+  - `unmarked_facts` is counted from the fact text the model was given; new test: 0 on real facts, and a planted unmarked fact is counted.
+  - Win rates: open and closed games are counted apart. A result that cannot be read was counted as a draw and is now "unknown" (fixed; `test_results8.py`).
+  - The decision record's hashes are `decisionRecord()`'s (test).
+  - The win-chance number and its rounding are part C's tests, unchanged.
+- **The hidden sheet.**
+  - Closed sheets: no opponent `|showteam|` reaches the bot, and every opponent item, ability and move it holds was shown in a line. Two leaks of guessed information were found and fixed (the default ability; tags read from other Pokémon's lines).
+  - Open sheets: the opponent's nature is removed before anything reads it (8.9b's test, unchanged), and `natureFiltered` is checked per decision.
+  - The `--record-inputs` file (the bot's own view, for naming a difference) is written only in a development verify call's main session, into its own local folder. It is never sent, and the product commands never set it.
+- **Passwords and login tokens.**
+  - The password is read from the environment or the keychain, given to the client through its environment only, and deleted from it at start-up. It goes into one POST to the login server the client was given (a local stub in every test).
+  - The login server's signed assertion is now replaced by `<assertion not recorded>` in every file the client writes (fixed; test).
+- **Local-only networking.**
+  - The brain refuses any address but 127.0.0.1 / ::1.
+  - The client connects to the brain on 127.0.0.1.
+  - The server, the page and the login stub bind 127.0.0.1 on ports chosen at start.
+  - The server refuses outgoing HTTP to any other host.
+  - Every run in this step was a `LocalSession` or an engine-only harness. Nothing connected to the real Showdown server, and nothing used a port it did not open.
+  - 8.11a-c measure all of this in every verify call.
+
+### What is left for later steps (not this one)
+
+- When Phase 6 is merged: re-point `vespasian/bot/models.py` to Phase 6's version store and golden fixture (`SOURCE = "league"`), then re-run 8.1c and the fast suite.
+- After Phase 3's fix of the two hidden-information leaks (user decision 1): 8.4a and 8.4c should then show 0 differences of any cause.
+- The formal `verify phase-8` on `main` after Phases 3-6 have passed, then 8.7a on a quiet machine, then the report's results columns.

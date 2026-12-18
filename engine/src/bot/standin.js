@@ -122,6 +122,7 @@ async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, 
 function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt, timer, name, gameTimeoutMs}) {
 	return new Promise((resolve, reject) => {
 		const rooms = new Map();    // battle room -> state
+		const foreign = new Set();  // battle rooms that were already under way (not this game's)
 		const results = [];
 		let setRoom = null;          // the best-of room (Bo3)
 		const bo3 = /bo3$/.test(format);
@@ -174,7 +175,14 @@ function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt, 
 				return;
 			}
 			if (!room.startsWith('battle-')) return;
+			if (foreign.has(room)) return;
 			let st = rooms.get(room);
+			if (!st && lines.some(l => l.startsWith('|turn|') || l.startsWith('|win|') || l === '|tie')) {
+				// a battle already under way when this game began: the server puts a returning name back into the
+				// battles it still has a seat in (an earlier run that left with /leave). Not this game's; ignored.
+				foreign.add(room);
+				return;
+			}
 			if (!st) {
 				st = {game: blankGame(room, format), done: false, refused: new Set(), answered: null, last: null, side: null,
 					botSide: null, kindState: {turnActions: new Set(), preview: false, afterFaint: false, inTurn: false, counted: false},

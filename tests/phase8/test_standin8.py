@@ -151,3 +151,15 @@ def test_server_game_inputs_identical_to_training(session):
     assert r.returncode == 0, r.stderr[-2000:]
     rep = json.loads(r.stdout.splitlines()[-1])
     assert rep["positions"] > 0 and rep["identical"] == rep["positions"], rep["differences"][:3]
+
+
+def test_a_game_left_earlier_is_not_reported_by_the_next_standin_run(session):
+    # found by `verify phase-8 --dev`: after a run that left a battle with /leave (the server keeps the battle open),
+    # the next stand-in run under the same name is put back into that battle by the server and reported it as one
+    # of its own games (ended "error"), so 8.10b saw an open-sheet game among its denied-sheet games
+    (left,) = standin(session, "--leave-at", 2)
+    assert left["ended"] == "left"
+    games = standin(session, "--deny-sheets")
+    assert [g["room"] for g in games] != [] and left["room"] not in [g["room"] for g in games], games
+    (g,) = games
+    assert g["ended"] in ("win", "tie") and _result(session, g["room"])["sheets"] == "closed"
