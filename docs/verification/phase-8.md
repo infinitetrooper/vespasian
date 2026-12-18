@@ -262,7 +262,10 @@ Setup on 2026-12-18 (built ahead; shared machine, load from Phase 3's formal run
 
 - `pnpm install --offline --frozen-lockfile` with the project store (177 packages reused, 0 downloaded); `uv sync --offline` (torch 2.15.0; the Mac's GPU available).
 - Calculator add-on built with `cargo build --release --locked --offline -j 2` into `.cache/cargo-target-p8` (56 s) and copied to `calc/target/release/vespasian_calc.node`; its embedded build hash equals the source's (`2bbb0621e1411597…`); the calculator's source untouched. Encoder add-on built with `python -m vespasian.rsenc.build -j 2` (20.6 s), hash checked.
-- Fast suite (one process at a time, before any Phase 8 code): see "Green start" below.
+- **Green start** (the existing fast suite on this branch, one process at a time, Phase 5's development deselects; the machine loaded by Phase 3's formal run, so the times are long):
+  - pytest: rc 0, every test passed (1,398 s). Started before `tests/phase8/` existed.
+  - Node (`node --test --test-concurrency=1 engine/test`): 408 tests, 382 pass, 25 fail, 1 skipped (1,578 s). Of the 25: 19 are this phase's new tests (expected, below); 6 are Phase 3's own unfinished checks (3.1c, 3.13b x2, 3.8 x3), the same 6 red on `wip/phase-5`. **They are not ours** and wait on Phase 3's formal pass.
+  - `tools/phase0/verify_phase0.py`: pass. `cargo test` in `calc/` (`--offline -j 1`): every test passed (99 s).
 - **The tests written first fail now, as they should** (2026-12-18, one process):
   - `tests/phase8/`: 87 tests; 86 fail (the modules `vespasian.bot.*`, `vespasian.verify.phase8` and `thresholds8` do not exist yet, and `verify` has no `phase-8` command). The 1 that passes, `test_report_lists_every_plan_check`, checks this document only: every plan check 8.1-8.12 has a row in "Every check", with no repeated id.
   - `engine/test/bot_*.test.js`: 20 tests; 19 fail (`engine/src/bot/` and `engine/src/harness/bot_inputs.js` do not exist yet). The 1 that passes checks the team fixtures themselves against Showdown's validator (10 legal accepted, 10 illegal rejected with their recorded messages, 5 off-pool legal).
