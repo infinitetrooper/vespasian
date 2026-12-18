@@ -272,3 +272,97 @@ Branch `wip/phase-5-model` (worktree `.cache/worktrees/p5-model`, from `wip/phas
 | 5.2a | alone vs inside 512: 1.5e-06 (fp32, CPU), 9.4e-04 (fp16 autocast, the Mac's GPU) |
 
 **Speed (information only: the machine and its GPU were shared with Phase 3's formal run and other agents' benchmarks).** At 512 positions, fp16 autocast on the Mac's GPU, eager: one training step with the prediction head about 1.25–1.35 s (about 400 samples per second; trunk about 0.7 s of it, policy heads about 0.27 s, prediction heads about 0.35 s); inference about 0.31–0.34 s (about 1,500–1,600 positions per second). Phase 2's ThinNet (width 128, 3 layers, 13 tokens) took 0.19 s per training step in the same conditions. `torch.compile` works (after merging the embedding lookups, see decisions.md) but on this PyTorch (2.15) its training step was slower (about 2.4 s) and its inference slightly faster (about 0.28 s); which mode the learner uses is part B's call, proved by 5.14. If the quiet-machine benchmark shows the learner cannot keep up, model-side options are: narrower option scorers and prediction head (they are about 45% of a training step), and packing fact rows without padding (same numbers; a smaller gain, since turn-only batches were only about 5% faster).
+
+## Merge of parts A, B and C, and development results (built ahead, 2026-12-18)
+
+All three parts are merged into `wip/phase-5` (part branches `wip/phase-5-model`, `wip/phase-5-rustpath`, `wip/phase-5-runs`; their worktrees were removed, the branches kept). The only conflict was the decisions.md block (both sides' rows kept). Nothing was pushed and `main` was not touched. Nothing formal, timed or proof-of-concept was run. Every run below used at most 2 game workers or test processes, waited until no `runs/QUIET-*` file and no benchmark process existed, and used registered development seeds (52120–52122, 52130–52133 in `runs/phase-5/seeds-dev.jsonl`, the main checkout's register included).
+
+### What the merge had to join (each logged in decisions.md, block "Phase 5", rows "Phase 5 merge: …")
+
+- **Check 5.14 in `verify`** now follows the decision recorded on part B's branch: full precision on the Mac's GPU within 1e-4 (formal: full model, batch 8,192, 20 updates, outputs on 1,000 positions), and fp16 autocast on the CPU exactly equal (formal: batch 1,024, 5 updates). The GPU's half-precision numbers are information only. `thresholds5.py` pins the new marks.
+- **The attempt menu's "depth" is the model's number of layers.** Part C named it `depth` (the plan's word), part A `layers`; before the fix, any depth on the menu crashed the attempt command. A model shape that cannot be built is now refused cleanly (exit 2), like a size outside 4.5–5.5M.
+- **Training teams go through part B's team-source hook.** Each training game takes the next two teams of the `teams5.js` stream, and the hold-out is checked on every team as it is issued.
+- **One engine-step counter.** The replay side of 5.12b/c (`engine/tools/steps5.js`) now counts with the worker's own counter (`engine/src/stepcount.js`), so the live game and its replay are counted by the same code.
+- **The one-pass counter (5.12a)** reads the decision keys the actor puts on every batch (`batch["_keys"]`); no change was needed.
+
+### Bugs found and fixed in the merge (wrong results no single part's tests could see)
+
+| Where | What was wrong | Fix and proof |
+|---|---|---|
+| `verify phase-5`'s 5.1i (part C) | It compared the legal count with the number of *names* of the option table (always 2), so it failed 543 of 600 dev decisions on correct frames. A count alone would also have missed two options swapped in order. | It now counts the used rows and compares the option rows (and the slot options they point to) with the answer key, Python's encoder on the same observation and legal list. Dev: 600 decisions (554 turns, 46 team previews, 37 forced), 0 mismatches. A test plants a wrong count and two swapped legal choices; both fail it (`tests/phase5/test_merge5.py`). |
+| Attempt menu (parts A + C) | `depth` never reached the model (crash, exit 1 instead of a clean refusal). | `run5.arch_of` maps depth to layers; test in `test_merge5.py`; `test_verify_cli5`'s width refusal now passes. |
+| 5.11 on a development log (part C) | A development full-pool run (minutes long) could not exercise K's arithmetic at all (the log is shorter than the hour K is measured over). | A development run computes the arithmetic over its last 60 s and says so; `record_k` refuses any result not measured over the full hour. Dev: 12 updates in the last 60 s of training time × 2 = 24, checked by hand against the log. |
+
+### Tests
+
+- Phase 5's own tests: 95 Python tests (`tests/phase5`, including `test_merge5.py`, 6 new tests) and 8 Node tests (`teams5`, `steps5`, `stepcount`): all pass. The after-merge tests all pass: the ring test of `test_frames5_bridge`, all of `test_learner5`, and `test_onepass5`'s replay test.
+- The whole fast suite (the development `reg` of `verify phase-5 --dev`, 2 processes): Python 619 passed, 15 deselected (the tests that start 8 or 4 game workers; they run in the formal `reg` on a free machine), 6 min; Node 388 tests, 381 pass, 1 skipped, 6 fail, 3 min 19 s; Phase 0's script passes; the calculator's Rust tests pass. The 6 Node failures are exactly Phase 3's unfinished checks (3.1c, 3.13b × 2, 3.8 × 3), expected until Phase 3 finishes. Everything Phase 5 owns is green.
+
+### `verify phase-5 --dev` (run seed 52130; development counts, 2 workers)
+
+| Check | Development result |
+|---|---|
+| 5.0a, 5.0b, 5.0c | pass (frozen settings and caching off asserted; dev seeds registered; progress lines) |
+| 5.1a | pass: 5,014,343 parameters; the description table [933, 1024] is a buffer |
+| 5.1b, 5.1c | pass: 12 + 1 + 7 tokens; the first block receives [96, 20, 224] |
+| 5.1d | pass: slot a + slot b + interaction equals the scores exactly; 8 team previews, all with 90 options |
+| 5.1e, 5.1f | pass: illegal probability exactly 0; largest sum error 2.2e-16 |
+| 5.1g | pass: largest probability change after shuffling 9.4e-8 (96 of 96 inputs moved) |
+| 5.1h | pass |
+| 5.1i | pass: 600 decisions, 0 mismatches against the answer key |
+| 5.2a | pass: alone vs inside 512: 1.4e-6 (CPU), 1.7e-6 (GPU), 8.8e-4 (GPU, fp16) |
+| 5.2b | pass: 3,768 requests through the real bridge, 0 wrong, crossed, duplicated or lost |
+| 5.12a | pass: 483 decisions (315 learner, 99 frozen-opponent, 69 evaluation), exactly 1 forward pass each, every action drawable from its pass |
+| 5.12b, 5.12c | pass: 4 games, 0 step differences against the replay; 0 battle copies; 0 simulator damage calls |
+| 5.12d | pass: 0 search hits; the planted control is found |
+| 5.13 | pass: 586 decisions, 524 paired rounds, 0 differences from the answer key |
+| 5.14 | pass at dev size: GPU fp32 (batch 256, 3 updates) largest difference 1.4e-5; CPU fp16 (batch 128, 2 updates, 2 threads, 54 s) exactly 0 |
+| reg | fails only on Phase 3's 6 expected Node reds (above) |
+| 5.3a–c, 5.4 | not run here: Sonnet work by the user's split. Command for the Sonnet step: `python -m vespasian.verify phase-5 --dev --only 5.3a,5.3b,5.3c,5.4` |
+
+Not run in a development call: `exit` (it is the last step of the formal phase).
+
+### `verify phase-5-attempt 1 --dev` (seed 52131; 2.5 minutes of training, 2 workers, batch 512)
+
+Ran end to end in 3 min. 27 updates, 13,824 decisions trained, no error. 5.5a/5.5b fail as expected after 2.5 minutes (they need hours): vs random 14 of 16 (87.5%), vs max-damage 1 of 16. Every other row passes at its tiny count: the snapshot mix 141 of 707 games = 19.9% (target 20% ± 2); the 3 held-out species (Sinistcha, Volcarona, Milotic, seed recorded) appeared 0 times in 1,414 training teams while all 22 trained species appeared; 5.8a's label test 296 of 296 labels right (replayed with Showdown); calibration gap 0.042; no non-finite number; entropy ≥ 2.8 nats; p1's score 46.8% (566 games); 5.9b's names-hidden games really had names hidden (every frame); prediction accuracy 5% → 12.5% beside the most-common-action baseline 4–6%; c9 share 0.32; the curves file written; progress lines every minute.
+
+### `verify phase-5-fullpool 1 --dev` (seed 52133; 2.5 minutes, full pool)
+
+Ran end to end in 3 min: 28 updates; vs random 15 of 16; c9 share 0.14; 5.11's arithmetic on the dev log: 12 updates in the last 60 s × 2 = 24 (checked by hand; a development K is never recorded). 5.10b fails as it must in a development call: no 5.5 attempt has passed, so "the same settings passed both" cannot hold.
+
+### Learner speed-up (5.14) on the merged code, and the learner-speed risk
+
+Identity on the merged code, full model, real Rust-frame positions (information beyond 5.14's dev call): GPU full precision, batch 1,024, 10 updates (seed 52120): fast vs reference 1.8e-7 (statistics), 2.9e-6 (weights), 1.5e-5 (outputs), within 1e-4. Part B's CPU half-precision proof (batch 1,024, 5 updates, seed 52113) was exactly 0.
+
+Speed on the loaded machine (information only; full model, fast trainer, batch 8,192, fp16 autocast on the Mac's GPU, seed 52121):
+
+| Setting | Seconds per update | Samples per second |
+|---|---|---|
+| As decided, eager (compile off) | 29.6 | 270 |
+| With `torch.compile` (the formal profile's setting, B6) | 64.0 | 127 |
+| Minibatch 1,024 instead of 512 (changes learning; not adopted) | 35.9 | 224 |
+| Part B's reference trainer at the same size (earlier, same kind of load) | 36.5 | 220 |
+
+**The risk, in plain English.** The learner trains on every decision the games make, and the games wait when the learner falls behind. So the whole system can only make about as many decisions per second as the learner can train on. 5.3a needs at least 456 decisions per second with the learner running (0.70 × E₀). Phase 0's learner figure L0 = 651.9 was measured with a stand-in model; the real full model trained here at about 270 positions per second (eager) on a busy machine, and part A measured about 400 per second at a smaller batch. If the quiet machine does not at least double this, 5.3a will fail. The quiet-machine benchmark decides; nothing about learning was changed.
+
+**`torch.compile` was slower, not faster, here** (2.2× slower per update; no recompilation was logged, so it is the compiled code itself on the Mac's GPU). Compile is the user's decision (B6) and stays on in the formal profile. It is flagged for the user: if the quiet-machine benchmark confirms it, turning compile off would be the single largest learner speed-up found, and it does not change the maths. This is a question for the user, not a change.
+
+**Ready benchmark for the quiet machine** (one process, nothing else running):
+
+```
+python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600 --out runs/phase-5/bench
+python -m vespasian.bench.learner5 run --trainer fast --model full5 --device mps --amp --compile --duration 600 --out runs/phase-5/bench
+python -m vespasian.bench.learner5 run --trainer fast --model full5 --device mps --amp --what-if-minibatch 1024 --duration 600 --out runs/phase-5/bench
+python -m vespasian.bench.learner5 identity --model full5 --device mps --updates 20
+python -m vespasian.bench.learner5 identity --model full5 --device cpu --amp
+```
+
+**Options that would change learning (listed for the user; none was applied):** minibatch 1,024 (estimated 1.3–1.6× from earlier runs, but measured slower here on the busy machine, so unproven); a smaller model at the menu's low end (about 4.5M, about 10%); lower precision beyond fp16 autocast (uncertain on the Mac's GPU); larger batches per update (changes K); building the next batch on a helper thread (training data up to one weight version older; hides the 0.6–0.8 s of decode and collate per update); one PPO pass instead of 2 (frozen, not allowed). Turning `torch.compile` off does not change learning but is a user decision (above).
+
+### What remains for the formal runs (not now)
+
+Only after Phase 3 commits its formal pass (`calc/manifest.json`) and Phase 4's formal run, on a quiet machine:
+1. `python -m vespasian.verify phase-5` (formal; includes the full `reg` with the 8-worker tests, 5.14 at formal size, and 5.3/5.4 on Sonnet).
+2. `python -m vespasian.verify phase-5-attempt K` (up to 3), then `python -m vespasian.verify phase-5-fullpool K` (up to 3; a changed setting means 5.5 is run again).
+3. Write K and the settings that passed both into the run configuration; finish with `--exit-check` after removing `runs/phase-5/`.
+Before step 2, the user should see the quiet-machine learner benchmark and answer the `torch.compile` question.
