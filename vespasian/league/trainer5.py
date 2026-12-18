@@ -24,6 +24,23 @@ model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What t
 pause() stops issuing games, lets the running ones finish (they are trained on later) and stops the bridge, so the
 league's evaluation games get the workers to themselves; the learner is held. resume() starts a new bridge.
 
+Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 2):
+  - state() also carries the counters the run's monitor and alerts read: decisions (answered by the actor in training
+    games, learner and frozen opponents, over the run), draws (engine ties), capped (games stopped at the turn cap),
+    discarded (games that did not finish) and losses (the learner's last metrics row: policy, value, pred, entropy,
+    opp_accuracy = the first-pass prediction accuracy, skipped); restore() brings them back;
+  - pids() names the processes by role: "inference" and "gate_runner" are this process (the actor answers every
+    training decision here and the league plays its evaluation games here), "trainer" is the learner's own process,
+    "node_worker" the live training bridge's workers;
+  - live_settings() reports the live training bridge's frozen settings, its worker count, the PPO passes and the live
+    learner (pid, device, model, trainer) for 7.8c's start record; None while paused;
+  - a training game the seeded 1-in-1,000 draw picks (ops.disk.keep_full_log on the run seed and the game number;
+    it never looks at the game) keeps its full log, gamelogs/train/game-<n:09d>.log with the worker's replay record
+    [A13];
+  - the shared-memory ring is named in trainer/ring.json; a ring left behind by a killed session (kill -9 gives the
+    process no chance to remove it, and the supervisor's cleanup of the run's process group also ends the helper that
+    would) is removed when the next session starts on the same run folder; close() removes the ring and the file.
+
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
              compile=None, lockstep=False, teams_batch=64, clock=time.time, nan_updates=(), learner_threads=2)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
@@ -39,7 +56,9 @@ league's evaluation games get the workers to themselves; the learner is held. re
 """
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
+import os
 import time
 from pathlib import Path
 
@@ -52,8 +71,39 @@ MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
 
 
+def _atomic_json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    tmp.write_text(json.dumps(obj))
+    os.replace(tmp, path)
+
+
+def _remove_stale_ring(record: Path) -> str | None:
+    """A shared-memory ring named in this run folder's trainer/ring.json by an earlier session that was killed: removed
+    (its process is gone; only this run folder's own record is read). Returns the name removed, or None."""
+    from multiprocessing import shared_memory
+
+    try:
+        name = json.loads(record.read_text()).get("name")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        shm = shared_memory.SharedMemory(name=name, track=False)
+    except FileNotFoundError:
+        removed = None
+    else:
+        shm.close()
+        shm.unlink()
+        removed = name
+    record.unlink(missing_ok=True)
+    return removed
+
+
 def _program_class():
     from vespasian.model.sampling import mode_for
+    from vespasian.ops import disk
     from vespasian.selfplay.actor import SideRole, TrainProgram
     from vespasian.selfplay.trajectory import FINISH_REASONS, reward_for
 
@@ -97,13 +147,27 @@ def _program_class():
             self.i += 1
             meta["purpose"] = "train"
             meta["seeds"] = seeds
+            meta["game_no"] = i
             spec = {"seed": seeds["battle"], "teams": {"p1": ta, "p2": tb}, "players": {"p1": "py", "p2": "py"},
                     "botSeeds": {"p1": 0, "p2": 0}, "shuffle": True, "purpose": "training", "rules": "open"}
+            if disk.keep_full_log(o.run_seed, i):          # A13: 1 training game in 1,000 keeps its full log
+                spec["record"] = True
+                meta["full_log"] = True
             return spec, sides, meta, True
 
         def on_end(self, G, msg):
             o = self.o
             finished = msg.get("reason") in FINISH_REASONS and msg.get("result") is not None
+            if not finished:
+                o.discarded += 1
+            else:
+                reason = (msg.get("result") or {}).get("reason")
+                if reason == "tie":
+                    o.draws += 1
+                elif reason == "turncap":
+                    o.capped += 1
+                if G.meta.get("full_log"):
+                    o._full_log(G.meta, msg)
             kind = "train_self" if G.meta["type"] == "selfplay" else "train_past"
             purity.assert_trainable({"kind": kind})
             before = self.c["trajectories"]
@@ -170,14 +234,23 @@ class Trainer5:
         self.updates = self.games = self.skipped = self.game_no = 0
         self.schedule_seeds_in_training = self.training_seeds_checked = 0
         self.lr, self.entropy_coef = float(self.ppo_cfg.lr), float(self.ppo_cfg.entropy_coef)
+        # Phase 7's counters (reading 20)
+        self.draws = self.capped = self.discarded = 0
+        self._decisions_base = 0
+        self.losses: dict = {}
         self.paused = True
         self.srv = self.actor = self.program = None
         self.frozen = mix.FrozenPool(max_loaded=4)
         self._threads = None
         self._last_good = self._last_skipped = 0
         self.ctx = mp.get_context("spawn")
+        self.ring_record = self.tdir / "ring.json"
+        self.stale_ring_removed = _remove_stale_ring(self.ring_record)
         self.ring = Ring.create(max(16 << 20, int(2.5 * self.bs * BYTES_PER_DECISION)), self.ctx)
+        _atomic_json(self.ring_record, {"name": self.ring.shm.name, "pid": os.getpid(), "time": time.time()})
         self.wpath = self.tdir / "learner.pt"
+        mpath = self.tdir / "metrics.jsonl"
+        self._metrics_pos = mpath.stat().st_size if mpath.exists() else 0   # an earlier session's rows are not ours
         spec = {"width": 0, "model": "full5", "arch": arch, "any_size": not self.full_size, "trainer": "fast",
                 "init_seed": self.init_seed, "trainer_seed": subseed(self.run_seed, "trainer"),
                 "ppo": dataclasses.asdict(self.ppo_cfg), "batch_size": self.bs, "device": self.device,
@@ -301,6 +374,7 @@ class Trainer5:
         for tag, modes in self.actor.sampling.items():
             if modes:
                 self.sampling[tag] = sorted(set(self.sampling.get(tag, [])) | set(modes))
+        self._decisions_base += int(self.actor.c.get("decisions", 0))
         self.srv.stop()
         self.srv = self.actor = self.program = None
         self._hold()
@@ -349,6 +423,7 @@ class Trainer5:
                     self.srv.pump(0.005)
         self.learner.set_until(self.learner.updates())
         self._refresh()
+        self._read_losses()
         return {"updates": self.updates - u0, "games": self.games - g0, "skipped": self.skipped - s0}
 
     def snapshot(self) -> dict:
@@ -396,7 +471,67 @@ class Trainer5:
                 "training_seeds_checked": self.training_seeds_checked, "mix": self.mix.to_json(),
                 "paths": {str(k): v for k, v in self.paths.items()}, "nan_guard": self.guard.to_json(),
                 "lr": self.lr, "entropy_coef": self.entropy_coef, "sampling": dict(self.sampling),
-                "mix_games": {"past": self.mix.past_games, "all": self.mix.i}}
+                "mix_games": {"past": self.mix.past_games, "all": self.mix.i},
+                "decisions": self.decisions(), "draws": self.draws, "capped": self.capped,
+                "discarded": self.discarded, "losses": dict(self.losses)}
+
+    # ---- Phase 7's additions (reading 20) ----------------------------------------------------------------------
+    def decisions(self) -> int:
+        """Decisions answered by the actor in training games (learner and frozen opponents), over the run."""
+        live = int(self.actor.c.get("decisions", 0)) if self.actor is not None else 0
+        return self._decisions_base + live
+
+    def _read_losses(self) -> None:
+        """The learner's newest metrics row (this session's rows only) as the last update's losses."""
+        p = self.tdir / "metrics.jsonl"
+        if not p.exists():
+            return
+        with open(p, "rb") as fh:
+            fh.seek(self._metrics_pos)
+            data = fh.read()
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            return
+        self._metrics_pos += cut + 1
+        lines = [x for x in data[:cut].split(b"\n") if x.strip()]
+        if not lines:
+            return
+        r = json.loads(lines[-1])
+        self.losses = {"policy": r.get("policy_loss"), "value": r.get("value_loss"), "pred": r.get("pred_loss"),
+                       "entropy": r.get("train_entropy"), "opp_accuracy": r.get("pred_acc"),
+                       "skipped": bool(r.get("skipped"))}
+
+    def pids(self) -> dict:
+        """The processes by role: the actor (inference) and the league's evaluation games (gate runner) run in this
+        process; the learner (trainer) in its own; the Node workers are the live training bridge's (an evaluation
+        bridge's are found by the run)."""
+        me = [os.getpid()]
+        lp = self.learner.proc.pid if self.learner is not None and self.learner.proc is not None else None
+        workers = [p for p in self.srv.worker_pids() if p] if self.srv is not None else []
+        return {"inference": me, "trainer": [lp] if lp else [], "gate_runner": me, "node_worker": workers}
+
+    def live_settings(self) -> dict | None:
+        """The settings the live training bridge and learner run under (7.8c), or None while paused."""
+        if self.srv is None:
+            return None
+        from vespasian.train.ppo import PPO_PASSES
+
+        cfg = self.srv.cfg
+        out = {k: cfg[k] for k in FROZEN if k in cfg}
+        out["workers"] = len([p for p in self.srv.worker_pids() if p])
+        out["ppo_passes"] = PPO_PASSES
+        info = self.learner.info
+        out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
+                          "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
+                          "params": info.get("params")}
+        out["source"] = "Phase 5's trainer (Trainer5): its live training bridge and learner process"
+        return out
+
+    def _full_log(self, meta: dict, msg: dict) -> None:
+        p = self.run_dir / "gamelogs" / "train" / f"game-{int(meta['game_no']):09d}.log"
+        _atomic_json(p, {"game": int(meta["game_no"]), "kind": "train", "type": meta.get("type"),
+                         "seeds": meta.get("seeds"), "result": msg.get("result"), "reason": msg.get("reason"),
+                         "replay": msg.get("record")})
 
     def restore(self, d: dict) -> None:
         self.updates, self.games, self.skipped = int(d["updates"]), int(d["games"]), int(d["skipped"])
@@ -409,15 +544,25 @@ class Trainer5:
         self.mix = mix.OpponentMix.from_json(d["mix"])
         self.paths = {int(k): v for k, v in d["paths"].items()}
         self.guard = guard.NanGuard.from_json(d["nan_guard"], self.run_dir / "alerts", clock=self.guard.clock)
+        self._decisions_base = int(d.get("decisions", 0) or 0)
+        self.draws, self.capped = int(d.get("draws", 0) or 0), int(d.get("capped", 0) or 0)
+        self.discarded = int(d.get("discarded", 0) or 0)
+        self.losses = dict(d.get("losses") or {})
 
     def _close_learner(self) -> None:
         try:
             self.learner.stop()
         finally:
             if self.ring is not None:
+                name = self.ring.shm.name
                 self.ring.close()
                 self.ring.unlink()
                 self.ring = None
+                try:
+                    if json.loads(self.ring_record.read_text()).get("name") == name:
+                        self.ring_record.unlink()
+                except (OSError, ValueError):
+                    pass
 
     def close(self) -> None:
         try:

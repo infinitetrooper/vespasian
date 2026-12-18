@@ -145,7 +145,7 @@ class RunScriptedTrainer(ScriptedTrainer7):
     dev_run "trainer": "scripted"). On top of ScriptedTrainer7 it writes what a real trainer writes, so the run
     command's tests see the real files:
       - the not-a-number guard writes its alert files into RUN_DIR/alerts (the 3rd trigger inside 24 h of the
-        run's clock), as the stand-in's guard does;
+        run's clock), as Phase 5's trainer's guard does;
       - the training games the seeded 1-in-1,000 draw picks (disk.keep_full_log) get a full log in
         RUN_DIR/gamelogs/train/game-<n>.log (a scripted game has no replay record: "replay" is null);
     and it has the knobs the injected cases need: a discarded game every `discard_every` updates, the decisions per

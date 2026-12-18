@@ -13,7 +13,9 @@ is given; the override starts a new numbered segment in `run-history.json`.
     FORMAT, LOCK_FILES, REQUIRED, PLAN (the plan's values a real run may not change)
     ConfigError (ValueError)        a configuration that may not drive a run
     ConfigMismatch (RuntimeError)   resuming under another hash without an override
-    template(**overrides) -> dict   a complete configuration; overrides replace top-level keys
+    template(**overrides) -> dict   a complete configuration (the real run's settings); overrides replace top-level keys
+    real_trainer() -> dict          the trainer block of a real run (Phase 5's trainer, its formal profile)
+    live_builds(root) -> dict       {"calculator_build_hash", "encoder_build_hash"} of the source trees
     validate(cfg) -> cfg            raises ConfigError naming the first problem
     load(path) -> cfg               read + validate
     write(path, cfg)                validate + atomic write (sorted keys)
@@ -60,9 +62,36 @@ class ConfigMismatch(RuntimeError):
     """The run was checkpointed under another configuration hash and no override was given."""
 
 
+def real_trainer() -> dict:
+    """The trainer block of a real run: Phase 5's training system (league/trainer5.py) with its fast learner, on this
+    Mac's GPU with Phase 5's formal profile (half precision and compilation as in vespasian.selfplay.run5.PROFILES5),
+    the actor and the learner overlapping (no lockstep)."""
+    from vespasian.selfplay.run5 import PROFILES5
+
+    f = PROFILES5["formal"]
+    return {"kind": "phase5", "learner": "fast", "device": "mps", "amp": bool(f["amp"]), "compile": bool(f["compile"]),
+            "lockstep": False}
+
+
+def live_builds(root) -> dict:
+    """The calculator's and the encoder's build hashes of the source trees under root: the builds the workers load
+    (each add-on refuses to load unless its embedded hash equals its source tree's)."""
+    from vespasian.calc.buildhash import build_hash
+    from vespasian.rsenc.build import source_hash
+
+    root = Path(root)
+    return {"calculator_build_hash": build_hash(root), "encoder_build_hash": source_hash(root)}
+
+
 def template(**overrides) -> dict:
-    """A complete configuration from config.FROZEN and the plan's values. `run_seed` has no default (a run must
-    choose it); `k_updates` is None until 5.11 fixes K; the build hashes are None until the run fills them in."""
+    """A complete configuration from config.FROZEN and the plan's values: the real run's settings (integration step 2:
+    Phase 5's attempt-1 PPO values with the code's clip, discount and prediction weight, Phase 5's model and its
+    trainer block, real_trainer()). `run_seed` has no default (a run must choose it); `k_updates` is None until 5.11
+    fixes K; the build hashes are None until they are stamped (live_builds; a real run refuses null ones)."""
+    from vespasian.league import model_api
+    from vespasian.selfplay.run5 import ATTEMPT5_1
+    from vespasian.train import ppo as _ppo
+
     cfg = {
         "format": FORMAT,
         "frozen": dict(FROZEN),
@@ -70,9 +99,12 @@ def template(**overrides) -> dict:
         "k_updates": None,
         "pool": {"name": "full", "species": 100, "random_share": 0.7, "archetype_share": 0.3,
                  "names_hidden_share": 0.25},
-        "model": {"config": "standard", "params_min": 4_500_000, "params_max": 5_500_000},
-        "ppo": {"lr": 3e-4, "clip": 0.2, "entropy_coef": 0.01, "gae_lambda": 0.95, "discount": 1,
-                "opp_pred_weight": 0.1},
+        "model": {"config": "standard", "kind": model_api.KIND, "width": None, "layers": None,
+                  "params_min": 4_500_000, "params_max": 5_500_000},
+        "ppo": {"lr": ATTEMPT5_1["lr"], "clip": _ppo.CLIP, "entropy_coef": ATTEMPT5_1["entropy_coef"],
+                "batch_size": ATTEMPT5_1["batch_size"], "gae_lambda": ATTEMPT5_1["gae_lambda"], "discount": 1,
+                "opp_pred_weight": _ppo.PRED_WEIGHT},
+        "trainer": real_trainer(),
         "opponent_mix": {"past_share": PAST_SHARE, "weighting": "struggle", "max_loaded": 4},
         "gate": {"pairs": 500, "eval_pairs": 500, "rating_pairs": 500, "references": [0, 5, 15]},
         "checkpoint_every_s": PLAN["checkpoint_every_s"],

@@ -82,14 +82,33 @@ def test_every_check_is_built():
         assert callable(getattr(phase7.Phase7, "c_" + cid.replace(".", "_"), None)), cid
 
 
-def test_checks_waiting_for_integration_name_their_stand_in():
+def test_checks_on_phase5s_trainer_name_it():
+    """Before integration step 2 a check whose real version needed Phase 5's trainer ("after 5") named the stand-in it
+    ran on. Since the step (wip/phase-6 with Phase 5 merged in): those checks ("on 5") run on Phase 5's trainer and
+    say so; none still waits for the integration or names a stand-in."""
     from vespasian.verify import phase7
 
-    for cid, when in report_rows():
-        if "after 5" in when:
+    rows = list(report_rows())
+    assert any("on 5" in when for _, when in rows)
+    for cid, when in rows:
+        assert "after 5" not in when, cid
+        if "on 5" in when:
             assert cid in phase7.INTEGRATION, cid
-            assert "stand-in" in phase7.INTEGRATION[cid], cid
+            assert "Phase 5" in phase7.INTEGRATION[cid], cid
+            assert "stand-in" not in phase7.INTEGRATION[cid], cid
+    for cid in ("7.2a", "7.2b", "7.2c", "7.2d", "7.3b", "7.3c"):
+        assert cid in phase7.INTEGRATION, cid
     assert "7.11b" in phase7.NOT_APPLICABLE and "caching" in phase7.NOT_APPLICABLE["7.11b"]
+
+
+def test_phase5s_development_seeds_are_never_reused_formally():
+    """7.0b: since Phase 5 is on this branch, its development seed register is one of the registers a formal seed must
+    avoid."""
+    from vespasian.verify import phase7
+
+    regs = {Path(p).resolve() for p in phase7.DEV_REGISTERS}
+    for ph in (3, 4, 5, 6, 7):
+        assert (ROOT / "runs" / f"phase-{ph}" / "seeds-dev.jsonl").resolve() in regs, ph
 
 
 def test_unknown_check_id_is_refused():

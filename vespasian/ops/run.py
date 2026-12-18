@@ -8,16 +8,22 @@ What it does, in order (docs/verification/phase-7.md, "Code layout", and the aft
      "dev_run" block in a configuration not marked "dev": true;
   2. refuses to start while the disk guard reports a reason (7.7b, 7.7c: "a restart while still over the limit is
      refused");
-  3. builds the trainer (the stand-in now, league/standin.py; Phase 5's trainer after the integration step; the
-     scripted trainer only in a development configuration that asks for it) and the League with a RollingStore and
-     the configuration's hash (7.1, 7.2, 7.9); with --override REASON a different hash continues as a new segment;
+  3. checks that the trainer really uses what the configuration says (check_settings: Phase 5's fast learner, the
+     code's clip, discount and prediction weight, the model kind; in a real configuration also Phase 5's formal
+     profile, the 4.5-5.5M model size and the live calculator and encoder builds), so the hash stamped into every
+     checkpoint describes the real system (7.9); builds the trainer (Phase 5's training system, league/trainer5.py,
+     with trainer_options(cfg); the scripted trainer only in a development configuration that asks for it) and the
+     League with a RollingStore and the configuration's hash (7.1, 7.2, 7.9); with --override REASON a different hash
+     continues as a new segment;
   4. wires the loop's hooks: the heartbeat and roles files (7.3), metrics and the once-a-minute sampler (7.8), the
      throughput alert (7.6), the disk guard (7.7: a PauseRun, which writes a checkpoint, then an alert file and
-     exit 3), the discarded-games and draw-rate alerts, the stand-in's not-a-number guard files (7.5), a stop alert
+     exit 3), the discarded-games and draw-rate alerts, the trainer's not-a-number guard files (7.5), a stop alert
      written during the run by another part (a cached-fact difference, 7.11) and the plateau stop alert; the full
      logs A13 keeps (the first 20 gate games against the best per check; training games by the seeded 1-in-1,000
      draw, written by the trainer);
-  5. writes start-record.json from the live bridge settings (7.8c) and records every pid it starts (pids.jsonl).
+  5. writes start-record.json from the live bridge settings (7.8c) and records every pid it starts (pids.jsonl);
+     roles.json names this process "inference" and "gate_runner" (the actor answers the training games here and the
+     evaluation games are played here) and the learner's own process "trainer" (Trainer5.pids()).
 
 Exit codes (procs): 0 finished (max_checks / max_seconds of a development run), 3 stopped on purpose (plateau, disk
 cap, low free disk, a stop alert, any refusal: never restarted by the supervisor), anything else a crash (1, or the
@@ -25,12 +31,15 @@ signal), which the supervisor restarts with back-off.
 
     dev_config(run_seed, k_updates=2, *, gate_pairs=2, eval_pairs=1, rating_pairs=1, round_robin_pairs=0,
                checkpoint_every_s=600, pool="top25", model="tiny", top_choice=False, **dev_run) -> configuration
+               (trainer block DEV_TRAINER: Phase 6's development profile, the CPU and lockstep)
+    trainer_options(cfg) -> Trainer5's keyword arguments, every one read from the configuration
+    check_settings(cfg, root) raises Refused for a setting the trainer would not really use
     Run(run_dir, *, override=None, root=ROOT) -> .league, .go() -> exit code
     main(argv) -> exit code
 
-The "dev_run" block (only with "dev": true; DEV_RUN_KEYS): trainer ("standin" | "scripted"), player ("engine" |
+The "dev_run" block (only with "dev": true; DEV_RUN_KEYS): trainer ("phase5" | "scripted"), player ("engine" |
 "scripted"), gate_script {check: rate} and older_rate (scripted player), max_checks, max_seconds, max_in_flight,
-chunk_updates, batch (stand-in PPO batch), sample_every_s, witness (ops.resume witness files), disk_root ("run_dir":
+chunk_updates, batch (a development PPO batch), sample_every_s, witness (ops.resume witness files), disk_root ("run_dir":
 measure the run folder instead of the project), scripted {seconds_per_update, update_sleep_s, nan_at_updates,
 discard_every, slow_after_update, slow_factor}.
 Injections (only with "dev": true), files in RUN_DIR/inject/:
@@ -67,7 +76,10 @@ DEV_RUN_KEYS = frozenset({"trainer", "player", "gate_script", "older_rate", "max
                           "scripted"})
 SCRIPTED_KEYS = frozenset({"seconds_per_update", "update_sleep_s", "nan_at_updates", "discard_every",
                            "slow_after_update", "slow_factor"})
-TRAINERS = ("standin", "scripted")
+TRAINERS = ("phase5", "scripted")
+# The trainer block of a development configuration: Phase 6's development profile for Trainer5 (the tiny model on the
+# CPU, the learner training only while no game is played, so at most one process is busy besides the workers).
+DEV_TRAINER = {"kind": "phase5", "learner": "fast", "device": "cpu", "amp": False, "compile": False, "lockstep": True}
 REAL_MAX_IN_FLIGHT = 8 * 32          # games in flight in a real run: 32 per frozen worker (Phase 6's formal value)
 
 
@@ -86,7 +98,7 @@ def dev_config(run_seed: int, k_updates: int = 2, *, gate_pairs: int = 2, eval_p
     unknown = sorted(set(dev_run) - DEV_RUN_KEYS)
     if unknown:
         raise ValueError(f"unknown dev_run keys {unknown} (known: {sorted(DEV_RUN_KEYS)})")
-    dev_run.setdefault("trainer", "standin")
+    dev_run.setdefault("trainer", "phase5")
     if dev_run["trainer"] == "scripted":
         dev_run.setdefault("player", "scripted")
         dev_run.setdefault("disk_root", "run_dir")
@@ -96,6 +108,7 @@ def dev_config(run_seed: int, k_updates: int = 2, *, gate_pairs: int = 2, eval_p
     cfg["model"] = dict(cfg["model"], config=model)
     cfg["gate"] = dict(cfg["gate"], pairs=int(gate_pairs), eval_pairs=int(eval_pairs), rating_pairs=int(rating_pairs),
                        round_robin_pairs=int(round_robin_pairs), top_choice=bool(top_choice))
+    cfg["trainer"] = dict(DEV_TRAINER)
     cfg["dev_run"] = dev_run
     return cfg
 
@@ -115,11 +128,121 @@ def _dev_options(cfg: dict) -> dict:
     sc = opts.get("scripted") or {}
     if sorted(set(sc) - SCRIPTED_KEYS):
         raise Refused(f"unknown dev_run.scripted keys {sorted(set(sc) - SCRIPTED_KEYS)}")
-    if opts.get("trainer", "standin") not in TRAINERS:
-        raise Refused(f"dev_run trainer must be one of {TRAINERS}")
+    if opts.get("trainer", "phase5") not in TRAINERS:
+        raise Refused(f"dev_run trainer must be one of {TRAINERS} (the stand-in trainer was removed at integration "
+                      f"step 2; Phase 5's trainer is \"phase5\")")
     if opts.get("player", "engine") == "scripted" and opts.get("trainer") != "scripted":
         raise Refused("the scripted player plays only with the scripted trainer")
     return opts
+
+
+# ---------------------------------------------------------------------------------------------- the trainer's settings
+def model_config_of(cfg: dict) -> dict:
+    """The model configuration the run's model block names: "standard" = Phase 5's DEFAULT_ARCH with the block's
+    width / layers overrides (Phase 5's attempt menu; None = the default), "tiny" = the smallest shape (development)."""
+    from vespasian.league import model_api
+
+    mb = cfg.get("model") or {}
+    name = mb.get("config", "standard")
+    if name == "standard":
+        out = model_api.standard_config()
+        for k in ("width", "layers"):
+            if mb.get(k) is not None:
+                out[k] = int(mb[k])
+        return out
+    if name == "tiny":
+        return model_api.tiny_config()
+    raise Refused(f"unknown model configuration {name!r} (standard or tiny)")
+
+
+def pool_of(cfg: dict):
+    name = (cfg.get("pool") or {}).get("name", "full")
+    return None if name == "full" else name
+
+
+def max_in_flight_of(cfg: dict) -> int:
+    opts = cfg.get("dev_run") or {}
+    return int(opts.get("max_in_flight", 1 if cfg.get("dev") else REAL_MAX_IN_FLIGHT))
+
+
+def trainer_options(cfg: dict) -> dict:
+    """Trainer5's keyword arguments, every one read from the configuration (so the configuration hash stamped into
+    every checkpoint describes the trainer that really ran, 7.9): the model, the PPO settings (a development
+    configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
+    device, half precision, compilation and lockstep."""
+    from vespasian.train.ppo import PPOConfig
+
+    opts = _dev_options(cfg)
+    p = cfg["ppo"]
+    tb = cfg.get("trainer") or {}
+    return {"model_config": model_config_of(cfg),
+            "ppo": PPOConfig(lr=float(p["lr"]), entropy_coef=float(p["entropy_coef"]),
+                             batch_size=int(opts.get("batch", p["batch_size"])), gae_lambda=float(p["gae_lambda"])),
+            "pool": pool_of(cfg), "max_in_flight": max_in_flight_of(cfg), "device": tb.get("device"),
+            "amp": tb.get("amp"), "compile": tb.get("compile"), "lockstep": bool(tb.get("lockstep", False))}
+
+
+def check_settings(cfg: dict, root=ROOT) -> None:
+    """Refused for a setting Phase 5's trainer would not really use, so that one configuration file truly drives the
+    run and its hash describes the real system (7.9):
+      - the code fixes PPO's clip, the discount (1 [C2]) and the prediction weight: a configuration that says otherwise
+        is refused (the trainer cannot be told);
+      - the trainer block must name Phase 5's training system with its fast learner; the model kind model_api.KIND;
+      - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
+        half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
+        and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
+      - a development configuration may leave the build hashes null; set, they must be the live ones."""
+    from vespasian.league import model_api
+    from vespasian.ops import runcfg
+    from vespasian.train import ppo as _ppo
+
+    p = cfg.get("ppo") or {}
+    for key, want in (("clip", _ppo.CLIP), ("discount", 1), ("opp_pred_weight", _ppo.PRED_WEIGHT)):
+        if p.get(key) != want:
+            raise Refused(f"ppo {key} is {p.get(key)!r}, but the trainer's code fixes it at {want!r}; a configuration "
+                          f"cannot change it")
+    bs = p.get("batch_size")
+    if isinstance(bs, bool) or not isinstance(bs, int) or bs <= 0:
+        raise Refused(f"ppo batch_size must be a positive integer (Phase 5's batch of decisions), got {bs!r}")
+    tb = cfg.get("trainer")
+    if not isinstance(tb, dict):
+        raise Refused("the configuration has no trainer block ({\"kind\": \"phase5\", \"learner\": \"fast\", "
+                      "\"device\", \"amp\", \"compile\", \"lockstep\"})")
+    for key, want in (("kind", "phase5"), ("learner", "fast")):
+        if tb.get(key) != want:
+            raise Refused(f"trainer {key} is {tb.get(key)!r}; the run's trainer is Phase 5's training system with its "
+                          f"fast learner ({key} {want!r})")
+    mk = (cfg.get("model") or {}).get("kind")
+    if mk != model_api.KIND:
+        raise Refused(f"model kind is {mk!r}, but the model behind the league is {model_api.KIND!r}")
+    live = runcfg.live_builds(root)
+    if not cfg.get("dev"):
+        real = runcfg.real_trainer()
+        for key in ("lockstep", "amp", "compile", "device"):
+            if tb.get(key) != real[key]:
+                raise Refused(f"trainer {key} is {tb.get(key)!r}; a real run uses Phase 5's formal profile ({key} "
+                              f"{real[key]!r})")
+        if tb["device"] != model_api.play_device():
+            raise Refused(f"trainer device {tb['device']!r} is not available on this machine")
+        from vespasian.model5.net import ArchError, arch_param_count
+
+        mc = model_config_of(cfg)
+        mb = cfg["model"]
+        lo, hi = int(mb.get("params_min", 4_500_000)), int(mb.get("params_max", 5_500_000))
+        try:
+            n = int(arch_param_count(model_api.arch_of(mc)))
+        except ArchError as e:
+            raise Refused(f"model shape {mc} is not allowed: {e}") from None
+        if not lo <= n <= hi or (lo, hi) != (4_500_000, 5_500_000):
+            raise Refused(f"the model has {n:,} parameters; a real run's model is 4.5-5.5M ({lo:,}-{hi:,}) [B6]")
+        for key, want in live.items():
+            if cfg.get(key) != want:
+                raise Refused(f"{key} is {cfg.get(key)!r}, but the live build is {want}: a real run is stamped with "
+                              f"the builds its workers load")
+    else:
+        for key, want in live.items():
+            if cfg.get(key) is not None and cfg[key] != want:
+                raise Refused(f"{key} is {cfg[key]!r}, but the live build is {want}")
 
 
 def _dev_crash(run_dir: Path) -> bool:
@@ -249,7 +372,9 @@ class Run:
         model = (self.cfg["model"] or {}).get("config", "standard")
         if not self.dev and model != "standard":
             raise Refused(f"a real run uses the standard model, not {model!r}")
-        self.kind = self.opts.get("trainer", "standin")
+        self.kind = self.opts.get("trainer", "phase5")
+        if self.kind == "phase5":
+            check_settings(self.cfg, self.root)                         # 7.9: the configuration is the real one
         self.inject = _Inject(self.rd, self.dev)
         self.alert_dir = self.rd / "alerts"
         self._alerts_mod = alerts
@@ -309,6 +434,7 @@ class Run:
         # ---- trainer, player, league
         self.trainer = self._build_trainer()
         try:
+            self._refresh_trainer_pids()                # roles.json names the learner's own process at once
             self.player = self._build_player()
             self._start_ticker()
             self.league = self._build_league(override)
@@ -325,21 +451,13 @@ class Run:
 
     # ---- building ------------------------------------------------------------------------------------------------
     def _model_config(self) -> dict:
-        from vespasian.league import model_api
-
-        name = (self.cfg["model"] or {}).get("config", "standard")
-        if name == "standard":
-            return model_api.standard_config()
-        if name == "tiny":
-            return model_api.tiny_config()
-        raise Refused(f"unknown model configuration {name!r} (standard or tiny)")
+        return model_config_of(self.cfg)
 
     def _pool(self):
-        name = (self.cfg["pool"] or {}).get("name", "full")
-        return None if name == "full" else name
+        return pool_of(self.cfg)
 
     def _max_in_flight(self) -> int:
-        return int(self.opts.get("max_in_flight", 1 if self.dev else REAL_MAX_IN_FLIGHT))
+        return max_in_flight_of(self.cfg)
 
     def _build_trainer(self):
         if self.kind == "scripted":
@@ -347,16 +465,10 @@ class Run:
             sc = dict(self.opts.get("scripted") or {})
             return RunScriptedTrainer(self.rd, self.cfg["run_seed"], seed=1, clock=self.clock,
                                       nan_at_updates=tuple(sc.pop("nan_at_updates", ()) or ()), **sc)
-        # the stand-in trainer (Phase 2's pieces) until Phase 5's trainer is integrated
-        from vespasian.league.standin import StandinTrainer
-        from vespasian.train.ppo import PPOConfig
+        # Phase 5's training system: the actor in this process, the learner in its own (integration step 2)
+        from vespasian.league.trainer5 import Trainer5
 
-        ppo = self.cfg["ppo"]
-        return StandinTrainer(self.rd, self.cfg["run_seed"], model_config=self._model_config(),
-                              ppo=PPOConfig(lr=float(ppo["lr"]), entropy_coef=float(ppo["entropy_coef"]),
-                                            batch_size=int(self.opts.get("batch", 256)),
-                                            gae_lambda=float(ppo["gae_lambda"])),
-                              pool=self._pool(), max_in_flight=self._max_in_flight())
+        return Trainer5(self.rd, self.cfg["run_seed"], **trainer_options(self.cfg))
 
     def _build_player(self):
         if self.opts.get("player", "engine") == "scripted":
@@ -453,9 +565,15 @@ class Run:
         if tp is None:
             return
         d = tp() or {}
+        changed = False
         for role in ("inference", "trainer", "gate_runner"):
             if d.get(role):
-                self._role_pids[role] = [int(p) for p in d[role]]
+                new = [int(p) for p in d[role]]
+                if new != self._role_pids.get(role):
+                    self._role_pids[role] = new
+                    changed = True
+        if changed:
+            self.write_roles()
 
     def _eval_games(self) -> int:
         lg = self.league

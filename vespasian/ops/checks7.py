@@ -4,8 +4,8 @@ Each job returns rows {"id", "pass", "measured", "threshold"} like the parts' ru
   - runs of the run command with the scripted trainer and player (no engine; seconds each): 7.4 (a deliberately
     crashing child under the real supervisor), 7.5a (the nine injected cases), 7.6 (the throughput rule on fed
     rates), 7.7a (50 snapshots with 10 promotions on the real loop, then prune), 7.7b and 7.7c (disk pauses);
-  - runs of the run command on the real engine with the trainer the run builds (the stand-in now; Phase 5's after
-    the integration step): 7.2 on that trainer (a real kill -9, then resume), the kill matrix 7.3 under the real
+  - runs of the run command on the real engine with the trainer the run builds (Phase 5's training system since
+    integration step 2; the learner in its own process): 7.2 on that trainer (a real kill -9, then resume), the kill matrix 7.3 under the real
     supervisor, and the monitoring run 7.8a (with 7.7d's growth, 7.8b's screen and 7.8c's start record on it).
 Every process a job starts is passed to record_pid (verify keeps them in runs/phase-7/pids.jsonl); every pid a run
 records in its own pids.jsonl is passed on too. Kills go only to a process the job started (its pid or its own
@@ -380,22 +380,27 @@ def j_7_7bc(out_dir, run_seed: int) -> list:
 
 # ---------------------------------------------------------------------------------------------- real-engine runs
 def engine_config(run_seed: int, *, formal: bool, k_updates: int, checkpoint_every_s: float | None = None) -> dict:
-    """A run configuration on the real engine with the trainer the run command builds (the stand-in now; Phase 5's
-    after the integration step).
+    """A run configuration on the real engine with the trainer the run command builds (Phase 5's training system,
+    league/trainer5.py, since integration step 2), stamped with the live calculator and encoder builds.
       formal: the real configuration (runcfg.template, "dev": false): the standard model, the full team pool, the
-              plan's 500 pairs per gate check, yardstick and rating measurement; K from 5.11;
-      development: the tiny model, team pool top25, 1 game in flight, a PPO batch of 128, 2 pairs per gate check and
-              1 per yardstick and rating measurement, disk measured on the run folder ("dev": true, a dev_run block).
+              plan's 500 pairs per gate check, yardstick and rating measurement, Phase 5's formal trainer profile
+              (this Mac's GPU, no lockstep); K from 5.11;
+      development: the tiny model on the CPU with the learner in lockstep (run.DEV_TRAINER), team pool top25, 1 game
+              in flight, a PPO batch of 128, 2 pairs per gate check and 1 per yardstick and rating measurement, disk
+              measured on the run folder ("dev": true, a dev_run block).
     How long a run goes, and the witness files 7.2 compares, are verify's command-line limits (--max-checks,
     --max-seconds, --witness), never part of the configuration."""
     from vespasian.ops import run, runcfg
 
     every = T["7.2"]["checkpoint_every_s"] if checkpoint_every_s is None else checkpoint_every_s
+    builds = runcfg.live_builds(ROOT)
     if formal:
-        return runcfg.template(run_seed=int(run_seed), k_updates=int(k_updates), checkpoint_every_s=every)
-    return run.dev_config(run_seed, k_updates=k_updates, gate_pairs=2, eval_pairs=1, rating_pairs=1,
-                          round_robin_pairs=0, checkpoint_every_s=every, pool="top25", model="tiny", top_choice=False,
-                          max_in_flight=1, batch=128, disk_root="run_dir")
+        return runcfg.template(run_seed=int(run_seed), k_updates=int(k_updates), checkpoint_every_s=every, **builds)
+    cfg = run.dev_config(run_seed, k_updates=k_updates, gate_pairs=2, eval_pairs=1, rating_pairs=1,
+                         round_robin_pairs=0, checkpoint_every_s=every, pool="top25", model="tiny", top_choice=False,
+                         max_in_flight=1, batch=128, disk_root="run_dir")
+    cfg.update(builds)
+    return cfg
 
 
 def _run_cmd(rd: Path, *, max_checks=None, max_seconds=None, witness=False) -> list:
@@ -425,7 +430,7 @@ def _wait_heartbeat(rd: Path, pred, proc, timeout_s: float):
 
 def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s: float, k: int, record_pid=None,
                  progress=None) -> dict:
-    """7.2 on the trainer the run builds (the stand-in now): the run command as a child process, killed with
+    """7.2 on the trainer the run builds (Phase 5's): the run command as a child process, killed with
     SIGKILL (its own process group) at or after `updates` updates, then resumed in this process: every 7.2 field
     equal to the witness of the checkpoint resumed from; work lost (wall time from that checkpoint's write to the
     kill, an upper bound of the run time lost) against the interval; then a further check, versions without gaps

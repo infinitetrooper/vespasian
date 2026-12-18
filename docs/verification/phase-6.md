@@ -367,3 +367,9 @@ The workflow ran the merge step again. Parts A, B and C were already merged (mer
 - **Named exception (kept):** the tiny golden version fixture in the test folder, `tests/phase6/fixtures/golden-version.pt` and its expected outputs `golden-outputs.pt` (well under 1 MB together). No other model from the build is kept [C25].
 - **Built ahead:** this phase's code and fast tests are built now, beside Phase 3's formal run and under a 2-process limit; its formal checks, 6.9's timed measurement and the proof runs 6.3 and 6.8 run later, after Phase 3 has committed and Phases 5 and 6 are merged into `main`, one after another.
 - **If it can't pass:** as the plan says, blocking; only the weighted opponent choice of 6.5 has a fallback (A10's uniform choice, logged, not a phase failure).
+
+## Later: what Phase 7's integration step 2 changed in Phase 6's files (2026-12-18, on `wip/phase-7`)
+
+When `wip/phase-6` was merged into `wip/phase-7` and Phase 7's stand-in trainer was replaced by `Trainer5`, Phase 7 added to `vespasian/league/trainer5.py` what its run command reads (nothing Phase 6 uses changed; Phase 6's tests pass unchanged on `wip/phase-7`): the counters `decisions`, `draws`, `capped`, `discarded` and `losses` in `state()` (and back in `restore()`), `pids()` by role, `live_settings()`, the full log of the 1-in-1,000 training games, and the removal of a shared-memory ring left behind by a killed session (named in `trainer/ring.json`). Details: decisions.md, "Phase 7 integration" rows, and docs/verification/phase-7.md, "Integration step 2".
+
+**One note for Phase 6's own branch (not changed here):** 6.0b's list of development seed registers (`DEV_REGISTERS` in `vespasian/verify/phase6.py`) does not include Phase 5's register (`runs/phase-5/seeds-dev.jsonl`), although Phase 5 is on `wip/phase-6`. Phase 7's 7.0b now includes it.

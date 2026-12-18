@@ -3,7 +3,7 @@ layout"). Written before vespasian/ops/run.py.
 
     python -m vespasian.ops.run RUN_DIR [--override REASON]
         reads RUN_DIR/run-config.json (runcfg.load), refuses caching "on" (audit.assert_no_cache), refuses K = null,
-        refuses to start while the disk guard reports a reason; builds the trainer (the stand-in now; the scripted
+        refuses to start while the disk guard reports a reason; builds the trainer (Phase 5's, league/trainer5.py; the scripted
         trainer in a configuration marked "dev": true that asks for it) and the League with a RollingStore and the
         configuration hash; wires the loop hooks (heartbeat, roles, metrics and sampler, throughput alert, disk guard,
         discarded-games, draw-rate and not-a-number alerts, sampled full game logs) and writes start-record.json from

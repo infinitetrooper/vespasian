@@ -10,7 +10,9 @@ can be compared field by field with the run at the checkpoint it resumed from:
     gate_history       the state machine's history (one entry per check)
     plateau_count      its consecutive failed checks
     stepdowns          its step-down count
-    lr, entropy_coef   [the state machine's current value, the trainer's current value]
+    lr, entropy_coef   [the state machine's current value, the trainer's current value]; when the trainer can ask
+                       its learner process (learner_hparams: Phase 5's trainer), the learner's own values, and for lr
+                       also the distinct learning rates of the learner's optimiser groups
     below45_streak     its count of consecutive checks below 45% against the best
     nan_guard          the not-a-number guard's trigger times
     ratings            the rating store's JSON (every result, the references, every stored rating)
@@ -105,6 +107,13 @@ def fields_of(league) -> dict:
     st = tr.state() if hasattr(tr, "state") else {}
     st = st if isinstance(st, dict) else {}
     sm = league.state
+    hp = tr.learner_hparams() if callable(getattr(tr, "learner_hparams", None)) else None
+    if hp is not None:
+        lr = [sm.lr, hp["lr"], sorted(set(hp.get("param_group_lrs") or []))]
+        ent = [sm.entropy_coef, hp["entropy_coef"]]
+    else:
+        lr = [sm.lr, _trainer_value(st, tr, "lr")]
+        ent = [sm.entropy_coef, _trainer_value(st, tr, "entropy_coef")]
     nan = st.get("nan_guard")
     triggers = list(nan.get("triggers", [])) if isinstance(nan, dict) else (list(nan) if nan else [])
     out = {
@@ -115,8 +124,8 @@ def fields_of(league) -> dict:
         "gate_history": sm.history,
         "plateau_count": sm.consecutive_failures,
         "stepdowns": sm.stepdowns,
-        "lr": [sm.lr, _trainer_value(st, tr, "lr")],
-        "entropy_coef": [sm.entropy_coef, _trainer_value(st, tr, "entropy_coef")],
+        "lr": lr,
+        "entropy_coef": ent,
         "below45_streak": sm.below45_streak,
         "nan_guard": triggers,
         "ratings": league.ratings.to_json(),

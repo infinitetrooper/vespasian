@@ -1,7 +1,8 @@
 """Heartbeat, process roles and the "is this a process we started?" guard used before every kill (check 7.3).
 
-A long training run is several processes: the run's main process (with the stand-in trainer it is also the
-inference process, the trainer and the gate runner) and its Node workers. This module holds the small pieces the
+A long training run is several processes: the run's main process (with Phase 5's trainer it is the inference process,
+where the actor answers every training decision, and the gate runner), the learner's own process (the trainer) and
+the Node workers. This module holds the small pieces the
 supervisor, the kill matrix and `status` share:
 
   - the exit codes of the run command: 0 finished, 3 stopped on purpose (never restarted), anything else a crash;

@@ -6,10 +6,11 @@ check" and "Verify entry point"). Same shape as vespasian/verify/phase6.py.
         DEV (dev=True): development counts and seeds -> runs/phase-7/dev/verify.json ("formal": false; never an
         attempt). `only`: just those ids, merged into DIR/verify.json.
         Refused (Refused, exit 2, nothing run), formal calls only:
-          - while model_api.KIND is the stand-in (Phase 2's ThinNet): the formal runs train Phase 5's model;
+          - while model_api.KIND is the stand-in's (Phase 2's ThinNet; gone since integration step 2, the guard is
+            kept): the formal runs train Phase 5's model;
           - without calc/manifest.json (Phase 3 writes it only after its whole formal suite passed);
           - without K fixed by Phase 5's check 5.11 (k_fixed() is None);
-          - a seed already used in development (Phases 3, 4, 6 and 7's registers, or the one named by
+          - a seed already used in development (Phases 3, 4, 5, 6 and 7's registers, or the one named by
             VESPASIAN_DEV_SEED_REGISTER) or by a fast test (7.0b);
           - a formal check whose 3 attempts are used up (stop and ask) [A1].
     record_pid(pid, what)      every process a Phase 7 job starts, appended to runs/phase-7/pids.jsonl
@@ -26,7 +27,8 @@ How a call works (decisions.md "Made during build", block "Phase 7 (built ahead,
     groups, or through procs.kill_descendant in the kill matrix.
   - FORMAL_ONLY: checks judged only at the formal count or in a proof run; a development call runs their small
     version and marks the result "info_only".
-  - INTEGRATION: checks whose real version needs Phase 5's trainer; they run now on the stand-in named.
+  - INTEGRATION: checks whose real version needs Phase 5's trainer; since integration step 2 they run on it (before,
+    on the stand-in trainer, now removed).
   - NOT_APPLICABLE: 7.11's caching-on parts while caching is off (Phase 3, 3.18).
 """
 from __future__ import annotations
@@ -54,7 +56,8 @@ RUNS_DIR = ROOT / "runs" / "phase-7"
 DEV_DIR = RUNS_DIR / "dev"
 DEV_REGISTER = RUNS_DIR / "seeds-dev.jsonl"
 DEV_REGISTERS = (DEV_REGISTER, ROOT / "runs" / "phase-3" / "seeds-dev.jsonl",
-                 ROOT / "runs" / "phase-4" / "seeds-dev.jsonl", ROOT / "runs" / "phase-6" / "seeds-dev.jsonl")
+                 ROOT / "runs" / "phase-4" / "seeds-dev.jsonl", ROOT / "runs" / "phase-5" / "seeds-dev.jsonl",
+                 ROOT / "runs" / "phase-6" / "seeds-dev.jsonl")
 ATTEMPTS = RUNS_DIR / "attempts.json"
 PIDS = RUNS_DIR / "pids.jsonl"
 REPORT = ROOT / "docs" / "verification" / "phase-7.md"
@@ -108,16 +111,17 @@ LAST = ("7.0a", "7.0b", "7.0c", "reg", "exit")
 # Every check is built. A check another step builds would be listed here and fail loudly as "not built yet".
 NOT_BUILT: dict[str, str] = {}
 
-_ST = ("the stand-in trainer (vespasian/league/standin.py: Phase 2's actor, PPOTrainer and bridge in one process, "
-       "so inference, trainer and gate runner are the same process)")
+_T5 = ("Phase 5's trainer (vespasian/league/trainer5.py, Trainer5: the actor and the league's evaluation games in the "
+       "run's main process, the learner in its own process)")
 INTEGRATION = {
-    "7.2a": f"re-run on Phase 5's trainer after integration (50 updates, kill -9, resume); now the scripted trainer "
-            f"(50 updates) and {_ST} (development: 10 updates, 60-s checkpoint interval)",
-    "7.2b": f"re-run on Phase 5's trainer after integration; now the scripted trainer and {_ST}",
-    "7.2c": f"re-run on Phase 5's trainer after integration; now the scripted trainer and {_ST}",
-    "7.2d": f"re-run on Phase 5's trainer after integration; now the scripted trainer and {_ST}",
-    "7.3b": f"Phase 5's separate inference process after integration; now {_ST}: killing 'inference' kills the run",
-    "7.3c": f"Phase 5's separate trainer process after integration; now {_ST}: killing 'trainer' kills the run",
+    "7.2a": f"the run command on {_T5}: formal 50 updates at the 10-minute interval (development: 10 updates, 60-s "
+            f"interval), kill -9, resume; and the scripted trainer (50 updates)",
+    "7.2b": f"the run command on {_T5}, and the scripted trainer",
+    "7.2c": f"the run command on {_T5}, and the scripted trainer",
+    "7.2d": f"the run command on {_T5}, and the scripted trainer",
+    "7.3b": f"{_T5}: 'inference' is the run's main process (the actor), so the supervisor restarts the run",
+    "7.3c": f"{_T5}: 'trainer' is the learner's own process; its death ends the run as a crash and the supervisor "
+            f"restarts it",
 }
 NOT_APPLICABLE = {
     "7.11b": "caching is off (Phase 3, check 3.18: not needed), so there are no cached facts to audit",
@@ -357,7 +361,7 @@ class Phase7:
 
     def _seven_two(self, cid: str) -> dict:
         """7.2a-d: the scripted trainer's rows (vespasian/ops/resume.py) and the run command on the engine with the
-        trainer it builds (the stand-in now); both must pass."""
+        trainer it builds (Phase 5's); both must pass."""
         s = self.rows("7.2-scripted", self._resume_scripted, target=self.n["scripted_updates"])[cid]
         e = self.rows("7.2-engine", self._resume_engine, target=self.n["engine_updates"])["engine"]["measured"]
         every = float(self.n["engine_every_s"])
