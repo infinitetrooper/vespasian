@@ -134,6 +134,11 @@ DEV = {"positions": 96, "legal_decisions": 600, "batch": 64, "routing": 3_000, "
        "opp_decisions": 400, "opp_pairs": 60, "s3_s": 180, "s4_s": 120, "ppo_updates": 3, "ppo_positions": 96,
        "ppo_batch": 256, "ppo_half_updates": 2, "ppo_half_batch": 128, "ppo_half_threads": DEV_PROCESSES,
        "workers": DEV_PROCESSES}
+# Fast tests that start 8 (or 4) game workers: left out of a development call's reg (at most 2 processes while the
+# machine is shared); the formal reg runs them (decisions.md "Phase 5 tests not run here (2-process limit)").
+DEV_DESELECT = ("tests/phase1/test_bridge.py", "tests/phase1/test_throughput.py", "tests/phase2/test_bridge_match.py",
+                "tests/phase2/test_runner.py", "tests/phase2/test_positions.py",
+                "tests/phase2/test_defect_run1.py::test_a_run_whose_updates_are_all_skipped_stops_itself_and_says_why")
 SEED_NAMES = ("model", "positions", "5.1g-shuffle", "5.1i", "5.2b", "5.3", "5.4", "5.12a", "5.12b", "5.12c", "5.13",
               "5.14:False", "5.14:True")   # every name Phase5.seed derives from the run seed
 
@@ -792,10 +797,49 @@ class Phase5:
     # ---- reg
     def c_reg(self):
         from vespasian.verify import fast as fast_suite
-        r = fast_suite.run()
-        ok = r["passed"]
-        return _res(ok, {"passed": r["passed"], "seconds": r["seconds"], "target_s": T["reg"]["fast_suite_target_s"],
-                         "within_target": r["seconds"] <= T["reg"]["fast_suite_target_s"]})
+        if self.formal:
+            r = fast_suite.run(out_path=self.out / "fast.json")
+        else:
+            r = self._fast_dev(fast_suite)
+        return _res(r["passed"], {"passed": r["passed"], "seconds": r["seconds"],
+                                  "target_s": T["reg"]["fast_suite_target_s"],
+                                  "within_target": r["seconds"] <= T["reg"]["fast_suite_target_s"],
+                                  "deselected": r.get("deselected", []),
+                                  "suites": [{k: x.get(k) for k in ("name", "passed", "seconds", "summary", "tail")}
+                                             for x in r["suites"]]})
+
+    def _fast_dev(self, fast_suite) -> dict:
+        """The fast suite held to a development call's process count (as phase-4's dev reg): node --test
+        --test-concurrency=N, cargo -j N --offline, pytest in one process without the tests that start 8 (or 4) game
+        workers (DEV_DESELECT; they run in the formal reg on a free machine)."""
+        from vespasian.calc.hygiene import build_env
+        n = str(self.n["workers"])
+        t0 = time.monotonic()
+        suites = []
+        for name, _cmd, argv in fast_suite.SUITES:
+            if name == "node":
+                argv = [argv[0], "--test", f"--test-concurrency={n}", *argv[2:]]
+            elif name == "cargo":
+                argv = [*argv, "-j", n, "--offline"]
+            elif name == "pytest":
+                argv = [*argv, "-p", "no:cacheprovider", *[f"--deselect={d}" for d in DEV_DESELECT]]
+            env = None
+            if name == "cargo":
+                env = build_env(ROOT)
+                for k in ("CARGO_HOME", "CARGO_TARGET_DIR"):   # a worktree: the caller's cargo folders win when set
+                    if os.environ.get(k):
+                        env[k] = os.environ[k]
+            t = time.monotonic()
+            p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
+            out = (p.stdout or "") + (p.stderr or "")
+            (self.out / f"fast-{name}.log").write_text(out)
+            suites.append({"name": name, "command": " ".join(map(str, argv)), "returncode": p.returncode,
+                           "passed": p.returncode == 0, "seconds": round(time.monotonic() - t, 2),
+                           "summary": fast_suite._summary(name, out), "tail": out[-3000:] if p.returncode else ""})
+            _log(f"  fast {name}: {'pass' if p.returncode == 0 else 'FAIL'} in {suites[-1]['seconds']} s "
+                 f"({suites[-1]['summary']})")
+        return {"suites": suites, "passed": all(x["passed"] for x in suites), "deselected": list(DEV_DESELECT),
+                "seconds": round(time.monotonic() - t0, 2)}
 
     def c_exit(self):
         r, code = exit_check()
