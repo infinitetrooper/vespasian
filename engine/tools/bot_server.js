@@ -28,6 +28,9 @@ function facts() {
 	process.stdout.write(JSON.stringify({version: pkg.version, commit: server.commitOf(), formats}) + '\n');
 }
 
+const parent = arg('parent');
+if (parent) setInterval(() => { try { process.kill(+parent, 0); } catch { process.exit(0); } }, 2000);
+
 async function main() {
 	if (process.argv[2] === 'facts') return facts();
 	const runtime = path.resolve(arg('runtime', '.'));

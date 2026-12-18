@@ -4,7 +4,7 @@
 //   node engine/tools/bot_client.js --url ws://127.0.0.1:P/showdown/websocket --name Vespasian --games-dir DIR
 //        [--brain-port N | --random-brain] [--standin-pipeline] [--calc-mode production|verify]
 //        [--team FILE | --team-seed N] [--no-chat] [--no-warn] [--sheet-wait-ms N] [--login-server URL]
-//        [--use-password-env] [--max-games N] [--login-only]
+//        [--use-password-env] [--max-games N] [--parent PID] [--login-only]
 //
 //   --brain-port       the model, a TCP server on 127.0.0.1 answering VESB frames with VESP frames
 //   --random-brain, --standin-pipeline   the uniform stand-ins, for tests only
@@ -51,11 +51,14 @@ async function pipelineFactory() {
 	try { pipeline = require('../src/bot/pipeline'); } catch (e) {
 		throw new Error(`the real pipeline (engine/src/bot/pipeline.js) is not part of this build yet: ${e.message}`);
 	}
-	if (typeof pipeline.productionFactory !== 'function') {
-		throw new Error('engine/src/bot/pipeline.js has no productionFactory({calcMode}); the join step adds it');
-	}
-	return pipeline.productionFactory({calcMode: arg('calc-mode', 'production')});
+	if (typeof pipeline.productionFactory === 'function') return pipeline.productionFactory({calcMode: arg('calc-mode', 'production')});
+	if (typeof pipeline.BotPlayer !== 'function') throw new Error('engine/src/bot/pipeline.js exports no BotPlayer');
+	// Part A's BotPlayer: one per game (the client gives each game its own copy)
+	return ({team, rules}) => new pipeline.BotPlayer({team, rules, calcMode: arg('calc-mode', 'production')});
 }
+
+const parent = arg('parent');
+if (parent) setInterval(() => { try { process.kill(+parent, 0); } catch { process.exit(0); } }, 2000);
 
 async function main() {
 	const url = arg('url') || `ws://127.0.0.1:${arg('port')}/showdown/websocket`;

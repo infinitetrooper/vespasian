@@ -150,10 +150,16 @@ async function run({runtime, settingsFile}) {
 	Object.assign(C, settings);
 	C.subprocessescache = Object.fromEntries(PROCESS_TYPES.map(k => [k, 0]));
 	await require(path.join(PS_DIR, 'dist', 'server')).readyPromise;
-	// Showdown lets only registered names talk in battle rooms. On this Mac every name counts as registered, so the
-	// bot's chat lines (and the person's) work without a login server.
+	// Showdown lets only registered or autoconfirmed names talk in battle rooms. On this Mac every name counts as
+	// autoconfirmed, so the bot's chat lines (and the person's) work without a login server. (Not "registered": a
+	// registered name cannot be taken over by a new connection while the old one lingers.)
 	const {User} = require(path.join(PS_DIR, 'dist', 'server', 'users'));
-	Object.defineProperty(User.prototype, 'registered', {get() { return true; }, set() {}, configurable: true});
+	Object.defineProperty(User.prototype, 'autoconfirmed', {get() { return true; }, set() {}, configurable: true});
+	// Showdown loads its chat commands and package data 5 seconds after it starts; do it now, so a /version or a
+	// /formathelp sent right after the ready line already works (live mode's guard reads both).
+	const {Chat} = require(path.join(PS_DIR, 'dist', 'server', 'chat'));
+	Chat.loadPlugins();
+	for (let i = 0; i < 100 && !Chat.packageData.version; i++) await new Promise(r => setTimeout(r, 100));
 	return {port: settings.port};
 }
 
@@ -192,7 +198,7 @@ async function startServer({runtime, port = 0, loginUrl = null, loginKeyId = nul
 		const {file, settings} = writeSettings(runtime, {port: p, loginUrl, loginKeyId, loginPublicKey});
 		const out = fs.openSync(path.join(runtime, 'server.log'), 'a');
 		const child = spawn(process.execPath, [TOOL, '--runtime', runtime, '--settings', file],
-			{stdio: ['ignore', 'pipe', out], env: {...process.env, ...env}, detached: true});
+			{stdio: ['ignore', 'pipe', out], env: {...process.env, ...env}, detached: true, cwd: PS_DIR});
 		fs.closeSync(out);
 		try {
 			const ready = await new Promise((resolve, reject) => {
