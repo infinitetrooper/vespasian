@@ -761,7 +761,8 @@ class League:
                 "status": f"python -m vespasian.league.loop status {self.run_dir}",
                 "continue": f"python -m vespasian.league.loop continue {self.run_dir} --reason \"...\"",
                 "resume": "start the run's training command again on this folder: it resumes from league.json",
-                "play": f"the Phase 8 bot in local mode with the version file {self._version_path(self.best)}",
+                "play": f"python -m vespasian.bot play --league {self.run_dir} (the Phase 8 bot in local mode; it "
+                        f"plays the best version, V{self.best}, by default; --model N picks another)",
             },
             "next_steps": [
                 f"resume with smaller steps (learning rate now {self.state.lr:g}, exploration bonus "

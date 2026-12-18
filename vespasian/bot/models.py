@@ -1,56 +1,41 @@
-"""Where the bot's model comes from (docs/verification/phase-8.md, "Built ahead: the stand-in model source").
+"""Where the bot's model comes from: Phase 6's version store (docs/verification/phase-8.md, "Integration step 3").
 
-STAND-IN until Phase 6's version store is merged. Phase 6 (wip/phase-6, built at the same time) stores each promoted
-version as one torch file <league>/versions/V<n>.pt = {"format": "vespasian-version/1", "meta": {...},
-"weights": state_dict}. This module reads exactly that format, holding Phase 5 weights (meta.model_config =
-{"kind": "full5", "width", "layers"}). The integration step re-points latest / version / golden to Phase 6's
-vespasian/league/versions.py load_version (which also checks the schema, dictionary and description checksums) and
-its golden fixture, and sets SOURCE = "league". A formal `verify phase-8` call refuses to run while SOURCE is
-"standin".
+Until integration step 3 this module was a stand-in that read Phase 6's file format itself; it now loads every stored
+version through Phase 6's own loader, vespasian/league/versions.py load_version, which refuses a file of another
+format, model kind, input schema, dictionary, description table or Showdown commit before any weight is used.
 
-    SOURCE = "standin"; VERSION_FORMAT = "vespasian-version/1"; KIND = "full5"
-    DEFAULT_LEAGUE                         <project>/runs/league (the `play` command's default league folder)
-    save_standin(path, model, *, version, training_step) -> meta
-        writes one file in Phase 6's format (tests and development runs only); meta = {"version", "training_step",
-        "showdown_commit", "model_config": {"kind": "full5", "width", "layers"}, "dictionary_sha256", "saved_at"}
-    latest(league_dir) -> (model, meta)    the highest V<n>.pt of <league_dir>/versions; ModelSourceError when none
+    SOURCE = "league"; STORE (a plain-English name of the store); VERSION_FORMAT = versions.FORMAT; KIND = "full5"
+    DEFAULT_LEAGUE                         <project>/runs/final (the final run's folder, plan "Rules for every
+                                           phase"; a Phase 7 run keeps its league in its run folder: pass --league)
+    latest(league_dir) -> (model, meta)    the latest promoted version. A league folder holding league.json: its
+                                           "best" (the loop's newest promoted version; a V<n>.pt written by a
+                                           promotion whose check never committed is not played). A folder of version
+                                           files only: the highest V<n>.pt. ModelSourceError when there is none
     version(league_dir, n) -> (model, meta)    V<n>.pt; ModelSourceError naming the file when it is missing
-    v0(seed) -> (model, meta)              fresh random Phase 5 weights from the seed (meta["version"] == 0); the
-                                           standard size (vespasian.model5.net.DEFAULT_ARCH)
-    golden() -> (model, meta)              Phase 6's golden fixture: the stand-in refuses (ModelSourceError naming
-                                           Phase 6) until the integration step
+    v0(seed) -> (model, meta)              fresh random Phase 5 weights from the seed (meta["version"] == 0), the
+                                           standard size (model_api.standard_config()), built by model_api.build
+    golden() -> (model, meta)              Phase 6's golden fixture (vespasian/league/golden.py GOLDEN)
     load(spec, league_dir=None, seed=0)    spec "latest" | "v0" | "golden" | a version number (the `--model` flag)
-    Every model comes back on the CPU, in eval mode, with requires_grad off. A file of another format, another model
-    kind or another Showdown commit is refused with ModelSourceError naming the file and the field.
+    Every model comes back on the CPU, in eval mode, with requires_grad off; meta is the stored meta plus "file" and
+    "source" ("league"). Anything the store refuses comes back as ModelSourceError naming the file and the field.
 """
 from __future__ import annotations
 
+import json
 import re
-import time
 from pathlib import Path
 
-import torch
-
-from vespasian.config import FROZEN
-
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = "standin"
+SOURCE = "league"
+STORE = "Phase 6's version store (vespasian/league/versions.py load_version)"
 VERSION_FORMAT = "vespasian-version/1"
 KIND = "full5"
-DEFAULT_LEAGUE = ROOT / "runs" / "league"
-_DICT_SHA = ROOT / "data" / "dictionary.json.sha256"
+DEFAULT_LEAGUE = ROOT / "runs" / "final"
 _VFILE = re.compile(r"^V(\d+)\.pt$")
 
 
 class ModelSourceError(ValueError):
-    """A model could not be loaded: missing, of another format or kind, or not available from this source."""
-
-
-def _dictionary_sha() -> str | None:
-    try:
-        return _DICT_SHA.read_text().split()[0]
-    except (OSError, IndexError):
-        return None
+    """A model could not be loaded: missing, refused by the version store, or not available from this source."""
 
 
 def _ready(model):
@@ -60,53 +45,19 @@ def _ready(model):
     return model
 
 
-def save_standin(path, model, *, version: int, training_step: int) -> dict:
+def _load_file(path) -> tuple:
+    from vespasian.league import versions
+
     path = Path(path)
-    meta = {"version": int(version), "training_step": int(training_step),
-            "showdown_commit": FROZEN["showdown_commit"],
-            "model_config": {"kind": KIND, "width": int(model.width), "layers": int(model.layers)},
-            "dictionary_sha256": _dictionary_sha(), "saved_at": time.time(), "source": "phase-8 stand-in"}
-    weights = {k: t.detach().to("cpu", copy=True).contiguous() for k, t in model.state_dict().items()}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    torch.save({"format": VERSION_FORMAT, "meta": meta, "weights": weights}, tmp)
-    tmp.replace(path)
-    return meta
-
-
-def _load_file(path: Path):
-    from vespasian.model5.net import make_model5
-
     if not path.is_file():
         raise ModelSourceError(f"{path.name}: no such version file ({path})")
     try:
-        raw = torch.load(path, map_location="cpu", weights_only=False)
-    except Exception as e:  # noqa: BLE001 - any unreadable file is refused the same way
-        raise ModelSourceError(f"{path.name}: not a readable version file ({type(e).__name__}: {e})") from None
-    if not isinstance(raw, dict):
-        raise ModelSourceError(f"{path.name}: field format: not a version file (a {type(raw).__name__})")
-    if raw.get("format") != VERSION_FORMAT:
-        raise ModelSourceError(f"{path.name}: field format is {raw.get('format')!r}, expected {VERSION_FORMAT!r}")
-    meta = raw.get("meta")
-    if not isinstance(meta, dict):
-        raise ModelSourceError(f"{path.name}: field meta is missing")
-    cfg = meta.get("model_config")
-    kind = cfg.get("kind") if isinstance(cfg, dict) else None
-    if kind != KIND:
-        raise ModelSourceError(f"{path.name}: field model_config.kind is {kind!r}, expected {KIND!r} (Phase 5's model)")
-    if meta.get("showdown_commit") != FROZEN["showdown_commit"]:
-        raise ModelSourceError(f"{path.name}: field showdown_commit is {meta.get('showdown_commit')!r}, expected "
-                               f"{FROZEN['showdown_commit']!r}")
-    for f in ("width", "layers"):
-        if not isinstance(cfg.get(f), int):
-            raise ModelSourceError(f"{path.name}: field model_config.{f} is {cfg.get(f)!r}")
-    if not isinstance(meta.get("version"), int):
-        raise ModelSourceError(f"{path.name}: field version is {meta.get('version')!r}")
-    model = make_model5(0, {"width": cfg["width"], "layers": cfg["layers"]}, any_size=True)
-    try:
-        model.load_state_dict(raw.get("weights") or {}, strict=True)
-    except RuntimeError as e:
-        raise ModelSourceError(f"{path.name}: field weights does not fit the model: {str(e)[:300]}") from None
+        model, meta = versions.load_version(path)
+    except versions.VersionMismatch as e:          # names the file and the field
+        raise ModelSourceError(str(e)) from None
+    except Exception as e:  # noqa: BLE001 - an unreadable or ill-formed file is refused the same way, named
+        raise ModelSourceError(f"{path.name}: not a loadable version file ({type(e).__name__}: {str(e)[:300]})") \
+            from None
     return _ready(model), dict(meta, file=str(path), source=SOURCE)
 
 
@@ -117,32 +68,47 @@ def _versions(league_dir) -> dict[int, Path]:
     return {int(m.group(1)): p for p in d.iterdir() if (m := _VFILE.match(p.name))}
 
 
+def _dir(league_dir) -> Path:
+    return Path(league_dir) if league_dir is not None else DEFAULT_LEAGUE
+
+
 def latest(league_dir=None):
-    league_dir = Path(league_dir) if league_dir is not None else DEFAULT_LEAGUE
-    vs = _versions(league_dir)
+    d = _dir(league_dir)
+    lj = d / "league.json"
+    if lj.is_file():
+        try:
+            best = json.loads(lj.read_text())["best"]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise ModelSourceError(f"{lj}: no readable 'best' ({type(e).__name__}: {e})") from None
+        if isinstance(best, bool) or not isinstance(best, int):
+            raise ModelSourceError(f"{lj}: field best is {best!r}, not a version number")
+        return _load_file(d / "versions" / f"V{best}.pt")
+    vs = _versions(d)
     if not vs:
-        raise ModelSourceError(f"no promoted version in {Path(league_dir) / 'versions'} (no V<n>.pt file)")
+        raise ModelSourceError(f"no promoted version in {d / 'versions'} (no league.json and no V<n>.pt file)")
     return _load_file(vs[max(vs)])
 
 
 def version(league_dir, n: int):
-    league_dir = Path(league_dir) if league_dir is not None else DEFAULT_LEAGUE
-    return _load_file(Path(league_dir) / "versions" / f"V{int(n)}.pt")
+    return _load_file(_dir(league_dir) / "versions" / f"V{int(n)}.pt")
 
 
 def v0(seed: int = 0):
-    from vespasian.model5.net import DEFAULT_ARCH, make_model5
+    from vespasian.config import FROZEN
+    from vespasian.league import model_api
 
-    model = make_model5(int(seed))
-    meta = {"version": 0, "training_step": 0, "showdown_commit": FROZEN["showdown_commit"],
-            "model_config": {"kind": KIND, **DEFAULT_ARCH}, "seed": int(seed), "source": SOURCE,
+    cfg = model_api.standard_config()
+    model = model_api.build(cfg, seed=int(seed))
+    meta = {"version": 0, "training_step": 0, "showdown_commit": FROZEN["showdown_commit"], "model_config": cfg,
+            **model_api.schema_stamp(), "seed": int(seed), "source": SOURCE, "file": None,
             "note": "V0: random weights from the seed"}
     return _ready(model), meta
 
 
 def golden():
-    raise ModelSourceError("the golden fixture is Phase 6's (vespasian/league/golden); the stand-in model source has "
-                           "none. It becomes available when Phase 6's version store is joined (SOURCE = 'league')")
+    from vespasian.league import golden as golden_mod
+
+    return _load_file(golden_mod.GOLDEN)
 
 
 def load(spec="latest", league_dir=None, seed: int = 0):
@@ -159,5 +125,5 @@ def load(spec="latest", league_dir=None, seed: int = 0):
     raise ModelSourceError(f"unknown model {spec!r} (latest, v0, golden or a version number)")
 
 
-__all__ = ["SOURCE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "save_standin", "latest",
-           "version", "v0", "golden", "load"]
+__all__ = ["SOURCE", "STORE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "latest", "version",
+           "v0", "golden", "load"]

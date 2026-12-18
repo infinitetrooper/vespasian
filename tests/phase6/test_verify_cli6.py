@@ -222,6 +222,16 @@ def test_fixed_seeds_of_the_phase6_fast_tests_are_taken():
     assert SEED in phase6.fixed_test_seeds()
 
 
+def test_phase5s_development_seeds_are_never_reused_formally():
+    """6.0b (integration step 3, as 7.0b at step 2): Phase 5 is on this branch, so its development seed register is
+    one of the registers a formal Phase 6 seed must avoid."""
+    from vespasian.verify import phase6
+
+    regs = {Path(p).resolve() for p in phase6.DEV_REGISTERS}
+    for ph in (3, 4, 5, 6):
+        assert (ROOT / "runs" / f"phase-{ph}" / "seeds-dev.jsonl").resolve() in regs, ph
+
+
 def test_watched_check_reads_only_this_calls_progress_lines(tmp_path):
     """6.0c: progress.jsonl is appended to by every call into the same folder; an earlier call's lines for the same
     job (another run seed, long before) must not count as a gap in this call's watch (found in the self-review: a

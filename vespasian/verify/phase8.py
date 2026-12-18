@@ -94,7 +94,7 @@ MAIN = _main_checkout()
 MAIN_REGISTER = MAIN / "runs" / "phase-8" / "seeds-dev.jsonl"
 DEV_REGISTERS = tuple(dict.fromkeys(
     [DEV_REGISTER, MAIN_REGISTER]
-    + [base / "runs" / f"phase-{k}" / "seeds-dev.jsonl" for k in (3, 4, 5) for base in (ROOT, MAIN)]))
+    + [base / "runs" / f"phase-{k}" / "seeds-dev.jsonl" for k in (3, 4, 5, 6, 7) for base in (ROOT, MAIN)]))
 
 
 def _report_ids() -> tuple:
@@ -128,7 +128,7 @@ FORMAL = {"starts": T["8.1a"]["starts"], "stops": T["8.1b"]["stops_ctrl_c"], "so
           "games": T["8.2a"]["games"], "offpool": T["8.2c"]["games"], "legal": T["8.3a"]["legal"],
           "illegal": T["8.3a"]["illegal"], "engine_positions": T["8.4c"]["positions"],
           "top_decisions": T["8.6b"]["decisions"], "bo3_sets": T["8.10a"]["sets"], "closed": T["8.10b"]["games"]}
-DEV = {"starts": 1, "stops": 1, "sources": ("v0",), "games": 2, "offpool": 1, "legal": 2, "illegal": 2,
+DEV = {"starts": 1, "stops": 1, "sources": T["8.1c"]["sources"], "games": 2, "offpool": 1, "legal": 2, "illegal": 2,
        "engine_positions": 200, "top_decisions": 20, "bo3_sets": 1, "closed": 1}
 CAUSES = ("illusion", "unshown-queued-move", "both", "other")   # bot_inputs.js trackCauses (8.4a, 8.4c)
 GAME_FILES = ("battle.log", "odds.jsonl", "decisions.jsonl", "sent.jsonl", "result.json")
@@ -472,16 +472,18 @@ class Phase8:
     # ---- sessions (part B's LocalSession) with the 8.11 readings taken while each is up
     def _league(self) -> Path | None:
         """The league folder the sessions load "latest" from: the real one in a formal call; in development a
-        stand-in league holding one version (V1, Phase 5 weights from a seed) under the call's folder."""
+        league holding one version (V1, Phase 5 weights from a seed, written by Phase 6's own
+        versions.save_version) under the call's folder."""
         from vespasian.bot import models
         if self.formal:
             return Path(models.DEFAULT_LEAGUE)
 
         def fn():
+            from vespasian.league import versions
             d = self.out / "league"
             if not (d / "versions" / "V1.pt").exists():
                 m, _ = models.v0(self.seed("model"))
-                models.save_standin(d / "versions" / "V1.pt", m, version=1, training_step=0)
+                versions.save_version(d / "versions" / "V1.pt", m, version=1, training_step=0)
             return d
         return self.shared("league", fn)
 
@@ -761,9 +763,10 @@ class Phase8:
                 row = {"ok": False, "error": str(e)}
             rows[src] = row
         ok = default == T["8.1c"]["default"] and all(r.get("ok") for r in rows.values()) \
-            and (not self.formal or set(rows) == set(T["8.1c"]["sources"]))
-        note = None if self.formal else "development: V0 only (the dev count); latest and golden at the after steps"
-        return _res(ok, {"default": default, "sources": rows, "model_source": models.SOURCE}, note=note)
+            and set(rows) == set(T["8.1c"]["sources"])
+        from vespasian.league import golden as golden_mod
+        return _res(ok, {"default": default, "sources": rows, "model_source": models.SOURCE, "store": models.STORE,
+                         "league": str(self._league()), "golden_file": str(golden_mod.GOLDEN)})
 
     # ---- 8.2
     def c_8_2a(self):

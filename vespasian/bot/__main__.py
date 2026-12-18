@@ -24,8 +24,12 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(q, live=False):
-        q.add_argument("--model", default="latest", help="latest (default), v0, golden or a version number")
-        q.add_argument("--league", default=None, help="the league folder holding versions/V<n>.pt")
+        q.add_argument("--model", default="latest",
+                       help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
+                            "golden fixture) or a stored version number")
+        q.add_argument("--league", default=None,
+                       help="the league (training run) folder holding league.json and versions/V<n>.pt "
+                            "(default runs/final, the final run's folder)")
         q.add_argument("--team", default=None, help="a packed team file (default: a generated team per game)")
         q.add_argument("--seed", type=int, default=0)
         q.add_argument("--runtime", default=DEFAULT_RUNTIME)
