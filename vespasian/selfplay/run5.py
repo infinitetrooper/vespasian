@@ -92,6 +92,7 @@ PROFILES5 = {
         "snapshot_every_s": 15 * 60, "games_per_worker": 32, "workers": FROZEN["workers"], "env_every_s": 30,
         "amp": True, "compile": True, "eval_teams": 64, "fullpool_train_s": T["5.10a"]["training_h"] * 3600,
         "fullpool_final_games": T["5.10a"]["games"], "batch_size": None, "health_skip_s": T["5.0c"]["health_skip_s"],
+        "k_window_s": T["5.11"]["window_s"],
     },
     "dev": {
         "train_s": 150.0, "eval_every_s": 60.0, "eval_games": 8, "final_games": 16, "top_games": 8, "s6_games": 8,
@@ -100,6 +101,7 @@ PROFILES5 = {
         "workers": 2, "env_every_s": 30, "amp": True, "compile": False, "eval_teams": 12,
         "fullpool_train_s": 150.0, "fullpool_final_games": 16, "batch_size": 512,
         "health_skip_s": T["5.0c"]["health_skip_s"],
+        "k_window_s": 60.0,   # development only: K's arithmetic on the last minute of a minutes-long log, never K
     },
 }
 EARLY_END_IN_A_ROW = 2   # Phase 2's reading "run end and confirmation"
@@ -1166,7 +1168,7 @@ def run_fullpool5(k: int, cfg5: dict, out_dir, seed: int, profile: str = "formal
         checks["5.10a"] = {"status": "error", "measured": None, "threshold": dict(T["5.10a"]),
                            "error": (error or "").strip().splitlines()[-1] if error else f"{type(e).__name__}: {e}"}
     try:
-        kr = k_from_log(d / "metrics.jsonl", time_key="training_s")
+        kr = k_from_log(d / "metrics.jsonl", time_key="training_s", window_s=P["k_window_s"])
         checks["5.11"] = _check(True, {**kr, "information": "recorded by the command (record_k) once 5.10 and 5.5 "
                                                             "passed with the same settings"}, dict(T["5.11"]))
     except (KError, OSError) as e:

@@ -54,7 +54,12 @@ def _rows(path: Path, time_key: str = "t") -> list[dict]:
     return out
 
 
-def k_from_log(metrics_path, time_key: str = "t") -> dict:
+def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S) -> dict:
+    """window_s: the final-hour window (3600 s). Only a development run passes a shorter one, to exercise the
+    arithmetic on its minutes-long log; such a result says so ("window_s") and record_k refuses it."""
+    window_s = float(window_s)
+    if not window_s > 0:
+        raise KError(f"the window must be positive, got {window_s}")
     p = Path(metrics_path)
     rows = _rows(p, time_key)
     if not rows:
@@ -65,13 +70,13 @@ def k_from_log(metrics_path, time_key: str = "t") -> dict:
         if b["t"] < a["t"]:
             raise KError(f"{p}: time goes backwards at update {b['update']} ({a['t']} then {b['t']})")
     first, last = rows[0]["t"], rows[-1]["t"]
-    if last - first < WINDOW_S:
-        raise KError(f"{p}: the log covers {last - first:.0f} s, less than the one hour K is measured over")
-    start = last - WINDOW_S
+    if last - first < window_s:
+        raise KError(f"{p}: the log covers {last - first:.0f} s, less than the {window_s:.0f} s K is measured over")
+    start = last - window_s
     n = sum(1 for r in rows if start < r["t"] <= last)
     k = round_half_up(n * HOURS_PER_GATE)
     return {"k": k, "updates_last_hour": n, "window_start": start, "window_end": last,
-            "updates_per_hour": n * 3600.0 / WINDOW_S, "updates_total": len(rows), "first_t": first,
+            "updates_per_hour": n * 3600.0 / window_s, "window_s": window_s, "updates_total": len(rows), "first_t": first,
             "time_key": time_key, "log": str(p), "log_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
             "arithmetic": f"{n} updates in ({start:.3f}, {last:.3f}] x {HOURS_PER_GATE} = {n * HOURS_PER_GATE}, "
                           f"rounded (halves up) = {k}"}
@@ -79,6 +84,9 @@ def k_from_log(metrics_path, time_key: str = "t") -> dict:
 
 def record_k(result: dict, path) -> dict:
     path = Path(path)
+    if float(result.get("window_s", WINDOW_S)) != WINDOW_S:
+        raise KError(f"K is measured over the final {WINDOW_S:.0f} s; a result over {result.get('window_s')} s (a "
+                     f"development run's) is never recorded")
     rec = {"k": int(result["k"]), "updates_last_hour": result.get("updates_last_hour"),
            "window_start": result.get("window_start"), "window_end": result.get("window_end"),
            "updates_per_hour": result.get("updates_per_hour"), "log": result.get("log"),

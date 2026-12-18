@@ -108,3 +108,23 @@ def test_verify_legal_index_check_passes_real_frames_and_catches_planted_errors(
     o = swapped[k]["opts"]
     o[0], o[1] = o[1], o[0]
     assert not run(swapped)["ok"]
+
+
+def test_development_k_window_exercises_the_arithmetic_but_is_never_recorded(tmp_path):
+    """A development full-pool run (minutes long) computes K's arithmetic over its last minute; the result says its
+    window, and record_k refuses it (only the final hour of a formal 5.10 run gives K)."""
+    import json
+
+    from vespasian.selfplay.kfix import KError, k_from_log, record_k
+    from vespasian.selfplay.run5 import PROFILES5
+
+    assert PROFILES5["formal"]["k_window_s"] == 3600
+    p = tmp_path / "metrics.jsonl"
+    p.write_text("".join(json.dumps({"update": i + 1, "training_s": 5.0 * i}) + "\n" for i in range(31)))  # 150 s
+    with pytest.raises(KError):
+        k_from_log(p, time_key="training_s")                     # the formal window needs an hour of log
+    r = k_from_log(p, time_key="training_s", window_s=PROFILES5["dev"]["k_window_s"])
+    assert r["window_s"] == 60.0 and r["updates_last_hour"] == 12 and r["k"] == 24   # (90, 150]: 12 updates
+    with pytest.raises(KError):
+        record_k(r, tmp_path / "k.json")
+    assert not (tmp_path / "k.json").exists()
