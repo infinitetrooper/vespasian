@@ -230,10 +230,12 @@ class LocalSession:
         from vespasian.bot import models
 
         if self.standin:
-            meta = {"version": 0, "source": "none", "note": "stand-in: the position pipeline is not joined yet"}
+            meta = {"version": 0, "source": "none", "device": "cpu",
+                    "note": "stand-in: the position pipeline is not joined yet"}
             the_brain = _UniformBrain(self.seed, self.games_dir)
         else:
             model, meta = models.load(self.model_spec, self.league, self.seed)
+            meta = dict(meta, device=next(model.parameters()).device.type)   # the model runs in this process, on the CPU
             the_brain = brain_mod.Brain(model, mode=self.mode, games_dir=self.games_dir, chat=self.chat, seed=self.seed)
         self.brain_server = brain_mod.serve(the_brain, HOST, 0)
         self.server = start_server(self.runtime, timeout=max(30.0, timeout))
@@ -253,14 +255,16 @@ class LocalSession:
         _json_lines(self.bot, lambda o: o.get("event") == "online", max(10.0, timeout - (time.time() - t0)),
                     log=self._bot_log)
         page_port, url = None, None
-        client_commit = None
-        if self.page:
-            from vespasian.bot import webclient
+        from vespasian.bot import webclient
 
+        client_commit = webclient.CLIENT_COMMIT   # the page this session serves (or would serve, with --no-page)
+        if self.page:
             build = webclient.build()
+            stamp = json.loads((build / "BUILD.json").read_text())
+            if stamp.get("client_commit") != webclient.CLIENT_COMMIT:
+                raise RuntimeError(f"the page build is stamped {stamp.get('client_commit')}, not {webclient.CLIENT_COMMIT}")
             self.page_server = webclient.serve(build, self.server.port)
             page_port, url = self.page_server.port, self.page_server.url
-            client_commit = webclient.CLIENT_COMMIT
         self.info = {"pids": self.pids(), "server_port": self.server.port, "page_port": page_port,
                      "brain_port": self.brain_server.port, "url": url, "bot": BOT_NAME, "model": meta,
                      "server_commit": self.server.commit, "client_commit": client_commit, "runtime": str(self.runtime),

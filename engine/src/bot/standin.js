@@ -11,7 +11,7 @@
 //   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame}) -> [game]
 //   validateTeams({port, teams, format, name}) -> [{name, accepted, message}]   through the server's own /vtm
 //   game = {room, format, winner, ended: 'win'|'tie'|'forfeit'|'left', errors, invalid, refused, timeouts, turns,
-//           kinds: {preview, both_slots, targeted, switch, mega, forced_switch}, chat: [lines the bot said]}
+//           kinds: {preview, both_slots, target, switch, mega, forced_switch}, chat: [lines the bot said]}
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -76,7 +76,7 @@ class Wire {
 
 function blankGame(room, format) {
 	return {room, format, winner: null, ended: null, errors: 0, invalid: 0, refused: 0, timeouts: 0, turns: 0,
-		kinds: {preview: 0, both_slots: 0, targeted: 0, switch: 0, mega: 0, forced_switch: 0}, chat: []};
+		kinds: {preview: 0, both_slots: 0, target: 0, switch: 0, mega: 0, forced_switch: 0}, chat: []};
 }
 
 /** Counts of the bot's decision kinds, read from the public log (the bot's own folder has the exact ones). */
@@ -93,7 +93,7 @@ function kindsFromLog(game, botSide, line, state) {
 	if (p[1] === 'move' && p[2].startsWith(botSide)) {
 		state.turnActions.add(p[2][2]);
 		const target = p[4] || '';
-		if (/^p[1-4][a-d]: /.test(target) && target.slice(0, 3) !== p[2].slice(0, 3)) game.kinds.targeted++;
+		if (/^p[1-4][a-d]: /.test(target) && target.slice(0, 3) !== p[2].slice(0, 3)) game.kinds.target++;
 	}
 	if (p[1] === '-mega' && p[2].startsWith(botSide)) game.kinds.mega++;
 	if (state.turnActions.size === 2 && !state.counted) { game.kinds.both_slots++; state.counted = true; }
