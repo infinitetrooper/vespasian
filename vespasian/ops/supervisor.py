@@ -24,6 +24,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -165,3 +166,39 @@ class Supervisor:
             delay = self.backoff_s[min(n, len(self.backoff_s)) - 1]
             self._event("restart", pid=child.pid, code=code, delay_s=delay, crashes_in_window=n)
             self.sleep(delay)
+
+
+# ---------------------------------------------------------------------------------------------- command line
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def build(run_dir, *, python: str = sys.executable, **kw) -> Supervisor:
+    """The supervisor of one run folder: it starts `python -m vespasian.ops.run RUN_DIR` (from the project folder, in
+    the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a)."""
+    from vespasian.ops import alerts
+
+    rd = Path(run_dir)
+
+    def alert(kind, message, **data):
+        return alerts.write_alert(rd / "alerts", kind, message, **data)
+
+    def launch(argv, env=None):
+        return subprocess.Popen(list(argv), env=env, cwd=str(ROOT), start_new_session=True)
+
+    kw.setdefault("launch", launch)
+    return Supervisor([python, "-m", "vespasian.ops.run", str(rd)], rd, alert=alert, **kw)
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="python -m vespasian.ops.supervisor",
+                                 description="start a run, restart it after a crash with back-off, stop with an alert "
+                                             "file after 5 crashes in 10 minutes")
+    ap.add_argument("run_dir")
+    a = ap.parse_args(argv)
+    return build(a.run_dir).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

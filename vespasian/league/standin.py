@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import os
 import time
 from pathlib import Path
 
@@ -35,6 +36,7 @@ import torch
 
 from vespasian.config import FROZEN
 from vespasian.league import guard, mix, model_api, purity, schedule, versions
+from vespasian.ops import disk
 
 MAX_SKIPPED_IN_A_ROW = 30
 
@@ -111,11 +113,25 @@ def _program_class():
             meta["seeds"] = seeds
             spec = {"seed": seeds["battle"], "teams": {"p1": ta, "p2": tb}, "players": {"p1": "py", "p2": "py"},
                     "botSeeds": {"p1": 0, "p2": 0}, "shuffle": True}
+            meta["game_no"] = i
+            if disk.keep_full_log(o.run_seed, i):          # A13: 1 training game in 1,000 keeps its full log
+                spec["record"] = True
+                meta["full_log"] = True
             return spec, sides, meta, True
 
         def on_end(self, G, msg):
             o = self.o
             finished = msg.get("reason") in FINISH_REASONS and msg.get("result") is not None
+            if not finished:
+                o.discarded += 1
+            else:
+                reason = (msg.get("result") or {}).get("reason")
+                if reason == "tie":
+                    o.draws += 1
+                elif reason == "turncap":
+                    o.capped += 1
+                if G.meta.get("full_log"):
+                    o._full_log(G.meta, msg)
             kind = "train_self" if G.meta["type"] == "selfplay" else "train_past"
             purity.assert_trainable({"kind": kind})
             before = self.c["trajectories"]
@@ -157,6 +173,11 @@ class StandinTrainer:
         self.teams: dict = {}
         self.feed_counts: dict = {}
         self.updates = self.games = self.skipped = self.game_no = 0
+        # Phase 7's counters (docs/verification/phase-7.md, reading 20): decisions answered, draws (engine ties),
+        # games stopped at the turn cap, discarded games (a crashed or cut-off game), the last update's losses
+        self.draws = self.capped = self.discarded = 0
+        self._decisions_base = 0
+        self.losses: dict = {}
         self.schedule_seeds_in_training = self.training_seeds_checked = 0
         self.paused = True
         self.srv = self.actor = self.program = None
@@ -223,6 +244,7 @@ class StandinTrainer:
             if time.monotonic() - t0 > 900:
                 raise RuntimeError("training games did not finish within 15 minutes of pause()")
         self.srv.stop()
+        self._decisions_base += int(self.actor.c.get("decisions", 0))
         self.srv = self.actor = self.program = None
         if self._threads:
             torch.set_num_threads(self._threads)
@@ -241,6 +263,8 @@ class StandinTrainer:
         ro, _entropy = make_rollout(samples, pad=False)
         st = self.trainer.update(ro)
         self.model.eval()
+        self.losses = {"policy": st.get("policy_loss"), "value": st.get("value_loss"), "pred": st.get("pred_loss"),
+                       "entropy": st.get("entropy"), "opp_accuracy": st.get("pred_acc"), "skipped": st.get("skipped")}
         if st["skipped"]:
             self.skipped += 1
             self.guard.record("update skipped: a non-finite loss, gradient or weight (the PPOTrainer restored the "
@@ -300,7 +324,46 @@ class StandinTrainer:
                 "training_seeds_checked": self.training_seeds_checked, "mix": self.mix.to_json(),
                 "paths": {str(k): v for k, v in self.paths.items()}, "nan_guard": self.guard.to_json(),
                 "lr": self.trainer.cfg.lr, "entropy_coef": self.trainer.cfg.entropy_coef,
-                "mix_games": {"past": self.mix.past_games, "all": self.mix.i}}
+                "mix_games": {"past": self.mix.past_games, "all": self.mix.i},
+                "decisions": self.decisions(), "draws": self.draws, "capped": self.capped,
+                "discarded": self.discarded, "losses": dict(self.losses)}
+
+    # ---- Phase 7 additions (reading 20) ----------------------------------------------------------------------
+    def decisions(self) -> int:
+        """Decisions answered by the learner and frozen opponents in training games, cumulative over the run."""
+        live = int(self.actor.c.get("decisions", 0)) if self.actor is not None else 0
+        return self._decisions_base + live
+
+    def pids(self) -> dict:
+        """The trainer's processes by role: with the stand-in, inference, training and the gate runner are this one
+        process; the Node workers are the training bridge's (an evaluation bridge's are found by the run)."""
+        me = [os.getpid()]
+        workers = list(self.srv.worker_pids()) if self.srv is not None else []
+        return {"inference": me, "trainer": me, "gate_runner": me, "node_worker": workers}
+
+    def live_settings(self) -> dict | None:
+        """The settings the live training bridge runs under (7.8c), or None while paused."""
+        if self.srv is None:
+            return None
+        from vespasian.train.ppo import PPO_PASSES
+
+        cfg = self.srv.cfg
+        out = {k: cfg[k] for k in FROZEN if k in cfg}
+        out["workers"] = len([p for p in self.srv.worker_pids() if p])
+        out["ppo_passes"] = PPO_PASSES
+        out["source"] = "the stand-in trainer's live bridge"
+        return out
+
+    def _full_log(self, meta: dict, msg: dict) -> None:
+        import json
+
+        p = self.run_dir / "gamelogs" / "train" / f"game-{int(meta['game_no']):09d}.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps({"game": int(meta["game_no"]), "kind": "train", "type": meta.get("type"),
+                                   "seeds": meta.get("seeds"), "result": msg.get("result"),
+                                   "reason": msg.get("reason"), "replay": msg.get("record")}))
+        tmp.replace(p)
 
     def restore(self, d: dict) -> None:
         self.updates, self.games, self.skipped = int(d["updates"]), int(d["games"]), int(d["skipped"])
@@ -311,6 +374,10 @@ class StandinTrainer:
         self.mix = mix.OpponentMix.from_json(d["mix"])
         self.paths = {int(k): v for k, v in d["paths"].items()}
         self.guard = guard.NanGuard.from_json(d["nan_guard"], self.run_dir / "alerts", clock=self.guard.clock)
+        self._decisions_base = int(d.get("decisions", 0) or 0)
+        self.draws, self.capped = int(d.get("draws", 0) or 0), int(d.get("capped", 0) or 0)
+        self.discarded = int(d.get("discarded", 0) or 0)
+        self.losses = dict(d.get("losses") or {})
 
     def close(self) -> None:
         if self.srv is not None:

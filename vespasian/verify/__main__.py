@@ -46,6 +46,12 @@ python -m vespasian.verify phase-6 [--list | --dev | --only ids | --out DIR | --
                         registered in runs/phase-6/seeds-dev.jsonl and in VESPASIAN_DEV_SEED_REGISTER when set
   phase-6 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-6 --exit-check  after cleanup: runs/phase-6/ is gone and git status is clean
+python -m vespasian.verify phase-7 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-7               every Phase 7 check at its formal count -> runs/phase-7/verify.json; refused (exit 2) while
+                        the model is the stand-in, without calc/manifest.json, without K, on a reused seed, or when a
+                        check's attempts are used up
+  phase-7 --dev         development counts and seeds -> runs/phase-7/dev/verify.json (never formal)
+  phase-7 --exit-check  runs/phase-7/ gone, git status clean, no process Phase 7 recorded still alive
 """
 from __future__ import annotations
 
@@ -58,6 +64,7 @@ from vespasian.verify import phase1, phase2
 from vespasian.verify import phase3
 from vespasian.verify import phase4
 from vespasian.verify import phase6
+from vespasian.verify import phase7
 
 
 def main(argv=None) -> int:
@@ -114,6 +121,14 @@ def main(argv=None) -> int:
     p6.add_argument("--out", default=None, help="output folder (default runs/phase-6/, with --dev runs/phase-6/dev/)")
     p6.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
     p6.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-6/ gone, git status clean")
+    p7 = sub.add_parser("phase-7", help="Phase 7 checks (checkpoints, resume, supervisor, alerts, disk, monitoring)")
+    p7.add_argument("--list", action="store_true", help="print every check id in report order")
+    p7.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p7.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p7.add_argument("--out", default=None, help="output folder (default runs/phase-7/, with --dev runs/phase-7/dev/)")
+    p7.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p7.add_argument("--exit-check", action="store_true",
+                    help="check `exit`: runs/phase-7/ gone, git status clean, no recorded process alive")
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
@@ -136,6 +151,8 @@ def main(argv=None) -> int:
         return _phase4(a)
     if a.cmd == "phase-6":
         return _phase6(a)
+    if a.cmd == "phase-7":
+        return _phase7(a)
 
     if a.cmd == "phase-2-attempt":
         try:
@@ -284,6 +301,32 @@ def _phase6(a) -> int:
         x = v["checks"][cid]
         print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
+    return code
+
+
+
+def _phase7(a) -> int:
+    if a.list:
+        print("\n".join(phase7.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase7.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase7.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase7.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase7.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not applicable {len(s['not_applicable'])}, "
+          f"not run {s['not_run']}")
     return code
 
 

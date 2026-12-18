@@ -112,7 +112,11 @@ def render(d: dict) -> str:
     lines.append(f"Step-down level: {_fmt(d.get('stepdown_level'))}    rollbacks: {_fmt(d.get('rollbacks'))}")
     lines.append(f"Throughput: {_fmt(tp['decisions_per_s'], '.1f') + ' decisions/s' if tp else 'none yet'}")
     lines.append(f"Weekly report: {_fmt(d.get('weekly_report'))}")
-    lines.append(f"Caching {d['caching'] if d.get('caching') else 'unknown (no run-config.json)'}")
+    if d.get("caching") == "off":
+        from vespasian.ops import audit
+        lines.append(audit.STATUS)                   # 7.11a: "caching: off (Phase 3, 3.18: not needed) - audit: off"
+    else:
+        lines.append(f"caching: {d['caching'] if d.get('caching') else 'unknown (no run-config.json)'}")
     al = d.get("alerts") or []
     lines.append(f"Alerts: {len(al)}" if al else "Alerts: none")
     for a in al[:MAX_ALERTS]:

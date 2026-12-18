@@ -140,6 +140,73 @@ class ScriptedTrainer7:
         return {"trainer": [os.getpid()], "inference": [os.getpid()], "node_worker": []}
 
 
+class RunScriptedTrainer(ScriptedTrainer7):
+    """The scripted trainer as the run command drives it (ops/run.py, development configurations only: "dev": true,
+    dev_run "trainer": "scripted"). On top of ScriptedTrainer7 it writes what a real trainer writes, so the run
+    command's tests see the real files:
+      - the not-a-number guard writes its alert files into RUN_DIR/alerts (the 3rd trigger inside 24 h of the
+        run's clock), as the stand-in's guard does;
+      - the training games the seeded 1-in-1,000 draw picks (disk.keep_full_log) get a full log in
+        RUN_DIR/gamelogs/train/game-<n>.log (a scripted game has no replay record: "replay" is null);
+    and it has the knobs the injected cases need: a discarded game every `discard_every` updates, the decisions per
+    update cut to `slow_factor` after `slow_after_update` (a throughput drop), and `update_sleep_s` of real time per
+    update (so a test can kill the process mid-run)."""
+
+    def __init__(self, run_dir, run_seed: int, *, seed: int = 1, clock: FakeClock | None = None,
+                 seconds_per_update: float = SECONDS_PER_UPDATE, update_sleep_s: float = 0.0, nan_at_updates=(),
+                 discard_every: int = 0, slow_after_update: int | None = None, slow_factor: float = 0.25):
+        super().__init__(seed=seed, clock=clock, advance_s=seconds_per_update, nan_at_updates=nan_at_updates)
+        self.run_dir = Path(run_dir)
+        self.run_seed = int(run_seed)
+        self.update_sleep_s = float(update_sleep_s)
+        self.discard_every = int(discard_every or 0)
+        self.slow_after_update = None if slow_after_update is None else int(slow_after_update)
+        self.slow_factor = float(slow_factor)
+        self.guard = guard.NanGuard(self.run_dir / "alerts", clock=(clock or (lambda: 0.0)))
+
+    def train_updates(self, n: int) -> dict:
+        import json
+        import time
+
+        from vespasian.ops import disk
+
+        for _ in range(int(n)):
+            g0, d0 = self.games, self.decisions
+            super().train_updates(1)
+            if self.slow_after_update is not None and self.updates > self.slow_after_update:
+                self.decisions = d0 + int(round((self.decisions - d0) * self.slow_factor))
+            if self.discard_every and self.updates % self.discard_every == 0:
+                self.discarded += 1
+            for g in range(g0, self.games):
+                if disk.keep_full_log(self.run_seed, g):
+                    p = self.run_dir / "gamelogs" / "train" / f"game-{g:09d}.log"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(json.dumps({"game": g, "kind": "train", "scripted": True, "replay": None}))
+            if self.update_sleep_s:
+                time.sleep(self.update_sleep_s)
+        return {"updates": int(n), "games": 3 * int(n)}
+
+    def restore(self, d: dict) -> None:
+        super().restore(d)
+        self.guard = guard.NanGuard.from_json(d["nan_guard"], self.run_dir / "alerts",
+                                              clock=(self.clock or (lambda: 0.0)))
+
+    def pids(self) -> dict:
+        return {"trainer": [os.getpid()], "inference": [os.getpid()], "gate_runner": [os.getpid()],
+                "node_worker": []}
+
+    def live_settings(self) -> dict:
+        """No bridge: the scripted trainer reports the frozen values it runs under (the run's start record names the
+        source)."""
+        from vespasian.config import FROZEN
+        from vespasian.train.ppo import PPO_PASSES
+
+        return {**{k: FROZEN[k] for k in FROZEN}, "ppo_passes": PPO_PASSES, "source": "scripted trainer (no bridge)"}
+
+    def close(self) -> None:
+        pass
+
+
 def loop_config(run_seed: int, k_updates: int = 5):
     from vespasian.league import loop
 

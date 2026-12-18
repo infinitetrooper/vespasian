@@ -229,6 +229,8 @@ class LeaguePlayer:
             ok = all(isinstance(logged.get(s), str) and canonical_team(logged[s]) == canonical_team(want[s])
                      for s in ("p1", "p2"))
             self.results[i].update(logged_seed=rec.get("seed"), teams_ok=bool(ok))
+            if isinstance(rec, dict) and rec:
+                self.results[i]["replay"] = rec        # seed, validated teams, every choice: the full log [A13, A14]
 
     # ---- batch policy
     def __call__(self, msgs):
@@ -375,7 +377,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
-                                        "replays", "logged_seed", "teams_ok") if k in r})
+                                        "replays", "logged_seed", "teams_ok", "replay") if k in r})
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
             "decisions": summ["decisions"], "one_pass_share": summ["share"],
             "counter": {**summ, "extra_passes": [list(k) for k in summ["extra_passes"]],
