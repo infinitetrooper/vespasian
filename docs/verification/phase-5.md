@@ -89,7 +89,7 @@ Each plan check is split into parts that `verify` runs and records separately (o
 | 5.12c | 5.12 | 0 battle copies during play over the same games, counted in the worker (the calculator is our Rust code and is counted separately: 0 simulator damage calls, as 3.6). | 200 games | verify | test_frames5_bridge, test_onepass5 | | |
 | 5.12d | 5.12 | No search module: automated scan of our code, 0 hits (with a planted negative control that must be found). | the code | verify | test_onepass5 | | |
 | 5.13 | Added | Opponent-prediction arrays from Rust frames equal the answer key (Python's Encoder4 on the same observations, tokens matched by the observations' keys): 0 differences. | 20,000 decisions (≥ 5,000 paired rounds) | verify | test_opp5, test_frames5_bridge | | |
-| 5.14 | Added | Learner speed-up identity proof: the fast trainer and the reference trainer, same weights and same batches of real positions, give the same losses and weights after 20 updates (≤ 1e-4 at full precision; ≤ 1e-2 at half precision) and the same model outputs on 1,000 positions. | 20 updates | verify | test_ppo5 | | |
+| 5.14 | Added | Learner speed-up identity proof: the fast trainer and the reference trainer, same weights and same batches of real positions, give the same losses and weights and the same model outputs on 1,000 positions. Full precision on the Mac's GPU, full model, 20 updates: ≤ 1e-4 (the GPU code path). Half precision (fp16 autocast, float16) on the CPU, where numbers repeat, full model, batch 1,024, 5 updates: every statistic, weight and output exactly equal (difference 0). Half precision on the Mac's GPU: measured and reported as information only, no pass mark (the GPU's fp16 backward is not repeatable; orchestrator's second decision 2026-12-18, flagged to the user). | 20 updates (GPU fp32); 5 updates at batch 1,024 (CPU fp16) | verify | test_ppo5 | | |
 | c9 | Plan (if it can't pass) | After a failed 5.5 or 5.10 attempt: the prediction share of the gradient at the shared layers, averaged over the attempt, is ≤ 50%; above it the workflow writes phase-5-QUESTION.md and stops. | each failed attempt | attempt, fullpool | | | |
 | curves | Exit | Learning curves (win rate vs games and vs hours, both yardsticks) in the report, beside Phase 2's at equal numbers of games (information only). | every attempt | attempt, fullpool | | | |
 | reg | Standing rule | The fast suite (all phases) passes and runs in about 5 minutes or less. | the suite | verify | | | |
@@ -110,15 +110,60 @@ Each plan check is split into parts that `verify` runs and records separately (o
 
 ## Learner speed-up (standing rule "Speed up long runs before running them")
 
-The 5.5 attempts can take up to 12 hours each, and the learner is the part this phase adds. Before any long run, the learner is made faster **without changing the maths**:
+The 5.5 attempts can take up to 12 hours each, and the learner is the part this phase adds. Before any long run, the learner is made faster **without changing the maths** (part B, `vespasian/train/ppo5.py`, `FastPPOTrainer`; decisions.md rows "Phase 5 B: learner speed-up, what was built" and "Phase 5 B: prefetching the next batch not adopted"):
 
-- Move each rollout to the Mac's GPU once (no copy per minibatch); prepare all minibatch index orders for both passes at once on the GPU.
-- Fewer waits between the CPU and the GPU: losses and statistics stay on the GPU and are read once per update (the reference trainer already reads once; the fast one also avoids per-minibatch `.item()` in statistics and the shuffle).
-- Bucketed array shapes (option rows to multiples of 64, fact rows to multiples of 32), so the compiled model is not recompiled for every new shape and the padding stays small.
-- Fused or grouped optimizer and gradient-clipping kernels where PyTorch offers them on the Mac's GPU, with a check that they give the same numbers.
-- Decoding the next batch's ring records on a helper thread while the GPU works on the current one.
+- The rollout's per-sample numbers travel to the Mac's GPU as two stacked tensors, once per update; every minibatch order of both passes is drawn from the same random generator in the reference's order and copied to the GPU at once (the reference copies 32 small index tensors one by one).
+- The not-a-number guard keeps its copy of the weights and of Adam's state in buffers made once and filled with grouped copies (the reference clones every tensor and deep-copies the optimizer state every update); the "are all weights finite" test is one kernel instead of one per weight tensor.
+- Gradient clipping computes the same per-weight norms, the same total and the same factor with grouped kernels.
+- On the Mac's GPU only, Adam runs with grouped (foreach) kernels instead of PyTorch's default there (a loop over the weights). This gives bit-for-bit the loop's numbers (test in `tests/phase5/test_ppo5.py`). PyTorch's *fused* Adam was used at first and then dropped: its rounding differs in the last bits, and on the full model it took fast vs reference to 9.2e-5 in the outputs at full precision (three times the GPU's own drift, close to the 1e-4 mark). On the CPU the reference Adam is kept.
+- Losses and statistics stay on the GPU and are read once per update (as the reference already did).
+- The learner keeps the ring's raw records (wire blocks, about a fifth of the decoded size) and decodes them only when a batch is built.
 
-All of this is in `vespasian/train/ppo5.py` (`FastPPOTrainer`), with Phase 2's `PPOTrainer` kept as the answer key. One identity proof covers the combined change (check 5.14; fast form in `tests/phase5/test_ppo5.py`). A ready benchmark, `python -m vespasian.bench.learner5`, measures samples per second for both trainers; it is run on the quiet machine later (timings now are information only).
+**Measured so far (part B, development runs on the shared machine, thin model width 64, batch 2,048 or 4,096, Mac GPU; information only):**
+
+| Comparison | Updates | Largest statistic difference | Largest weight difference | Largest output difference | Mark |
+|---|---|---|---|---|---|
+| fast vs reference, full precision (seed 52104) | 10 | 1.7e-7 | 1.3e-6 | 7.5e-6 | 1e-4: passes |
+| reference vs itself, full precision (seed 52104) | 10 | 8.2e-8 | 1.4e-6 | 8.8e-6 | |
+| fast vs reference, fp16 autocast (seed 52104) | 20 | 7.3e-4 | 6.1e-3 | 2.5e-2 | 1e-2: fails |
+| reference vs itself, fp16 autocast (seed 52104) | 20 | 6.9e-4 | 5.0e-3 | 2.0e-2 | 1e-2: fails |
+| fast vs reference, fp16 autocast (seed 52105) | 20 | 9.8e-4 | 7.0e-3 | 1.4e-2 | 1e-2: fails |
+| reference vs itself, fp16 autocast (seed 52105) | 20 | 9.8e-4 | 8.8e-3 | 3.1e-2 | 1e-2: fails |
+| fast with fused Adam vs reference, fp16 (seed 7) | 10 | 4.9e-4 | 5.0e-3 | 3.7e-3 | |
+| fast with plain Adam vs reference, fp16 (seed 7) | 10 | 4.9e-4 | 3.8e-3 | 9.6e-3 | |
+| reference vs itself, fp16 (seed 7) | 10 | 2.4e-4 | 4.0e-3 | 4.4e-3 | |
+
+The Mac's GPU does not give the same numbers twice: PyTorch's embedding backward there has no deterministic version (`torch.use_deterministic_algorithms(True)` refuses it), so two runs of the *same* reference trainer on the same data drift apart. At full precision the drift is about 1e-6, far inside 1e-4, and the fast trainer's differences are the same size: the maths is the same. With fp16 autocast the drift grows to 2e-2 to 3e-2 in the outputs after 20 updates, so 5.14's half-precision mark (1e-2) is failed by the reference trainer against itself; the fast trainer's differences are the same size as that drift (fused Adam included: it is no further from the reference than the plain Adam is). This was returned as a question twice; the orchestrator decided it (clear-cut calls, 5.14 is a check added during the build), and the final rule is **flagged to the user here**:
+
+- **Full precision on the Mac's GPU** (covers the GPU code path): fast vs reference, same weights and batches, full model, 20 updates, ≤ 1e-4 (unchanged). A test shows that the fast trainer's Adam and gradient clip give exactly the reference's numbers on the GPU.
+- **Half precision is proven on the CPU** (the orchestrator's second decision, 2026-12-18, option (a)): fp16 autocast with the float16 format (the same number format as on the GPU), the full model, fast vs reference on the same weights and batches, at a reduced count (batch 1,024, 5 updates; the CPU is too slow for 8,192 × 20: on the loaded machine one update of the full model took about 110 s per trainer at batch 1,024, on 1 or 2 threads alike). Every statistic, weight and output must be **exactly** equal (difference 0). Any real difference in the arithmetic shows up at once.
+- **Half precision on the Mac's GPU** (fast vs reference, beside reference vs reference) is measured and reported as information only, with no pass mark. The old 1e-2 figure is printed as information too.
+- Why: the Mac GPU's fp16 backward is not repeatable. On the full model the reference trainer against itself, on the same data, drifted 2.5e-1 to 7.8e-1 in its outputs (table below), so any fixed or noise-based GPU fp16 mark is a coin flip whatever the trainer does. On the CPU the same comparison gives 0 differences.
+- The earlier rule (first decision of 2026-12-18: on 2 seeds, fast vs reference ≤ 2 × the largest reference-vs-reference difference) is **removed**: the full model failed it in 2 of 2 dev runs on `grad_norm` although its maths is proven identical.
+- Code: `vespasian.bench.learner5.identity_half` (CPU, exact), `half_gpu_info` (GPU, information only), `tolerance_for` (the marks). Commands: `python -m vespasian.bench.learner5 identity --model full5 --device cpu --amp --threads 2` (exact) and `... --device mps --amp --seeds A,B` (information). Speed (information only, loaded machine, thin model, fp16, measured with fused Adam): reference 1,126 samples/s, fast 1,243 samples/s (update 3.64 s against 3.30 s). Full model, reference trainer, batch 8,192, fp16 on the Mac's GPU: one update took 36.5 s (220 samples/s; decode and collate 0.74 s of it), on the loaded machine.
+
+**Full model (FullNet, 5.0M weights), development runs on a scratch merge of parts A and B, real Rust-frame positions, batch 1,024, 10 updates, Mac GPU (information only; the formal size is batch 8,192 and 20 updates):**
+
+| Comparison | Seed | Statistics | Weights | Outputs | Verdict |
+|---|---|---|---|---|---|
+| fast (fused Adam) vs reference, full precision | 52111 | 4.5e-6 | 4.7e-6 | 9.2e-5 | 1e-4: passes, but 3× the drift |
+| reference vs itself, full precision | 52111 | 1.2e-7 | 3.0e-6 | 3.0e-5 | |
+| fast (grouped Adam) vs reference, full precision | 52111 | 1.3e-7 | 3.2e-6 | 3.2e-5 | 1e-4: passes, same size as the drift |
+| reference vs itself, full precision | 52111 | 3.0e-7 | 7.1e-6 | 1.8e-5 | |
+| fast (fused Adam) vs reference, fp16 | 52109 / 52110 | 6.1e-2 / 9.9e-3 | 4.8e-3 / 6.4e-3 | 2.3e-1 / 5.0e-1 | earlier noise rule: fails (statistics, seed 52109: 6.1e-2 > 6.0e-2) |
+| reference vs itself, fp16 | 52109 / 52110 | 3.0e-2 / 7.8e-3 | 4.9e-3 / 5.7e-3 | 3.5e-1 / 2.5e-1 | |
+| fast (grouped Adam) vs reference, fp16 | 52109 / 52110 | 1.2e-1 / 1.2e-2 | 4.4e-3 / 5.2e-3 | 7.2e-1 / 1.1e-1 | earlier noise rule: fails (statistics, seed 52109: 1.2e-1 > 6.6e-2) |
+| reference vs itself, fp16 | 52109 / 52110 | 3.3e-2 / 2.4e-2 | 4.6e-3 / 4.9e-3 | 3.5e-1 / 7.8e-1 | |
+| fast vs reference, fp16 autocast **on the CPU** (repeatable) | 52112 | 0 | 0 | 0 | bit for bit (thin model too) |
+| **5.14 half precision under the final rule**: fast vs reference, fp16 autocast (float16) on the CPU, full model, batch 1,024, 5 updates, outputs on 1,000 positions, 2 threads | 52113 | 0 | 0 | 0 | exact: **passes** (17.9 min on the loaded machine; 1 thread would have taken about 18.5 min) |
+
+The thin model under the earlier noise rule (seeds 52106, 52107, batch 8,192, 20 updates, Mac GPU, fp16) passes: fast vs reference 6.1e-4 / 4.9e-4 (statistics), 1.5e-2 / 2.2e-2 (weights), 1.6e-2 / 4.7e-3 (outputs), against bounds 1.2e-3, 4.2e-2 and 3.3e-2.
+
+What this shows (plain English): at half precision the fast trainer does **exactly** the reference's arithmetic. On the CPU, which gives the same numbers every time, the two differ by exactly 0 on the full model. Every difference on the Mac's GPU is the GPU's own run-to-run drift. On the full model that drift is large and very uneven: the same reference run twice on the same data differed by 3.5e-1 in its outputs once and 7.8e-1 another time, and the largest statistic difference (always the gradient size, `grad_norm`, before clipping) ranged from 7.8e-3 to 3.3e-2. Two of two full-model dev runs failed the (now removed) noise rule, each on `grad_norm` for one seed, although the trainer's maths is proven identical. This was returned to the orchestrator as a question, which led to the rule above: exact equality at half precision on the CPU, GPU half-precision numbers as information only.
+
+**Considered and not adopted:** building the next batch on a helper thread while the current one trains. It would take the next batch out of the ring early, so the actor (held back while a whole batch waits in the ring) could play one more batch ahead: training data would be up to one weight version older. That changes learning, so it is in the options table below instead.
+
+Phase 2's `PPOTrainer` stays the answer key. One identity proof covers the combined change (check 5.14; fast form in `tests/phase5/test_ppo5.py`; the full-model proof is `python -m vespasian.bench.learner5 identity --model full5 ...` after the merge). A ready benchmark, `python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600`, measures samples per second for both trainers (decode and collate time included for the full model, reported apart as `prep_s`); it is run on the quiet machine later (timings now are information only).
 
 **Not done (they would change how the model learns; for the user to decide, with the benchmark's numbers):**
 
@@ -129,6 +174,7 @@ All of this is in `vespasian/train/ppo5.py` (`FastPPOTrainer`), with Phase 2's `
 | Smaller model (about 4.5M, the menu's low end) | model size | about 10% |
 | bfloat16 or lower precision beyond fp16 autocast | precision | uncertain on the Mac's GPU |
 | Larger batches per update (more samples per update) | batch size (on the attempt menu) | fewer updates per hour, so K changes |
+| Prefetch the next batch on a helper thread | data age: the actor may run one more batch ahead (training data up to one weight version older) | hides the decode and collate time (`prep_s` of the benchmark) behind the GPU's update time |
 
 ## Code layout (design)
 

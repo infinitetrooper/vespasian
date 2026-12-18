@@ -11,7 +11,8 @@
 //            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?},
 //            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'},
 //            encoder (Phase 4, optional, play and match modes): {rules: 'open' | 'closed', purpose: 'training' |
-//            'evaluation', echo: bool}}
+//            'evaluation', echo: bool}},
+//            countSteps (Phase 5, optional, match mode with games: 1): end frames carry steps, copies and record
 //   obs4 (check 4.16, the encoder in the decision path): the team pool comes from the Phase 4 generator
 //   (engine/src/teamgen) and every decide frame also carries `obs4` (engine/src/obs4: the deciding player's
 //   observation, built from its own view lines and request, with facts: null; the facts travel once, in the
@@ -48,6 +49,15 @@
 //   observation, option list, view, request, legal-action list or facts cross the bridge. Bot sides and forced
 //   decisions are unchanged (never encoded, never bridged). Trace entries of choices Python answered gain a: the
 //   index Python sent (so the trajectory builder can check answers and read labels without the legal lists).
+//   Phase 5 (decisions.md "Phase 5 opponent-prediction arrays from Rust frames"): in match mode with the encoder every
+//   decide head also carries tk, the 12 token keys of the deciding player's observation in the encoder's token order
+//   ('own:<key>' for its own Pokémon 0-5, 'opp:<key>' for the opponent's, '' for an empty token; key = base species
+//   id), so Python can move the opponent's options into the learner's tokens (vespasian/model5/opp.py).
+//   countSteps (check 5.12b/c; match mode, one game in flight: config games must be 1, else the worker exits with code
+//   4): every end frame also carries steps (engine steps the worker process made during that game: Battle
+//   commitChoices calls, on any Battle object), copies (Battle objects other than the game's own, Battle.fromJSON and
+//   Battle.prototype.toJSON calls during the game) and record (the game's replay record), counted by
+//   engine/src/stepcount.js, the same counter engine/tools/steps5.js uses when it replays the record.
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
@@ -117,6 +127,8 @@ const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
 const ENC4 = (MODE === 'play' || MODE === 'match') && cfg.encoder ? cfg.encoder : null;
+const COUNT_STEPS = MODE === 'match' && !!cfg.countSteps;
+let STEPS = null; // engine/src/stepcount.js, with COUNT_STEPS
 const OBS4 = MODE === 'play' && (cfg.obs4 || ENC4) ? (cfg.obs4 || {rules: ENC4.rules || 'open'}) : null;
 let ENCODER = null; // the Rust encoder handle (engine/src/encoder4), with ENC4
 let Observer4 = null, options4 = null;
@@ -506,6 +518,10 @@ function setupMatch() {
 	({decide: decideFn} = require('./decide'));
 	({gameShuffle} = require('./shuffle'));
 	if (ENC4) ({Observer4, options4} = require('./obs4'));
+	if (COUNT_STEPS) {
+		STEPS = require('./stepcount');
+		STEPS.install(); // before any battle exists
+	}
 	prodSpreads = require('./spreads').spreads;
 	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
 	return {setupMs: performance.now() - t0, teamStats: null};
@@ -519,7 +535,8 @@ function startMatchGame(m) {
 	}
 	const players = m.players || {};
 	const st = {gameId, game: null, pending: {p1: null, p2: null}, viewFrom: {p1: 0, p2: 0}, decisions: 0,
-		startedAt: performance.now(), players, bots: {}, obs: {}, trace: [], wantRecord: !!m.record};
+		startedAt: performance.now(), players, bots: {}, obs: {}, trace: [], wantRecord: !!m.record || COUNT_STEPS,
+		stepsBefore: STEPS ? STEPS.snapshot() : null};
 	try {
 		for (const s of ['p1', 'p2']) {
 			if (!['py', 'random', 'maxdamage'].includes(players[s])) throw new Error(`bad player ${players[s]} for ${s}`);
@@ -567,6 +584,7 @@ function matchDiscard(st, reason, why = '') {
 	if (reason === 'crash') C.crashes++;
 	if (reason === 'hang') C.hangs++;
 	const msg = {t: 'end', w: W, g: st.gameId, reason, result: null, decisions: st.decisions, trace: st.trace};
+	if (STEPS && st.stepsBefore) Object.assign(msg, stepFields(st));
 	if (st.wantRecord && rec && typeof rec === 'object') msg.record = rec;
 	send(msg);
 }
@@ -580,8 +598,15 @@ function matchFinished(st) {
 	if (r.reason === 'turncap') C.turncaps++;
 	const msg = {t: 'end', w: W, g: st.gameId, reason: r.reason, result: {winner: r.winner, draw: r.draw, turns: r.turns},
 		decisions: st.decisions, trace: st.trace};
+	if (STEPS) Object.assign(msg, stepFields(st));
 	if (st.wantRecord) msg.record = st.game.record();
 	send(msg);
+}
+
+/** countSteps: the engine steps and battle copies this process made since the game started (one game at a time). */
+function stepFields(st) {
+	const d = STEPS.since(st.stepsBefore);
+	return {steps: d.steps, copies: d.copies};
 }
 
 /** Sends a choice and writes it to the trace (a: the index Python answered, encoder mode only). */
@@ -650,7 +675,8 @@ function advanceMatch(st) {
 				const ob = st.obs[side];
 				ob.update(view);
 				if (ENCODER) {
-					const obs4 = JSON.stringify(ob.observe(request, {facts: null}));
+					const obsObj = ob.observe(request, {facts: null});
+					const obs4 = JSON.stringify(obsObj);
 					const opts4 = JSON.stringify(options4(legal));
 					let block;
 					try {
@@ -663,7 +689,8 @@ function advanceMatch(st) {
 						process.stderr.write(`worker ${W}: game ${st.gameId}: the encoder refused a position: ${e.message}\n`);
 						return matchDiscard(st, 'crash', 'encode failed');
 					}
-					const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, n, hidden: st.hidden};
+					const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, n, hidden: st.hidden,
+						tk: tokenKeys(obsObj)};
 					if (ENC4.echo) {
 						head.gs = st.seed;
 						head.obs4 = JSON.parse(obs4);
@@ -684,6 +711,17 @@ function advanceMatch(st) {
 		process.stderr.write(`worker ${W}: game ${st.gameId} crashed: ${e.stack}\n`);
 		return matchDiscard(st, 'crash');
 	}
+}
+
+/** The 12 token keys of an Observer4 observation, in the encoder's token order (vespasian/model5/opp.py token_keys). */
+function tokenKeys(obs) {
+	const out = [];
+	for (const side of ['own', 'opp']) {
+		const mons = obs[side] || [];
+		if (mons.length > 6) throw new Error(`more than 6 Pokémon on the ${side} side`);
+		for (let i = 0; i < 6; i++) out.push(i < mons.length ? `${side}:${mons[i].key}` : '');
+	}
+	return out;
 }
 
 function matchOnReply(m) {
@@ -793,6 +831,11 @@ function loadFacts() {
 }
 
 function main() {
+	if (COUNT_STEPS && IN_FLIGHT !== 1) {
+		process.stderr.write(`worker ${W}: countSteps counts the engine steps of one game at a time, so it needs games: 1 ` +
+			`(got ${IN_FLIGHT}); this worker plays nothing\n`);
+		process.exit(4);
+	}
 	loadFacts();
 	loadEncoder();
 	let setup = {setupMs: 0, teamStats: null};
