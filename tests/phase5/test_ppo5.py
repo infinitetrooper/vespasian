@@ -101,61 +101,58 @@ def test_learner_bench_and_identity_harness_smoke(tmp_path):
     assert ident["passed"] and ident["max_weight_diff"] <= 1e-6 and ident["updates"] == 2
 
 
-# ---- 5.14 at half precision: the noise-floor rule (orchestrator's decision 2026-12-18, option (a)) -------------------
-def _seed_row(seed, fast, floor, ok=True):
-    return {"seed": seed, "structure_ok": ok,
-            "fast": dict(zip(("stat", "weight", "output"), fast)),
-            "floor": dict(zip(("stat", "weight", "output"), floor))}
-
-
-def test_half_rule_passes_when_fast_is_within_twice_the_reference_drift():
-    """The measured thin-model case: reference vs itself 2.0e-2 and 3.1e-2 in the outputs, fast vs reference 2.5e-2 and
-    1.4e-2. The bound is 2 x the largest floor over the seeds (6.2e-2), so it passes; the old 1e-2 is information."""
-    from vespasian.bench.learner5 import half_rule
-
-    r = half_rule([_seed_row(52104, (1e-3, 6e-3, 2.5e-2), (1e-3, 5e-3, 2.0e-2)),
-                   _seed_row(52105, (2e-3, 4e-3, 1.4e-2), (2e-3, 9e-3, 3.1e-2))])
-    assert r["passed"] is True
-    assert r["bound"]["output"] == pytest.approx(2 * 3.1e-2)
-    assert r["bound"]["weight"] == pytest.approx(2 * 9e-3)
-    assert r["within_old_mark_info"] is False and r["old_mark_info"] == 1e-2
-    assert r["factor"] == 2.0 and r["seeds"] == [52104, 52105]
-
-
-def test_half_rule_fails_when_fast_is_further_than_twice_the_drift_on_any_seed_or_measure():
-    from vespasian.bench.learner5 import half_rule
-
-    rows = [_seed_row(1, (1e-3, 1e-3, 1e-2), (1e-3, 1e-3, 1e-2)), _seed_row(2, (1e-3, 1e-3, 4.1e-2), (1e-3, 1e-3, 2e-2))]
-    r = half_rule(rows)
-    assert r["passed"] is False and r["failed"] == [{"seed": 2, "measure": "output", "fast": 4.1e-2, "bound": 4e-2}]
-    # one measure alone is enough: the weights here
-    r = half_rule([_seed_row(1, (0, 5e-3, 0), (0, 2e-3, 0)), _seed_row(2, (0, 1e-3, 0), (0, 1e-3, 0))])
-    assert r["passed"] is False and r["failed"][0]["measure"] == "weight"
-
-
-def test_half_rule_needs_two_seeds_and_equal_structure():
-    from vespasian.bench.learner5 import half_rule
-
-    with pytest.raises(ValueError):
-        half_rule([_seed_row(1, (0, 0, 0), (1e-3, 1e-3, 1e-3))])
-    r = half_rule([_seed_row(1, (0, 0, 0), (1e-3, 1e-3, 1e-3)), _seed_row(2, (0, 0, 0), (1e-3, 1e-3, 1e-3), ok=False)])
-    assert r["passed"] is False and r["failed"][0]["measure"] == "structure"
-    # a non-finite difference never passes
-    r = half_rule([_seed_row(1, (float("inf"), 0, 0), (1e-3, 1e-3, 1e-3)), _seed_row(2, (0, 0, 0), (1e-3, 1e-3, 1e-3))])
-    assert r["passed"] is False
-
-
-def test_identity_half_runs_both_comparisons_on_every_seed():
-    """identity_half(seeds=...) runs fast vs reference and reference vs reference on each seed (same data per seed) and
-    applies half_rule. Smoke on the CPU with the thin model (the real proof runs on the Mac's GPU)."""
+# ---- 5.14 at half precision: exact on the CPU (orchestrator's second decision 2026-12-18, option (a)) ---------------
+# The earlier noise-floor rule (fast vs reference <= 2 x the GPU's own drift) is removed: on the full model the Mac GPU's
+# fp16 backward drifts 2.5e-1 to 7.8e-1 in the outputs against itself, so any GPU fp16 mark is a coin flip. The proof of
+# "same maths" at half precision is now fp16 autocast (float16) on the CPU, which repeats exactly: difference 0.
+def test_half_precision_marks_are_exact_on_the_cpu_and_information_only_on_the_gpu():
     from vespasian.bench import learner5
 
-    r = learner5.identity_half(seeds=(SEED_PPO5, SEED_PPO5 + 1), model="thin", width=32, updates=2, batch_size=1024,
+    assert learner5.HALF_TOLERANCE == 0.0 and learner5.HALF_DEVICE == "cpu" and learner5.HALF_MODEL == "full5"
+    assert learner5.HALF_BATCH == 1024 and learner5.HALF_UPDATES == 5 and learner5.TOL_FP32 == 1e-4
+    assert learner5.tolerance_for("cpu", amp=True) == 0.0
+    assert learner5.tolerance_for("mps", amp=True) is None          # information only, no pass mark
+    assert learner5.tolerance_for("mps", amp=False) == 1e-4
+    assert learner5.tolerance_for("cpu", amp=False) == 1e-4
+    assert not hasattr(learner5, "half_rule")                       # the noise-floor pass rule is gone
+
+
+def test_identity_half_is_cpu_fp16_and_passes_only_on_exact_equality(monkeypatch):
+    """identity_half runs identity on the CPU with fp16 autocast and judges it at tolerance 0: any non-zero difference
+    (here a fast trainer whose learning rate is nudged by one part in a million) fails."""
+    from vespasian.bench import learner5
+
+    r = learner5.identity_half(model="thin", width=32, updates=2, batch_size=1024, seed=SEED_PPO5, n_outputs=64,
+                               threads=1)
+    assert r["passed"] is True and r["tolerance"] == 0.0 and r["device"] == "cpu" and r["amp"] is True
+    assert r["max_stat_diff"] == 0.0 and r["max_weight_diff"] == 0.0 and r["max_output_diff"] == 0.0
+    assert r["threads"] == 1 and r["updates"] == 2
+    real = learner5._trainer
+
+    def nudged(name, model, cfg, device, amp, compile, seed):
+        t = real(name, model, cfg, device, amp, compile, seed)
+        if name == "fast":
+            for g in t.opt.param_groups:
+                g["lr"] = g["lr"] * (1 + 1e-6)
+        return t
+
+    monkeypatch.setattr(learner5, "_trainer", nudged)
+    r = learner5.identity_half(model="thin", width=32, updates=2, batch_size=1024, seed=SEED_PPO5, n_outputs=64,
+                               threads=1)
+    assert r["passed"] is False and r["max_weight_diff"] > 0.0
+
+
+def test_gpu_half_precision_numbers_are_information_only():
+    """half_gpu_info measures fast vs reference beside reference vs reference on each seed (same data per seed) and
+    never gives a verdict. Smoke on the CPU with the thin model (the real numbers come from the Mac's GPU)."""
+    from vespasian.bench import learner5
+
+    r = learner5.half_gpu_info(seeds=(SEED_PPO5, SEED_PPO5 + 1), model="thin", width=32, updates=2, batch_size=1024,
                                device="cpu", n_outputs=64)
+    assert r["passed"] is None and r["information_only"] is True and r["amp"] is True
     assert [row["seed"] for row in r["per_seed"]] == [SEED_PPO5, SEED_PPO5 + 1]
     for row in r["per_seed"]:
-        assert set(row["fast"]) == set(row["floor"]) == {"stat", "weight", "output"}
-    assert isinstance(r["passed"], bool) and r["factor"] == 2.0 and r["amp"] is True
+        assert set(row["fast_vs_reference"]) == set(row["reference_vs_reference"]) == {"stat", "weight", "output"}
 
 
 def test_real_pool_pairs_each_turn_start_decision_with_the_same_games_other_seat():

@@ -21,21 +21,22 @@ machine later with the command below.
         weight, and the two final models' outputs (policy logits, value, prediction logits) on n_outputs positions
         must agree within 1e-4 at full precision (absolute, or relative to the value when it is larger than 1).
         "skipped", "passes" and "minibatches" must be equal. This is the proof of "same maths".
-        With amp=True one seed decides nothing (passed is None): see identity_half. The old fixed 1e-2 figure is
-        reported as information only (within_old_mark_info).
+        Pass mark (tolerance_for): 1e-4 at full precision on any device; 0 (exactly equal) with fp16 autocast on the
+        CPU; none with fp16 autocast on the Mac's GPU (passed is None: information only, see half_gpu_info).
+        The old fixed 1e-2 figure is reported as information only at half precision (within_old_mark_info).
         Keys: passed, updates, tolerance, max_stat_diff, max_weight_diff, max_output_diff, worst (where the largest
         difference was), per_update, device, amp, compile, model, seed, positions, noise_floor, structure_ok.
         noise_floor=True also runs the reference against itself on the same data and reports its differences.
-    identity_half(seeds=(0, 1), model="thin", ..., device="mps") -> dict
-        5.14 at half precision (fp16 autocast), the orchestrator's decision of 2026-12-18 (option (a)): on the Mac's
-        GPU the reference is not bit-repeatable run to run (PyTorch's embedding backward there has no deterministic
-        version), and with fp16 its own drift after 20 updates of the thin model was 2.0e-2 and 3.1e-2 in the outputs
-        (seeds 52104, 52105), so a fixed 1e-2 is failed by the reference against itself. On every seed (at least 2)
-        this runs fast vs reference and reference vs reference on the same data, then half_rule: PASS if, for every
-        seed and each measure (statistics, weights, outputs), fast vs reference <= 2 x the largest
-        reference-vs-reference difference of that measure over the seeds.
-    half_rule(per_seed, factor=2.0, min_seeds=2) -> dict: that arithmetic alone (passed, bound, floor_max, failed,
-        seeds, factor, old_mark_info, within_old_mark_info).
+    identity_half(model="full5", updates=5, batch_size=1024, seed=0, threads=None, ...) -> dict
+        5.14 at half precision, the orchestrator's second decision of 2026-12-18 (option (a)): fp16 autocast with the
+        float16 format (the GPU's), full model, fast vs reference on the CPU, where numbers repeat exactly; every
+        statistic, weight and output must be exactly equal (tolerance 0). Same keys as identity, plus threads, time_s.
+        Why the CPU: the Mac GPU's fp16 backward is not repeatable (PyTorch's embedding backward there has no
+        deterministic version); on the full model the reference against itself drifted 2.5e-1 to 7.8e-1 in the outputs,
+        so any GPU fp16 mark is a coin flip.
+    half_gpu_info(seeds=(0, 1), model="full5", updates=20, batch_size=8192, device="mps", ...) -> dict
+        Information only (passed is None): on each seed, fast vs reference beside reference vs reference on the same
+        data, fp16 autocast on the Mac's GPU.
     real_pool(n, seed) -> list of raw samples (block, n, opp, ...) from engine/tools/positions4.js sample (random-bot
         games, both seats) through the Rust encoder (engine/tools/encoder_rs.js filter); the opponent arrays of a
         position come from the other seat's position of the same game and turn (vespasian.model5.opp), when there is
@@ -44,7 +45,8 @@ machine later with the command below.
 Command line (on the quiet machine; one process, nothing else running):
     python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600 --out runs/phase-5/bench
     python -m vespasian.bench.learner5 identity --model full5 --device mps --updates 20            (full precision)
-    python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --seeds 1,2       (half: noise rule)
+    python -m vespasian.bench.learner5 identity --model full5 --device cpu --amp --threads 1      (half: exact, CPU)
+    python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --seeds 1,2       (half on GPU: info)
     python -m vespasian.bench.learner5 run --trainer fast --model full5 --device mps --amp --what-if-minibatch 1024
 """
 from __future__ import annotations
@@ -303,7 +305,7 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
              n_outputs: int = 1000, data=None, noise_floor: bool = False, _pair=("reference", "fast")) -> dict:
     from vespasian.train.ppo import PPOConfig
 
-    tol = None if amp else TOL_FP32
+    tol = tolerance_for(device, amp)
     data = data or _Data(model, batch_size, seed, positions)
     base = _make(model, width, seed, arch, "cpu")
     ma, mb = copy.deepcopy(base).to(device), copy.deepcopy(base).to(device)
@@ -340,7 +342,7 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
         oa, ob = ma(eb), mb(eb)
     od, oname = _out_diff(oa, ob)
     within = lambda t: bool(ok and worst_stat <= t and wd <= t and od <= t)   # noqa: E731
-    passed = None if amp else within(tol)
+    passed = None if tol is None else within(tol)
     floor = None
     if noise_floor:   # information: the reference against itself on the same data (the GPU is not bit-repeatable)
         f = identity(model, width, updates, batch_size, device, amp, compile, seed, arch, positions, n_outputs,
@@ -355,13 +357,25 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
             "within_old_mark_info": (within(OLD_HALF_MARK_INFO) if amp else None)}
 
 
-# 5.14's marks (vespasian/verify/thresholds5.py pins the same numbers): 1e-4 at full precision; at half precision the
-# noise-floor rule decided by the orchestrator on 2026-12-18 (option (a)), with the old 1e-2 as information only.
+# 5.14's marks (vespasian/verify/thresholds5.py pins the same numbers): 1e-4 at full precision on any device; at half
+# precision (the orchestrator's second decision of 2026-12-18, option (a)) exactly equal with fp16 autocast on the CPU,
+# full model, batch 1,024, 5 updates; the GPU's fp16 numbers are information only. The old 1e-2 is information only.
 TOL_FP32 = 1e-4
-HALF_NOISE_FACTOR = 2.0
-HALF_MIN_SEEDS = 2
+HALF_TOLERANCE = 0.0
+HALF_DEVICE = "cpu"
+HALF_MODEL = "full5"
+HALF_BATCH = 1024
+HALF_UPDATES = 5
 OLD_HALF_MARK_INFO = 1e-2
 _MEASURES = ("stat", "weight", "output")
+
+
+def tolerance_for(device, amp: bool):
+    """5.14's pass mark: 1e-4 at full precision; 0 with fp16 autocast on the CPU (repeatable); None (no mark,
+    information only) with fp16 autocast on any other device."""
+    if not amp:
+        return TOL_FP32
+    return HALF_TOLERANCE if torch.device(device).type == "cpu" else None
 
 
 def _measures(r: dict) -> dict:
@@ -369,36 +383,33 @@ def _measures(r: dict) -> dict:
             "output": float(r["max_output_diff"])}
 
 
-def half_rule(per_seed: list, factor: float = HALF_NOISE_FACTOR, min_seeds: int = HALF_MIN_SEEDS) -> dict:
-    """per_seed: [{"seed", "structure_ok", "fast": {stat, weight, output}, "floor": {stat, weight, output}}], where
-    "fast" is fast vs reference and "floor" is reference vs reference on that seed's data. PASS if every seed's
-    structure is equal and, for every seed and measure, fast <= factor x the largest floor of that measure over all
-    seeds. A non-finite difference never passes."""
-    if len(per_seed) < int(min_seeds):
-        raise ValueError(f"5.14 at half precision needs at least {min_seeds} seeds, got {len(per_seed)}")
-    floor_max = {m: max(float(r["floor"][m]) for r in per_seed) for m in _MEASURES}
-    bound = {m: factor * floor_max[m] for m in _MEASURES}
-    failed = []
-    for r in per_seed:
-        if not r.get("structure_ok", True):
-            failed.append({"seed": r["seed"], "measure": "structure"})
-            continue
-        for m in _MEASURES:
-            v = float(r["fast"][m])
-            if not (math.isfinite(v) and math.isfinite(bound[m]) and v <= bound[m]):
-                failed.append({"seed": r["seed"], "measure": m, "fast": v, "bound": bound[m]})
-    fast_max = max(max(float(r["fast"][m]) for m in _MEASURES) for r in per_seed)
-    return {"passed": not failed, "bound": bound, "floor_max": floor_max, "failed": failed,
-            "seeds": [r["seed"] for r in per_seed], "factor": float(factor), "old_mark_info": OLD_HALF_MARK_INFO,
-            "within_old_mark_info": bool(fast_max <= OLD_HALF_MARK_INFO)}
+def identity_half(model: str = HALF_MODEL, width: int = 32, updates: int = HALF_UPDATES,
+                  batch_size: int = HALF_BATCH, seed: int = 0, arch=None, positions: int = 2000,
+                  n_outputs: int = 1000, threads: int | None = None, compile: bool = False, data=None) -> dict:
+    """5.14 at half precision: fp16 autocast (float16) on the CPU, fast vs reference, tolerance 0 (see module doc)."""
+    saved = torch.get_num_threads()
+    if threads is not None:
+        torch.set_num_threads(int(threads))
+    t0 = time.perf_counter()
+    try:
+        r = identity(model=model, width=width, updates=updates, batch_size=batch_size, device=HALF_DEVICE, amp=True,
+                     compile=compile, seed=seed, arch=arch, positions=positions, n_outputs=n_outputs, data=data)
+    finally:
+        used = torch.get_num_threads()
+        torch.set_num_threads(saved)
+    r["threads"] = int(used)
+    r["time_s"] = time.perf_counter() - t0
+    r["rule"] = "fp16 autocast (float16) on the CPU: fast vs reference exactly equal (tolerance 0)"
+    return r
 
 
-def identity_half(seeds=(0, 1), model: str = "thin", width: int = 32, updates: int = 20, batch_size: int = 8192,
-                  device: str = "mps", compile: bool = False, arch=None, positions: int = 2000,
-                  n_outputs: int = 1000) -> dict:
-    """5.14 at half precision: fast vs reference and reference vs reference on every seed (same data per seed), judged
-    by half_rule. Keys: passed, per_seed (seed, structure_ok, fast, floor, worst), rule (half_rule's result), updates,
-    device, amp (True), model, factor."""
+def half_gpu_info(seeds=(0, 1), model: str = HALF_MODEL, width: int = 32, updates: int = 20,
+                  batch_size: int = 8192, device: str = "mps", compile: bool = False, arch=None,
+                  positions: int = 2000, n_outputs: int = 1000) -> dict:
+    """Information only: fp16 autocast on the GPU, fast vs reference beside reference vs reference (same data per
+    seed). No pass mark (the GPU's fp16 backward is not repeatable). Keys: passed (None), information_only (True),
+    per_seed (seed, structure_ok, fast_vs_reference, reference_vs_reference, worst), old_mark_info, updates, device,
+    amp, model, batch_size, outputs_on."""
     rows = []
     for sd in seeds:
         data = _Data(model, batch_size, int(sd), positions)
@@ -407,11 +418,11 @@ def identity_half(seeds=(0, 1), model: str = "thin", width: int = 32, updates: i
         f = identity(**common)
         g = identity(**common, _pair=("reference", "reference"))
         rows.append({"seed": int(sd), "structure_ok": bool(f["structure_ok"] and g["structure_ok"]),
-                     "fast": _measures(f), "floor": _measures(g), "worst": {"fast": f["worst"], "floor": g["worst"]}})
-    rule = half_rule(rows)
-    return {"passed": rule["passed"], "per_seed": rows, "rule": rule, "updates": int(updates), "device": str(device),
-            "amp": True, "model": model, "factor": rule["factor"], "batch_size": int(batch_size),
-            "outputs_on": int(n_outputs)}
+                     "fast_vs_reference": _measures(f), "reference_vs_reference": _measures(g),
+                     "worst": {"fast_vs_reference": f["worst"], "reference_vs_reference": g["worst"]}})
+    return {"passed": None, "information_only": True, "per_seed": rows, "old_mark_info": OLD_HALF_MARK_INFO,
+            "updates": int(updates), "device": str(device), "amp": True, "model": model,
+            "batch_size": int(batch_size), "outputs_on": int(n_outputs)}
 
 
 # ---------------------------------------------------------------------------------------------- command line
@@ -425,22 +436,32 @@ def main(argv=None) -> int:
     ap.add_argument("--amp", action="store_true")
     ap.add_argument("--compile", action="store_true")
     ap.add_argument("--duration", type=float, default=300.0)
-    ap.add_argument("--batch-size", type=int, default=8192)
-    ap.add_argument("--updates", type=int, default=20)
+    ap.add_argument("--batch-size", type=int, default=None, help="default 8192 (1024 for identity --amp on the CPU)")
+    ap.add_argument("--updates", type=int, default=None, help="default 20 (5 for identity --amp on the CPU)")
+    ap.add_argument("--threads", type=int, default=None, help="identity --amp on the CPU: torch threads")
     ap.add_argument("--positions", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--what-if-minibatch", type=int, default=None)
     ap.add_argument("--out", default=None)
     ap.add_argument("--noise-floor", action="store_true", help="identity: also run the reference against itself "
-                    "(always done with --amp, where it decides the verdict)")
-    ap.add_argument("--seeds", default=None, help="identity --amp: comma-separated seeds (at least 2; default "
-                    "SEED,SEED+1)")
+                    "(information; always done with --amp on the GPU)")
+    ap.add_argument("--seeds", default=None, help="identity --amp on the GPU (information only): comma-separated "
+                    "seeds (default SEED,SEED+1)")
     a = ap.parse_args(argv)
+    half_cpu = a.what == "identity" and a.amp and torch.device(a.device).type == "cpu"
+    if a.batch_size is None:
+        a.batch_size = HALF_BATCH if half_cpu else 8192
+    if a.updates is None:
+        a.updates = HALF_UPDATES if half_cpu else 20
     common = dict(model=a.model, width=a.width, batch_size=a.batch_size, device=a.device, amp=a.amp,
                   compile=a.compile, seed=a.seed, positions=a.positions)
-    if a.what == "identity" and a.amp:
+    if half_cpu:
+        r = identity_half(model=a.model, width=a.width, updates=a.updates, batch_size=a.batch_size, seed=a.seed,
+                          positions=a.positions, threads=a.threads, compile=a.compile)
+        r = {k: v for k, v in r.items() if k != "per_update"}
+    elif a.what == "identity" and a.amp:
         seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else [a.seed, a.seed + 1]
-        r = identity_half(seeds=seeds, updates=a.updates, model=a.model, width=a.width, batch_size=a.batch_size,
+        r = half_gpu_info(seeds=seeds, updates=a.updates, model=a.model, width=a.width, batch_size=a.batch_size,
                           device=a.device, compile=a.compile, positions=a.positions)
     elif a.what == "identity":
         r = identity(updates=a.updates, noise_floor=a.noise_floor, **common)

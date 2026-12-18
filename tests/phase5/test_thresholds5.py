@@ -64,13 +64,14 @@ PLAN = {
     "5.12d": {"max_search_hits": 0},
     # ---- added during the plan: the Rust-frame path and the learner speed-up ------------------------------
     "5.13": {"decisions": 20_000, "max_differences": 0, "min_pairs": 5_000},
-    # 5.14 at half precision: decided by the orchestrator 2026-12-18 (option (a); 5.14 is a check added during the
-    # build, so its marks are not a user decision). The Mac GPU's embedding backward is not repeatable, so the
-    # reference trainer against itself drifts 2.0e-2 / 3.1e-2 in fp16 over 20 updates: a fixed 1e-2 measures nothing.
-    # Rule: on at least 2 seeds, fast vs reference <= 2 x the largest reference-vs-reference difference over the seeds
-    # (per measure: statistics, weights, outputs). The old 1e-2 figure is reported as information only.
-    "5.14": {"updates": 20, "positions": 1000, "tolerance_fp32": 1e-4, "half_noise_factor": 2.0, "half_min_seeds": 2,
-             "half_old_mark_info": 1e-2},
+    # 5.14 at half precision: the orchestrator's second decision of 2026-12-18 (option (a); 5.14 is a check added during
+    # the build, so its marks are not a user decision). The Mac GPU's fp16 backward is not repeatable (the reference
+    # against itself drifts 2.5e-1 to 7.8e-1 in the outputs on the full model), so a GPU fp16 mark is a coin flip. The
+    # half-precision proof is fp16 autocast (float16) on the CPU, full model, fast vs reference at batch 1,024 and 5
+    # updates: every statistic, weight and output exactly equal. GPU full precision stays <= 1e-4 over 20 updates; GPU
+    # half-precision numbers are information only. The earlier noise-floor rule is removed.
+    "5.14": {"updates": 20, "positions": 1000, "tolerance_fp32": 1e-4, "half_device": "cpu", "half_model": "full5",
+             "half_batch": 1024, "half_updates": 5, "half_tolerance": 0.0, "half_gpu": "information_only"},
     # ---- standing rules -------------------------------------------------------------------------------------
     "c9": {"max_mean_share": 0.5},
     "curves": {"information_only": True},
