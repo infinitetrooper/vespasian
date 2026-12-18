@@ -437,3 +437,32 @@ def test_the_verify_job_passes(tmp_path):
     assert [r["id"] for r in rows] == ["7.2a", "7.2b", "7.2c", "7.2d", "7.9a:loop", "7.9b:loop"]
     assert all(r["pass"] for r in rows), [r for r in rows if not r["pass"]]
     assert len(pids) == 1
+
+
+def test_a_resumed_run_keeps_the_weekly_reports_starting_point_from_its_checkpoint(tmp_path):
+    """Phase 6's merge step takes the weekly reports' starting point at V0 when the run starts (a fresh start only).
+    A resumed run takes it from its checkpoint and never re-takes it, so promotions, games and rating gained before
+    the kill still count in the first week (merge of wip/phase-6 into wip/phase-7; test written first)."""
+    run = tmp_path / "run"
+    script = gate_script(20, promote=(1, 2))
+    clock = FakeClock()
+    lg = _league(run, ScriptedTrainer7(seed=1, clock=clock, die_at_update=13), clock, script=script)
+    _, start = lg.store.latest()                                   # the fresh start's own checkpoint
+    v0 = start["league"]["reports"]["base"]
+    assert v0 is not None, "the start checkpoint must already hold the starting point (V0)"
+    assert v0["rating"] == 0.0 and v0["promotions"] == 0 and v0["stepdowns"] == 0 and v0["rollbacks"] == 0
+    assert v0["games"] == lg.records[0]["games"]["yardstick"] + lg.records[0]["games"]["top_choice"]
+    with pytest.raises(Died):
+        lg.run(checks=20)                                         # dies in check 3, after promotions at 1 and 2
+    clock2 = FakeClock(50_000.0)
+    lg2 = _league(run, ScriptedTrainer7(seed=7, clock=clock2), clock2, script=script)
+    assert lg2.resumed_from is not None and lg2.state.promotions == 2
+    assert lg2.reports.to_json()["base"] == v0                     # from the checkpoint, not re-taken on resume
+    clock2.t += 8 * 86_400                                          # past the first week of run time
+    lg2.run(checks=1)
+    reps = sorted((run / "reports").glob("report-week-*.json"))
+    assert [p.name for p in reps] == ["report-week-001.json"]
+    r = json.loads(reps[0].read_text())
+    assert r["promotions_this_week"] == r["promotions"] == 2       # both promotions before the kill are counted
+    assert r["rating_gained"] == r["rating_gained_total"] == r["rating"] > 0
+    assert r["games_this_week"] == r["games"] - v0["games"]

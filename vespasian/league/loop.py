@@ -509,6 +509,9 @@ class League:
                              "reference": True})
         self.trainer.add_opponent(0, str(path))
         self.trainer_state = self._trainer_state()
+        # the weekly reports' starting point is V0 at the start of the run, not check 1 (Phase 6). Only a fresh start
+        # takes it: a resumed run never comes here and keeps the starting point its checkpoint holds (Phase 7 merge).
+        self._tick_reports()
         self._commit("start")
 
     def _trainer_state(self):

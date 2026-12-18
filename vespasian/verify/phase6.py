@@ -416,7 +416,9 @@ class Phase6:
         for j in self.jobs:
             if j["seconds"] <= long_s:
                 continue
-            own = [x for x in lines if x.get("check") == j["name"]]
+            # only this call's lines for this job (the file is appended to by every call into the same folder)
+            own = [x for x in lines if x.get("check") == j["name"] and x.get("run_seed") == self.run_seed
+                   and j["started"] - 5 <= float(x.get("time", 0)) <= j["ended"] + 5]
             ok, why = watched_window(own, j["started"], j["ended"], gap)
             checked.append({"job": j["name"], "seconds": j["seconds"], "lines": len(own), "ok": ok})
             if not ok:
@@ -877,7 +879,7 @@ class Phase6:
         info_only = {f for f in j["failed"] if f.startswith("promotions_") or f.startswith("v3_")}
         ok = j["ok"] if self.formal else not (set(j["failed"]) - info_only)
         if self.formal:
-            ok = ok and lp["seconds"] <= T["6.8"]["max_hours"] * 3600 * 1.05
+            ok = ok and lp["seconds"] <= T["6.8"]["max_hours"] * 3600          # "a run of at most 3 h", exactly
         m = {"judge": j, "ended_by": lp["run"]["ended_by"], "seconds": lp["seconds"], "config": lp["config"],
              "trainer": {k: lp["trainer"].get(k) for k in ("updates", "games", "skipped", "feed_counts",
                                                             "schedule_seeds_in_training", "mix_games")},
