@@ -260,7 +260,7 @@ def test_trainer5_counters_roles_live_settings_full_logs_and_a_stale_ring(tmp_pa
         assert live["workers"] == FROZEN["workers"] and live["ppo_passes"] == PPO_PASSES == FROZEN["ppo_passes"]
         assert live["learner"]["pid"] == tr.learner.proc.pid and live["learner"]["model"] == "full5"
         assert live["learner"]["trainer"] == "fast" and live["learner"]["device"] == "cpu"
-        assert "Phase 5" in live["source"]
+        assert "Phase 5" in live["source"] and "live bridge" in live["source"]     # what 7.8c's verify job reads
         tr.pause()
         st = tr.state()
         assert st["decisions"] > 0 and st["games"] >= 1
@@ -328,6 +328,7 @@ def test_the_run_command_trains_with_phase5s_learner_and_a_killed_learner_ends_t
         assert any(r["pid"] == learner and r["role"] == "trainer" for r in recorded)
         rec = json.loads((rd / "start-record.json").read_text())
         assert rec["equal"] is True and "Phase 5" in rec["actual"]["source"]
+        assert "live bridge" in rec["actual"]["source"]
         assert rec["actual"]["learner"]["pid"] == learner
         procs.kill_descendant(learner, p.pid, signal.SIGKILL)
         code = p.wait(timeout=120)

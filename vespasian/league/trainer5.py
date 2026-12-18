@@ -524,7 +524,7 @@ class Trainer5:
         out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
                           "params": info.get("params")}
-        out["source"] = "Phase 5's trainer (Trainer5): its live training bridge and learner process"
+        out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"
         return out
 
     def _full_log(self, meta: dict, msg: dict) -> None:

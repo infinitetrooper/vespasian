@@ -316,6 +316,64 @@ What was checked, and what was changed:
 - Thresholds: searched the Phase 7 verify and ops code for any multiplied or loosened limit like the 5% Phase 6 removed from 6.8; none found.
 - 7.2's witness comparison includes the report schedule, so a resume that changed the reports' state would also show as a field difference in 7.2a.
 
+## Integration step 2: Phase 5's trainer in place of the stand-in (2026-12-18)
+
+`wip/phase-6` (which by then carried Phase 5, merged in by Phase 6's integration step 1, and Phase 6's own swap to Phase 5's model and trainer) was merged into this branch (merge commit 068896d; the conflicts and how they were settled are in decisions.md, "Phase 7 integration step 2: wip/phase-6 merged in"). Then the stand-in trainer was swapped for the real one, tests first (`tests/phase7/test_integration7.py`, 8 tests; before the code all 8 failed: the stand-in still existed, the run still built it, the template still had the stand-in's settings, Trainer5 had none of Phase 7's additions):
+
+- **The run trains with Phase 5's training system.** `python -m vespasian.ops.run` builds `Trainer5` (`vespasian/league/trainer5.py`): Phase 5's actor answers every training decision in the run's main process, and the learner (FastPPOTrainer, 2 passes) trains in its own process. Every argument comes from `run-config.json` (`run.trainer_options`).
+- **Process roles (7.3).** `roles.json` now names the learner's own process "trainer" and the run's main process "inference" and "gate_runner" (Phase 5 does the model's inference inside the actor, in the main process, so there is no separate inference process to kill). Killing the learner ends the run as a crash ("the learner process died"), and the supervisor restarts it from the newest checkpoint; killing the main process ends the run and the supervisor's clean-up of the run's process group ends the learner. Both are tested.
+- **What Phase 7 reads from the trainer (reading 20)** is now given by Trainer5: decisions, draws, turn-capped and discarded games, the last update's losses (with the honest first-pass opponent-prediction accuracy), the process roles, the live settings for 7.8c's start record (read from the live bridge and the live learner), and the full logs of the 1-in-1,000 training games.
+- **One configuration really drives the run (7.9).** The configuration template now holds the real run's settings: Phase 5's starting PPO values (batch 8,192 decisions, not the stand-in's 256), Phase 5's model (with room for a width or depth from Phase 5's attempt menu), and a trainer block with Phase 5's formal profile (this Mac's GPU, half precision, compilation, actor and learner overlapping). The run refuses any setting the trainer would not really use (a clip, discount or prediction weight other than the code's; another trainer; another model kind), and a real run also refuses another profile, a model outside 4.5-5.5M, and calculator or encoder build hashes that are missing or are not the builds the workers load. So the hash stamped into every checkpoint describes the system that really ran.
+- **7.2 asks the learner itself** for its learning rate and exploration bonus (and the learning rates of its optimiser groups), instead of trusting a copy in the main process.
+- **Found and fixed: a leak on every crash.** Trainer5's ring between actor and learner is a named block of shared memory (about 490 MB at the real batch). A `kill -9`, or the supervisor's clean-up of a crashed run, leaves it behind until the Mac restarts, so a weeks-long run that recovers from crashes would lose half a gigabyte of memory per crash. The ring's name is now written in `trainer/ring.json`, and the next session on the same run folder removes the one left there before making its own. Tested with a planted block.
+- **7.0b** now also avoids Phase 5's development seed register.
+- **Removed:** `vespasian/league/standin.py`. The checks that waited for the integration ("after 5") now run on Phase 5's trainer ("on 5" in "Every check").
+
+**Tests:** `pytest tests/phase7 tests/phase6/test_trainer5.py tests/phase6/test_integration6.py` in one process: all pass (183 tests).
+
+### Development call on Phase 5's trainer (integration step 2)
+
+`python -m vespasian.verify phase-7 --dev`, run seed **815246401** (registered with every derived seed in this worktree's and the main checkout's `runs/phase-7/seeds-dev.jsonl`), after the quiet check, one verify process, every engine run on Phase 5's trainer (tiny model on the CPU, learner in lockstep, 1 game in flight, the frozen 8 workers over TCP loopback). Result: **pass 28, fail 2 (7.8c, `reg`), not applicable 2 (7.11b, 7.11c)**. Numbers are information only (the machine is loaded by Phase 3's formal run).
+
+| Check | Result |
+|---|---|
+| 7.2a | pass: the run on Phase 5's trainer killed with `kill -9` at 10 updates, resumed from rolling checkpoint 13 (8 updates), **0 differences in all 17 fields**, the model and optimiser read back from the learner process and its learning rate asked from the learner itself; the scripted form: killed after 54 updates, 0 differences |
+| 7.2b | pass: 8.0 s of wall time between the newest checkpoint and the kill (60-s development interval) |
+| 7.2c, 7.2d | pass: versions V0..V5 once each, records and files; loss steps 1..14 with no gap across the kill |
+| 7.3a | pass (1 trial, information only): a Node worker killed; replaced, progress after 3.9 s |
+| 7.3b | pass (1 trial, information only): the run's main process (the actor) killed; the supervisor restarted the run from the newest checkpoint; progress after 32.8 s |
+| 7.3c | pass (1 trial, information only): **the learner's own process** killed; the run ended as a crash and the supervisor restarted it; progress after 33.5 s |
+| 7.3d | pass (1 trial, information only): killed mid-check; recovery 28.8 s, the check replayed from its first game, no game counted twice |
+| 7.8c | **fail, then fixed:** the start record was right (every frozen setting equal, from the live bridge and the live learner), but the record's "source" text said "live training bridge" and the verify job looks for the words "live bridge". The text now says "the live bridge of its training games and its live learner", and the integration tests check for those words. Re-run as `--dev --only 7.8a,7.8b,7.8c,7.7d` (run seed **1458123785**, registered): **all 4 pass**. |
+| 7.8a | pass (information only: a 287-s run instead of 15 minutes; every series has rows, including losses and opponent-prediction accuracy from the learner, no gaps) |
+| 7.7d | information: 283 MB per hour of run time on the 5-minute tiny-model run (run folder only, 2 samples); not a projection of the real run |
+| 7.1a-b, 7.4a-b, 7.5a-b, 7.6, 7.7a-c, 7.8b, 7.9a-b, 7.10, 7.11a, 7.0a-c | pass |
+| reg | fail, only by the 6 known Phase 3 Node failures: pytest **974 passed** (21 min); Node 388 tests, **381 passed, 6 failed, 1 skipped** (3.8 x3, 3.1c, 3.13b x2: Phase 3's own unfinished work, listed by name in a separate run); Phase 0 pass; cargo pass (this time started with the project's `CARGO_HOME`, `CARGO_TARGET_DIR` and cargo's offline switch). |
+
+### The other phases' development calls on this branch (integration step 2)
+
+Each after the quiet check, one call at a time, at most 2 processes, seeds registered in that phase's register (how each was started: decisions.md, "how the other phases' development calls were run on this branch"). Judged as in the phase builds: a failure counts only if it is not one of the phase's own known, reported failures.
+
+| Call | Run seed | Result | Judged |
+|---|---|---|---|
+| `phase-6 --dev` (all but `reg`) | 1273869290 | **pass 42 of 42** (10.6 min) | pass |
+| `phase-5 --dev` (all but the timed 5.3 and 5.4 and `reg`) | 298118353 | **pass 20 of 20** (9 min) | pass |
+| `phase-5-attempt 1 --dev` | 549810809 | 5.5c, 5.5d, 5.6-5.9, c9, curves pass; **5.5a and 5.5b fail** (4.4 min) | as at Phase 5 and Phase 6: a development run is far too short to beat the yardstick; the formal attempt is not run here |
+| `phase-5-fullpool 1 --dev` | 1731674484 | 5.10a, 5.11, c9, curves pass; **5.10b fails** (3.5 min) | as at Phase 5 and Phase 6, same reason |
+| `phase-4 --dev` (all but the timed 4.16 and `reg`) | 565697384 | **pass 55 of 55** (27 min) | pass |
+| `phase-3 --dev` (all but the timed 3.7, 3.8 and `reg`) | 214193830 | **pass 66, fail 6** (95 min; the machine was shared with Phase 3's formal run) | only Phase 3's own known failures: 3.1c (no handler review record yet), 3.2d (4 pool Pokemon never attack in the development sample), 3.17c (the same share on one worker twice), 3.18 (3.7, the timed check, was not run), 3.20c (no crates in the worktree's own cargo folder, because cargo was pointed at the shared one), 3.0b (the shard seed 214193832 of 3.11 was used but not registered by the call: the same Phase 3 gap Phase 6 found; registered afterwards). 3.2a, 3.4a and 3.9b, which failed at Phase 6's integration, passed this time. |
+| Fast suite (phase-7's `reg`) | | pytest 974 passed; Node 381 of 388 passed, 6 failed, 1 skipped; Phase 0 pass; cargo pass | only the 6 known Phase 3 Node failures (3.8 x3, 3.1c, 3.13b x2) |
+
+Before `phase-3 --dev` could start it refused because this worktree had no planted-errors addon (3.13b); it was built first (`vespasian.calc.build --planted`, 72 s, shared offline cargo folder, 2 jobs). After the 7.8c wording fix the integration tests, Phase 7's report tests and Phase 6's Trainer5 tests were run again: all 29 pass.
+
+### Self-review (integration step 2)
+
+- **Is the stand-in really gone?** `vespasian/league/standin.py` is deleted; `run.TRAINERS` is ("phase5", "scripted"); a configuration naming "standin" is refused with a message naming "phase5"; tests check all three.
+- **Does 7.2 restore every field of the real system?** Yes on the development call: 0 differences in all 17 fields after a `kill -9` of the run on Phase 5's trainer, including the model and optimiser read back from the learner process and the learning rate asked from the learner itself.
+- **Does 7.3 kill the real processes, and only its own?** The learner's own process is the "trainer" role; it is found as a descendant of the run the check started (never by a global search), killed, and the run ends as a crash and is restarted. The test and the check end only processes they started.
+- **Does 7.9 stamp the real configuration?** The template is the real one, the run refuses settings the trainer would not use, and a real run refuses missing or stale build hashes, so the hash in every checkpoint describes what really ran. Before this step, a real configuration would have trained with the stand-in's batch of 256 and left the build hashes empty.
+- **What could still be wrong:** the development calls run Phase 5's trainer with a tiny model on the CPU in lockstep (to stay under 10 minutes and 2 processes); the real profile (GPU, half precision, compilation, overlap) is checked by configuration, not run here. Its speed and the 15-minute 7.8a run belong to the formal call. The ring clean-up removes only a ring this run folder's own record names.
+
 ## Stand-ins used until integration step 2 (all removed)
 
 | What | Stand-in before integration step 2 | Real version (in use since the step) |
