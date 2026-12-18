@@ -1,0 +1,144 @@
+"""python -m vespasian.bot play | stop | live (docs/verification/phase-8.md, Part B).
+
+    play   starts the pinned Showdown server, its page and the bot on this Mac (127.0.0.1 only), prints the page
+           address and runs until Ctrl-C or `stop`
+    stop   stops the session that `play` started in --runtime
+    live   the bot on a real Showdown server; refuses unless --confirm-live is given (exit 2)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_RUNTIME = "runs/bot/session"
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m vespasian.bot", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(q, live=False):
+        q.add_argument("--model", default="latest", help="latest (default), v0, golden or a version number")
+        q.add_argument("--league", default=None, help="the league folder holding versions/V<n>.pt")
+        q.add_argument("--team", default=None, help="a packed team file (default: a generated team per game)")
+        q.add_argument("--seed", type=int, default=0)
+        q.add_argument("--runtime", default=DEFAULT_RUNTIME)
+        q.add_argument("--games-dir", default=None, help="where finished games are saved (default <runtime>/games)")
+        q.add_argument("--calc-mode", default="production", choices=("production", "verify"))
+        q.add_argument("--top", action="store_true", default=False,
+                       help="play the favourite move instead of drawing from the trimmed distribution")
+
+    pl = sub.add_parser("play", help="local mode: server, page and bot on this Mac")
+    common(pl)
+    pl.add_argument("--no-page", action="store_true", help="start the server and the bot, not the page")
+    pl.add_argument("--no-chat", action="store_true", help="the bot says no 'I think I win' lines")
+
+    st = sub.add_parser("stop", help="stop the session in --runtime")
+    st.add_argument("--runtime", default=DEFAULT_RUNTIME)
+
+    lv = sub.add_parser("live", help="the bot on a real server (needs --confirm-live)")
+    common(lv)
+    lv.add_argument("--account", default="", help="the bot's Showdown account name")
+    lv.add_argument("--confirm-live", action="store_true", help="required: you mean to connect to a real server")
+    lv.add_argument("--chat-win-chance", action="store_true", help="say 'I think I win X%%' (off by default)")
+    lv.add_argument("--server", default=None)
+    lv.add_argument("--login-server", default=None)
+    return p
+
+
+def cmd_play(a) -> int:
+    from vespasian.bot.session import LocalSession
+
+    s = LocalSession(a.runtime, model=a.model, seed=a.seed, league=a.league, team=a.team, games_dir=a.games_dir,
+                     calc_mode=a.calc_mode, page=not a.no_page, chat=not a.no_chat,
+                     mode="top" if a.top else "trimmed")
+    stop = {"now": False}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.__setitem__("now", True))
+    try:
+        info = s.start(timeout=60)
+    except BaseException as e:
+        print(f"could not start: {e}", file=sys.stderr)
+        s.stop()
+        return 1
+    if info["pipeline"] == "stand-in":
+        print("NOTE: the position pipeline (engine/src/bot/pipeline.js) is not part of this build yet; the bot is "
+              "playing with the uniform stand-in.", file=sys.stderr)
+    if info["url"]:
+        print(f"Open {info['url']} in your browser", flush=True)
+    else:
+        print(f"No page (--no-page). The server is at ws://127.0.0.1:{info['server_port']}/showdown/websocket",
+              flush=True)
+    print(f"The bot is online as {info['bot']}: challenge it in gen9championsvgc2026regmd or ...regmdbo3. "
+          f"Press Ctrl-C (or run `python -m vespasian.bot stop`) to stop.", flush=True)
+    try:
+        while not stop["now"]:
+            time.sleep(0.3)
+            dead = [p for p in s.pids() if not _alive(p)]
+            if dead:
+                print(f"a process of the session ended by itself: {dead}", file=sys.stderr)
+                break
+    finally:
+        left = s.stop()["left"]
+        if left:
+            print(f"still running after stop: {left}", file=sys.stderr)
+    return 0
+
+
+def _alive(pid: int) -> bool:
+    from vespasian.bot.session import alive
+
+    return alive(pid)
+
+
+def cmd_stop(a) -> int:
+    from vespasian.bot.session import read_session
+
+    info = read_session(a.runtime)
+    if info is None:
+        print(f"no session in {a.runtime}", file=sys.stderr)
+        return 1
+    owner = info.get("owner")
+    if not owner or not _alive(owner):
+        (Path(a.runtime) / "session.json").unlink(missing_ok=True)
+        print("the session's own process was already gone; its file was removed", file=sys.stderr)
+        return 0
+    os.kill(owner, signal.SIGTERM)
+    end = time.time() + 60
+    while time.time() < end and _alive(owner):
+        time.sleep(0.2)
+    if _alive(owner):
+        print("the session did not stop within 60 s", file=sys.stderr)
+        return 1
+    print("stopped")
+    return 0
+
+
+def cmd_live(a) -> int:
+    from vespasian.bot import live
+
+    try:
+        password = live.preflight(confirm=a.confirm_live, account=a.account, env=os.environ)
+        cfg = live.LiveConfig(a.server or live.DEFAULT_SERVER, a.login_server or live.DEFAULT_LOGIN_SERVER, a.account,
+                              allow_remote=True, chat_win_chance=a.chat_win_chance)
+    except live.LiveRefused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    runtime = Path(a.runtime)
+    return live.run(cfg, password=password, model=a.model, league=a.league, games_dir=a.games_dir or runtime / "games",
+                    runtime=runtime, calc_mode=a.calc_mode, mode="top" if a.top else "trimmed", seed=a.seed,
+                    team=a.team)
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    return {"play": cmd_play, "stop": cmd_stop, "live": cmd_live}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
