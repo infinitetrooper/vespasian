@@ -280,6 +280,42 @@ What was checked, and what was changed:
 - **Full logs.** Checked in a real stand-in run that the gate logs hold the worker's replay record (game id, format, seed, turn cap, teams, choices, result).
 - **Exit check.** Only the recorded processes are looked at.
 
+## Merge of Phase 6's later commits, and a second development call (2026-12-18)
+
+`wip/phase-6` gained three commits after this branch was made from it (554d847: weekly reports count from V0 at the start of the run, and 6.0c reads only its own call's progress lines; fc1fbf0: 6.8's three hours exact; b7bf7c9: report wording). They were merged into `wip/phase-7` (merge commit 7908b53). Two files conflicted:
+
+- `docs/decisions.md`: both blocks kept; Phase 6's three new rows sit at the end of the Phase 6 block and the Phase 7 block stays last in "Made during build".
+- `vespasian/league/loop.py`: at the end of a fresh start, Phase 6 added `_tick_reports()` (take the weekly reports' starting point at V0) and Phase 7 had changed `_commit()` to `_commit("start")` (the first rolling checkpoint). Both are kept, in that order, so the first rolling checkpoint already holds the starting point. **The call on resume (clear-cut):** a resumed run never re-takes the starting point; it comes from the checkpoint. The code already works that way (a resume loads the league document from the checkpoint and never runs the fresh-start code), and a new test pins it: `test_a_resumed_run_keeps_the_weekly_reports_starting_point_from_its_checkpoint` (tests/phase7/test_resume.py) kills a run after promotions at checks 1 and 2, resumes it, checks the starting point equals the start checkpoint's (rating 0, no promotions, only V0's yardstick games), then runs past a week and checks week 1 counts both promotions and all the rating gained. Written first; with only Phase 7's side of the conflict it failed ("the start checkpoint must already hold the starting point").
+
+**Found while merging: 7.0c had Phase 6's old 6.0c fault.** 7.0c ("long runs are watched") was copied from 6.0c before Phase 6 fixed it, so it read every progress line in `progress.jsonl` for a job name, including earlier calls' lines; a second development call into the same folder could fail on a gap between yesterday's lines and today's. Now it reads only this call's lines (its run seed, inside the job's start and end times), like 6.0c and 4.0c. Test `test_watched_check_reads_only_this_calls_progress_lines` (tests/phase7/test_verify_cli7.py) written first and seen to fail ("gap of 49760 s between lines"); a real gap in the call's own lines still fails. Commit b443545.
+
+**Checks after the merge:** `git log wip/phase-7..wip/phase-6` prints nothing; `pytest tests/phase7 tests/phase6` in one process passes (3 min 15 s); `verify phase-7 --list` and `verify phase-6 --list` print their full tables.
+
+**Second full development call:** `python -m vespasian.verify phase-7 --dev`, run seed **535022600** (registered with every derived seed in this worktree's and the main checkout's `runs/phase-7/seeds-dev.jsonl`), after the quiet check (it waited about 20 minutes for another agent's speed run to end), one verify process. Result: **pass 29, fail 1 (`reg`), not applicable 2 (7.11b, 7.11c)**. Numbers (information only, machine loaded):
+
+| Check | Result |
+|---|---|
+| 7.1a, 7.1b | pass (20 real `kill -9` during checkpoint writes; 76 s) |
+| 7.2a | pass: scripted run killed after 58 updates, resumed from checkpoint 25, 0 differences in 17 fields; stand-in on the engine killed at 10 updates, resumed from checkpoint 13 (8 updates), 0 differences |
+| 7.2b | pass: scripted work lost 74 s (longest training gap 592 s, 10-minute interval); stand-in 3.0 s wall time between checkpoint and kill (60-s interval) |
+| 7.2c, 7.2d | pass |
+| 7.3a-d | pass (1 trial each, information only) |
+| 7.4a, 7.4b, 7.5a, 7.5b, 7.6 | pass |
+| 7.7a | pass: 50 checks, V0..V10, best V10, the 5 planted files deleted and nothing else, 1,041 files kept (1,000 gate full logs, 2 training full logs, 3 rolling checkpoints) |
+| 7.7b, 7.7c | pass; 7.7d information only |
+| 7.8a | pass (information only: a 292-s run instead of 15 minutes; every series has rows, no gaps) |
+| 7.8b, 7.8c, 7.9a, 7.9b, 7.10, 7.11a, 7.0a | pass |
+| 7.0b, 7.0c | pass (information only) |
+| 7.11b, 7.11c | not applicable (caching off, Phase 3 3.18) |
+| reg | fail: pytest **860 passed** (564 s); Node 380 tests, **373 passed, 6 failed, 1 skipped** (the same 6 Phase 3 failures as before: 3.8 x3, 3.1c, 3.13b x2); Phase 0 pass; cargo failed only because this call was started without the project's `CARGO_HOME` / `CARGO_TARGET_DIR` (the offline crate cache was not found: "no matching package named `serde_json`"). Run again by hand with them set (`cargo test --manifest-path calc/Cargo.toml --release --locked -j 2 --offline`): all 18 tests pass. |
+
+**Self-review of the merge (silent-bug areas):**
+- Weekly reports across a resume: the starting point is taken once, at a fresh start, and saved in every checkpoint; a resume restores it and never re-takes it (test above). A fresh start killed before its first checkpoint starts again from nothing, so taking the starting point again there is right.
+- `WeeklyReports.tick` only sets the starting point when it is empty, so even a stray extra call could not move it; the test checks the value itself, not just that it is set.
+- 7.0c's window: only this call's lines, so neither an old call's gap nor an old call's lines can make it pass or fail; a real gap still fails (tested).
+- Thresholds: searched the Phase 7 verify and ops code for any multiplied or loosened limit like the 5% Phase 6 removed from 6.8; none found.
+- 7.2's witness comparison includes the report schedule, so a resume that changed the reports' state would also show as a field difference in 7.2a.
+
 ## Stand-ins until the integration step (after Phase 5 is merged)
 
 | What | Stand-in now | Real version |
