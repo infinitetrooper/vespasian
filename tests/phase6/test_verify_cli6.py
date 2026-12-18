@@ -214,3 +214,26 @@ def test_fixed_seeds_of_the_phase6_fast_tests_are_taken():
     from vespasian.verify import phase6
 
     assert SEED in phase6.fixed_test_seeds()
+
+
+def test_watched_check_reads_only_this_calls_progress_lines(tmp_path):
+    """6.0c: progress.jsonl is appended to by every call into the same folder; an earlier call's lines for the same
+    job (another run seed, long before) must not count as a gap in this call's watch (found in the self-review: a
+    second --dev call failed 6.0c on yesterday's 6.8 lines)."""
+    from vespasian.verify import phase6
+
+    p = phase6.Phase6(tmp_path, run_seed=111, formal=False)
+    t0 = 1_800_000_000.0
+    old = [{"time": t0 - 50_000 + 60 * i, "check": "6.8", "run_seed": 999} for i in range(5)]
+    new = [{"time": t0 + 60 * i, "check": "6.8", "run_seed": 111} for i in range(8)]
+    with open(p.progress, "w") as fh:
+        for x in old + new:
+            fh.write(json.dumps(x) + "\n")
+    p.jobs = [{"name": "6.8", "started": t0 - 10, "ended": t0 + 430, "seconds": 440.0}]
+    r = p.c_6_0c()
+    assert r["ok"], r["measured"]["bad"]
+    # and a real gap in this call's own lines still fails
+    with open(p.progress, "w") as fh:
+        for x in old + [new[0], new[-1]]:
+            fh.write(json.dumps(x) + "\n")
+    assert not p.c_6_0c()["ok"]

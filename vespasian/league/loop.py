@@ -271,6 +271,7 @@ class League:
                              "reference": True})
         self.trainer.add_opponent(0, str(path))
         self.trainer_state = self._trainer_state()
+        self._tick_reports()        # the weekly reports' starting point is V0 at the start of the run, not check 1
         self._commit()
 
     def _trainer_state(self):

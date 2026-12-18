@@ -365,6 +365,22 @@ def test_weekly_reports_follow_the_run_time(tmp_path):
     assert r["disk_bytes"] > 0 and r["games"] > 0
 
 
+def test_first_weekly_report_counts_from_the_start_of_the_run(tmp_path):
+    """The first report's "this week" numbers start at V0 (rating 0, no promotions), so a promotion at check 1
+    is counted in week 1 (self-review: the baseline was once taken after check 1, silently dropping it)."""
+    clock = FakeClock()
+    lg, tr, pl = _league(tmp_path, {1: 0.6}, clock=clock, advance_s=2 * 86_400)
+    lg.run(checks=4)                                                              # 8 days: one report
+    reps = sorted((lg.run_dir / "reports").glob("report-week-*.json"))
+    assert [p.name for p in reps] == ["report-week-001.json"]
+    r = json.loads(reps[0].read_text())
+    assert r["promotions"] == 1 and r["promotions_this_week"] == 1
+    assert r["rating"] > 0
+    assert r["rating_gained"] == r["rating"] and r["rating_gained_total"] == r["rating"]
+    assert r["games_this_week"] == r["games"] - lg.records[0]["games"]["yardstick"] \
+        - lg.records[0]["games"]["top_choice"]
+
+
 # ---------------------------------------------------------------------------------------------- 6.15e schedules
 def test_every_game_follows_its_schedule(tmp_path):
     from vespasian.league import loop
