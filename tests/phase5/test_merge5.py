@@ -79,3 +79,32 @@ def test_replay_counter_is_the_workers_counter():
     assert x["a"]["steps"] == x["d"]["steps"]
     assert x["a"]["copies"] == x["d"]["copies"] == 3
     assert x["a"]["constructed"] == x["d"]["constructed"] == 2
+
+
+def test_verify_legal_index_check_passes_real_frames_and_catches_planted_errors(real_rows, tmp_path):
+    """verify's 5.1i counts the used option rows (not the names of the option table) and compares the rows with the
+    answer key, so a wrong legal count or two swapped option rows fail it."""
+    import copy
+
+    from vespasian.verify.phase5 import Phase5
+
+    def run(rows):
+        p = Phase5(tmp_path, 1, formal=False)
+        p.n["legal_decisions"] = len(rows)
+        p._cache["legal_rows"] = rows
+        return p.c_5_1i()
+
+    r = run(real_rows)
+    assert r["ok"] and r["measured"]["mismatches"] == 0, r["measured"]["first"]
+    assert set(r["measured"]["kinds"]) == {"turn", "preview"}
+    # a legal count one too many
+    wrong_n = copy.deepcopy(real_rows)
+    k = next(i for i, x in enumerate(wrong_n) if x["n"] > 1)
+    wrong_n[k]["n"] += 1
+    assert not run(wrong_n)["ok"]
+    # two legal choices swapped in the answer key's input: row i no longer names choice i
+    swapped = copy.deepcopy(real_rows)
+    k = next(i for i, x in enumerate(swapped) if x["n"] > 2 and not x["obs4"].get("preview"))
+    o = swapped[k]["opts"]
+    o[0], o[1] = o[1], o[0]
+    assert not run(swapped)["ok"]

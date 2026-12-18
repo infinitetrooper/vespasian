@@ -616,18 +616,51 @@ class Phase5:
         return _res(ok, {"loss": float(loss), "params_without_finite_grad": bad[:20], "head_separable": sep})
 
     def c_5_1i(self):
+        """Legal choice i is option row i on real Rust frames, every decision (forced ones included): the legal count
+        equals the used rows of the right option table (joint rows at a turn, preview rows at team preview), those
+        rows come first, the other table is empty, and the rows are the answer key's (Python's Encoder4 on the same
+        observation and legal list, which builds row i from legal choice i): option rows and the slot options they
+        point to (every column but the two fact links) equal."""
+        import numpy as np
+
+        from vespasian.encoder import Encoder4
         from vespasian.model5.batch import legal_rows
+        from vespasian.model5.layout import LEGAL_ROWS, SOPT_FACT_COLUMNS
+        from vespasian.model5.opp import _shapes
         rows = self.shared("legal_rows", lambda: sample_rows(self.n["legal_decisions"], self.seed("5.1i"),
                                                              multi_only=False))
         arrays = decoded(rows)
+        enc = Encoder4()
+        fact_cols = _shapes()["fact_cols"]
+        keep = [c for c in range(_shapes()["sopt_cat"][-1]) if c not in fact_cols]
+        assert len(fact_cols) == len(SOPT_FACT_COLUMNS)
         bad = []
         for r, a in zip(rows, arrays):
-            kind, opt_rows = legal_rows(a)
-            if len(opt_rows) != a.n or kind != a.kind:
-                bad.append({"n": a.n, "rows": len(opt_rows), "kind": kind})
+            kind, (opt, mask) = legal_rows(a)
+            other = LEGAL_ROWS["preview" if kind == "turn" else "turn"][1]
+            n = int(r["n"])
+            why = []
+            if int(np.asarray(a[mask]).sum()) != n or not bool(np.asarray(a[mask])[:n].all()):
+                why.append(f"{int(np.asarray(a[mask]).sum())} {kind} rows for {n} legal choices")
+            if int(np.asarray(a[other]).sum()) != 0:
+                why.append("rows in the other option table")
+            if kind != ("preview" if r["obs4"].get("preview") else "turn") or kind != a.kind:
+                why.append(f"kind {kind} / frame {a.kind}")
+            if not why:
+                py = enc.encode(r["obs4"], r["opts"])
+                if not np.array_equal(np.asarray(py[opt])[:n], np.asarray(a[opt])[:n]):
+                    why.append(f"{opt} rows differ from the answer key")
+                sm = np.asarray(a["sopt_mask"], bool)
+                if not (np.array_equal(np.asarray(py["sopt_mask"], bool), sm) and np.array_equal(
+                        np.asarray(py["sopt_cat"])[..., keep][sm], np.asarray(a["sopt_cat"])[..., keep][sm])):
+                    why.append("slot options differ from the answer key")
+            if why:
+                bad.append({"n": n, "kind": kind, "why": why})
         frac = 1 - len(bad) / len(rows) if rows else 0.0
         return _res(frac >= T["5.1i"]["match_fraction"] and len(rows) >= self.n["legal_decisions"],
-                    {"decisions": len(rows), "mismatches": len(bad), "first": bad[:5], "match_fraction": frac},
+                    {"decisions": len(rows), "mismatches": len(bad), "first": bad[:5], "match_fraction": frac,
+                     "kinds": dict(Counter(a.kind for a in arrays)),
+                     "forced": sum(1 for r in rows if int(r["n"]) == 1)},
                     {"decisions": len(rows)})
 
     # ---- 5.2
