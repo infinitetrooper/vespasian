@@ -208,6 +208,94 @@ The rest of the build is split into three parts that own separate files and can 
   - `cargo test --release --locked --offline -j 2` on `calc/`: all 18 tests pass;
   - `python -I tools/phase0/verify_phase0.py`: pass.
 
+## After the parts: what was built (2026-12-18)
+
+The three parts were merged into `wip/phase-7` (part A 72078d8, part B 65d62db, part C a1333c1; the only conflict was `docs/decisions.md`, where both blocks are kept). Then, in order:
+
+- **The run command** (`vespasian/ops/run.py`, `python -m vespasian.ops.run RUN_DIR`), with `tests/phase7/test_run7.py` written first (15 tests; before the code all 15 failed with `ImportError: cannot import name 'run'`). It reads `run-config.json`, checks caching is off and no cache code is loaded, refuses `k_updates` null, refuses to start while the disk guard reports a reason, builds the trainer (the stand-in now) and the League with the rolling store and the configuration hash, and wires the heartbeat, `roles.json`, metrics, the sampler, the throughput alert, the disk guard (pause with a checkpoint, alert, exit 3), the discarded-games and draw-rate alerts, Phase 6's not-a-number guard and the plateau stop (alert, exit 3). It writes `start-record.json` from the trainer's live bridge, records every process it sees in `pids.jsonl`, writes the replay records of the first 20 gate games per check against the best, and samples the disk.
+- **The supervisor's command line** (`python -m vespasian.ops.supervisor RUN_DIR`; `supervisor.build()` starts the run from the project folder in its own process group and writes alerts with `alerts.write_alert(RUN_DIR/alerts)`).
+- **`verify phase-7`** (`vespasian/verify/phase7.py` in the shape of `phase6.py`, the jobs in `vespasian/ops/checks7.py`, and the `phase-7` handler in `vespasian/verify/__main__.py`). `--list` gives exactly this report's table. Every check is built (`NOT_BUILT` is empty); 7.11b and 7.11c report "not applicable" (caching off).
+- **The stand-in trainer's additions** (`vespasian/league/standin.py`): `state()` now carries `decisions`, `draws`, `capped`, `discarded` and `losses` (with `lr` and `entropy_coef` as before); `pids()` by role; `live_settings()` from its live bridge; the full log (replay record) of the training games the 1-in-1,000 draw picks. `play.play_games` returns a game's replay record when the game asked for one; `status` prints the caching line from `audit.STATUS`.
+
+Decisions made on the way are in `docs/decisions.md`, "Made during build", blocks "Phase 7 part C" and "Phase 7 after the parts".
+
+## Development results (2026-12-18; information, not formal)
+
+Every development call used a fresh run seed, registered (with every derived seed) in this worktree's `runs/phase-7/seeds-dev.jsonl` and the main checkout's `runs/phase-7/seeds-dev.jsonl` before use. Each waited for the quiet check (no `runs/QUIET-*`, no Phase 3 speed check, twice in a row) and ran as one verify process; the engine runs use the frozen bridge (8 Node workers, TCP loopback) with one game in flight, the tiny model and a PPO batch of 128. Times are information only (Phase 3's formal run was loading the machine).
+
+Separate calls first (to find faults), then **one full `python -m vespasian.verify phase-7 --dev`** on run seed **1451518440**:
+
+| Check | Development result (full call) |
+|---|---|
+| 7.0a | pass: the frozen block equals `config.FROZEN`; differing configurations refused key by key |
+| 7.0b | pass (dev form: every seed used is registered; information only) |
+| 7.0c | pass (information only; no job over 300 s in a development call: the longest, 7.8's run, took 299 s) |
+| 7.1a | pass: 20 of 20 real `kill -9` during a checkpoint write; every restart in a fresh process loaded a checkpoint whose sha256 equals its sidecar's (the one being written or the one before) |
+| 7.1b | pass: exactly the 3 newest valid kept |
+| 7.2a | pass: scripted trainer killed with SIGKILL after 61 updates, resumed from checkpoint 25 with 0 differences in all 17 fields (on a state with promotions, rollbacks, a step-down, not-a-number triggers and opponent statistics); **stand-in on the engine**: the run command killed with SIGKILL at 10 updates (60-s interval), resumed from checkpoint 13 (8 updates) with 0 differences, then finished its checks (exit 0) |
+| 7.2b | pass: scripted work lost 185 s and 74 s (10-minute interval; longest gap between training checkpoints 592 s); stand-in: 2.9 s of wall time between the checkpoint and the kill (60-s interval) |
+| 7.2c | pass: versions V0..Vn exactly once (records and files), scripted and stand-in |
+| 7.2d | pass: loss and opponent-prediction-accuracy steps continue without a gap across the kill (stand-in: steps 1..14 after the resume) |
+| 7.3a | pass (1 trial, information only): a Node worker killed, the bridge replaced it, progress in the same session after 0.6 s |
+| 7.3b | pass (1 trial, information only): the run's main process killed as "inference"; the supervisor restarted it from the newest checkpoint; progress after 14.4 s |
+| 7.3c | pass (1 trial, information only): the same process killed as "trainer"; progress after 14.4 s |
+| 7.3d | pass (1 trial, information only): killed mid-check; recovery 12.8 s; check 1 replayed as attempt 2 from its first game; 0 games counted twice, opponents as recorded, `eval_games` equal to the committed totals; the interrupted attempt's 4 lines kept as a record |
+| 7.4a | pass: restarts after 5, 10, 20, 40 s (recorded, not slept, in development); exit 0 and exit 3 never restarted; no child of the run left |
+| 7.4b | pass: the 5th crash in 600 s stopped the supervisor (exit 5), one `crash_loop` alert, all 5 grandchildren gone |
+| 7.5a | pass: 9 of 9 injected cases through the run command (and the supervisor for the crash loop): one alert file each, shown by `status`; the five stops exit 3; disk stops refuse a restart while the cause holds and plateau stays halted, with nothing deleted; a cache-difference stop resumes when started again by hand |
+| 7.5b | pass: 0 hits for keep-awake, notification or backup code |
+| 7.6 | pass: a 40% drop for 16 minutes alerts once; exactly 50%, a 14-minute drop, a drop before the norm and paused minutes do not; shown by `status` |
+| 7.7a | pass: the real loop with the scripted trainer and player, 50 checks, 10 promotions (V0..V10, best V10); the 5 planted files A13 does not keep were deleted and nothing else; the folder equals the list computed from the records (1,040 files: 11 versions plus the best's optimiser state, 3 rolling checkpoints, 1,000 gate full logs, 1 training full log, results, metrics) |
+| 7.7b | pass: injected 50 GB at update 10: checkpoint, one `disk_cap` alert, exit 3; a restart while over refused with nothing changed; cleared, the run resumed from checkpoint 17 with 0 field differences and finished 8 checks with versions V0..V2 |
+| 7.7c | pass: the same with free disk 1 byte under 10 GB (`low_disk`) |
+| 7.7d | information: 189 MB per hour of run time on the 5-minute stand-in run (tiny model, run folder only, 2 samples), so 11 days to 50 GB at that rate; not a projection of the real run (formal: the soak) |
+| 7.8a | pass (information only, 295 s instead of 15 minutes): every series has rows (gate results 19, yardstick win rates 20, rating 6, losses 38, opponent-prediction accuracy 38, decisions per second, games per day, draw and cap rate, memory and thermal 5 each), no gaps, the time series cover the run |
+| 7.8b | pass: 10 lines, at most 91 characters, every item, "caching: off"; the command line prints it |
+| 7.8c | pass: the start record from the stand-in's live bridge equals the configuration (8 workers, TCP loopback, full load, 2 PPO passes, the format, the Showdown commit, the turn cap and draw value) |
+| 7.9a | pass |
+| 7.9b | pass |
+| 7.10 | pass: the plist passes `plutil -lint`, points at the main checkout's `runs/final`, one install line printed (not run), no product code runs `launchctl`, nothing installed |
+| 7.11a | pass: `"caching": "off"`; `"on"` refused (exit 3, naming 3.18); no cache code or module; `status` says "caching: off" |
+| 7.11b, 7.11c | not applicable (caching off, Phase 3 3.18) |
+| reg | fail, only by the 6 known Phase 3 Node failures (see below); every Python test passes |
+
+**Faults the development runs found and fixed** (each with its test): verify's 7.5a expected a hand restart after a cache-difference stop to be refused (only disk stops are refused while the cause holds; 7.11 says the run is resumable, and the supervisor never restarts an exit-3 run): fixed in verify and `test_run7.py` now covers the hand restart; a verify job's folder kept an earlier call's files (7.0a errored on an existing run history): each job now starts from an empty folder; 7.7a searched for a run seed that draws a training full log after the seeds were registered, so the seed it ran under could be unregistered: it is now chosen first, recorded as `7.7a:run` (7.0b checks it) and registered.
+
+**Whole fast suite**, at the merge and again in the full call (`reg`, at most 2 processes): 
+- at the merge (before `run.py` and verify existed): pytest 826 passed; the only failures were `tests/phase7/test_verify_cli7.py` (6 failed, 8 errors: `vespasian.verify.phase7` not built yet, as expected); Node 380 tests, 373 passed, 6 failed, 1 skipped; cargo all pass; Phase 0 pass;
+- after the build, `pytest tests/phase7 tests/phase6` in one process: all pass (`test_run7.py` 15, `test_verify_cli7.py` 15);
+- in the full development call (`reg`): pytest **855 passed** (490 s); Node 380 tests, **373 passed, 6 failed, 1 skipped**; cargo pass; Phase 0 pass. The 6 Node failures are Phase 3's own unfinished work in this branch, the same 6 listed under "Setup" (3.8 x3, 3.1c, 3.13b x2); none is Phase 7's, and they go away when Phase 3's committed work is merged. So `reg` reports fail and the call exits 1 for that reason only.
+
+## Self-review of the after-step code (silent-bug areas)
+
+What was checked, and what was changed:
+
+- **Process safety.** Every process verify starts is recorded with its start time (`record_pid`), and `started_pids_alive` counts a pid only if the same process (same start time) is alive, so a reused pid is never taken for ours. Kills go only to a job's own child or its own process group (`os.killpg` on a run started with `start_new_session`), or through `procs.kill_descendant` in the kill matrix. The run lists Node workers only among its own children. No global `pgrep`. One stop of my own full call (to fix the seed fault below) was done by the verify process's pid and its run's process group, after checking the run's parent was that verify process.
+- **Seeds.** Every seed a development call uses is registered before use, including the 7.7a seed that has to be searched (fixed: it was registered after use).
+- **Refusals that must not be silent.** A real configuration with a `dev_run` block, `k_updates` null, a non-standard model, caching on, or a disk over a limit is refused with exit 3 and a message naming the reason; development injections are read only in a development configuration. Checked by tests.
+- **Hooks.** A hook's error is not swallowed: it ends the run as a crash, so the supervisor restarts it and the fault is visible (the docstring said the opposite and was corrected). Only the background ticker (sampler, heartbeat refresh, worker scan) records its errors and goes on.
+- **Alert counting.** The discarded-games share counts finished plus discarded games (training and evaluation), so a discarded game is not also counted as finished (checked against the stand-in's counters: `games` counts finished games only); draws are engine ties plus turn-capped games, from the result's reason (`tie`, `turncap`).
+- **Monitoring across a kill.** The sampler is built after the League restores its counters (it was built before and failed on first use); its rates start from baselines read then, so a restored total is not counted as new work. Check-, version- and V0-keyed series are back-filled at start from the committed records, so a check committed just before a kill leaves no gap.
+- **Start record.** Written from the trainer's live bridge (`live_settings()`), never from the configuration; a trainer that cannot give it leaves 7.8c failing.
+- **Full logs.** Checked in a real stand-in run that the gate logs hold the worker's replay record (game id, format, seed, turn cap, teams, choices, result).
+- **Exit check.** Only the recorded processes are looked at.
+
+## Stand-ins until the integration step (after Phase 5 is merged)
+
+| What | Stand-in now | Real version |
+|---|---|---|
+| Trainer behind the protocol | `vespasian/league/standin.py` (Phase 2's actor, PPOTrainer and bridge in one process) | Phase 5's trainer, with `state()` counters (`decisions`, `draws`, `capped`, `discarded`, `losses`, `lr`, `entropy_coef`, `nan_guard`, `mix`), `pids()` (its learner as "trainer", its inference process as "inference") and `live_settings()` |
+| Model | Phase 2's ThinNet behind `model_api` (KIND `thin-standin`) | Phase 5's model; a formal call is refused until then |
+| 7.2a-d on the real trainer | the scripted trainer (50 updates) and the stand-in (10 updates, 60-s interval) | re-run on Phase 5's trainer: 50 updates, 10-minute interval |
+| 7.3b, 7.3c | inference, trainer and gate runner are one process, so each kill kills the run | re-run on Phase 5's separate processes |
+| K | 2 in development | from Phase 5's check 5.11 (a formal call is refused without it) |
+
+## What remains for the formal and proof runs
+
+1. **Integration** (after Phase 5 is merged): Phase 5's trainer behind the protocol above; `run.py` builds it in place of the stand-in; re-run 7.2 (both forms) and the 7.3 inference and trainer trials in development.
+2. **Formal run** (after Phase 3 commits and Phases 5, 6 and 7 are in `main`, one after another, alone on the machine): `python -m vespasian.verify phase-7` on fresh seeds with K from 5.11: 7.1a 20 trials, 7.2 at 50 updates with the 10-minute interval, 7.3 at 5 trials per role, 7.4 with the real back-off waits, 7.8a as the 15-minute proof run on the real configuration (standard model, full pool, 500 pairs), 7.7d from the soak.
+3. **Exit:** `verify phase-7 --exit-check` after `runs/phase-7/` is removed here and in the main checkout (the development seed registers go with it after the formal run).
+
 ## Exit criteria, cleanup and named exceptions
 
 - **Exit:** every row of "Every check" passes in the formal run (7.8a as its 15-minute proof run), except the rows marked n/a below, the whole fast suite passes, and `verify phase-7 --exit-check` finds `runs/phase-7/` gone, `git status` clean and none of Phase 7's recorded processes alive.
