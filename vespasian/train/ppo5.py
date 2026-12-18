@@ -19,10 +19,11 @@ What is faster (none of it changes a number the reference computes, except where
   - Gradient clipping computes the same per-parameter norms and the same total norm with grouped (foreach) kernels
     and scales the gradients with one grouped multiply (the reference loops in Python when the device has no foreach
     support, as the Mac's GPU in PyTorch's list does not).
-  - On the Mac's GPU (MPS) only: Adam runs as PyTorch's fused kernel (one launch for every parameter) instead of the
-    per-parameter loop PyTorch picks there by default. Its rounding can differ in the last bits; it is used only
-    because the identity proof (5.14: vespasian.bench.learner5.identity, 20 updates on real positions) shows the same
-    losses and weights within the check's tolerance. On the CPU the reference's own Adam is kept unchanged.
+  - On the Mac's GPU (MPS) only: Adam runs with grouped (foreach) kernels instead of the per-parameter loop PyTorch
+    picks there by default; it gives bit-for-bit the loop's numbers (tests/phase5/test_ppo5.py). PyTorch's fused Adam
+    was tried first and dropped: its rounding differs in the last bits, which on the full model took fast vs reference
+    to 9.2e-5 in the outputs at full precision (dev run, 10 updates), three times the GPU's own drift and close to
+    5.14's 1e-4. On the CPU the reference's own Adam is kept unchanged.
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -57,7 +58,7 @@ class FastPPOTrainer(PPOTrainer):
                  seed: int | None = None):
         super().__init__(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
         if self.device.type == "mps":
-            self.opt = torch.optim.Adam(self.params, lr=cfg.lr, fused=True)
+            self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
         self._saved_params = None   # the guard's buffers, allocated at the first update
         self._saved_state = None
 

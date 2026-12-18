@@ -19,14 +19,23 @@ machine later with the command below.
         The fast trainer (vespasian.train.ppo5.FastPPOTrainer) and the reference (vespasian.train.ppo.PPOTrainer) from
         the same weights on the same batches: per update the losses and statistics, after the last update every
         weight, and the two final models' outputs (policy logits, value, prediction logits) on n_outputs positions
-        must agree within the tolerance: 1e-4 at full precision, 1e-2 with fp16 autocast (absolute, or relative to
-        the value when it is larger than 1). "skipped", "passes" and "minibatches" must be equal.
+        must agree within 1e-4 at full precision (absolute, or relative to the value when it is larger than 1).
+        "skipped", "passes" and "minibatches" must be equal. This is the proof of "same maths".
+        With amp=True one seed decides nothing (passed is None): see identity_half. The old fixed 1e-2 figure is
+        reported as information only (within_old_mark_info).
         Keys: passed, updates, tolerance, max_stat_diff, max_weight_diff, max_output_diff, worst (where the largest
-        difference was), per_update, device, amp, compile, model, seed, positions, noise_floor.
-        noise_floor=True also runs the reference against itself on the same data and reports its differences
-        (information only: on the Mac's GPU the reference is not bit-repeatable run to run, because PyTorch's
-        embedding backward there has no deterministic version; with fp16 autocast its own spread after 20 updates of
-        the thin model was 5e-3 to 9e-3 in the weights and 2e-2 to 3e-2 in the outputs, seeds 52104 and 52105).
+        difference was), per_update, device, amp, compile, model, seed, positions, noise_floor, structure_ok.
+        noise_floor=True also runs the reference against itself on the same data and reports its differences.
+    identity_half(seeds=(0, 1), model="thin", ..., device="mps") -> dict
+        5.14 at half precision (fp16 autocast), the orchestrator's decision of 2026-12-18 (option (a)): on the Mac's
+        GPU the reference is not bit-repeatable run to run (PyTorch's embedding backward there has no deterministic
+        version), and with fp16 its own drift after 20 updates of the thin model was 2.0e-2 and 3.1e-2 in the outputs
+        (seeds 52104, 52105), so a fixed 1e-2 is failed by the reference against itself. On every seed (at least 2)
+        this runs fast vs reference and reference vs reference on the same data, then half_rule: PASS if, for every
+        seed and each measure (statistics, weights, outputs), fast vs reference <= 2 x the largest
+        reference-vs-reference difference of that measure over the seeds.
+    half_rule(per_seed, factor=2.0, min_seeds=2) -> dict: that arithmetic alone (passed, bound, floor_max, failed,
+        seeds, factor, old_mark_info, within_old_mark_info).
     real_pool(n, seed) -> list of raw samples (block, n, opp, ...) from engine/tools/positions4.js sample (random-bot
         games, both seats) through the Rust encoder (engine/tools/encoder_rs.js filter); the opponent arrays of a
         position come from the other seat's position of the same game and turn (vespasian.model5.opp), when there is
@@ -34,7 +43,8 @@ machine later with the command below.
 
 Command line (on the quiet machine; one process, nothing else running):
     python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600 --out runs/phase-5/bench
-    python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --updates 20
+    python -m vespasian.bench.learner5 identity --model full5 --device mps --updates 20            (full precision)
+    python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --seeds 1,2       (half: noise rule)
     python -m vespasian.bench.learner5 run --trainer fast --model full5 --device mps --amp --what-if-minibatch 1024
 """
 from __future__ import annotations
@@ -65,26 +75,27 @@ def real_pool(n: int, seed: int, rules: str = "open") -> list:
     rng = random.Random(f"learner5-pool:{seed}")
     rows = []
     games = max(2, n // 40 + 1)
-    while len(rows) < n:
+    call = 0
+    usable = lambda r: "rs" in r and len(r["opts"]) > 1   # noqa: E731
+    while sum(map(usable, rows)) < n:
         p = subprocess.run(["node", str(ROOT / "engine" / "tools" / "positions4.js"), "sample", "--games", str(games),
                             "--seed", str(rng.getrandbits(31)), "--rules", rules], cwd=ROOT, capture_output=True,
                            text=True, timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"positions4.js sample failed: {p.stderr[-2000:]}")
         got = client.filter_rows([json.loads(x) for x in p.stdout.splitlines() if x.strip()])
-        rows += [r for r in got if "rs" in r and len(r["opts"]) > 1]
-    rows = rows[:n]
-    by_turn = {}
-    for i, r in enumerate(rows):
-        m = r.get("meta") or {}
-        by_turn.setdefault((m.get("game"), m.get("turn")), {})[m.get("side")] = i
+        for r in got:   # every decision, kept with its call number (game numbers restart in every call)
+            r["_call"] = call
+        rows += got
+        call += 1
+    pair = _pair_rows(rows)   # paired before filtering, so a dropped row never shifts a pair
+    keep = [i for i, r in enumerate(rows) if usable(r)][:n]
     out = []
-    for i, r in enumerate(rows):
+    for i in keep:
+        r = rows[i]
         block = base64.b64decode(r["rs"])
         n_i = len(r["opts"])
-        m = r.get("meta") or {}
-        other = {"p1": "p2", "p2": "p1"}.get(m.get("side"))
-        j = by_turn.get((m.get("game"), m.get("turn")), {}).get(other)
+        j = pair[i] if pair[i] is not None and "rs" in rows[pair[i]] else None
         opp, label = None, -1
         if j is not None:
             o = rows[j]
@@ -93,6 +104,23 @@ def real_pool(n: int, seed: int, rules: str = "open") -> list:
             label = rng.randrange(len(o["opts"]))
         out.append((block, n_i, opp, rng.randrange(n_i), -math.log(n_i), 0.5, rng.gauss(0.0, 1.0),
                     rng.choice((0.0, 0.5, 1.0)), label, math.log(n_i)))
+    return out
+
+
+def _pair_rows(rows: list) -> list:
+    """For each row, the index of the other seat's decision at the start of the same turn of the same game (same
+    positions4.js call), or None. Only the first decision of each seat per (call, game, turn) is a turn-start one; a
+    later one with the same turn number (a forced switch) is not paired."""
+    first = {}
+    for i, r in enumerate(rows):
+        m = r.get("meta") or {}
+        first.setdefault((r.get("_call"), m.get("game"), m.get("turn")), {}).setdefault(m.get("side"), i)
+    out = []
+    for i, r in enumerate(rows):
+        m = r.get("meta") or {}
+        seats = first.get((r.get("_call"), m.get("game"), m.get("turn")), {})
+        other = {"p1": "p2", "p2": "p1"}.get(m.get("side"))
+        out.append(seats.get(other) if seats.get(m.get("side")) == i else None)
     return out
 
 
@@ -275,7 +303,7 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
              n_outputs: int = 1000, data=None, noise_floor: bool = False, _pair=("reference", "fast")) -> dict:
     from vespasian.train.ppo import PPOConfig
 
-    tol = 1e-2 if amp else 1e-4
+    tol = None if amp else TOL_FP32
     data = data or _Data(model, batch_size, seed, positions)
     base = _make(model, width, seed, arch, "cpu")
     ma, mb = copy.deepcopy(base).to(device), copy.deepcopy(base).to(device)
@@ -311,7 +339,8 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
     with torch.no_grad():
         oa, ob = ma(eb), mb(eb)
     od, oname = _out_diff(oa, ob)
-    passed = bool(ok and worst_stat <= tol and wd <= tol and od <= tol)
+    within = lambda t: bool(ok and worst_stat <= t and wd <= t and od <= t)   # noqa: E731
+    passed = None if amp else within(tol)
     floor = None
     if noise_floor:   # information: the reference against itself on the same data (the GPU is not bit-repeatable)
         f = identity(model, width, updates, batch_size, device, amp, compile, seed, arch, positions, n_outputs,
@@ -322,7 +351,67 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
             "worst": {"stat": worst, "weight": wname, "output": oname}, "per_update": per, "device": str(device),
             "amp": bool(amp), "compile": bool(compile), "model": model, "seed": int(seed),
             "positions": (len(data.pool) if data.pool is not None else None), "outputs_on": int(len(eb)),
-            "batch_size": int(batch_size)}
+            "batch_size": int(batch_size), "structure_ok": bool(ok),
+            "within_old_mark_info": (within(OLD_HALF_MARK_INFO) if amp else None)}
+
+
+# 5.14's marks (vespasian/verify/thresholds5.py pins the same numbers): 1e-4 at full precision; at half precision the
+# noise-floor rule decided by the orchestrator on 2026-12-18 (option (a)), with the old 1e-2 as information only.
+TOL_FP32 = 1e-4
+HALF_NOISE_FACTOR = 2.0
+HALF_MIN_SEEDS = 2
+OLD_HALF_MARK_INFO = 1e-2
+_MEASURES = ("stat", "weight", "output")
+
+
+def _measures(r: dict) -> dict:
+    return {"stat": float(r["max_stat_diff"]), "weight": float(r["max_weight_diff"]),
+            "output": float(r["max_output_diff"])}
+
+
+def half_rule(per_seed: list, factor: float = HALF_NOISE_FACTOR, min_seeds: int = HALF_MIN_SEEDS) -> dict:
+    """per_seed: [{"seed", "structure_ok", "fast": {stat, weight, output}, "floor": {stat, weight, output}}], where
+    "fast" is fast vs reference and "floor" is reference vs reference on that seed's data. PASS if every seed's
+    structure is equal and, for every seed and measure, fast <= factor x the largest floor of that measure over all
+    seeds. A non-finite difference never passes."""
+    if len(per_seed) < int(min_seeds):
+        raise ValueError(f"5.14 at half precision needs at least {min_seeds} seeds, got {len(per_seed)}")
+    floor_max = {m: max(float(r["floor"][m]) for r in per_seed) for m in _MEASURES}
+    bound = {m: factor * floor_max[m] for m in _MEASURES}
+    failed = []
+    for r in per_seed:
+        if not r.get("structure_ok", True):
+            failed.append({"seed": r["seed"], "measure": "structure"})
+            continue
+        for m in _MEASURES:
+            v = float(r["fast"][m])
+            if not (math.isfinite(v) and math.isfinite(bound[m]) and v <= bound[m]):
+                failed.append({"seed": r["seed"], "measure": m, "fast": v, "bound": bound[m]})
+    fast_max = max(max(float(r["fast"][m]) for m in _MEASURES) for r in per_seed)
+    return {"passed": not failed, "bound": bound, "floor_max": floor_max, "failed": failed,
+            "seeds": [r["seed"] for r in per_seed], "factor": float(factor), "old_mark_info": OLD_HALF_MARK_INFO,
+            "within_old_mark_info": bool(fast_max <= OLD_HALF_MARK_INFO)}
+
+
+def identity_half(seeds=(0, 1), model: str = "thin", width: int = 32, updates: int = 20, batch_size: int = 8192,
+                  device: str = "mps", compile: bool = False, arch=None, positions: int = 2000,
+                  n_outputs: int = 1000) -> dict:
+    """5.14 at half precision: fast vs reference and reference vs reference on every seed (same data per seed), judged
+    by half_rule. Keys: passed, per_seed (seed, structure_ok, fast, floor, worst), rule (half_rule's result), updates,
+    device, amp (True), model, factor."""
+    rows = []
+    for sd in seeds:
+        data = _Data(model, batch_size, int(sd), positions)
+        common = dict(model=model, width=width, updates=updates, batch_size=batch_size, device=device, amp=True,
+                      compile=compile, seed=int(sd), arch=arch, positions=positions, n_outputs=n_outputs, data=data)
+        f = identity(**common)
+        g = identity(**common, _pair=("reference", "reference"))
+        rows.append({"seed": int(sd), "structure_ok": bool(f["structure_ok"] and g["structure_ok"]),
+                     "fast": _measures(f), "floor": _measures(g), "worst": {"fast": f["worst"], "floor": g["worst"]}})
+    rule = half_rule(rows)
+    return {"passed": rule["passed"], "per_seed": rows, "rule": rule, "updates": int(updates), "device": str(device),
+            "amp": True, "model": model, "factor": rule["factor"], "batch_size": int(batch_size),
+            "outputs_on": int(n_outputs)}
 
 
 # ---------------------------------------------------------------------------------------------- command line
@@ -342,11 +431,18 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--what-if-minibatch", type=int, default=None)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--noise-floor", action="store_true", help="identity: also run the reference against itself")
+    ap.add_argument("--noise-floor", action="store_true", help="identity: also run the reference against itself "
+                    "(always done with --amp, where it decides the verdict)")
+    ap.add_argument("--seeds", default=None, help="identity --amp: comma-separated seeds (at least 2; default "
+                    "SEED,SEED+1)")
     a = ap.parse_args(argv)
     common = dict(model=a.model, width=a.width, batch_size=a.batch_size, device=a.device, amp=a.amp,
                   compile=a.compile, seed=a.seed, positions=a.positions)
-    if a.what == "identity":
+    if a.what == "identity" and a.amp:
+        seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else [a.seed, a.seed + 1]
+        r = identity_half(seeds=seeds, updates=a.updates, model=a.model, width=a.width, batch_size=a.batch_size,
+                          device=a.device, compile=a.compile, positions=a.positions)
+    elif a.what == "identity":
         r = identity(updates=a.updates, noise_floor=a.noise_floor, **common)
         r = {k: v for k, v in r.items() if k != "per_update"}
     elif a.what == "run":

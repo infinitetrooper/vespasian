@@ -99,3 +99,126 @@ def test_learner_bench_and_identity_harness_smoke(tmp_path):
     ident = learner5.identity(model="thin", width=32, updates=2, batch_size=1024, device="cpu", amp=False,
                               compile=False, seed=SEED_PPO5)
     assert ident["passed"] and ident["max_weight_diff"] <= 1e-6 and ident["updates"] == 2
+
+
+# ---- 5.14 at half precision: the noise-floor rule (orchestrator's decision 2026-12-18, option (a)) -------------------
+def _seed_row(seed, fast, floor, ok=True):
+    return {"seed": seed, "structure_ok": ok,
+            "fast": dict(zip(("stat", "weight", "output"), fast)),
+            "floor": dict(zip(("stat", "weight", "output"), floor))}
+
+
+def test_half_rule_passes_when_fast_is_within_twice_the_reference_drift():
+    """The measured thin-model case: reference vs itself 2.0e-2 and 3.1e-2 in the outputs, fast vs reference 2.5e-2 and
+    1.4e-2. The bound is 2 x the largest floor over the seeds (6.2e-2), so it passes; the old 1e-2 is information."""
+    from vespasian.bench.learner5 import half_rule
+
+    r = half_rule([_seed_row(52104, (1e-3, 6e-3, 2.5e-2), (1e-3, 5e-3, 2.0e-2)),
+                   _seed_row(52105, (2e-3, 4e-3, 1.4e-2), (2e-3, 9e-3, 3.1e-2))])
+    assert r["passed"] is True
+    assert r["bound"]["output"] == pytest.approx(2 * 3.1e-2)
+    assert r["bound"]["weight"] == pytest.approx(2 * 9e-3)
+    assert r["within_old_mark_info"] is False and r["old_mark_info"] == 1e-2
+    assert r["factor"] == 2.0 and r["seeds"] == [52104, 52105]
+
+
+def test_half_rule_fails_when_fast_is_further_than_twice_the_drift_on_any_seed_or_measure():
+    from vespasian.bench.learner5 import half_rule
+
+    rows = [_seed_row(1, (1e-3, 1e-3, 1e-2), (1e-3, 1e-3, 1e-2)), _seed_row(2, (1e-3, 1e-3, 4.1e-2), (1e-3, 1e-3, 2e-2))]
+    r = half_rule(rows)
+    assert r["passed"] is False and r["failed"] == [{"seed": 2, "measure": "output", "fast": 4.1e-2, "bound": 4e-2}]
+    # one measure alone is enough: the weights here
+    r = half_rule([_seed_row(1, (0, 5e-3, 0), (0, 2e-3, 0)), _seed_row(2, (0, 1e-3, 0), (0, 1e-3, 0))])
+    assert r["passed"] is False and r["failed"][0]["measure"] == "weight"
+
+
+def test_half_rule_needs_two_seeds_and_equal_structure():
+    from vespasian.bench.learner5 import half_rule
+
+    with pytest.raises(ValueError):
+        half_rule([_seed_row(1, (0, 0, 0), (1e-3, 1e-3, 1e-3))])
+    r = half_rule([_seed_row(1, (0, 0, 0), (1e-3, 1e-3, 1e-3)), _seed_row(2, (0, 0, 0), (1e-3, 1e-3, 1e-3), ok=False)])
+    assert r["passed"] is False and r["failed"][0]["measure"] == "structure"
+    # a non-finite difference never passes
+    r = half_rule([_seed_row(1, (float("inf"), 0, 0), (1e-3, 1e-3, 1e-3)), _seed_row(2, (0, 0, 0), (1e-3, 1e-3, 1e-3))])
+    assert r["passed"] is False
+
+
+def test_identity_half_runs_both_comparisons_on_every_seed():
+    """identity_half(seeds=...) runs fast vs reference and reference vs reference on each seed (same data per seed) and
+    applies half_rule. Smoke on the CPU with the thin model (the real proof runs on the Mac's GPU)."""
+    from vespasian.bench import learner5
+
+    r = learner5.identity_half(seeds=(SEED_PPO5, SEED_PPO5 + 1), model="thin", width=32, updates=2, batch_size=1024,
+                               device="cpu", n_outputs=64)
+    assert [row["seed"] for row in r["per_seed"]] == [SEED_PPO5, SEED_PPO5 + 1]
+    for row in r["per_seed"]:
+        assert set(row["fast"]) == set(row["floor"]) == {"stat", "weight", "output"}
+    assert isinstance(r["passed"], bool) and r["factor"] == 2.0 and r["amp"] is True
+
+
+def test_real_pool_pairs_each_turn_start_decision_with_the_same_games_other_seat():
+    """real_pool's opponent arrays come from the other seat's decision at the start of the same turn of the same game.
+    Game numbers restart in every positions4.js call, and a forced switch adds a second decision with the same turn
+    number; neither may be paired with the wrong position (found by the full-model dev run: a team-preview position
+    paired with another call's game raised OppMapError)."""
+    from vespasian.bench.learner5 import _pair_rows
+
+    def r(call, game, side, turn):
+        return {"_call": call, "meta": {"game": game, "side": side, "turn": turn}}
+
+    rows = [r(0, 0, "p1", 0), r(0, 0, "p2", 0), r(0, 0, "p1", 1), r(0, 0, "p2", 1), r(0, 0, "p2", 1),   # p2 switch
+            r(1, 0, "p1", 0), r(1, 0, "p2", 0), r(1, 0, "p1", 1)]
+    assert _pair_rows(rows) == [1, 0, 3, 2, None, 6, 5, None]
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="the Mac's GPU path")
+def test_on_the_gpu_adam_and_clipping_are_bit_for_bit_the_reference():
+    """The fast trainer's optimizer step and gradient clip give exactly (bit for bit) the reference's numbers on the
+    Mac's GPU: grouped (foreach) Adam, not the fused kernel, whose rounding differs (dev run 2026-12-18: on the full
+    model it took fast vs reference to 9.2e-5 in the outputs at full precision, three times the GPU's own drift)."""
+    from vespasian.train.ppo import PPOConfig, PPOTrainer
+    from vespasian.train.ppo5 import FastPPOTrainer, _clip_grad_norm
+
+    torch.manual_seed(SEED_PPO5)
+    shapes = [(300, 200), (200,), (64, 64, 3), (5,)]
+    base = [torch.randn(s) for s in shapes]
+
+    class M(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.ps = torch.nn.ParameterList([torch.nn.Parameter(x.clone()) for x in base])
+
+    cfg = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=1024, gae_lambda=0.95)
+    out = []
+    for cls in (PPOTrainer, FastPPOTrainer):
+        m = M().to("mps")
+        t = cls(m, cfg, device="mps", seed=SEED_PPO5)
+        g = torch.Generator().manual_seed(SEED_PPO5 + 1)
+        norms = []
+        for _ in range(20):
+            for p in t.params:
+                p.grad = (torch.randn(p.shape, generator=g) * 3).to("mps")
+            if cls is PPOTrainer:
+                norms.append(torch.nn.utils.clip_grad_norm_(t.params, 0.5))
+            else:
+                norms.append(_clip_grad_norm(t.params, 0.5))
+            t.opt.step()
+        out.append(([p.detach().cpu() for p in t.params], [float(n) for n in norms]))
+    (pa, na), (pb, nb) = out
+    assert na == nb
+    assert all(torch.equal(x, y) for x, y in zip(pa, pb))
+
+
+def test_at_half_precision_on_a_repeatable_device_the_fast_trainer_is_bit_for_bit_the_reference():
+    """fp16 autocast (float16, as on the GPU) on the CPU, which repeats exactly: fast vs reference differ by exactly 0 in
+    every statistic, weight and output. So on the Mac's GPU every half-precision difference between them is the GPU's
+    own run-to-run drift, not the trainer (dev run 2026-12-18: 0 on the full model too, 3 updates, seed 52112)."""
+    from vespasian.bench import learner5
+
+    torch.set_num_threads(min(2, torch.get_num_threads()))
+    r = learner5.identity(model="thin", width=32, updates=3, batch_size=1024, device="cpu", amp=True,
+                          seed=SEED_PPO5, n_outputs=128)
+    assert r["structure_ok"]
+    assert r["max_stat_diff"] == 0.0 and r["max_weight_diff"] == 0.0 and r["max_output_diff"] == 0.0
