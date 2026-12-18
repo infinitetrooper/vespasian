@@ -1,0 +1,3 @@
+Worker 0 now listening on 127.0.0.1:54211
+Test your server at http://127.0.0.1:54211
+{"ready":true,"port":54211,"pid":155,"runtime":"/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-showdown/rt6","commit":"24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"}

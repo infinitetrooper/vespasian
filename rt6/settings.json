@@ -1,0 +1,21 @@
+{
+ "port": 54211,
+ "bindaddress": "127.0.0.1",
+ "nothrottle": true,
+ "noguestsecurity": true,
+ "noipchecks": true,
+ "loginserver": "http://127.0.0.1:1/",
+ "logchallenges": true,
+ "logsdir": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-showdown/rt6/logs",
+ "reportbattles": false,
+ "autosavereplays": false,
+ "repl": false,
+ "usesqlite": false,
+ "watchconfig": false,
+ "lazysockets": false,
+ "ssl": null,
+ "wsdeflate": null,
+ "proxyip": false,
+ "loglevel": 3,
+ "subprocesses": 0
+}
