@@ -4,7 +4,7 @@
     start_server(runtime, login_stub=None) -> Server      the pinned server on 127.0.0.1, a free port
         .host .port .pid .runtime .settings() .stop()
     LocalSession(runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
-                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=None)
+                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False)
         .start(timeout=60) -> info      the server, the page server, the brain (in this process, on the CPU) and the bot
         .info .games_dir .server_log(room) .pids() .bot_online() .stop() -> {"left": [pid, ...]}
     probe_online(server_port, name) -> bool       asks the server (/cmd userdetails) whether a name is connected
@@ -177,8 +177,8 @@ def reply_time_report(times, limit_s: float) -> dict:
 
 
 class _UniformBrain:
-    """Stand-in for the model while the real position pipeline is not joined yet: answers every decision with a
-    uniformly drawn legal index. Used only when engine/src/bot/pipeline.js does not exist (it is announced when it is)."""
+    """TEST HELPER ONLY (standin=True): answers every decision with a uniformly drawn legal index, for tests of the
+    client and the session that do not need the model. The product path (`play`, `live`, verify) never uses it."""
 
     def __init__(self, seed: int, games_dir):
         import random
@@ -199,12 +199,13 @@ class _UniformBrain:
 
 class LocalSession:
     def __init__(self, runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
-                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=None):
+                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False, record_inputs=False):
         self.runtime = Path(runtime).resolve()
         self.model_spec, self.seed, self.league, self.team = model, int(seed), league, team
         self.games_dir = Path(games_dir).resolve() if games_dir else self.runtime / "games"
         self.calc_mode, self.page, self.chat, self.mode = calc_mode, bool(page), bool(chat), mode
-        self.standin = (not (ROOT / "engine" / "src" / "bot" / "pipeline.js").exists()) if standin is None else standin
+        self.record_inputs = bool(record_inputs)   # development / verify: each decision's full inputs, for 8.4a
+        self.standin = bool(standin)   # test helper only: the uniform brain and pipeline instead of the real ones
         self.info: dict = {}
         self.server: Server | None = None
         self.bot: subprocess.Popen | None = None
@@ -231,7 +232,7 @@ class LocalSession:
 
         if self.standin:
             meta = {"version": 0, "source": "none", "device": "cpu",
-                    "note": "stand-in: the position pipeline is not joined yet"}
+                    "note": "test helper: the uniform stand-in brain and pipeline"}
             the_brain = _UniformBrain(self.seed, self.games_dir)
         else:
             model, meta = models.load(self.model_spec, self.league, self.seed)
@@ -249,6 +250,8 @@ class LocalSession:
             bot_args += ["--no-chat"]
         if self.standin:
             bot_args += ["--standin-pipeline"]
+        if self.record_inputs:
+            bot_args += ["--record-inputs"]
         self._bot_log = open(self.runtime / "bot.log", "a")
         self.bot = subprocess.Popen(bot_args, cwd=ROOT, stdout=subprocess.PIPE, stderr=self._bot_log, text=True,
                                     start_new_session=True)

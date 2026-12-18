@@ -179,6 +179,14 @@ class ProtocolNarrowing {
 			// for its own Pokémon (its choice) and not for the opponent's
 			const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
 			if (slot) for (const o of this.pendingOrder) if (o.ySlot === slot[1] && o.seen === undefined) o.encored = true;
+			// the bot's own Pokémon encored before it moves: from now on its queued move is the encored one (its last
+			// move), as Champions' Encore changes the queued action (unless it holds a Mental Herb, which keeps the
+			// action and cures the Encore). Order pairs made before this keep the move queued when they were made, as
+			// the training path's do (it reads the queue when the first Pokémon moves).
+			if (slot && slot[1].slice(0, 2) === this.viewer && this.ownMoves.has(slot[1]) && this.state.willAct(slot[1])) {
+				const m = this.state._mon(parts[2]);
+				if (m && m.lastMove && m.item !== 'mentalherb') this.ownMoves.set(slot[1], toID(m.lastMove));
+			}
 		}
 		if (this.turnLines && cmd !== 'turn') this.turnLines.push(line);
 		if (cmd === 'upkeep') this._commitOrders();

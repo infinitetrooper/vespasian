@@ -1,0 +1,18 @@
+[
+">start {\"formatid\":\"gen9championsvgc2026regmd\",\"seed\":\"sodium,0f14f8d8b07fb7823fab9993f8d7f9d0\"}",
+">player p1 {\"name\":\"StandIn\",\"avatar\":\"1\",\"team\":\"Zoroark|ZoroarkHisui|FocusSash|Illusion|HyperVoice,ShadowBall,IcyWind,Protect|Timid|,,,32,2,32||||50|]Dragapult||LifeOrb|Infiltrator|DragonDarts,ShadowBall,WillOWisp,Protect|Adamant|2,32,,,,32||||50|]Incineroar||SitrusBerry|Intimidate|FakeOut,PartingShot,FlareBlitz,Snarl|Careful|32,,8,,2,24||||50|]Rillaboom||MiracleSeed|GrassySurge|GrassyGlide,WoodHammer,Uturn,Protect|Sassy|31,5,,,30,||||50|]Archaludon||Leftovers|Stamina|ElectroShot,FlashCannon,DragonPulse,Protect|Modest|32,,4,5,22,3||||50|]Gardevoir||Gardevoirite|Trace|HyperVoice,Moonblast,ShadowBall,Protect|Modest|2,,,32,,32||||50|\",\"rating\":0}",
+">player p2 {\"name\":\"Vespasian\",\"avatar\":\"1\",\"team\":\"Weavile||LifeOrb|Pickpocket|TripleAxel,KnockOff,IceShard,Protect|Bashful|10,11,17,,15,13|F|||50|]Blaziken||WhiteHerb|SpeedBoost|KnockOff,CloseCombat,Overheat,Protect|Naive|19,11,11,,15,10|M|||50|]Malamar||Malamarite|Contrary|KnockOff,Superpower,Protect,PoisonJab|Sassy|32,12,11,,11,|F|||50|]Arcanine|ArcanineHisui|ChoiceScarf|Intimidate|RockSlide,HeadSmash,CloseCombat,FlareBlitz|Jolly|2,32,,,,32|F|||50|]Sneasler||FocusSash|PoisonTouch|Protect,FakeOut,CloseCombat,DireClaw|Jolly|2,32,,,,32|F|||50|]Milotic||Leftovers|Competitive|Recover,MuddyWater,Blizzard,Coil|Modest|25,,16,8,5,9|F|||50|\",\"rating\":0}",
+">p1 team 4, 5, 1, 6",
+">p2 team 1, 2, 4, 5",
+">p1 switch 4, move electroshot -1",
+">p2 move tripleaxel -2, move protect",
+">p1 move moonblast +1 mega, move electroshot",
+">p2 move tripleaxel -2, move closecombat -1",
+">p2 switch 3, pass",
+">p1 switch 4, move flashcannon -1",
+">p2 move headsmash -2, move closecombat +2",
+">p1 pass, switch 4",
+">p2 pass, switch 4",
+">p1 move woodhammer +1, move hypervoice",
+">p2 move headsmash +1, move closecombat -1"
+]

@@ -117,8 +117,8 @@ TITLES = _report_titles()
 TIMED = ("8.7a", "8.7b")
 LAST = ("8.0a", "8.0b", "8.0c", "8.11a", "8.11b", "8.11c", "reg", "exit")
 SEED_NAMES = tuple(dict.fromkeys(
-    [*CHECK_IDS, "model", "positions:8.6b", "8.7b:load", "8.4c:open", "8.4c:closed", "standin:main", "standin:common",
-     "standin:forfeit", "standin:leave", "standin:closed"]
+    [*CHECK_IDS, "model", "positions:8.6b", "8.7b:load", "8.4c:open-generator", "8.4c:open-illusion",
+     "standin:main", "standin:common", "standin:forfeit", "standin:leave", "standin:closed"]
     + [f"session:{n}" for n in ("main", "aux", "validate", "idle", "loaded", "safety", "model-latest", "model-v0",
                                 "model-golden")]
     + [f"standin:model:{s}" for s in ("latest", "v0", "golden")]
@@ -130,6 +130,7 @@ FORMAL = {"starts": T["8.1a"]["starts"], "stops": T["8.1b"]["stops_ctrl_c"], "so
           "top_decisions": T["8.6b"]["decisions"], "bo3_sets": T["8.10a"]["sets"], "closed": T["8.10b"]["games"]}
 DEV = {"starts": 1, "stops": 1, "sources": ("v0",), "games": 2, "offpool": 1, "legal": 2, "illegal": 2,
        "engine_positions": 200, "top_decisions": 20, "bo3_sets": 1, "closed": 1}
+CAUSES = ("illusion", "unshown-queued-move", "both", "other")   # bot_inputs.js trackCauses (8.4a, 8.4c)
 GAME_FILES = ("battle.log", "odds.jsonl", "decisions.jsonl", "sent.jsonl", "result.json")
 FORBIDDEN_MODULES = ("vespasian.selfplay.learner", "vespasian.selfplay.ring", "vespasian.selfplay.run",
                      "vespasian.selfplay.run5", "vespasian.selfplay.actor", "vespasian.selfplay.trajectory",
@@ -533,6 +534,13 @@ class Phase8:
         lines = _node(args, timeout=max(600, 300 * int(games)))
         if not lines or lines[-1].get("done") is not True:
             raise RuntimeError(f"the stand-in did not finish ({lines[-1:] if lines else 'no output'})")
+        # the stand-in can see a game's end a moment before the bot has saved it (the bot may be inside a decision
+        # when the last lines arrive): wait for every game's result.json before the session can be stopped
+        end = time.time() + 60
+        for g in lines[:-1]:
+            f = Path(s.games_dir) / str(g.get("room")) / "result.json"
+            while not f.is_file() and time.time() < end:
+                time.sleep(0.2)
         return lines[:-1]
 
     def _teams_file(self, name: str, teams: list[dict]) -> Path:
@@ -822,22 +830,41 @@ class Phase8:
 
     # ---- 8.4
     def c_8_4a(self):
+        """Open-sheet server games only (user decision 2026-12-18: identity is judged on open sheets; a closed-sheet
+        game is listed as skipped). Each differing position is counted by its hidden-information cause."""
         m = self.main_games()
-        reps = []
+        reps, skipped = [], []
+        by_cause = {c: 0 for c in CAUSES}
         for g in m["games"]:
+            gdir = Path(m["games_dir"]) / g["room"]
+            if (m["saved"].get(g["room"]) or {}).get("result", {}).get("sheets") == "closed":
+                skipped.append({"room": g["room"], "why": "closed sheets (judged by 8.10b, not here)"})
+                continue
             log = m["server_logs"].get(g["room"], "")
             if log.startswith("error:"):
                 reps.append({"room": g["room"], "error": log})
                 continue
-            lines = _node(["engine/tools/bot_inputs.js", "server", "--log", log, "--game",
-                           Path(m["games_dir"]) / g["room"]], timeout=1800)
-            reps.append({"room": g["room"], **{k: lines[-1].get(k) for k in ("positions", "identical")},
-                         "differences": (lines[-1].get("differences") or [])[:3]})
+            lines = _node(["engine/tools/bot_inputs.js", "server", "--log", log, "--game", gdir], timeout=1800)
+            last = lines[-1] if lines else {}
+            if last.get("error"):
+                reps.append({"room": g["room"], "error": last["error"]})
+                continue
+            if last.get("rules") == "closed":
+                skipped.append({"room": g["room"], "why": "closed sheets (judged by 8.10b, not here)"})
+                continue
+            for c in CAUSES:
+                by_cause[c] += int((last.get("byCause") or {}).get(c, 0))
+            reps.append({"room": g["room"], **{k: last.get(k) for k in ("positions", "identical", "replayErrors",
+                                                                          "recordsLeft", "byCause")},
+                         "differences": (last.get("differences") or [])[:4]})
         pos = sum(int(r.get("positions") or 0) for r in reps)
         same = sum(int(r.get("identical") or 0) for r in reps)
         need = T["8.4a"]["positions"] if self.formal else 1
-        ok = pos >= need and same == pos and not any("error" in r for r in reps)
-        return _res(ok, {"positions": pos, "identical": same, "games": reps}, {"positions": pos})
+        broken = [r["room"] for r in reps if "error" in r or r.get("replayErrors") or r.get("recordsLeft")]
+        ok = pos >= need and same == pos and not broken
+        return _res(ok, {"positions": pos, "identical": same, "different_by_cause": by_cause,
+                         "games_not_replayed_whole": broken, "skipped_closed": skipped, "games": reps},
+                    {"positions": pos})
 
     def c_8_4b(self):
         r = one_pass_from_odds(self.all_main())
@@ -845,16 +872,35 @@ class Phase8:
                     {"decisions": r["multi_option"]})
 
     def c_8_4c(self):
-        reps = {}
+        """Open sheets only (user decision 2026-12-18): engine games fed to the bot as Showdown sends them (non-view
+        lines mixed in), three quarters from generator teams and a quarter from teams with an Illusion user. Passes only
+        when every position is identical. Each differing position is counted by cause: 'illusion' (an opponent's
+        disguised Illusion user), 'unshown-queued-move' (a speed-order observation from a queued move never shown),
+        'both', 'other'. The first two are training's own leaks, to be fixed in Phase 3's code before training; they
+        are reported, never excluded. Any 'other' is a bug."""
         n = self.n["engine_positions"]
-        for rules in ("open", "closed"):
-            lines = _node(["engine/tools/bot_inputs.js", "engine", "--positions", (n + 1) // 2, "--seed",
-                           self.seed(f"8.4c:{rules}"), "--rules", rules], timeout=3600)
-            reps[rules] = {k: lines[-1].get(k) for k in ("positions", "identical")}
-            reps[rules]["differences"] = (lines[-1].get("differences") or [])[:3]
+        parts = {"open-generator": ("generator", n - n // 4), "open-illusion": ("illusion", n // 4)}
+        reps = {}
+        by_cause = {c: 0 for c in CAUSES}
+        others = []
+        for name, (teams, want) in parts.items():
+            lines = _node(["engine/tools/bot_inputs.js", "engine", "--games", want, "--max-positions", want, "--seed",
+                           self.seed(f"8.4c:{name}"), "--rules", "open", "--noise", "--teams", teams,
+                           "--differences", 5], timeout=3 * 3600)
+            last = lines[-1] if lines else {}
+            if last.get("error"):
+                raise RuntimeError(f"bot_inputs.js engine ({name}): {last['error']}")
+            reps[name] = {k: last.get(k) for k in ("games", "positions", "identical", "byCause", "illusionPositions",
+                                                     "narrowingErrors", "ordersUnknown")}
+            reps[name]["differences"] = (last.get("differences") or [])[:3]
+            for c in CAUSES:
+                by_cause[c] += int((last.get("byCause") or {}).get(c, 0))
+            others += [dict(o, part=name) for o in (last.get("otherDifferences") or [])[:5]]
         pos = sum(int(r["positions"] or 0) for r in reps.values())
         same = sum(int(r["identical"] or 0) for r in reps.values())
-        return _res(pos >= n and same == pos, {"positions": pos, "identical": same, "by_rules": reps},
+        return _res(pos >= n and same == pos,
+                    {"positions": pos, "identical": same, "different_by_cause": by_cause,
+                     "other_differences": others[:5], "rules": "open (closed-sheet games: 8.10b)", "by_part": reps},
                     {"positions": pos})
 
     # ---- 8.5
@@ -1067,14 +1113,48 @@ class Phase8:
         return _res(ok, {"sets": sets})
 
     def c_8_10b(self):
+        """Sheets denied (user decision 2026-12-18): each game (a) played to its end, (b) flagged closed-sheet and
+        off-training in its result, every decision and odds line, the results file and the bot's log, (c) reported
+        apart from the open-sheet games (its own win rate), (d) never given the hidden sheet (no opponent |showteam|
+        line in what the bot was sent, and no decision read a filtered sheet)."""
         a = self.aux_games()
         base = Path(a["games_dir"])
-        rows = [{"room": g["room"], "errors": g.get("errors"), "invalid": g.get("invalid"),
-                 "sheets": read_game(base / g["room"])["result"].get("sheets")} for g in a["closed"]]
-        flagged = sum(1 for r in rows if r["sheets"] == "closed")
-        ok = (len(rows) >= self.n["closed"] and flagged / max(1, len(rows)) >= T["8.10b"]["flagged_fraction"]
+        results = _bot_import("vespasian.bot.results")
+        summary = results.summarize(base)
+        results_lines = []
+        rf = base / "results.jsonl"
+        if rf.is_file():
+            results_lines = [json.loads(x) for x in rf.read_text().splitlines() if x.strip()]
+        rows = []
+        for g in a["closed"]:
+            d = base / g["room"]
+            saved = read_game(d)
+            res = saved["result"] or {}
+            decs = saved["decisions"] or []
+            odds = saved["odds"] or []
+            opp = "p1" if (decs[0].get("side") if decs else None) == "p2" else "p2"
+            log = (d / "battle.log").read_text() if (d / "battle.log").is_file() else ""
+            line = next((x for x in results_lines if x.get("room") == g["room"]), None)
+            rows.append({
+                "room": g["room"], "errors": g.get("errors"), "invalid": g.get("invalid"), "ended": g.get("ended"),
+                "sheets": res.get("sheets"),
+                "flagged": (res.get("sheets") == "closed" and res.get("off_training") is True and bool(decs)
+                            and all(x.get("rules") == "closed" and x.get("off_training") is True for x in decs)
+                            and all(x.get("rules") == "closed" and x.get("off_training") is True for x in odds)
+                            and bool(line) and line.get("sheets") == "closed" and line.get("off_training") is True),
+                "apart": g["room"] in summary["closed"]["rooms"] and g["room"] not in summary["open"]["rooms"],
+                "sheet_never_given": (f"|showteam|{opp}|" not in log
+                                      and all(x.get("natureFiltered") is None for x in decs)),
+            })
+        played = sum(1 for r in rows if r["ended"] in ("win", "tie"))
+        flagged = sum(1 for r in rows if r["sheets"] == "closed" and r["flagged"])
+        ok = (len(rows) >= self.n["closed"] and played == len(rows)
+              and flagged / max(1, len(rows)) >= T["8.10b"]["flagged_fraction"]
+              and all(r["apart"] and r["sheet_never_given"] for r in rows)
               and sum(int(r["errors"] or 0) for r in rows) <= T["8.10b"]["max_errors"])
-        return _res(ok, {"games": rows, "flagged": flagged})
+        return _res(ok, {"games": rows, "played_to_end": played, "flagged": flagged,
+                         "reported_apart": {"open": {k: summary["open"][k] for k in ("games", "won", "win_rate")},
+                                            "closed": {k: summary["closed"][k] for k in ("games", "won", "win_rate")}}})
 
     # ---- 8.11
     def _ensure_session(self):

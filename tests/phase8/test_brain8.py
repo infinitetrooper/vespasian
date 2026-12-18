@@ -168,9 +168,34 @@ def test_odds_go_only_to_the_games_log(tiny_model, bot_rows, tmp_path):
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert files == [games / "battle-o-1" / "odds.jsonl"]
     line = json.loads(files[0].read_text())
-    assert set(line) == {"q", "n", "kind", "turn", "probs", "value", "mode", "i", "passes"}
+    assert set(line) == {"q", "n", "kind", "turn", "probs", "value", "mode", "i", "passes", "rules", "off_training"}
     assert line["passes"] == 1 and line["i"] == rep["i"]
+    assert line["rules"] == "open" and line["off_training"] is False   # no "rules" in the head: an open-sheet game
     assert abs(sum(line["probs"]) - 1.0) < 1e-5
+
+
+def test_closed_sheet_decisions_are_flagged_off_training(tiny_model, bot_rows, tmp_path):
+    """User decision 2026-12-18: a closed-sheet game is played and flagged off-training in its records."""
+    from vespasian.bot.brain import Brain
+
+    b = Brain(tiny_model, games_dir=tmp_path, seed=7)
+    r = _multi(bot_rows)[0]
+    b.decide(dict(_head("battle-c-1", 0, r), rules="closed"), r["block"])
+    line = json.loads((tmp_path / "battle-c-1" / "odds.jsonl").read_text())
+    assert line["rules"] == "closed" and line["off_training"] is True
+
+
+def test_the_legal_lists_kinds_are_accepted_and_checked_against_the_block(tiny_model, bot_rows, tmp_path):
+    """The client sends the legal list's kind ('move' / 'switch' inside a turn); the kind the model sees is read from
+    the block, as the training actor reads it, and a head that disagrees with its block is refused."""
+    from vespasian.bot.brain import Brain, BrainError
+
+    b = Brain(tiny_model, games_dir=tmp_path, seed=7)
+    turn = next(r for r in _multi(bot_rows) if not r["obs4"].get("preview"))
+    rep = b.decide(dict(_head("battle-k-1", 0, turn), kind="move"), turn["block"])
+    assert rep["t"] == "act"
+    with pytest.raises(BrainError):
+        b.decide(dict(_head("battle-k-1", 1, turn), kind="preview"), turn["block"])
 
 
 def test_serve_answers_frames_on_loopback(tiny_model, bot_rows, tmp_path):

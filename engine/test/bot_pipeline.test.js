@@ -52,11 +52,128 @@ test('open sheets: the bot built from Showdown lines gives the training inputs, 
 	assert.equal(r.natureFiltered, r.sheetsSeen);
 });
 
-test('closed sheets: identical as well', () => {
+// User decision 2026-12-18 ("Phase 8: closed-sheet games on the server"): the bot plays closed-sheet games from what
+// preview and the battle have shown (inputs the model never trained on), flags them off-training and reports them
+// apart; 8.4c is judged on open-sheet games. The test "closed sheets: identical as well" is replaced by these two (and
+// by the server-game tests in tests/phase8/test_standin8.py: played to the end, flagged everywhere, reported apart).
+test('closed sheets: every decision of a closed-sheet game is made, on the same legal list as training', () => {
 	const {compareEngineGames} = require('../src/harness/bot_inputs');
-	const r = compareEngineGames({games: 2, seed: SEED_CLOSED, rules: 'closed', noise: true});
-	assert.ok(r.positions >= 40);
-	assert.equal(r.identical, r.positions, show(r));
+	let decided = 0;
+	const r = compareEngineGames({games: 3, seed: SEED_CLOSED, rules: 'closed', noise: true, onPosition: ({training, bot}) => {
+		assert.deepEqual(bot.legal, training.legal);
+		assert.equal(bot.kind, training.kind);
+		if (bot.n > 1) assert.ok(Buffer.isBuffer(bot.block) && bot.block.length > 0, 'no block for a closed-sheet decision');
+		decided++;
+	}});
+	assert.equal(r.games, 3);
+	assert.ok(r.positions >= 40, `only ${r.positions} positions`);
+	assert.equal(decided, r.decisions);
+	assert.equal(r.narrowingErrors, 0);
+});
+
+test('closed sheets: the bot is never given the hidden sheet', () => {
+	const {compareEngineGames} = require('../src/harness/bot_inputs');
+	const {Dex} = require('pokemon-showdown');
+	const toID = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+	let checked = 0, known = 0;
+	compareEngineGames({games: 2, seed: SEED_CLOSED + 1, rules: 'closed', onPosition: ({side, botPlayer, bot}) => {
+		if (bot.n <= 1) return;
+		const opp = side === 'p1' ? 'p2' : 'p1';
+		const lines = botPlayer.allLines || [];
+		// no sheet line from the server (the harness, like a server with sheets denied, sends none)
+		assert.ok(!lines.some(l => l.startsWith(`|showteam|${opp}|`)), 'an opponent sheet line reached the bot');
+		// what reaches the model (the observation the block is encoded from, and the calculator's input the facts are
+		// computed from) knows of the opponent only what a line showed: species from preview, moves, items and
+		// abilities from the battle; never a nature or Stat Points
+		const shown = new Set();
+		for (const l of lines) {
+			if (!new RegExp(`\\b${opp}[a-f]?[:|]`).test(l)) continue;   // a line about one of the opponent's Pokémon
+			for (const part of l.split('|')) for (const x of part.split(/:\s*|\]\s*/)) shown.add(toID(x));
+			// a Mega form has a single ability, shown by its species (engine/src/obs4/revealed.js)
+			const p = l.split('|');
+			if (p[1] === 'detailschange') {
+				const sp = Dex.species.get(String(p[3]).split(',')[0]);
+				if (sp.exists && sp.isMega) shown.add(toID(sp.abilities['0']));
+			}
+		}
+		const see = (what, x) => {
+			if (x === null || x === undefined || x === '') return;
+			known++;
+			assert.ok(shown.has(toID(x)), `${what} ${x} reached the model before any line showed it`);
+		};
+		for (const m of bot.obs4.opp || []) {
+			see('item', m.item);
+			see('ability', m.ability);
+			for (const mv of m.moves || []) see('move', mv && mv.id);
+			assert.equal(m.nature, undefined);
+			assert.equal(m.evs, undefined);
+		}
+		for (const m of botPlayer.lastInput.sides[opp].mons) {
+			if (!m) continue;
+			for (const f of ['sheetItem', 'sheetAbility', 'item', 'ability', 'baseAbility', 'lastItem']) see(f, m[f]);
+			for (const mv of m.moves || []) see('move', typeof mv === 'string' ? mv : mv && (mv.id || mv.move));
+			assert.ok(m.spread === null || m.spread === undefined, 'the opponent\'s spread in the input');
+		}
+		checked++;
+	}});
+	assert.ok(checked > 20, `only ${checked} positions checked`);
+	assert.ok(known > 0, 'nothing revealed was ever seen: the check would pass on an empty observation');
+});
+
+test('open sheets: every difference from training has a hidden-information cause (0 other)', () => {
+	// user decision 2026-12-18: until Phase 3's fix, an opponent's disguised Illusion user and an opponent's queued
+	// move that was never shown can make a position differ; anything else is a bug
+	const {compareEngineGames} = require('../src/harness/bot_inputs');
+	for (const [seed, teams] of [[SEED_OPEN + 20, 'generator'], [SEED_ILLUSION, 'illusion']]) {
+		const r = compareEngineGames({games: 2, seed, rules: 'open', noise: true, teams});
+		const counted = Object.values(r.byCause).reduce((a, b) => a + b, 0);
+		assert.equal(counted, r.positions - r.identical);
+		assert.equal(r.byCause.other, 0, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
+	}
+});
+
+test('server games played again in the engine: the bot\'s own Pokémon encored before it moves (identical)', () => {
+	// found in a local-server game (8.4a): the bot's Staraptor had Tailwind queued, its partner's Prankster Encore
+	// changed the queued move to Close Combat (Champions' Encore changes the queued action), and the opponent's
+	// Maushold moved first; training saw the order (queued move = used move), the bot compared against its own
+	// choice and missed it. The fixture is that game's input log (chat lines removed).
+	const H = require('../src/harness/bot_inputs');
+	const L = require('./fixtures/bot-server/own-encore.inputlog.json');
+	const r = H.compareEngineGames({logged: H.parseInputLog(L)});
+	assert.ok(r.positions >= 20 && !r.replayErrors, JSON.stringify({positions: r.positions, replayErrors: r.replayErrors}));
+	assert.equal(r.identical, r.positions, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
+});
+
+test('a logged charging move (second turn) replays in the index form the player sent', () => {
+	// Showdown logs 'move electroshot' for the locked second turn; replayed as text it is refused ('needs a target'),
+	// so 8.4a would lose the rest of the game. The index form is accepted.
+	const H = require('../src/harness/bot_inputs');
+	const {Game} = require('../src/game');
+	const P = H.parseInputLog(require('./fixtures/bot-server/charging-move.inputlog.json'));
+	const g = new Game({gameId: 'charge', seed: Array.isArray(P.seed) ? P.seed.join(',') : P.seed, teams: P.teams});
+	let refused = 0, recovered = 0;
+	for (const c of P.choices) {
+		if (g.ended) break;
+		let res = g.choose(c.side, c.choice);
+		if (!res.ok) {
+			refused++;
+			res = g.choose(c.side, H.indexForm(g, c.side, c.choice));
+			if (res.ok) recovered++;
+		}
+		assert.ok(res.ok, `${c.side} ${c.choice}: ${res.message}`);
+	}
+	assert.ok(refused >= 1 && recovered === refused, JSON.stringify({refused, recovered}));
+	assert.ok(g.ended, 'the replayed game did not reach its end');
+	const r = H.compareEngineGames({logged: P});
+	assert.equal(r.identical, r.positions, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
+});
+
+test('the cause tracker puts the Illusion games\' differences down to Illusion', () => {
+	const {compareEngineGames} = require('../src/harness/bot_inputs');
+	const r = compareEngineGames({games: 2, seed: SEED_ILLUSION, rules: 'open', teams: 'illusion'});
+	assert.ok(r.illusionPositions > 0);
+	// the differences these games are known to have (Part A: 10 of 200 positions) are all put down to Illusion
+	assert.ok(r.byCause.illusion + r.byCause.both > 0 || r.identical === r.positions, JSON.stringify(r.byCause));
 });
 
 test('games with an Illusion user: identical (the training path never sees through Illusion either)', () => {

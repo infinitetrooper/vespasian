@@ -87,19 +87,9 @@ function loadEncoder() {
 	return encoderCache;
 }
 
-/**
- * The fact path's own modules for BotPlayer's `factPath` (the bot client builds the same object): factsText
- * (engine/src/calc/index.js) and the narrowing's pieces (narrow.js, speedsource.js, pack.js, odds.js), all unchanged.
- */
-function factPath() {
-	return {
-		factsText: require('../calc/index').factsText,
-		Narrowing: require('../calc/narrow').Narrowing,
-		CalcSpeedSource: require('../calc/speedsource').CalcSpeedSource,
-		pack: require('../calc/pack'),
-		odds: require('../calc/odds'),
-	};
-}
+/** The fact path's own modules for BotPlayer's `factPath`: the same function the bot client uses
+ * (engine/src/bot/factpath.js), so the bot and these comparisons are handed the same object. */
+const {factPath} = require('../bot/factpath');
 
 // ------------------------------------------------------------------------------------------------ training path
 /** What trainingDecision keeps between decisions of one game (the worker's per-game state, both sides). */
@@ -134,6 +124,78 @@ function trainingDecision(game, side, state) {
 	const block = state.encoder ? state.encoder.encodeText(obs4, opts4, facts, false) : null;
 	return {...base, block, facts, obs4: obsObj, opts4: JSON.parse(opts4), tk: tokenKeys(obsObj)};
 }
+
+// ------------------------------------------------------------------------------------------------ causes
+/**
+ * The hidden-information causes of a difference (user decision 2026-12-18, "Phase 8 check 8.4c: training's
+ * hidden-information leaks ... fixed later, before training"). Until Phase 3's fix, the training path reads two things
+ * a player is never shown, so a position can differ for them; 8.4c stays failing on those positions and reports them
+ * counted by cause, so the later fix can be confirmed. Any other difference is a bug.
+ *
+ *   trackCauses(game, tstate) -> {taint: {p1: Set, p2: Set}, decision(side), botOrdersUnknown(side, n), cause(side)}
+ *     Watches the training path's in-game narrowing (InGameNarrowing of engine/src/calc/ingame.js, unchanged: its
+ *     instance methods are wrapped here, in the test harness, and only read) and the battle, and taints a viewer for
+ *     the rest of the game (the narrowing's buckets and the state reader's per-Pokemon history last the game):
+ *       'illusion'             an opponent's Illusion user was in play disguised (the state reader reads the real
+ *                              Pokemon's entry: in play, turns active, who hit whom; the hit narrowing names it);
+ *       'unshown-queued-move'  the training narrowing made an order observation whose first mover was the viewer's
+ *                              opponent and whose queued move the viewer was never shown (it could not move: sleep,
+ *                              flinch, ...), or the bot dropped an order pair because the opponent's queued move was
+ *                              not shown (Champions' Encore re-queueing it; the bot's ordersUnknown went up).
+ *     cause(side) -> 'illusion' | 'unshown-queued-move' | 'both' | 'other' for a differing position of that viewer.
+ */
+function trackCauses(g, tstate) {
+	const {parseAction} = require('../calc/ingame');
+	const {viewLines} = require('../view');
+	const taint = {p1: new Set(), p2: new Set()};
+	const OTHER = {p1: 'p2', p2: 'p1'};
+	const disguised = () => {
+		for (const sd of g.battle.sides) {
+			for (const p of sd.active) if (p && !p.fainted && p.illusion) taint[OTHER[sd.id]].add('illusion');
+		}
+	};
+	const ign = tstate && tstate.facts ? tstate.facts.games.get(g) : null;
+	if (ign) {
+		const before = ign.before.bind(ign), after = ign.after.bind(ign), observe = ign._orderObservation.bind(ign);
+		ign.before = action => {
+			disguised();
+			const old = new Set(ign.pendingOrder);
+			const pend = before(action);
+			for (const o of ign.pendingOrder) if (!old.has(o)) o._firstPend = pend;
+			return pend;
+		};
+		ign.after = pend => {
+			const slice = g.battle.log.slice(pend.logStart);
+			pend._shown = {};
+			for (const v of SIDES) pend._shown[v] = ign._validMove(pend, parseAction(viewLines(slice, v)));
+			disguised();
+			return after(pend);
+		};
+		ign._orderObservation = (v, o) => {
+			if (o.hiddenFirst && !(o._firstPend && o._firstPend._shown && o._firstPend._shown[v])) taint[v].add('unshown-queued-move');
+			return observe(v, o);
+		};
+	}
+	const lastUnknown = {p1: 0, p2: 0};
+	return {
+		taint,
+		decision() { disguised(); },
+		botOrdersUnknown(side, n) {
+			if (n > lastUnknown[side]) taint[side].add('unshown-queued-move');
+			lastUnknown[side] = Math.max(lastUnknown[side], n);
+		},
+		cause(side) {
+			const t = taint[side];
+			if (t.has('illusion') && t.has('unshown-queued-move')) return 'both';
+			if (t.has('illusion')) return 'illusion';
+			if (t.has('unshown-queued-move')) return 'unshown-queued-move';
+			return 'other';
+		},
+	};
+}
+
+const CAUSES = ['illusion', 'unshown-queued-move', 'both', 'other'];
+const noCauses = () => Object.fromEntries(CAUSES.map(c => [c, 0]));
 
 // ------------------------------------------------------------------------------------------------ comparing
 /** The first differing paths of two JSON values (objects by key, arrays by index). */
@@ -251,7 +313,10 @@ function natureLeak(bot, g, side, dec) {
  * players (see the header).
  */
 function compareEngineGames({games, seed, rules = 'open', noise = false, teams = 'generator', plant = null, calc = undefined,
-	encoder = undefined, maxPositions = Infinity, maxDifferences = 50, onPosition = null} = {}) {
+	encoder = undefined, maxPositions = Infinity, maxDifferences = 50, onPosition = null, logged = null} = {}) {
+	// logged: a server game's input log (parseInputLog's {seed, teams, choices}) played again in the engine, both
+	// players making the logged choices instead of random ones (one game; a test of a known position)
+	if (logged) games = 1;
 	if (!Number.isInteger(games) || games < 1) throw new Error('compareEngineGames: games must be a positive integer');
 	if (!['open', 'closed'].includes(rules)) throw new Error(`compareEngineGames: bad rules ${rules}`);
 	if (plant && !PLANTS[plant]) throw new Error(`compareEngineGames: unknown plant ${plant}`);
@@ -261,12 +326,16 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 	const r = {games: 0, positions: 0, identical: 0, differences: [], decisions: 0, forced: 0, forcedIdentical: 0,
 		sheetsSeen: 0, natureFiltered: 0, illusionPositions: 0, differentPositions: 0, inputDiffs: {}, narrowingDiffs: 0,
 		fieldCounts: {}, droppedViewLines: 0, narrowingErrors: 0, ordersUnknown: 0, natureChecked: 0, natureLeaks: 0,
-		ms: {training: 0, bot: 0}};
+		byCause: noCauses(), otherDifferences: [], ms: {training: 0, bot: 0}};
 	const t0 = Date.now();
 	for (let gi = 0; gi < games && r.positions < maxPositions; gi++) {
-		const g = new Game({gameId: `bot-inputs-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams: gameTeams(seed, gi, teams)});
-		const rng = new Rng(derive(seed, 200000 + gi));
+		const g = logged ? new Game({gameId: 'bot-inputs-logged', seed: seedOf(logged.seed), teams: logged.teams}) :
+			new Game({gameId: `bot-inputs-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams: gameTeams(seed, gi, teams)});
+		const queue = logged ? {p1: logged.choices.filter(c => c.side === 'p1').map(c => c.choice),
+			p2: logged.choices.filter(c => c.side === 'p2').map(c => c.choice)} : null;
+		const rng = new Rng(derive(logged ? 0 : seed, 200000 + gi));
 		const tstate = trainingState(g, {calc: C, encoder: E, rules});
+		const causes = trackCauses(g, tstate);
 		const bots = {}, chans = {}, fed = {p1: 0, p2: 0};
 		for (const s of SIDES) {
 			bots[s] = new BotPlayer({team: g.packedTeams[s], rules: 'open', calc: C, encoder: E, factPath: FP});
@@ -300,7 +369,9 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 			const tdec = trainingDecision(g, side, tstate);
 			const tb = Date.now();
 			const refused = g._refused ? g._refused[side] : [];
+			causes.decision();
 			const bdec = bots[side].decide(request, {refused});
+			if (bots[side].narrowing) causes.botOrdersUnknown(side, bots[side].narrowing.ordersUnknown);
 			r.ms.training += tb - ta;
 			r.ms.bot += Date.now() - tb;
 			r.decisions++;
@@ -329,7 +400,15 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 						...nd.map(d => ({field: d.path, training: d.training, bot: d.bot})), ...diffs];
 				}
 				if (diffs.length === 0) r.identical++;
-				else r.differentPositions++;
+				else {
+					r.differentPositions++;
+					const cause = causes.cause(side);
+					r.byCause[cause]++;
+					if (cause === 'other' && r.otherDifferences.length < maxDifferences) {
+						r.otherDifferences.push({game: gi, side, q: r.decisions, turn: g.battle.turn,
+							fields: diffs.slice(0, 4).map(d => ({field: d.field, training: short(d.training), bot: short(d.bot)}))});
+					}
+				}
 			}
 			for (const d of diffs) r.fieldCounts[d.field.replace(/\[\d+\]/g, '[]')] = (r.fieldCounts[d.field.replace(/\[\d+\]/g, '[]')] || 0) + 1;
 			for (const d of diffs) {
@@ -343,6 +422,15 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 				if (natureLeak(bots[side], g, side, bdec)) r.natureLeaks++;
 			}
 			if (onPosition) onPosition({game: gi, side, training: tdec, bot: bdec, diffs, g, tstate, botPlayer: bots[side]});
+			if (queue) {
+				// the logged choice, in the index form the bot's legal list uses; a refused one is the player's redo
+				if (!queue[side].length) break;
+				const choice = legalForm(indexForm(g, side, queue[side].shift()));
+				if (bots[side].chose) bots[side].chose(choice, request);
+				const res = g.choose(side, choice);
+				if (!res.ok) r.replayErrors = (r.replayErrors || 0) + 1;
+				continue;
+			}
 			const choice = tdec.legal[rng.u32() % tdec.legal.length];
 			if (bots[side].chose) bots[side].chose(choice, request);
 			g.choose(side, choice);
@@ -394,6 +482,77 @@ function parseInputLog(inputLog) {
 
 const seedOf = s => (Array.isArray(s) ? s.join(',') : s);
 
+/** A logged choice text in the legal-list form: 'team 3, 5, 2, 4' -> 'team 3524', '+2' targets -> '2'. */
+function legalForm(choice) {
+	const c = String(choice).trim();
+	const t = /^team\s+([\d,\s]+)$/.exec(c);
+	if (t) return 'team ' + t[1].replace(/[,\s]/g, '');
+	return c.split(',').map(x => x.trim().replace(/\s\+(\d)/, ' $1')).join(', ');
+}
+
+/**
+ * The differing parts of two fact texts (the wire JSON), named: top-level keys, then rows by index with the
+ * differing columns only (the column names come from the text's own "fields" list). At most `max` rows.
+ */
+function factsDiff(a, b, max = 4) {
+	let A, B;
+	try { A = JSON.parse(a); B = JSON.parse(b); } catch { return [{path: 'facts', training: a, bot: b}]; }
+	if (!A || !B) return [{path: 'facts', training: a, bot: b}];
+	const out = [];
+	const fields = A.fields || [];
+	for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) {
+		if (JSON.stringify(A[k]) === JSON.stringify(B[k])) continue;
+		if (A[k] && B[k] && typeof A[k] === 'object' && typeof B[k] === 'object' && !Array.isArray(A[k]) && !Array.isArray(B[k])) {
+			// a keyed group of rows (groups: {active: [...], ...}): each key as its own list
+			for (const g of new Set([...Object.keys(A[k]), ...Object.keys(B[k])])) {
+				if (JSON.stringify(A[k][g]) === JSON.stringify(B[k][g])) continue;
+				const sub = factsDiff(JSON.stringify({fields, rows: A[k][g] || []}), JSON.stringify({fields, rows: B[k][g] || []}), max);
+				for (const d of sub) out.push({...d, path: d.path.replace(/^facts\.rows/, `facts.${k}.${g}`)});
+			}
+			continue;
+		}
+		if (Array.isArray(A[k]) && Array.isArray(B[k]) && k !== 'fields') {
+			if (A[k].length !== B[k].length) out.push({path: `facts.${k}.length`, training: A[k].length, bot: B[k].length});
+			let n = 0;
+			for (let i = 0; i < Math.max(A[k].length, B[k].length) && n < max; i++) {
+				const x = A[k][i], y = B[k][i];
+				if (JSON.stringify(x) === JSON.stringify(y)) continue;
+				n++;
+				if (Array.isArray(x) && Array.isArray(y)) {
+					const cols = [];
+					for (let j = 0; j < Math.max(x.length, y.length); j++) if (JSON.stringify(x[j]) !== JSON.stringify(y[j])) cols.push(j);
+					const name = j => fields[j] || String(j);
+					out.push({path: `facts.${k}[${i}] (${x.slice(0, 3).join(' ')})`, training: Object.fromEntries(cols.map(j => [name(j), x[j]])),
+						bot: Object.fromEntries(cols.map(j => [name(j), y[j]]))});
+				} else {
+					out.push({path: `facts.${k}[${i}]`, training: x, bot: y});
+				}
+			}
+		} else {
+			out.push({path: `facts.${k}`, training: A[k], bot: B[k]});
+		}
+	}
+	return out;
+}
+
+/**
+ * A logged choice in the index form the players sent. Showdown logs each committed choice as its canonical text
+ * ('move electroshot', from the move's id), but the id form of a locked charging move (the second turn of Solar Beam,
+ * Electro Shot, ...) is refused when replayed ("needs a target": the id form looks up the move's own target type,
+ * the index form the locked request's, which has none). Each 'move <id>' part becomes 'move <slot>' from the side's
+ * current request; the rest of the part (target, mega) is kept. Used only when the logged text is refused.
+ */
+function indexForm(g, side, choice) {
+	const req = g.request(side);
+	const active = (req && req.active) || [];
+	return String(choice).split(',').map((part, k) => {
+		const m = /^(\s*)move\s+([a-z0-9]+)(.*)$/.exec(part);
+		if (!m || /^\d+$/.test(m[2]) || !active[k]) return part;
+		const i = (active[k].moves || []).findIndex(x => x.id === m[2]);
+		return i < 0 ? part : `${m[1]}move ${i + 1}${m[3]}`;
+	}).join(',');
+}
+
 /**
  * 8.4a: one saved server game. `log`: the server's log.json (path or object); `record`: the bot's saved game
  * folder (its decisions.jsonl, one line per decision the bot made, in order: {side?, kind, n, legal, block_sha256 |
@@ -408,6 +567,12 @@ function compareServerGame({log, record, side = null, calc = undefined, encoder 
 		decisions = fs.readFileSync(path.join(record, 'decisions.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 		const metaPath = path.join(record, 'meta.json');
 		if (fs.existsSync(metaPath)) meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+		// the bot's full inputs, when it recorded them (--record-inputs): a difference is then named field by field
+		const inPath = path.join(record, 'inputs.jsonl');
+		if (fs.existsSync(inPath)) {
+			const byQ = new Map(fs.readFileSync(inPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).map(x => [x.q, x]));
+			decisions = decisions.map(d => (byQ.has(d.q) ? {...d, _inputs: byQ.get(d.q)} : d));
+		}
 	}
 	const parsed = parseInputLog(L.inputLog || []);
 	const bot = side || meta.side || (decisions[0] && decisions[0].side) || null;
@@ -420,40 +585,69 @@ function compareServerGame({log, record, side = null, calc = undefined, encoder 
 	const E = encoder === undefined ? loadEncoder() : encoder;
 	const g = new Game({gameId: 'server-replay', seed: seedOf(parsed.seed), teams: parsed.teams});
 	const tstate = trainingState(g, {calc: C, encoder: E, rules});
+	const causes = trackCauses(g, tstate);
 	const r = {rules, side: bot, positions: 0, identical: 0, decisions: 0, forced: 0, forcedIdentical: 0, differences: [],
-		recordsLeft: 0, replayErrors: 0};
+		recordsLeft: 0, replayErrors: 0, replayErrorList: [], indexFormReplays: 0, byCause: noCauses()};
 	let i = 0;
 	for (const c of parsed.choices) {
 		if (g.ended) break;
 		if (c.side === bot && i < decisions.length) {
-			const t = trainingDecision(g, bot, tstate);
-			const b = decisions[i++];
-			const th = {kind: t.kind, n: t.n, legal: t.legal, block_sha256: t.block ? sha(t.block) : null,
-				facts_sha256: t.facts === null ? null : sha(t.facts), obs4_sha256: t.obs4 ? sha(JSON.stringify(t.obs4)) : null,
-				opts4_sha256: t.opts4 ? sha(JSON.stringify(t.opts4)) : null};
-			const bh = {...b};
-			if (bh.block_b64 !== undefined && bh.block_sha256 === undefined) bh.block_sha256 = bh.block_b64 ? sha(Buffer.from(bh.block_b64, 'base64')) : null;
-			r.decisions++;
-			const diffs = ['kind', 'n', 'legal', 'obs4_sha256', 'opts4_sha256', 'facts_sha256', 'block_sha256']
-				.filter(f => JSON.stringify(th[f]) !== JSON.stringify(bh[f] === undefined ? null : bh[f]));
-			if (t.n <= 1) {
-				r.forced++;
-				if (!diffs.length) r.forcedIdentical++;
-			} else {
-				r.positions++;
-				if (!diffs.length) r.identical++;
+			// the bot's records for this choice: the first, then any made again after a refusal (redo, same rqid);
+			// each is compared at this position with the choices refused before it excluded, as the worker does
+			const group = [decisions[i++]];
+			while (i < decisions.length && decisions[i].redo && decisions[i].rqid === group[0].rqid) group.push(decisions[i++]);
+			for (const b of group) {
+				g._refused[bot] = Array.isArray(b.refused) ? b.refused.map(String) : [];
+				causes.decision();
+				const t = trainingDecision(g, bot, tstate);
+				if (Number.isInteger(b.orders_unknown)) causes.botOrdersUnknown(bot, b.orders_unknown);
+				const th = {kind: t.kind, n: t.n, legal: t.legal, block_sha256: t.block ? sha(t.block) : null,
+					facts_sha256: t.facts === null ? null : sha(t.facts), obs4_sha256: t.obs4 ? sha(JSON.stringify(t.obs4)) : null,
+					opts4_sha256: t.opts4 ? sha(JSON.stringify(t.opts4)) : null};
+				const bh = {...b};
+				if (bh.block_b64 !== undefined && bh.block_sha256 === undefined) bh.block_sha256 = bh.block_b64 ? sha(Buffer.from(bh.block_b64, 'base64')) : null;
+				r.decisions++;
+				const diffs = ['kind', 'n', 'legal', 'obs4_sha256', 'opts4_sha256', 'facts_sha256', 'block_sha256']
+					.filter(f => JSON.stringify(th[f]) !== JSON.stringify(bh[f] === undefined ? null : bh[f]));
+				if (t.n <= 1) {
+					r.forced++;
+					if (!diffs.length) r.forcedIdentical++;
+				} else {
+					r.positions++;
+					if (!diffs.length) r.identical++;
+					else r.byCause[causes.cause(bot)]++;
+				}
+				for (const f of diffs) {
+					if (r.differences.length < maxDifferences) r.differences.push({decision: r.decisions - 1, turn: g.battle.turn, field: f, training: th[f], bot: bh[f] === undefined ? null : bh[f]});
+				}
+				if (diffs.length && b._inputs) {
+					const inp = b._inputs;
+					const named = [...diffPaths(t.obs4, inp.obs4, 'obs4', [], 6), ...diffPaths(t.opts4, inp.opts4, 'opts4', [], 3)];
+					if (t.facts !== inp.facts) named.push(...factsDiff(t.facts, inp.facts, 4));
+					for (const d of named) {
+						if (r.differences.length < maxDifferences) r.differences.push({decision: r.decisions - 1, turn: g.battle.turn, field: d.path, training: short(d.training), bot: short(d.bot)});
+					}
+				}
 			}
-			for (const f of diffs) {
-				if (r.differences.length < maxDifferences) r.differences.push({decision: i - 1, turn: g.battle.turn, field: f, training: th[f], bot: bh[f] === undefined ? null : bh[f]});
+			g._refused[bot] = [];
+		}
+		let res = g.choose(c.side, c.choice);
+		if (!res.ok) {
+			const alt = indexForm(g, c.side, c.choice);
+			if (alt !== c.choice) {
+				res = g.choose(c.side, alt);
+				if (res.ok) r.indexFormReplays++;
 			}
 		}
-		const res = g.choose(c.side, c.choice);
-		if (!res.ok && c.side !== bot) r.replayErrors++;
+		if (!res.ok) {
+			r.replayErrors++;
+			if (r.replayErrorList.length < 5) r.replayErrorList.push({side: c.side, choice: c.choice, turn: g.battle.turn, message: res.message});
+		}
 	}
 	r.recordsLeft = decisions.length - i;
 	if (tstate.facts) tstate.facts.endGame(g);
 	return r;
 }
 
-module.exports = {playerLines, Channel, sha, factPath, loadCalc, loadEncoder, trainingState, trainingDecision,
-	compareEngineGames, compareServerGame, parseInputLog, decisionDiffs, diffPaths, gameTeams, natureLeak};
+module.exports = {trackCauses, CAUSES, playerLines, Channel, sha, factPath, loadCalc, loadEncoder, trainingState, trainingDecision,
+	compareEngineGames, compareServerGame, parseInputLog, decisionDiffs, diffPaths, gameTeams, natureLeak, indexForm, factsDiff};

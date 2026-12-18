@@ -129,3 +129,114 @@ test('Bo3: a fresh pipeline for every game of the set', async () => {
 	assert.equal(pipes.length, 2);
 	assert.notEqual(pipes[0], pipes[1]);
 });
+
+// ---- the join step (Phase 8 after-step): the client with the real pipeline's interface
+test('the bot is told its own choice once it is accepted, never a refused one', async () => {
+	const told = [];
+	const {c, sent} = client({pipelineFactory: () => Object.assign(fakePipeline(), {chose: (choice, request) => told.push([choice, request.rqid])})});
+	const req = {teamPreview: false, active: [{moves: []}, {moves: []}], side: {id: 'p1', pokemon: []}, rqid: 3};
+	c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|`);
+	c.handle(`>${ROOM}\n|\n|turn|1\n|request|${JSON.stringify(req)}`);
+	await tick();
+	assert.ok(sent.some(s => s === `${ROOM}|/choose move 1 1, move 1 1|3`));
+	assert.deepEqual(told, [], 'told before it was known to be accepted');
+	c.handle(`>${ROOM}\n|error|[Unavailable choice] Can't move`);
+	c.handle(`>${ROOM}\n|request|${JSON.stringify(req)}`);
+	await tick();
+	assert.ok(sent.some(s => s === `${ROOM}|/choose move 2 1, move 1 1|3`));
+	assert.deepEqual(told, [], 'the refused choice was told');
+	c.handle(`>${ROOM}\n|\n|move|p1a: X|Tackle|p2a: Y\n|turn|2`);
+	assert.deepEqual(told, [['move 2 1, move 1 1', 3]]);
+});
+
+test('a brain error is counted and answered with the default choice, never a silent option 0', async () => {
+	const {c, sent} = client({brain: async () => ({t: 'error', error: 'bad block'})});
+	const req = {teamPreview: false, active: [{moves: []}, {moves: []}], side: {id: 'p1', pokemon: []}, rqid: 4};
+	c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|`);
+	c.handle(`>${ROOM}\n|\n|turn|1\n|request|${JSON.stringify(req)}`);
+	await new Promise(r => setTimeout(r, 20));
+	assert.equal(c.stats.errors, 1);
+	assert.ok(sent.some(s => s === `${ROOM}|/choose default|4`), sent.join('\n'));
+	assert.ok(!sent.some(s => s.includes('/choose move 1 1')), sent.join('\n'));
+});
+
+test('closed sheets: the game is flagged off-training in its decisions, result, meta and the results file', async () => {
+	const fs = require('node:fs');
+	const os = require('node:os');
+	const path = require('node:path');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p8client-'));
+	try {
+		const {c} = client({gamesDir: dir});
+		const req = {teamPreview: true, side: {id: 'p1', pokemon: []}, rqid: 1};
+		c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|human|1|\n|uhtml|otsrequest|<button>Accept</button>`);
+		c.handle(`>${ROOM}\n|request|${JSON.stringify(req)}\n|teampreview|4`);
+		c.handle(`>${ROOM}\n|raw|<div>human rejected open team sheets.</div>`);
+		await new Promise(r => setTimeout(r, 30));
+		c.handle(`>${ROOM}\n|\n|win|Vespasian`);
+		await new Promise(r => setTimeout(r, 10));
+		const g = path.join(dir, ROOM);
+		const dec = fs.readFileSync(path.join(g, 'decisions.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+		assert.ok(dec.length > 0 && dec.every(d => d.rules === 'closed' && d.off_training === true && d.side === 'p1'));
+		const res = JSON.parse(fs.readFileSync(path.join(g, 'result.json'), 'utf8'));
+		assert.equal(res.sheets, 'closed');
+		assert.equal(res.off_training, true);
+		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(g, 'meta.json'), 'utf8')), {side: 'p1', closed: true});
+		const line = JSON.parse(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8').trim());
+		assert.equal(line.sheets, 'closed');
+		assert.equal(line.off_training, true);
+		assert.equal(line.won, true);
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+});
+
+test('a decision record carries the 8.4a fields of pipeline.js decisionRecord', async () => {
+	const fs = require('node:fs');
+	const os = require('node:os');
+	const path = require('node:path');
+	const {decisionRecord} = require('../src/bot/pipeline');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p8client-'));
+	try {
+		const {c} = client({gamesDir: dir});
+		const req = {teamPreview: false, active: [{moves: []}, {moves: []}], side: {id: 'p1', pokemon: []}, rqid: 5};
+		c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|`);
+		c.handle(`>${ROOM}\n|\n|turn|1\n|request|${JSON.stringify(req)}`);
+		await new Promise(r => setTimeout(r, 20));
+		const rec = JSON.parse(fs.readFileSync(path.join(dir, ROOM, 'decisions.jsonl'), 'utf8').trim());
+		const want = decisionRecord(fakePipeline().decide(req));
+		for (const [k, v] of Object.entries(want)) assert.deepEqual(rec[k], v, k);
+		assert.equal(rec.side, 'p1');
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+});
+
+test('a live login\'s signed assertion is sent but never written down', () => {
+	const fs = require('node:fs');
+	const os = require('node:os');
+	const path = require('node:path');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p8client-'));
+	try {
+		const {BotClient} = require('../src/bot/client');
+		const c = new BotClient({url: 'x', name: 'V', brain: null, pipelineFactory: null, teams: 'x', gamesDir: dir});
+		c.send('|/trn V,0,secret-assertion;signed');
+		const text = fs.readFileSync(path.join(dir, 'messages.jsonl'), 'utf8');
+		assert.ok(!text.includes('secret-assertion'), text);
+		assert.match(text, /\/trn V,0,<assertion not recorded>/);
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+});
+
+test('the real pipeline\'s legal list (choice strings) is answered with the chosen string', async () => {
+	const {c, sent} = client({pipelineFactory: () => Object.assign(fakePipeline(), {
+		decide: () => ({kind: 'move', legal: ['move 1 1, move 1 1', 'move 2 2, move 1 1'], n: 2, block: Buffer.from('x'),
+			facts: '{}', obs4: {}, opts4: [], natureFiltered: true}),
+	}), brain: async () => ({t: 'act', i: 1, value: 0.5, chat: null})});
+	const req = {teamPreview: false, active: [{moves: []}, {moves: []}], side: {id: 'p1', pokemon: []}, rqid: 9};
+	c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|`);
+	c.handle(`>${ROOM}\n|\n|turn|1\n|request|${JSON.stringify(req)}`);
+	await new Promise(r => setTimeout(r, 20));
+	assert.ok(sent.includes(`${ROOM}|/choose move 2 2, move 1 1|9`), sent.join('\n'));
+	assert.equal(c.stats.errors, 0);
+});

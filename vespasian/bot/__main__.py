@@ -3,6 +3,7 @@
     play   starts the pinned Showdown server, its page and the bot on this Mac (127.0.0.1 only), prints the page
            address and runs until Ctrl-C or `stop`
     stop   stops the session that `play` started in --runtime
+    results  the saved games' results, open-sheet and closed-sheet games apart (closed-sheet games are off-training)
     live   the bot on a real Showdown server; refuses unless --confirm-live is given (exit 2)
 """
 from __future__ import annotations
@@ -41,6 +42,10 @@ def parser() -> argparse.ArgumentParser:
     st = sub.add_parser("stop", help="stop the session in --runtime")
     st.add_argument("--runtime", default=DEFAULT_RUNTIME)
 
+    rs = sub.add_parser("results", help="results so far, open-sheet and closed-sheet games apart")
+    rs.add_argument("--runtime", default=DEFAULT_RUNTIME)
+    rs.add_argument("--games-dir", default=None, help="the saved games' folder (default <runtime>/games)")
+
     lv = sub.add_parser("live", help="the bot on a real server (needs --confirm-live)")
     common(lv)
     lv.add_argument("--account", default="", help="the bot's Showdown account name")
@@ -66,9 +71,6 @@ def cmd_play(a) -> int:
         print(f"could not start: {e}", file=sys.stderr)
         s.stop()
         return 1
-    if info["pipeline"] == "stand-in":
-        print("NOTE: the position pipeline (engine/src/bot/pipeline.js) is not part of this build yet; the bot is "
-              "playing with the uniform stand-in.", file=sys.stderr)
     if info["url"]:
         print(f"Open {info['url']} in your browser", flush=True)
     else:
@@ -87,6 +89,26 @@ def cmd_play(a) -> int:
         left = s.stop()["left"]
         if left:
             print(f"still running after stop: {left}", file=sys.stderr)
+        _print_results(s.games_dir)
+    return 0
+
+
+def _print_results(games_dir) -> None:
+    from vespasian.bot.results import format_summary, summarize
+
+    try:
+        for line in format_summary(summarize(games_dir)):
+            print(line, flush=True)
+    except OSError as e:
+        print(f"no results: {e}", file=sys.stderr)
+
+
+def cmd_results(a) -> int:
+    games = Path(a.games_dir) if a.games_dir else Path(a.runtime) / "games"
+    if not games.is_dir():
+        print(f"no saved games in {games}", file=sys.stderr)
+        return 1
+    _print_results(games)
     return 0
 
 
@@ -137,7 +159,7 @@ def cmd_live(a) -> int:
 
 def main(argv=None) -> int:
     a = parser().parse_args(argv)
-    return {"play": cmd_play, "stop": cmd_stop, "live": cmd_live}[a.cmd](a)
+    return {"play": cmd_play, "stop": cmd_stop, "live": cmd_live, "results": cmd_results}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 //   node engine/tools/bot_client.js --url ws://127.0.0.1:P/showdown/websocket --name Vespasian --games-dir DIR
 //        [--brain-port N | --random-brain] [--standin-pipeline] [--calc-mode production|verify]
 //        [--team FILE | --team-seed N] [--no-chat] [--no-warn] [--sheet-wait-ms N] [--login-server URL]
-//        [--use-password-env] [--max-games N] [--parent PID] [--login-only]
+//        [--use-password-env] [--max-games N] [--parent PID] [--login-only] [--record-inputs]
 //
 //   --brain-port       the model, a TCP server on 127.0.0.1 answering VESB frames with VESP frames
 //   --random-brain, --standin-pipeline   the uniform stand-ins, for tests only
@@ -13,6 +13,9 @@
 //   --use-password-env the password is read from VESPASIAN_BOT_PASSWORD (it is never printed, logged or stored);
 //                      needs --login-server
 //   --login-only       log in, print {"event": "online"} and exit
+//   --record-inputs    development and verify runs: each decision's full model inputs (observation, options, facts)
+//                      also go to <game>/inputs.jsonl, so 8.4a can name a differing field (the bot's own private view:
+//                      local files only, never sent)
 //
 // Prints one JSON line per event: {"event": "online", "name"}, {"event": "game", ...result.json}, {"event": "stats",
 // ...}. It connects only to the addresses it is given (127.0.0.1 for every local session).
@@ -46,15 +49,11 @@ function teamProvider() {
 }
 
 async function pipelineFactory() {
-	if (flag('standin-pipeline')) return standin.standinPipelineFactory();
-	let pipeline;
-	try { pipeline = require('../src/bot/pipeline'); } catch (e) {
-		throw new Error(`the real pipeline (engine/src/bot/pipeline.js) is not part of this build yet: ${e.message}`);
-	}
-	if (typeof pipeline.productionFactory === 'function') return pipeline.productionFactory({calcMode: arg('calc-mode', 'production')});
-	if (typeof pipeline.BotPlayer !== 'function') throw new Error('engine/src/bot/pipeline.js exports no BotPlayer');
-	// Part A's BotPlayer: one per game (the client gives each game its own copy)
-	return ({team, rules}) => new pipeline.BotPlayer({team, rules, calcMode: arg('calc-mode', 'production')});
+	if (flag('standin-pipeline')) return standin.standinPipelineFactory();   // tests of the client alone
+	// the real path: part A's BotPlayer, one per game, with the fact calculator (production mode needs Phase 3's
+	// calc/manifest.json; development runs and tests use 'verify'), the Rust encoder and the fact path's modules
+	const {productionFactory} = require('../src/bot/factpath');
+	return productionFactory({calcMode: arg('calc-mode', 'production')});
 }
 
 const parent = arg('parent');
@@ -76,6 +75,7 @@ async function main() {
 	const client = new BotClient({url, name, password, loginServer: arg('login-server'), brain,
 		pipelineFactory: loginOnly ? null : await pipelineFactory(), teams: teamProvider(), chat: !flag('no-chat'),
 		warn: !flag('no-warn'), gamesDir: arg('games-dir'), sheetWaitMs: +arg('sheet-wait-ms', 60000),
+		recordInputs: flag('record-inputs'),
 		log: m => process.stderr.write(m + '\n')});
 	const maxGames = arg('max-games') ? +arg('max-games') : null;
 	let finished = 0;

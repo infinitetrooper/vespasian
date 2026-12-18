@@ -31,6 +31,7 @@ const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {warningLine} = require('./warning');
+const {decisionRecord} = require('./pipeline');
 
 const FORMATS = ['gen9championsvgc2026regmd', 'gen9championsvgc2026regmdbo3'];
 const NON_POSITION = new Set(['', 't:', 'j', 'J', 'l', 'L', 'n', 'N', 'c', 'c:', 'raw', 'html', 'uhtml', 'uhtmlchange',
@@ -41,6 +42,12 @@ const MAX_REDO = 8;
 const REDO_DELAY_MS = 300;
 
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+// a legal option: BotPlayer gives the choice strings themselves; the test stand-ins give {choice}
+const choiceText = x => {
+	const c = typeof x === 'string' ? x : x && x.choice;
+	if (typeof c !== 'string' || !c) throw new Error(`a legal option without a choice: ${JSON.stringify(x)}`);
+	return c;
+};
 const lineType = line => (line.startsWith('|') ? line.split('|', 2)[1] : null);
 
 function parseMessage(text) {
@@ -87,6 +94,7 @@ class Game {
 		this.request = null;          // the latest request that still needs an answer
 		this.answered = null;         // rqid of the last answer sent
 		this.lastChoice = null;
+		this.pendingChose = null;     // the last choice sent, told to the pipeline once it was not refused
 		this.positionSeen = false;    // position lines arrived since the last answer
 		this.deciding = false;
 		this.queued = false;
@@ -119,7 +127,7 @@ class Game {
 
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
-		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null}) {
+		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -133,6 +141,7 @@ class BotClient {
 		this.formats = formats.map(toID);
 		this.sheetWaitMs = sheetWaitMs;
 		this.log = log;
+		this.recordInputs = !!recordInputs;   // development: the full model inputs of each decision, for 8.4a's report
 		this.ws = null;
 		this.games = new Map();
 		this.lastTeam = null;
@@ -177,8 +186,10 @@ class BotClient {
 		this.send(`${room}|${text}`);
 	}
 
-	_record(room, text) {
+	_record(room, raw) {
 		if (!this.gamesDir) return;
+		// a login's signed assertion (live mode) is a short-lived credential: it is sent, never written down
+		const text = raw.replace(/^\|\/trn ([^,]*),(\d+),.+$/s, (m, nm, n) => `|/trn ${nm},${n},<assertion not recorded>`);
 		const r = text.startsWith('|') ? '' : text.split('|', 1)[0];
 		try { fs.appendFileSync(path.join(this.gamesDir, 'messages.jsonl'), JSON.stringify({t: Date.now(), room: r, text}) + '\n'); } catch {}
 		const g = r && this.games.get(r);
@@ -307,11 +318,25 @@ class BotClient {
 			if (type !== null && !NON_POSITION.has(type)) game.positionSeen = true;
 			if (type === 'turn') game.turn = +line.split('|')[2] || game.turn;
 		}
+		if (game.positionSeen) this._flushChose(game);
 		if (feedLines.length && game.pipeline) game.pipeline.feed(feedLines);
 		if (requestLine) this._request(game, requestLine.slice('|request|'.length));
 		if (game.opponentLeft && !game.ended) this._left(game);
 		if (game.ended && !game.finished) this._finish(game);
 		else this._maybeDecide(game);
+	}
+
+	/**
+	 * Tells the pipeline the bot's own last choice (BotPlayer.chose: which of its Pokémon a switch brings in, its
+	 * queued moves) once it is known not to be refused: before the lines of the position it led to are fed. A
+	 * refused choice ([Unavailable choice] / [Invalid choice] comes back before any such line) is never told.
+	 */
+	_flushChose(game) {
+		const pc = game.pendingChose;
+		game.pendingChose = null;
+		if (pc && game.pipeline && typeof game.pipeline.chose === 'function') {
+			try { game.pipeline.chose(pc.choice, pc.request); } catch (e) { this._error('chose', e); }
+		}
 	}
 
 	_newGame(room) {
@@ -415,6 +440,7 @@ class BotClient {
 		if (request.wait) return;
 		if (request.side && request.side.id && !game.side) game.side = request.side.id;
 		const rqid = request.rqid;
+		if (rqid !== game.answered) this._flushChose(game);
 		if (rqid !== undefined && rqid === game.answered) {
 			// the same request sent again after a refusal: ask again at once
 			if (game.redoTimer) {
@@ -476,12 +502,17 @@ class BotClient {
 			this.stats.defaults++;
 			choice = 'default';
 		} else if (out.n === 1) {
-			choice = out.legal[0].choice;
+			choice = choiceText(out.legal[0]);
 		} else {
-			const head = {t: 'decide', g: game.room, q: game.q, n: out.n, kind: out.kind, turn: game.turn};
+			const rules = game.sheets === 'closed' ? 'closed' : 'open';
+			const head = {t: 'decide', g: game.room, q: game.q, n: out.n, kind: out.kind === 'preview' ? 'preview' : 'turn',
+				turn: game.turn, rules};
 			reply = await this.brain({head, block: out.block});
-			const i = reply && Number.isInteger(reply.i) ? reply.i : 0;
-			choice = out.legal[Math.min(Math.max(i, 0), out.n - 1)].choice;
+			// anything but a proper answer is an error (counted; the game goes on with Showdown's default choice)
+			if (!reply || reply.t === 'error' || !Number.isInteger(reply.i) || reply.i < 0 || reply.i >= out.n) {
+				throw new Error(`the brain did not answer decision ${game.q} of ${game.room}: ${JSON.stringify(reply).slice(0, 300)}`);
+			}
+			choice = choiceText(out.legal[reply.i]);
 			if (this.chat && reply && reply.chat) {
 				this.sendRoom(game.room, reply.chat);
 				this.stats.chatLines++;
@@ -493,18 +524,31 @@ class BotClient {
 		game.positionSeen = false;
 		game.readyAt = null;
 		this.sendRoom(game.room, `/choose ${choice}|${request.rqid}`);
+		game.pendingChose = {rqid: request.rqid, choice, request};
 		const replyMs = Date.now() - t0;
 		game.stats.decisions++;
 		this.stats.decisions++;
 		if (game.dir) {
 			const d = describeChoice(request, choice);
-			const rec = {q, turn: game.turn, kind: out.kind, request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
-				rqid: request.rqid, n: out.n, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
-				rules: game.sheets === 'closed' ? 'closed' : 'open', nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
-				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered, unmarked_facts: out.unmarkedFacts === undefined ? null : out.unmarkedFacts, reply_s: replyMs / 1000,
-				block_sha256: out.block ? sha256(out.block) : null, block_len: out.block ? out.block.length : 0,
-				facts_sha256: out.facts ? sha256(Buffer.from(String(out.facts))) : null, reply_ms: replyMs, redo: !!redo, ...d};
+			const closed = game.sheets === 'closed';
+			// the 8.4a record (pipeline.js decisionRecord: kind, n, legal, block/facts/obs4/opts4 hashes) plus the rest
+			const rec = {q, side: game.side, ...decisionRecord(out), turn: game.turn,
+				request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
+				rqid: request.rqid, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
+				rules: closed ? 'closed' : 'open', off_training: closed,
+				nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
+				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered,
+				not_computed: out.notComputed === undefined ? null : out.notComputed,
+				unmarked_facts: out.unmarkedFacts === undefined ? null : out.unmarkedFacts, reply_s: replyMs / 1000,
+				orders_unknown: pipe.narrowing && Number.isInteger(pipe.narrowing.ordersUnknown) ? pipe.narrowing.ordersUnknown : null,
+				block_len: out.block ? out.block.length : 0, reply_ms: replyMs, redo: !!redo, ...d};
 			try { fs.appendFileSync(path.join(game.dir, 'decisions.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
+			if (this.recordInputs) {
+				try {
+					fs.appendFileSync(path.join(game.dir, 'inputs.jsonl'), JSON.stringify({q, rqid: request.rqid, obs4: out.obs4 || null,
+						opts4: out.opts4 || null, facts: out.facts || null}) + '\n');
+				} catch {}
+			}
 		}
 	}
 
@@ -525,6 +569,7 @@ class BotClient {
 	_gameError(game, text) {
 		if (/nothing to choose/i.test(text)) return;
 		const last = game.lastChoice;
+		if (last && game.pendingChose && game.pendingChose.rqid === last.rqid) game.pendingChose = null;   // refused
 		const unavailable = text.startsWith('[Unavailable choice]');
 		if (unavailable) this.stats.refusedUnavailable++;
 		else this.stats.invalid++;
@@ -555,16 +600,22 @@ class BotClient {
 		clearTimeout(game.sheetTimer);
 		const ended = game.ended;
 		const counted = ended === 'win' || ended === 'tie';
+		const closed = game.sheets === 'closed';
+		// a closed-sheet game is played from what preview and the battle showed: inputs the model never trained on
+		// (user decision 2026-12-18), so it is flagged off-training everywhere and reported apart
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
-			ended, sheets: game.sheets === 'closed' ? 'closed' : 'open', sheets_reason: game.sheetsReason,
+			ended, sheets: closed ? 'closed' : 'open', off_training: closed, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
 			opponent: game.opponentName, team: game.team ? String(game.team) : null};
 		game.result = result;
 		if (game.dir) {
 			fs.writeFileSync(path.join(game.dir, 'result.json'), JSON.stringify(result, null, 1) + '\n');
+			fs.writeFileSync(path.join(game.dir, 'meta.json'), JSON.stringify({side: game.side, closed}) + '\n');
 			if (counted) {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
-					JSON.stringify({room: game.room, format: game.format, winner: game.winner, ended, t: Date.now()}) + '\n');
+					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
+						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
+						off_training: closed, t: Date.now()}) + '\n');
 			}
 		}
 		if (this.onGameEnd) this.onGameEnd(result);

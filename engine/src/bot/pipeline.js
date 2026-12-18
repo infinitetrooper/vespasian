@@ -140,7 +140,9 @@ class BotPlayer {
 		(this.allLines = this.allLines || []).push(l);
 		this.viewNew.push(l);
 		this.state.line(l);
-		if (this.rules === 'closed' && l.includes(`|${OPP[this.side]}`)) this._reveal(l);
+		// every line: an ability or item can be shown by a tag naming the opponent's Pokémon only in its '[of]' part
+		// ('|-fieldstart|move: Grassy Terrain|[from] ability: Grassy Surge|[of] p2a: Rillaboom')
+		if (this.rules === 'closed') this._reveal(l);
 	}
 
 	/** Closed sheets: an opponent's move line adds that move to what is known of its sheet entry. */
@@ -194,7 +196,14 @@ class BotPlayer {
 			if (at >= 0) {
 				const opp = this.state.sides[OPP[this.side]].preview.map(pv => ({name: '', species: pv.species, item: '',
 					ability: '', moves: [], nature: '', evs: {}, gender: pv.gender, ivs: {}, level: pv.level}));
-				const lines = {[this.side]: `|showteam|${this.side}|${this.team}`, [OPP[this.side]]: `|showteam|${OPP[this.side]}|${Teams.pack(opp)}`};
+				// an empty packed ability means the species' first ability to Teams.unpack (the observer's tracker would
+				// then hold a guess as if it were shown); a blank one unpacks to '' (unknown until a line shows it)
+				const packedOpp = Teams.pack(opp).split(']').map(set => {
+					const f = set.split('|');
+					f[3] = ' ';
+					return f.join('|');
+				}).join(']');
+				const lines = {[this.side]: `|showteam|${this.side}|${this.team}`, [OPP[this.side]]: `|showteam|${OPP[this.side]}|${packedOpp}`};
 				this.viewNew.splice(at + 1, 0, lines.p1, lines.p2);
 				this.sheetsMade = true;
 			}
@@ -234,14 +243,16 @@ class BotPlayer {
 		if (this.narrowing) this.narrowing.flush(); // a request comes after the action that asked for it has ended
 		this.state.request(request);
 		this.lastInput = null;
-		if (n <= 1) return {...base, block: null, facts: null, obs4: null, opts4: null, tk: null};
+		if (n <= 1) return {...base, block: null, facts: null, obs4: null, opts4: null, tk: null, notComputed: 0, unmarkedFacts: 0};
 		let facts = null;
+		let notComputed = null;
 		if (this.calc) {
 			let input = this.state.input();
 			if (this.plant) input = this.plant(input);
 			this.lastInput = input;
 			const out = this.factPath.factsText(this.calc, input, {narrowing: this.narrowing.narrowing, table: this.table});
 			facts = out.text;
+			notComputed = out.notComputed;
 			this._stats.notComputedFacts += out.notComputed;
 		}
 		this._closedSheets();
@@ -252,7 +263,8 @@ class BotPlayer {
 		const obs4 = JSON.stringify(obsObj);
 		const opts4 = JSON.stringify(options4(legal));
 		const block = this.encoder ? this.encoder.encodeText(obs4, opts4, facts, false) : null;
-		return {...base, block, facts, obs4: obsObj, opts4: JSON.parse(opts4), tk: tokenKeys(obsObj)};
+		return {...base, block, facts, obs4: obsObj, opts4: JSON.parse(opts4), tk: tokenKeys(obsObj), notComputed,
+			unmarkedFacts: facts === null ? null : unmarkedFacts(facts)};
 	}
 
 	/**
@@ -304,6 +316,22 @@ function tokenKeys(obs) {
 	return out;
 }
 
+/**
+ * Facts neither computed nor marked 'not computed' [C12] in a decision's facts text (the calculator's wire form,
+ * engine/src/calc/wire.js: {fields, groups: {group: [row, ...] | null}}): a row whose 'notComputed' marker is not set
+ * and whose 'kind' is null. Every computed fact has a kind; 8.2c expects 0.
+ */
+function unmarkedFacts(text) {
+	const w = JSON.parse(text);
+	const nc = w.fields.indexOf('notComputed'), kind = w.fields.indexOf('kind');
+	if (nc < 0 || kind < 0) throw new Error('unmarkedFacts: the facts text has no notComputed or kind field');
+	let n = 0;
+	for (const rows of Object.values(w.groups || {})) {
+		for (const row of rows || []) if (!row[nc] && (row[kind] === null || row[kind] === undefined)) n++;
+	}
+	return n;
+}
+
 function decisionRecord(d) {
 	const crypto = require('node:crypto');
 	const sha = x => (x === null || x === undefined ? null : crypto.createHash('sha256').update(x).digest('hex'));
@@ -311,4 +339,4 @@ function decisionRecord(d) {
 		obs4_sha256: d.obs4 ? sha(JSON.stringify(d.obs4)) : null, opts4_sha256: d.opts4 ? sha(JSON.stringify(d.opts4)) : null};
 }
 
-module.exports = {BotPlayer, NON_VIEW, filterOpponentNature, viewLine, decisionRecord, tokenKeys};
+module.exports = {BotPlayer, NON_VIEW, filterOpponentNature, viewLine, decisionRecord, tokenKeys, unmarkedFacts};

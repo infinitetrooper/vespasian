@@ -81,12 +81,17 @@ class Brain:
         if not _ROOM.match(g):
             raise BrainError(f"bad room id {g!r}")
         kind = str(head.get("kind") or "turn")
+        if kind in ("move", "switch"):   # the legal list's kinds (engine/src/actions.js): a decision inside a turn
+            kind = "turn"
         if kind not in ("preview", "turn"):
             raise BrainError(f"bad decision kind {kind!r}")
+        rules = str(head.get("rules") or "open")
+        if rules not in ("open", "closed"):
+            raise BrainError(f"bad rules {rules!r}")
         turn = int(head.get("turn") or 0)
         if n < 1:
             raise BrainError(f"game {g} q {q}: legal count {n}")
-        return g, q, n, kind, turn
+        return g, q, n, kind, turn, rules
 
     def _write(self, g: str, line: dict) -> None:
         d = self.games_dir / g
@@ -109,19 +114,25 @@ class Brain:
             return self._decide(head, block)
 
     def _decide(self, head: dict, block) -> dict:
-        g, q, n, kind, turn = self._head(head)
+        g, q, n, kind, turn, rules = self._head(head)
         key = (g, BOT_SIDE, q)
+        # a closed-sheet game is played on inputs the model never trained on (user decision 2026-12-18): its odds
+        # lines say so, as its other records do
+        tag = {"rules": rules, "off_training": rules == "closed"}
         if n == 1:   # forced: no model call
             self.played.append({"key": key, "n": 1, "action": 0, "mode": self.mode})
             self._write(g, {"q": q, "n": 1, "kind": kind, "turn": turn, "probs": [1.0], "value": None,
-                            "mode": self.mode, "i": 0, "passes": self.counter.passes_for(key)})
+                            "mode": self.mode, "i": 0, "passes": self.counter.passes_for(key), **tag})
             return {"t": "act", "g": g, "q": q, "i": 0, "value": None, "chat": None}
         try:
             a = wire.decode(bytes(block))
         except wire.WireError as e:
             raise BrainError(f"game {g} q {q}: the block does not decode: {e}") from None
         a.n = n
-        a.kind = kind
+        # as the training actor (vespasian.model5.frames.Frames5.position): the kind is read from the block itself
+        a.kind = "preview" if a["preview_mask"].any() else "turn"
+        if a.kind != kind:
+            raise BrainError(f"game {g} q {q}: the head says {kind!r} but the block is a {a.kind!r} position")
         batch = collate5([a])
         batch["_keys"] = [key]
         with torch.no_grad():
@@ -137,7 +148,7 @@ class Brain:
         self.played.append({"key": key, "n": n, "action": i, "mode": self.mode})
         text = win_chance_text(value) if self._chat_now(g, kind, turn) else None
         self._write(g, {"q": q, "n": n, "kind": kind, "turn": turn, "probs": [float(p) for p in probs.tolist()],
-                        "value": value, "mode": self.mode, "i": i, "passes": self.counter.passes_for(key)})
+                        "value": value, "mode": self.mode, "i": i, "passes": self.counter.passes_for(key), **tag})
         return {"t": "act", "g": g, "q": q, "i": i, "value": value, "chat": text}
 
 

@@ -35,6 +35,18 @@ def session(tmp_path_factory):
     s.stop()
 
 
+def _result(session, room, timeout=60.0) -> dict:
+    """A game's result.json, once the bot has written it: the stand-in can see the end of a game a moment before the
+    bot has finished saving it (the bot may still be inside a decision when the last lines arrive)."""
+    import time
+
+    f = Path(session.games_dir) / room / "result.json"
+    end = time.time() + timeout
+    while not f.is_file() and time.time() < end:
+        time.sleep(0.2)
+    return json.loads(f.read_text())
+
+
 def standin(session, *extra, games=1):
     r = subprocess.run(["node", "engine/tools/bot_standin.js", "--port", str(session.info["server_port"]),
                         "--bot", "Vespasian", "--games", str(games), "--seed", str(SEED_STANDIN),
@@ -50,9 +62,9 @@ def test_a_full_game_with_no_errors_saved_in_its_folder(session):
     (g,) = standin(session, "--timer")
     assert g["ended"] in ("win", "tie") and g["errors"] == 0 and g["invalid"] == 0 and g["timeouts"] == 0
     d = Path(session.games_dir) / g["room"]
+    res = _result(session, g["room"])
     for f in ("battle.log", "odds.jsonl", "decisions.jsonl", "sent.jsonl", "result.json"):
         assert (d / f).is_file(), f
-    res = json.loads((d / "result.json").read_text())
     assert res["counted"] is True and res["sheets"] == "open" and res["format"] == "gen9championsvgc2026regmd"
     counted = [json.loads(x)["room"] for x in (Path(session.games_dir) / "results.jsonl").read_text().splitlines()]
     assert g["room"] in counted
@@ -61,17 +73,43 @@ def test_a_full_game_with_no_errors_saved_in_its_folder(session):
 def test_forfeit_is_saved_but_not_counted(session):
     (g,) = standin(session, "--forfeit-at", 2)
     assert g["ended"] == "forfeit" and g["errors"] == 0
-    res = json.loads((Path(session.games_dir) / g["room"] / "result.json").read_text())
+    res = _result(session, g["room"])
     assert res["counted"] is False
     counted = (Path(session.games_dir) / "results.jsonl").read_text()
     assert g["room"] not in counted
 
 
 def test_denied_sheets_play_closed_and_flagged(session):
+    """User decision 2026-12-18 ("Phase 8: closed-sheet games on the server"): the bot plays a closed-sheet game from
+    what preview and the battle showed; the game is (a) played to the end, (b) flagged closed-sheet / off-training in
+    its decisions.jsonl, odds.jsonl, result.json, the results file and the bot's log, (c) reported apart from the
+    open-sheet games, and (d) never given the opponent's hidden sheet."""
+    from vespasian.bot.results import summarize
+
     (g,) = standin(session, "--deny-sheets")
     assert g["errors"] == 0 and g["invalid"] == 0
-    res = json.loads((Path(session.games_dir) / g["room"] / "result.json").read_text())
-    assert res["sheets"] == "closed"
+    assert g["ended"] in ("win", "tie")                                              # (a)
+    games = Path(session.games_dir)
+    d = games / g["room"]
+    res = _result(session, g["room"])
+    assert res["sheets"] == "closed" and res["off_training"] is True               # (b)
+    dec = [json.loads(x) for x in (d / "decisions.jsonl").read_text().splitlines()]
+    assert dec and all(x["rules"] == "closed" and x["off_training"] is True for x in dec)
+    odds = [json.loads(x) for x in (d / "odds.jsonl").read_text().splitlines()]
+    assert odds and all(x["rules"] == "closed" and x["off_training"] is True for x in odds)
+    line = next(json.loads(x) for x in (games / "results.jsonl").read_text().splitlines()
+                if json.loads(x)["room"] == g["room"])
+    assert line["sheets"] == "closed" and line["off_training"] is True
+    bot_log = (Path(session.runtime) / "bot.log").read_text()
+    event = next(json.loads(x) for x in bot_log.splitlines()
+                 if x.startswith("{") and g["room"] in x and '"event": "game"' in x.replace('":"', '": "'))
+    assert event["off_training"] is True and event["sheets"] == "closed"
+    s = summarize(games)                                                             # (c)
+    assert g["room"] in s["closed"]["rooms"] and g["room"] not in s["open"]["rooms"]
+    side = res["side"]                                                               # (d)
+    opp = "p2" if side == "p1" else "p1"
+    assert not any(x.startswith(f"|showteam|{opp}|") for x in (d / "battle.log").read_text().splitlines())
+    assert all(x["natureFiltered"] is None for x in dec)
 
 
 def test_bo3_games_each_on_their_own(session):
