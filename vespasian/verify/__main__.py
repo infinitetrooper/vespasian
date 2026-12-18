@@ -53,6 +53,20 @@ python -m vespasian.verify phase-5-attempt K [--config FILE] [--dev] [--out DIR]
 python -m vespasian.verify phase-5-fullpool K [--config FILE] [--dev] [--out DIR] [--seed N]
   the 5.10 full-pool check and 5.11 (K), attempt K of 3 -> runs/phase-5/fullpool-K/; attempt 1 uses 5.5's passing
   settings (5.10b)
+python -m vespasian.verify phase-6 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-6               every Phase 6 check at its formal count, fresh seeds -> runs/phase-6/verify.json; refused
+                        (exit 2) while the model is the stand-in, without calc/manifest.json, without K from 5.11,
+                        on a reused seed, or when a check's attempts are used up
+  phase-6 --dev         development counts and seeds -> runs/phase-6/dev/verify.json (never formal); its seeds are
+                        registered in runs/phase-6/seeds-dev.jsonl and in VESPASIAN_DEV_SEED_REGISTER when set
+  phase-6 --only a,b    just those checks; an unknown id is an error (exit 2)
+  phase-6 --exit-check  after cleanup: runs/phase-6/ is gone and git status is clean
+python -m vespasian.verify phase-7 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+  phase-7               every Phase 7 check at its formal count -> runs/phase-7/verify.json; refused (exit 2) while
+                        the model is the stand-in, without calc/manifest.json, without K, on a reused seed, or when a
+                        check's attempts are used up
+  phase-7 --dev         development counts and seeds -> runs/phase-7/dev/verify.json (never formal)
+  phase-7 --exit-check  runs/phase-7/ gone, git status clean, no process Phase 7 recorded still alive
 python -m vespasian.verify phase-8 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
   phase-8               every Phase 8 check at its formal count, fresh seeds -> runs/phase-8/verify.json; refused
                         (exit 2) while the bot's model source is the stand-in (Phase 6 not joined), without
@@ -74,6 +88,8 @@ from vespasian.verify import phase1, phase2
 from vespasian.verify import phase3
 from vespasian.verify import phase4
 from vespasian.verify import phase5
+from vespasian.verify import phase6
+from vespasian.verify import phase7
 
 
 def main(argv=None) -> int:
@@ -140,6 +156,21 @@ def main(argv=None) -> int:
         pp.add_argument("--dev", action="store_true", help="the tiny development version (minutes; never an attempt)")
         pp.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
         pp.add_argument("--seed", type=int, default=None, help="attempt seed (default: fresh, recorded)")
+    p6 = sub.add_parser("phase-6", help="Phase 6 checks (league, gate, yardsticks, rating, plateau)")
+    p6.add_argument("--list", action="store_true", help="print every check id in report order")
+    p6.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p6.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p6.add_argument("--out", default=None, help="output folder (default runs/phase-6/, with --dev runs/phase-6/dev/)")
+    p6.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p6.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-6/ gone, git status clean")
+    p7 = sub.add_parser("phase-7", help="Phase 7 checks (checkpoints, resume, supervisor, alerts, disk, monitoring)")
+    p7.add_argument("--list", action="store_true", help="print every check id in report order")
+    p7.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
+    p7.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p7.add_argument("--out", default=None, help="output folder (default runs/phase-7/, with --dev runs/phase-7/dev/)")
+    p7.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p7.add_argument("--exit-check", action="store_true",
+                    help="check `exit`: runs/phase-7/ gone, git status clean, no recorded process alive")
     p8 = sub.add_parser("phase-8", help="Phase 8 checks (the Showdown bot and local mode)")
     p8.add_argument("--list", action="store_true", help="print every check id in report order")
     p8.add_argument("--dev", action="store_true", help="development counts and seeds (never a formal result)")
@@ -167,6 +198,10 @@ def main(argv=None) -> int:
 
     if a.cmd == "phase-4":
         return _phase4(a)
+    if a.cmd == "phase-6":
+        return _phase6(a)
+    if a.cmd == "phase-7":
+        return _phase7(a)
 
     if a.cmd in ("phase-5", "phase-5-attempt", "phase-5-fullpool"):
         return _phase5(a)
@@ -331,6 +366,55 @@ def _phase5(a) -> int:
     for cid in s["this_call"]["ran"]:
         print(f"{cid:6} {v['checks'][cid]['status']}")
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
+    return code
+
+
+def _phase6(a) -> int:
+    if a.list:
+        print("\n".join(phase6.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase6.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase6.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase6.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase6.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
+    return code
+
+
+def _phase7(a) -> int:
+    if a.list:
+        print("\n".join(phase7.CHECK_IDS))
+        return 0
+    if a.exit_check:
+        r, code = phase7.exit_check()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase7.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+    except phase7.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase7.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not applicable {len(s['not_applicable'])}, "
+          f"not run {s['not_run']}")
     return code
 
 

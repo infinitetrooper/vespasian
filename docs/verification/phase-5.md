@@ -366,3 +366,14 @@ Only after Phase 3 commits its formal pass (`calc/manifest.json`) and Phase 4's 
 2. `python -m vespasian.verify phase-5-attempt K` (up to 3), then `python -m vespasian.verify phase-5-fullpool K` (up to 3; a changed setting means 5.5 is run again).
 3. Write K and the settings that passed both into the run configuration; finish with `--exit-check` after removing `runs/phase-5/`.
 Before step 2, the user should see the quiet-machine learner benchmark and answer the `torch.compile` question.
+
+## Changes made by Phase 6's integration step (2026-12-18, on `wip/phase-6`)
+
+Phase 6's integration step (Phase 5 merged into `wip/phase-6`, the league switched to Phase 5's model and trainer) changed two Phase 5 files. Both changes only add things; a Phase 5 run that does not use them behaves exactly as before, and every Phase 5 test still passes unchanged. Details: `docs/verification/phase-6.md`, "Integration with Phase 5"; decisions in `docs/decisions.md`, Phase 6 block.
+
+- **`vespasian/selfplay/learner.py`** (the learner process):
+  - an **update limit** (`until`, default none): the learner holds, as if paused, after that many updates; and **counters** of all updates and of skipped ones (a skipped update is one FastPPOTrainer threw away because a value was not a number). The league uses these to train exactly K updates per check and to count skips for its not-a-number guard (6.12).
+  - a **command channel** that works only while the learner is held: save the weights and optimiser state to a file (refused if any value is not a finite number), load them (the samples already carried over are dropped, and the weights are published as a new version, so version numbers keep going up), and set or read the learning rate and entropy bonus.
+  - `any_size`: lets the full model be built smaller than 4.5M parameters. The league's development runs and tests use the smallest model. The size rule stays on by default.
+  - `nan_updates`: a hook that puts a NaN into one return at chosen update numbers. It is used only by Phase 6's 6.12 tests ("a NaN injected into one update"), and is empty in every training run.
+- **`vespasian/selfplay/kfix.py`**: `K_PATH = runs/phase-5/k.json`. `verify phase-5` now writes K there through this name (`phase5.K_RECORD = kfix.K_PATH`; same file as before). Phase 6 reads K from the same path. Still open for Phase 5's exit: before `runs/phase-5/` is removed, K must be written into the committed run configuration (step 3 above).

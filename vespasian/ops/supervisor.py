@@ -1,0 +1,204 @@
+"""The supervisor: starts the run, restarts it after a crash with back-off, and stops with an alert after 5 crashes
+in 10 minutes (check 7.4, A11).
+
+How it behaves (docs/verification/phase-7.md, reading 3):
+  - the run is started in its own process group (start_new_session=True: its pid is its group id), so the run and
+    everything it starts can be cleaned up together; after every exit the supervisor kills what is left of that one
+    group, and nothing else;
+  - exit 0 (finished) and exit 3 (stopped on purpose: plateau, disk pause, a stop alert, a refused configuration)
+    are never restarted; any other exit code, or death by a signal, is a crash;
+  - after a crash it waits 5, 10, 20, 40, then 60 s (capped), indexed by the number of crashes inside the last
+    10 minutes, then starts the run again;
+  - at the 5th crash inside 10 minutes it writes one "crash_loop" alert (through the alert callable it is given; the
+    run command binds it to the alert files) and exits with EXIT_CRASH_LOOP (5), without restarting;
+  - stop() (and SIGTERM / SIGINT to the supervisor, when run() is in the main thread) sends SIGTERM to the run's
+    group, then SIGKILL after a grace period; run() then returns 0.
+Every event is kept in .events and appended to run_dir/supervisor.jsonl.
+
+The command line (`python -m vespasian.ops.supervisor RUN_DIR`) is added by the run step, which also binds the
+alert callable to the run's alert folder.
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from vespasian.ops import procs
+from vespasian.verify.thresholds7 import THRESHOLDS
+
+BACKOFF_S = tuple(THRESHOLDS["7.4"]["backoff_s"])
+WINDOW_S = THRESHOLDS["7.4"]["window_s"]
+MAX_CRASHES = THRESHOLDS["7.4"]["max_crashes"]
+EXIT_CRASH_LOOP = 5
+DEFAULT_GRACE_S = 60.0
+
+
+def default_launch(argv, env=None):
+    """The run in its own session and process group (pgid = pid)."""
+    return subprocess.Popen(list(argv), env=env, start_new_session=True)
+
+
+class Supervisor:
+    def __init__(self, argv, run_dir, *, alert, env=None, clock=time.monotonic, sleep=None,
+                 backoff_s=BACKOFF_S, window_s=WINDOW_S, max_crashes=MAX_CRASHES, launch=None, killpg=os.killpg):
+        if not backoff_s:
+            raise ValueError("backoff_s needs at least one value")
+        self.argv = list(argv)
+        self.run_dir = Path(run_dir)
+        self.alert = alert
+        self.env = env
+        self.clock = clock
+        self._wake = threading.Event()
+        self.sleep = sleep if sleep is not None else self._wake.wait
+        self.backoff_s = tuple(backoff_s)
+        self.window_s = float(window_s)
+        self.max_crashes = int(max_crashes)
+        self.launch = launch if launch is not None else default_launch
+        self.killpg = killpg
+        self.events: list = []
+        self.crash_times: list = []
+        self.child = None
+        self._lock = threading.Lock()
+        self._stopping = False
+        self._timer = None
+
+    # ---- events ---------------------------------------------------------------------------------------------
+    def _event(self, event: str, **fields) -> dict:
+        e = {"event": event, "time": float(self.clock()), "wall": time.time(), "pid": None, "code": None,
+             "delay_s": None, "crashes_in_window": None}
+        e.update(fields)
+        self.events.append(e)
+        try:
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.run_dir / "supervisor.jsonl", "a") as fh:
+                fh.write(json.dumps(e) + "\n")
+                fh.flush()
+        except OSError:
+            pass                            # the in-memory list still has it; a full disk must not crash this
+        return e
+
+    def _kill_group(self, pgid: int, sig) -> None:
+        try:
+            self.killpg(int(pgid), sig)
+        except (ProcessLookupError, PermissionError):
+            pass                            # the group is already empty
+
+    # ---- stopping -------------------------------------------------------------------------------------------
+    def stop(self, grace_s: float = DEFAULT_GRACE_S) -> None:
+        """SIGTERM to the run's group, SIGKILL after grace_s if the run has not exited; run() then returns 0."""
+        with self._lock:
+            self._stopping = True
+            child = self.child
+            if child is not None and child.poll() is None:
+                self._kill_group(child.pid, signal.SIGTERM)
+                if self._timer is None:
+                    self._timer = threading.Timer(float(grace_s), self._force, args=(child,))
+                    self._timer.daemon = True
+                    self._timer.start()
+        self._wake.set()
+
+    def _force(self, child) -> None:
+        with self._lock:
+            if child is self.child and child.poll() is None:
+                self._kill_group(child.pid, signal.SIGKILL)
+
+    def _handle_signal(self, signum, frame) -> None:
+        self.stop()
+
+    # ---- the loop -------------------------------------------------------------------------------------------
+    def run(self) -> int:
+        installed = {}
+        if threading.current_thread() is threading.main_thread():
+            for s in (signal.SIGTERM, signal.SIGINT):
+                installed[s] = signal.signal(s, self._handle_signal)
+        try:
+            return self._run()
+        finally:
+            for s, h in installed.items():
+                signal.signal(s, h)
+            if self._timer is not None:
+                self._timer.cancel()
+
+    def _run(self) -> int:
+        while True:
+            with self._lock:
+                if self._stopping:
+                    self._event("stopped")
+                    return procs.EXIT_OK
+                child = self.launch(self.argv, self.env)
+                self.child = child
+            self._event("start", pid=child.pid)
+            code = child.wait()
+            self._kill_group(child.pid, signal.SIGKILL)       # anything the run left in its own group
+            with self._lock:
+                stopping = self._stopping
+                if self._timer is not None:
+                    self._timer.cancel()
+                    self._timer = None
+            if stopping:
+                self._event("exit", pid=child.pid, code=code)
+                self._event("stopped", pid=child.pid, code=code)
+                return procs.EXIT_OK
+            if code in (procs.EXIT_OK, procs.EXIT_STOP):
+                self._event("exit", pid=child.pid, code=code)
+                return int(code)
+            now = float(self.clock())
+            self.crash_times.append(now)
+            recent = [t for t in self.crash_times if now - t <= self.window_s]
+            n = len(recent)
+            self._event("crash", pid=child.pid, code=code, crashes_in_window=n)
+            if n >= self.max_crashes:
+                self._event("crash_loop", pid=child.pid, code=code, crashes_in_window=n)
+                msg = (f"the run crashed {n} times within {self.window_s:g} s (last exit code {code}); "
+                       f"the supervisor stopped and will not restart it")
+                try:
+                    self.alert("crash_loop", msg, crashes=n, window_s=self.window_s, last_code=code,
+                               argv=self.argv)
+                except Exception as e:                       # noqa: BLE001  (recorded, never silent)
+                    self._event("alert_failed", pid=child.pid, code=code, error=repr(e))
+                return EXIT_CRASH_LOOP
+            delay = self.backoff_s[min(n, len(self.backoff_s)) - 1]
+            self._event("restart", pid=child.pid, code=code, delay_s=delay, crashes_in_window=n)
+            self.sleep(delay)
+
+
+# ---------------------------------------------------------------------------------------------- command line
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def build(run_dir, *, python: str = sys.executable, **kw) -> Supervisor:
+    """The supervisor of one run folder: it starts `python -m vespasian.ops.run RUN_DIR` (from the project folder, in
+    the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a)."""
+    from vespasian.ops import alerts
+
+    rd = Path(run_dir)
+
+    def alert(kind, message, **data):
+        return alerts.write_alert(rd / "alerts", kind, message, **data)
+
+    def launch(argv, env=None):
+        return subprocess.Popen(list(argv), env=env, cwd=str(ROOT), start_new_session=True)
+
+    kw.setdefault("launch", launch)
+    return Supervisor([python, "-m", "vespasian.ops.run", str(rd)], rd, alert=alert, **kw)
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="python -m vespasian.ops.supervisor",
+                                 description="start a run, restart it after a crash with back-off, stop with an alert "
+                                             "file after 5 crashes in 10 minutes")
+    ap.add_argument("run_dir")
+    a = ap.parse_args(argv)
+    return build(a.run_dir).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -52,6 +52,8 @@ from vespasian.verify.thresholds5 import THRESHOLDS
 
 T = THRESHOLDS
 ROOT = Path(__file__).resolve().parents[2]
+from vespasian.selfplay import kfix as _kfix  # noqa: E402
+
 RUNS_DIR = ROOT / "runs" / "phase-5"
 DEV_DIR = RUNS_DIR / "dev"
 DEV_REGISTER = RUNS_DIR / "seeds-dev.jsonl"
@@ -61,7 +63,7 @@ ATTEMPTS = RUNS_DIR / "attempts.json"
 MANIFEST = ROOT / "calc" / "manifest.json"
 QUIET_GLOB = str(ROOT / "runs" / "QUIET-*")
 QUESTION = ROOT / "docs" / "verification" / "phase-5-QUESTION.md"
-K_RECORD = RUNS_DIR / "k.json"
+K_RECORD = _kfix.K_PATH          # runs/phase-5/k.json (Phase 6's gates read K from the same path)
 ENV_EVERY_S = 30
 PROGRESS_EVERY_S = T["5.0c"]["progress_every_s"]
 MAX_ATTEMPTS = 3
