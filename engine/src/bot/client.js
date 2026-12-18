@@ -183,7 +183,7 @@ class BotClient {
 		try { fs.appendFileSync(path.join(this.gamesDir, 'messages.jsonl'), JSON.stringify({t: Date.now(), room: r, text}) + '\n'); } catch {}
 		const g = r && this.games.get(r);
 		if (g && g.dir) {
-			try { fs.appendFileSync(path.join(g.dir, 'sent.jsonl'), JSON.stringify({t: Date.now(), text: text.slice(r.length + 1)}) + '\n'); } catch {}
+			try { fs.appendFileSync(path.join(g.dir, 'sent.jsonl'), JSON.stringify({t: Date.now(), msg: `${r}|${text.slice(r.length + 1)}`}) + '\n'); } catch {}
 		}
 	}
 
@@ -501,6 +501,7 @@ class BotClient {
 			const rec = {q, turn: game.turn, kind: out.kind, request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
 				rqid: request.rqid, n: out.n, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
 				rules: game.sheets === 'closed' ? 'closed' : 'open', nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
+				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered, unmarked_facts: out.unmarkedFacts === undefined ? null : out.unmarkedFacts, reply_s: replyMs / 1000,
 				block_sha256: out.block ? sha256(out.block) : null, block_len: out.block ? out.block.length : 0,
 				facts_sha256: out.facts ? sha256(Buffer.from(String(out.facts))) : null, reply_ms: replyMs, redo: !!redo, ...d};
 			try { fs.appendFileSync(path.join(game.dir, 'decisions.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
@@ -557,7 +558,7 @@ class BotClient {
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 			ended, sheets: game.sheets === 'closed' ? 'closed' : 'open', sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
-			opponent: game.opponentName};
+			opponent: game.opponentName, team: game.team ? String(game.team) : null};
 		game.result = result;
 		if (game.dir) {
 			fs.writeFileSync(path.join(game.dir, 'result.json'), JSON.stringify(result, null, 1) + '\n');

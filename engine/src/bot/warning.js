@@ -40,6 +40,8 @@ function warningEntries(team, {table = null, pool = null} = {}) {
 		return !!e && (e.never || e.rare);
 	};
 	for (const s of setsOf(team) || []) {
+		// a set that names no real species gives no entry (a garbage team gets no line, never a made-up name)
+		if (!s || !s.species || !DEX.species.get(s.species).exists) continue;
 		if (!pool.has(toID(s.species)) || look('species', s.species)) add(DEX.species.get(s.species).name);
 		if (s.item && look('items', s.item)) add(DEX.items.get(s.item).name);
 		if (look('abilities', s.ability)) add(DEX.abilities.get(s.ability).name);
