@@ -149,6 +149,8 @@ Each plan check is split into parts that `verify` runs and records separately (o
 
 ## Built ahead: the stand-in model source
 
+**Replaced at integration step 3 (2026-12-18): the bot now loads its model from Phase 6's version store. See "Integration step 3" at the end of this report.** What follows is the stand-in as it was built.
+
 Phase 8 needs "load the latest promoted version / load version N" (Phase 6). Phase 6 is being built at the same time on `wip/phase-6` (worktree `.cache/worktrees/p6`), which this phase does not edit. Until the two are joined, the bot loads its model through a small interface this phase owns, `vespasian/bot/models.py`:
 
 - `latest(league_dir)`, `version(league_dir, n)`, `v0(seed)`, `golden()`: each returns `(model, meta)` with the model on the CPU in eval mode.
@@ -195,7 +197,7 @@ p.stats -> {decisions, natureFiltered, notComputedFacts, narrowingErrors}
 
 ### Part C: the brain, the model source, and the checks that judge (Opus; checks 8.0b/c, 8.4b, 8.5a/b, 8.6, 8.8b, 8.9, 8.11a/b/c/e, verify)
 
-- `vespasian/bot/models.py`: the stand-in model source (above).
+- `vespasian/bot/models.py`: the model source: the stand-in (above) until integration step 3, Phase 6's version store since.
 - `vespasian/bot/brain.py`: `Brain(model, mode='trimmed' | 'top', games_dir, chat=True)`: the model wrapped in 5.12's `PassCounter`; one forward pass per decision; `choose = vespasian.model.sampling.choose`; replies `{"t": "act", "g", "q", "i", "value", "chat"}` and nothing else; writes each decision's odds (the policy's probabilities over the legal options), the value, the mode and the pass count to `<games_dir>/<room id>/odds.jsonl`. `serve(host='127.0.0.1', port=0)` answers the bot's frames.
 - `vespasian/bot/chat.py`: the allowed chat templates and `win_chance_text(value)`.
 - `vespasian/bot/leaks.py`: the private-view search of 8.9a (a game's private tokens: its own natures, Stat Points and IVs as Showdown writes them, its exact stats, its odds as printed numbers; matched against every message the bot sent and every chat line, which must also fit a template) and 8.5b.
@@ -210,7 +212,7 @@ p.stats -> {decisions, natureFiltered, notComputedFacts, narrowingErrors}
 - `--dev`: development counts on registered development seeds → `runs/phase-8/dev/verify.json` (never formal); 8.7a and 8.7b only with `--only` and reported as information;
 - `--list`: the ids of the table above, in order; `--only a,b`: those checks, an unknown id exits 2; `--exit-check`: `runs/phase-8/` gone and git status clean.
 
-Development counts: 8.1a/b 1 start and 1 stop of each kind; 8.1c V0 only; 8.2 2 games + 1 off-pool game; 8.3 2 legal, 2 illegal, 1 off-pool team, the common team; 8.4a every position of the dev games; 8.4c 200 positions; 8.6b 20 decisions; 8.10 1 Bo3 set and 1 denied-sheets game; 8.11 and 8.12 as formal (they are cheap).
+Development counts: 8.1a/b 1 start and 1 stop of each kind; 8.1c latest, V0 and the golden fixture (V0 only before integration step 3); 8.2 2 games + 1 off-pool game; 8.3 2 legal, 2 illegal, 1 off-pool team, the common team; 8.4a every position of the dev games; 8.4c 200 positions; 8.6b 20 decisions; 8.10 1 Bo3 set and 1 denied-sheets game; 8.11 and 8.12 as formal (they are cheap).
 
 ## Tests written before the code (loop step 3)
 
@@ -347,6 +349,6 @@ What was checked, and what was fixed:
 
 ### What is left for later steps (not this one)
 
-- When Phase 6 is merged: re-point `vespasian/bot/models.py` to Phase 6's version store and golden fixture (`SOURCE = "league"`), then re-run 8.1c and the fast suite.
+- ~~When Phase 6 is merged: re-point `vespasian/bot/models.py` to Phase 6's version store and golden fixture (`SOURCE = "league"`), then re-run 8.1c and the fast suite.~~ Done at integration step 3 (below).
 - After Phase 3's fix of the two hidden-information leaks (user decision 1): 8.4a and 8.4c should then show 0 differences of any cause.
 - The formal `verify phase-8` on `main` after Phases 3-6 have passed, then 8.7a on a quiet machine, then the report's results columns.

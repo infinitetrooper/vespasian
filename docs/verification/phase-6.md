@@ -71,7 +71,7 @@ How each goal is verified. "Fast" = a test in `tests/phase6/` that runs in the f
 | ID | What | Pass mark | Run by | When |
 |---|---|---|---|---|
 | 6.0a | (added) Frozen settings asserted by every run | format, Showdown commit, 8 workers, TCP loopback, full load, 2 PPO passes, 150-turn cap and draw = 0.5 equal `vespasian/config.py` in every run's configuration | verify | now (dev), formal |
-| 6.0b | (added) Fresh seeds | the formal run seed and every seed derived from it are in no development register (Phases 3, 4, 6, and the one named by `VESPASIAN_DEV_SEED_REGISTER`) and are not a fast test's fixed seed: 0 overlaps | verify | formal |
+| 6.0b | (added) Fresh seeds | the formal run seed and every seed derived from it are in no development register (Phases 3, 4, 5 (since integration step 3), 6, and the one named by `VESPASIAN_DEV_SEED_REGISTER`) and are not a fast test's fixed seed: 0 overlaps | verify | formal |
 | 6.0c | (added) Long runs are watched | a progress line at least every 60 s; no gap over 300 s in any job longer than 300 s (6.3, 6.8, 6.9) | verify | formal |
 | 6.1a | Gate boundaries | over 1,000 games: 549.5 vs the best fails, 550 passes; 449.5 vs an older version fails, 450 passes; draws (ties and 150-turn caps) count half; compared exactly | fast (`test_gate.py`), verify | now |
 | 6.1b | Every check is 500 team-swapped pairs | each team pair appears exactly twice with the teams reversed; P1/P2 alternated (side A keeps its seat within a pair and alternates from pair to pair, as in Phase 2); a broken schedule is refused | fast, verify | now |
@@ -373,3 +373,10 @@ The workflow ran the merge step again. Parts A, B and C were already merged (mer
 When `wip/phase-6` was merged into `wip/phase-7` and Phase 7's stand-in trainer was replaced by `Trainer5`, Phase 7 added to `vespasian/league/trainer5.py` what its run command reads (nothing Phase 6 uses changed; Phase 6's tests pass unchanged on `wip/phase-7`): the counters `decisions`, `draws`, `capped`, `discarded` and `losses` in `state()` (and back in `restore()`), `pids()` by role, `live_settings()`, the full log of the 1-in-1,000 training games, and the removal of a shared-memory ring left behind by a killed session (named in `trainer/ring.json`). Details: decisions.md, "Phase 7 integration" rows, and docs/verification/phase-7.md, "Integration step 2".
 
 **One note for Phase 6's own branch (not changed here):** 6.0b's list of development seed registers (`DEV_REGISTERS` in `vespasian/verify/phase6.py`) does not include Phase 5's register (`runs/phase-5/seeds-dev.jsonl`), although Phase 5 is on `wip/phase-6`. Phase 7's 7.0b now includes it.
+
+## Later: what integration step 3 changed in Phase 6's files (2026-12-18, on `wip/phase-8`)
+
+- **6.0b now avoids Phase 5's development seeds.** `DEV_REGISTERS` in `vespasian/verify/phase6.py` now includes `runs/phase-5/seeds-dev.jsonl` (the note above, from integration step 2). Test first: `tests/phase6/test_verify_cli6.py::test_phase5s_development_seeds_are_never_reused_formally` failed on "5" before the change and passes after.
+- **The plateau summary names the real play command.** The summary's "play" line (`vespasian/league/loop.py`) said "the Phase 8 bot in local mode with the version file ..."; now that Phase 8 is on the same branch it gives the command itself: `python -m vespasian.bot play --league <run folder>` (it plays the best version by default; `--model N` picks another).
+- **Phase 8's bot loads versions through this phase's store.** `vespasian/bot/models.py` now calls `versions.load_version` for every stored version and for the golden fixture, so the same schema, dictionary, description-table, Showdown-commit and model-kind checks (6.4c) guard the bot. Nothing in `versions.py` or `golden.py` changed.
+
