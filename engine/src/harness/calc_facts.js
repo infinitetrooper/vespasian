@@ -92,7 +92,8 @@ function positions({positions: want, seed, every = 5, calculator = null, onProgr
 			const ctx = {gameId: plan.gameId, turn: battle.turn, side};
 			checkPosition(calc, checker, battle, side, out, problem, ctx);
 		});
-		if (onProgress) onProgress(out.positions, out);
+		// onProgress returns true to stop at a checkpoint (formal calls and hunt slices: calc_verify.js, progress.js)
+		if (onProgress && onProgress(out.positions, out) === true) break;
 	}
 	out.passed = out.positions >= want && Object.keys(out.problems).length === 0 && out.facts.compared > 0;
 	return out;

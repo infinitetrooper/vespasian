@@ -691,14 +691,20 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request) -> Result<Damage
     let mv = dex::move_data(req.move_id)
         .ok_or_else(|| InputError(format!("move {} is not in the pinned data", req.move_id.text(extra))))?;
 
-    // the viewer's opponent may hold a disguised Pokémon: the player cannot know what it is [C12]. Every fact
-    // whose attacker or target is on that side is 'not computed'; a hit between the viewer's own Pokémon is not
-    // touched by it.
+    // the viewer's opponent may hold a disguised Pokémon: the player cannot know what it is [C12]. Every fact is
+    // then 'not computed', a hit between the viewer's own Pokémon too (changed after formal run 2, 3.2 seed
+    // 2952512504, game cg36: Zoroark-Hisui shown as an Alakazam that had fainted in the other slot, so the state
+    // reader's input held one live "Alakazam" in both slots and Icy Wind into the attacker's own ally took the
+    // spread 0.75x that Showdown, with one foe standing, does not apply). The opponent's side reaches a hit between
+    // the viewer's own Pokémon through the number of foes standing (spread moves) and through the foes' abilities
+    // and items (Fairy Aura, the Ruin abilities, Cloud Nine, Unnerve...), and a disguise shows the imitated
+    // Pokémon's. The production fact path (facts.rs) never asks for such a hit and marks every fact under the
+    // flag already; this makes the calculator's own answer say the same.
     let viewer = input.side.text(extra);
     let opp = if viewer == "p1" { 1 } else if viewer == "p2" { 0 } else {
         return Err(InputError(format!("input side {}", viewer)));
     };
-    if side(input, opp).illusion && (req.attacker.0 == opp || req.target.0 == opp) {
+    if side(input, opp).illusion {
         return Ok(DamageOut::not_computed(CAUSE_ILLUSION));
     }
     if let Some(cause) = blocking_row(input, req) {
@@ -877,9 +883,32 @@ fn active_slot_mut(input: &mut Input, slot: (usize, usize)) -> Option<&mut Mon> 
 /// The computation after the 'not computed' checks and the TryHit event; Err(cause) marks the answer 'not
 /// computed' [C12]. `shielded`: the battle as a Protect-family shield left it (U8).
 fn compute(ctx: &mut Ctx, spread: bool, shielded: Option<Input>) -> Result<DamageOut, String> {
-    // hitStepAccuracy reads the battle as the TryHit event left it; a shield's effect on the attacker changes
-    // nothing it reads (its Attack stage, HP or status)
-    let acc = accuracy(ctx)?;
+    // hitStepAccuracy reads the battle as the TryHit event left it, a shield's effect on the attacker included:
+    // Spiky Shield's 1/8 can take the attacker to 0 HP, and Showdown's Side.allies (behind findEventHandlers'
+    // onAny / onFoe / onAlly lookups) keeps only Pokémon with HP, so its No Guard (onAnyAccuracy) and Unaware
+    // (onAnyModifyBoost on the target's evasion) no longer act. Its Attack stage and status reach nothing accuracy
+    // reads. (Found by formal run formal-r5, 3.14a seed 554975074, situation 738252: the accuracy was read on the
+    // battle before the shield's effect; in a spread move another foe's shield does this in Showdown's real order.)
+    let acc = match shielded.as_ref() {
+        None => accuracy(ctx)?,
+        Some(inp) => {
+            let attacker = active_mon(inp, ctx.att.0, ctx.att.1).ok_or_else(|| "the attacker left the field".to_string())?;
+            let target = active_mon(inp, ctx.tgt.0, ctx.tgt.1).ok_or_else(|| "the target left the field".to_string())?;
+            let c = Ctx {
+                input: inp,
+                att: ctx.att,
+                tgt: ctx.tgt,
+                attacker,
+                target,
+                mv: ctx.mv.clone(),
+                att_status: attacker.status,
+                crit: false,
+                hit: ctx.hit,
+                type_mod: 0,
+            };
+            accuracy(&c)?
+        }
+    };
     // the move's own TryHit and TryPrimaryHit (U8): the battle before getDamage
     match moves::after_try_hit(ctx, shielded)? {
         None => values(ctx, acc, spread),

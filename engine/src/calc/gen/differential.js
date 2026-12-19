@@ -164,6 +164,9 @@ function pools() {
 	POOLS.volatiles.push('gem', 'commanding');
 	// U8: move volatiles (semi-invulnerable turns, the Protect family, Stockpile, Lock-On)
 	POOLS.volatiles.push('dig', 'dive', 'fly', 'bounce', 'kingsshield', 'spikyshield', 'banefulbunker', 'stockpile', 'lockon');
+	// after formal run 2: Heal Block's volatile (Psychic Noise gives it; its row is new), so 3.14b can reach it and a
+	// draining or healing move under it is drawn (the move pools hold Drain Punch, Giga Drain and the like)
+	POOLS.volatiles.push('healblock');
 	// moves with which a protection (Quick Guard: priority above 0; Wide Guard: a spread move) asks HitProtect and a
 	// HitProtect ability lets a contact move through at 0.25x (U5): contact and protect flags
 	POOLS.bypassMoves = damaging.filter(m => m.flags.contact && m.flags.protect &&
@@ -752,6 +755,7 @@ function run({n, seed, start = 0, mode = 'damage', plain = false, ported = false
 	const redrawReasons = {};
 	const buildHash = calc.buildHash ? calc.buildHash() : null;
 	const progress = progressPath ? new ProgressWriter(progressPath, {check, runSeed: seed, target: n, buildHash, everyS: progressEveryS}) : null;
+	let ran = n; // situations run (fewer when stopped early)
 	for (let k = 0; k < n; k++) {
 		const index = start + k;
 		let sit = null;
@@ -790,17 +794,19 @@ function run({n, seed, start = 0, mode = 'damage', plain = false, ported = false
 		}
 		if (progress) {
 			const s = tally.summary;
-			progress.update(k + 1, {mismatches: s.mismatches, errors: s.errors + s.uncounted});
+			// a batched spread guess that differs (3.14d) counts in the progress line too
+			progress.update(k + 1, {mismatches: s.mismatches + guesses.mismatches, errors: s.errors + s.uncounted});
+			if (progress.stopped) { ran = k + 1; break; } // checkpoint stop (formal calls and hunt slices; progress.js)
 		}
 	}
 	const s0 = tally.summary;
 	// 3.14d: a guess that differs from the reference is a mismatch of the run like any other
 	const s = {...s0, mismatches: s0.mismatches + guesses.mismatches, passed: s0.passed && guesses.mismatches === 0};
-	if (progress) progress.close(n, {mismatches: s.mismatches, errors: s.errors + s.uncounted});
+	if (progress) progress.close(ran, {mismatches: s.mismatches, errors: s.errors + s.uncounted});
 	return {
 		...s, perHandler, perHandlerComputed, threePlusShare: situations ? threePlus / situations : 0,
 		guessesCompared: guesses.compared, guesses,
-		otherRandom, redraws, redrawReasons, path: 'production', dimensions, n, seed, start, mode, plain, ported,
+		otherRandom, redraws, redrawReasons, path: 'production', dimensions, n: ran, seed, start, mode, plain, ported,
 	};
 }
 
@@ -1029,6 +1035,7 @@ function runSpeed({n, seed, start, ported, calculator, allGuesses = 0, progressP
 	const buildHash = calc.buildHash ? calc.buildHash() : null;
 	const progress = progressPath ? new ProgressWriter(progressPath, {check: check === '3.14a' ? '3.4c' : check, runSeed: seed,
 		target: n, buildHash, everyS: progressEveryS}) : null;
+	let ran = n; // situations run (fewer when stopped early)
 	for (let k = 0; k < n; k++) {
 		const index = start + k;
 		let sit = null;
@@ -1071,16 +1078,17 @@ function runSpeed({n, seed, start, ported, calculator, allGuesses = 0, progressP
 		if (progress) {
 			const s = tally.summary;
 			progress.update(k + 1, {mismatches: s.mismatches + guessSpeeds.mismatches, errors: s.errors + s.uncounted});
+			if (progress.stopped) { ran = k + 1; break; } // checkpoint stop (formal calls and hunt slices; progress.js)
 		}
 	}
 	const s0 = tally.summary;
 	const s = {...s0, mismatches: s0.mismatches + guessSpeeds.mismatches, passed: s0.passed && guessSpeeds.mismatches === 0};
-	if (progress) progress.close(n, {mismatches: s.mismatches, errors: s.errors + s.uncounted});
+	if (progress) progress.close(ran, {mismatches: s.mismatches, errors: s.errors + s.uncounted});
 	return {
 		...s, perHandler, perHandlerComputed, threePlusShare: situations ? threePlus / situations : 0,
 		guessesCompared: guessSpeeds.compared, guessSpeeds,
 		slotsCompared: slotTotals.compared, slotsNotComputed: slotTotals.notComputed, slotsNotComputedCauses: slotTotals.causes,
-		orderCompared, otherRandom: 0, redraws, redrawReasons, path: 'production', dimensions, n, seed, start, mode: 'speed',
+		orderCompared, otherRandom: 0, redraws, redrawReasons, path: 'production', dimensions, n: ran, seed, start, mode: 'speed',
 		plain: false, ported,
 	};
 }

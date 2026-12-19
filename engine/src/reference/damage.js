@@ -305,11 +305,20 @@ function prepareMove(copy, att, tgt, moveId, hit, {upTo = null} = {}) {
 	}
 	copy.runEvent('TryHit', [tgt], att, move);
 	if (upTo === 'TryHit') return move;
+	// Showdown's hitStepMoveHitLoop sets move.hit before spreadMoveHit runs the move's own TryHit and the
+	// TryPrimaryHit event for that hit, and each earlier hit has taken one entry off Beat Up's per-hit attacker
+	// list (move.allies) by then. Bug hunt round 2: these two lines came after TryPrimaryHit, so a Substitute's
+	// own getDamage read move.hit unset and took Beat Up's first ally, and the value's getDamage then read the
+	// next ally (or none on the last hit: Showdown's basePowerCallback threw).
+	move.hit = hit;
+	if (move.allies) move.allies.splice(0, hit - 1);
+	const allies = move.allies ? move.allies.slice() : null;
 	copy.singleEvent('TryHit', move, {}, tgt, att, move); // the move's own onTryHit (spreadMoveHit)
 	copy.runEvent('TryPrimaryHit', tgt, att, move);
-	move.hit = hit;
-	// Beat Up keeps its per-hit attacker list on the move and consumes one entry per hit.
-	if (move.allies) move.allies.splice(0, hit - 1);
+	// A Substitute's onTryPrimaryHit computes this same hit with its own getDamage and returns HIT_SUBSTITUTE, and
+	// Showdown then makes no second getDamage for this target in this hit: the hit's damage comes from the same
+	// ally. The value's getDamage below is that hit again, so it reads the same entry (bug hunt round 2).
+	if (allies) move.allies = allies;
 	return move;
 }
 
@@ -330,6 +339,55 @@ function recordMoveCallbacks(move, rec) {
 // The forced walk's limit per value (decisions.md rows "Phase 3 3.13c: ...": a walk that cannot finish fails loudly,
 // never a silent cap). 7! orders of one tied group of seven; a Substitute's own roll and crit are 32 sequences.
 const MAX_TIE_ORDERS = 5040;
+
+/**
+ * The forced walk (see Reference._walk): run fn() once per sequence of answers to the random draws Showdown makes
+ * on the copies fn() builds with the recorder `rec`, each on its own fresh copy. Shared by the damage reference and
+ * the speed reference (engine/src/reference/speed.js; added after formal run 2, which met a tie between two Unaware
+ * handlers while reading speeds).
+ */
+function walkDraws(rec, fn) {
+	let plan = [];
+	const runs = [];
+	for (;;) {
+		const t = {plan: plan.slice(), pos: 0, ranges: [], kinds: []};
+		rec.tie = t;
+		let out;
+		try {
+			out = fn();
+		} finally {
+			rec.tie = null;
+		}
+		// the draws actually made in this run (a shorter run drops the unused tail of the script)
+		const made = t.plan.slice(0, t.pos), ranges = t.ranges.slice(0, t.pos), kinds = t.kinds.slice(0, t.pos);
+		runs.push({out, other: JSON.stringify(made.map((k, j) => (kinds[j] === 'other' ? [k, ranges[j]] : null))
+			.filter(x => x))});
+		rec.tieOrders++;
+		if (runs.length > MAX_TIE_ORDERS) throw new Error(`reference: random-draw walk exceeded ${MAX_TIE_ORDERS} runs`);
+		let j = made.length - 1;
+		while (j >= 0 && made[j] + 1 >= ranges[j]) j--;
+		if (j < 0) break;
+		plan = made.slice(0, j);
+		plan.push(made[j] + 1);
+	}
+	const key = o => JSON.stringify(o, (k, v) => (v === undefined ? '__undefined__' : v));
+	const groups = new Map();
+	for (const r of runs) {
+		const k = key(r.out);
+		if (!groups.has(r.other)) groups.set(r.other, new Set());
+		groups.get(r.other).add(k);
+	}
+	let tieAgree = true, tieOrders = 0;
+	const firsts = new Set();
+	for (const [other, outs] of groups) {
+		if (outs.size !== 1) tieAgree = false;
+		firsts.add([...outs][0]);
+		tieOrders = Math.max(tieOrders, runs.filter(r => r.other === other).length);
+	}
+	const randomAgree = tieAgree ? firsts.size === 1 : true;
+	return {out: runs[0].out, orders: runs.length, tieOrders, outcomes: groups.size, tieAgree, randomAgree,
+		agree: new Set(runs.map(r => key(r.out))).size === 1};
+}
 
 class Reference {
 	/** @param {Battle} battle the live battle; it is read once here (toJSON) and never changed. */
@@ -399,46 +457,7 @@ class Reference {
 	 * runs throws.
 	 */
 	_walk(rec, fn) {
-		let plan = [];
-		const runs = [];
-		for (;;) {
-			const t = {plan: plan.slice(), pos: 0, ranges: [], kinds: []};
-			rec.tie = t;
-			let out;
-			try {
-				out = fn();
-			} finally {
-				rec.tie = null;
-			}
-			// the draws actually made in this run (a shorter run drops the unused tail of the script)
-			const made = t.plan.slice(0, t.pos), ranges = t.ranges.slice(0, t.pos), kinds = t.kinds.slice(0, t.pos);
-			runs.push({out, other: JSON.stringify(made.map((k, j) => (kinds[j] === 'other' ? [k, ranges[j]] : null))
-				.filter(x => x))});
-			rec.tieOrders++;
-			if (runs.length > MAX_TIE_ORDERS) throw new Error(`reference: random-draw walk exceeded ${MAX_TIE_ORDERS} runs`);
-			let j = made.length - 1;
-			while (j >= 0 && made[j] + 1 >= ranges[j]) j--;
-			if (j < 0) break;
-			plan = made.slice(0, j);
-			plan.push(made[j] + 1);
-		}
-		const key = o => JSON.stringify(o, (k, v) => (v === undefined ? '__undefined__' : v));
-		const groups = new Map();
-		for (const r of runs) {
-			const k = key(r.out);
-			if (!groups.has(r.other)) groups.set(r.other, new Set());
-			groups.get(r.other).add(k);
-		}
-		let tieAgree = true, tieOrders = 0;
-		const firsts = new Set();
-		for (const [other, outs] of groups) {
-			if (outs.size !== 1) tieAgree = false;
-			firsts.add([...outs][0]);
-			tieOrders = Math.max(tieOrders, runs.filter(r => r.other === other).length);
-		}
-		const randomAgree = tieAgree ? firsts.size === 1 : true;
-		return {out: runs[0].out, orders: runs.length, tieOrders, outcomes: groups.size, tieAgree, randomAgree,
-			agree: new Set(runs.map(r => key(r.out))).size === 1};
+		return walkDraws(rec, fn);
 	}
 
 	/** Showdown's accuracy for the move against the target (see the header). */
@@ -529,4 +548,4 @@ class Reference {
 	}
 }
 
-module.exports = {Reference, slotMon, slotOf, snapshotString, instrumentedCopy, prepareMove, Recorder, kindOf};
+module.exports = {Reference, slotMon, slotOf, snapshotString, instrumentedCopy, prepareMove, Recorder, kindOf, walkDraws};

@@ -141,7 +141,8 @@ function replayOnOff({games, seed, off = true, calculator = null, onProgress = n
 	const before = {...sp.counts};
 	const out = {games: 0, identical: 0, differing: [], decisions: 0, facts: 0, factsNotComputed: 0};
 	const plans = gamePlans(seed, games);
-	plans.forEach((plan, i) => {
+	for (let i = 0; i < plans.length; i++) {
+		const plan = plans[i];
 		const gOn = play(plan, (g, side) => {
 			const f = sp.during(g.battle, () => facts.computeFacts(calc, g.battle, side));
 			out.decisions++;
@@ -159,8 +160,9 @@ function replayOnOff({games, seed, off = true, calculator = null, onProgress = n
 			if (same) out.identical++;
 			else if (out.differing.length < 20) out.differing.push({gameId: plan.gameId, logOn: gOn.protocolLog().length, logOff: gOff.protocolLog().length});
 		}
-		if (onProgress) onProgress(i + 1, out);
-	});
+		// onProgress returns true to stop at a checkpoint (formal calls and hunt slices: calc_verify.js, progress.js)
+		if (onProgress && onProgress(i + 1, out) === true) break;
+	}
 	const c = sp.counts;
 	out.copies = {fromJSON: c.fromJSON - before.fromJSON, toJSON: c.toJSON - before.toJSON};
 	out.damageCalls = c.damageCalls - before.damageCalls;
@@ -191,7 +193,7 @@ function stateChecks({checks, seed, calculator = null, onProgress = null}) {
 			if (a === b) out.unchanged++;
 			else if (out.changed.length < 20) out.changed.push({gameId: plan.gameId, turn: g.battle.turn, side});
 		});
-		if (onProgress) onProgress(out.checks, out);
+		if (onProgress && onProgress(out.checks, out) === true) break; // checkpoint stop (formal calls and hunt slices)
 	}
 	return out;
 }

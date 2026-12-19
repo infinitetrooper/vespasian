@@ -234,6 +234,18 @@ function* variants(s) {
 	const wing = set('Talonflame', ['Dual Wingbeat', SD], {spread: listed('Talonflame', 0)});
 	add('dual_wingbeat_their_hit', 'multi_hit', 'their Dual Wingbeat',
 		team(set('Rillaboom', [SD]), FILL[0]), team(wing, FILL[1]), t1('move 1', use(wing, 'Dual Wingbeat', 1)), {expect: {hits: 1}});
+	// found by the formal call (3.11 shard s28, run seed 3726142613, game 8; engine/test/calc_hunt3.test.js): my Dual
+	// Wingbeat into their Aegislash-Blade (Stance Change on turn 1, at 37 HP), hit 1 to 5%, hit 2 knocks it out and
+	// Showdown reverts it to Aegislash: the reference must evaluate (and key its cases by) the Blade forme
+	const aero = set('Aerodactyl', ['Dual Wingbeat', 'Protect'], {item: 'Focus Sash', ability: 'Unnerve', nature: 'Jolly',
+		evs: {hp: 2, atk: 32, def: 0, spa: 0, spd: 0, spe: 32}});
+	const aeg = set('Aegislash', ['Shadow Sneak', SD], {item: 'Life Orb', ability: 'Stance Change', nature: 'Adamant',
+		evs: {hp: 27, atk: 32, def: 0, spa: 0, spd: 0, spe: 7}});
+	add('found_hunt3_dual_wingbeat_blade_faints', 'multi_hit', 'my Dual Wingbeat into their Aegislash-Blade that faints on hit 2',
+		team(aero, FILL[0]), team(aeg, FILL[1]),
+		[turn([use(aero, 'Protect'), use(FILL[0], 'Protect')], [use(aeg, 'Shadow Sneak', 1), use(FILL[1], 'Protect')]),
+			turn([use(aero, 'Dual Wingbeat', 1), use(FILL[0], 'Protect')], [use(aeg, SD), use(FILL[1], 'Protect')])],
+		{steps: [{op: 'hp', slot: 'p2a', hp: 37}], seed: 6, expect: {hits: 1}});
 }
 
 function main() {

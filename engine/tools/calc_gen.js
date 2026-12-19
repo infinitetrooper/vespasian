@@ -37,7 +37,9 @@
 //       modifyDamage. A condition id resolves to its owner: data/conditions.ts, else the move, ability or item
 //       whose embedded condition it is.
 // Conditions are the entries of data/conditions.ts (with the Champions mod's changes): statuses, weathers and the
-// like. Moves' and abilities' embedded conditions are part of their own rows.
+// like. Moves' and abilities' embedded conditions are part of their own rows; an embedded condition whose owner is
+// not in the format is a row too when an in-format entry gives or names it (givenConditionIds: Heal Block's volatile,
+// given by Psychic Noise; added after formal run 2).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -232,6 +234,67 @@ function codeReferences() {
 	return out;
 }
 
+// The fields with which an entry gives a condition (a move's own, its secondary's, its secondaries' and its self
+// effect's) (added after formal run 2).
+const GIVES_FIELDS = ['volatileStatus', 'sideCondition', 'slotCondition', 'pseudoWeather', 'weather', 'terrain', 'status'];
+// The same in handler code: a call that adds a condition by id, or a GIVES_FIELDS field set to an id (e.g. a
+// ModifyMove handler's `move.self = {volatileStatus: '...'}`). Code that only tests or copies a condition that
+// already exists (Psych Up's and Costar's volatile lists, Court Change's swap, `volatiles['skydrop']`) gives none.
+const GIVES_CALL = /\b(?:add(?:Volatile|SideCondition|SlotCondition|PseudoWeather)|set(?:Weather|Terrain|Status)|trySetStatus)\(\s*['"]([^'"\n]+)['"]/g;
+const GIVES_ASSIGN = /\b(?:volatileStatus|sideCondition|slotCondition|pseudoWeather|weather|terrain|status)\s*[:=]\s*['"]([^'"\n]+)['"]/g;
+
+/**
+ * Every condition id an entry of the pinned Champions data can give: the GIVES_FIELDS of every in-format move,
+ * ability and item (and of its secondary, secondaries and self effect), and every id the handler code of those
+ * entries and of data/conditions.ts adds (GIVES_CALL, GIVES_ASSIGN: addVolatile('...'), setWeather('...') and the
+ * like).
+ * Added after formal run 2 (3.2 seed 2212249900): Heal Block's volatile is embedded in the Heal Block move, which
+ * is not in the Champions data, so `entries` never saw its handlers; but Psychic Noise, which is, gives that
+ * volatile (`secondary: {volatileStatus: 'healblock'}`), and its onModifyMove stops Recover and the draining moves.
+ */
+function givenConditionIds() {
+	const ids = new Set();
+	const fromData = o => {
+		if (!o || typeof o !== 'object') return;
+		for (const f of GIVES_FIELDS) if (typeof o[f] === 'string' && o[f]) ids.add(toID(o[f]));
+	};
+	const fromCode = (o, depth = 0) => {
+		if (!o || typeof o !== 'object' || depth > 4) return;
+		for (const v of Object.values(o)) {
+			if (typeof v === 'function') {
+				const src = v.toString();
+				for (const m of src.matchAll(GIVES_CALL)) ids.add(toID(m[1]));
+				for (const m of src.matchAll(GIVES_ASSIGN)) ids.add(toID(m[1]));
+			} else if (v && typeof v === 'object') {
+				fromCode(v, depth + 1);
+			}
+		}
+	};
+	for (const [table, list] of [['Moves', DEX.moves.all()], ['Abilities', DEX.abilities.all()], ['Items', DEX.items.all()]]) {
+		for (const x of list.filter(inData)) {
+			const raw = DEX.data[table][x.id];
+			if (!raw) continue;
+			fromData(raw);
+			fromData(raw.self);
+			fromData(raw.secondary);
+			if (raw.secondary) fromData(raw.secondary.self);
+			for (const sec of raw.secondaries || []) {
+				fromData(sec);
+				fromData(sec && sec.self);
+			}
+			fromCode(raw);
+		}
+	}
+	for (const raw of Object.values(DEX.data.Conditions)) fromCode(raw);
+	// Showdown's own simulator code adds a few by id too (Curse's ghost check, Follow Me's Dynamax rule, trapping)
+	for (const rel of CORE_SOURCES.filter(f => f.startsWith('sim/') || f.startsWith('data/mods/champions/'))) {
+		const text = fs.readFileSync(path.join(SHOWDOWN_DIR, rel), 'utf8');
+		for (const m of text.matchAll(GIVES_CALL)) ids.add(toID(m[1]));
+	}
+	ids.delete('');
+	return ids;
+}
+
 function handlerRows() {
 	const rows = new Map();
 	const add = (kind, id, events) => {
@@ -252,6 +315,15 @@ function handlerRows() {
 	entries(DEX.abilities.all(), 'Abilities', 'ability', ABILITY_DATA_FIELDS);
 	entries(DEX.moves.all(), 'Moves', 'move', MOVE_DATA_FIELDS);
 	for (const id of Object.keys(DEX.data.Conditions).sort()) add('condition', id, handlerEvents(DEX.data.Conditions[id]));
+	// a condition embedded in an entry that is not in the format, given by one that is (Heal Block's volatile, from
+	// Psychic Noise): its handlers are the owner's row, as if the owner were in the format (added after formal run 2)
+	for (const id of [...givenConditionIds()].sort()) {
+		const owner = conditionOwner(id);
+		if (!owner || owner.kind === 'condition') continue;
+		const table = {move: 'Moves', ability: 'Abilities', item: 'Items'}[owner.kind];
+		if (inData(DEX[KIND_TABLE[owner.kind]].get(id))) continue; // already a row of `entries`
+		add(owner.kind, id, handlerEvents(DEX.data[table][id].condition, 'condition.'));
+	}
 	for (const r of codeReferences()) add(r.kind, r.id, [r.event]);
 	return [...rows.values()].map(r => ({kind: r.kind, id: r.id, events: [...r.events].sort()})).sort(cmpRows);
 }
@@ -516,7 +588,7 @@ function main(argv) {
 	return 0;
 }
 
-module.exports = {DAMAGE_SPEED_EVENTS, MOVE_DATA_FIELDS, ABILITY_DATA_FIELDS, CODE_FUNCTIONS, CORE_SOURCES,
+module.exports = {givenConditionIds, DAMAGE_SPEED_EVENTS, MOVE_DATA_FIELDS, ABILITY_DATA_FIELDS, CODE_FUNCTIONS, CORE_SOURCES,
 	handlerRows, handlerRowsData, codeReferences, dexData, layoutData, arithFixture, handlerTable, sourcesData, readStatuses, PATHS};
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

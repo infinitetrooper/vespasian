@@ -90,7 +90,9 @@ PLAN = {
     "3.13c": {"min_checks": 10_000, "identical_fraction": 1.0, "max_other_random": 0},
     "3.13d": {"values_per_side": 32},
     # ---- 3.14 random differential testing -------------------------------------------------------------
-    "3.14a": {"min_situations": 5_000_000, "max_mismatches": 0},
+    # 2,000,000 (was 5,000,000): user decision 2026-12-16, decisions.md row "Phase 3 clean formal run: 2,000,000
+    # differential situations"; every other count is unchanged
+    "3.14a": {"min_situations": 2_000_000, "max_mismatches": 0},
     "3.14b": {"min_per_handler": 2000},
     "3.14c": {"min_share_three_plus": 0.30},
     "3.14d": {"min_situations_all_guesses": 500_000, "guesses_min": 10, "guesses_max": 20},

@@ -36,6 +36,12 @@ How a formal call works (decisions.md "Made during build", rows "Phase 3 verify 
     the lines of every job longer than 300 s.
   - Power and heat: every check runs inside an EnvLogger (pmset -g batt and the thermal state every 30 s). A run on
     battery counts; it is only logged.
+  - 3.7 starts cool (user decision 2026-12-16, decisions.md "Speed floor F lowered to 800, measured cool"): a formal
+    call waits before 3.7, polling every COOL_POLL_S (60 s, no time limit, a progress line per poll under check
+    "3.7:cool-wait"), until the battery is not charging and the macOS thermal state is 'nominal' (the reading
+    vespasian.envlog.snapshot() records), then starts 3.7 at once; the conditions met are recorded as
+    checks["3.7"]["start_conditions"]. While it waits and while 3.7 runs, runs/QUIET-3.7 exists (JSON: pid, since,
+    run_seed) so parallel build work can pause; it is removed when 3.7 ends (also on an error, Ctrl-C or SIGTERM).
   - Attempts: every formal check's result is appended to runs/phase-3/attempts.json; a failed formal result is an
     attempt until the independent reviewer classifies it (classify()); a check with 3 counted attempts refuses to
     run again (stop and ask).
@@ -47,9 +53,12 @@ How a formal call works (decisions.md "Made during build", rows "Phase 3 verify 
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -66,12 +75,17 @@ from vespasian.calc.progress import ProgressWriter
 from vespasian.calc.progress import read as read_progress
 from vespasian.config import FROZEN, OPERATING_POINT, run_config
 from vespasian.envlog import EnvLogger, snapshot
+from vespasian.verify import problems as problemslib
+from vespasian.verify.checkpoint import Checkpoints, CheckpointStopped
 from vespasian.verify.thresholds3 import THRESHOLDS
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_DIR = ROOT / "runs" / "phase-3"
 DEV_DIR = RUNS_DIR / "dev"
 REGISTER = RUNS_DIR / "seeds-dev.jsonl"
+HUNT_REGISTER = RUNS_DIR / "seeds-hunt.jsonl"  # the bug hunt's seeds (vespasian/verify/hunt.py): never formal seeds
+STOP_FILE_NAME = "STOP"  # DIR/STOP: written at a checkpoint stop (vespasian/verify/checkpoint.py) or on SIGTERM
+TERM_GRACE_S = 90        # after SIGTERM: the harnesses stop at their next progress update; whatever is left is killed
 PROGRESS = RUNS_DIR / "progress.jsonl"
 ATTEMPTS = RUNS_DIR / "attempts.json"
 REPORT = ROOT / "docs" / "verification" / "phase-3.md"
@@ -84,8 +98,15 @@ RUNNER = "engine/src/harness/calc_verify.js"
 ENV_EVERY_S = 30          # power and heat inside every check (standing rule "Power, alerts, backup")
 PROGRESS_EVERY_S = THRESHOLDS["3.0c"]["progress_every_s"]   # 60 s: progress lines of long runs (3.0c)
 REVIEW_EVERY_S = 4 * 3600  # progress review in the report (standing rule "Periodic review instead of time caps")
+COOL_CHECK = "3.7"         # the timed check that starts cool (user decision 2026-12-16, F = 800 measured cool)
+COOL_POLL_S = 60           # how often a formal call re-reads power and heat while 3.7 waits to start cool
+QUIET = ROOT / "runs" / "QUIET-3.7"  # exists while 3.7 waits and runs: parallel build work pauses for it
 DEV_PROCESSES = 3          # parallel units build at the same time (user decision 2026-12-15, second round)
 MAX_ATTEMPTS = 3           # [A1]
+# Every example the harnesses report is kept when shards are merged (user decision 2026-12-16: every job saves its
+# full output and every problem example, "so no detail is lost again"). The harnesses themselves keep 10-50 examples
+# per shard and count the rest; each shard's full output is also saved as DIR/jobs/<job>.json.
+EXAMPLES_CAP = 10_000
 T = THRESHOLDS
 
 # Every check id, in report order (docs/verification/phase-3.md, "Every check"), with a short title.
@@ -116,7 +137,8 @@ CHECKS: tuple[tuple[str, str], ...] = (
     ("3.6a", "Battle and random-number state unchanged by a fact computation: 10,000 checks"),
     ("3.6b", "500 games with facts on and off give identical logs"),
     ("3.6c", "0 battle copies and 0 damage-code calls in production play (500 games)"),
-    ("3.7", "Uncached facts throughput >= F = 800 decisions/s, 8 workers, 10 minutes, started cool"),
+    ("3.7", f"Uncached facts throughput >= F = {FROZEN['f']} decisions/s, {FROZEN['workers']} workers, "
+            f"{THRESHOLDS['3.7']['minutes']} minutes, started cool"),
     ("3.8", "Max-damage bot on the verified calculator, frozen as yardstick v1 (verify phase-3-bot)"),
     ("3.9a", "Every C10 fact group present and right on >= 40 scripted positions"),
     ("3.9b", ">= 5,000 what-if facts per group equal the copy-battle result"),
@@ -137,7 +159,7 @@ CHECKS: tuple[tuple[str, str], ...] = (
     ("3.13b", ">= 20 planted errors, each caught by the suite"),
     ("3.13c", "The reference forces only the roll and the crit and leaves the live battle unchanged: 10,000 checks"),
     ("3.13d", "A comparison counts only with all 32 values; a skipped or errored one fails the run"),
-    ("3.14a", ">= 5,000,000 generated situations through the production path: 0 mismatches"),
+    ("3.14a", f">= {THRESHOLDS['3.14a']['min_situations']:,} generated situations through the production path: 0 mismatches"),
     ("3.14b", "Every ported handler-table row active in >= 2,000 compared situations"),
     ("3.14c", ">= 30% of situations have three or more modifiers active"),
     ("3.14d", ">= 500,000 situations with every batched spread guess compared"),
@@ -185,9 +207,13 @@ BOT_TEST_PATTERN = r"^3\.8 "
 PREFLIGHT_IDS = ("3.20a", "3.20b", "3.20d", "3.0e", "3.1b", "3.1c", "3.15c", "3.19d", "3.10a", "3.13a", "3.13d",
                  "3.17d", "3.19a", "3.19b", "3.19c", "3.5e", "3.1a", "3.1d", "3.17b", "3.17e", "3.4d", "3.5c",
                  "3.11d", "3.20c", "3.0a", "reg")
-# Run first (hygiene and the build, before anything is timed or compared) and last (the summaries of the call)
-FIRST = ("3.20a", "3.20b", "3.20c", "3.20d", "3.7", "3.18")
-LAST = ("3.0a", "3.0b", "3.0c", "3.0d", "3.21", "reg", "exit")
+# Run first (hygiene and the build, before anything is compared), then every other check, then `reg`; then 3.7 ONCE
+# AT THE END, only after every check before it passed, on the same build, after a cool start (user decision
+# 2026-12-16, decisions.md row "Phase 3 clean formal run: 3.7 once at the end"), with 3.18 (decided by 3.7) right
+# after it; last the summaries of the whole call (3.0a-d, 3.21: they read every job and row, 3.7's included).
+FIRST = ("3.20a", "3.20b", "3.20c", "3.20d")
+TIMED_LAST = ("reg", "3.7", "3.18")
+LAST = ("3.0a", "3.0b", "3.0c", "3.0d", "3.21", "exit")
 
 # Checks whose code a later unit builds (parallel mode, U13). Each has its own c_<id> function below that fails
 # loudly until that unit fills it in; the unit removes its ids from here.
@@ -222,8 +248,10 @@ FORMAL = {
 DEV = {
     "games_attacks": 1, "games_per_shard": 27, "games_max_pool_batches": 0,
     "reference_checks": 300,
-    # U13 finish: 15,000 (was 3,000) so the scaled 3.14b mark (2,000 x 15,000 / 5,000,000 = 6) is not decided by
-    # chance for the rarest rows (about 20 expected); still a development count, not a mark
+    # U13 finish: 15,000 (was 3,000) so the scaled 3.14b mark is not decided by chance for the rarest rows; still a
+    # development count, not a mark. Since the user's 2,000,000 (2026-12-16) the scaled mark is 2,000 x 15,000 /
+    # 2,000,000 = 15 against about 17-18 expected for the rarest rows (Growth): a dev call's 3.14b can miss by
+    # chance; the hunt judges 3.14b over every slice of a build instead (vespasian/verify/hunt.py)
     "diff_n": 15000, "diff_chunk": 5000,
     "state_points": 1500,
     "pairs": 40, "pairs_plant": 10,
@@ -330,6 +358,13 @@ def fast_test_seeds() -> set[int]:
     return out
 
 
+def used_seeds() -> set[int]:
+    """Every seed a formal call may not use (3.0b): the development register's and the bug hunt's (run seeds and
+    derived seeds), and the fast tests' fixed seeds."""
+    return (seedlib.SeedRegister(REGISTER).used_all() | seedlib.SeedRegister(HUNT_REGISTER).used_all()
+            | fast_test_seeds())
+
+
 # ----------------------------------------------------------------------------------------------- attempts
 def load_attempts(path: Path = ATTEMPTS) -> dict:
     if path.exists():
@@ -403,8 +438,11 @@ class Heartbeat:
         return False
 
 
-def watched_window(lines: list[dict], started: float, ended: float, max_gap_s: float) -> tuple[bool, list[str]]:
-    """vespasian.calc.progress.watched, on the lines of one job (one check name and seed, inside its time)."""
+def watched_window(lines: list[dict], started: float, ended: float, max_gap_s: float,
+                   asleep: list[tuple[float, float]] | tuple = ()) -> tuple[bool, list[str]]:
+    """vespasian.calc.progress.watched, on the lines of one job (one check name and seed, inside its time).
+    asleep: intervals the Mac was asleep (asleep_intervals); a gap counts only its awake part (user decision
+    2026-12-19, decisions.md "3.0c leaves out time the Mac was asleep")."""
     reasons = []
     if not lines:
         return False, ["no progress line"]
@@ -413,15 +451,211 @@ def watched_window(lines: list[dict], started: float, ended: float, max_gap_s: f
         if missing:
             reasons.append(f"a line lacks {missing}")
             break
+
+    def awake(a: float, b: float) -> float:
+        return (b - a) - sum(max(0.0, min(b, e) - max(a, s)) for s, e in asleep)
+
+    def say(what: float, total: float) -> str:
+        return f"{what:.0f} s" + (f" ({total:.0f} s with {total - what:.0f} s asleep)" if total - what >= 1 else "")
+
     times = sorted(float(x["time"]) for x in lines)
-    if times[0] - started > max_gap_s:
-        reasons.append(f"first line {times[0] - started:.0f} s after the start")
+    if awake(started, times[0]) > max_gap_s:
+        reasons.append(f"first line {say(awake(started, times[0]), times[0] - started)} after the start")
     for a, b in zip(times, times[1:]):
-        if b - a > max_gap_s:
-            reasons.append(f"gap of {b - a:.0f} s between lines")
-    if ended - times[-1] > max_gap_s:
-        reasons.append(f"last line {ended - times[-1]:.0f} s before the end")
+        if awake(a, b) > max_gap_s:
+            reasons.append(f"gap of {say(awake(a, b), b - a)} between lines")
+    if awake(times[-1], ended) > max_gap_s:
+        reasons.append(f"last line {say(awake(times[-1], ended), ended - times[-1])} before the end")
     return not reasons, reasons
+
+
+_PMSET_EVENT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}) +(Sleep|Wake|DarkWake)(?: {2,}|\t)\s*(.*)$")
+
+
+def asleep_intervals(pmset_log: str) -> list[tuple[float, float]]:
+    """`pmset -g log` -> [(start, end)] epoch seconds the Mac was asleep: from each 'Entering Sleep state' line to the
+    next Wake or DarkWake line (3.0c, user decision 2026-12-19). 'Entering DarkWake state' is not asleep (processes
+    can run in a dark wake), so a stall then still fails. A sleep with no wake after it is left out."""
+    out, start = [], None
+    for ln in (pmset_log or "").splitlines():
+        m = _PMSET_EVENT.match(ln.strip())
+        if not m:
+            continue
+        t = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S %z").timestamp()
+        kind, text = m.group(2), m.group(3)
+        if kind == "Sleep" and text.startswith("Entering Sleep state"):
+            if start is None:
+                start = t
+        elif kind in ("Wake", "DarkWake") and start is not None:
+            out.append((start, t))
+            start = None
+    return out
+
+
+def pmset_log() -> str:
+    """The Mac's power log (`pmset -g log`), or '' where it cannot be read."""
+    try:
+        return subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def score_3_0c(jobs: list[dict], progress: Path, asleep: list[tuple[float, float]]) -> tuple[bool, dict, dict]:
+    """3.0c on one call's jobs and progress file -> (ok, measured, counts)."""
+    lines = read_progress(progress)
+    long_s = T["3.0c"]["long_run_s"]
+    gap = T["3.0c"]["max_gap_s"]
+    checked, bad = [], []
+    for j in jobs:
+        if j["seconds"] <= long_s:
+            continue
+        mine = [x for x in lines if x.get("check") == j["progress_check"] and x.get("run_seed") == j["seed"]
+                and j["started"] - 5 <= float(x.get("time", 0)) <= j["ended"] + 5]
+        ok, reasons = watched_window(mine, j["started"], j["ended"], gap, asleep)
+        slept = sum(max(0.0, min(j["ended"], e) - max(j["started"], s)) for s, e in asleep)
+        checked.append({"job": j["name"], "seconds": j["seconds"], "asleep_s": round(slept, 1), "lines": len(mine),
+                        "ok": ok})
+        if not ok:
+            bad.append({"job": j["name"], "reasons": reasons})
+    return (not bad, {"long_jobs": checked, "failed": bad, "progress_file": str(progress),
+                      "asleep": [[round(s, 3), round(e, 3)] for s, e in asleep],
+                      "asleep_s": round(sum(e - s for s, e in asleep), 1),
+                      "note": None if checked else "no job of this call ran longer than 300 s"},
+            {"long_jobs": len(checked)})
+
+
+# --------------------------------------------------------------------------------- 3.7 starts cool
+# User decision 2026-12-16 (decisions.md "Speed floor F lowered to 800, measured cool"): 3.7 starts with the battery
+# not charging and the macOS thermal state 'nominal'; other build work pauses (runs/QUIET-3.7).
+_BATT_LINE = re.compile(r"InternalBattery.*?\s(\d+)%;\s*(.*)$", re.M)
+
+
+def battery_state(pmset_batt: str | None) -> dict:
+    """`pmset -g batt` -> {"percent", "state", "charging"}. charging: True for 'charging' or 'finishing charge';
+    False for 'discharging', 'charged', 'AC attached; not charging', or a Mac with no battery; None if unreadable."""
+    text = pmset_batt or ""
+    m = _BATT_LINE.search(text)
+    if m is None:
+        if "Now drawing from" in text and "InternalBattery" not in text:
+            return {"percent": None, "state": "no battery", "charging": False}
+        return {"percent": None, "state": None, "charging": None}
+    state = re.split(r"\s+present:", m.group(2))[0].strip()
+    low = state.lower()
+    charging = bool(re.search(r"(?<!not )\bcharging\b", low)) or "finishing charge" in low
+    return {"percent": int(m.group(1)), "state": state, "charging": charging}
+
+
+def cool_conditions(snap: dict) -> dict:
+    """One power-and-heat reading (vespasian.envlog.snapshot()) judged against 3.7's start rule."""
+    b = battery_state(snap.get("pmset_batt"))
+    thermal = snap.get("thermal_state")
+    why = []
+    if b["charging"] is None:
+        why.append("battery state unreadable in `pmset -g batt`")
+    elif b["charging"]:
+        why.append(f"battery charging ({b['state']}; {b['percent']}%)")
+    if thermal != "nominal":
+        why.append(f"thermal state {thermal!r}, not 'nominal'")
+    return {"met": not why, "why": why, "at": snap.get("at"), "battery": b, "ac": snap.get("ac"),
+            "thermal_state": thermal, "thermal_state_raw": snap.get("thermal_state_raw"),
+            "low_power_mode": snap.get("low_power_mode"), "pmset_batt": snap.get("pmset_batt")}
+
+
+def other_heavy_processes(min_pcpu: float = 100.0) -> list[dict] | str:
+    """Processes other than this one above one core (Phase 0's contamination rule, 0.10), from `ps`. Recorded with
+    3.7's start conditions for information; the gate itself is the battery and the thermal state."""
+    try:
+        p = subprocess.run(["ps", "-A", "-o", "pid=,pcpu=,comm="], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"ps failed: {e}"
+    out = []
+    for raw in p.stdout.splitlines():
+        parts = raw.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            pid, pcpu = int(parts[0]), float(parts[1])
+        except ValueError:
+            continue
+        if pid != os.getpid() and pcpu > min_pcpu:
+            out.append({"pid": pid, "pcpu": pcpu, "command": parts[2][-120:]})
+    return sorted(out, key=lambda x: -x["pcpu"])
+
+
+def _cool_reading() -> dict:
+    return snapshot()
+
+
+def wait_until_cool(progress: Path, run_seed, build_hash_: str, *, poll_s: float | None = None, read=None,
+                    sleep=None, clock=time.time, procs=None) -> dict:
+    """Waits, with no time limit, until a reading meets 3.7's start rule; one progress line per poll (check
+    "3.7:cool-wait": done 0 while waiting, 1 when met). Returns the start conditions recorded beside 3.7."""
+    poll_s = COOL_POLL_S if poll_s is None else poll_s
+    read = read or _cool_reading
+    sleep = sleep or time.sleep
+    procs = procs or other_heavy_processes
+    t0 = clock()
+    polls = 0
+    first = None
+    progress = Path(progress)
+    progress.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            c = cool_conditions(read())
+        except Exception as e:  # a failed reading is "not met yet", never a crash of the formal call
+            c = {"met": False, "why": [f"reading failed: {type(e).__name__}: {e}"], "at": _now(),
+                 "battery": {"percent": None, "state": None, "charging": None}, "thermal_state": None}
+        polls += 1
+        first = first or c
+        waited = round(clock() - t0, 1)
+        line = {"time": clock(), "check": f"{COOL_CHECK}:cool-wait", "run_seed": run_seed, "done": 1 if c["met"] else 0,
+                "target": 1, "mismatches": 0, "errors": 0, "rate_per_s": 0.0, "build_hash": build_hash_,
+                "met": c["met"], "why": c["why"], "waited_s": waited, "polls": polls,
+                "thermal_state": c.get("thermal_state"), "battery_state": c["battery"]["state"],
+                "battery_percent": c["battery"]["percent"]}
+        with progress.open("a") as f:
+            f.write(json.dumps(line) + "\n")
+        if c["met"]:
+            _log(f"{COOL_CHECK} starts cool after {waited} s ({polls} readings): battery "
+                 f"{c['battery']['state']}, thermal state {c['thermal_state']}")
+            return {"met": True, "rule": "battery not charging and macOS thermal state 'nominal' at the start "
+                                         "(user decision 2026-12-16)",
+                    "waited_s": waited, "polls": polls, "poll_s": poll_s, "at_start": c,
+                    "first_reading": first, "other_processes_over_one_core": procs()}
+        if polls == 1 or polls % 10 == 0:
+            _log(f"{COOL_CHECK} waits to start cool ({waited} s so far): {'; '.join(c['why'])}")
+        sleep(poll_s)
+
+
+@contextlib.contextmanager
+def quiet_marker(path: Path, run_seed, why: str):
+    """runs/QUIET-3.7 while 3.7 waits and runs, so parallel build work can pause. Removed on exit, on an error and
+    on SIGTERM (turned into SystemExit for that time, so the throughput run's own cleanup also runs)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": os.getpid(), "since": _now(), "run_seed": run_seed, "why": why}) + "\n")
+    installed, prev = False, None
+
+    def on_term(signum, frame):
+        raise SystemExit(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        try:
+            prev = signal.signal(signal.SIGTERM, on_term)
+            installed = True
+        except (ValueError, OSError):
+            installed = False
+    try:
+        yield path
+    finally:
+        if installed:
+            signal.signal(signal.SIGTERM, prev if prev is not None else signal.SIG_DFL)
+        try:
+            mine = json.loads(path.read_text()).get("pid") == os.getpid()
+        except (OSError, ValueError):
+            mine = True
+        if mine:
+            path.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------------------------------- merging
@@ -430,9 +664,10 @@ def _add(dst: dict, src: dict | None) -> None:
         dst[k] = dst.get(k, 0) + v
 
 
-def _deep_sum(dst: dict, src: dict | None, cap: int = 30) -> dict:
+def _deep_sum(dst: dict, src: dict | None, cap: int | None = None) -> dict:
     """Adds src into dst: numbers summed, dicts merged the same way, lists (examples) joined up to `cap` items;
     booleans and strings are kept from the first part."""
+    cap = EXAMPLES_CAP if cap is None else cap
     for k, v in (src or {}).items():
         if isinstance(v, bool) or isinstance(v, str) or v is None:
             dst.setdefault(k, v)
@@ -444,6 +679,28 @@ def _deep_sum(dst: dict, src: dict | None, cap: int = 30) -> dict:
             cur = dst.setdefault(k, [])
             cur += v[: max(0, cap - len(cur))]
     return dst
+
+
+def spread_guesses(total: int, sizes: list[int]) -> list[int]:
+    """How many of each chunk's first situations compare every batched spread guess (3.14d diff, 3.16a speeddiff).
+    Spread as evenly as the chunk sizes allow (bug hunt round 1, 2026-12-16: filling the first chunks left the slow
+    all-guess work on one or two processes for hours while the rest sat idle). The sum is exactly
+    min(total, sum(sizes)): the count is never changed."""
+    left = max(0, min(int(total), sum(sizes)))
+    out = [0] * len(sizes)
+    open_ = [i for i, s in enumerate(sizes) if s > 0]
+    while left > 0 and open_:
+        share, extra = divmod(left, len(open_))
+        nxt = []
+        for k, i in enumerate(open_):
+            want = share + (1 if k < extra else 0)
+            take = min(want, sizes[i] - out[i])
+            out[i] += take
+            left -= take
+            if out[i] < sizes[i]:
+                nxt.append(i)
+        open_ = nxt
+    return out
 
 
 def _median(xs: list) -> float | None:
@@ -467,15 +724,15 @@ def merge_games(parts: list[dict]) -> dict:
             a[k] += pa[k]
         for k in ("compared", "among", "notObserved"):
             a["actual"][k] += pa["actual"][k]
-        a["actual"]["examples"] += pa["actual"]["examples"][: max(0, 20 - len(a["actual"]["examples"]))]
-        a["examples"] += pa["examples"][: max(0, 50 - len(a["examples"]))]
+        a["actual"]["examples"] += pa["actual"]["examples"][: max(0, EXAMPLES_CAP - len(a["actual"]["examples"]))]
+        a["examples"] += pa["examples"][: max(0, EXAMPLES_CAP - len(a["examples"]))]
         _add(a["notComputedCauses"], pa["notComputedCauses"])
         for k in ("compared", "mismatches", "uncounted"):
             dealt[k] += p["dealt"][k]
-        dealt["examples"] += p["dealt"]["examples"][: max(0, 20 - len(dealt["examples"]))]
+        dealt["examples"] += p["dealt"]["examples"][: max(0, EXAMPLES_CAP - len(dealt["examples"]))]
         for k in ("compared", "mismatches"):
             acc[k] += p["accuracy"][k]
-        acc["examples"] += p["accuracy"]["examples"][: max(0, 20 - len(acc["examples"]))]
+        acc["examples"] += p["accuracy"]["examples"][: max(0, EXAMPLES_CAP - len(acc["examples"]))]
         _add(pool["asAttacker"], p["pool"]["asAttacker"])
         _add(pool["asTarget"], p["pool"]["asTarget"])
         ill["only"] += p.get("notComputedIllusionOnly", 0)
@@ -548,7 +805,7 @@ def merge_diff(parts: list[dict]) -> dict:
         out["threePlus"] += round(p["threePlusShare"] * p["n"])
         out["situations"] += p["n"]
         for e in p.get("examples", []):
-            if len(out["examples"]) < 50 and e.get("type") != "notComputed":
+            if len(out["examples"]) < EXAMPLES_CAP and e.get("type") != "notComputed":
                 out["examples"].append(e)
     out["threePlusShare"] = out["threePlus"] / out["situations"] if out["situations"] else 0.0
     out["portedRows"] = parts[0].get("portedRows", []) if parts else []
@@ -567,7 +824,7 @@ def merge_state(parts: list[dict]) -> dict:
         _add(out["bySeat"], p.get("bySeat"))
         _add(out["byKind"], p.get("byKind"))
         _add(out["roundTrip"], p.get("roundTrip"))
-        out["examples"] += (p.get("examples") or [])[: max(0, 30 - len(out["examples"]))]
+        out["examples"] += (p.get("examples") or [])[: max(0, EXAMPLES_CAP - len(out["examples"]))]
     return out
 
 
@@ -577,7 +834,7 @@ def merge_reference(parts: list[dict]) -> dict:
     out = {k: sum(p.get(k, 0) for p in parts) for k in keys}
     out["otherRandomCases"] = sum(len(p["otherRandomCases"]) if isinstance(p.get("otherRandomCases"), list)
                                   else p.get("otherRandomCases", 0) for p in parts)
-    out["examples"] = [e for p in parts for e in (p.get("examples") or [])][:30]
+    out["examples"] = [e for p in parts for e in (p.get("examples") or [])][:EXAMPLES_CAP]
     out["shards"] = len(parts)
     # the reference's forced-order walk over Showdown's tie shuffles (U13 finish)
     out["tieCases"] = sum(p.get("tieCases", 0) for p in parts)
@@ -629,10 +886,17 @@ class Phase3:
         self.cache: dict[str, object] = {}
         self.jobs: list[dict] = []          # every Node job of this call (3.0a, 3.0c, 3.0d)
         self.seeds: dict[str, int] = {}     # every seed this call used, by name (3.0b)
-        self.taken = (seedlib.SeedRegister(REGISTER).used_all() | fast_test_seeds()) if formal else set()
+        self.taken = used_seeds() if formal else set()
         self.seen = {"mismatches": 0, "errors": 0}
         self.lock = threading.Lock()
         self.used: set[str] = set()
+        # the clean formal run's checkpoint stop (vespasian/verify/checkpoint.py): set by run() for a formal call,
+        # and by the hunt for its slices (the stop file only)
+        self.ctl: Checkpoints | None = None
+        self.stop_file: Path | None = None
+        self.children: set = set()          # running Node job processes (stopped cleanly on SIGTERM by the hunt)
+        self.cut_runs: set[str] = set()     # shared runs cut short at a checkpoint stop
+        self.cuts = 0
 
     # ---- seeds ----------------------------------------------------------------------------------------
     def seed_for(self, name: str, shard: int = 0) -> int:
@@ -651,8 +915,18 @@ class Phase3:
         return T[cid][key] if self.formal else asked
 
     # ---- running Node jobs ----------------------------------------------------------------------------
+    def stopping(self) -> bool:
+        """True once the call stopped at a checkpoint (formal) or its stop file exists (a hunt slice being stopped)."""
+        ctl = getattr(self, "ctl", None)
+        sf = getattr(self, "stop_file", None)
+        return bool((ctl is not None and ctl.stopped is not None) or (sf is not None and Path(sf).exists()))
+
     def node_job(self, job: str, args: dict, *, name: str, seed: int | None, progress_check: str | None = None,
                  native: bool = False, target: int = 1) -> dict:
+        if self.stopping():
+            with self.lock:
+                self.cuts += 1
+            raise CheckpointStopped(f"{name} not started: the run stopped at a checkpoint")
         argv = ["node", RUNNER, "--job", job]
         for k, v in args.items():
             argv += [f"--{k}", str(v)]
@@ -661,45 +935,88 @@ class Phase3:
         check = progress_check or name
         if native:
             argv += ["--progressPath", str(self.progress), "--check", check, "--progressEveryS", str(PROGRESS_EVERY_S)]
-        logf = self.out / "logs" / (re.sub(r"[^A-Za-z0-9_.-]+", "_", name) + ".log")
+        env = dict(os.environ)
+        stop_file = getattr(self, "stop_file", None)
+        if stop_file is not None:
+            env["VESPASIAN_STOP_FILE"] = str(stop_file)
+        if getattr(self, "ctl", None) is not None:
+            self.ctl.track(check, seed)
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
+        logf = self.out / "logs" / (safe + ".log")
         logf.parent.mkdir(parents=True, exist_ok=True)
         started = time.time()
         done = {"v": 0}
         hb = None if native else Heartbeat(self.progress, check, seed, target, self.bh, done_fn=lambda: done["v"])
+        children = getattr(self, "children", None)
         try:
             if hb:
                 hb.__enter__()
-            p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
-            done["v"] = target if p.returncode == 0 else 0
+            proc = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            if children is not None:
+                with self.lock:
+                    children.add(proc)
+            try:
+                stdout, stderr = proc.communicate()
+            finally:
+                if children is not None:
+                    with self.lock:
+                        children.discard(proc)
+            done["v"] = target if proc.returncode == 0 else 0
         finally:
             if hb:
                 hb.__exit__(None, None, None)
         ended = time.time()
-        logf.write_text(f"$ {' '.join(argv)}\n--- exit {p.returncode}\n--- stderr\n{p.stderr}\n--- stdout (tail)\n"
-                        f"{(p.stdout or '')[-4000:]}\n")
+        logf.write_text(f"$ {' '.join(argv)}\n--- exit {proc.returncode}\n--- stderr\n{stderr}\n--- stdout (tail)\n"
+                        f"{(stdout or '')[-4000:]}\n")
         rec = {"name": name, "job": job, "seed": seed, "progress_check": check, "native_progress": native,
-               "started": started, "ended": ended, "seconds": round(ended - started, 2), "returncode": p.returncode,
+               "started": started, "ended": ended, "seconds": round(ended - started, 2), "returncode": proc.returncode,
                "log": str(logf.relative_to(ROOT)) if logf.is_relative_to(ROOT) else str(logf)}
-        lines = [ln for ln in (p.stdout or "").splitlines() if ln.strip().startswith("{")]
-        if p.returncode != 0 or not lines:
-            rec["error"] = (p.stderr or "")[-2000:]
+        lines = [ln for ln in (stdout or "").splitlines() if ln.strip().startswith("{")]
+        if lines:  # the job's full output, every example included (also when it was stopped at a checkpoint)
+            full = self.out / "jobs" / (safe + ".json")
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(lines[-1] + "\n")
+            rec["output"] = str(full.relative_to(ROOT)) if full.is_relative_to(ROOT) else str(full)
+        if proc.returncode != 0 or not lines:
+            rec["error"] = (stderr or "")[-2000:]
             with self.lock:
                 self.jobs.append(rec)
                 self.seen["errors"] += 1
-            raise JobError(f"{' '.join(argv)} failed (exit {p.returncode}): {(p.stderr or '')[-1500:]}")
+            if self.stopping() and proc.returncode is not None and proc.returncode < 0:
+                with self.lock:
+                    self.cuts += 1
+                raise CheckpointStopped(f"{name} was stopped (signal {-proc.returncode})")
+            raise JobError(f"{' '.join(argv)} failed (exit {proc.returncode}): {(stderr or '')[-1500:]}")
         result = json.loads(lines[-1])
         rec["frozen"] = result.get("frozen")
         rec["calc"] = result.get("calc")
+        if isinstance(result, dict) and result.get("stoppedEarly"):
+            rec["stopped_at_checkpoint"] = result["stoppedEarly"]
+            with self.lock:
+                self.cuts += 1
         with self.lock:
             self.jobs.append(rec)
         return result
 
     def parallel(self, calls: list) -> list[dict]:
         """Runs node_job calls (each a dict of node_job's arguments) on self.processes processes, in order of
-        results; a failed call fails the whole job (never dropped)."""
+        results; a failed call fails the whole job (never dropped). After a checkpoint stop the calls not started
+        are left out (the shared run is then marked cut short, never judged as a full run)."""
+        return [r for _, r in self.parallel_ran(calls)]
+
+    def parallel_ran(self, calls: list) -> list[tuple[dict, dict]]:
+        """As parallel, but each result paired with its call: (call, result) for every call whose job returned a
+        result (finished, or stopped early at a checkpoint with its own result). Calls not started after a stop, or
+        stopped by a signal, are left out."""
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.processes) as ex:
-            futs = [ex.submit(lambda c=c: self.node_job(**c)) for c in calls]
-            return [f.result() for f in futs]
+            futs = [(c, ex.submit(lambda c=c: self.node_job(**c))) for c in calls]
+            out = []
+            for c, f in futs:
+                try:
+                    out.append((c, f.result()))
+                except CheckpointStopped:
+                    continue
+            return out
 
     def py_task(self, name: str, fn):
         """Work done here rather than in a Node job (cargo, the build, the fast suite): heartbeat progress lines
@@ -722,7 +1039,11 @@ class Phase3:
         if key not in self.cache:
             _log(f"  run {key} ...")
             t = time.monotonic()
+            cuts = getattr(self, "cuts", 0)
             self.cache[key] = fn()
+            if getattr(self, "cuts", 0) > cuts:
+                self.cut_runs.add(key)
+                _log(f"  run {key} was cut short at a checkpoint stop")
             _log(f"  run {key} done in {time.monotonic() - t:.0f} s")
         return self.cache[key]
 
@@ -784,11 +1105,16 @@ class Phase3:
                     calls.append({"job": "games", "args": {"games": self.n["games_per_shard"]}, "name": name,
                                   "seed": self.seed_for(name, shard=k), "progress_check": f"3.2/b{batch}/s{k}",
                                   "native": True})
-                parts += self.parallel(calls)
+                got = self.parallel(calls)
+                parts += got
+                if not parts:
+                    raise JobError("the real-game run was stopped at a checkpoint before any batch finished")
                 m = merge_games(parts)
                 with self.lock:
-                    self.seen["mismatches"] += sum(p["attacks"]["mismatches"] for p in parts[-len(calls):])
-                if not self.formal:
+                    self.seen["mismatches"] += sum(p["attacks"]["mismatches"] for p in got)
+                if getattr(self, "ctl", None) is not None:  # 3.12d's cap, judged at the call's checkpoints
+                    self.ctl.cap("3.12d", m["notComputedCapShare"], T["3.12d"]["max_share"])
+                if not self.formal or self.stopping():
                     break
                 pool_done = all(m["pool"]["asAttacker"].get(x) and m["pool"]["asTarget"].get(x) for x in m["poolList"])
                 # 3.2a's attacks, and (merge of U9, U11, U13) 3.4a's turns and 3.3's range samples, all at their counts
@@ -828,10 +1154,11 @@ class Phase3:
             n, chunk = self.n["diff_n"], self.n["diff_chunk"]
             seed = self.seed_for("3.14:diff")
             calls = []
-            gn = self.n["guesses_n"]  # 3.14d: the first guesses_n situations compare every batched spread guess
-            for start in range(0, n, chunk):
+            # 3.14d: guesses_n situations compare every batched spread guess, spread evenly over the chunks
+            starts = list(range(0, n, chunk))
+            spread = spread_guesses(self.n["guesses_n"], [min(chunk, n - s) for s in starts])
+            for start, guesses in zip(starts, spread):
                 size = min(chunk, n - start)
-                guesses = max(0, min(size, gn - start))
                 calls.append({"job": "diff", "args": {"n": size, "start": start, "guesses": guesses},
                               "name": f"3.14:diff/{start}", "seed": seed, "progress_check": f"3.14a/{start}", "native": True})
             parts = self.parallel(calls)
@@ -843,7 +1170,7 @@ class Phase3:
                  "examples": []}
             for c, p in zip(calls, parts):
                 g["situations"] += c["args"]["guesses"]
-                _deep_sum(g, {k: v for k, v in (p.get("guesses") or {}).items()}, cap=20)
+                _deep_sum(g, {k: v for k, v in (p.get("guesses") or {}).items()})
             m["guesses"] = g
             return m
         return self.shared("diff", fn)
@@ -853,11 +1180,12 @@ class Phase3:
         def fn():
             n, chunk = self.n["speed_n"], self.n["speed_chunk"]
             seed = self.seed_for("3.4c:speeddiff")
-            gn = self.n["speed_guesses_n"]
+            starts = list(range(0, n, chunk))
+            spread = spread_guesses(self.n["speed_guesses_n"], [min(chunk, n - s) for s in starts])
             calls = []
-            for start in range(0, n, chunk):
+            for start, guesses in zip(starts, spread):
                 size = min(chunk, n - start)
-                calls.append({"job": "speeddiff", "args": {"n": size, "start": start, "guesses": max(0, min(size, gn - start))},
+                calls.append({"job": "speeddiff", "args": {"n": size, "start": start, "guesses": guesses},
                               "name": f"3.4c:speeddiff/{start}", "seed": seed, "progress_check": f"3.4c/{start}",
                               "native": True})
             parts = self.parallel(calls)
@@ -889,17 +1217,29 @@ class Phase3:
                 dump = dumps / f"narrow-s{k}.jsonl"
                 calls.append({"job": "narrow", "args": {"games": min(per, total - k * per), "dumpPath": dump}, "name": name,
                               "seed": self.seed_for(name, shard=k), "progress_check": f"3.11/s{k}", "native": True})
-            parts = self.parallel(calls)
+            ran = self.parallel_ran(calls)
+            if not ran:  # the stop came before any narrowing shard returned: nothing to judge (not a failure)
+                raise CheckpointStopped("no narrowing shard returned a result before the stop")
+            parts = [r for _, r in ran]
             m = merge_narrow(parts)
             with self.lock:
                 self.seen["mismatches"] += (m["truthRuledOut"] + m["refMismatch"] + m["bucketValues"]["mismatches"] +
                                             m["speedValues"]["mismatches"] + m["probabilities"]["mismatches"] +
                                             m["orderRef"]["mismatches"] + m["orderPriority"]["mismatches"])
-            # 3.16b: the independent recompute over every dumped probability
+            # 3.16b: the independent recompute over every dumped probability, of exactly the shards whose results are
+            # merged above (so its record count is comparable with their probabilities compared). After a stop the
+            # shards never started (or stopped by a signal, with no result) are left out of both; a shard that
+            # returned a result must have its dump, or it is a real error (verify round 1: the stop path read the
+            # dumps of every planned shard, FileNotFoundError on shard 102 of 200)
             from vespasian.calc import probcheck
 
+            for c, _ in ran:
+                if not Path(c["args"]["dumpPath"]).exists():
+                    raise JobError(f"{c['name']} returned a result but its dump {c['args']['dumpPath']} is missing")
+            m["probcheck_shards"] = len(ran)
+
             def records():
-                for c in calls:
+                for c, _ in ran:
                     with Path(c["args"]["dumpPath"]).open(encoding="utf-8") as f:
                         for line in f:
                             if line.strip():
@@ -969,7 +1309,7 @@ class Phase3:
                     out[k] += p[k]
                 for k in ("fromJSON", "toJSON"):
                     out["copies"][k] += p["copies"][k]
-                out["differing"] += p["differing"][: max(0, 20 - len(out["differing"]))]
+                out["differing"] += p["differing"][: max(0, EXAMPLES_CAP - len(out["differing"]))]
             with self.lock:
                 self.seen["mismatches"] += out["games"] - out["identical"]
             return out
@@ -994,7 +1334,7 @@ class Phase3:
         def fn():
             parts = self._sharded("statecheck", "checks", self.n["state_checks"], "3.6a")
             out = {"checks": sum(p["checks"] for p in parts), "unchanged": sum(p["unchanged"] for p in parts),
-                   "changed": [x for p in parts for x in p["changed"]][:20], "shards": len(parts)}
+                   "changed": [x for p in parts for x in p["changed"]][:EXAMPLES_CAP], "shards": len(parts)}
             with self.lock:
                 self.seen["mismatches"] += out["checks"] - out["unchanged"]
             return out
@@ -1018,6 +1358,8 @@ class Phase3:
                                                                  "common": self.n["det_common"]},
                                   "name": f"3.17c:determinism/r{r}/w{k}", "seed": seed,
                                   "progress_check": f"3.17c/r{r}/w{k}", "native": True})
+                if self.stopping():
+                    break
                 for k, p in enumerate(self.parallel(calls)):
                     out["digests"].setdefault(str(p["share"]), []).append({"run": r, "worker": k, "pid": p["pid"],
                                                                            "decisions": p["decisions"], "digest": p["digest"]})
@@ -1072,7 +1414,7 @@ class Phase3:
         reg = seedlib.SeedRegister(REGISTER)
         used = {self.run_seed, *self.seeds.values()}
         if self.formal:
-            taken = reg.used_all() | fast_test_seeds()
+            taken = used_seeds()
             overlap = sorted(used & taken)
             ok = len(overlap) <= T["3.0b"]["max_overlap"]
             return _res(ok, {"run_seed": self.run_seed, "seeds": self.seeds, "overlap": overlap,
@@ -1085,22 +1427,13 @@ class Phase3:
                     {"seeds": len(used)})
 
     def c_3_0c(self):
-        lines = read_progress(self.progress)
-        long_s = T["3.0c"]["long_run_s"]
-        gap = T["3.0c"]["max_gap_s"]
-        checked, bad = [], []
-        for j in self.jobs:
-            if j["seconds"] <= long_s:
-                continue
-            mine = [x for x in lines if x.get("check") == j["progress_check"] and x.get("run_seed") == j["seed"]
-                    and j["started"] - 5 <= float(x.get("time", 0)) <= j["ended"] + 5]
-            ok, reasons = watched_window(mine, j["started"], j["ended"], gap)
-            checked.append({"job": j["name"], "seconds": j["seconds"], "lines": len(mine), "ok": ok})
-            if not ok:
-                bad.append({"job": j["name"], "reasons": reasons})
-        return _res(not bad, {"long_jobs": checked, "failed": bad, "progress_file": str(self.progress),
-                              "note": None if checked else "no job of this call ran longer than 300 s"},
-                    {"long_jobs": len(checked)})
+        jobs = [j for j in self.jobs if j["seconds"] > T["3.0c"]["long_run_s"]]
+        asleep = []
+        if jobs:
+            lo, hi = min(j["started"] for j in jobs), max(j["ended"] for j in jobs)
+            asleep = [(s, e) for s, e in asleep_intervals(pmset_log()) if e >= lo and s <= hi]
+        ok, measured, counts = score_3_0c(self.jobs, self.progress, asleep)
+        return _res(ok, measured, counts)
 
     def c_3_0d(self):
         comparing = [j for j in self.jobs if j["job"] in ("scenarios", "games", "typechart", "diff", "state", "speeddiff",
@@ -1821,7 +2154,7 @@ def _blank(cid: str) -> dict:
 
 
 def _summary(checks: dict) -> dict:
-    by = {s: [c for c, x in checks.items() if x["status"] == s] for s in ("pass", "fail", "error", "not_run")}
+    by = {s: [c for c, x in checks.items() if x["status"] == s] for s in ("pass", "fail", "error", "not_run", "stopped")}
     not_built = [c for c, x in checks.items() if x.get("status") == "fail" and x.get("not_built")]
     stop = []
     for c, x in checks.items():
@@ -1833,6 +2166,7 @@ def _summary(checks: dict) -> dict:
         stop.append(f"3.12d: 'not computed' share {d12['share_toward_cap']:.4%} is over 1%")
     return {"pass": len(by["pass"]), "fail": len(by["fail"]), "error": len(by["error"]), "not_run": len(by["not_run"]),
             "failed": by["fail"], "errors": by["error"], "not_run_ids": by["not_run"], "not_built": not_built,
+            "stopped": by["stopped"],
             "stop_and_ask": stop,
             "all_pass": all(checks[c]["status"] == "pass" for c in manifestlib.REQUIRED_CHECKS if c in checks)}
 
@@ -1878,8 +2212,25 @@ def parse_only(only) -> list[str] | None:
 
 def _order(todo: list[str]) -> list[str]:
     first = [c for c in FIRST if c in todo]
+    timed = [c for c in TIMED_LAST if c in todo]
     last = [c for c in LAST if c in todo]
-    return first + [c for c in todo if c not in first and c not in last] + last
+    return first + [c for c in todo if c not in first and c not in timed and c not in last] + timed + last
+
+
+def _gate_3_7(v: dict, order: list[str], b: dict) -> str | None:
+    """Why 3.7 may not run now, or None: every check before it in this call passed (status pass), and the build on
+    disk and in the addon is still the call's build (user decision 2026-12-16: 3.7 once at the end, after every other
+    check has passed, on the same build)."""
+    before = order[: order.index(COOL_CHECK)]
+    bad = [c for c in before if v["checks"][c]["status"] != "pass"]
+    if bad:
+        return (f"3.7 runs only after every other check of the call has passed (user decision 2026-12-16); not "
+                f"passed: {', '.join(bad)}")
+    now = build_state()
+    if now.get("source_hash") != b["source_hash"] or now.get("addon_hash") != b["source_hash"]:
+        return (f"3.7 runs only on the call's own build {b['source_hash'][:16]}...; the source tree is now "
+                f"{str(now.get('source_hash'))[:16]}... and the addon {str(now.get('addon_hash'))[:16]}...")
+    return None
 
 
 def _review_text(v: dict, n: int, hours: float, running: str | None, progress: Path = PROGRESS) -> str:
@@ -2112,7 +2463,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
         if run_seed is None:
             run_seed = seedlib.fresh_run_seed()
         try:
-            seedlib.check_fresh(run_seed, reg, fixed=fast_test_seeds())
+            seedlib.check_fresh(run_seed, reg, fixed=fast_test_seeds() | seedlib.SeedRegister(HUNT_REGISTER).used_all())
         except seedlib.SeedReused as e:
             raise Refused(f"3.0b: {e}") from e
         # the preflight gate: refuse to start if a check that is judged in minutes would fail (nothing recorded)
@@ -2146,12 +2497,20 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
     order = _order(todo)
     run_ids: list[str] = []
     state = {"running": None}
+    # the checkpoint stop of a formal call (user decision 2026-12-16; vespasian/verify/checkpoint.py)
+    stop_file = out / STOP_FILE_NAME
+    stop_file.unlink(missing_ok=True)
+    ctl = Checkpoints(p3.progress, stop_file) if formal else None
+    p3.ctl, p3.stop_file = ctl, stop_file
+    term: dict = {"at": None}
 
     def save():
         v["seeds"] = dict(p3.seeds)
         v["jobs"] = _jsonable(p3.jobs)
         v["summary"] = _summary(v["checks"])
         v["summary"]["this_call"] = {"ran": run_ids, "passed": [c for c in run_ids if v["checks"][c]["status"] == "pass"]}
+        if ctl is not None:
+            v["checkpoints"] = _jsonable(ctl.summary())
         _write(v, path)
 
     _log(f"{'FORMAL' if formal else 'development'} call, run seed {run_seed}, build {b['source_hash'][:12]}..., "
@@ -2159,11 +2518,74 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
     save()
     call_hb = Heartbeat(p3.progress, "verify phase-3", run_seed, len(order), b["source_hash"], done_fn=lambda: len(run_ids),
                         counts_fn=lambda: (p3.seen["mismatches"], p3.seen["errors"]))
-    with call_hb, Reviewer(v, out, formal, state):
-        for cid in order:
+    quiet = contextlib.ExitStack()  # runs/QUIET-3.7 while 3.7 waits to start cool and runs (formal calls)
+    if ctl is not None:
+        ctl.start()
+
+    def on_term(signum, frame):
+        """SIGTERM (or Ctrl-C): the stop file ends every running harness at its next progress update, each returning
+        its full output so far; the checks record it and the call saves verify.json and ends. Whatever has not ended
+        after TERM_GRACE_S is killed, after one more save."""
+        if term["at"]:
+            return
+        term["at"] = _now()
+        term["signal"] = int(signum)
+        with contextlib.suppress(OSError):
+            stop_file.write_text(json.dumps({"reason": f"signal {signum}", "at": term["at"]}) + "\n")
+        _log(f"signal {signum}: stopping the running harnesses (their output is kept); then verify.json is saved")
+
+        def hard():
+            time.sleep(TERM_GRACE_S)
+            with contextlib.suppress(Exception):
+                for c in list(p3.children):
+                    c.kill()
+                v["stopped_by_signal"] = dict(term, note=f"killed after {TERM_GRACE_S} s")
+                save()
+            os._exit(143)
+        threading.Thread(target=hard, daemon=True).start()
+
+    old_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        for s in (signal.SIGTERM, signal.SIGINT):
+            old_handlers[s] = signal.signal(s, on_term)
+    with call_hb, Reviewer(v, out, formal, state), quiet:
+        for i, cid in enumerate(order):
             state["running"] = cid
+            if term["at"]:  # stopped by a signal: nothing more runs
+                for rest in order[i:]:
+                    v["checks"][rest]["note"] = f"not run: the call was stopped by signal {term['signal']} at {term['at']}"
+                _log(f"STOPPED by signal {term['signal']}; {len(order) - i} checks not run")
+                break
+            if ctl is not None and ctl.poll() is not None:  # stopped at a checkpoint: nothing more runs
+                st = ctl.stopped
+                for rest in order[i:]:
+                    v["checks"][rest]["note"] = (f"not run: the call stopped at the {st['checkpoint']:,}-situation "
+                                                 f"checkpoint ({'; '.join(st['reasons'])[:500]})")
+                _log(f"STOPPED at the {st['checkpoint']:,}-situation checkpoint ({st['total']:,} situations): "
+                     f"{'; '.join(st['reasons'])[:500]}; {len(order) - i} checks not run")
+                break
+            if formal and cid == COOL_CHECK:
+                why = _gate_3_7(v, order, b)
+                if why is not None:
+                    rec = _blank(cid)
+                    rec.update(note=f"not run: {why}", run_seed=run_seed, build_hash=b["source_hash"])
+                    v["checks"][cid] = rec
+                    if "3.18" in order[i + 1:]:
+                        v["checks"]["3.18"]["note"] = "not run: it is decided by 3.7, which did not run"
+                    _log(f"{cid}: NOT RUN ({why})")
+                    save()
+                    continue
+            if cid == "3.18" and v["checks"].get(COOL_CHECK, {}).get("status") == "not_run" and COOL_CHECK in order:
+                continue
+            cool = None
+            if formal and cid == COOL_CHECK:
+                quiet.enter_context(quiet_marker(QUIET, run_seed, f"verify phase-3 {cid}: waiting to start cool, "
+                                                                  "then the timed run; pause other heavy work"))
+                cool = wait_until_cool(p3.progress, run_seed, b["source_hash"])
             rec = _blank(cid)
             rec.update(started=_now(), formal=formal, run_seed=run_seed, build_hash=b["source_hash"])
+            if cool is not None:
+                rec["start_conditions"] = _jsonable(cool)
             _log(f"{cid} {TITLES[cid]}")
             t0 = time.monotonic()
             log = out / "env" / f"{cid}.jsonl"
@@ -2180,6 +2602,8 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
                 if r.get("note"):
                     rec["note"] = r["note"]
                     _log(f"  {cid}: {r['note']}")
+            except CheckpointStopped as e:  # its shared run had nothing to judge before the stop: not run in full
+                rec.update(status="stopped", note=f"stopped: {e}; not judged and not an attempt")
             except Exception as e:  # recorded as an error; the other checks still run
                 rec.update(status="error", error=f"{type(e).__name__}: {e}", traceback=traceback.format_exc()[-4000:])
             rec["seeds"] = {"run_seed": run_seed, **{k: p3.seeds[k] for k in p3.seeds if k not in before},
@@ -2189,18 +2613,39 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
             rec["seconds"] = round(time.monotonic() - t0, 2)
             if rec.get("not_built"):
                 rec["formal"] = False
+            cut = sorted(p3.used & p3.cut_runs)
+            if cut:  # judged on a run cut short at a checkpoint stop: a failure only if it shows a problem itself
+                rec["cut_short"] = cut
+                real = [x for x in problemslib.problems_of(cid, rec) if x["kind"] in ("mismatch", "error", "cap")]
+                if rec["status"] == "pass" or (rec["status"] == "fail" and not real):
+                    rec["judged_status"] = rec["status"]
+                    rec["status"] = "stopped"
+                    rec["note"] = (f"cut short at the checkpoint stop ({', '.join(cut)}); not judged as a full run "
+                                   "and not an attempt")
+            rec["problems"] = _jsonable(problemslib.problems_of(cid, rec)) if rec["status"] in ("fail", "error") else []
             v["checks"][cid] = rec
             run_ids.append(cid)
-            if formal and not rec.get("not_built"):
+            if ctl is not None and rec["status"] in ("fail", "error"):
+                ctl.arm(f"{cid}: {rec['status']}")
+            if formal and not rec.get("not_built") and rec["status"] in ("pass", "fail", "error"):
                 record_attempt(cid, rec)
             flag = " [NOT BUILT YET]" if rec.get("not_built") else ""
             _log(f"{cid}: {rec['status'].upper()}{flag} ({rec['seconds']} s)" + (f" [{rec['error']}]" if rec.get("error") else ""))
             save()
+            quiet.close()  # removes runs/QUIET-3.7 once 3.7 is recorded (nothing to do for any other check)
         state["running"] = None
+    for s, h in old_handlers.items():
+        signal.signal(s, h)
+    if ctl is not None:
+        ctl.close()
+        v["stopped_at_checkpoint"] = _jsonable(ctl.stopped)
+    if term["at"]:
+        v["stopped_by_signal"] = dict(term)
+    stop_file.unlink(missing_ok=True)
     v["finished"] = _now()
     v["env"]["end"] = snapshot()
     save()
-    code = 0 if run_ids and all(v["checks"][c]["status"] == "pass" for c in run_ids) else 1
+    code = 0 if run_ids and all(v["checks"][c]["status"] == "pass" for c in run_ids) and len(run_ids) == len(order) else 1
     return v, code
 
 
@@ -2254,3 +2699,34 @@ def bot(out_dir=None) -> tuple[dict, int]:
     v["checks"]["3.8"] = rec
     _write(v, path)
     return {"3.8": rec}, 1
+
+
+def rescore_3_0c(out_dir: Path | str, pmset_text: str | None = None) -> dict:
+    """Re-scores 3.0c of a finished call from its saved verify.json, progress file and the Mac's power log, leaving
+    out time the Mac was asleep (user decision 2026-12-19). Keeps the call's verify.json as
+    verify.before-3.0c-rescore.json, saves the power-log lines used as pmset-sleepwake.txt, and updates only 3.0c,
+    the summary and a 'rescored' record. Writes no manifest. Returns the new 3.0c entry."""
+    out = Path(out_dir)
+    vj = out / "verify.json"
+    v = json.loads(vj.read_text())
+    keep = out / "verify.before-3.0c-rescore.json"
+    if not keep.exists():
+        keep.write_text(vj.read_text())
+    text = pmset_log() if pmset_text is None else pmset_text
+    long_jobs = [j for j in v["jobs"] if j["seconds"] > T["3.0c"]["long_run_s"]]
+    lo, hi = min(j["started"] for j in long_jobs), max(j["ended"] for j in long_jobs)
+    asleep = [(s, e) for s, e in asleep_intervals(text) if e >= lo and s <= hi]
+    (out / "pmset-sleepwake.txt").write_text("".join(ln + "\n" for ln in text.splitlines()
+                                                     if _PMSET_EVENT.match(ln.strip())))
+    ok, measured, counts = score_3_0c(v["jobs"], out / "progress.jsonl", asleep)
+    c = v["checks"]["3.0c"]
+    before = {"status": c["status"], "failed_jobs": len(c["measured"].get("failed", []))}
+    c.update({"status": "pass" if ok else "fail", "measured": measured, "counts": counts,
+              "problems": [] if ok else c.get("problems", [])})
+    c["rescored"] = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "before": before,
+                     "why": "time the Mac was asleep left out of watch gaps (user decision 2026-12-19, decisions.md "
+                            "\"3.0c leaves out time the Mac was asleep\")",
+                     "asleep_intervals": len(asleep)}
+    v["summary"] = _summary(v["checks"])
+    vj.write_text(json.dumps(v, indent=1) + "\n")
+    return c

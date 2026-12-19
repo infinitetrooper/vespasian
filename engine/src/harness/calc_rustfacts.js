@@ -102,6 +102,7 @@ function run({games, seed, calculator = null, progress = null} = {}) {
 	const tally = newTally();
 	const t0 = performance.now();
 	let last = t0;
+	let played = games; // games played (fewer when stopped early)
 	for (let gi = 0; gi < games; gi++) {
 		const a = rng.int(pool.length);
 		let b = rng.int(pool.length - 1);
@@ -118,13 +119,17 @@ function run({games, seed, calculator = null, progress = null} = {}) {
 			g.choose(side, legal.actions[rng.int(legal.actions.length)].choice);
 		}
 		if (ing.errors) mismatch(tally, 'narrowing error', {gameId: g.gameId, error: String(ing.lastError)});
-		if (progress && performance.now() - last > 60000) {
+		// checkpoint stop (formal calls and hunt slices): a mismatch is reported at once, and progress returning true ends the run here
+		if (progress && (tally.mismatches > 0 || performance.now() - last > 60000)) {
 			last = performance.now();
-			progress({games: gi + 1, decisions: tally.decisions, mismatches: tally.mismatches});
+			if (progress({games: gi + 1, decisions: tally.decisions, mismatches: tally.mismatches}) === true) {
+				played = gi + 1;
+				break;
+			}
 		}
 	}
 	const {seenWhatIf, ...rest} = tally;
-	return {...rest, games, seed, seconds: (performance.now() - t0) / 1000};
+	return {...rest, games: played, seed, seconds: (performance.now() - t0) / 1000};
 }
 
 module.exports = {compareDecision, run, newTally};

@@ -217,11 +217,12 @@ function run({checks = 10000, seed, perPosition = 6, progressPath = null, progre
 			if (!liveRead && JSON.stringify(b.toJSON()) === before) out.liveUnchanged++;
 		}
 	}
-	while (out.checks < checks) {
+	const halted = () => !!(prog && prog.stopped); // checkpoint stop (formal calls and hunt slices; progress.js)
+	while (out.checks < checks && !halted()) {
 		const g = new Game({gameId: `ref${out.games}`, seed: rng.u32(), teams: {p1: src.next(), p2: src.next()}});
 		const bots = {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 		let lastTurn = -1;
-		while (!g.ended && out.checks < checks) {
+		while (!g.ended && out.checks < checks && !halted()) {
 			const b = g.battle;
 			if (b.turn !== lastTurn && b.turn >= 1 && g.waiting().length === 2) {
 				lastTurn = b.turn;
@@ -247,6 +248,7 @@ function run({checks = 10000, seed, perPosition = 6, progressPath = null, progre
 					if (out.checks >= checks) break;
 					oneCheck(g, ref, snap, q);
 					if (prog) prog.update(out.checks, {mismatches: bad(), errors: out.errors});
+					if (halted()) break;
 				}
 			}
 			for (const side of g.waiting()) {

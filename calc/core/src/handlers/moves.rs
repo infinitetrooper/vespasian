@@ -311,6 +311,11 @@ pub static PORTED: &[Ported] = &[
         handler: "Moves.electrify.condition.onModifyType; onTryHit (fails the move only)", reads: &["mon.volatiles:electrify"] },
     Ported { kind: "move", id: "throatchop", events: &["condition.onModifyMove"], file: MOVES,
         handler: "Moves.throatchop.condition.onModifyMove (a sound move cannot be used)", reads: &["mon.volatiles:throatchop"] },
+    // added after formal run 2 (3.2 seed 2212249900): the Heal Block move is not in the Champions data, but Psychic
+    // Noise gives its volatile (calc_gen.js givenConditionIds)
+    Ported { kind: "move", id: "healblock", events: &["condition.onModifyMove"], file: MOVES,
+        handler: "Moves.healblock.condition.onModifyMove (a move with the heal flag cannot be used: Recover, Drain Punch, ...)",
+        reads: &["mon.volatiles:healblock"] },
     Ported { kind: "move", id: "substitute", events: &["condition.onTryPrimaryHit", "onTryHit"], file: MOVES,
         handler: "Moves.substitute.condition.onTryPrimaryHit (its own getDamage: Final Gambit's user faints; recoil, drain, Beat Up and Air Balloon 'not computed'); onTryHit (fails the move only)",
         reads: &["mon.volatiles:substitute", "mon.item", "mon.hp"] },
@@ -402,7 +407,6 @@ pub const CAUSE_TARGET_HP: &str = "the target's exact HP is not in the input";
 pub const CAUSE_WILL_MOVE: &str = "whether the target still moves this turn is not in the input";
 pub const CAUSE_SUB_RECOIL: &str =
     "a hit into a Substitute with recoil or drain: the recoil or healing from Substitute's own damage roll comes before the value";
-pub const CAUSE_SUB_BEAT_UP: &str = "Beat Up into a Substitute: Substitute's own damage roll uses up one more ally";
 pub const CAUSE_SUB_BALLOON: &str = "a hit into a Substitute while the target holds an Air Balloon: Substitute's own hit pops it first";
 /// Added at the U6-U8 merge: Substitute's own getDamage (TryPrimaryHit) can break the Substitute, and the value's
 /// getDamage then sees no Substitute; the Substitute's HP is not in the input.
@@ -701,9 +705,15 @@ pub fn modify_type_event(ctx: &mut Ctx) {
     }
 }
 
-/// The ModifyMove event's move handlers: Throat Chop's volatile stops a sound move (false: it cannot be used).
+/// The ModifyMove event's move handlers: Throat Chop's volatile stops a sound move, Heal Block's volatile a move
+/// with the heal flag (`if (move.flags['heal'] && !move.isZ && !move.isMax) return false;` Z and Max moves are not
+/// in Champions) (false: it cannot be used). Either one returning false ends the event, so their order does not
+/// matter.
 pub fn modify_move_event(ctx: &mut Ctx) -> bool {
-    !(has_volatile(ctx.attacker, ids::THROATCHOP) && ctx.mv.flags & move_flags::SOUND != 0)
+    if has_volatile(ctx.attacker, ids::THROATCHOP) && ctx.mv.flags & move_flags::SOUND != 0 {
+        return false;
+    }
+    !(has_volatile(ctx.attacker, ids::HEALBLOCK) && ctx.mv.flags & move_flags::HEAL != 0)
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -891,6 +901,29 @@ pub fn try_hit_protect(ctx: &Ctx) -> Result<Option<Input>, String> {
                         let d = ((mx as f64 / 8.0).floor() as i32).max(1);
                         am.hp = Some((h - d).max(0));
                     }
+                } else if let (None, Some(p)) = (am.hp, am.hp_percent) {
+                    // The exact HP is not in the input (the opponent's attacker): only the HP shown,
+                    // p = floor(100 hp / maxhp), at least 1 while standing. Found by formal run formal-r5 (3.14d with
+                    // 3.14a, seed 554975074, situation 738252): the shield's 1/8 never reached the HP shown, so an
+                    // attacker it knocks out kept its No Guard (and Fairy Aura, Steely Spirit...) and an attacker it
+                    // takes to a third of its HP or less missed Blaze. Every species in the data has a max HP of 8 or
+                    // more, so the 1/8 is floor(maxhp / 8), at most maxhp / 8.
+                    //   p <= 11: hp < 0.12 maxhp, so hp <= floor(maxhp / 8): it faints at every HP the percentage
+                    //            allows (shown 0: `!!pokemon.hp` is false);
+                    //   p == 12: it faints at some of them and not at others: not computed (the attacker's HP);
+                    //   p >= 13: hp >= 0.13 maxhp > maxhp / 8: it keeps HP. The only other reader of the HP shown is
+                    //            `hp <= maxhp / 3` (Blaze and the like), which p <= 32 (true) and p >= 46 (false,
+                    //            hp - maxhp / 8 >= 0.335 maxhp) decide the same before and after; for 34..45 it is
+                    //            no longer decided, so 33, the value that reader refuses to decide on.
+                    if p > 0 && !plant(828) {
+                        if p <= 11 {
+                            am.hp_percent = Some(0);
+                        } else if p == 12 {
+                            return Err(CAUSE_ATTACKER_HP.to_string());
+                        } else if (34..=45).contains(&p) {
+                            am.hp_percent = Some(33);
+                        }
+                    }
                 }
             } else {
                 // Baneful Bunker: source.trySetStatus('psn', target) (the attacker's status after ModifyMove: a
@@ -963,9 +996,8 @@ pub fn after_try_hit(ctx: &mut Ctx, changed: Option<Input>) -> Result<Option<Cha
         if RECOIL_OR_DRAIN.binary_search(&id.0).is_ok() {
             return Err(CAUSE_SUB_RECOIL.to_string());
         }
-        if id == ids::BEATUP {
-            return Err(CAUSE_SUB_BEAT_UP.to_string());
-        }
+        // Beat Up: no cause here (bug hunt round 2). Showdown's hit k reads ally k-1 whether or not a Substitute
+        // takes it: Substitute's own getDamage is that hit, and no second getDamage follows for the target.
         if t.item == ids::AIRBALLOON {
             return Err(CAUSE_SUB_BALLOON.to_string());
         }

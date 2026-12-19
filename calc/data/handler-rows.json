@@ -2012,6 +2012,13 @@
   },
   {
    "kind": "move",
+   "id": "healblock",
+   "events": [
+    "condition.onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
    "id": "healingwish",
    "events": [
     "onTryHit"

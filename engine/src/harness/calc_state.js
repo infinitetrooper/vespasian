@@ -429,7 +429,8 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 			example({type: 'round trip changed the live battle', gameId: g.gameId, side, turn: b.turn});
 		}
 	}
-	for (let gi = 0; out.points < points; gi++) {
+	const halted = () => !!(prog && prog.stopped); // checkpoint stop (formal calls and hunt slices; progress.js)
+	for (let gi = 0; out.points < points && !halted(); gi++) {
 		const gameSeed = rng.u32(), t1 = teams.next(), t2 = teams.next();
 		const source = sources[gi % sources.length];
 		const botSeed = rng.u32();
@@ -437,10 +438,10 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 		const g = new Game({gameId: `st${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		const bots = makeBots(source, new Rng(botSeed));
 		out.games++;
-		while (!g.ended && out.points < points) {
+		while (!g.ended && out.points < points && !halted()) {
 			for (const side of g.waiting()) {
 				const legal = g.legal(side);
-				if (legal.actions.length > 1 && out.points < points) {
+				if (legal.actions.length > 1 && out.points < points && !halted()) {
 					try {
 						onePoint(g, side, legal.kind === 'preview' ? 'preview' : (legal.kind === 'move' ? 'move' : 'switch'));
 					} catch (e) {

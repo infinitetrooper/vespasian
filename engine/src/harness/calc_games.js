@@ -548,9 +548,20 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 			}
 		}
 		if (prog) {
-			const s = tally.summary;
-			prog.update(gi + 1, {mismatches: s.mismatches + speedMismatches(), errors: s.errors + s.uncounted + sp.errors});
+			prog.update(gi + 1, progressCounts());
+			if (prog.stopped) break; // checkpoint stop (formal calls and hunt slices): the summary below covers the games played
 		}
+	}
+	/** The progress line's counts: every quantity a zero-tolerance check of this run needs at 0 (3.2a-c, 3.3,
+	 *  3.4a/b, 3.5a/b/d, 3.9b), so a watcher sees the first one at once, and `situations`: the attacks compared or
+	 *  marked so far (the formal call's 100,000-situation checkpoints count these, not games). */
+	function progressCounts() {
+		const s = tally.summary;
+		const d = dealtTally.summary;
+		const wi = Object.values(whatif).reduce((n, w) => n + w.mismatches, 0);
+		return {mismatches: s.mismatches + speedMismatches() + d.mismatches + (among.compared - among.among) + acc.mismatches +
+			ranges.notContained + ko.certainButSurvived + ko.impossibleButFainted + wi,
+		errors: s.errors + s.uncounted + sp.errors + d.uncounted, situations: s.compared + s.notComputed};
 	}
 	/** 3.9b (U10): at a decision, the deciding player's what-if facts (exact: true spreads), a sample compared. */
 	function whatIfSample(g, side) {
@@ -598,7 +609,8 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 		return sp.mismatches + ord.mismatches + ord.priorityMismatches + ord.live.mismatches + ord.fractional.mismatches;
 	}
 	const s = tally.summary;
-	if (prog) prog.close(games, {mismatches: s.mismatches + speedMismatches(), errors: s.errors + s.uncounted + sp.errors});
+	const played = prog && prog.stopped ? prog.stopped.done : games;
+	if (prog) prog.close(played, progressCounts());
 	const speed = {compared: sp.compared, mismatches: sp.mismatches, notComputed: sp.notComputed, notComputedCauses: sp.notComputedCauses,
 		errors: sp.errors, turns: sp.turns.size, examples: sp.examples};
 	const speedPassed = sp.compared > 0 && sp.errors === 0 && speedMismatches() === 0;
@@ -617,7 +629,7 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 	const whatifPassed = wiErrors === 0 && Object.values(whatif).every(w => w.mismatches === 0) &&
 		Object.values(whatif).some(w => w.compared > 0);
 	return {
-		games, attacks, attacksPassed,
+		games: played, attacks, attacksPassed,
 		dealt: {compared: d.compared, mismatches: d.mismatches, uncounted: d.uncounted, examples: d.examples},
 		ranges: rangeSummary(ranges), speed, order: ord, speedPassed, ko,
 		accuracy: {compared: acc.compared, mismatches: acc.mismatches, examples: acc.examples}, whatif, whatifErrors: wiErrors, pool,
@@ -633,6 +645,39 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 			NOT_BUILT.length === 0,
 		teams: teams.stats,
 	};
+}
+
+/**
+ * Debugging and tests (added after formal run 2): play game `gi` of a run with this seed again, exactly as runSync
+ * plays it (the same teams, game seed and bots; the earlier games are skipped, their draws taken), with hooks:
+ * onAction(battle, action, game) before each action Showdown runs, onDecision(game, side) before each decision.
+ * Returns the finished Game. runSync's checks only read the battle (they verify it), so the game is the same.
+ */
+function replayGame(seed, gi, {onAction = null, onDecision = null} = {}) {
+	const rng = new Rng(seed);
+	const teams = new Teams3({seed: rng.u32()});
+	const sources = ['random', 'maxdamage'];
+	for (let i = 0; i <= gi; i++) {
+		const gameSeed = rng.u32();
+		const t1 = teams.next(), t2 = teams.next();
+		const bots = makeBots(sources[i % sources.length], new Rng(rng.u32()));
+		if (i < gi) continue;
+		const g = new Game({gameId: `cg${i}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
+		const orig = g.battle.runAction;
+		g.battle.runAction = function (action) {
+			if (onAction) onAction(this, action, g);
+			return orig.call(this, action);
+		};
+		while (!g.ended) {
+			for (const side of g.waiting()) {
+				if (onDecision) onDecision(g, side);
+				decide(g, side, bots[side]);
+				if (g.ended) break;
+			}
+		}
+		return g;
+	}
+	return null;
 }
 
 /** 3.3 (U11): the range samples' summary (median width: information only). */
@@ -707,4 +752,4 @@ function typechartCheck({calculator = 'verify'} = {}) {
 	return {pairs, mismatches, defenders: defenders.length, moves, examples};
 }
 
-module.exports = {run, typechartCheck, NOT_BUILT};
+module.exports = {run, typechartCheck, NOT_BUILT, replayGame};

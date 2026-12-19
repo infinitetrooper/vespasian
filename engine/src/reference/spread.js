@@ -15,6 +15,8 @@
 // recorded (`reads`: 'storedStats.atk', 'baseStoredStats.spe', 'hp', 'maxhp', 'baseMaxhp', 'speed',
 // 'set.nature', 'set.evs.hp', ...): two guesses equal on every recorded field give the computation the same
 // answer, because the copies differ in nothing else (the harnesses use this to compute each distinct case once).
+// `readValues` (Map) keeps each field's value at its first read, so a harness can check that the values it keys a
+// case by are the ones the copy read (a forme change rewrites the stored stats from another forme's base stats).
 //
 //   setSpread(battle, pokemon, {nature, evs} | {stats}, {hp}) -> the stats set (hp atk def spa spd spe)
 //   spreadStats(battle, species, {nature, evs}) -> [6]   Showdown's own stats for a spread (no battle change)
@@ -105,7 +107,7 @@ function setSpread(battle, p, guess, {hp} = {}) {
  * compared with other Speeds (handler order: resolvePriority, speedSort, comparePriority), so its read is recorded
  * as 'speed' and keyed by its order against every other Pokémon's (RefCases).
  */
-function trackReads(p, reads, battle = null) {
+function trackReads(p, reads, battle = null, values = null) {
 	let truth = 0, logging = 0;
 	if (battle) {
 		// battle.add / addSplit only write log lines (the copy has no log and sends nothing): reads made while a line
@@ -135,11 +137,16 @@ function trackReads(p, reads, battle = null) {
 			}
 		}
 	}
+	// values: the value each field had when it was first read (RefCases checks its key against them)
+	const note = (f, v) => {
+		reads.add(f);
+		if (values && !values.has(f)) values.set(f, v);
+	};
 	const watchObj = (obj, prefix) => {
 		for (const k of Object.keys(obj)) {
 			let v = obj[k];
 			Object.defineProperty(obj, k, {
-				get() { if (!logging) reads.add(`${prefix}.${k}`); return v; },
+				get() { if (!logging) note(`${prefix}.${k}`, v); return v; },
 				set(x) { v = x; },
 				enumerable: true, configurable: true,
 			});
@@ -153,7 +160,13 @@ function trackReads(p, reads, battle = null) {
 		if (d && d.get) continue; // Pokemon.speed out of date (setSpread): any read throws already
 		let v = p[k];
 		Object.defineProperty(p, k, {
-			get() { if (!logging) reads.add(k === 'hp' && truth > 0 ? 'hp>0' : k); return v; },
+			get() {
+				if (!logging) {
+					const f = k === 'hp' && truth > 0 ? 'hp>0' : k;
+					note(f, f === 'hp>0' ? (v > 0 ? 1 : 0) : v);
+				}
+				return v;
+			},
 			set(x) { v = x; },
 			enumerable: true, configurable: true,
 		});
@@ -162,7 +175,7 @@ function trackReads(p, reads, battle = null) {
 	// its reads are not of the guess any more, so it is left unwatched
 	let nature = p.set.nature;
 	Object.defineProperty(p.set, 'nature', {
-		get() { if (!logging) reads.add('set.nature'); return nature; },
+		get() { if (!logging) note('set.nature', nature); return nature; },
 		set(x) { nature = x; },
 		enumerable: true, configurable: true,
 	});
@@ -189,6 +202,8 @@ class SpreadReference extends Reference {
 		this.hp = hp;
 		this.track = track;
 		this.reads = new Set();
+		this.readValues = new Map(); // field -> its value at its first read (track: true)
+		this.start = null; // {species, stats}: the guessed Pokémon in the first copy, right after the guess was set
 	}
 
 	_copy(rec) {
@@ -197,8 +212,11 @@ class SpreadReference extends Reference {
 		const copy = super._copy(rec);
 		const p = monOf(copy, this.who);
 		if (!p) throw new Error('SpreadReference: the guessed Pokémon is not in the battle');
-		setSpread(copy, p, this.guess, {hp: this.hp});
-		if (this.track) trackReads(p, this.reads, copy);
+		const stats = setSpread(copy, p, this.guess, {hp: this.hp});
+		// the guessed Pokémon's forme and stats as the copy starts (before any of the move runs; every copy is the
+		// same): a harness that keys cases by stats it made itself checks them against these (calc_narrow referenceKept)
+		if (!this.start) this.start = {species: p.species.name, stats};
+		if (this.track) trackReads(p, this.reads, copy, this.readValues);
 		const sc = this.script;
 		if (sc) {
 			// values(): every other draw answers from the script (see _every), counted as before

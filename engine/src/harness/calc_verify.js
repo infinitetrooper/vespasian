@@ -399,13 +399,21 @@ function progressOf(args, check, target) {
 		buildHash: calculator().buildHash(), everyS: args.progressEveryS || 60});
 }
 
+/** A progress update; true when the writer was stopped at a checkpoint (its stop file exists: progress.js), which ends
+ *  the harness's loop. */
+function halt(prog, done, counts) {
+	if (!prog) return false;
+	prog.update(done, counts);
+	return !!prog.stopped;
+}
+
 function facts(args) {
 	const {positions} = require('./calc_facts');
 	const n = int(args, 'positions', {min: 1});
 	const prog = progressOf(args, '3.9a', n);
 	const count = r => Object.values(r.problems).reduce((a, b) => a + b, 0);
 	const r = positions({positions: n, seed: int(args, 'seed'), every: args.every || 5, calculator: calculator(),
-		onProgress: (done, o) => prog && prog.update(done, {mismatches: count(o)})});
+		onProgress: (done, o) => halt(prog, done, {mismatches: count(o)})});
 	if (prog) prog.close(r.positions, {mismatches: count(r)});
 	return {...r, calc: calcInfo(), frozen: frozen()};
 }
@@ -416,7 +424,7 @@ function rustfacts(args) {
 	const games = int(args, 'games', {min: 1});
 	const prog = progressOf(args, '3.7', games);
 	const r = run({games, seed: int(args, 'seed'), calculator: calculator(),
-		progress: p => prog && prog.update(p.games, {mismatches: p.mismatches})});
+		progress: p => halt(prog, p.games, {mismatches: p.mismatches})});
 	if (prog) prog.close(r.games, {mismatches: r.mismatches});
 	return {...r, calc: calcInfo(), frozen: frozen()};
 }
@@ -426,7 +434,7 @@ function purityRun(args, off, check) {
 	const n = int(args, 'games', {min: 1});
 	const prog = progressOf(args, check, n);
 	const r = replayOnOff({games: n, seed: int(args, 'seed'), off, calculator: calculator(),
-		onProgress: (done, o) => prog && prog.update(done, {mismatches: off ? done - o.identical : 0})});
+		onProgress: (done, o) => halt(prog, done, {mismatches: off ? done - o.identical : 0})});
 	if (prog) prog.close(r.games, {mismatches: off ? r.games - r.identical : 0});
 	return {...r, calc: calcInfo(), frozen: frozen()};
 }
@@ -436,7 +444,7 @@ function statecheck(args) {
 	const n = int(args, 'checks', {min: 1});
 	const prog = progressOf(args, '3.6a', n);
 	const r = stateChecks({checks: n, seed: int(args, 'seed'), calculator: calculator(),
-		onProgress: (done, o) => prog && prog.update(done, {mismatches: done - o.unchanged})});
+		onProgress: (done, o) => halt(prog, done, {mismatches: done - o.unchanged})});
 	if (prog) prog.close(r.checks, {mismatches: r.checks - r.unchanged});
 	return {...r, calc: calcInfo(), frozen: frozen()};
 }
@@ -471,10 +479,17 @@ const JOBS = {
 	determinism, factpath, rustfacts,
 };
 
+/** Checkpoint stop: the job's own summary of the part it ran, marked with where and why it stopped. */
+function markStopped(r) {
+	const stop = require('../calc/progress').stopInfo();
+	return stop && r && typeof r === 'object' ? {...r, stoppedEarly: stop} : r;
+}
+
 function runJob(args) {
 	const job = JOBS[args.job];
 	if (!job) throw new Error(`unknown job ${JSON.stringify(args.job)} (jobs: ${Object.keys(JOBS).join(', ')})`);
-	return job(args);
+	const r = job(args);
+	return r && typeof r.then === 'function' ? r.then(markStopped) : markStopped(r);
 }
 
 module.exports = {runJob, valueList, valuesOf, JOBS};

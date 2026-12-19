@@ -107,7 +107,9 @@ THRESHOLDS = MappingProxyType({
     "3.13c": _ro({"min_checks": 10_000, "identical_fraction": 1.0, "max_other_random": 0}),
     "3.13d": _ro({"values_per_side": 32}),
     # ---- 3.14 random differential testing [B7 amended] -----------------------------------------------------
-    "3.14a": _ro({"min_situations": 5_000_000, "max_mismatches": 0}),
+    # the clean formal run's count: 2,000,000 (the plan's 5,000,000 before the user's decision of 2026-12-16,
+    # decisions.md row "Phase 3 clean formal run: 2,000,000 differential situations"); every other count unchanged
+    "3.14a": _ro({"min_situations": 2_000_000, "max_mismatches": 0}),
     "3.14b": _ro({"min_per_handler": 2000}),
     "3.14c": _ro({"min_share_three_plus": 0.30}),
     "3.14d": _ro({"min_situations_all_guesses": 500_000, "guesses_min": 10, "guesses_max": 20}),

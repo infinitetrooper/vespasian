@@ -170,8 +170,20 @@ class RefCases {
 		}
 		return undefined;
 	}
-	store(c, reads, result) {
-		const fields = [...reads].sort();
+	/**
+	 * values: each read field's value at its first read (SpreadReference.readValues). The key is sound only when the
+	 * values it is made of are the ones the copy read; when one differs (the guessed Pokémon changed forme during the
+	 * computation, which writes its stored stats again from the new forme's base stats, or the key's stats were made
+	 * for another forme), the case is keyed by the whole spread as well (nature and every Stat Point), which decides
+	 * every value the copy can read.
+	 */
+	store(c, reads, result, values = null) {
+		let fields = [...reads];
+		if (values && fields.some(f => f !== 'speed' && values.has(f) && values.get(f) !== this.fieldValue(f, c))) {
+			this.widened = (this.widened || 0) + 1;
+			fields = [...new Set([...fields, 'set.nature', ...STATS.map(s => `set.evs.${s}`)])];
+		}
+		fields.sort();
 		const fk = fields.join(',');
 		let e = this.entries.find(x => x.fk === fk);
 		if (!e) {
@@ -203,6 +215,19 @@ function speedKeyOf(ctx) {
 		memo.set(id, key);
 		return key;
 	};
+}
+
+/**
+ * The guard on referenceKept's keys: the stats a case is keyed by (spreadStats of ctx.species) must equal the stats the
+ * reference's copy set for the guessed Pokémon at its start, and the forme must be the copy's. Throws a harness error
+ * (not 'other random draws', so the game job records an error) when they differ.
+ */
+function checkKeyStats(ctx, s, stats, start) {
+	if (!start) throw new Error('reference narrowing: harness: the reference made no copy of the guessed Pokémon');
+	if (start.species !== ctx.species || start.stats.join('/') !== stats.join('/')) {
+		throw new Error(`reference narrowing: harness: key stats ${ctx.species} ${stats.join('/')} for ${s.nature} ` +
+			`${s.sp.join('/')} differ from the copy's ${start.species} ${start.stats.join('/')}`);
+	}
 }
 
 function agreesRef(obs, dealt, h, M) {
@@ -238,12 +263,15 @@ function referenceKept(ctx, remaining, {skip = new Set()} = {}) {
 						{hp: ctx.role === 'attacker' ? h : undefined, track: true});
 					const v = ref.values({...ctx.q, targetHp: ctx.role === 'target' ? h : undefined}, {crit: !!ctx.obs.crit});
 					cases.evaluations++;
+					// the key's stats were made here from ctx.species; they must be the copy's own for the guessed Pokémon
+					// as it starts (a forme or key drift is a harness fault, loud, never a quiet wrong verdict)
+					checkKeyStats(ctx, s, stats, ref.start);
 					// other draws were answered with every outcome (SpreadReference._every); only a value that differs
 					// between them has no exact reference answer
 					if (v.undetermined) throw new Error(`reference narrowing: other random draws: ${v.undetermined}`);
 					if (v.otherRandom) cases.otherRandomExplored++;
 					res = v.kind === 'damage' ? v.dealt : null;
-					cases.store(c, ref.reads, res);
+					cases.store(c, ref.reads, res, ref.readValues);
 				}
 				if (agreesRef(ctx.obs, res, h, M)) { keep = true; break; }
 			}
@@ -338,7 +366,17 @@ class Watcher {
 		const snap = JSON.stringify({...battle.toJSON(), log: []});
 		const pend = {action, A, aSlot, move: action.move.id, logStart: battle.log.length, inputs, snap,
 			hp: new Map(), turn: battle.turn};
-		for (const side of battle.sides) for (const p of side.active) if (p) pend.hp.set(slotOf(p), p.hp);
+		// the forme each active Pokémon has at the action's start: the one the reference's copy (snap) evaluates. The live
+		// battle's after the action can differ (a fainted Pokémon reverts to its base forme: Showdown's faintMessages
+		// calls clearVolatile, which calls setSpecies(baseSpecies); Stance Change switches forme inside a move)
+		pend.species = new Map();
+		for (const side of battle.sides) {
+			for (const p of side.active) {
+				if (!p) continue;
+				pend.hp.set(slotOf(p), p.hp);
+				pend.species.set(slotOf(p), {name: p.species.name, id: p.species.id});
+			}
+		}
 		// order: queued move actions of equal order and priority on the other side
 		let standIn = null, running = null;
 		for (const Y of battle.queue.list) {
@@ -582,7 +620,7 @@ class Watcher {
 		// 3.11b (and 3.3 samples): the range contains Showdown's values with the true spread
 		this._rangeContains(pend, request, pairBefore, row, truthText);
 		if (!this.refCheck) return;
-		const ctx = {snap: pend.snap, battle: this.battle, who: {slot: hiddenSlot}, index: k, species: H.species.name,
+		const ctx = {snap: pend.snap, battle: this.battle, who: {slot: hiddenSlot}, index: k, species: pend.species.get(hiddenSlot).name,
 			role: observation.kind === 'exact' ? 'attacker' : 'target', q: request, obs: observation, table: this.table, row,
 			pct: observation.kind === 'shown' ? observation.before[0] : odds.slotMonOf(input, hiddenSlot).hpPercent,
 			mark: observation.kind === 'shown' ? observation.before[1] : (odds.slotMonOf(input, hiddenSlot).hpMark || '')};
@@ -600,7 +638,7 @@ class Watcher {
 			if (!ev.notComputedMembers) this.t.refOtherRandomComputed++;
 			this.t.example('refOtherRandom', {request, observation, row, calcKept: ev.kept, notComputedMembers: ev.notComputedMembers,
 				blocked: ev.blocked || null, turn: this.battle.turn, error: String(e.message), gameId: this.game.gameId,
-				snapshot: this.t.refOtherRandom <= 2 ? pend.snap : undefined, who: {slot: hiddenSlot}, species: H.species.name});
+				snapshot: this.t.refOtherRandom <= 2 ? pend.snap : undefined, who: {slot: hiddenSlot}, species: ctx.species});
 			return;
 		}
 		this.t.refEvaluations += r.evaluations;
@@ -628,10 +666,9 @@ class Watcher {
 
 	_referenceObservation(v, pend, request, observation, k, row, before) {
 		const n = this.narrow[v];
-		const H = this._slotMon(observation.kind === 'exact' ? pend.aSlot : request.target);
 		const input = pend.inputs[v];
 		const hiddenSlot = observation.kind === 'exact' ? pend.aSlot : request.target;
-		const ctx = {snap: pend.snap, battle: this.battle, who: {slot: hiddenSlot}, index: k, species: H.species.name,
+		const ctx = {snap: pend.snap, battle: this.battle, who: {slot: hiddenSlot}, index: k, species: pend.species.get(hiddenSlot).name,
 			role: observation.kind === 'exact' ? 'attacker' : 'target', q: request, obs: observation, table: this.table, row,
 			pct: observation.kind === 'shown' ? observation.before[0] : odds.slotMonOf(input, hiddenSlot).hpPercent,
 			mark: observation.kind === 'shown' ? observation.before[1] : (odds.slotMonOf(input, hiddenSlot).hpMark || '')};
@@ -767,7 +804,7 @@ class Watcher {
 		const refSource = new ReferenceSpeedSource(pend.snap);
 		const mineSlot = ctx.role === 'attacker' ? request.target : request.attacker;
 		const hSlot = ctx.role === 'attacker' ? request.attacker : request.target;
-		const memberStats = this.calc.bucketMemberStats(row, H.species.id);
+		const memberStats = this.calc.bucketMemberStats(row, pend.species.get(hSlot).id);
 		const so = odds.speedOdds(source, input, {mine: mineSlot, theirs: hSlot, row, remaining, table: this.table, memberStats});
 		if (so.notComputed) { this.t.speedValues.notComputed++; return; }
 		const w = odds.weightsOf(this.table, row);
@@ -891,6 +928,7 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 	const prog = progressPath ? new ProgressWriter(progressPath, {check, runSeed: seed, target: games,
 		buildHash: calc.buildHash ? calc.buildHash() : null, everyS: progressEveryS}) : null;
 	const t0 = Date.now();
+	let played = games; // games played (fewer when stopped early)
 	for (let gi = 0; gi < games; gi++) {
 		const gameSeed = rng.u32();
 		const t1 = teams.next(), t2 = teams.next();
@@ -906,13 +944,14 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 		}
 		if (prog) prog.update(gi + 1, {mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
 			t.rangeChanged + t.unusual.notContained + t.speedValues.mismatches + t.orderRef.mismatches + t.orderPriority.mismatches,
-			errors: t.errors});
+			errors: t.errors, situations: t.observations});
+		if (prog && prog.stopped) { played = gi + 1; break; } // checkpoint stop (formal calls and hunt slices; progress.js)
 	}
 	if (dumpFd !== null) fs.closeSync(dumpFd);
-	const out = summarize(t, games, {seconds: (Date.now() - t0) / 1000, teams: teams.stats});
-	if (prog) prog.close(games, {mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
+	const out = summarize(t, played, {seconds: (Date.now() - t0) / 1000, teams: teams.stats});
+	if (prog) prog.close(played, {mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
 		t.rangeChanged + t.unusual.notContained + t.speedValues.mismatches + t.orderRef.mismatches + t.orderPriority.mismatches,
-		errors: t.errors});
+		errors: t.errors, situations: t.observations});
 	return out;
 }
 

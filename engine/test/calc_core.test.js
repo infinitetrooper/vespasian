@@ -37,14 +37,22 @@ test('reference: a constant handler (Battle Armor) is recorded; embedded conditi
 	assert.equal(rowKeyOf('ability:battlearmor'), 'ability:battlearmor');
 });
 
-test('Illusion [C12]: facts touching the opponent\'s side are not computed; a hit on the own partner is', () => {
+// Changed after formal run 2 (3.2 seed 2952512504, game cg36): a hit between the viewer's own Pokémon is no longer
+// computed while the opponent may hold a disguised Pokémon (the disguise can change the number of foes standing and
+// the foes' abilities and items such a hit reads; the production fact path never asks for it and marks every fact
+// under the flag). The exactness check of the old test is kept: with the flag cleared the answer equals Showdown's.
+test('Illusion [C12]: every fact is not computed while the opponent may hold a disguise; with the flag cleared a hit on the own partner is exact', () => {
 	const st = {seed: 1, p1: [set('Garchomp', ['Earthquake', 'Dragon Claw']), set('Snorlax', ['Body Slam']), set('Pikachu', ['Thunderbolt']),
 		set('Raichu', ['Thunderbolt'])], p2: [set('Snorlax', ['Body Slam']), set('Clefable', ['Moonblast']),
 		set('Zoroark-Hisui', ['Shadow Ball'], {ability: 'Illusion'}), set('Pikachu', ['Thunderbolt'])], steps: []};
 	const {game, battle} = buildSituation(st);
 	const calc = require('../src/calc/binding').load({mode: 'verify'});
 	const input = game.factInput('p1', {trueSpreads: true});
-	const own = calc.damage(input, {attacker: 'p1a', target: 'p1b', move: 'earthquake'});
+	const marked = calc.damage(input, {attacker: 'p1a', target: 'p1b', move: 'earthquake'});
+	assert.match(marked.notComputed.cause, /Illusion/);
+	const cleared = JSON.parse(JSON.stringify(input));
+	cleared.sides.p2.illusion = false;
+	const own = calc.damage(cleared, {attacker: 'p1a', target: 'p1b', move: 'earthquake'});
 	assert.equal(own.notComputed, false);
 	const ref = new Reference(battle).damage({attacker: 'p1a', target: 'p1b', move: 'earthquake'});
 	assert.equal(compareDamage(ref, own).equal, true);

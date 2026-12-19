@@ -60,8 +60,8 @@
    "unassigned": 0
   },
   "move": {
-   "rows": 175,
-   "ported": 165,
+   "rows": 176,
+   "ported": 166,
    "not_computed": 3,
    "not_affecting": 7,
    "unassigned": 0
@@ -4987,6 +4987,21 @@
    "reads": [
     "mon.hp",
     "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "healblock",
+   "events": [
+    "condition.onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.healblock.condition.onModifyMove (a move with the heal flag cannot be used: Recover, Drain Punch, ...)"
+   },
+   "reads": [
+    "mon.volatiles:healblock"
    ]
   },
   {

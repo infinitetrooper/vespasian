@@ -18,10 +18,13 @@
 //   Battle.getActionSpeed(action) computes (the base move's priority, the move's own ModifyPriority, the
 //   ModifyPriority event) and `fractional` the FractionalPriority event's result, or 'random' when that event
 //   drew a random number (Quick Claw, Quick Draw: a random-order effect the order checks leave out).
-//   The live battle is only read (toJSON); every other random draw on a copy is counted (otherRandom) and
-//   referenceSpeeds throws if there is one, since a speed that depends on a draw is not a single value.
+//   The live battle is only read (toJSON). stat and actionSpeed are each read under the forced walk of the damage
+//   reference (walkDraws; decisions.md rows "Phase 3 3.13c: ..."): a tie shuffle inside speedSort is run in every
+//   order and any other integer draw with every value, each on a fresh copy; every outcome must agree, else
+//   referenceSpeeds throws, since a speed that depends on a draw is not a single value. A draw the walk cannot
+//   take (a fraction) is counted (otherRandom) and referenceSpeeds throws if there is one.
 
-const {slotOf, snapshotString, instrumentedCopy, Recorder} = require('./damage');
+const {slotOf, snapshotString, instrumentedCopy, Recorder, walkDraws} = require('./damage');
 
 const LETTERS = 'abcdef';
 
@@ -89,8 +92,19 @@ function compute(battle, rec) {
 	const speeds = {};
 	const priority = {};
 	for (const slot of activeSlots(battle)) { // raw fields only (side id, position, fainted)
-		const stat = at(instrumentedCopy(snap, rec), slot).getStat('spe', false, false);
-		const actionSpeed = at(instrumentedCopy(snap, rec), slot).getActionSpeed();
+		// each read under the forced walk (walkDraws, as the damage reference): a tie between handlers of one event
+		// (two Unaware holders of equal Speed both run on ModifyBoost; found by formal run 2, 3.2 seed 1078490747) is
+		// run in every order, and any other draw with every value it can take, each on its own fresh copy. Every
+		// outcome must give the same number; a Speed that depends on a draw is not a single value and throws.
+		const read = (what, fn) => {
+			const w = walkDraws(rec, () => fn(at(instrumentedCopy(snap, rec), slot)));
+			if (!w.agree) {
+				throw new Error(`reference speed: ${slot}'s ${what} differs between the ${w.orders} outcomes of Showdown's random draws`);
+			}
+			return w.out;
+		};
+		const stat = read('Speed stat', p => p.getStat('spe', false, false));
+		const actionSpeed = read('action speed', p => p.getActionSpeed());
 		speeds[slot] = {stat, actionSpeed};
 	}
 	if (rec.otherRandom) throw new Error(`reference speed: ${rec.otherRandom} random draws while reading speeds`);

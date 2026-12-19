@@ -973,6 +973,35 @@ function damageAbilities() {
 	A('ab_eartheater_values', 'Earth Eater: the values are the move\'s', CHOMP(['Earthquake']), tgt('Earth Eater'), 'Earthquake');
 	A('ab_lightningrod_values', 'Lightning Rod (Sp. Atk +1 on the target): the values are the move\'s', spec('Raichu', ['Thunderbolt'], 'Run Away'), tgt('Lightning Rod'), 'Thunderbolt');
 	A('ab_stormdrain_values', 'Storm Drain: the values are the move\'s', BLASTOISE(), tgt('Storm Drain'), 'Surf');
+	// found by the clean formal run formal-r4 (3.14d, differential seed 17562698, situation 153265): the TryHit heal
+	// runs Battle.heal, whose TryHeal event Heal Block's volatile (Psychic Noise) stops, so the HP cap of the dealt
+	// values is the HP before the hit; the calculator had healed anyway. At low HP, so the cap shows in the values.
+	A('ab_voltabsorb_low_hp_heal', 'Volt Absorb at low HP: the heal (1/4) raises the HP cap of the dealt values',
+		spec('Raichu', ['Thunderbolt'], 'Run Away'), tgt('Volt Absorb'), 'Thunderbolt', [{op: 'hp', slot: 'p2a', hp: 30}]);
+	A('found_r4_voltabsorb_heal_block', 'Volt Absorb under Heal Block at low HP: no heal, so the dealt values are capped at the HP before the hit',
+		spec('Raichu', ['Thunderbolt'], 'Run Away'), tgt('Volt Absorb'), 'Thunderbolt',
+		[{op: 'hp', slot: 'p2a', hp: 30}, {op: 'volatile', slot: 'p2a', id: 'healblock'}]);
+	A('found_r4_waterabsorb_heal_block', 'Water Absorb under Heal Block at low HP: no heal, the HP cap is the HP before the hit',
+		BLASTOISE(), tgt('Water Absorb'), 'Surf', [{op: 'hp', slot: 'p2a', hp: 30}, {op: 'volatile', slot: 'p2a', id: 'healblock'}]);
+	A('found_r4_eartheater_heal_block', 'Earth Eater under Heal Block at low HP: no heal, the HP cap is the HP before the hit',
+		CHOMP(['Earthquake']), tgt('Earth Eater'), 'Earthquake', [{op: 'hp', slot: 'p2a', hp: 30}, {op: 'volatile', slot: 'p2a', id: 'healblock'}]);
+	A('found_r4_dryskin_heal_block', 'Dry Skin under Heal Block at low HP: no heal from a Water move, the HP cap is the HP before the hit',
+		BLASTOISE(), tgt('Dry Skin'), 'Surf', [{op: 'hp', slot: 'p2a', hp: 30}, {op: 'volatile', slot: 'p2a', id: 'healblock'}]);
+	// found by formal run formal-r5 (3.14a, differential seed 554975074, situation 738252): a Spiky Shield whose 1/8
+	// knocks the contact attacker out in the TryHit step takes the attacker's No Guard (onAnyAccuracy) and Unaware
+	// (onAnyModifyBoost) out of the accuracy step (Side.allies keeps only Pokémon with HP); the calculator had read
+	// the accuracy before the shield's effect. In a spread move, another foe's shield does this in Showdown's real order.
+	A('found_r5_noguard_spiky_shield_faints', 'No Guard attacker at 10 HP into Spiky Shield: the shield knocks it out, so Cross Chop keeps its 80% roll',
+		phys('Machamp', ['Cross Chop'], 'No Guard'), tgt('Run Away'), 'Cross Chop',
+		[{op: 'hp', slot: 'p1a', hp: 10}, {op: 'volatile', slot: 'p2a', id: 'spikyshield'}]);
+	A('found_r5_noguard_spread_other_spiky_shield', 'No Guard attacker at 10 HP, Breaking Swipe into two foes: the other foe\'s Spiky Shield knocks it out before accuracy (100% roll)',
+		phys('Machamp', ['Breaking Swipe'], 'No Guard'), tgt('Run Away'), 'Breaking Swipe',
+		[{op: 'hp', slot: 'p1a', hp: 10}, {op: 'volatile', slot: 'p2b', id: 'spikyshield'}]);
+	A('found_r5_unaware_spiky_shield_faints', 'Unaware attacker at 10 HP into Spiky Shield with the target\'s evasion +2: the shield knocks it out, so the evasion counts (90 to 54)',
+		phys('Clefable', ['Play Rough'], 'Unaware'), tgt('Run Away'), 'Play Rough',
+		[{op: 'hp', slot: 'p1a', hp: 10}, {op: 'boosts', slot: 'p2a', boosts: {evasion: 2}}, {op: 'volatile', slot: 'p2a', id: 'spikyshield'}]);
+	A('ab_noguard_spiky_shield_survives', 'No Guard attacker at full HP into Spiky Shield: it keeps HP, so the move always hits',
+		phys('Machamp', ['Cross Chop'], 'No Guard'), tgt('Run Away'), 'Cross Chop', [{op: 'volatile', slot: 'p2a', id: 'spikyshield'}]);
 	A('ab_sapsipper_values', 'Sap Sipper (Attack +1 on the target): the values are the move\'s', spec('Meganium', ['Energy Ball'], 'Run Away'), tgt('Sap Sipper'), 'Energy Ball');
 	A('ab_motordrive_values', 'Motor Drive: the values are the move\'s', spec('Raichu', ['Thunderbolt'], 'Run Away'), tgt('Motor Drive'), 'Thunderbolt');
 	A('ab_magicbounce_defog', 'Magic Bounce reflects Defog (it never misses): no damage, the move always hits', set('Corviknight', ['Defog']), tgt('Magic Bounce'), 'Defog');
@@ -1038,6 +1067,12 @@ function moveRows() {
 		WEAVILE(['Beat Up'], {ability: 'Parental Bond'}), 'Beat Up', SNORLAX(), [], {hit: 1});
 	m('multi_hit', 'multihit_beat_up_user_statused', 'Beat Up, hit 1, from a burned user: the user always joins',
 		WEAVILE(['Beat Up']), 'Beat Up', SNORLAX(), [{op: 'status', slot: 'p1a', status: 'brn'}], {hit: 1});
+	// found by the bug hunt, round 2 (seed 3312909329, situation 12871): into a Substitute, hit k still comes from
+	// ally k-1 (Substitute's own getDamage is that hit; the reference had read the next ally)
+	m('multi_hit', 'found_hunt2_beat_up_substitute_hit1', 'Beat Up into a Substitute, hit 1: the user\'s own hit',
+		WEAVILE(['Beat Up']), 'Beat Up', SNORLAX(), [{op: 'volatile', slot: 'p2a', id: 'substitute'}], {hit: 1});
+	m('multi_hit', 'found_hunt2_beat_up_substitute_hit2', 'Beat Up into a Substitute, hit 2: the active ally\'s hit',
+		WEAVILE(['Beat Up']), 'Beat Up', SNORLAX(), [{op: 'volatile', slot: 'p2a', id: 'substitute'}], {hit: 2});
 
 	// ---- fixed_damage: damage callbacks, level damage, one-hit KOs, Endure ----
 	m('fixed_damage', 'fixed_seismic_toss', 'Seismic Toss: the user\'s level (50)', CHOMP(['Seismic Toss']), 'Seismic Toss', SNORLAX());
@@ -1338,6 +1373,15 @@ function moveRows() {
 		[{op: 'volatile', slot: 'p1a', id: 'throatchop'}]);
 	sd('throat_chop_other', 'A non-sound move under Throat Chop: no change', CHOMP(['Dragon Claw']), 'Dragon Claw', SNORLAX(),
 		[{op: 'volatile', slot: 'p1a', id: 'throatchop'}]);
+	// Heal Block's volatile (Moves.healblock.condition.onModifyMove): the Heal Block move is not in the Champions
+	// data, but Psychic Noise (in it) gives the volatile; found by formal run 2 (3.2 seed 2212249900, game cg8 turn 2:
+	// Toxapex's Recover after a Psychic Noise, reference 'cannot', calculator 'nodamage')
+	sd('heal_block_recover', 'Recover under Heal Block (from Psychic Noise): cannot be used', TOXAPEX(['Recover']), 'Recover', CHOMP(),
+		[{op: 'volatile', slot: 'p1a', id: 'healblock'}]);
+	sd('heal_block_drain_punch', 'Drain Punch (a damaging heal-flag move) under Heal Block: cannot be used', LUCARIO(['Drain Punch']),
+		'Drain Punch', SNORLAX(), [{op: 'volatile', slot: 'p1a', id: 'healblock'}]);
+	sd('heal_block_other', 'A move without the heal flag under Heal Block: no change', LUCARIO(['Close Combat']), 'Close Combat', SNORLAX(),
+		[{op: 'volatile', slot: 'p1a', id: 'healblock'}]);
 	sd('substitute_sound', 'A sound move into a Substitute', SNORLAX(['Hyper Voice'], {evs: SPECIAL}), 'Hyper Voice', CHOMP(),
 		[{op: 'volatile', slot: 'p2a', id: 'substitute'}]);
 	sd('roost_earthquake', 'Earthquake into a Flying type that used Roost: hits', CHOMP(['Earthquake']), 'Earthquake', DRAGONITE(['Roost']),

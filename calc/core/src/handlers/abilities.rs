@@ -627,9 +627,16 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         Some(m)
     };
     let heal = || -> Option<Mon> {
-        // Battle.heal(target.baseMaxhp / 4): trunc, at least 1; nothing at 0 HP or full HP (Pokemon.heal)
+        // Battle.heal(target.baseMaxhp / 4): trunc, at least 1; nothing at 0 HP or full HP (Pokemon.heal).
+        // Battle.heal runs runEvent('TryHeal') first: Heal Block's volatile (Moves.healblock.condition.onTryHeal,
+        // given by Psychic Noise) returns false for an ability's heal, so nothing is healed (found by the clean
+        // formal run formal-r4, check 3.14d: Double Shock into a Volt Absorb Kangaskhan under Heal Block; the
+        // same rule as Cheek Pouch's heal in damage.rs dealt_lists)
         let (hp, maxhp) = (t.hp?, t.maxhp?);
         if hp <= 0 || hp >= maxhp {
+            return None;
+        }
+        if battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h)) {
             return None;
         }
         let amount = (trunc_f(maxhp as f64 / 4.0, 0) as i32).max(1);

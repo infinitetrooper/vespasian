@@ -216,6 +216,10 @@ function DEFINITIONS() {
 		teams(CHOMP(), CLEFABLE(), CHOMP(), SNORLAX())));
 	out.push(d('speed_ties', 'speed_tie_trick_room', 'An exact tie under Trick Room',
 		teams(CHOMP(), CLEFABLE(), CHOMP(), SNORLAX(), [{op: 'pseudo', id: 'trickroom'}])));
+	// after formal run 2 (3.2 seed 1078490747, the Clefable mirror): two Unaware holders of equal Speed tie on the
+	// ModifyBoost event every Speed read runs, and Showdown shuffles the tie; the reference walks every order
+	out.push(d('speed_ties', 'speed_tie_unaware_handlers', 'Two Unaware Clefable of equal Speed: their ModifyBoost handlers tie (every order walked)',
+		teams(CLEFABLE({ability: 'Unaware'}), CHOMP(), CLEFABLE({ability: 'Unaware'}), SNORLAX())));
 	return out;
 }
 
