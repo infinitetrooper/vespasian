@@ -252,6 +252,28 @@ def test_sigterm_stops_the_call_and_keeps_its_output(tmp_path, monkeypatch):
     assert not (tmp_path / "STOP").exists() and signal.getsignal(signal.SIGTERM) is before
 
 
+def test_a_sigterm_stop_that_ends_in_time_never_kills_the_process_later(tmp_path, monkeypatch):
+    # Found on the Phase 4-8 stack: the hard stop (os._exit after TERM_GRACE_S) fired even after the call had ended,
+    # killing the test run 90 s after test_sigterm_stops_the_call_and_keeps_its_output.
+    import os
+    import signal
+    import time
+    _formal(monkeypatch, tmp_path)
+    exits = []
+    monkeypatch.setattr(phase3, "TERM_GRACE_S", 0.3)
+    monkeypatch.setattr(phase3.os, "_exit", lambda code: exits.append(code))
+
+    def first(self):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return OK
+
+    monkeypatch.setattr(phase3.Phase3, "c_3_10a", first)
+    v, code = phase3.run(only=["3.10a", "3.1d"], out_dir=tmp_path, run_seed=5)
+    assert code == 1 and v["stopped_by_signal"]["signal"] == 15
+    time.sleep(0.8)
+    assert exits == []
+
+
 # ---- verify round 1: a narrowing call stopped before every shard started (3.10b's FileNotFoundError) ---------------
 # The clean formal run (run seed 2430131483214853112) stopped at a checkpoint while narrowing shards 0-101 of 200 had
 # run; the 3.16b recompute then opened the dump of every planned shard and raised FileNotFoundError on shard 102, so

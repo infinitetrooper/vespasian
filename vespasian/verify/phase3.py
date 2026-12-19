@@ -2535,7 +2535,8 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
         _log(f"signal {signum}: stopping the running harnesses (their output is kept); then verify.json is saved")
 
         def hard():
-            time.sleep(TERM_GRACE_S)
+            if ended.wait(TERM_GRACE_S):  # the call ended within the grace: nothing to kill (the caller may live on)
+                return
             with contextlib.suppress(Exception):
                 for c in list(p3.children):
                     c.kill()
@@ -2544,6 +2545,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
             os._exit(143)
         threading.Thread(target=hard, daemon=True).start()
 
+    ended = threading.Event()  # set when the call ends: a SIGTERM's hard stop is then called off
     old_handlers = {}
     if threading.current_thread() is threading.main_thread():
         for s in (signal.SIGTERM, signal.SIGINT):
@@ -2634,6 +2636,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
             save()
             quiet.close()  # removes runs/QUIET-3.7 once 3.7 is recorded (nothing to do for any other check)
         state["running"] = None
+    ended.set()
     for s, h in old_handlers.items():
         signal.signal(s, h)
     if ctl is not None:
