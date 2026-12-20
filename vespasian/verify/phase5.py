@@ -908,6 +908,23 @@ class _Snap:
         return 0
 
 
+def eval_rounds(n: int, count, play, t_end: float, max_rounds: int = 50) -> int:
+    """5.12a's evaluation part: rounds of team-swapped pairs (learner vs random) until count() reaches n multi-option
+    decisions. Each round asks for the games still needed at about 10 such decisions a game (at least 2; the first
+    round is the old single round, 2 * ceil(n / 20) games); play(round, games) plays one round to the end. A round
+    that adds nothing raises. Returns the number of rounds played."""
+    r = 0
+    while count() < n and time.monotonic() < t_end:
+        if r >= max_rounds:
+            raise RuntimeError(f"5.12a: {max_rounds} evaluation rounds and still {count()} of {n} decisions")
+        before = count()
+        play(r, max(2, 2 * math.ceil((n - before) / 20)))
+        r += 1
+        if count() == before:
+            raise RuntimeError(f"5.12a: an evaluation round added no evaluation decisions ({before} of {n})")
+    return r
+
+
 def onepass_run(n: int, seed: int, workers: int, out: Path) -> dict:
     """5.12a: the actor plays evaluation games (learner vs random, trimmed), frozen-opponent games (learner vs a
     snapshot) and learner games (self-play, training sampling), with every model call counted per decision
@@ -961,12 +978,15 @@ def onepass_run(n: int, seed: int, workers: int, out: Path) -> dict:
         tp.active = False
         while tp.in_flight and time.monotonic() < t_end:
             srv.pump(0.01)
-        games = max(2, 2 * math.ceil(n / 20))
-        mp_ = tap(Match5([("random", pair_schedule(games, seedlib.derive(seed, "eval"), n_teams=len(teams)),
-                           SideRole("learner", "trimmed", "eval"), "random")], teams))
-        actor.program = mp_
-        while not mp_.done() and time.monotonic() < t_end:
-            srv.pump(0.01)
+
+        def play(r, games):
+            mp_ = tap(Match5([("random", pair_schedule(games, seedlib.derive(seed, "eval" if r == 0 else f"eval{r}"),
+                                                       n_teams=len(teams)),
+                               SideRole("learner", "trimmed", "eval"), "random")], teams))
+            actor.program = mp_
+            while not mp_.done() and time.monotonic() < t_end:
+                srv.pump(0.01)
+        eval_rounds(n, lambda: multi("evaluation"), play, t_end)
         actor.program = None
     for p in played:
         if p["n"] > 1:

@@ -155,6 +155,8 @@ NOT_BUILT: dict[str, str] = {}
 # Formal counts (thresholds4.py) and development counts. A count mark applies to the asked count in a dev call.
 FORMAL = {"teams": T["4.1a"]["teams"], "unmodified": T["4.3g"]["unmodified_teams"], "repeat": T["4.6"]["seeds"],
           "reduced": T["4.19"]["teams"], "shard": 2_500}
+# 4.3d in a development call: the band is at least this many standard errors (two-sided 0.1%)
+DEV_4_3D_Z = 3.29
 DEV = {"teams": 5_000, "unmodified": 1_000, "repeat": 50, "reduced": 500, "shard": 2_500}
 # Every job seed a call derives from its run seed (registered up front by a development call).
 JOB_SEEDS = ("teams", "unmodified", "repeat", "reduced:top25", *JOB_SEEDS4)
@@ -622,12 +624,15 @@ class Phase4(Phase4Checks):
         n = r["teams"]
         rs = r["bySource"].get("random", 0) / n
         ars = r["bySource"].get("archetype", 0) / n
-        tol = T["4.3d"]["tolerance"]
-        ok = abs(rs - T["4.3d"]["random_share"]) <= tol + 1e-12 and abs(ars - T["4.3d"]["archetype_share"]) <= tol + 1e-12
         se = math.sqrt(0.7 * 0.3 / n)
+        # the formal mark at the formal count; a development call (5,000 teams: one standard error is 0.65 points)
+        # judges against at least 3.29 standard errors, so a correct split fails about 1 call in 1,000 by chance
+        tol = T["4.3d"]["tolerance"] if self.formal else max(T["4.3d"]["tolerance"], DEV_4_3D_Z * se)
+        ok = abs(rs - T["4.3d"]["random_share"]) <= tol + 1e-12 and abs(ars - T["4.3d"]["archetype_share"]) <= tol + 1e-12
         return _res(ok, {"teams": n, "random_share": rs, "archetype_share": ars, "standard_error": se,
-                         "pairings": r["pairings"]}, {"teams": n},
-                    note=None if self.formal else f"dev count {n}: one standard error is {se:.2%}")
+                         "tolerance_used": tol, "pairings": r["pairings"]}, {"teams": n},
+                    note=None if self.formal else f"dev count {n}: one standard error is {se:.2%}; development band "
+                                                  f"+- {tol:.2%} (3.29 standard errors), the formal mark is +- 1 point")
 
     def c_4_3e(self):
         r = self.teams()

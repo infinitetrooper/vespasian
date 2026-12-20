@@ -111,3 +111,26 @@ def test_fixed_seeds_of_the_phase4_fast_tests_are_found():
 
     fixed = phase4.fixed_test_seeds()
     assert 4101 in fixed  # engine/test/teamgen.test.js SEED
+
+
+def _c_4_3d(tmp_path, formal: bool, random_share: float, n: int):
+    from vespasian.verify import phase4
+
+    p = phase4.Phase4.__new__(phase4.Phase4)
+    p.formal, p.cache = formal, {"teams": {"teams": n, "bySource": {"random": round(random_share * n),
+                                                                     "archetype": n - round(random_share * n)},
+                                           "pairings": {}}}
+    return p.c_4_3d()
+
+
+def test_4_3d_development_band_is_honest_for_its_count(tmp_path):
+    """Found by the 2026-12-20 hunt (seeds 7445054, 8317104, 7000104): at the development count (5,000 teams) one
+    standard error is 0.65 points, so the formal +- 1 point band failed about 1 call in 8 with a correct generator
+    (34 calls: mean 69.96%, 6 outside the band). A development call judges against max(1 point, 3.29 standard
+    errors) (about 1 call in 1,000 by chance); the formal call keeps the 1 point mark at its 100,000 teams."""
+    r = _c_4_3d(tmp_path, False, 0.6874, 5000)
+    assert r["ok"] and abs(r["measured"]["tolerance_used"] - 3.29 * (0.21 / 5000) ** 0.5) < 1e-12
+    assert not _c_4_3d(tmp_path, False, 0.677, 5000)["ok"]
+    f = _c_4_3d(tmp_path, True, 0.6874, 100_000)
+    assert not f["ok"] and f["measured"]["tolerance_used"] == 0.01
+    assert _c_4_3d(tmp_path, True, 0.6905, 100_000)["ok"]
