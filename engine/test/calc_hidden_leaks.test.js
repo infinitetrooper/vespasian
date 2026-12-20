@@ -105,6 +105,125 @@ test('8.4c leak (1): an Illusion user that fainted disguised shows the imitated 
 	assert.deepEqual(stateHarness().compareInputToBattle(after, b.battle, 'p1').mismatches, []);
 });
 
+// Hunt round 1 (orchestrator decision 2026-12-20, following the user's rule for Illusion: the input follows what the
+// player was shown): after an Illusion user fainted disguised, the Pokémon it imitated coming back in alive ('|switch|',
+// '|drag|' or '|replace|' naming it after the '|faint|' line) shows that the one that fainted was the Illusion user.
+// From then on the imitated Pokémon's entry is read from itself, the Illusion user counts as shown and fainted (its
+// entry read from it), and the side's Illusion marker is off. Written before the fix: the reader kept showing the
+// imitated Pokémon fainted at 0% in the slot it had just come into (in true-spread mode with the Illusion user's max
+// HP beside its own stats, so the 3.15b rebuild refused it), and the 3.15a checker encoded the same rule.
+
+/** Zoroark (disguised as Incineroar) faints from poison at the turn's end; p2 then sends the real Incineroar in. */
+function faintedDisguisedThenBack() {
+	const b = disguisedAfterTurnOne();
+	const z = b.battle.p2.active[0];
+	z.sethp(1);
+	z.setStatus('psn');
+	b.turn('move protect, move protect', 'move shadowball 1, move protect');
+	assert.ok(z.fainted && b.battle.log.includes('|faint|p2a: Incineroar'), 'Zoroark fainted shown as Incineroar');
+	const inc = b.battle.p2.pokemon.find(p => p.set === b.battle.p2.team[INCINEROAR]);
+	assert.ok(!inc.fainted && !inc.isActive, 'the real Incineroar is alive on the bench');
+	b.turn(null, `switch ${b.battle.p2.pokemon.indexOf(inc) + 1}`);
+	assert.ok(inc.isActive && b.battle.p2.active[0] === inc, 'the real Incineroar came into the fainted one\'s slot');
+	const at = b.battle.log.lastIndexOf('|faint|p2a: Incineroar');
+	assert.ok(b.battle.log.slice(at).some(l => l.startsWith('|switch|p2a: Incineroar|')), 'shown switching in after the faint');
+	assert.ok(!b.battle.log.some(l => /^\|(switch|drag|replace|faint)\|p2[ab]: Zoroark/.test(l)), 'never named as itself');
+	return {b, z, inc};
+}
+
+// the turns played after the return: Fake Out on Incineroar's first turn back (into Rough Skin), then Darkest Lariat
+const NEXT_TURNS = [['move protect, move protect', 'move fakeout 1, move protect'],
+	['move dragonclaw 1, move thunderbolt 1', 'move darkestlariat 1, move scald 1']];
+
+/** What p1 must read after the imitated Pokémon came back (checked field by field, not through the checker). */
+function assertReadAfterReturn(b, z, inc) {
+	const {readState, shownHealth} = state();
+	for (const trueSpreads of [false, true]) {
+		const input = readState(b.battle, 'p1', {trueSpreads});
+		const p2 = input.sides.p2;
+		assert.equal(p2.active[0], INCINEROAR, 'the slot shows Incineroar');
+		const d = p2.mons[INCINEROAR];
+		assert.equal(d.fainted, false, 'Incineroar is read alive (from itself)');
+		assert.equal(d.hpPercent, shownHealth(inc.hp, inc.maxhp).pct);
+		assert.equal(d.status, inc.status);
+		assert.equal(d.activeTurns, inc.activeTurns);
+		assert.deepEqual(d.volatiles.map(v => v.id), Object.keys(inc.volatiles).sort());
+		assert.equal(d.hp, trueSpreads ? inc.hp : null);
+		assert.equal(d.maxhp, trueSpreads ? inc.maxhp : null, 'Incineroar\'s own max HP, not Zoroark\'s');
+		const e = p2.mons[ZOROARK];
+		assert.equal(e.inPlay, true, 'the Illusion user counts as shown');
+		assert.equal(e.fainted, true, 'and fainted');
+		assert.equal(e.hpPercent, 0);
+		assert.equal(e.speciesId, 'zoroarkhisui');
+		assert.equal(e.maxhp, trueSpreads ? z.maxhp : null);
+		assert.equal(p2.illusion, false, 'the player now knows the Illusion user fainted: the marker is off');
+		assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1', {trueSpreads}).mismatches, []);
+	}
+}
+
+test('8.4c leak (1) hunt r1: the imitated Pokémon coming back after a disguised faint is read from itself; the Illusion user is shown fainted', () => {
+	const {b, z, inc} = faintedDisguisedThenBack();
+	assertReadAfterReturn(b, z, inc);
+	// turns later the same holds (Fake Out on Incineroar's first turn back, then Darkest Lariat)
+	for (const next of NEXT_TURNS) {
+		b.turn(...next);
+		assertReadAfterReturn(b, z, inc);
+	}
+	// p2 reads its own side as it is, as before
+	const own = state().readState(b.battle, 'p2');
+	assert.deepEqual(stateHarness().compareInputToBattle(own, b.battle, 'p2').mismatches, []);
+});
+
+test('8.4c leak (1) hunt r1: 3.15b rebuilds the position after the imitated Pokémon came back (no UnsupportedInput)', () => {
+	const {b} = faintedDisguisedThenBack();
+	for (const next of NEXT_TURNS) {
+		assert.ok(['p1', 'p2'].every(s => b.battle[s].active.every(p => p && !p.illusion)), 'a position 3.15b rebuilds');
+		const inputT = state().readState(b.battle, 'p1', {trueSpreads: true});
+		const r = stateHarness().roundTrip(b.battle, inputT, 'p1');
+		assert.equal(r.reread, 0, JSON.stringify(r.examples));
+		assert.equal(r.mismatches, 0, JSON.stringify(r.examples));
+		assert.ok(r.pairs > 0);
+		b.turn(...next);
+	}
+});
+
+test('8.4c leak (1) hunt r1: the 3.15a checker refuses the old reading after the imitated Pokémon came back', () => {
+	const {b} = faintedDisguisedThenBack();
+	const good = state().readState(b.battle, 'p1');
+	const check = input => stateHarness().compareInputToBattle(input, b.battle, 'p1').mismatches.map(m => m.path);
+	const markerOn = JSON.parse(JSON.stringify(good));
+	markerOn.sides.p2.illusion = true;
+	assert.deepEqual(check(markerOn), ['input.sides.p2.illusion']);
+	const zUnseen = JSON.parse(JSON.stringify(good));
+	zUnseen.sides.p2.mons[ZOROARK] = sheetEntry();
+	assert.ok(check(zUnseen).some(p => p.startsWith(`input.sides.p2.mons[${ZOROARK}].`)));
+	const dFainted = JSON.parse(JSON.stringify(good));
+	Object.assign(dFainted.sides.p2.mons[INCINEROAR], {fainted: true, hpPercent: 0, hpMark: ''});
+	assert.ok(check(dFainted).includes(`input.sides.p2.mons[${INCINEROAR}].fainted`));
+});
+
+test('8.4c leak (1) hunt r1: the bot\'s reader (protocol_state.js, from p1\'s lines) gives the same input after the return', () => {
+	const {Channel} = require('../src/harness/bot_inputs');
+	const {BotPlayer} = require('../src/bot/pipeline');
+	const {Teams} = require('./helpers/showdown');
+	const {b} = faintedDisguisedThenBack();
+	const bot = new BotPlayer({side: 'p1', team: Teams.pack(b.teams.p1), rules: 'open'});
+	const chan = new Channel({battle: b.battle}, 'p1');
+	let fed = 0;
+	const botInput = () => {
+		const lines = chan.sync();
+		bot.feed(lines.slice(fed));
+		fed = lines.length;
+		bot.state.request(b.request('p1'));
+		return bot.state.input();
+	};
+	for (const next of NEXT_TURNS) {
+		assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
+		b.turn(...next);
+	}
+	assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
+});
+
 test('8.4c leak (1): sides without an Illusion user read exactly as before (no log scan changes them)', () => {
 	const b = turnOne();
 	b.turn('move protect, move protect', 'move protect, move scald 1');

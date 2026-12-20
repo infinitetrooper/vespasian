@@ -561,6 +561,12 @@ class ProtocolState {
 		if (!id || id.pos === null) return;
 		const sd = this.sides[id.side];
 		const d = parseDetails(p[3]);
+		if (!sd.own) {
+			// an opponent's Pokémon shown fainting comes back alive: the one that fainted was its Illusion user
+			const kd = this._sheetIndex(sd, id.name, p[3]);
+			const shownDown = kd === null ? null : sd.mons.get(kd);
+			if (shownDown && shownDown.fainted) this._faintWasIllusion(sd, shownDown);
+		}
 		const old = sd.active[id.pos] === null ? null : sd.mons.get(sd.active[id.pos]);
 		const from = tagsOf(p, 5).from || '';
 		const copy = old && old.onField && /^(Baton Pass|Shed Tail)$/.test(from) ?
@@ -630,6 +636,29 @@ class ProtocolState {
 		if (!this.movePhase) this.switchedThisTurn = true;
 		// own Pokémon carrying a Metronome item: Showdown adds its volatile on switch-in
 		if (m.item === 'metronome') m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: null, multiplier: null});
+	}
+
+	/**
+	 * An opponent's Pokémon `prev` the lines showed fainting is shown coming onto the field alive (a switch or drag
+	 * naming it while its record is still fainted: no Revival Blessing line brought it back). The one that fainted was
+	 * the side's Illusion user disguised as it (one per team; the state reader's rule, state.js illusionShown byReturn,
+	 * hunt round 1 decision 2026-12-20): as at Illusion's end, the shown state (fainted) moves to the Illusion user's
+	 * record, which now counts as seen, and `prev` is as it was before that disguised switch-in. A slot still holding the
+	 * fainted one now holds the Illusion user. Nothing is done when the sheet does not name exactly one Illusion user.
+	 */
+	_faintWasIllusion(sd, prev) {
+		const sheet = sd.sheet || [];
+		const users = sheet.map((set, k) => (toID(set.ability) === 'illusion' ? k : null)).filter(k => k !== null);
+		if (users.length !== 1 || users[0] === prev.k) return;
+		const z = sd.mons.get(users[0]) || this._newMon(sd, users[0]);
+		if (z.fainted) return;
+		// no line has named it: its name as _readSide gives an opponent's entry not yet seen
+		if (!z.seen) z.name = DEX.species.get(sheet[z.k].species).baseSpecies;
+		const slots = [];
+		sd.active.forEach((k, pos) => { if (k === prev.k) slots.push(pos); });
+		this._moveShown(sd, prev, z, null);
+		z.onField = false;
+		for (const pos of slots) sd.active[pos] = z.k;
 	}
 
 	/** Showdown's switch-out of a Pokémon with HP (switchIn: clearVolatile and the flags). */

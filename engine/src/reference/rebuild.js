@@ -304,8 +304,10 @@ function rebuildBattle(input) {
  * state reader reads it from there since the 8.4c leak fix: state.js illusionShown). The input holds it exactly: the
  * Illusion user's entry is in play only once a line named it as itself, and the side's Illusion marker is off only
  * once a '|faint|' line named it (one Illusion user per team: Species Clause, and only the Zoroark line has the
- * ability). So an in-play Illusion entry gets a '|replace|' line naming it (as Illusion's end writes it) and, with the
- * marker off, a '|faint|' line naming it. The lines name the Pokémon only (the reader reads nothing else of them).
+ * ability), or, for both, once the Pokémon it was shown as fainting was shown coming back (hunt round 1; the reader
+ * then counts the Illusion user as shown and fainted, so the same two lines give the same input). So an in-play
+ * Illusion entry gets a '|replace|' line naming it (as Illusion's end writes it) and, with the marker off, a '|faint|'
+ * line naming it. The lines name the Pokémon only (the reader reads nothing else of them).
  */
 function shownIllusionHistory(battle, input) {
 	const opp = input.side === 'p1' ? 'p2' : 'p1';

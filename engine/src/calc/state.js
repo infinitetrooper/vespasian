@@ -34,12 +34,17 @@
 //   active slot points at that sheet entry, whose identity (species, types, item, ability, moves, level,
 //   gender, weight) is the imitated Pokémon's and whose shown state (HP, status, boosts, volatiles, turns on
 //   the field) is the active Pokémon's. sides[opp].illusion is true while the opponent's sheet holds an
-//   Illusion user not known to have fainted (the player saw it faint as itself); facts touching that side are
+//   Illusion user not known to have fainted (the player saw it faint as itself, or saw the Pokémon it was
+//   shown as fainting come back alive); facts touching that side are
 //   for U10's 'not computed' rule. The Illusion user's own entry (user decision 2026-12-18 on check 8.4c's
 //   leaks): read as never seen (its sheet values) until the player has been shown it as itself (a '|switch|',
 //   '|drag|' or '|replace|' line of the battle log naming it), on the field disguised, after leaving it, or
 //   after fainting disguised; once shown, by the rules above. One that fainted disguised was shown as the
-//   Pokémon it imitated fainting: that entry shows its state (fainted), in the slot while it stays there. Known
+//   Pokémon it imitated fainting: that entry shows its state (fainted), in the slot while it stays there, until
+//   the imitated Pokémon is shown back on the field alive (a '|switch|', '|drag|' or '|replace|' line naming it
+//   after the '|faint|' line; hunt round 1, orchestrator decision 2026-12-20): from then on the player knows the
+//   Pokémon that fainted was the Illusion user, so the imitated Pokémon's entry is read from itself, the Illusion
+//   user counts as shown (and fainted), and the side's Illusion marker is off. Known
 //   limits (reported to the user; what the player was shown then is not in the battle object): the imitated
 //   Pokémon's entry after a disguised stay that ended by switching out, and an Illusion user shown earlier and
 //   disguised again, are read from the battle.
@@ -319,12 +324,18 @@ function withinTurn(battle, p, view) {
 /**
  * What the player has been shown of the opponent's Illusion users (user decision 2026-12-18, decisions.md row "Phase 8
  * check 8.4c: training's hidden-information leaks"): for each of `side`'s Pokémon whose sheet ability is Illusion,
- * {revealed, faintShown} from the battle log. revealed: a '|switch|', '|drag|' or '|replace|' line has named it as
- * itself (a disguised switch-in names the Pokémon it imitates; Illusion's end is a '|replace|' naming it);
- * faintShown: a '|faint|' line has named it (it fainted disguised: the line named the imitated Pokémon). Showdown's
- * idents are '<side><slot>: <name>' (Pokemon.toString, the name the imitated one's while disguised). The Map's
- * faintNames: every name a '|faint|' line has named on the side. Empty when the side has no Illusion user in the
- * battle (then the log is not read).
+ * {revealed, faintShown, byReturn} from the battle log. revealed: a '|switch|', '|drag|' or '|replace|' line has named
+ * it as itself (a disguised switch-in names the Pokémon it imitates; Illusion's end is a '|replace|' naming it), or
+ * byReturn; faintShown: a '|faint|' line has named it (it fainted disguised: the line named the imitated Pokémon).
+ * byReturn (hunt round 1, orchestrator decision 2026-12-20, following the user's rule that the input follows what the
+ * player was shown): a Pokémon a '|faint|' line named came back on the field alive afterwards (a '|switch|', '|drag|'
+ * or '|replace|' line named it, with no Revival Blessing bringing it back in between), so the one that fainted was the
+ * side's Illusion user disguised as it (one Illusion user per team) and the player now knows it fainted. Only those
+ * lines count: other lines can name the fainting Pokémon by its shown name just after its '|faint|' line (Showdown
+ * runs the Faint event, where Illusion's onFaint drops the disguise, after writing that line). Showdown's idents are
+ * '<side><slot>: <name>' (Pokemon.toString, the name the imitated one's while disguised). The Map's faintNames: every
+ * name a '|faint|' line has named on the side. Empty when the side has no Illusion user in the battle (then the log
+ * is not read).
  */
 function illusionShown(battle, side) {
 	const out = new Map();
@@ -332,20 +343,34 @@ function illusionShown(battle, side) {
 	const byName = new Map();
 	for (const p of side.pokemon) {
 		if (toID(p.set.ability) !== 'illusion') continue;
-		const st = {revealed: false, faintShown: false};
+		const st = {revealed: false, faintShown: false, byReturn: false};
 		out.set(p, st);
 		byName.set(p.name, st);
 	}
 	if (!out.size) return out;
 	const rx = new RegExp(`^\\|(switch|drag|replace|faint)\\|${side.id}[a-f]: ([^|]*)`);
+	const revived = new RegExp(`^\\|-heal\\|${side.id}[a-f]?: ([^|]*)\\|.*\\|\\[from\\] move: Revival Blessing`);
+	const down = new Set(); // names a '|faint|' line named, not shown since alive on the field or revived
+	let byReturn = false;
 	for (const line of battle.log) {
+		const r = revived.exec(line);
+		if (r) {
+			down.delete(r[1]);
+			continue;
+		}
 		const m = rx.exec(line);
 		if (!m) continue;
-		if (m[1] === 'faint') out.faintNames.add(m[2]);
+		if (m[1] === 'faint') {
+			out.faintNames.add(m[2]);
+			down.add(m[2]);
+		} else if (down.delete(m[2]) && !byName.has(m[2])) byReturn = true;
 		const st = byName.get(m[2]);
 		if (!st) continue;
 		if (m[1] === 'faint') st.faintShown = true;
 		else st.revealed = true;
+	}
+	if (byReturn) {
+		for (const st of out.values()) Object.assign(st, {revealed: true, byReturn: true});
 	}
 	return out;
 }
@@ -460,7 +485,9 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
 		}
 		// 8.4c decision: an Illusion user that fainted disguised (never shown as itself; Showdown's onFaint then drops
 		// its disguise) was shown as the Pokémon it imitated fainting: that one's entry (the only one a '|faint|' line
-		// named while its own Pokémon has not fainted) shows its state, in the slot while it stays there
+		// named while its own Pokémon has not fainted) shows its state, in the slot while it stays there. Until that
+		// Pokémon is shown back on the field alive (byReturn: the Illusion user then counts as shown, and both entries
+		// are read from their own Pokémon)
 		for (const [z, st] of illu) {
 			if (st.revealed || !z.fainted) continue;
 			const named = side.pokemon.filter(d => d !== z && !d.fainted && illu.faintNames.has(d.name));
@@ -470,10 +497,13 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
 			if (i >= 0) active[i] = k;
 		}
 	}
-	// on while an Illusion user is not known to have fainted: the player saw it faint as itself (one that fainted
-	// disguised was shown as the Pokémon it imitated fainting)
-	const illusion = !own && team.some((set, k) => toID(set.ability) === 'illusion' &&
-		!(byIndex.has(k) && byIndex.get(k).fainted && illu.get(byIndex.get(k)).faintShown));
+	// on while an Illusion user is not known to have fainted: the player saw it faint as itself, or saw the Pokémon it
+	// was shown as fainting come back alive (one that fainted disguised was shown as the Pokémon it imitated fainting)
+	const illusion = !own && team.some((set, k) => {
+		if (toID(set.ability) !== 'illusion') return false;
+		const p = byIndex.get(k);
+		return !(p && p.fainted && (illu.get(p).faintShown || illu.get(p).byReturn));
+	});
 	const conditions = Object.keys(side.sideConditions).sort().map(id => {
 		const st = side.sideConditions[id];
 		return {id, turns: Number.isInteger(st.duration) ? st.duration : null,
