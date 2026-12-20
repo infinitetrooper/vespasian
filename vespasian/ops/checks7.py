@@ -428,12 +428,19 @@ def _wait_heartbeat(rd: Path, pred, proc, timeout_s: float):
     raise TimeoutError(f"no heartbeat met the condition within {timeout_s} s")
 
 
+def stop_checks_7_2(updates: int, k: int) -> int:
+    """The checks 7.2's engine run ends after: the checks it reaches by the kill (updates // K) and one more gate cycle
+    after the resume, so the gate fires and acts once during training after the kill (user decision 2026-12-20,
+    "One cycle": before, + 2)."""
+    return int(updates) // int(k) + 1
+
+
 def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s: float, k: int, record_pid=None,
                  progress=None) -> dict:
     """7.2 on the trainer the run builds (Phase 5's): the run command as a child process, killed with
     SIGKILL (its own process group) at or after `updates` updates, then resumed in this process: every 7.2 field
     equal to the witness of the checkpoint resumed from; work lost (wall time from that checkpoint's write to the
-    kill, an upper bound of the run time lost) against the interval; then a further check, versions without gaps
+    kill, an upper bound of the run time lost) against the interval; then one further gate cycle (stop_checks_7_2), versions without gaps
     and the update-keyed metrics without a gap."""
     from vespasian.ops import monitor, resume, run
 
@@ -442,7 +449,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     rd = out / "run"
     cfg = engine_config(run_seed, formal=formal, k_updates=k, checkpoint_every_s=every_s)
     _write_cfg(rd, cfg)
-    stop_at = updates // k + 2                          # a further check after the resume
+    stop_at = stop_checks_7_2(updates, k)               # one further gate cycle after the resume
     p = subprocess.Popen(_run_cmd(rd, max_checks=stop_at, witness=True), cwd=ROOT, start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=open(out / "child.stderr.log", "w"))
     if record_pid:
