@@ -377,13 +377,17 @@ def one_pass_from_odds(games) -> dict:
             "passed": bool(multi) and not bad_pass and not bad_draw and not single_pass and asked == len(multi)}
 
 
-def find_rooms(rooms, roots) -> list[str]:
-    """Files under roots (training stores) that hold any of these room ids (a whole id, not a prefix of another)."""
+def find_rooms(rooms, roots, exclude=()) -> list[str]:
+    """Files under roots (training stores) that hold any of these room ids (a whole id, not a prefix of another).
+    Files under an exclude folder (the call's own output, where its saved games are) are left out."""
     rx = re.compile(("(?:" + "|".join(re.escape(r) for r in sorted(set(rooms), key=len, reverse=True))
                      + r")(?![0-9A-Za-z])").encode())
+    skip = [Path(e).resolve() for e in exclude]
     hits = []
     for root in roots:
         for f in sorted(Path(root).rglob("*")):
+            if any(f.resolve().is_relative_to(e) for e in skip):
+                continue
             try:
                 if f.is_file() and not f.is_symlink() and rx.search(f.read_bytes()):
                     hits.append(str(f))
@@ -1057,7 +1061,7 @@ class Phase8:
         bad = sorted(loaded & set(FORBIDDEN_MODULES))
         rooms = [g["room"] for g in self.all_main()] if "main" in self._cache else []
         stores = [d for d in (ROOT / "runs").glob("*") if d.is_dir() and d.name != "phase-8"]
-        hits = find_rooms(rooms, stores) if rooms else []
+        hits = find_rooms(rooms, stores, exclude=[self.out]) if rooms else []
         ok = p.returncode == 0 and not bad and not hits and len(hits) <= T["8.8b"]["max_in_training"]
         return _res(ok, {"bot_modules": present, "forbidden_loaded": bad, "import_error": p.stderr[-500:] or None,
                          "rooms_searched": len(rooms), "stores": [str(s) for s in stores], "in_training": hits})

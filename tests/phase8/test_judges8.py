@@ -107,6 +107,23 @@ def test_find_rooms_matches_whole_ids_only(tmp_path):
     assert find_rooms(["battle-gen9championsvgc2026regmd-12"], [tmp_path]) == [str(tmp_path / "a.jsonl")]
 
 
+def test_find_rooms_leaves_out_the_calls_own_output(tmp_path):
+    """8.8b searches every runs/ folder but Phase 8's; a call whose --out sits in another runs/ folder (the combined
+    hunt writes to runs/hunt/...) must not find its own saved games there. Other folders are still searched."""
+    from vespasian.verify.phase8 import find_rooms
+
+    room = "battle-gen9championsvgc2026regmd-3"
+    own = tmp_path / "hunt" / "r01-8" / "games" / "main" / room
+    own.mkdir(parents=True)
+    (own / "sent.jsonl").write_text(f'{{"room": "{room}"}}\n')
+    other = tmp_path / "hunt" / "r01-5"
+    other.mkdir(parents=True)
+    (other / "store.jsonl").write_text(f'{{"room": "{room}"}}\n')
+    roots = [tmp_path / "hunt"]
+    assert find_rooms([room], roots, exclude=[tmp_path / "hunt" / "r01-8"]) == [str(other / "store.jsonl")]
+    assert len(find_rooms([room], roots)) == 2
+
+
 def test_formal_guard_refusals(tmp_path):
     from vespasian.calc.seeds import SeedRegister
     from vespasian.verify import phase8
