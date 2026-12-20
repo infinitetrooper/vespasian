@@ -113,14 +113,20 @@ test('8.4c leak (1): an Illusion user that fainted disguised shows the imitated 
 // imitated Pokémon fainted at 0% in the slot it had just come into (in true-spread mode with the Illusion user's max
 // HP beside its own stats, so the 3.15b rebuild refused it), and the 3.15a checker encoded the same rule.
 
-/** Zoroark (disguised as Incineroar) faints from poison at the turn's end; p2 then sends the real Incineroar in. */
-function faintedDisguisedThenBack() {
+/** Zoroark (disguised as Incineroar) faints from poison at the turn's end, still in its slot (p2 owes a switch). */
+function faintedDisguised() {
 	const b = disguisedAfterTurnOne();
 	const z = b.battle.p2.active[0];
 	z.sethp(1);
 	z.setStatus('psn');
 	b.turn('move protect, move protect', 'move shadowball 1, move protect');
 	assert.ok(z.fainted && b.battle.log.includes('|faint|p2a: Incineroar'), 'Zoroark fainted shown as Incineroar');
+	return {b, z};
+}
+
+/** As faintedDisguised; p2 then sends the real Incineroar in. */
+function faintedDisguisedThenBack() {
+	const {b, z} = faintedDisguised();
 	const inc = b.battle.p2.pokemon.find(p => p.set === b.battle.p2.team[INCINEROAR]);
 	assert.ok(!inc.fainted && !inc.isActive, 'the real Incineroar is alive on the bench');
 	b.turn(null, `switch ${b.battle.p2.pokemon.indexOf(inc) + 1}`);
@@ -202,26 +208,133 @@ test('8.4c leak (1) hunt r1: the 3.15a checker refuses the old reading after the
 	assert.ok(check(dFainted).includes(`input.sides.p2.mons[${INCINEROAR}].fainted`));
 });
 
-test('8.4c leak (1) hunt r1: the bot\'s reader (protocol_state.js, from p1\'s lines) gives the same input after the return', () => {
+/** p1's input as the bot's reader (protocol_state.js) builds it from p1's lines (and its requests) so far. */
+function botReader(b) {
 	const {Channel} = require('../src/harness/bot_inputs');
 	const {BotPlayer} = require('../src/bot/pipeline');
 	const {Teams} = require('./helpers/showdown');
-	const {b} = faintedDisguisedThenBack();
 	const bot = new BotPlayer({side: 'p1', team: Teams.pack(b.teams.p1), rules: 'open'});
 	const chan = new Channel({battle: b.battle}, 'p1');
 	let fed = 0;
-	const botInput = () => {
+	return () => {
 		const lines = chan.sync();
 		bot.feed(lines.slice(fed));
 		fed = lines.length;
-		bot.state.request(b.request('p1'));
+		const req = b.request('p1');
+		if (req && req.side) bot.state.request(req);
 		return bot.state.input();
 	};
+}
+
+test('8.4c leak (1) hunt r1: the bot\'s reader (protocol_state.js, from p1\'s lines) gives the same input after the return', () => {
+	const {b} = faintedDisguisedThenBack();
+	const botInput = botReader(b);
 	for (const next of NEXT_TURNS) {
 		assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
 		b.turn(...next);
 	}
 	assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
+});
+
+// Hunt round 1, orchestrator decisions 2026-12-21 (clear-cut calls following the user's Illusion rule: the input is
+// what the battle showed; once the Illusion user is revealed the calculation changes), written before the code:
+//   (1) 3.15b leaves out a position where the input shows a disguise's faint (an Illusion user fainted disguised and
+//       the Pokémon it imitated has not been shown back): a rebuild cannot give that history back; counted as
+//       excludedIllusionFaint beside excludedIllusion;
+//   (2) who hit whom names what the player saw: an attacker that fainted disguised (Showdown's onFaint dropped its
+//       disguise) is the Pokémon it was shown as until the player is shown otherwise;
+//   (3) no Choice lock the player cannot infer: an entry shown as the Pokémon an Illusion user imitates carries a
+//       Choice lock only when that Pokémon's own item is a Choice item and the locked move is one of its moves (the bot
+//       infers it so: protocol_state.js), and an Illusion user revealed in the middle of a stay is shown locked only
+//       after a move it is shown using as itself.
+
+test('hunt r1 decision (1): 3.15b leaves out the position showing a disguise\'s faint, rebuilds it once the imitated Pokémon is back', () => {
+	const H = stateHarness();
+	const {UnsupportedInput} = require('../src/reference/rebuild');
+	const b = disguisedAfterTurnOne();
+	assert.equal(H.rebuildExclusion(b.battle, state().readState(b.battle, 'p1', {trueSpreads: true}), 'p1'), 'illusion',
+		'a disguised active: left out as before');
+	const z = b.battle.p2.active[0];
+	z.sethp(1);
+	z.setStatus('psn');
+	b.turn('move protect, move protect', 'move shadowball 1, move protect');
+	const idx = name => b.battle.p2.pokemon.findIndex(p => p.species.name === name) + 1;
+	b.turn(null, `switch ${idx('Garchomp')}`); // Garchomp replaces: Incineroar's entry still shows the disguise's faint
+	assert.ok(['p1', 'p2'].every(s => b.battle[s].active.every(p => p && !p.illusion)), 'no disguised active');
+	const inputT = state().readState(b.battle, 'p1', {trueSpreads: true});
+	assert.equal(inputT.sides.p2.mons[INCINEROAR].fainted, true);
+	assert.throws(() => H.roundTrip(b.battle, inputT, 'p1'), UnsupportedInput, 'a rebuild cannot give that history back');
+	assert.equal(H.rebuildExclusion(b.battle, inputT, 'p1'), 'illusionFaint');
+	// p2's own read shows nothing disguised: rebuilt
+	assert.equal(H.rebuildExclusion(b.battle, state().readState(b.battle, 'p2', {trueSpreads: true}), 'p2'), null);
+	b.turn('move protect, move protect', `switch ${idx('Incineroar')}, move protect`); // the real one comes back
+	const back = state().readState(b.battle, 'p1', {trueSpreads: true});
+	assert.equal(H.rebuildExclusion(b.battle, back, 'p1'), null);
+	const r = H.roundTrip(b.battle, back, 'p1');
+	assert.equal(r.reread + r.mismatches, 0, JSON.stringify(r.examples));
+});
+
+test('hunt r1 decision (1): run() reports the positions left out for a disguise\'s faint (excludedIllusionFaint)', () => {
+	const out = stateHarness().run({points: 1, seed: 5, sources: ['random']});
+	assert.equal(out.roundTrip.excludedIllusionFaint, 0);
+	assert.ok('excludedIllusion' in out.roundTrip);
+});
+
+test('hunt r1 decision (2): a hit by an Illusion user that then fainted disguised names the Pokémon it was shown as', () => {
+	const {b} = faintedDisguised();
+	const botInput = botReader(b);
+	for (const trueSpreads of [false, true]) {
+		const input = state().readState(b.battle, 'p1', {trueSpreads});
+		const hits = input.sides.p1.mons.flatMap(m => m.attackedBy).filter(a => a.side === 'p2' && a.slot === 'p2a');
+		assert.ok(hits.length > 0, 'p1 has a record of the hit from p2a');
+		for (const a of hits) assert.equal(a.index, INCINEROAR, 'the attacker as shown: Incineroar, not Zoroark');
+		assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1', {trueSpreads}).mismatches, []);
+	}
+	assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
+	// the checker refuses the old record (Zoroark's index)
+	const bad = state().readState(b.battle, 'p1');
+	const rec = bad.sides.p1.mons.flatMap(m => m.attackedBy).find(a => a.side === 'p2' && a.slot === 'p2a');
+	rec.index = ZOROARK;
+	assert.ok(stateHarness().compareInputToBattle(bad, b.battle, 'p1').mismatches.some(m => /attackedBy\[\d+\]\.index$/.test(m.path)));
+});
+
+test('hunt r1 decision (3): no Choice lock on the entry of the Pokémon a Choice-holding Illusion user imitates', () => {
+	const b = disguisedAfterTurnOne(); // Zoroark (Choice Specs) used Shadow Ball disguised as Incineroar (Shuca Berry)
+	assert.ok(b.battle.p2.active[0].volatiles.choicelock, 'Showdown locked Zoroark');
+	const botInput = botReader(b);
+	for (const trueSpreads of [false, true]) {
+		const input = state().readState(b.battle, 'p1', {trueSpreads});
+		assert.deepEqual(input.sides.p2.mons[INCINEROAR].volatiles.map(v => v.id), [], 'nothing the player could infer');
+		assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1', {trueSpreads}).mismatches, []);
+	}
+	assert.deepEqual(botInput(), state().readState(b.battle, 'p1'));
+	// the checker refuses the old reading (Showdown's lock on the disguise's entry)
+	const bad = state().readState(b.battle, 'p1');
+	bad.sides.p2.mons[INCINEROAR].volatiles = [{id: 'choicelock', layers: null, stat: '', move: 'shadowball', count: null,
+		multiplier: null}];
+	assert.ok(stateHarness().compareInputToBattle(bad, b.battle, 'p1').mismatches.length > 0);
+	// p2 reads its own Zoroark's lock, as before
+	assert.ok(state().readState(b.battle, 'p2').sides.p2.mons[ZOROARK].volatiles.some(v => v.id === 'choicelock'));
+});
+
+test('hunt r1 decision (3): an Illusion user revealed mid-stay is shown Choice-locked only after a move shown as itself', () => {
+	const b = disguisedAfterTurnOne();
+	const botInput = botReader(b);
+	b.turn('move earthquake, move thunderbolt 2', 'move shadowball 1, move protect'); // Shadow Ball, then the reveal
+	const log = b.battle.log;
+	const rep = log.findIndex(l => l.startsWith('|replace|p2a: Zoroark|'));
+	assert.ok(rep > 0 && !log.slice(rep).some(l => l.startsWith('|move|p2a: Zoroark|')), 'revealed after its move');
+	const z = b.battle.p2.active[0];
+	assert.ok(z.volatiles.choicelock && !z.illusion);
+	let input = state().readState(b.battle, 'p1');
+	assert.ok(!input.sides.p2.mons[ZOROARK].volatiles.some(v => v.id === 'choicelock'), 'no lock shown yet');
+	assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1').mismatches, []);
+	assert.deepEqual(botInput(), input);
+	b.turn('move protect, move protect', 'move shadowball 1, move protect'); // a move shown as Zoroark
+	input = state().readState(b.battle, 'p1');
+	assert.deepEqual(input.sides.p2.mons[ZOROARK].volatiles.filter(v => v.id === 'choicelock').map(v => v.move), ['shadowball']);
+	assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1').mismatches, []);
+	assert.deepEqual(botInput(), input);
 });
 
 test('8.4c leak (1): sides without an Illusion user read exactly as before (no log scan changes them)', () => {

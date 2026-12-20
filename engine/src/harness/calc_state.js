@@ -29,7 +29,10 @@
 //           every damaging move of every standing active Pokémon against every other standing active Pokémon
 //           (its partner included): kind, the 16 rolls, the 16 critical-hit rolls, the values after Showdown's
 //           damage step (dealt), the type multiplier and the accuracy. A point with an opponent active under
-//           Illusion is not rebuilt (its input shows the disguise by design [C12]); counted as excludedIllusion.
+//           Illusion is not rebuilt (its input shows the disguise by design [C12]); counted as excludedIllusion. Nor
+//           is a point whose input shows a disguise's faint (an Illusion user fainted disguised, the Pokémon it was
+//           shown as not shown back since; hunt round 1 decision 2026-12-21): counted as excludedIllusionFaint
+//           (rebuildExclusion).
 //     An input the rebuild refuses (UnsupportedInput) or any error is counted and fails the run.
 //   shard / shards: this process plays only games g with g % shards === shard (for parallel formal runs).
 //   examplesPath: every failure example is also appended there as it happens (one JSON line each).
@@ -65,6 +68,7 @@ const {main} = require('./cli');
 const {Dex} = require('pokemon-showdown');
 
 const DEX = Dex.mod('champions');
+const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 // ---------------------------------------------------------------------------------------------------------
@@ -82,6 +86,8 @@ function shown(battle, viewer) {
 	const fainted = {p1: new Set(), p2: new Set()}; // names shown fainting
 	const down = {p1: new Set(), p2: new Set()}; // shown fainting, not shown since on the field or revived
 	const back = {p1: new Set(), p2: new Set()};
+	// names whose stay on the field Illusion's end revealed ('|replace|') with no own move shown since
+	const lockHidden = {p1: new Set(), p2: new Set()};
 	const mega = {p1: false, p2: false};
 	for (const line of lines) {
 		const parts = line.split('|');
@@ -94,7 +100,13 @@ function shown(battle, viewer) {
 			if (m) {
 				seen[m[1]].add(m[2]);
 				if (down[m[1]].delete(m[2])) back[m[1]].add(m[2]);
+				if (tag === 'replace') lockHidden[m[1]].add(m[2]);
+				else lockHidden[m[1]].delete(m[2]);
 			}
+		} else if (tag === 'move') {
+			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
+			const called = parts.slice(4).some(t => t.startsWith('[from]') && t !== '[from]lockedmove');
+			if (m && !called) lockHidden[m[1]].delete(m[2]);
 		} else if (tag === 'faint') {
 			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
 			if (m) {
@@ -109,7 +121,7 @@ function shown(battle, viewer) {
 			if (m) mega[m[1]] = true;
 		}
 	}
-	return {genders, seen, fainted, back, mega};
+	return {genders, seen, fainted, back, lockHidden, mega};
 }
 
 function healthOf(p) {
@@ -167,14 +179,18 @@ function queueShown(log) {
 	return since.some(l => /^\|(move|cant|upkeep)\|/.test(l)) || !since.some(l => /^\|(switch|drag)\|/.test(l));
 }
 
-// What the battle's fields say for the within-turn state (queue and who hit it).
-function withinOf(battle, p, {exact, known, viewer}) {
+// What the battle's fields say for the within-turn state (queue and who hit it). The attacker as the viewer saw it:
+// under Illusion the Pokémon it imitates; one that fainted disguised (Showdown dropped the disguise) the Pokémon it
+// was shown as fainting, until the viewer was shown otherwise (faintedAs; hunt round 1 decision 2026-12-21).
+function withinOf(battle, p, {exact, known, viewer, faintedAs = new Map()}) {
 	const moves = !p.fainted && battle.queue.list.some(a => a.choice === 'move' && a.pokemon === p);
 	return {
 		willMove: exact || known ? (moves ? 1 : 0) : null,
 		attackedBy: p.attackedBy.map(a => {
 			const src = a.source;
-			const set = src.side.id !== viewer && src.illusion ? src.illusion.set : src.set;
+			let set = src.set;
+			if (src.side.id !== viewer && src.illusion) set = src.illusion.set;
+			else if (src.side.id !== viewer && faintedAs.has(src)) set = faintedAs.get(src).set;
 			return {side: src.side.id, index: src.side.team.indexOf(set), move: a.move, slot: a.slot,
 				thisTurn: a.thisTurn, hit: typeof a.damageValue === 'number', damage: exact ? a.damage : null};
 		}),
@@ -254,19 +270,30 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 		sides: {},
 	};
 	let illusionSides = 0;
+	const isIllusion = set => toID(set.ability) === 'illusion';
+	// hunt round 1 decision: a Pokémon shown fainting came back onto the field alive (not the Illusion user itself):
+	// the one that fainted was the Illusion user, so the player has been shown it (fainted)
+	const backOf = s => battle[s].team.some(isIllusion) && [...view.back[s]].some(name =>
+		battle[s].team.some(set => set.name === name && !isIllusion(set)));
+	// 8.4c decision: an Illusion user the view never named that fainted was shown as the Pokémon it imitated fainting
+	// (a '|faint|' line naming one whose Pokémon has not fainted): Map Illusion user -> that Pokémon
+	const faintedAs = new Map();
+	const opp = side === 'p1' ? 'p2' : 'p1';
+	for (const p of battle[opp].pokemon) {
+		if (!p.fainted || !isIllusion(p.set) || view.seen[opp].has(p.set.name) || backOf(opp)) continue;
+		const named = battle[opp].pokemon.filter(d => d !== p && !d.fainted && view.fainted[opp].has(d.set.name));
+		if (named.length === 1) faintedAs.set(p, named[0]);
+	}
 	for (const s of ['p1', 'p2']) {
 		const bs = battle[s];
 		const own = s === side;
 		const exact = own || trueSpreads;
 		const megaUsed = view.mega[s];
-		const within = {battle, exact, known: queueShown(battle.log), viewer: side};
+		const within = {battle, exact, known: queueShown(battle.log), viewer: side, faintedAs};
 		const objOf = set => bs.pokemon.find(p => p.set === set) || null;
 		const illusionSheet = bs.team.some(set => toID(set.ability) === 'illusion');
 		if (!own && illusionSheet) illusionSides++;
-		// hunt round 1 decision: a Pokémon shown fainting came back onto the field alive (not the Illusion user itself):
-		// the one that fainted was the Illusion user, so the player has been shown it (fainted)
-		const backFromFaint = illusionSheet && [...view.back[s]].some(name =>
-			bs.team.some(set => set.name === name && toID(set.ability) !== 'illusion'));
+		const backFromFaint = backOf(s);
 		const mons = bs.team.map((set, k) => {
 			const p = objOf(set);
 			let visible;
@@ -282,6 +309,10 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 			else visible = view.seen[s].has(set.name);
 			if (visible && !p) throw new Error(`${s} ${set.name} was shown but has no Pokémon in the battle`);
 			const e = expectedMon(set, visible ? p : null, {own, exact, gender: view.genders[s][k], megaUsed, within});
+			// a revealed Illusion user's Choice lock from its disguised moves: shown after an own move shown as itself
+			if (!own && visible && isIllusion(set) && view.lockHidden[s].has(set.name)) {
+				e.volatiles = e.volatiles.filter(v => v.id !== 'choicelock');
+			}
 			if (exact && p && !visible) {
 				e.hp = p.hp;
 				e.maxhp = p.maxhp;
@@ -298,12 +329,7 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 		if (!own) {
 			// 8.4c decision: an Illusion user the view never named that fainted was shown as the Pokémon it imitated
 			// fainting (a '|faint|' line naming one whose Pokémon has not fainted): checked as a disguise below
-			const disguiseOf = p => {
-				if (p.illusion) return p.illusion;
-				if (!p.fainted || toID(p.set.ability) !== 'illusion' || view.seen[s].has(p.set.name) || backFromFaint) return null;
-				const named = bs.pokemon.filter(d => d !== p && !d.fainted && view.fainted[s].has(d.set.name));
-				return named.length === 1 ? named[0] : null;
-			};
+			const disguiseOf = p => p.illusion || faintedAs.get(p) || null;
 			const fallen = bs.pokemon.filter(p => !bs.active.includes(p) && disguiseOf(p));
 			[...bs.active, ...fallen].forEach((p, i) => {
 				const d = p && disguiseOf(p);
@@ -313,8 +339,12 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 				const e = expectedMon(d.set, dVisible ? d : null, {own, exact, gender: view.genders[s][k], megaUsed,
 					within});
 				const h = healthOf(p);
+				// the item-given volatiles as the shown Pokémon's item and moves give them (a player infers a Choice lock
+				// from the item it is shown, and only on a move of that Pokémon; hunt round 1 decision)
+				const inferable = v => (v.id === 'choicelock' ? CHOICE.has(e.item) && e.moves.includes(v.move) :
+					v.id === 'metronome' ? e.item === 'metronome' : true);
 				Object.assign(e, {inPlay: true, hpPercent: h.pct, hpMark: h.mark, fainted: p.fainted, status: p.status,
-					boosts: {...p.boosts}, volatiles: vols(p), activeTurns: p.activeTurns,
+					boosts: {...p.boosts}, volatiles: vols(p).filter(inferable), activeTurns: p.activeTurns,
 					activeMoveActions: p.activeMoveActions, ...turnOf(p), ...withinOf(battle, p, within),
 					hp: exact ? p.hp : null,
 					maxhp: exact ? p.maxhp : null});
@@ -364,6 +394,24 @@ function pairsOf(battle) {
 	return out;
 }
 
+/**
+ * Why a position is left out of 3.15b (null: rebuilt). 'illusion': an active Pokémon under Illusion (its input shows
+ * the disguise by design [C12]). 'illusionFaint' (hunt round 1 decision 2026-12-21): the input shows a disguise's faint
+ * (8.4c decision): an opponent entry shown fainted whose Pokémon has not fainted, on a sheet with an Illusion user;
+ * a battle rebuilt from the input alone cannot give that history back.
+ */
+function rebuildExclusion(battle, inputT, side) {
+	if (['p1', 'p2'].some(s => battle[s].active.some(p => p && p.illusion))) return 'illusion';
+	const opp = side === 'p1' ? 'p2' : 'p1';
+	const bs = battle[opp];
+	if (!bs.team.some(set => toID(set.ability) === 'illusion')) return null;
+	const shownDown = inputT.sides[opp].mons.some((m, k) => {
+		const p = bs.pokemon.find(x => x.set === bs.team[k]);
+		return m.fainted && p && !p.fainted;
+	});
+	return shownDown ? 'illusionFaint' : null;
+}
+
 function roundTrip(battle, inputT, side) {
 	const r = {pairs: 0, mismatches: 0, reread: 0, examples: []};
 	const rebuilt = rebuildBattle(inputT);
@@ -408,7 +456,8 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 	const teams = new Teams3({seed: rng.u32()});
 	const out = {points: 0, bySeat: {p1: 0, p2: 0}, byKind: {preview: 0, move: 0, switch: 0}, games: 0,
 		readerChanged: 0, fieldMismatches: 0, fieldMismatchPoints: 0, packMismatches: 0, illusionSideReads: 0,
-		roundTrip: {positions: 0, pairs: 0, mismatches: 0, rereadMismatches: 0, unsupported: 0, excludedIllusion: 0},
+		roundTrip: {positions: 0, pairs: 0, mismatches: 0, rereadMismatches: 0, unsupported: 0, excludedIllusion: 0,
+			excludedIllusionFaint: 0},
 		errors: 0, examples: [], seed, shard, shards};
 	const example = e => {
 		if (out.examples.length < 30) out.examples.push(e);
@@ -449,8 +498,9 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 		if (!rebuild || inputT.preview) return;
 		const sides = ['p1', 'p2'];
 		if (sides.some(s => b[s].active.some(p => !p))) return;
-		if (sides.some(s => b[s].active.some(p => p.illusion))) {
-			out.roundTrip.excludedIllusion++;
+		const excluded = rebuildExclusion(b, inputT, side);
+		if (excluded) {
+			out.roundTrip[excluded === 'illusion' ? 'excludedIllusion' : 'excludedIllusionFaint']++;
 			return;
 		}
 		out.roundTrip.positions++;
@@ -583,7 +633,7 @@ function viewPairs({pairs, seed, plant = null} = {}) {
 	return out;
 }
 
-module.exports = {compareInputToBattle, run, viewPairs, roundTrip, pairsOf, shown};
+module.exports = {compareInputToBattle, run, viewPairs, roundTrip, rebuildExclusion, pairsOf, shown};
 if (require.main === module) {
 	main(args => (args.mode === 'pairs' ? viewPairs(args) : run(args)));
 }

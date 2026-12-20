@@ -303,7 +303,9 @@ function queueKnown(battle) {
  *   Pokémon it is null while queueKnown is false (a pending switch is hidden).
  * - attackedBy: Showdown's record of who hit it (side and sheet index of the attacker, as the player saw it under
  *   Illusion; the move; the attacker's slot; this turn or not; whether the hit did damage); the damage is exact
- *   for the own side and with trueSpreads, else null (the opponent's exact HP is hidden).
+ *   for the own side and with trueSpreads, else null (the opponent's exact HP is hidden). An opponent's attacker
+ *   that fainted disguised (Showdown's onFaint dropped its disguise) is named as the Pokémon it was shown as until
+ *   the player is shown otherwise (view.faintedAs: faintDisguises below; hunt round 1 decision 2026-12-21).
  */
 function withinTurn(battle, p, view) {
 	const wm = battle.queue.willMove(p) ? 1 : 0;
@@ -311,7 +313,11 @@ function withinTurn(battle, p, view) {
 		willMove: view.own || view.exact || view.movePhase ? wm : null,
 		attackedBy: (p.attackedBy || []).map(a => {
 			const src = a.source;
-			const shownSet = src.side.id !== view.viewer && src.illusion ? src.illusion.set : src.set;
+			let shownSet = src.set;
+			if (src.side.id !== view.viewer) {
+				if (src.illusion) shownSet = src.illusion.set;
+				else if (view.faintedAs && view.faintedAs.has(src)) shownSet = view.faintedAs.get(src).set;
+			}
 			const hit = typeof a.damageValue === 'number';
 			return {
 				side: src.side.id, index: src.side.team.indexOf(shownSet), move: a.move || '', slot: a.slot || '',
@@ -319,6 +325,33 @@ function withinTurn(battle, p, view) {
 			};
 		}),
 	};
+}
+
+/** A '|move|' line of the Pokémon's own move (no '[from]' tag but '[from]lockedmove'; the bot's rule). */
+function ownMoveLine(line) {
+	return !line.split('|').slice(4).some(t => t.startsWith('[from]') && t !== '[from]lockedmove');
+}
+
+/** The item-given volatiles a player can infer only from the item it was shown (Choice lock, the Metronome item's). */
+function itemVolatileShown(v, item, moves) {
+	if (v.id === 'choicelock') return !!DEX.items.get(item).isChoice && moves.includes(v.move);
+	if (v.id === 'metronome') return item === 'metronome';
+	return true;
+}
+
+/**
+ * The opponent's Illusion users that fainted disguised and that the player has not been shown otherwise (not
+ * revealed; 8.4c decision): Map Illusion user -> the Pokémon a '|faint|' line showed fainting in its place (the only
+ * one named so whose own Pokémon has not fainted). `illu`: illusionShown(battle, side).
+ */
+function faintDisguises(side, illu) {
+	const out = new Map();
+	for (const [z, st] of illu) {
+		if (st.revealed || !z.fainted) continue;
+		const named = side.pokemon.filter(d => d !== z && !d.fainted && illu.faintNames.has(d.name));
+		if (named.length === 1) out.set(z, named[0]);
+	}
+	return out;
 }
 
 /**
@@ -334,8 +367,10 @@ function withinTurn(battle, p, view) {
  * lines count: other lines can name the fainting Pokémon by its shown name just after its '|faint|' line (Showdown
  * runs the Faint event, where Illusion's onFaint drops the disguise, after writing that line). Showdown's idents are
  * '<side><slot>: <name>' (Pokemon.toString, the name the imitated one's while disguised). The Map's faintNames: every
- * name a '|faint|' line has named on the side. Empty when the side has no Illusion user in the battle (then the log
- * is not read).
+ * name a '|faint|' line has named on the side. lockHidden (hunt round 1 decision 2026-12-21): its current stay on the
+ * field was revealed by Illusion's end ('|replace|') and no move of its own has been shown since, so a Choice lock
+ * it took while disguised is not shown (the player infers a lock from a move shown with the item; the bot so).
+ * Empty when the side has no Illusion user in the battle (then the log is not read).
  */
 function illusionShown(battle, side) {
 	const out = new Map();
@@ -343,12 +378,12 @@ function illusionShown(battle, side) {
 	const byName = new Map();
 	for (const p of side.pokemon) {
 		if (toID(p.set.ability) !== 'illusion') continue;
-		const st = {revealed: false, faintShown: false, byReturn: false};
+		const st = {revealed: false, faintShown: false, byReturn: false, lockHidden: false};
 		out.set(p, st);
 		byName.set(p.name, st);
 	}
 	if (!out.size) return out;
-	const rx = new RegExp(`^\\|(switch|drag|replace|faint)\\|${side.id}[a-f]: ([^|]*)`);
+	const rx = new RegExp(`^\\|(switch|drag|replace|faint|move)\\|${side.id}[a-f]: ([^|]*)`);
 	const revived = new RegExp(`^\\|-heal\\|${side.id}[a-f]?: ([^|]*)\\|.*\\|\\[from\\] move: Revival Blessing`);
 	const down = new Set(); // names a '|faint|' line named, not shown since alive on the field or revived
 	let byReturn = false;
@@ -360,6 +395,12 @@ function illusionShown(battle, side) {
 		}
 		const m = rx.exec(line);
 		if (!m) continue;
+		if (m[1] === 'move') {
+			// a move it is shown using as itself (its own move: not one called by another effect)
+			const st = byName.get(m[2]);
+			if (st && ownMoveLine(line)) st.lockHidden = false;
+			continue;
+		}
 		if (m[1] === 'faint') {
 			out.faintNames.add(m[2]);
 			down.add(m[2]);
@@ -368,6 +409,8 @@ function illusionShown(battle, side) {
 		if (!st) continue;
 		if (m[1] === 'faint') st.faintShown = true;
 		else st.revealed = true;
+		// a stay on the field that Illusion's end revealed: a Choice lock is shown only after a move shown as itself
+		if (m[1] !== 'faint') st.lockHidden = m[1] === 'replace';
 	}
 	if (byReturn) {
 		for (const st of out.values()) Object.assign(st, {revealed: true, byReturn: true});
@@ -400,7 +443,7 @@ function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
 }
 
 /** A sheet entry read from its Pokémon. `shown`: the Pokémon whose shown state is used (Illusion). */
-function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer}) {
+function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer, faintedAs = null}) {
 	const exact = own || trueSpreads;
 	const h = shownHealth(shown.hp, shown.maxhp);
 	return {
@@ -420,13 +463,13 @@ function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, vie
 		activeTurns: shown.activeTurns, activeMoveActions: shown.activeMoveActions,
 		canMega: toID(p.canMegaEvo || ''), transformed: !!p.transformed, weighthg: p.weighthg,
 		...turnState(shown),
-		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer}),
+		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs}),
 		stats: exact ? {...p.storedStats} : null,
 		spread: exact ? spreadOf(set) : null,
 	};
 }
 
-function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
+function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: oppIllu, faintedAs}) {
 	const side = battle[sid];
 	const own = sid === viewer;
 	const team = side.team;
@@ -438,14 +481,17 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
 	}
 	const megaUsed = side.pokemon.some(p => p.canMegaEvo === false);
 	// the opponent's Illusion users: one never shown as itself is read as never seen (8.4c decision)
-	const illu = own ? null : illusionShown(battle, side);
+	const illu = own ? null : oppIllu;
 	const mons = team.map((set, k) => {
 		const p = byIndex.get(k);
 		const gender = genders[sid][k] !== undefined ? genders[sid][k] : (p ? p.gender : '');
 		const hidden = !!p && !own && illu.has(p) && !illu.get(p).revealed;
 		const visible = p && !hidden && (own || p.previouslySwitchedIn > 0 || p.isActive);
-		return visible ? pokemonMon(p, set, {own, trueSpreads, battle, movePhase, viewer}) :
-			sheetMon(battle, set, gender, {own, megaUsed, trueSpreads});
+		if (!visible) return sheetMon(battle, set, gender, {own, megaUsed, trueSpreads});
+		const e = pokemonMon(p, set, {own, trueSpreads, battle, movePhase, viewer, faintedAs});
+		// a Choice lock taken while disguised, the stay revealed since: shown after a move shown as itself
+		if (!own && illu.has(p) && illu.get(p).lockHidden) e.volatiles = e.volatiles.filter(v => v.id !== 'choicelock');
+		return e;
 	});
 	if (trueSpreads) {
 		// test only: exact numbers for every Pokémon in the battle, seen or not
@@ -463,15 +509,16 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
 		const shownAs = (disguise, p) => {
 			const k = team.indexOf(disguise.set);
 			const base = disguise.previouslySwitchedIn > 0 || disguise.isActive ?
-				pokemonMon(disguise, disguise.set, {own, trueSpreads, battle, movePhase, viewer}) :
+				pokemonMon(disguise, disguise.set, {own, trueSpreads, battle, movePhase, viewer, faintedAs}) :
 				sheetMon(battle, disguise.set, genders[sid][k] !== undefined ? genders[sid][k] : disguise.gender,
 					{own, megaUsed, trueSpreads});
 			const h = shownHealth(p.hp, p.maxhp);
 			Object.assign(base, {
 				inPlay: true, hpPercent: h.pct, hpMark: h.mark, fainted: !!p.fainted, status: p.status || '',
-				boosts: {...p.boosts}, volatiles: volatilesOf(p), activeTurns: p.activeTurns,
-				activeMoveActions: p.activeMoveActions, ...turnState(p),
-				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer}),
+				// the item-given volatiles only as the shown item and moves give them (hunt round 1 decision)
+				boosts: {...p.boosts}, volatiles: volatilesOf(p).filter(v => itemVolatileShown(v, base.item, base.moves)),
+				activeTurns: p.activeTurns, activeMoveActions: p.activeMoveActions, ...turnState(p),
+				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs}),
 				hp: trueSpreads ? p.hp : null, maxhp: trueSpreads ? p.maxhp : null,
 			});
 			if (trueSpreads && !base.stats) base.stats = {...disguise.storedStats};
@@ -488,11 +535,8 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase) {
 		// named while its own Pokémon has not fainted) shows its state, in the slot while it stays there. Until that
 		// Pokémon is shown back on the field alive (byReturn: the Illusion user then counts as shown, and both entries
 		// are read from their own Pokémon)
-		for (const [z, st] of illu) {
-			if (st.revealed || !z.fainted) continue;
-			const named = side.pokemon.filter(d => d !== z && !d.fainted && illu.faintNames.has(d.name));
-			if (named.length !== 1) continue;
-			const k = shownAs(named[0], z);
+		for (const [z, d] of faintedAs) {
+			const k = shownAs(d, z);
 			const i = side.active.indexOf(z);
 			if (i >= 0) active[i] = k;
 		}
@@ -517,6 +561,10 @@ function readState(battle, side, {trueSpreads = false} = {}) {
 	const f = battle.field;
 	const genders = previewGenders(battle);
 	const movePhase = queueKnown(battle);
+	// what the player has been shown of the opponent's Illusion users (both sides' entries read it: who hit whom)
+	const oppSide = battle[side === 'p1' ? 'p2' : 'p1'];
+	const illu = illusionShown(battle, oppSide);
+	const ctx = {illu, faintedAs: faintDisguises(oppSide, illu)};
 	const turns = st => (st && Number.isInteger(st.duration) ? st.duration : null);
 	return {
 		side,
@@ -528,8 +576,8 @@ function readState(battle, side, {trueSpreads = false} = {}) {
 			pseudoWeather: Object.keys(f.pseudoWeather).sort().map(id => ({id, turns: turns(f.pseudoWeather[id])})),
 		},
 		sides: {
-			p1: readSide(battle, 'p1', side, genders, !!trueSpreads, movePhase),
-			p2: readSide(battle, 'p2', side, genders, !!trueSpreads, movePhase),
+			p1: readSide(battle, 'p1', side, genders, !!trueSpreads, movePhase, ctx),
+			p2: readSide(battle, 'p2', side, genders, !!trueSpreads, movePhase, ctx),
 		},
 	};
 }
