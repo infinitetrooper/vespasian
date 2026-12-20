@@ -162,6 +162,71 @@ def test_cpu_fp32_odd_batches(model, tbatch):
         assert r["out"] <= TOL and r["loss"] <= TOL and r["grad"] <= TOL, r
 
 
+def _subset(batch, keep):
+    from vespasian.model5.batch import Batch5
+
+    return Batch5({k: v[keep] for k, v in batch.items()})
+
+
+def _no_facts(batch):
+    """No fact row is pooled or linked: the fast path embeds no fact row at all."""
+    from vespasian.model5.batch import Batch5
+    from vespasian.model5.net import _cols
+
+    c = _cols("sopt_cat")
+    b = Batch5({k: v.clone() for k, v in batch.items()})
+    b["fact_mask"] = torch.zeros_like(b["fact_mask"])
+    for pre in ("", "o_"):
+        b[f"{pre}sopt_cat"][..., c["fact_link1"]] = 0
+        b[f"{pre}sopt_cat"][..., c["fact_link2"]] = 0
+    return b
+
+
+def _edge_batches(tbatch):
+    pre = tbatch["preview"]
+    return {"turns only": _subset(tbatch, ~pre), "preview only": _subset(tbatch, pre), "no facts": _no_facts(tbatch),
+            "one position": _subset(tbatch, torch.arange(len(tbatch)) == int(torch.nonzero(~pre)[0]))}
+
+
+def test_cpu_fp32_edge_batches(model, tbatch):
+    """Batches without any team-preview position, with only preview positions, with no fact row read, and with one
+    position: the same outputs and gradients, and the same parameters get a gradient (a parameter left without one
+    would be skipped by Adam, which is not the same update)."""
+    for name, b in _edge_batches(tbatch).items():
+        r = _compare(model, b, "cpu")
+        print("cpu fp32", name, r)
+        assert r["out"] <= TOL and r["loss"] <= TOL and r["grad"] <= TOL, (name, r)
+
+
+def test_distinct_move_rows(tbatch):
+    """unique_move_rows: every row equals its distinct row bit for bit, the distinct rows differ from each other, and
+    the test batch does repeat move rows (so the comparisons above cover copying one embedding to many places)."""
+    from vespasian.model5.net import unique_move_rows
+
+    first, inv = unique_move_rows(tbatch["move_cat"], tbatch["move_num"])
+    rows = torch.cat([tbatch["move_cat"].reshape(-1, tbatch["move_cat"].shape[-1]).double(),
+                      tbatch["move_num"].reshape(-1, tbatch["move_num"].shape[-1]).double()], dim=1)
+    assert len(first) < len(rows) / 2
+    assert torch.equal(rows[first][inv], rows)
+    assert torch.equal(inv[first], torch.arange(len(first)))
+    assert len(torch.unique(rows[first], dim=0)) == len(first)
+
+
+def test_precomputed_move_rows_give_the_same_numbers(model, tbatch):
+    """The trainer's precomputed distinct move rows (batch keys MOVE_FIRST / MOVE_INV) give exactly the outputs the
+    model computes without them."""
+    from vespasian.model5.batch import Batch5
+    from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
+
+    m = copy.deepcopy(model).eval()
+    b = Batch5(dict(tbatch))
+    b[MOVE_FIRST], b[MOVE_INV] = unique_move_rows(tbatch["move_cat"], tbatch["move_num"])
+    with torch.no_grad():
+        oa, ob = m(tbatch), m(b)
+    assert torch.equal(oa.logits, ob.logits) and torch.equal(oa.value, ob.value)
+    assert torch.equal(oa.pred_logits, ob.pred_logits)
+
+
 def test_eval_mode_and_no_grad_match(model, tbatch):
     """The acting path (eval, no gradient, no opponent arrays) gives the same logits and value too."""
     from vespasian.model5.batch import Batch5
@@ -179,10 +244,10 @@ mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Mac G
 
 @mps
 def test_mps_fp32_same_outputs_losses_and_gradients(model, tbatch):
-    for b in (tbatch, _odd(tbatch, SEED_SPEED_DATA + 20)):
+    for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 20), **_edge_batches(tbatch)}.items():
         r = _compare(model, b, "mps")
-        print("mps fp32", r)
-        assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, r
+        print("mps fp32", name, r)
+        assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)
 
 
 @mps
