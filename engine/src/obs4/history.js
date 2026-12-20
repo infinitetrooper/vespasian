@@ -14,7 +14,8 @@
 //            pct: HP lost as % of the target's HP, from the shown HP lines (the viewer's own Pokémon exact, the
 //            opponent's as the percentage Showdown shows); damage lines with a [from] tag (recoil, items, abilities,
 //            weather, status) are not the action's damage
-//     M = {protectStreak, firstTurn (bool: on the field and has not acted since it came in), lastMove (id or ''),
+//     M = {protectStreak (0 to 6, as Showdown's stall counter), firstTurn (bool: on the field and has not acted
+//          since it came in), lastMove (id or ''),
 //          lock: {move, kind, turnsLeft (number | null when not shown)} | null, active (bool),
 //          locks: {choice: {move} | null, choiceKnown (bool), encore: {move, turnsLeft} | null,
 //                  disable: {move, turnsLeft} | null, taunt: {turnsLeft} | null,
@@ -51,6 +52,8 @@ function mayHaveKlutz(key) {
 const ON_FIELD = ['hp', 'moveActions', 'activeTurns', 'lastMove', 'protectStreak', 'stall', 'choiceMove', 'encore',
 	'disable', 'taunt', 'rampage', 'actedThisTurn', 'usedRampageThisTurn'];
 const RAISES_STALL = new Set(['wideguard', 'quickguard']);
+// Showdown's stall counter stops at counterMax 729 = 3^6 (data/conditions.ts "stall"), so the streak it uses stops at 6
+const STALL_MAX = 6;
 const CHOSEN_TARGET = new Set(['normal', 'any', 'adjacentAlly', 'adjacentAllyOrSelf', 'adjacentFoe']);
 const CHOICE_ITEMS = new Set(['choiceband', 'choicespecs', 'choicescarf']);
 const WEATHER_ROCK = {raindance: 'damprock', sunnyday: 'heatrock', sandstorm: 'smoothrock', snowscape: 'icyrock',
@@ -175,10 +178,19 @@ class History {
 		// Illusion disguised as the teammate in the other slot: two slots would share one record, so this slot gets
 		// a shadow record ('<key>#<slot>') until the disguise breaks (transfer); the snapshot shows it under the
 		// name the player sees and keeps its counters apart
-		if (this.active[p.side][1 - p.pos] === key) key = `${key}#${SLOTS[p.pos]}`;
+		let shownAs = null;
+		if (this.active[p.side][1 - p.pos] === key) {
+			shownAs = key;
+			key = `${key}#${SLOTS[p.pos]}`;
+		}
 		const prev = this.active[p.side][p.pos];
 		if (prev && prev !== key) this.leave(prev, false);
+		const fresh = !this.mons.has(key);
 		const m = this.mon(key);
+		// a new shadow record holds the item the player knows for the name it shows (an item-dependent timer it sets
+		// reads it; the timer moves to the real Pokémon when the disguise breaks)
+		if (shownAs && fresh) m.items[0] = this.itemNow(this.mon(shownAs)) ?? undefined;
+		m.stint = (m.stint || 0) + 1; // which stay on the field a timer's setter acted in
 		if (!m.label) m.label = p.name;
 		m.hpBefore = m.hp; // restored if this entry turns out to be an Illusion disguise (transfer)
 		m.active = true; m.pos = p.pos; m.moveActions = 0; m.activeTurns = 0; m.lastMove = ''; m.choiceMove = '';
@@ -210,7 +222,7 @@ class History {
 		let setter = null;
 		if (setterKey) {
 			const m = this.mon(setterKey);
-			setter = {key: setterKey, epoch: m.epoch};
+			setter = {key: setterKey, epoch: m.epoch, stint: m.stint || 0};
 		}
 		return {base, ext, itemId, setter, elapsed: 0};
 	}
@@ -222,8 +234,8 @@ class History {
 		let known = true;
 		if (t.itemId) {
 			let item = null;
-			if (t.setter) {
-				const m = this.mon(t.setter.key);
+			const m = t.setter ? this.mons.get(t.setter.key) : null;
+			if (m) {
 				const v = m.items[t.setter.epoch];
 				item = v === undefined ? null : v;
 			}
@@ -232,6 +244,23 @@ class History {
 			else known = false;
 		}
 		return {active: true, turnsLeft: known ? Math.max(0, dur - t.elapsed) : null, known};
+	}
+
+	/**
+	 * Illusion resolved: the timers the record `from` set in its current stay on the field (all of them for a shadow
+	 * record) were set by `to`; the item they depend on is `to`'s, as many item changes back as `from` saw since.
+	 */
+	moveSetter(from, to) {
+		const a = this.mons.get(from);
+		if (!a) return;
+		const b = this.mon(to);
+		const shadow = from.includes('#');
+		for (const t of [this.weather, this.terrain, this.trickRoom, this.tailwind.own, this.tailwind.opp,
+			...Object.values(this.screens.own), ...Object.values(this.screens.opp)]) {
+			if (!t || !t.setter || t.setter.key !== from) continue;
+			if (!shadow && t.setter.stint !== (a.stint || 0)) continue;
+			t.setter = {key: to, epoch: Math.max(0, b.epoch - (a.epoch - t.setter.epoch)), stint: b.stint || 0};
+		}
 	}
 
 	setterOf(tags) {
@@ -408,7 +437,7 @@ class History {
 		for (const m of this.mons.values()) {
 			for (const k of ['encore', 'disable', 'taunt']) if (m[k]) m[k].elapsed++;
 			// Protect streak: Showdown's stall counter survives only a turn in which the Pokémon protected again
-			if (m.stall === 'pending') m.protectStreak++;
+			if (m.stall === 'pending') m.protectStreak = Math.min(STALL_MAX, m.protectStreak + 1);
 			else m.protectStreak = 0;
 			m.stall = null;
 			if (m.rampage && !m.usedRampageThisTurn) m.rampage = null;
@@ -429,6 +458,7 @@ class History {
 		if (!from || from === to) return;
 		const a = this.mon(from);
 		const b = this.mon(to);
+		this.moveSetter(from, to);
 		for (const k of ON_FIELD) b[k] = a[k];
 		b.active = true; b.pos = p.pos;
 		act[p.pos] = to;
@@ -453,6 +483,7 @@ class History {
 	rename(sh, key, pos, side) {
 		const a = this.mon(sh);
 		const b = this.mon(key);
+		this.moveSetter(sh, key);
 		for (const k of ON_FIELD) b[k] = a[k];
 		b.active = true; b.pos = pos;
 		this.active[side][pos] = key;
@@ -833,7 +864,8 @@ class History {
 		else if (locks.taunt) lock = {move: '', kind: 'taunt', turnsLeft: locks.taunt.turnsLeft};
 		// between |turn| and |upkeep| (a mid-turn decision, e.g. after U-turn) Showdown's counter already holds this
 		// turn's Protect: one more after a success, 0 after a failure
-		const streak = m.stall === 'pending' ? m.protectStreak + 1 : m.stall === 'failed' ? 0 : m.protectStreak;
+		const streak = m.stall === 'pending' ? Math.min(STALL_MAX, m.protectStreak + 1) : m.stall === 'failed' ? 0
+			: m.protectStreak;
 		return {protectStreak: streak, firstTurn: m.active && m.moveActions === 0, lastMove: m.lastMove,
 			lock, locks, active: m.active};
 	}

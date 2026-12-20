@@ -310,3 +310,74 @@ test('a choice lock on Transform ends once the Pokémon has transformed', () => 
 	const L = h.snapshot().mons['own:ditto'].locks;
 	assert.equal(L.choice, null);
 });
+
+// Hunt 2026-12-20 (4.12, seed 8317034): Zoroark disguised as Torkoal in slot a, the real Torkoal in slot b (a shadow
+// record), Drought from slot b. The weather timer named the shadow record as its setter; once the request's truth
+// joined the records back, the shadow was gone and the timer read an empty record: Heat Rock unknown under open
+// sheets (4.12 needs every marker known) until the weather outlasted 5 turns.
+const SHADOW_SETTER = [
+	'|showteam|p1|Torkoal||heatrock|drought|eruption||||||50|]Zoroark||lifeorb|illusion|bittermalice||||||50|',
+	'|showteam|p2|Whimsicott||focussash|prankster|tailwind||||||50|]Dragonite||lumberry|innerfocus|extremespeed||||||50|',
+	'|switch|p1a: Torkoal|Torkoal, L50, M|100/100', '|switch|p1b: Torkoal|Torkoal, L50, M|100/100',
+	'|-weather|SunnyDay|[from] ability: Drought|[of] p1b: Torkoal',
+	'|switch|p2a: Whimsicott|Whimsicott, L50, M|100/100', '|switch|p2b: Dragonite|Dragonite, L50, M|100/100',
+	'|turn|1',
+];
+
+test('a weather setter under a shadow record keeps its item once Illusion is resolved (own side)', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(SHADOW_SETTER);
+	h.ownActive([{pos: 0, species: 'Zoroark-Hisui'}, {pos: 1, species: 'Torkoal'}]);
+	assert.deepEqual(h.snapshot().field.weather, {id: 'sunnyday', turnsLeft: 8, known: true});
+	h.update(['|', '|upkeep', '|turn|2']);
+	h.ownActive([{pos: 0, species: 'Zoroark-Hisui'}, {pos: 1, species: 'Torkoal'}]);
+	assert.deepEqual(h.snapshot().field.weather, {id: 'sunnyday', turnsLeft: 7, known: true});
+	assert.deepEqual([...h.mons.keys()].filter(k => k.includes('#')), [], 'no shadow record brought back');
+});
+
+test('a weather setter under a shadow record (opponent, open sheets): known before and after |replace|', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p2');
+	h.update(SHADOW_SETTER);
+	assert.deepEqual(h.snapshot().field.weather, {id: 'sunnyday', turnsLeft: 8, known: true},
+		'the shadow record shows as Torkoal, whose sheet holds Heat Rock');
+	h.update(['|', '|move|p1a: Torkoal|Bitter Malice|p2a: Whimsicott', '|-damage|p2a: Whimsicott|80/100',
+		'|replace|p1a: Zoroark|Zoroark-Hisui, L50, F', '|-end|p1a: Zoroark|Illusion', '|', '|upkeep', '|turn|2']);
+	assert.deepEqual(h.snapshot().field.weather, {id: 'sunnyday', turnsLeft: 7, known: true});
+});
+
+test('a timer the real Pokémon set before the disguise came in stays with it when Illusion is resolved', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update([
+		'|showteam|p1|Sinistcha||lightclay|hospitality|reflect||||||50|]Zoroark||lifeorb|illusion|bittermalice||||||50|]Garchomp||sitrusberry|roughskin|earthquake||||||50|]Torkoal||heatrock|drought|eruption||||||50|',
+		'|switch|p1a: Sinistcha|Sinistcha, L50|130/130', '|switch|p1b: Garchomp|Garchomp, L50, M|183/183',
+		'|switch|p2a: Whimsicott|Whimsicott, L50, M|100/100', '|switch|p2b: Dragonite|Dragonite, L50, M|100/100',
+		'|turn|1', '|', '|move|p1a: Sinistcha|Reflect|p1a: Sinistcha', '|-sidestart|p1: P1|Reflect', '|', '|upkeep',
+		'|turn|2', '|', '|switch|p1a: Torkoal|Torkoal, L50, M|100/100', '|', '|upkeep',
+		'|turn|3', '|', '|switch|p1a: Sinistcha|Sinistcha, L50|130/130', '|', '|upkeep', '|turn|4',
+	]);
+	h.ownActive([{pos: 0, species: 'Zoroark-Hisui'}, {pos: 1, species: 'Garchomp'}]);
+	assert.deepEqual(h.snapshot().field.screens.own.reflect, {active: true, turnsLeft: 5, known: true},
+		'Light Clay: 8 turns, 3 ends of turn passed; Zoroark\'s Life Orb would give 2');
+});
+
+// Hunt 2026-12-20 (4.28d, game md437): Wide Guard never fails on the stall counter (its onTry ignores it) but still
+// raises it, so a lone Pelipper using it every turn reached a Protect streak of 11, outside the encoder's declared
+// range [0, 10], and the game was discarded. Showdown's stall counter stops at 729 = 3^6 (counterMax), so the streak
+// the game uses stops at 6; History's does too (and engine/tools/history4.js's oracle reads log3(counter)).
+test('the Protect streak stops at 6, where Showdown\'s stall counter stops (counterMax 729)', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(START);
+	const seen = [];
+	for (let turn = 2; turn <= 14; turn++) {
+		h.update(['|', '|move|p1b: Incineroar|Wide Guard|p1b: Incineroar', '|-singleturn|p1b: Incineroar|Wide Guard',
+			'|', '|upkeep', `|turn|${turn}`]);
+		seen.push(h.snapshot().mons['own:incineroar'].protectStreak);
+	}
+	assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6]);
+	h.update(['|', '|move|p1b: Incineroar|Wide Guard|p1b: Incineroar']);
+	assert.equal(h.snapshot().mons['own:incineroar'].protectStreak, 6, 'a pending stall move mid-turn stays at 6 too');
+});
