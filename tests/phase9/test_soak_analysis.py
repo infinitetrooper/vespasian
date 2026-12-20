@@ -315,7 +315,7 @@ def _record():
 def _readback(n=8, **over):
     w = {"format_id": "gen9championsvgc2026regmd",
          "calculator_build_hash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
-         "manifest_ok": True, "other_fact_calls": 0, "caching": "off"}
+         "manifest_ok": True, "other_fact_calls": 0, "caching": "off", "games": 10}
     w.update(over)
     return [dict(w, worker=i) for i in range(n)]
 

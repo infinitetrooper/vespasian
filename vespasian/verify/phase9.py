@@ -286,6 +286,10 @@ def refusals(todo: list[str], run_seed: int | None, *, rejudge: bool) -> int:
 
 
 # ---------------------------------------------------------------------------------------------- the checks
+class SharedFailed(RuntimeError):
+    """A shared result (the soak, its analysis) failed in an earlier check of this call; it is not run again."""
+
+
 class Phase9:
     def __init__(self, out_dir: Path, run_seed: int, formal: bool, scripted: bool = False, rejudge: bool = False):
         self.out = Path(out_dir)
@@ -296,6 +300,8 @@ class Phase9:
         self.rejudge = rejudge
         self.n = dict(FORMAL if formal else (SCRIPTED if scripted else DEV))
         self.cache: dict = {}
+        self.failed: dict = {}            # key -> (check id, first exception) of a shared result that raised
+        self.current: str | None = None   # the check being run
         self.jobs: list[dict] = []
         self.seeds: dict[str, int] = {}
         self.taken = taken_seeds() if formal and not rejudge else set()
@@ -309,8 +315,20 @@ class Phase9:
         return s
 
     def shared(self, key: str, fn):
+        """A result computed once per call. Its first failure is kept too: every later check that needs it reports
+        that error (SharedFailed, naming the check it failed in) and nothing is run again (hunt round 3: a soak that
+        raised in 9.1 was started again by 9.2; a formal call would have run another 8 h per check)."""
+        if key in self.failed:
+            first, e = self.failed[key]
+            raise SharedFailed(f"the {key} failed earlier (in {first}) and is not run again: "
+                               f"{type(e).__name__}: {e}") from e
         if key not in self.cache:
-            self.cache[key] = fn()
+            try:
+                self.cache[key] = fn()
+            except Exception as e:
+                orig = e.__cause__ if isinstance(e, SharedFailed) and e.__cause__ is not None else e
+                self.failed[key] = (self.current or "?", orig)
+                raise
         return self.cache[key]
 
     def job(self, name: str, fn, target: int = 1):
@@ -617,6 +635,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
             log.unlink(missing_ok=True)
             before = set(p9.seeds)
             env = EnvLogger(log, every_s=ENV_EVERY_S)
+            p9.current = cid
             try:
                 with env:
                     r = p9.fn_for(cid)()

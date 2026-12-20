@@ -515,7 +515,8 @@ def aggregate_readback(d) -> list | None:
                 fmt[k] = fmt.get(k, 0) + int(n)
         hashes = sorted({str(x.get("calculator_build_hash")) for x in xs})
         cach = sorted({str(x.get("caching")) for x in xs})
-        out.append({"worker": w, "format_id": next(iter(fmt)) if len(fmt) == 1 else sorted(fmt),
+        # format_id: the one id read back, None when the slot never played a game, the sorted list otherwise
+        out.append({"worker": w, "format_id": (next(iter(fmt)) if len(fmt) == 1 else (sorted(fmt) or None)),
                     "format_ids": fmt, "calculator_build_hash": hashes[0] if len(hashes) == 1 else hashes,
                     "manifest_ok": all(bool(x.get("manifest_ok")) for x in xs),
                     "other_fact_calls": sum(int(x.get("other_fact_calls") or 0) for x in xs),
@@ -547,14 +548,22 @@ def judge_9_11(cfg: dict, final_cfg: dict, start_record: dict | None, readback, 
     if not start_record or not start_record.get("equal") or live_diff:
         failed.append(f"start_record_differs: {live_diff}")
     rb = "not built" if readback is None else "read"
-    bad_workers = []
+    bad_workers, idle, played = [], [], []
     if readback is None:
         failed.append("worker_readback_not_built (format id, calculator build, manifest, fact calls per worker)")
     else:
         if len(readback) != FROZEN["workers"]:
             failed.append(f"workers_read_back_{len(readback)}_not_{FROZEN['workers']}")
+        # A slot that never played a game in the whole soak has no format to read back (the bridge fills slot 0's
+        # games in flight first: a development run's few games can leave slots idle). It is listed, not failed; its
+        # calculator build, manifest check and damage calls are still judged. No game in any slot fails.
+        idle = [int(w["worker"]) for w in readback if not int(w.get("games") or 0)]
+        played = [int(w["worker"]) for w in readback if int(w.get("games") or 0)]
+        if not played:
+            failed.append("no_worker_played_a_game")
         for w in readback:
-            if (w.get("format_id") != FROZEN["format_id"]
+            fmt_bad = bool(int(w.get("games") or 0)) and w.get("format_id") != FROZEN["format_id"]
+            if (fmt_bad
                     or w.get("calculator_build_hash") != cfg.get("calculator_build_hash")
                     or not w.get("manifest_ok") or int(w.get("other_fact_calls") or 0) > M["max_other_fact_calls"]
                     or w.get("smogon_calc_loaded")
@@ -563,7 +572,9 @@ def judge_9_11(cfg: dict, final_cfg: dict, start_record: dict | None, readback, 
         if bad_workers:
             failed.append("worker_readback_differs")
     return _res(failed, config_differences=diffs, start_record_differences=live_diff, readback=rb,
-                bad_workers=bad_workers[:8], calculator_build_hash=cfg.get("calculator_build_hash"))
+                bad_workers=bad_workers[:8], calculator_build_hash=cfg.get("calculator_build_hash"),
+                idle_slots=idle if readback is not None else None,
+                slots_played=played if readback is not None else None)
 
 
 def judge_9_12(cfg: dict, audit_state: dict) -> dict:

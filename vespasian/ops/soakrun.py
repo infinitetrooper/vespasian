@@ -316,7 +316,11 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
             saved_exists = save_dir is not None and (Path(save_dir) / "saved-copy.json").exists()
             for kind in (plan.kinds if el < soak_s else ()):
                 if plan.due(kind, elapsed_s=el, hb=hb, roles=roles, saved_exists=saved_exists):
-                    k = _kill(kind, rd, sup, hb, roles, rng, now, t0)
+                    try:
+                        k = _kill(kind, rd, sup, hb, roles, rng, now, t0)
+                    except Exception as e:  # noqa: BLE001  a kill never ends the soak: recorded, judged failed
+                        k = {"kind": kind, "t": now, "elapsed_s": round(el, 3), "pid": None, "ok": False,
+                             "not_done": True, "error": f"not done: {type(e).__name__}: {e}"}
                     plan.done.add(kind)
                     if k.get("error"):
                         k["ok"] = False
@@ -367,16 +371,44 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
     return summary
 
 
-def _kill(kind: str, rd: Path, sup, hb: dict, roles: dict, rng, now: float, t0: float) -> dict:
-    cands = sorted(roles.get(kind) or [])
-    target = rng.choice(cands) if kind == "node_worker" else cands[0]
-    k = {"kind": kind, "t": now, "elapsed_s": round(now - t0, 3), "pid": target, "session_before": hb.get("session"),
+KILL_TRIES = 5          # targets tried when the chosen one exited before the signal (short-lived Node workers)
+KILL_RETRY_S = 0.2      # wait before reading roles.json again
+
+
+def _kill(kind: str, rd: Path, sup, hb: dict, roles: dict, rng, now: float, t0: float, *, sleep=time.sleep) -> dict:
+    """SIGKILL one process of `kind` that the soak's supervisor started. A target that exited between being chosen and
+    being signalled (ProcessLookupError, or no longer alive) is replaced by another live one from a fresh roles.json,
+    up to KILL_TRIES; with none left the kill is recorded as not done (ok False, not_done, error), never raised. A
+    live process that is not the supervisor's descendant is never signalled and never retried."""
+    k = {"kind": kind, "t": now, "elapsed_s": round(now - t0, 3), "pid": None, "session_before": hb.get("session"),
          "phase_at_kill": hb.get("phase"), "progress_at_kill": _progress(hb),
          "workers_before": sorted(roles.get("node_worker") or []), "ok": None}
-    try:
-        procs.kill_descendant(target, sup.pid, signal.SIGKILL)
-    except procs.NotOurs as e:
-        k["error"] = str(e)
+    vanished: list = []
+    for attempt in range(KILL_TRIES):
+        if attempt:
+            sleep(KILL_RETRY_S)
+            roles = _roles(rd) or roles
+        cands = sorted(p for p in (roles.get(kind) or []) if p not in vanished)
+        if not cands:
+            break
+        target = rng.choice(cands) if kind == "node_worker" else cands[0]
+        k["pid"] = target
+        try:
+            procs.kill_descendant(target, sup.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            vanished.append(target)
+            continue
+        except procs.NotOurs as e:
+            if not procs.alive(target):
+                vanished.append(target)
+                continue
+            k.update(error=str(e), ok=False)
+        break
+    if vanished:
+        k["vanished"] = vanished
+    if "error" not in k and (k["pid"] is None or k["pid"] in vanished):
+        k.update(ok=False, not_done=True, pid=None,
+                 error=f"not done: every {kind} chosen ({vanished}) exited before the kill and no other was live")
     return k
 
 

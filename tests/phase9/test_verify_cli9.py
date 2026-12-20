@@ -169,3 +169,34 @@ def test_clean_start_wraps_9_10():
     assert code == 0 and r["status"] == "pass"
     r, code = phase9.clean_start(check=lambda: {"ok": False, "failed": ["runs_not_empty"]})
     assert code == 1 and r["measured"]["failed"] == ["runs_not_empty"]
+
+
+def test_a_failed_soak_is_run_once_and_every_check_reports_its_error(tmp_path, monkeypatch):
+    """Hunt round 3: 9.1's soak raised and 9.2 started a whole new soak (formal: another 8 h per check). The first
+    failure of a shared result is kept; every later check that needs it reports that error without running it."""
+    from vespasian.verify import phase9
+
+    calls = []
+
+    def boom(self):
+        calls.append(1)
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(phase9.Phase9, "_soak", boom)
+    v, _ = phase9.run(only="9.1,9.2,9.3,7.2a,6.8", out_dir=tmp_path / "v", dev=True, run_seed=77, scripted=True)
+    assert len(calls) == 1
+    for cid in ("9.1", "9.2", "9.3", "7.2a", "6.8"):
+        rec = v["checks"][cid]
+        assert rec["status"] == "error", (cid, rec)
+        assert "ProcessLookupError" in rec["error"] and "No such process" in rec["error"], rec["error"]
+    assert "earlier" not in v["checks"]["9.1"]["error"]
+    assert "failed earlier (in 9.1)" in v["checks"]["9.2"]["error"]
+
+
+def test_a_shared_result_that_succeeds_is_still_computed_once(tmp_path):
+    from vespasian.verify import phase9
+
+    p = phase9.Phase9(tmp_path, 5, False, scripted=True)
+    n = []
+    assert p.shared("x", lambda: n.append(1) or 7) == 7 and p.shared("x", lambda: n.append(1) or 8) == 7
+    assert n == [1]

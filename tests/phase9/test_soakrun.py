@@ -134,3 +134,55 @@ def test_scripted_soak_end_to_end(tmp_path):
     rates = soak.hourly(d["samples"], d["kills"], hour_s=5, hours=8)
     assert sum(1 for h in rates if h["rate"]) >= 5
     assert any(e.get("event") == "stopped" for e in d["sup_events"])
+
+
+class _Sup:
+    pid = 4242
+
+
+def _kill_with(monkeypatch, tmp_path, *, gone, roles_now, not_ours=()):
+    """soakrun._kill with procs.kill_descendant faked: pids in `gone` exited before the signal (ProcessLookupError,
+    the hunt's round-3 dev soak), pids in `not_ours` are live non-descendants (NotOurs); roles.json then holds
+    `roles_now` (the bridge replaced the worker)."""
+    import json
+    import random
+
+    from vespasian.ops import procs, soakrun
+
+    sent = []
+
+    def fake(pid, ancestor, sig=None):
+        if pid in gone:
+            raise ProcessLookupError(3, "No such process")
+        if pid in not_ours:
+            raise procs.NotOurs(f"pid {pid} is not ours")
+        sent.append(pid)
+
+    monkeypatch.setattr(procs, "kill_descendant", fake)
+    monkeypatch.setattr(procs, "alive", lambda pid: pid not in gone)
+    (tmp_path / "roles.json").write_text(json.dumps(roles_now))
+    k = soakrun._kill("node_worker", tmp_path, _Sup(), {"session": "s1", "phase": "gate"},
+                      {"node_worker": [11, 12]}, random.Random(1), 100.0, 90.0)
+    return k, sent
+
+
+def test_a_kill_target_that_vanished_is_replaced_by_another_live_one(monkeypatch, tmp_path):
+    k, sent = _kill_with(monkeypatch, tmp_path, gone={11, 12}, roles_now={"node_worker": [11, 12, 13]})
+    assert sent == [13] and k["pid"] == 13 and "error" not in k
+    assert sorted(k["vanished"]) == [11, 12]
+
+
+def test_no_live_target_left_records_the_kill_as_not_done(monkeypatch, tmp_path):
+    k, sent = _kill_with(monkeypatch, tmp_path, gone={11, 12}, roles_now={"node_worker": [11, 12]})
+    assert sent == [] and k["ok"] is False and k["not_done"] is True
+    assert "not done" in k["error"] and "exited before" in k["error"]
+    from vespasian.ops import soak
+
+    one = soak.judge_9_1([], [k], nan_triggers=[], explanations=[], ended="stopped_by_watcher")
+    assert not one["ok"] and any("not done" in u for u in one["unrecovered"]), one
+
+
+def test_a_live_process_that_is_not_ours_is_never_retried(monkeypatch, tmp_path):
+    k, sent = _kill_with(monkeypatch, tmp_path, gone=set(), roles_now={"node_worker": [11, 12]},
+                         not_ours={11, 12})
+    assert sent == [] and k["ok"] is False and "not ours" in k["error"] and not k.get("not_done")

@@ -99,3 +99,43 @@ def test_the_soak_sets_the_readback_folder_and_writes_the_aggregate(tmp_path):
     got = json.loads((tmp_path / "worker-readback.json").read_text())
     assert len(got) == 8 and got[0]["format_id"] == F
     assert soak.load(tmp_path)["readback"] == got
+
+
+def test_slots_that_never_played_are_reported_not_failed(tmp_path):
+    """The hunt's dev soak (round 3): the bridge fills slot 0 with games first (games_per_worker in flight), so with a
+    development run's few games slots 1-7 were started and stopped 79 times each without a game. Every slot that
+    played must show the format; a slot that never played in the whole soak is listed, not failed; no game in any
+    slot fails."""
+    from vespasian.ops import soak
+
+    for w in range(8):
+        for i in range(3):
+            played = w == 0 and i != 1
+            _file(tmp_path, w, i, 1000 * w + i, format_ids={F: 4} if played else {}, games=4 if played else 0)
+    rb = soak.aggregate_readback(tmp_path)
+    assert rb[0]["format_id"] == F and rb[0]["games"] == 8 and rb[0]["incarnations"] == 3
+    assert rb[3]["games"] == 0 and rb[3]["format_id"] is None and rb[3]["incarnations"] == 3
+    r = _judge(rb)
+    assert r["ok"], r
+    assert r["idle_slots"] == [1, 2, 3, 4, 5, 6, 7] and r["slots_played"] == [0]
+    # an idle slot with a bad build still fails: build, manifest and calls are judged on every slot
+    d = tmp_path / "bad"
+    d.mkdir()
+    for w in range(8):
+        _file(d, w, 0, w, format_ids={F: 2} if w == 0 else {}, games=2 if w == 0 else 0,
+              **({"manifest_ok": False} if w == 5 else {}))
+    r = _judge(soak.aggregate_readback(d))
+    assert not r["ok"] and [x["worker"] for x in r["bad_workers"]] == [5]
+    # a slot that played another format fails; no game anywhere fails
+    d = tmp_path / "other"
+    d.mkdir()
+    for w in range(8):
+        _file(d, w, 0, w, format_ids={"gen9vgc2025regh": 2} if w == 2 else {}, games=2 if w == 2 else 0)
+    r = _judge(soak.aggregate_readback(d))
+    assert not r["ok"] and [x["worker"] for x in r["bad_workers"]] == [2]
+    d = tmp_path / "none"
+    d.mkdir()
+    for w in range(8):
+        _file(d, w, 0, w, format_ids={}, games=0)
+    r = _judge(soak.aggregate_readback(d))
+    assert not r["ok"] and "no_worker_played_a_game" in r["failed"]
