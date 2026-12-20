@@ -81,6 +81,19 @@ python -m vespasian.verify phase-8 [--list | --dev | --only ids | --out DIR | --
                         in runs/phase-8/seeds-dev.jsonl and the main checkout's register; 8.7a and 8.7b only with --only
   phase-8 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-8 --exit-check  after cleanup: runs/phase-8/ is gone and git status is clean
+python -m vespasian.verify phase-9 [--list | --dev [--scripted] | --only ids | --out DIR | --seed N | --rejudge |
+                                    --clean-start | --exit-check]
+  phase-9               the 8-hour soak in the final configuration and every check judged on it (9.1-9.9, 9.11,
+                        9.12, and 6.6a, 6.8, 6.13d, 6.15e, 7.2a-d, 7.8a moved into it) -> runs/phase-9/verify.json;
+                        refused (exit 2) while the model is the stand-in, without calc/manifest.json, without K, while
+                        config/final-run-config.json is a draft in anything but its run seed, on a reused seed, or
+                        when the soak's 3 attempts are used up
+  phase-9 --dev         the same driver on the tiny model for 10 minutes -> runs/phase-9/dev/verify.json (information
+                        only); with --scripted the scripted trainer and player, 40 s, no engine
+  phase-9 --rejudge     judge the soak already in DIR again, no new soak (9.5 after Phase 7's 7.7d: --only 9.5)
+  phase-9 --clean-start 9.10 after the cleanup: runs/ empty, no model files, kept tables match, the final
+                        configuration and hash committed, the launch dry run passes (prints JSON, writes nothing)
+  phase-9 --exit-check  runs/phase-9/ gone, git status clean, no process Phase 9 recorded still alive
 """
 from __future__ import annotations
 
@@ -184,6 +197,17 @@ def main(argv=None) -> int:
     p8.add_argument("--out", default=None, help="output folder (default runs/phase-8/, with --dev runs/phase-8/dev/)")
     p8.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
     p8.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-8/ gone, git status clean")
+    p9 = sub.add_parser("phase-9", help="Phase 9: the soak and launch readiness")
+    p9.add_argument("--list", action="store_true", help="print every check id in report order")
+    p9.add_argument("--dev", action="store_true", help="development scale (never a formal result)")
+    p9.add_argument("--scripted", action="store_true", help="with --dev: the scripted trainer and player, no engine")
+    p9.add_argument("--only", action="append", default=None, help="comma-separated check ids")
+    p9.add_argument("--out", default=None, help="output folder (default runs/phase-9/, with --dev runs/phase-9/dev/)")
+    p9.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p9.add_argument("--rejudge", action="store_true", help="judge the soak already there again (no new soak)")
+    p9.add_argument("--clean-start", action="store_true", help="check 9.10 after the cleanup")
+    p9.add_argument("--exit-check", action="store_true",
+                    help="check `exit`: runs/phase-9/ gone, git status clean, no recorded process alive")
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
@@ -214,6 +238,9 @@ def main(argv=None) -> int:
 
     if a.cmd == "phase-8":
         return _phase8(a)
+
+    if a.cmd == "phase-9":
+        return _phase9(a)
 
     if a.cmd == "phase-2-attempt":
         try:
@@ -401,7 +428,8 @@ def _phase6(a) -> int:
     for cid in s["this_call"]["ran"]:
         x = v["checks"][cid]
         print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
-    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, judged in phase-9 "
+          f"{len(s.get('judged_in_phase9', []))}, not run {s['not_run']}")
     return code
 
 
@@ -426,7 +454,7 @@ def _phase7(a) -> int:
         x = v["checks"][cid]
         print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not applicable {len(s['not_applicable'])}, "
-          f"not run {s['not_run']}")
+          f"judged in phase-9 {len(s.get('judged_in_phase9', []))}, not run {s['not_run']}")
     return code
 
 
@@ -453,6 +481,33 @@ def _phase8(a) -> int:
         print(f"{cid:6} {x['status']}" + (" (not built yet)" if x.get("not_built") else ""))
     print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}, "
           f"not built {len(s['not_built'])}")
+    return code
+
+
+
+def _phase9(a) -> int:
+    from vespasian.verify import phase9
+    if a.list:
+        print("\n".join(phase9.CHECK_IDS))
+        return 0
+    if a.exit_check or a.clean_start:
+        r, code = phase9.exit_check() if a.exit_check else phase9.clean_start()
+        print(json.dumps(r, indent=1, default=str))
+        return code
+    try:
+        v, code = phase9.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed, scripted=a.scripted,
+                             rejudge=a.rejudge)
+    except phase9.UnknownCheck as e:
+        print(f"unknown check id: {e}", file=sys.stderr)
+        return 2
+    except phase9.Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    s = v["summary"]
+    for cid in s["this_call"]["ran"]:
+        x = v["checks"][cid]
+        print(f"{cid:6} {x['status']}" + (" (information only in a dev call)" if x.get("info_only") else ""))
+    print(f"pass {s['pass']}, fail {s['fail']}, error {s['error']}, not run {s['not_run']}")
     return code
 
 
