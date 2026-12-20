@@ -73,14 +73,46 @@ def wait_session(runtime, proc, timeout=60):
     raise AssertionError("no session.json within 60 s")
 
 
+def _descendants(pid):
+    """Every live process below pid, found by parent id (children in their own sessions included)."""
+    rows = subprocess.run(["ps", "-Ao", "pid=,ppid="], capture_output=True, text=True).stdout.split("\n")
+    kids = {}
+    for row in rows:
+        parts = row.split()
+        if len(parts) == 2:
+            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    out, todo = [], [pid]
+    while todo:
+        for c in kids.get(todo.pop(), []):
+            out.append(c)
+            todo.append(c)
+    return out
+
+
 def _cleanup(proc, pids):
-    """Only ever the processes this test started."""
-    for p in [proc.pid, *pids]:
+    """Only ever the processes this test started: the session, its descendants and the pids it reported. The
+    descendants are read before the session is stopped, because its children run in their own sessions and are
+    re-parented once it is gone."""
+    for p in [*_descendants(proc.pid), proc.pid, *pids]:
         if alive(p):
             try:
                 os.kill(p, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_cleanup_reaches_children_in_their_own_sessions(tmp_path):
+    """A test that fails before session.json exists knows no child pids; the session starts its children (the login
+    stub, the server) in their own sessions, so killing the parent alone left them running. _cleanup finds the parent's
+    descendants itself."""
+    code = ("import subprocess,sys,time;"
+            "c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)'],start_new_session=True);"
+            "print(c.pid,flush=True);time.sleep(120)")
+    proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    child = int(proc.stdout.readline())
+    assert alive(child)
+    _cleanup(proc, [])
+    assert wait_gone([proc.pid, child]) == []
 
 
 def test_play_up_within_60_s_and_ctrl_c_leaves_nothing(tmp_path):
