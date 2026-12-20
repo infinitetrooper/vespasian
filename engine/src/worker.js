@@ -53,6 +53,11 @@
 //   decide head also carries tk, the 12 token keys of the deciding player's observation in the encoder's token order
 //   ('own:<key>' for its own Pokémon 0-5, 'opp:<key>' for the opponent's, '' for an empty token; key = base species
 //   id), so Python can move the opponent's options into the learner's tokens (vespasian/model5/opp.py).
+//   readback (check 9.11): with the environment variable VESPASIAN_READBACK_DIR set (the Phase 9 soak sets it on the
+//   supervisor; every worker of the run inherits it), the worker loads engine/src/readback.js and writes what it
+//   really runs to DIR/worker-<w>-gen<gen>-pid<pid>.json every 60 s and at its stop: the format id read back from
+//   each running battle, the calculator build it loaded and its manifest check, and the calls into Showdown's own
+//   damage function while the fact session runs (must be 0). Counters only; without the variable nothing changes.
 //   countSteps (check 5.12b/c; match mode, one game in flight: config games must be 1, else the worker exits with code
 //   4): every end frame also carries steps (engine steps the worker process made during that game: Battle
 //   commitChoices calls, on any Battle object), copies (Battle objects other than the game's own, Battle.fromJSON and
@@ -207,6 +212,7 @@ function sendStats(t = 'stats') {
 function finishAndExit(code = 0) {
 	stopping = true;
 	running = false;
+	if (RB) RB.write();
 	sendStats('stats');
 	flush();
 	if (sock) sock.end(() => process.exit(code));
@@ -354,6 +360,7 @@ function newGame() {
 	if (OBS4) st.ob = {p1: new Observer4('p1', {rules: OBS4.rules || 'open'}), p2: new Observer4('p2', {rules: OBS4.rules || 'open'})};
 	if (ENCODER) st.hidden = ENCODER.hidesNames(st.seed, ENC4.purpose || 'training');
 	games.set(gameId, st);
+	if (RB) RB.noteGame(st.game);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
 	advance(st);
@@ -565,6 +572,7 @@ function startMatchGame(m) {
 	}
 	if (FACTS) FACTS.startGame(st.game);
 	games.set(gameId, st);
+	if (RB) RB.noteGame(st.game);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
 	advanceMatch(st);
@@ -799,6 +807,11 @@ function onMessage(m) {
 // The fact calculator handle (null when the config asks for no facts) and, in play mode, the fact session.
 let CALC = null;
 let FACTS = null;
+// check 9.11's readback (engine/src/readback.js), only when the environment names its folder
+const RB = process.env.VESPASIAN_READBACK_DIR
+	? require('./readback').start({worker: W, gen: GEN, mode: MODE, purpose: ENC4 ? (ENC4.purpose || 'training') : null,
+		dir: process.env.VESPASIAN_READBACK_DIR})
+	: null;
 
 /** Loads the Rust encoder if the config asks for it; on failure the worker stops before playing anything. */
 function loadEncoder() {
@@ -838,6 +851,10 @@ function main() {
 	}
 	loadFacts();
 	loadEncoder();
+	if (RB) {
+		RB.setCalc(CALC);
+		RB.watchFacts(FACTS);
+	}
 	let setup = {setupMs: 0, teamStats: null};
 	sock = net.createConnection({host: cfg.host || '127.0.0.1', port: cfg.port}, () => {
 		sock.setNoDelay(true);

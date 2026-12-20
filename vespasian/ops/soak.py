@@ -492,6 +492,39 @@ def config_differences(cfg: dict, final_cfg: dict, skip=("run_seed",)) -> list:
     return out
 
 
+def aggregate_readback(d) -> list | None:
+    """The per-worker readback files (engine/src/readback.js) merged per worker slot; None when the folder is absent
+    or empty (the readback was not on)."""
+    p = Path(d)
+    files = sorted(p.glob("worker-*.json")) if p.is_dir() else []
+    by: dict = {}
+    for f in files:
+        try:
+            x = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        by.setdefault(int(x["worker"]), []).append(x)
+    if not by:
+        return None
+    out = []
+    for w in sorted(by):
+        xs = by[w]
+        fmt: dict = {}
+        for x in xs:
+            for k, n in (x.get("format_ids") or {}).items():
+                fmt[k] = fmt.get(k, 0) + int(n)
+        hashes = sorted({str(x.get("calculator_build_hash")) for x in xs})
+        cach = sorted({str(x.get("caching")) for x in xs})
+        out.append({"worker": w, "format_id": next(iter(fmt)) if len(fmt) == 1 else sorted(fmt),
+                    "format_ids": fmt, "calculator_build_hash": hashes[0] if len(hashes) == 1 else hashes,
+                    "manifest_ok": all(bool(x.get("manifest_ok")) for x in xs),
+                    "other_fact_calls": sum(int(x.get("other_fact_calls") or 0) for x in xs),
+                    "smogon_calc_loaded": any(bool(x.get("smogon_calc_loaded")) for x in xs),
+                    "caching": cach[0] if len(cach) == 1 else cach, "games": sum(int(x.get("games") or 0) for x in xs),
+                    "incarnations": len(xs), "purposes": sorted({str(x.get("purpose")) for x in xs})})
+    return out
+
+
 def judge_9_11(cfg: dict, final_cfg: dict, start_record: dict | None, readback, *, live_calc_hash: str | None) -> dict:
     from vespasian.config import FROZEN
 
@@ -524,6 +557,7 @@ def judge_9_11(cfg: dict, final_cfg: dict, start_record: dict | None, readback, 
             if (w.get("format_id") != FROZEN["format_id"]
                     or w.get("calculator_build_hash") != cfg.get("calculator_build_hash")
                     or not w.get("manifest_ok") or int(w.get("other_fact_calls") or 0) > M["max_other_fact_calls"]
+                    or w.get("smogon_calc_loaded")
                     or w.get("caching", cfg.get("caching")) != cfg.get("caching")):
                 bad_workers.append(w)
         if bad_workers:

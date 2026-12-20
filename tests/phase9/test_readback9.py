@@ -1,0 +1,101 @@
+"""9.11's per-worker readback on the Python side, written before the code:
+    soak.aggregate_readback(dir) -> [one entry per worker slot]: the files every worker incarnation wrote
+        (engine/src/readback.js: worker-<w>-gen<gen>-pid<pid>.json, from any bridge of the run) merged per slot:
+        format_id (the one id read back, or the sorted list when there were several), format_ids (counts),
+        calculator_build_hash (the one hash, or the sorted list), manifest_ok (every file), other_fact_calls (sum),
+        smogon_calc_loaded (any), caching, games, incarnations, purposes
+    soakrun.supervisor_env(out_dir) -> the supervisor's environment, with VESPASIAN_READBACK_DIR = out/worker-readback
+    soakrun.run_soak writes out/worker-readback.json (the aggregate) after the soak
+    soak.judge_9_11 fails a worker that loaded Smogon's calculator, read back another format, another build, a failed
+    manifest check, or a damage call outside the Rust calculator, and a slot that wrote nothing
+"""
+from __future__ import annotations
+
+import json
+
+H = "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52"
+F = "gen9championsvgc2026regmd"
+
+
+def _file(d, w, gen, pid, **over):
+    x = {"format": "vespasian-worker-readback/1", "worker": w, "gen": gen, "pid": pid, "mode": "match",
+         "purpose": "training", "time": 1.0, "format_ids": {F: 10}, "games": 10, "calculator_build_hash": H,
+         "calc_mode": "production", "manifest_ok": True, "manifest_build_hash": H, "other_fact_calls": 0,
+         "smogon_calc_loaded": False, "caching": "off"}
+    x.update(over)
+    (d / f"worker-{w}-gen{gen}-pid{pid}.json").write_text(json.dumps(x))
+
+
+def _cfg():
+    from vespasian.config import FROZEN
+
+    return {"frozen": dict(FROZEN), "opponent_mix": {"past_share": 0.2}, "caching": "off", "run_seed": 5,
+            "calculator_build_hash": H, "encoder_build_hash": "e" * 64, "k_updates": 400}
+
+
+def _record():
+    from vespasian.config import FROZEN
+
+    return {"equal": True, "actual": {k: FROZEN[k] for k in ("format_id", "workers", "transport", "operating_point",
+                                                             "ppo_passes")}}
+
+
+def _judge(readback):
+    from vespasian.ops import soak
+
+    return soak.judge_9_11(_cfg(), dict(_cfg(), run_seed=None), _record(), readback, live_calc_hash=H)
+
+
+def test_files_merge_per_slot_across_incarnations_and_bridges(tmp_path):
+    from vespasian.ops import soak
+
+    for w in range(8):
+        _file(tmp_path, w, 1, 100 + w)
+        _file(tmp_path, w, 1, 200 + w, purpose="evaluation", format_ids={F: 3}, games=3)
+    _file(tmp_path, 4, 2, 300, format_ids={F: 5}, games=5, other_fact_calls=0)     # the replaced Node worker
+    (tmp_path / "worker-0-gen1-pid999.json.tmp").write_text("{")                     # a write cut by a kill
+    rb = soak.aggregate_readback(tmp_path)
+    assert [x["worker"] for x in rb] == list(range(8))
+    four = rb[4]
+    assert four["format_id"] == F and four["format_ids"] == {F: 18} and four["games"] == 18
+    assert four["incarnations"] == 3 and four["purposes"] == ["evaluation", "training"]
+    assert four["calculator_build_hash"] == H and four["manifest_ok"] is True and four["other_fact_calls"] == 0
+    assert _judge(rb)["ok"]
+
+
+def test_9_11_fails_on_each_bad_readback(tmp_path):
+    from vespasian.ops import soak
+
+    cases = {"smogon": {"smogon_calc_loaded": True}, "format": {"format_ids": {F: 9, "gen9vgc2025regh": 1}},
+             "build": {"calculator_build_hash": "f" * 64}, "manifest": {"manifest_ok": False},
+             "calls": {"other_fact_calls": 2}}
+    for name, over in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        for w in range(8):
+            _file(d, w, 1, 100 + w, **(over if w == 6 else {}))
+        r = _judge(soak.aggregate_readback(d))
+        assert not r["ok"], name
+        assert [x["worker"] for x in r["bad_workers"]] == [6], name
+    d = tmp_path / "seven"
+    d.mkdir()
+    for w in range(7):
+        _file(d, w, 1, 100 + w)
+    r = _judge(soak.aggregate_readback(d))
+    assert not r["ok"] and any("workers_read_back_7" in f for f in r["failed"])
+    assert soak.aggregate_readback(tmp_path / "absent") is None
+
+
+def test_the_soak_sets_the_readback_folder_and_writes_the_aggregate(tmp_path):
+    from vespasian.ops import soak, soakrun
+
+    env = soakrun.supervisor_env(tmp_path)
+    assert env["VESPASIAN_READBACK_DIR"] == str(tmp_path / "worker-readback")
+    d = tmp_path / "worker-readback"
+    d.mkdir()
+    for w in range(8):
+        _file(d, w, 1, 100 + w)
+    soakrun.write_readback(tmp_path)
+    got = json.loads((tmp_path / "worker-readback.json").read_text())
+    assert len(got) == 8 and got[0]["format_id"] == F
+    assert soak.load(tmp_path)["readback"] == got

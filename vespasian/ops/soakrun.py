@@ -22,6 +22,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -179,6 +180,28 @@ def _append(path: Path, obj: dict) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- the soak
+READBACK_DIR = "worker-readback"
+
+
+def supervisor_env(out_dir) -> dict:
+    """The supervisor's environment: every Node worker of the run inherits VESPASIAN_READBACK_DIR through the bridge
+    and writes its readback there (engine/src/readback.js, check 9.11)."""
+    env = dict(os.environ)
+    env["VESPASIAN_READBACK_DIR"] = str(Path(out_dir) / READBACK_DIR)
+    return env
+
+
+def write_readback(out_dir) -> list | None:
+    """out/worker-readback.json: the workers' readback files merged per slot (soak.aggregate_readback)."""
+    from vespasian.ops import soak
+
+    out = Path(out_dir)
+    agg = soak.aggregate_readback(out / READBACK_DIR)
+    if agg is not None:
+        (out / "worker-readback.json").write_text(json.dumps(agg, indent=1))
+    return agg
+
+
 def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_at_s: float, seed: int,
              save_dir=None, kinds=("node_worker", "trainer"), final_pairs: int = 500, final: bool = True,
              record_pid=None, progress=None, clock=time.time) -> dict:
@@ -191,8 +214,9 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
     for name in ("samples.jsonl", "kills.jsonl"):
         (out / name).unlink(missing_ok=True)
     run_args = ["--witness"] + (["--save-before-gate", str(save_dir)] if save_dir is not None else [])
+    shutil.rmtree(out / READBACK_DIR, ignore_errors=True)
     sup = subprocess.Popen([PY, "-m", "vespasian.ops.supervisor", str(rd), "--", *run_args], cwd=ROOT,
-                           stdout=open(out / "supervisor.stdout.log", "w"),
+                           env=supervisor_env(out), stdout=open(out / "supervisor.stdout.log", "w"),
                            stderr=open(out / "supervisor.stderr.log", "w"))
     if record_pid:
         record_pid(sup.pid, "phase-9 soak supervisor")
@@ -253,6 +277,7 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
         k.update(ok=False, error="no recovery before the soak ended")
         kills.append(k)
         _append(out / "kills.jsonl", k)
+    write_readback(out)
     summary = {"ended": ended, "soak_s": soak_s, "every_s": every_s, "t0": t0, "t_end": float(clock()),
                "kills": [k["kind"] for k in kills], "supervisor_exit": sup.returncode, "seed": seed}
     if final:
