@@ -90,7 +90,7 @@ PROFILES5 = {
         "holdout_positions": T["5.7a"]["positions"], "holdout_eval_games": T["5.9b"]["games"],
         "label_decisions": T["5.8a"]["decisions"],
         "snapshot_every_s": 15 * 60, "games_per_worker": 32, "workers": FROZEN["workers"], "env_every_s": 30,
-        "amp": True, "compile": True, "eval_teams": 64, "fullpool_train_s": T["5.10a"]["training_h"] * 3600,
+        "amp": True, "compile": False, "eval_teams": 64, "fullpool_train_s": T["5.10a"]["training_h"] * 3600,
         "fullpool_final_games": T["5.10a"]["games"], "batch_size": None, "health_skip_s": T["5.0c"]["health_skip_s"],
         "k_window_s": T["5.11"]["window_s"],
     },
