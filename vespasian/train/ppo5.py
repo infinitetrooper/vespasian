@@ -123,7 +123,7 @@ class FastPPOTrainer(PPOTrainer):
                     else:
                         cur[k] = v.clone() if torch.is_tensor(v) else v
 
-    def update(self, rollout: Rollout, measure_share: bool = False) -> dict:
+    def _update(self, rollout: Rollout, measure_share: bool = False) -> dict:   # PPOTrainer.update calls it
         rollout.validate()
         n = len(rollout)
         if n == 0:

@@ -45,6 +45,7 @@ import torch
 import torch.nn.functional as F
 
 from vespasian.config import FROZEN
+from vespasian.devmem import release_cache
 
 PPO_PASSES = 2
 CLIP = 0.2
@@ -226,6 +227,16 @@ class PPOTrainer:
         return float(share)
 
     def update(self, rollout: Rollout, measure_share: bool = False) -> dict:
+        """One PPO update (PPO_PASSES passes over the rollout); every trainer goes through here. On the Mac's GPU
+        the allocator's cached blocks are released at the end (vespasian.devmem.release_cache): without it the
+        driver's memory grows with every update (each minibatch's shapes differ). Frees memory only, no result
+        changes."""
+        try:
+            return self._update(rollout, measure_share)
+        finally:
+            release_cache(self.device)
+
+    def _update(self, rollout: Rollout, measure_share: bool = False) -> dict:
         rollout.validate()
         n = len(rollout)
         if n == 0:
