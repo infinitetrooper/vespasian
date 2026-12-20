@@ -1,0 +1,303 @@
+"""Phase 9: the soak driver (docs/verification/phase-9-design.md). It starts the run under the supervisor, samples
+the machine every `every_s` seconds, makes 9.6's two planned kills, stops the run at the soak's end and plays 9.8's
+final evaluation. The analysis of what it writes is vespasian/ops/soak.py.
+
+    sample(run_dir, *, t0, now=time.time, ...) -> one samples.jsonl row (soak.py's docstring has its fields)
+    KillPlan(soak_s, trainer_kill_at_s, kinds, need_saved=True).due(kind, elapsed_s, hb, roles, saved_exists) -> bool
+    recovered(kill, hb, roles) -> bool        a Node worker: a new worker in roles and progress past the kill's, in the
+                                              same session; the trainer: a new session whose progress moved past its
+                                              first heartbeat
+    run_soak(out_dir, cfg, *, soak_s, every_s, trainer_kill_at_s, seed, save_dir, kinds, final_pairs, final=True,
+             record_pid=None, progress=None) -> summary
+        out_dir/run/ is the run folder (run-config.json = cfg); out_dir/samples.jsonl, kills.jsonl, summary.json and
+        final-eval.json are the watcher's. Kills go only to processes descending from the supervisor this call started
+        (procs.kill_descendant); the supervisor is stopped with SIGTERM (it stops its run's process group).
+    final_eval(run_dir, cfg, *, pairs, max_in_flight) -> {"games", "score", "rate", "opponent", "sampling",
+        "schedule", "checkpoint_seq", "step"}: the newest rolling checkpoint's learner weights against the random bot,
+        trimmed sampling, on the "final" schedule (index 0) of the run seed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from vespasian.ops import procs
+
+ROOT = Path(__file__).resolve().parents[2]
+PY = sys.executable
+FRESH_S = 30.0               # a heartbeat older than this (or from a dead pid) is stale: the run is down
+POLL_S = 1.0                 # how often the watcher looks for a due kill or a recovery between samples
+STOP_GRACE_S = 180.0
+
+
+# ---------------------------------------------------------------------------------------------- sampling
+def _sh(cmd: list) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def rss_by_pid(pids) -> dict:
+    pids = sorted({int(p) for p in pids})
+    if not pids:
+        return {}
+    out = {}
+    for line in _sh(["ps", "-o", "pid=,rss=", "-p", ",".join(map(str, pids))]).splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            out[int(parts[0])] = int(parts[1]) * 1024
+    return out
+
+
+_UNITS = {"K": 2**10, "M": 2**20, "G": 2**30}
+
+
+def parse_swapusage(text: str) -> int | None:
+    """`sysctl -n vm.swapusage`: "total = 2048.00M  used = 1234.50M  free = 813.50M  (encrypted)" -> used bytes."""
+    m = re.search(r"used\s*=\s*([\d.]+)([KMG])", text or "")
+    return int(float(m.group(1)) * _UNITS[m.group(2)]) if m else None
+
+
+def parse_speed_limit(pmset_therm: str) -> int | None:
+    m = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", pmset_therm or "")
+    return int(m.group(1)) if m else None
+
+
+def pressure_level() -> str | None:
+    from vespasian.ops.soak import PRESSURE
+
+    v = _sh(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]).strip()
+    return PRESSURE.get(int(v), f"level-{v}") if v.isdigit() else None
+
+
+def folder_bytes(d) -> int:
+    total = 0
+    for dirpath, _, files in os.walk(d):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _hb(run_dir: Path, now: float) -> dict | None:
+    hb = procs.read_heartbeat(run_dir / "heartbeat.json")
+    if not hb:
+        return None
+    hb = dict(hb)
+    hb["fresh"] = bool(now - float(hb.get("time") or 0) <= FRESH_S and procs.alive(hb.get("pid")))
+    return hb
+
+
+def _roles(run_dir: Path) -> dict:
+    try:
+        d = json.loads((run_dir / "roles.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: [int(p) for p in v] for k, v in d.items() if k != "time" and isinstance(v, list)}
+
+
+def sample(run_dir, *, t0: float, now=time.time, env=None, swap=None, pressure=None, rss=None) -> dict:
+    from vespasian import envlog
+
+    rd = Path(run_dir)
+    t = float(now())
+    hb = _hb(rd, t)
+    roles = _roles(rd)
+    pid_role = {}
+    for role, pids in roles.items():
+        for p in pids:
+            pid_role.setdefault(int(p), role)
+    sizes = (rss or rss_by_pid)(list(pid_role))
+    procs_ = {str(p): {"role": pid_role[p], "rss": b} for p, b in sizes.items()}
+    snap = (env or envlog.snapshot)()
+    return {"t": t, "elapsed_s": round(t - t0, 3), "hb": hb, "procs": procs_,
+            "memory_bytes": int(sum(x["rss"] for x in procs_.values())),
+            "swap_used_bytes": (swap or (lambda: parse_swapusage(_sh(["sysctl", "-n", "vm.swapusage"]))))(),
+            "pressure": (pressure or pressure_level)(),
+            "thermal": {"state": snap.get("thermal_state"), "speed_limit": parse_speed_limit(snap.get("pmset_therm"))},
+            "ac": snap.get("ac"), "run_bytes": folder_bytes(rd)}
+
+
+# ---------------------------------------------------------------------------------------------- kills
+def _progress(hb: dict | None) -> int:
+    hb = hb or {}
+    return int(hb.get("updates") or 0) + int(hb.get("eval_done") or 0)
+
+
+class KillPlan:
+    """When each planned kill of 9.6 is due (design note): the Node worker during the first gate check, after it has
+    played a game (and after the saved copy exists, when one was asked for); the trainer at or after
+    trainer_kill_at_s of soak time while the run is training. Each kill happens once."""
+
+    def __init__(self, soak_s: float, trainer_kill_at_s: float, kinds=("node_worker", "trainer"),
+                 need_saved: bool = True):
+        self.soak_s, self.at, self.kinds, self.need_saved = float(soak_s), float(trainer_kill_at_s), tuple(kinds), \
+            bool(need_saved)
+        self.done: set = set()
+
+    def due(self, kind: str, *, elapsed_s: float, hb: dict | None, roles: dict, saved_exists: bool) -> bool:
+        if kind not in self.kinds or kind in self.done or not hb or not hb.get("fresh"):
+            return False
+        if kind == "node_worker":
+            return (hb.get("phase") == "gate" and int(hb.get("eval_done") or 0) >= 1 and bool(roles.get("node_worker"))
+                    and (saved_exists or not self.need_saved))
+        if kind == "trainer":
+            return elapsed_s >= self.at and hb.get("phase") == "train" and bool(roles.get("trainer"))
+        return False
+
+
+def recovered(kill: dict, hb: dict | None, roles: dict, first_after: dict) -> bool:
+    """first_after: a dict the caller keeps per kill ({"hb": the new session's first heartbeat})."""
+    if not hb or not hb.get("fresh"):
+        return False
+    if kill["kind"] == "node_worker":
+        new = set(roles.get("node_worker") or []) - set(kill["workers_before"]) - {kill["pid"]}
+        return bool(new) and hb.get("session") == kill["session_before"] and _progress(hb) > kill["progress_at_kill"]
+    if hb.get("session") == kill["session_before"] or hb.get("phase") not in ("train", "gate"):
+        return False
+    f = first_after.get("hb")
+    if f is None or f.get("session") != hb.get("session"):
+        first_after["hb"] = hb
+        return False
+    return _progress(hb) > _progress(f)
+
+
+def _append(path: Path, obj: dict) -> None:
+    with open(path, "a") as fh:
+        fh.write(json.dumps(obj, default=str) + "\n")
+        fh.flush()
+
+
+# ---------------------------------------------------------------------------------------------- the soak
+def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_at_s: float, seed: int,
+             save_dir=None, kinds=("node_worker", "trainer"), final_pairs: int = 500, final: bool = True,
+             record_pid=None, progress=None, clock=time.time) -> dict:
+    from vespasian.ops import runcfg
+
+    out = Path(out_dir)
+    rd = out / "run"
+    rd.mkdir(parents=True, exist_ok=True)
+    runcfg.write(rd / "run-config.json", cfg)
+    for name in ("samples.jsonl", "kills.jsonl"):
+        (out / name).unlink(missing_ok=True)
+    run_args = ["--witness"] + (["--save-before-gate", str(save_dir)] if save_dir is not None else [])
+    sup = subprocess.Popen([PY, "-m", "vespasian.ops.supervisor", str(rd), "--", *run_args], cwd=ROOT,
+                           stdout=open(out / "supervisor.stdout.log", "w"),
+                           stderr=open(out / "supervisor.stderr.log", "w"))
+    if record_pid:
+        record_pid(sup.pid, "phase-9 soak supervisor")
+    t0 = float(clock())
+    rng = random.Random(seed)
+    plan = KillPlan(soak_s, trainer_kill_at_s, kinds, need_saved=save_dir is not None)
+    pending: list = []
+    kills: list = []
+    next_sample = t0
+    ended = None
+    say = progress or (lambda msg: None)
+    try:
+        while True:
+            now = float(clock())
+            el = now - t0
+            if sup.poll() is not None:
+                ended = f"run_exited_{sup.returncode}"
+                break
+            if el >= soak_s:
+                ended = "stopped_by_watcher"
+                break
+            hb = _hb(rd, now)
+            roles = _roles(rd)
+            if now >= next_sample:
+                _append(out / "samples.jsonl", sample(rd, t0=t0, now=lambda: now))
+                next_sample += every_s
+                say(f"soak {el / 3600:.2f} h: phase {(hb or {}).get('phase')}, updates {(hb or {}).get('updates')}")
+            saved_exists = save_dir is not None and (Path(save_dir) / "saved-copy.json").exists()
+            for kind in plan.kinds:
+                if plan.due(kind, elapsed_s=el, hb=hb, roles=roles, saved_exists=saved_exists):
+                    k = _kill(kind, rd, sup, hb, roles, rng, now, t0)
+                    plan.done.add(kind)
+                    if k.get("error"):
+                        k["ok"] = False
+                        kills.append(k)
+                        _append(out / "kills.jsonl", k)
+                    else:
+                        pending.append((k, {}))
+                    say(f"planned kill of the {kind} (pid {k.get('pid')}) at {el / 3600:.2f} h")
+            for k, first in list(pending):
+                if recovered(k, hb, roles, first):
+                    k.update(ok=True, recovered_t=now, recovery_s=round(now - k["t"], 3), session_after=hb["session"])
+                    pending.remove((k, first))
+                    kills.append(k)
+                    _append(out / "kills.jsonl", k)
+                    say(f"the {k['kind']} kill recovered in {k['recovery_s']} s")
+            time.sleep(POLL_S)
+    finally:
+        if sup.poll() is None:
+            sup.send_signal(signal.SIGTERM)          # the supervisor stops its run's process group
+            try:
+                sup.wait(timeout=STOP_GRACE_S)
+            except subprocess.TimeoutExpired:
+                sup.kill()
+                sup.wait()
+        _append(out / "samples.jsonl", sample(rd, t0=t0, now=clock))
+    for k, _ in pending:
+        k.update(ok=False, error="no recovery before the soak ended")
+        kills.append(k)
+        _append(out / "kills.jsonl", k)
+    summary = {"ended": ended, "soak_s": soak_s, "every_s": every_s, "t0": t0, "t_end": float(clock()),
+               "kills": [k["kind"] for k in kills], "supervisor_exit": sup.returncode, "seed": seed}
+    if final:
+        try:
+            fe = final_eval(rd, cfg, pairs=final_pairs)
+        except Exception as e:  # noqa: BLE001  (9.8 then reads "final evaluation missing"; the error is kept)
+            fe = None
+            summary["final_eval_error"] = f"{type(e).__name__}: {e}"
+        if fe is not None:
+            (out / "final-eval.json").write_text(json.dumps(fe, indent=1, default=str))
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+    return summary
+
+
+def _kill(kind: str, rd: Path, sup, hb: dict, roles: dict, rng, now: float, t0: float) -> dict:
+    cands = sorted(roles.get(kind) or [])
+    target = rng.choice(cands) if kind == "node_worker" else cands[0]
+    k = {"kind": kind, "t": now, "elapsed_s": round(now - t0, 3), "pid": target, "session_before": hb.get("session"),
+         "phase_at_kill": hb.get("phase"), "progress_at_kill": _progress(hb),
+         "workers_before": sorted(roles.get("node_worker") or []), "ok": None}
+    try:
+        procs.kill_descendant(target, sup.pid, signal.SIGKILL)
+    except procs.NotOurs as e:
+        k["error"] = str(e)
+    return k
+
+
+# ---------------------------------------------------------------------------------------------- 9.8
+def final_eval(run_dir, cfg: dict, *, pairs: int = 500, max_in_flight: int | None = None) -> dict:
+    from vespasian.league import gate, loop, play, schedule
+    from vespasian.ops import run
+    from vespasian.ops.ckpt import RollingStore
+
+    rd = Path(run_dir)
+    if (cfg.get("dev_run") or {}).get("trainer") == "scripted":
+        return {"skipped": "a scripted development run has no model to evaluate", "games": 0, "score": 0.0,
+                "opponent": "random", "sampling": "trimmed", "schedule": ["final", 0]}
+    meta, payload = RollingStore(rd / "rolling").latest()
+    tr = payload["trainer"]
+    model = loop._model_from(tr["weights"], run.model_config_of(cfg))
+    sched = schedule.schedule(int(cfg["run_seed"]), "final", 0, pairs=int(pairs))
+    out = play.play_games(model, "random", sched, sampling_a="trimmed", pool=run.pool_of(cfg),
+                          max_in_flight=int(max_in_flight or run.max_in_flight_of(cfg)), log_dir=rd / "final-eval")
+    s = gate.score(out["scores"])
+    n = len(out["scores"])
+    return {"games": n, "score": s, "rate": s / n if n else None, "opponent": "random", "sampling": "trimmed",
+            "schedule": ["final", 0], "checkpoint_seq": meta.get("seq"), "step": int(tr.get("step") or 0),
+            "one_pass_share": out.get("one_pass_share"), "seconds": out.get("seconds")}
