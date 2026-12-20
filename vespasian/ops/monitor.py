@@ -7,7 +7,7 @@ settings it really started with, and judge_7_8 decides the smoke run.
     gaps(rows, every=1, kind=None)         missing steps (update/check/version) or (t0, t1) time gaps over 2 * every
     Sampler(metrics, pids=..., ...).tick() the once-a-minute series: memory, thermal, decisions/s, games/day, draw/cap
     start_record(run_dir, cfg, actual)     start-record.json: the frozen settings against what the run really uses
-    judge_7_8(run_dir, run_s, sample_every_s=60)
+    judge_7_8(run_dir, run_s, sample_every_s=60, since_t=None)
 """
 from __future__ import annotations
 
@@ -132,11 +132,16 @@ def start_record(run_dir, cfg: dict, actual: dict) -> dict:
     return rec
 
 
-def judge_7_8(run_dir, run_s: float, sample_every_s: float = 60) -> dict:
+def judge_7_8(run_dir, run_s: float, sample_every_s: float = 60, since_t: float | None = None) -> dict:
+    """since_t (a run started from a saved copy, ops/saved.py): time-sampled series are judged on the rows written
+    from that wall-clock time on (the copy's rows end before the run starts: that wall-clock gap is no monitoring
+    gap); update-, check- and version-keyed series keep every row of the folder, which the run continues."""
     out, missing, ok = {}, [], True
     for name in SERIES:
         rows = read_series(run_dir, name)
         kind = "time" if STEP_KEY[name] == "time" else "step"
+        if since_t is not None and kind == "time":
+            rows = [r for r in rows if r.get("t") is not None and float(r["t"]) >= float(since_t)]
         g = gaps(rows, every=sample_every_s, kind=kind)
         entry = {"rows": len(rows), "gaps": g}
         if not rows:
@@ -151,4 +156,5 @@ def judge_7_8(run_dir, run_s: float, sample_every_s: float = 60) -> dict:
         equal = bool(json.loads((Path(run_dir) / "start-record.json").read_text())["equal"])
     except (OSError, ValueError, KeyError):
         equal = False
-    return {"ok": bool(ok and equal), "series": out, "missing": missing, "start_record_equal": equal}
+    return {"ok": bool(ok and equal), "series": out, "missing": missing, "start_record_equal": equal,
+            "since_t": since_t}
