@@ -947,6 +947,9 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 	const prog = progressPath ? new ProgressWriter(progressPath, {check, runSeed: seed, target: games,
 		buildHash: calc.buildHash ? calc.buildHash() : null, everyS: progressEveryS}) : null;
 	const t0 = Date.now();
+	const progressCounts = () => ({mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
+		t.rangeChanged + t.unusual.notContained + t.speedValues.mismatches + t.orderRef.mismatches + t.orderPriority.mismatches,
+		errors: t.errors, situations: t.observations});
 	let played = games; // games played (fewer when stopped early)
 	for (let gi = 0; gi < games; gi++) {
 		const gameSeed = rng.u32();
@@ -960,17 +963,16 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 				decide(g, side, bots[side]);
 				if (g.ended) break;
 			}
+			// 3.0c: a line at least every progressEveryS while a long game runs (done: the games finished so far); a
+			// checkpoint stop is still taken between games (prog.update below), so no result changes
+			if (prog && !g.ended) prog.beat(gi, progressCounts());
 		}
-		if (prog) prog.update(gi + 1, {mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
-			t.rangeChanged + t.unusual.notContained + t.speedValues.mismatches + t.orderRef.mismatches + t.orderPriority.mismatches,
-			errors: t.errors, situations: t.observations});
+		if (prog) prog.update(gi + 1, progressCounts());
 		if (prog && prog.stopped) { played = gi + 1; break; } // checkpoint stop (formal calls and hunt slices; progress.js)
 	}
 	if (dumpFd !== null) fs.closeSync(dumpFd);
 	const out = summarize(t, played, {seconds: (Date.now() - t0) / 1000, teams: teams.stats});
-	if (prog) prog.close(played, {mismatches: t.truthRuledOut + t.refMismatch + t.bucketValues.mismatches + t.probabilities.mismatches +
-		t.rangeChanged + t.unusual.notContained + t.speedValues.mismatches + t.orderRef.mismatches + t.orderPriority.mismatches,
-		errors: t.errors, situations: t.observations});
+	if (prog) prog.close(played, progressCounts());
 	return out;
 }
 

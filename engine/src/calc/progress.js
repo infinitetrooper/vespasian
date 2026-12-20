@@ -7,6 +7,8 @@
 //
 // const w = new ProgressWriter(path, {check, runSeed, target, buildHash, everyS = 60, clock})
 // w.update(done, {mismatches, errors})   appends a line if none was written yet or everyS seconds have passed
+// w.beat(done, {mismatches, errors})     the same line on the same timer, for a harness inside one long unit of work
+//                                        (a game): it never looks for the stop file (the caller stops between units)
 // w.close(done, {mismatches, errors})    always appends a final line
 // read(path, check?) -> lines
 //
@@ -76,6 +78,10 @@ class ProgressWriter {
 			if (!STOP_INFO) STOP_INFO = {...this.stopped};
 			return this._write(done, counts, {stopped_at_checkpoint: true});
 		}
+		if (this.last === null || this.clock() - this.last >= this.everyS) return this._write(done, counts);
+		return null;
+	}
+	beat(done, counts = {}) {
 		if (this.last === null || this.clock() - this.last >= this.everyS) return this._write(done, counts);
 		return null;
 	}

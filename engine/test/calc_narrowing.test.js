@@ -41,6 +41,29 @@ test('3.11a-c, 3.11f, 3.16a, 3.16c small run: truth never ruled out, resets soun
 	assert.equal(r.passed, true);
 });
 
+test('3.0c: the narrowing job writes progress while a game runs (not only per finished game); results unchanged', async () => {
+	// one long game must not leave a gap over 300 s between progress lines (3.0c's watch rule): the job also writes a
+	// line at least every progressEveryS while a game runs. With progressEveryS 0 every turn writes one.
+	const fs = require('node:fs');
+	const os = require('node:os');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-progress-'));
+	const progressPath = path.join(dir, 'progress.jsonl');
+	const timeless = x => JSON.parse(JSON.stringify(x, (k, v) => (/^(seconds|ms)$/.test(k) ? undefined : v)));
+	try {
+		// (refCheck off: the reference's battle copies take a minute a game and are not what is tested here)
+		const plain = await narrow().run({games: 1, seed: 9, refCheck: false});
+		const watched = await narrow().run({games: 1, seed: 9, refCheck: false, progressPath, progressEveryS: 0});
+		assert.deepEqual(timeless(watched), timeless(plain), 'progress lines changed a result');
+		const lines = require('../src/calc/progress').read(progressPath);
+		const during = lines.filter(l => l.done === 0);
+		assert.ok(during.length >= 2, `only ${during.length} progress lines while the game ran`);
+		assert.ok(during.every(l => l.target === 1 && Number.isInteger(l.situations)), JSON.stringify(during[0]));
+		assert.equal(lines[lines.length - 1].done, 1);
+	} finally {
+		fs.rmSync(dir, {recursive: true, force: true});
+	}
+});
+
 test('3.11e pairs differing only in what the player hasn\'t observed give identical odds', async () => {
 	const r = await narrow().viewPairs({pairs: 5, seed: 10});
 	assert.equal(r.pairs, 5);
