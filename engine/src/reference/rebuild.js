@@ -23,6 +23,8 @@
 //      and pseudo-weathers with their turns left (replaced), the turn number. Any Illusion is cleared (the
 //      input shows what the player sees; Illusion never changes a damage value).
 //   4. Checks: every entry's stats and max HP equal the input's (else UnsupportedInput).
+//   5. The input player's view of the opponent's Illusion user written into the log (shownIllusionHistory below:
+//      the state reader reads it from there), so the rebuilt battle reads back to the same input.
 // Building blocks also exported: buildBattle, applyMonState, applyField, applySideConditions.
 
 const {Teams, Dex} = require('pokemon-showdown');
@@ -293,7 +295,30 @@ function rebuildBattle(input) {
 	}
 	applyField(battle, input.field);
 	battle.turn = input.turn;
+	shownIllusionHistory(battle, input);
 	return battle;
+}
+
+/**
+ * Step 5: what the input's player was shown of the opponent's Illusion user, written into the battle log (the
+ * state reader reads it from there since the 8.4c leak fix: state.js illusionShown). The input holds it exactly: the
+ * Illusion user's entry is in play only once a line named it as itself, and the side's Illusion marker is off only
+ * once a '|faint|' line named it (one Illusion user per team: Species Clause, and only the Zoroark line has the
+ * ability). So an in-play Illusion entry gets a '|replace|' line naming it (as Illusion's end writes it) and, with the
+ * marker off, a '|faint|' line naming it. The lines name the Pokémon only (the reader reads nothing else of them).
+ */
+function shownIllusionHistory(battle, input) {
+	const opp = input.side === 'p1' ? 'p2' : 'p1';
+	const side = input.sides[opp];
+	for (const m of side.mons) {
+		if (m.sheetAbility !== 'illusion') continue;
+		const p = battle[opp].pokemon.find(x => x.set.name === m.name);
+		if (m.inPlay) battle.log.push(`|replace|${opp}a: ${m.name}|${p ? p.details : m.speciesId}`);
+		if (!side.illusion) {
+			if (!m.fainted) throw new UnsupportedInput(`rebuild: ${opp}'s Illusion marker is off but ${m.name} has not fainted`);
+			battle.log.push(`|faint|${opp}a: ${m.name}`);
+		}
+	}
 }
 
 module.exports = {rebuildBattle, buildBattle, applyMonState, applyField, applySideConditions, UnsupportedInput};

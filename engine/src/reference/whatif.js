@@ -18,6 +18,8 @@
 //   'team' action (Battle.runAction, as a team order the player chose; the others keep their order behind it),
 //   then switched into the side's first slot through BattleActions.switchIn with its runSwitch left unrun (as
 //   withSwitch with effects = false). Only the two leads named stand on the field.
+// Every copy keeps the battle's log, then the lines Showdown writes while carrying the what-if out (the state
+// reader reads what the player was shown of an Illusion user from the log; hunt round 1, Phase 3 run 2149-r01-3).
 // otherRandom counts the random draws Showdown made while carrying the change out (a speed tie between
 // switch-in abilities, for example); the copy keeps their results, and a caller that needs a single
 // deterministic state checks it is 0.
@@ -28,6 +30,10 @@ const {snapshotString, slotMon} = require('./damage');
 function plainCopy(battle) {
 	const copy = Battle.fromJSON(snapshotString(battle));
 	copy.send = () => {};
+	// the copy keeps the battle's log (snapshotString leaves it out): what the player has been shown is part of the
+	// position the copy's input is read from (state.js reads an opponent's Illusion user from the log: seen once a line
+	// named it as itself, its side's marker off once a '|faint|' line named it); the what-if's own lines follow it
+	copy.log = battle.log.slice();
 	let draws = 0;
 	const prng = copy.prng;
 	const draw = prng.random;
