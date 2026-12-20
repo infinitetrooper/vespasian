@@ -124,6 +124,32 @@ def test_find_rooms_leaves_out_the_calls_own_output(tmp_path):
     assert len(find_rooms([room], roots)) == 2
 
 
+def test_bot_output_folders_are_not_training_stores(tmp_path):
+    """Local room ids restart at 1 for every server, so another Phase 8 call's saved bot games (a hunt round's output
+    outside runs/phase-8, with its verify.json or, if it was stopped early, only its start marker) hold the same ids.
+    Those folders are bot output, not training stores; any other folder is still searched."""
+    import json as _json
+
+    from vespasian.verify.phase8 import CALL_MARKER, bot_output_dirs, find_rooms
+
+    room = "battle-gen9championsvgc2026regmd-1"
+    runs = tmp_path / "runs"
+    for name, marker in (("hunt/a-8", "verify"), ("hunt/b-8", "marker"), ("hunt/c-5", None)):
+        d = runs / name
+        (d / "games" / "main" / room).mkdir(parents=True)
+        (d / "games" / "main" / room / "sent.jsonl").write_text(f'{{"room": "{room}"}}\n')
+        if marker == "verify":
+            (d / "verify.json").write_text(_json.dumps({"phase": 8, "checks": {}}))
+        elif marker == "marker":
+            (d / CALL_MARKER).write_text("{}")
+        else:
+            (d / "verify.json").write_text(_json.dumps({"phase": 5, "checks": {}}))
+    skip = bot_output_dirs([runs / "hunt"])
+    assert {p.name for p in skip} == {"a-8", "b-8"}
+    hits = find_rooms([room], [runs / "hunt"], exclude=skip)
+    assert hits == [str(runs / "hunt/c-5/games/main" / room / "sent.jsonl")]
+
+
 def test_formal_guard_refusals(tmp_path):
     from vespasian.calc.seeds import SeedRegister
     from vespasian.verify import phase8

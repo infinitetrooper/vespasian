@@ -377,6 +377,27 @@ def one_pass_from_odds(games) -> dict:
             "passed": bool(multi) and not bad_pass and not bad_draw and not single_pass and asked == len(multi)}
 
 
+CALL_MARKER = "phase8-call.json"  # written into a Phase 8 call's output folder when the call starts
+
+
+def bot_output_dirs(roots) -> list[Path]:
+    """Folders under roots that are Phase 8 calls' own output (saved bot games, not training stores): those with a
+    Phase 8 verify.json, or the start marker of a call stopped before writing one. Local room ids restart at 1 for
+    every server, so these folders hold the same ids as this call's games without being training data."""
+    out = []
+    for root in roots:
+        for f in Path(root).rglob("*"):
+            if f.name == CALL_MARKER:
+                out.append(f.parent)
+            elif f.name == "verify.json":
+                try:
+                    if json.loads(f.read_text()).get("phase") in (8, "8", "phase-8"):
+                        out.append(f.parent)
+                except (OSError, ValueError, AttributeError):
+                    continue
+    return sorted(set(out))
+
+
 def find_rooms(rooms, roots, exclude=()) -> list[str]:
     """Files under roots (training stores) that hold any of these room ids (a whole id, not a prefix of another).
     Files under an exclude folder (the call's own output, where its saved games are) are left out."""
@@ -455,6 +476,8 @@ class Phase8:
 
     def __init__(self, out: Path, run_seed: int, formal: bool):
         self.out = Path(out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / CALL_MARKER).write_text(json.dumps({"phase": 8, "run_seed": int(run_seed), "formal": bool(formal)}))
         self.run_seed = int(run_seed)
         self.formal = formal
         self.n = dict(FORMAL if formal else DEV)
@@ -1061,7 +1084,7 @@ class Phase8:
         bad = sorted(loaded & set(FORBIDDEN_MODULES))
         rooms = [g["room"] for g in self.all_main()] if "main" in self._cache else []
         stores = [d for d in (ROOT / "runs").glob("*") if d.is_dir() and d.name != "phase-8"]
-        hits = find_rooms(rooms, stores, exclude=[self.out]) if rooms else []
+        hits = find_rooms(rooms, stores, exclude=[self.out, *bot_output_dirs(stores)]) if rooms else []
         ok = p.returncode == 0 and not bad and not hits and len(hits) <= T["8.8b"]["max_in_training"]
         return _res(ok, {"bot_modules": present, "forbidden_loaded": bad, "import_error": p.stderr[-500:] or None,
                          "rooms_searched": len(rooms), "stores": [str(s) for s in stores], "in_training": hits})
