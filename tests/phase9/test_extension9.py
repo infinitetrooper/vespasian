@@ -100,6 +100,10 @@ def test_6_8_is_judged_on_the_whole_run_and_names_the_cap():
     assert not r["ok"]
     assert any("no V3 after the 8-hour soak and 2 further gate checks" in x for x in r["failed"]), r["failed"]
     assert r["extension"]["ended_because"] == "cap"
+    # V3 there (at the mark or in the extension) but 6.8 failing its own marks: no "no V3" message (dev call, r3 fix)
+    v3_low = {"ok": False, "failed": ["v3_random_not_above_v0"], "promotions": 16}
+    r = soak.judge_6_8_extended(v3_low, {"ran": False, "ended_because": "v3", "checks_added": 0})
+    assert r["failed"] == ["v3_random_not_above_v0"], r["failed"]
     r = soak.judge_6_8_extended(short, None)
     assert not r["ok"] and r["extension"] is None
 

@@ -638,7 +638,7 @@ def judge_6_8_extended(j68: dict, extension: dict | None) -> dict:
     """6.8 judged on the whole run, the soak's extension included; when the extension reached its cap (or its time
     limit, or the run stopped) without V3 the failure says so."""
     out = dict(j68, extension=extension)
-    if extension and not j68.get("ok"):
+    if extension and not j68.get("ok") and extension.get("ended_because") != "v3":
         why = extension.get("ended_because")
         n = extension.get("checks_added")
         if why == "cap":
