@@ -252,7 +252,9 @@ FORMAL = {
     "rustfacts_games": 400,
 }
 DEV = {
-    "games_attacks": 1, "games_per_shard": 27, "games_max_pool_batches": 0,
+    # games_max_pool_batches 3 (was 0), as formal: one 81-game slice leaves some rare pool entry unfielded ~73% of
+    # the time (hunt 2026-12-20, 3.2d), so a one-slice dev call adds batches only while the pool is not covered
+    "games_attacks": 1, "games_per_shard": 27, "games_max_pool_batches": 3,
     "reference_checks": 300,
     # U13 finish: 15,000 (was 3,000) so the scaled 3.14b mark is not decided by chance for the rarest rows; still a
     # development count, not a mark. Since the user's 2,000,000 (2026-12-16) the scaled mark is 2,000 x 15,000 /
