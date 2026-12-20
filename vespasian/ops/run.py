@@ -395,7 +395,7 @@ class Run:
             self.clock = time.monotonic
         # ---- the files every run writes from its first second
         self.hb = procs.Heartbeat(self.rd / "heartbeat.json", self.session)
-        self.fields = {"updates": 0, "eval_done": 0, "checks": 0}
+        self.fields = {"updates": 0, "eval_done": 0, "checks": 0, "decisions": 0}
         self.phase = "start"
         self.counters = {"updates": 0, "decisions": 0, "games": 0, "draws": 0, "capped": 0, "discarded": 0}
         self.eval_discarded = 0
@@ -452,6 +452,27 @@ class Run:
                                        games=lambda: self.counters["games"] + self._eval_games(),
                                        draws_capped=lambda: (self.counters["draws"], self.counters["capped"],
                                                              self.counters["games"]))
+        self._resume_record()
+
+    def _resume_record(self) -> None:
+        """verify's witness limit (7.2 and the Phase 9 soak): a run resumed from a rolling checkpoint that has a witness
+        compares the witness with what it restored, field by field (ops/resume.py), and appends the result to
+        RUN_DIR/resumes.jsonl. Nothing is written without the limit or on a fresh start."""
+        meta = self.league.resumed_from if self.league is not None else None
+        if not self.limits.get("witness") or meta is None:
+            return
+        from vespasian.ops import resume
+
+        wp = self.rd / "rolling" / f"witness-{int(meta['seq']):08d}.json"
+        try:
+            diffs = resume.compare(json.loads(wp.read_text()), resume.fields_of(self.league))
+        except (OSError, ValueError) as e:
+            diffs = [f"witness unreadable: {type(e).__name__}: {e}"]
+        rec = {"session": self.session, "resumed_from_seq": int(meta["seq"]), "checkpoint_time": float(meta["time"]),
+               "time": time.time(), "updates": int((self.league.trainer_state or {}).get("updates", 0)),
+               "field_differences": diffs}
+        with open(self.rd / "resumes.jsonl", "a") as fh:
+            fh.write(json.dumps(rec, default=str) + "\n")
 
     # ---- building ------------------------------------------------------------------------------------------------
     def _model_config(self) -> dict:
@@ -717,7 +738,7 @@ class Run:
             c[k] = int(st.get(k, c[k]) or 0)
         if step is not None:
             c["updates"] = int(step)
-        self.beat(updates=c["updates"])
+        self.beat(updates=c["updates"], decisions=c["decisions"])    # 9.2 reads training decisions/s from it
         losses = st.get("losses") or {}
         if step is not None:
             self.metrics.log("losses", int(step), losses)
@@ -776,6 +797,7 @@ class Run:
             if k in st:
                 self.counters[k] = int(st[k] or 0)
         self.fields["updates"] = self.counters["updates"]
+        self.fields["decisions"] = self.counters["decisions"]
 
     def _start_record(self) -> None:
         """7.8c: the settings the run really uses, read from the live bridge (the trainer's), against the

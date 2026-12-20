@@ -539,3 +539,89 @@ def judge_9_12(cfg: dict, audit_state: dict) -> dict:
     if audit_state.get("cache_code_files") or audit_state.get("loaded_cache_modules"):
         failed.append("cache_code_present_or_loaded")
     return _res(failed, caching=cfg.get("caching"), audit=audit_state)
+
+
+# ---------------------------------------------------------------------------------------------- one soak folder
+def load(out_dir) -> dict:
+    """The watcher's files and the run folder's records of one soak (soakrun.run_soak's out_dir)."""
+    out = Path(out_dir)
+    rd = out / "run"
+
+    def js(p):
+        try:
+            return json.loads(Path(p).read_text())
+        except (OSError, ValueError):
+            return None
+    samples = read_jsonl(out / "samples.jsonl")
+    return {"out": out, "run": rd, "samples": samples, "kills": read_jsonl(out / "kills.jsonl"),
+            "sup_events": read_jsonl(rd / "supervisor.jsonl"), "resumes": read_jsonl(rd / "resumes.jsonl"),
+            "league": js(rd / "league.json") or {}, "summary": js(out / "summary.json") or {},
+            "final_eval": js(out / "final-eval.json"), "explanations": js(out / "explanations.json") or [],
+            "cfg": js(rd / "run-config.json") or {}, "start_record": js(rd / "start-record.json"),
+            "readback": js(out / "worker-readback.json"),
+            "run_bytes": [(s["elapsed_s"], s["run_bytes"]) for s in samples if s.get("run_bytes") is not None]}
+
+
+def version_files(run_dir) -> list:
+    out = []
+    for p in (Path(run_dir) / "versions").glob("V*.pt"):
+        try:
+            out.append(int(p.stem[1:]))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def loss_gaps(run_dir) -> list:
+    from vespasian.ops import monitor
+
+    return monitor.gaps(monitor.read_series(run_dir, "losses"), kind="step")
+
+
+def analyze(out_dir, *, final_cfg: dict, e0: float, hours: float = None, hour_s: float = 3600.0,
+            phase7_bytes_per_hour: float | None = None, live_calc_hash: str | None = None, final_games: int = None,
+            gate_games: int = None, audit_state: dict | None = None, min_promotions: int = 3,
+            kinds=("node_worker", "trainer")) -> dict:
+    """Every check the soak judges, by id: 9.1-9.9, 9.11, 9.12, 6.8 (with 6.6a, 6.13d, 6.15e from its result),
+    7.2a-d and 7.8a. 9.10 is the clean-start command's (ops/cleanstart.py)."""
+    from vespasian.league import loop
+    from vespasian.ops import killmatrix, monitor
+
+    d = load(out_dir)
+    hours = float(T["soak"]["hours"] if hours is None else hours)
+    every = float(d["summary"].get("every_s") or T["soak"]["sample_every_s"])
+    soak_s = float(d["summary"].get("soak_s") or hours * hour_s)
+    rd = d["run"]
+    league = d["league"]
+    kills = [k for k in d["kills"] if k.get("kind") in kinds]
+    vfiles = version_files(rd)
+    lgaps = loss_gaps(rd)
+    integ = killmatrix.gate_integrity(rd) if (rd / "league.json").exists() else {"ok": False, "missing": True}
+    nan = [float(t) for t in ((league.get("trainer") or {}).get("nan_guard") or {}).get("triggers", [])]
+    r = {}
+    r["9.2"] = judge_9_2(d["samples"], kills, hour_s=hour_s, hours=hours, e0=e0)
+    r["9.1"] = judge_9_1(d["sup_events"], kills, nan_triggers=nan, explanations=d["explanations"],
+                         ended=d["summary"].get("ended") or "unknown")
+    r["9.3"] = judge_9_3(d["samples"], hour_s=hour_s, hours=hours)
+    r["9.4"] = judge_9_4(d["samples"], kills, every_s=every, throughput_ok=r["9.2"]["ok"])
+    r["9.5"] = judge_9_5(d["run_bytes"], phase7_bytes_per_hour=phase7_bytes_per_hour, hour_s=hour_s)
+    r["9.6"] = judge_9_6(kills, d["resumes"], league, gate_integrity=integ, loss_gaps=lgaps, version_files=vfiles,
+                         samples=d["samples"])
+    games = int(gate_games if gate_games is not None else 2 * int((d["cfg"].get("gate") or {}).get("pairs", 500)))
+    r["9.7"] = judge_9_7(league, games=games)
+    fg = int(final_games if final_games is not None else T["9.8"]["games"])
+    r["9.8"] = judge_9_8(d["final_eval"], games=fg)
+    r["9.9"] = projection_9_9(league, soak_s=soak_s, disk_bytes_per_hour=r["9.5"].get("bytes_per_hour"))
+    r["9.11"] = judge_9_11(d["cfg"], final_cfg, d["start_record"], d["readback"], live_calc_hash=live_calc_hash)
+    r["9.12"] = judge_9_12(d["cfg"], audit_state or {"cache_code_files": [], "loaded_cache_modules": []})
+    try:
+        j68 = loop.judge_6_8(rd, min_promotions=min_promotions)
+    except (OSError, ValueError, KeyError) as e:
+        j68 = {"ok": False, "failed": [f"league.json unreadable: {type(e).__name__}: {e}"]}
+    r["6.8"] = j68
+    r.update(judge_7_2_soak(kills, d["resumes"], league, loss_gaps=lgaps, version_files=vfiles))
+    t0 = d["summary"].get("t0")
+    run_every = float((d["cfg"].get("dev_run") or {}).get("sample_every_s", 60))   # the run's own sampler
+    j78 = monitor.judge_7_8(rd, soak_s, sample_every_s=run_every, since_t=t0)
+    r["7.8a"] = judge_7_8a(j78, kills, every_s=run_every)
+    return r

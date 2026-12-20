@@ -172,9 +172,11 @@ class Supervisor:
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build(run_dir, *, python: str = sys.executable, **kw) -> Supervisor:
-    """The supervisor of one run folder: it starts `python -m vespasian.ops.run RUN_DIR` (from the project folder, in
-    the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a)."""
+def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Supervisor:
+    """The supervisor of one run folder: it starts `python -m vespasian.ops.run RUN_DIR [run_args...]` (from the
+    project folder, in the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a).
+    run_args: verify's run limits (--witness, --save-before-gate DIR, ...), passed to every run it starts (the Phase 9
+    soak); the final run passes none."""
     from vespasian.ops import alerts
 
     rd = Path(run_dir)
@@ -186,18 +188,31 @@ def build(run_dir, *, python: str = sys.executable, **kw) -> Supervisor:
         return subprocess.Popen(list(argv), env=env, cwd=str(ROOT), start_new_session=True)
 
     kw.setdefault("launch", launch)
-    return Supervisor([python, "-m", "vespasian.ops.run", str(rd)], rd, alert=alert, **kw)
+    return Supervisor([python, "-m", "vespasian.ops.run", str(rd), *[str(x) for x in run_args]], rd, alert=alert, **kw)
 
 
-def main(argv=None) -> int:
+def parse_args(argv) -> tuple:
+    """`RUN_DIR [-- RUN_ARGS...]` -> (run_dir, [run args])."""
+    argv = list(argv)
+    if "--" in argv:
+        i = argv.index("--")
+        head, tail = argv[:i], argv[i + 1:]
+    else:
+        head, tail = argv, []
     import argparse
 
     ap = argparse.ArgumentParser(prog="python -m vespasian.ops.supervisor",
                                  description="start a run, restart it after a crash with back-off, stop with an alert "
-                                             "file after 5 crashes in 10 minutes")
+                                             "file after 5 crashes in 10 minutes (anything after -- goes to every run "
+                                             "it starts)")
     ap.add_argument("run_dir")
-    a = ap.parse_args(argv)
-    return build(a.run_dir).run()
+    a = ap.parse_args(head)
+    return a.run_dir, tail
+
+
+def main(argv=None) -> int:
+    run_dir, run_args = parse_args(sys.argv[1:] if argv is None else argv)
+    return build(run_dir, run_args=run_args).run()
 
 
 if __name__ == "__main__":
