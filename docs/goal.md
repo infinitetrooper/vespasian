@@ -28,7 +28,7 @@ It teaches itself by playing. There's no human game data and no hand-written str
 ## What success looks like
 
 - **During training:** each new version clears the gate, and win rates against two fixed yardsticks (a random bot and a max-damage bot) keep rising. The first run ends when it plateaus.
-- **For you:** you can save your own team, play against a random team controlled by the model, and feel it play sensibly. That's a test page for trying the model out from time to time.
+- **For you:** you can save your own team, play against a random team controlled by the model, and feel it play sensibly. One command starts a local Pokémon Showdown with the model as a bot you challenge from your browser; later the same bot plays the real Showdown ladder, at the end and for each release (decided 2026-12-15).
 - **Later:** a tool you use during real matches. This is deliberately deferred and not part of the first training run.
 
 ## Scope of the first training run
@@ -39,7 +39,7 @@ It teaches itself by playing. There's no human game data and no hand-written str
 | Top ~100 Pokémon by usage | The full legal list |
 | Open team sheets | Closed team sheets (planned as a possible later training run) |
 | Single games (Bo1) | Best-of-3 sets |
-| Test page: you vs the model | The in-match recommendation tool |
+| Playing the model on a local Showdown; the same bot on the real Showdown ladder when you start it | The in-match recommendation tool |
 
 The model's input is designed so the closed-team-sheet training can be added later without starting over (see [architecture.md](architecture.md)).
 

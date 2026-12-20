@@ -1,0 +1,129 @@
+//! Check 3.17b support (written before the code): Showdown's integer arithmetic, ported in
+//! `vespasian_calc::arith`, gives exactly the results Showdown's own functions give.
+//!
+//! The expected values are not typed by hand: `engine/tools/calc_gen.js` runs the pinned Showdown's own
+//! `battle.trunc`, `battle.modify`, `battle.chainModify` (through a real event) and `battle.randomizer`
+//! (with its random draw forced) over a fixed grid of inputs and writes `calc/fixtures/arith.json`:
+//!   {"showdown_commit": "...",
+//!    "trunc":      [[value, bits, result], ...],          // bits 0 = Showdown's default
+//!    "modify":     [[value, numerator, denominator, result], ...],
+//!    "chain":      [[[[num, den], ...], value, result], ...],   // modifiers chained, then applied
+//!    "randomizer": [[base_damage, roll_index, result], ...]}    // roll_index i = roll 85 + i %
+
+use std::fs;
+use std::path::PathBuf;
+
+use vespasian_calc::arith;
+
+fn fixture() -> serde_json::Value {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/arith.json");
+    serde_json::from_str(&fs::read_to_string(&p).expect("calc/fixtures/arith.json")).expect("valid JSON")
+}
+
+fn i(v: &serde_json::Value) -> i64 {
+    v.as_i64().expect("integer")
+}
+
+#[test]
+fn fixture_is_from_the_pinned_showdown() {
+    assert_eq!(fixture()["showdown_commit"], "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7");
+}
+
+#[test]
+fn trunc_matches_showdown() {
+    let f = fixture();
+    let cases = f["trunc"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        let c = c.as_array().unwrap();
+        assert_eq!(arith::trunc(i(&c[0]), i(&c[1]) as u32), i(&c[2]), "trunc({}, {})", c[0], c[1]);
+    }
+}
+
+#[test]
+fn modify_matches_showdown() {
+    let f = fixture();
+    let cases = f["modify"].as_array().unwrap();
+    assert!(cases.len() >= 100);
+    for c in cases {
+        let c = c.as_array().unwrap();
+        assert_eq!(arith::modify(i(&c[0]), i(&c[1]), i(&c[2])), i(&c[3]), "modify({}, {}/{})", c[0], c[1], c[2]);
+    }
+}
+
+#[test]
+fn chain_modify_matches_showdown() {
+    let f = fixture();
+    let cases = f["chain"].as_array().unwrap();
+    assert!(cases.len() >= 100);
+    for c in cases {
+        let c = c.as_array().unwrap();
+        let mods: Vec<(i64, i64)> = c[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (i(&m[0]), i(&m[1])))
+            .collect();
+        assert_eq!(arith::apply_chain(i(&c[1]), &mods), i(&c[2]), "chain {:?} on {}", mods, c[1]);
+    }
+}
+
+#[test]
+fn randomizer_matches_showdown() {
+    let f = fixture();
+    let cases = f["randomizer"].as_array().unwrap();
+    assert!(cases.len() >= 16);
+    for c in cases {
+        let c = c.as_array().unwrap();
+        assert_eq!(arith::randomizer(i(&c[0]), i(&c[1]) as u8), i(&c[2]), "roll {} of {}", c[1], c[0]);
+    }
+}
+
+// Added in U3 (the plan allows adding checks): Showdown handlers also pass decimals (chainModify(1.5),
+// modify(x, 0.75)), and clampIntRange bounds base power, crit ratio and the type multiplier.
+//   "modifyDecimal": [[value, decimal, result], ...]          battle.modify(value, decimal)
+//   "chainDecimal":  [[[decimal, ...], value, result], ...]    chainModify(decimal) in one real event
+//   "clamp":         [[value, min | null, max | null, result], ...]
+
+fn f(v: &serde_json::Value) -> f64 {
+    v.as_f64().expect("number")
+}
+
+#[test]
+fn decimal_modify_matches_showdown() {
+    let fx = fixture();
+    let cases = fx["modifyDecimal"].as_array().unwrap();
+    assert!(cases.len() >= 100);
+    for c in cases {
+        let c = c.as_array().unwrap();
+        assert_eq!(arith::modify_f(i(&c[0]), f(&c[1]), 1.0), i(&c[2]), "modify({}, {})", c[0], c[1]);
+    }
+}
+
+#[test]
+fn decimal_chain_modify_matches_showdown() {
+    let fx = fixture();
+    let cases = fx["chainDecimal"].as_array().unwrap();
+    assert!(cases.len() >= 100);
+    for c in cases {
+        let c = c.as_array().unwrap();
+        let mut chain = arith::Chain::new();
+        for m in c[0].as_array().unwrap() {
+            chain.chain_f(f(m), 1.0);
+        }
+        assert_eq!(chain.apply(i(&c[1])), i(&c[2]), "chain {} on {}", c[0], c[1]);
+    }
+}
+
+#[test]
+fn clamp_int_range_matches_showdown() {
+    let fx = fixture();
+    let cases = fx["clamp"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        let c = c.as_array().unwrap();
+        let lo = c[1].as_i64();
+        let hi = c[2].as_i64();
+        assert_eq!(arith::clamp_int_range(i(&c[0]), lo, hi), i(&c[3]), "clamp({}, {}, {})", c[0], c[1], c[2]);
+    }
+}

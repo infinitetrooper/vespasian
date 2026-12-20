@@ -4,9 +4,16 @@ Every earlier phase's fast tests, run one suite after another from the project r
     pytest                                   tests/ (Phase 1's Python fast tests)
     node --test engine/test                  Phase 1's Node fast tests
     python -I tools/phase0/verify_phase0.py  Phase 0's check script (its data checks read "skipped" after cleanup)
-run(out_path=runs/phase-1/fast.json) -> {"suites": [{"name", "command", "returncode", "passed", "seconds",
-    "summary", "tail"}], "passed", "seconds", "target_s", "within_target", "started", "finished", "env"}
+    cargo test --release --locked            Phase 3's Rust tests (calc/; CARGO_HOME=.cache/cargo,
+                                             CARGO_TARGET_DIR=calc/target, as vespasian/calc/hygiene.py sets them)
+run(out_path=runs/phase-1/fast.json, node_skip=None) -> {"suites": [{"name", "command", "returncode", "passed",
+    "seconds", "summary", "tail"}], "passed", "seconds", "target_s", "within_target", "node_skip", "started",
+    "finished", "env"}
 The target is the whole suite under 5 minutes (THRESHOLDS["reg"]); the time is reported against it.
+node_skip: a Node test-name pattern passed as `--test-skip-pattern` (default None: every test runs, as `verify fast`
+and Phases 1-2 run it). Only Phase 3's `reg` passes one: the tests of check 3.8, which run after the formal pass and
+are run by `verify phase-3-bot` instead (vespasian/verify/phase3.py, BOT_TEST_PATTERN; Node leaves tests filtered
+this way out of its report, so phase3.py lists their names from the test sources).
 """
 from __future__ import annotations
 
@@ -18,6 +25,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from vespasian.calc.hygiene import build_env
 from vespasian.envlog import snapshot
 from vespasian.verify.thresholds import THRESHOLDS
 
@@ -30,6 +38,8 @@ SUITES = (
     ("node", "node --test engine/test  (Node fast tests)", ["node", "--test", "engine/test"]),
     ("phase0", "python -I tools/phase0/verify_phase0.py  (Phase 0's check script)",
      [sys.executable, "-I", "tools/phase0/verify_phase0.py"]),
+    ("cargo", "cargo test --release --locked  (calc/, the fact calculator's Rust tests)",
+     ["cargo", "test", "--manifest-path", "calc/Cargo.toml", "--release", "--locked"]),
 )
 
 
@@ -46,6 +56,9 @@ def _summary(name: str, out: str) -> str:
     if name == "pytest":
         m = [ln for ln in lines if re.search(r"\d+ (passed|failed|error)", ln)]
         return m[-1].strip("= ") if m else ""
+    if name == "cargo":
+        m = [ln.strip() for ln in lines if ln.strip().startswith("test result:")]
+        return "; ".join(m)
     if name == "node":
         keep = [ln.strip() for ln in lines if re.match(r"^\s*[ℹ#] (tests|pass|fail|cancelled|skipped|todo) \d+", ln)]
         return ", ".join(keep)
@@ -56,14 +69,18 @@ def _summary(name: str, out: str) -> str:
         return lines[-1] if lines else ""
 
 
-def run(out_path=DEFAULT_OUT) -> dict:
+def run(out_path=DEFAULT_OUT, node_skip: str | None = None) -> dict:
     started = _now()
     env_start = snapshot()
     t0 = time.monotonic()
     suites = []
     for name, cmd, argv in SUITES:
         t = time.monotonic()
-        p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+        env = build_env(ROOT) if name == "cargo" else None
+        if name == "node" and node_skip:
+            argv = [argv[0], "--test", f"--test-skip-pattern={node_skip}", *argv[2:]]
+            cmd = f"node --test --test-skip-pattern='{node_skip}' engine/test  (Node fast tests; the skipped ones are run elsewhere)"
+        p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
         out = (p.stdout or "") + (p.stderr or "")
         suites.append({"name": name, "command": cmd, "returncode": p.returncode, "passed": p.returncode == 0,
                        "seconds": round(time.monotonic() - t, 2), "summary": _summary(name, out),
@@ -73,7 +90,7 @@ def run(out_path=DEFAULT_OUT) -> dict:
     seconds = round(time.monotonic() - t0, 2)
     target = THRESHOLDS["reg"]["fast_suite_target_s"]
     res = {"suites": suites, "passed": all(s["passed"] for s in suites), "seconds": seconds, "target_s": target,
-           "within_target": seconds < target, "started": started, "finished": _now(),
+           "within_target": seconds < target, "node_skip": node_skip, "started": started, "finished": _now(),
            "env": {"start": env_start, "end": snapshot()}}
     if out_path is not None:
         out_path = Path(out_path)

@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const {Dex} = require('pokemon-showdown');
+const {Dex} = require('pokemon-showdown/dist/sim/dex'); // the Dex alone (the fact path loads no battle code, 3.0e)
 const {FORMAT_ID, REGMC_FORMAT_ID} = require('./config');
 
 const ROOT = path.resolve(__dirname, '../..');

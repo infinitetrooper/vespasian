@@ -1,0 +1,20 @@
+[package]
+name = "vespasian_calc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Vespasian's fact calculator: a port of the pinned Showdown's damage and speed code"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Planted errors for check 3.13b, compiled only into the separate planted addon (never the production one).
+planted = []
+
+[dependencies]
+serde_json = "1"
+
+[build-dependencies]
+serde_json = "1"
+sha2 = "0.10"

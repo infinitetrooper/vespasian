@@ -1,0 +1,549 @@
+{
+	"name": "choice_scarf_hidden",
+	"topic": "speed_items",
+	"description": "their Choice Scarf (on the sheet) in the order",
+	"setup": {
+		"seed": 1,
+		"p1": [
+			{
+				"name": "",
+				"species": "Garchomp",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Wood Hammer"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 32,
+					"atk": 2,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 0
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Raichu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			}
+		],
+		"p2": [
+			{
+				"name": "",
+				"species": "Incineroar",
+				"item": "Choice Scarf",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Flare Blitz"
+				],
+				"nature": "Careful",
+				"gender": "",
+				"evs": {
+					"hp": 28,
+					"atk": 0,
+					"def": 15,
+					"spa": 0,
+					"spd": 21,
+					"spe": 2
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Raichu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Pikachu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			},
+			{
+				"name": "",
+				"species": "Raichu",
+				"item": "",
+				"ability": "Run Away",
+				"moves": [
+					"Protect",
+					"Swords Dance"
+				],
+				"nature": "Serious",
+				"gender": "",
+				"evs": {
+					"hp": 2,
+					"atk": 32,
+					"def": 0,
+					"spa": 0,
+					"spd": 0,
+					"spe": 32
+				},
+				"ivs": {
+					"hp": 31,
+					"atk": 31,
+					"def": 31,
+					"spa": 31,
+					"spd": 31,
+					"spe": 31
+				},
+				"level": 50
+			}
+		],
+		"steps": []
+	},
+	"choices": [
+		{
+			"p1": "move 1, move 1",
+			"p2": "move 1, move 1"
+		}
+	],
+	"observations": [
+		{
+			"viewer": "p1",
+			"type": "order",
+			"k": 1
+		},
+		{
+			"viewer": "p1",
+			"type": "order",
+			"k": 1
+		},
+		{
+			"viewer": "p2",
+			"type": "order",
+			"k": 0
+		},
+		{
+			"viewer": "p1",
+			"type": "order",
+			"k": 0
+		},
+		{
+			"viewer": "p1",
+			"type": "order",
+			"k": 0
+		},
+		{
+			"viewer": "p2",
+			"type": "order",
+			"k": 0
+		}
+	],
+	"expected": {
+		"events": [
+			{
+				"viewer": "p1",
+				"type": "order",
+				"k": 1,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p1",
+				"type": "order",
+				"k": 1,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p2",
+				"type": "order",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p1",
+				"type": "order",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p1",
+				"type": "order",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"reset": false
+			},
+			{
+				"viewer": "p2",
+				"type": "order",
+				"k": 0,
+				"before": [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				"after": [
+					0,
+					1,
+					2,
+					4,
+					5,
+					6,
+					7,
+					8,
+					10,
+					12,
+					13,
+					15
+				],
+				"reset": false
+			}
+		],
+		"truth": {
+			"p1:0": null,
+			"p1:1": null,
+			"p1:2": null,
+			"p1:3": null,
+			"p2:0": 1,
+			"p2:1": null,
+			"p2:2": null,
+			"p2:3": null
+		},
+		"expect": {
+			"orders": 1,
+			"ruledOut": true
+		}
+	}
+}

@@ -1,0 +1,78 @@
+{
+ "tableSha256": "d8e5af3ba164500e15da6b174c8599495945b3523b98327478385c3ce139f323",
+ "reviewer": "independent reviewer agent (Claude Opus, workflow step for check 3.1c re-review after the Heal Block fix; did not write the calculator, the handler table, its reasons or the fix)",
+ "reviewedAt": "2026-12-16",
+ "showdownCommit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+ "previousReview": {
+  "tableSha256": "5e55cf47fcdb5456b6cf0a025bc2f071c81851b610610381e79863f83905d030",
+  "reviewer": "independent reviewer agent (Claude Opus, workflow step for check 3.1c; did not write the calculator, the handler table or its reasons)",
+  "reviewedAt": "2026-12-16"
+ },
+ "changesSincePreviousReview": "Exactly one row added: move:healblock (events [condition.onModifyMove], status ported), with counts.move.rows and counts.move.ported each +1. Shown by removing that row and reverting the two counts in the current table: JSON.stringify(table, null, 1) + newline then hashes to the previous review's tableSha256 5e55cf47fcdb. No not_affecting row was added, removed or changed, so the 16 notes below carry over. The new row is ported, not not_affecting; its port (calc/core/src/handlers/moves.rs modify_move_event) was checked against data/moves.ts healblock.condition.onModifyMove: same rule (attacker has the healblock volatile and the move has the heal flag gives cannot be used; isZ/isMax cannot occur in Champions), and the 24 heal-flag moves in calc/data/dex.json equal Showdown Dex.mod(champions)'s in-format heal-flag moves. No finding.",
+ "rows": {
+  "condition:partiallytrapped": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/conditions.ts:222-252 has no handler on any table event (durationCallback, onStart, onResidual, onEnd, onTrapPokemon); its only damage-path code is sim/battle.ts:2177-2178, a '-damage ... [partiallytrapped]' log line taken when effect.id is 'partiallytrapped' (its own residual damage, never a move hit); no damage, dealt, accuracy, type or speed value changes. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "item:oranberry": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/items.ts:4430-4432 onTryEatItem only runs TryHeal; TryEatItem is raised only in Pokemon.eatItem (sim/pokemon.ts:1804) on the holder, which always eats its own item, so it runs only when Oran Berry itself is eaten (its onUpdate at <=1/2 HP); inside a damage computation only resist berries and Chilan Berry are eaten (onSourceModifyDamage). Wording nit: Bug Bite/Pluck (data/moves.ts:1923-1931) call singleEvent('Eat') and never raise TryEatItem, so that example in the reason is wrong, but it only narrows when the handler runs; the conclusion holds. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "item:sitrusberry": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/items.ts:5783-5785 onTryEatItem only runs TryHeal; TryEatItem is raised only in Pokemon.eatItem (sim/pokemon.ts:1804) on the holder, which always eats its own item, so it runs only when Sitrus Berry itself is eaten (its onUpdate at <=1/2 HP, e.g. between hits of a multi-hit move after eachEvent('Update'), which is outside one hit's computation; multi-hit KO is only ever 'possible'); not inside getDamage/modifyDamage/accuracy/spreadDamage. Wording nit: Bug Bite/Pluck (data/moves.ts:1923-1931) never raise TryEatItem; conclusion holds. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:berserk": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): Champions onDamage (data/mods/champions/abilities.ts:53-58) only assigns effectState.checkedBerserk and returns undefined, so the Damage event value in spreadDamage (sim/battle.ts:2155) is unchanged; inherited onTryEatItem (data/abilities.ts:421-429) returns checkedBerserk only for the 9 healing berries, all eaten only from onUpdate/onResidual, and true otherwise; the berries eaten in a damage computation are the resist berries and Chilan (onSourceModifyDamage) and Custap (onFractionalPriority, isNonstandard Past in Champions), all get true; onAfterMoveSecondary is not a table event. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:damp": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/abilities.ts:819-823 onAnyDamage returns false only when effect.name is 'Aftermath' (Aftermath's onDamagingHit recoil on the attacker, data/abilities.ts:78-84); for a move's hit it returns undefined; onAnyTryMove (Explosion-family block) is not a table event and only decides whether the move is used; no Champions override. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:gluttony": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/abilities.ts:1623-1625 onDamage (params misnamed item, pokemon = damage, target) only sets abilityState.gluttony = true and returns undefined, so the Damage event value is unchanged; the flag is read only by pinch-berry onUpdate checks and Custap Berry, which is isNonstandard Past in Champions (data/mods/champions/items.ts:178-181); no Champions override. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:magicguard": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/abilities.ts:2466-2471 onDamage returns false only when effect.effectType !== 'Move'; a move's hit reaches spreadDamage with the ActiveMove as effect (effectType 'Move'), so it returns undefined and the dealt value is unchanged; it only blocks indirect damage (recoil, Life Orb, residuals) to the holder, none of which is a fact; no Champions override. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:poisonheal": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/abilities.ts:3332-3338 onDamage acts only when effect.id is 'psn' or 'tox' (residual poison damage), healing and returning false; for a move's hit it returns undefined; no Champions override. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "ability:rockhead": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/abilities.ts:3907-3912 onDamage acts only when effect.id is 'recoil' (recoil dealt to the holder after its own move; returns null unless the active move is Struggle); a move's hit on the target has the move as effect, so it returns undefined; no Champions override. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:attract": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:754-756 attract is a Status move whose only handler on a table event is onTryImmunity (returns whether the two Pokemon have opposite genders); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:block": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:1520-1522 block is a Status move whose only handler on a table event is onTryImmunity (returns target.runTrappingImmunity(), i.e. not Ghost in gen 6+); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:leechseed": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:10236-10238 leechseed is a Status move whose only handler on a table event is onTryImmunity (returns !target.hasType('Grass')); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:meanlook": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:11508-11510 meanlook is a Status move whose only handler on a table event is onTryImmunity (returns target.runTrappingImmunity()); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:octolock": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:12975-12977 octolock is a Status move whose only handler on a table event is onTryImmunity (returns target.runTrappingImmunity(); its condition has only onResidual/onTrapPokemon); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it (it only clears isNonstandard); so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:switcheroo": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:18660-18662 switcheroo is a Status move whose only handler on a table event is onTryImmunity (returns !target.hasAbility('stickyhold')); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  },
+  "move:trick": {
+   "confirmed": true,
+   "note": "Confirmed (pokemon-showdown 24c80eef): data/moves.ts:19881-19883 trick is a Status move whose only handler on a table event is onTryImmunity (returns !target.hasAbility('stickyhold')); TryImmunity is raised only at sim/battle-actions.ts:739 (hitStepTryImmunity, singleEvent on the move), never in getDamage, spreadDamage, hitStepAccuracy or the prepare steps the reference runs; the Champions mod does not override it; so it decides only whether the status move works, never a damage, dealt, accuracy, type or speed value. Re-confirmed for table d8e5af3ba164 (2026-12-16): this row (events, status, reason) is byte-identical to the one reviewed in table 5e55cf47fcdb, and the pinned Showdown files match calc/data/sources.json."
+  }
+ }
+}

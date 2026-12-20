@@ -114,7 +114,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
 
 **How it is proven right.** Verification is the top priority of the whole build and takes all the time it needs. The reference is Showdown's own damage function run on a copied battle. Every check is 100%, 0 mismatches, on every computed fact:
 - **Exact equality** of all 16 damage values, and the 16 critical-hit values, with Showdown's. "The range contains the damage dealt" is not enough.
-- **Random differential testing:** at least 5,000,000 generated situations (attacker, defender, move, item, ability, weather, terrain, screens, boosts, Mega, spread targeting, ally effects), weighted towards rare effects.
+- **Random differential testing:** at least 2,000,000 generated situations (user decision 2026-12-16; was 5,000,000) (attacker, defender, move, item, ability, weather, terrain, screens, boosts, Mega, spread targeting, ally effects), weighted towards rare effects.
 - **Real games:** at least 20,000 attacks from simulated games with known spreads, exact, and the damage actually dealt is among the values.
 - **A scenario suite and a coverage check:** every damage- or speed-affecting handler the pool can carry, and everything else legal in Reg M-D, is in a scenario or on the 'not computed' list.
 - **Speed order, the usage-weighted probabilities and the narrowing** are checked against Showdown in the same exact way.
@@ -207,11 +207,11 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Monitoring:** a one-screen `status` command shows the current version and rating, the last gate result, counts, throughput, the weekly report and any alert.
 - **Sleep, alerts, backup [A12, C26]:** nothing is built. The user keeps the Mac awake and charging; stops and alerts are files shown in `status`; there is no backup.
 
-### 13. Test page [A15, C24]
-- A minimal web page that only this Mac can reach (it listens on `localhost` only): paste and save a team in Showdown export format, then play a full game against the model on a random generated team. Buttons for legal actions only, a text battle log, and "Model thinks it wins X%" each turn. The model's odds for each of its own options are not shown (that would give away its move); they are saved in the game's log.
-- Accepts **any legal team**, with a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed show as 'not computed'.
-- The model plays with trimmed sampling; a switch makes it always play its top choice **[C4]**.
-- Uses the same encoder as training. Any league version can be picked.
+### 13. Showdown bot, with a one-command local mode [user decision 2026-12-15; replaces the A15 test page]
+- A bot client that plays on a Showdown server as an ordinary user, over Showdown's own protocol. It uses the same encoder, facts and single forward pass as training, with trimmed sampling and a "top choice only" switch **[C4]**.
+- **Local mode:** one command starts the pinned Showdown server (this Mac only), its browser client and the bot with the latest promoted version (any version by flag). You open the browser, pick a name, use Showdown's team builder and challenge the bot. Each turn the bot posts "I think I win X%" in the battle chat. Its odds for its own options go only to the game's log.
+- Accepts **any legal team** (Showdown's validator decides). At team preview the bot posts a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed are 'not computed'.
+- **Live mode:** the same client on the real Showdown server with the bot account you register, for the ladder at the end and for each release. It is started only by you, and the password is never stored. The build never connects to the real server.
 
 ## Key architectural decisions
 
@@ -257,7 +257,7 @@ The phases, their checks and their pass marks are in [implementation-plan.md](im
 | 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
 | 6 | League, gate, yardsticks, rating, plateau, step-down, rollback |
 | 7 | Around-the-clock robustness |
-| 8 | Test page |
+| 8 | Showdown bot, with a one-command local mode |
 | 9 | 8-hour soak test and launch readiness |
 
 The build ends with a verified, ready-to-launch configuration. Every model trained during the build is deleted; the final run starts from random weights on the full 100-Pokémon pool, and launching it is the user's step **[C19, C25]**.

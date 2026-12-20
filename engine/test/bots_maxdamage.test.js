@@ -5,7 +5,8 @@
 //   new MaxDamageBot({seed, spreads}) — `spreads(speciesName)` returns the spread {nature, evs} the bot
 //     assumes for an opponent's Pokémon (in production: that Pokémon's most common spread in the pinned
 //     stats table; tests pass the fixture's own spread so answers don't depend on the table).
-//   bot.decide({request, view, legal, exclude}) -> {choice, ranked}
+//   bot.decide({request, view, legal, exclude, factInput}) -> {choice, ranked}   (factInput added by 3.8, U14:
+//     () -> the player's calculator input, Game.factInput; here the state reader on the test battle)
 //     `ranked`: the joint options the bot scored, best first, as [{choice, score}] (turns only).
 //   Uses only {request, view}: its own side from the request, everything else from the player view
 //   (open sheets, HP percentages, revealed effects).
@@ -26,7 +27,9 @@ function decideAt(b, side, bot, exclude = []) {
 	const {playerView} = require('../src/view');
 	const request = b.request(side);
 	const legal = legalActions(request, {exclude});
-	const out = bot.decide({request, view: playerView(b.log, side), legal, exclude});
+	// (3.8, U14) the bot's calculator input, the player's view through the state reader, as decide.js passes it
+	const {readState} = require('../src/calc/state');
+	const out = bot.decide({request, view: playerView(b.log, side), legal, exclude, factInput: () => readState(b.battle, side)});
 	const action = legal.actions.find(a => a.choice === out.choice);
 	assert.ok(action, `bot chose ${out.choice}, which is not on the legal list`);
 	return {...out, action, legal};

@@ -1,0 +1,2739 @@
+{
+ "generatedFrom": {
+  "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+  "generator": "engine/tools/calc_gen.js"
+ },
+ "rows": [
+  {
+   "kind": "condition",
+   "id": "arceus",
+   "events": [
+    "onType"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "brn",
+   "events": [
+    "code:modifyDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "commanding",
+   "events": [
+    "code:ignoringAbility"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "deltastream",
+   "events": [
+    "onEffectiveness"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "desolateland",
+   "events": [
+    "onWeatherModifyDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "dynamax",
+   "events": [
+    "code:getDamage",
+    "code:hitStepAccuracy",
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "frz",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "gem",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "par",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "partiallytrapped",
+   "events": [
+    "code:spreadDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "primordialsea",
+   "events": [
+    "onWeatherModifyDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "raindance",
+   "events": [
+    "onWeatherModifyDamage"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "rolloutstorage",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "sandstorm",
+   "events": [
+    "onModifySpD"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "silvally",
+   "events": [
+    "onType"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "snowscape",
+   "events": [
+    "onModifyDef"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "sunnyday",
+   "events": [
+    "onWeatherModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "airballoon",
+   "events": [
+    "code:isGrounded"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "assaultvest",
+   "events": [
+    "onModifySpD"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "babiriberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "blackbelt",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "blackglasses",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "brightpowder",
+   "events": [
+    "onModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "charcoal",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chartiberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chilanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choiceband",
+   "events": [
+    "onModifyAtk",
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choicescarf",
+   "events": [
+    "onModifyMove",
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choicespecs",
+   "events": [
+    "onModifyMove",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chopleberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "cobaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "colburberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "dragonfang",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "expertbelt",
+   "events": [
+    "onModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "fairyfeather",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "focusband",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "focussash",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "habanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "hardstone",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "ironball",
+   "events": [
+    "code:isGrounded",
+    "onEffectiveness",
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kasibberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kebiaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kingsrock",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "leek",
+   "events": [
+    "onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "lifeorb",
+   "events": [
+    "onModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "lightball",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "magnet",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "metalcoat",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "metronome",
+   "events": [
+    "condition.onModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "miracleseed",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "muscleband",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "mysticwater",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "nevermeltice",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "normalgem",
+   "events": [
+    "onSourceTryPrimaryHit"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "occaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "oranberry",
+   "events": [
+    "onTryEatItem"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "passhoberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "payapaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "poisonbarb",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "quickclaw",
+   "events": [
+    "onFractionalPriority"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "rindoberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "roseliberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "scopelens",
+   "events": [
+    "onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "sharpbeak",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "shucaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "silkscarf",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "silverpowder",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "sitrusberry",
+   "events": [
+    "onTryEatItem"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "softsand",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "spelltag",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "tangaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "twistedspoon",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "wacanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "widelens",
+   "events": [
+    "onSourceModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "wiseglasses",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "yacheberry",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "zoomlens",
+   "events": [
+    "onSourceModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "adaptability",
+   "events": [
+    "onModifySTAB"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "aerilate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "analytic",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "auraguard",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "battlearmor",
+   "events": [
+    "onCriticalHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "battlebond",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "berserk",
+   "events": [
+    "onDamage",
+    "onTryEatItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "blaze",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "bulletproof",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cheekpouch",
+   "events": [
+    "onEatItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "chlorophyll",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cloudnine",
+   "events": [
+    "data:suppressWeather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "compoundeyes",
+   "events": [
+    "onSourceModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cudchew",
+   "events": [
+    "onEatItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "damp",
+   "events": [
+    "onAnyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "disguise",
+   "events": [
+    "onCriticalHit",
+    "onDamage",
+    "onEffectiveness"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dragonize",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dragonsmaw",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dryskin",
+   "events": [
+    "onSourceBasePower",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "eartheater",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "eelevate",
+   "events": [
+    "code:isGrounded",
+    "code:runImmunity"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "fairyaura",
+   "events": [
+    "onAnyBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "filter",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "firemane",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "flashfire",
+   "events": [
+    "condition.onModifyAtk",
+    "condition.onModifySpA",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "fluffy",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "friendguard",
+   "events": [
+    "onAnyModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "furcoat",
+   "events": [
+    "onModifyDef"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "galewings",
+   "events": [
+    "onModifyPriority"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "gluttony",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "goodasgold",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "grasspelt",
+   "events": [
+    "onModifyDef"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "guts",
+   "events": [
+    "code:modifyDamage",
+    "onModifyAtk"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "heatproof",
+   "events": [
+    "onDamage",
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "heavymetal",
+   "events": [
+    "onModifyWeight"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "hugepower",
+   "events": [
+    "onModifyAtk"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "hustle",
+   "events": [
+    "onModifyAtk",
+    "onSourceModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "illuminate",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "infiltrator",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "ironfist",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "keeneye",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "klutz",
+   "events": [
+    "code:ignoringItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "levitate",
+   "events": [
+    "code:isGrounded",
+    "code:runImmunity"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "libero",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "lightmetal",
+   "events": [
+    "onModifyWeight"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "lightningrod",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "liquidvoice",
+   "events": [
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "longreach",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "magicbounce",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "magicguard",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "marvelscale",
+   "events": [
+    "onModifyDef"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "megalauncher",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "megasol",
+   "events": [
+    "code:effectiveWeather",
+    "onWeatherModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "merciless",
+   "events": [
+    "onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "minus",
+   "events": [
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "moldbreaker",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "motordrive",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "multiscale",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "noguard",
+   "events": [
+    "onAnyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "oblivious",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "overcoat",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "overgrow",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "parentalbond",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "piercingdrill",
+   "events": [
+    "onHitProtect"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "pixilate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "plus",
+   "events": [
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "poisonheal",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "prankster",
+   "events": [
+    "onModifyPriority"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "protean",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "punkrock",
+   "events": [
+    "onBasePower",
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "purepower",
+   "events": [
+    "onModifyAtk"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "purifyingsalt",
+   "events": [
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "quickdraw",
+   "events": [
+    "onFractionalPriority"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "quickfeet",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "reckless",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "refrigerate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "ripen",
+   "events": [
+    "onEatItem",
+    "onSourceModifyDamage",
+    "onTryEatItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "rivalry",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "rockhead",
+   "events": [
+    "onDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sandforce",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sandrush",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sandveil",
+   "events": [
+    "onModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sapsipper",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "scrappy",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sharpness",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sheerforce",
+   "events": [
+    "onBasePower",
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "shellarmor",
+   "events": [
+    "onCriticalHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "skilllink",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "slowstart",
+   "events": [
+    "onModifyAtk",
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "slushrush",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sniper",
+   "events": [
+    "onModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "snowcloak",
+   "events": [
+    "onModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "solarpower",
+   "events": [
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "solidrock",
+   "events": [
+    "onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "soundproof",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stakeout",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stall",
+   "events": [
+    "onFractionalPriority"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stalwart",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stancechange",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "steelyspirit",
+   "events": [
+    "onAllyBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stench",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stormdrain",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "strongjaw",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sturdy",
+   "events": [
+    "onDamage",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "superluck",
+   "events": [
+    "onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "supremeoverlord",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "surgesurfer",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "swarm",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "swiftswim",
+   "events": [
+    "onModifySpe"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "symbiosis",
+   "events": [
+    "onAllyAfterUseItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "tangledfeet",
+   "events": [
+    "onModifyAccuracy"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "technician",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "telepathy",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "thickfat",
+   "events": [
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "torrent",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "toughclaws",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "toxicboost",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "transistor",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unaware",
+   "events": [
+    "onAnyModifyBoost"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unburden",
+   "events": [
+    "condition.onModifySpe",
+    "onAfterUseItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unnerve",
+   "events": [
+    "onFoeTryEatItem"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unseenfist",
+   "events": [
+    "onHitProtect"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "voltabsorb",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "waterabsorb",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "waterbubble",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA",
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "acrobatics",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "aircutter",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "allyswitch",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "aquacutter",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "assurance",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "attract",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "aurawheel",
+   "events": [
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "auroraveil",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "avalanche",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "banefulbunker",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "barbbarrage",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "beatup",
+   "events": [
+    "basePowerCallback",
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "blazekick",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "blizzard",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "block",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bodypress",
+   "events": [
+    "data:overrideOffensiveStat"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bonerush",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bounce",
+   "events": [
+    "condition.onSourceBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "brickbreak",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bulletseed",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "charge",
+   "events": [
+    "condition.onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "clangoroussoul",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "comeuppance",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "counter",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "crabhammer",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "crosschop",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "crosspoison",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "crushgrip",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "curse",
+   "events": [
+    "onModifyMove",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "darkestlariat",
+   "events": [
+    "data:ignoreDefensive",
+    "data:ignoreEvasion"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "destinybond",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "detect",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dig",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "disable",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dive",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "doublehit",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dragoncheer",
+   "events": [
+    "condition.onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dragondarts",
+   "events": [
+    "data:multihit",
+    "data:smartTarget"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dragonenergy",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "drillrun",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dualwingbeat",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electricterrain",
+   "events": [
+    "condition.onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electrify",
+   "events": [
+    "condition.onModifyType",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electroball",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "embargo",
+   "events": [
+    "code:ignoringItem"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "endeavor",
+   "events": [
+    "damageCallback",
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "endure",
+   "events": [
+    "condition.onDamage",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "entrainment",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "eruption",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "expandingforce",
+   "events": [
+    "onBasePower",
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "explosion",
+   "events": [
+    "code:getDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "facade",
+   "events": [
+    "code:modifyDamage",
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ficklebeam",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "finalgambit",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "fissure",
+   "events": [
+    "data:ohko"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flail",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "fling",
+   "events": [
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flowertrick",
+   "events": [
+    "data:willCrit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "fly",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flyingpress",
+   "events": [
+    "onEffectiveness"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "focusenergy",
+   "events": [
+    "condition.onModifyCritRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "foulplay",
+   "events": [
+    "data:overrideOffensivePokemon"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "freezedry",
+   "events": [
+    "onEffectiveness"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "frostbreath",
+   "events": [
+    "data:willCrit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "futuresight",
+   "events": [
+    "data:ignoreImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gastroacid",
+   "events": [
+    "code:ignoringAbility",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "glaiverush",
+   "events": [
+    "condition.onAccuracy",
+    "condition.onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassknot",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassyglide",
+   "events": [
+    "onModifyPriority"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassyterrain",
+   "events": [
+    "condition.onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gravapple",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gravity",
+   "events": [
+    "code:isGrounded",
+    "condition.onModifyAccuracy",
+    "condition.onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "growth",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "guillotine",
+   "events": [
+    "data:ohko"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gyroball",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hardpress",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "healblock",
+   "events": [
+    "condition.onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "healingwish",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "heatcrash",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "heavyslam",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "helpinghand",
+   "events": [
+    "condition.onBasePower",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hex",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "horndrill",
+   "events": [
+    "data:ohko"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hurricane",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "iciclespear",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "infernalparade",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ingrain",
+   "events": [
+    "code:isGrounded"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "kingsshield",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "knockoff",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lashout",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lastrespects",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "leafblade",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "leechseed",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lightscreen",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lockon",
+   "events": [
+    "condition.onSourceAccuracy",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lowkick",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "magicroom",
+   "events": [
+    "code:ignoringItem"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "magnetrise",
+   "events": [
+    "code:isGrounded"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "meanlook",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "metalburst",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "minimize",
+   "events": [
+    "condition.onAccuracy",
+    "condition.onSourceModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mirrorcoat",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mistyexplosion",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mistyterrain",
+   "events": [
+    "condition.onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "nightshade",
+   "events": [
+    "data:damage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "nightslash",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "octolock",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "payback",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "pinmissile",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "pollenpuff",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "poltergeist",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "populationbomb",
+   "events": [
+    "data:multiaccuracy",
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "powertrip",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "protect",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychicfangs",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychicterrain",
+   "events": [
+    "condition.onBasePower",
+    "condition.onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychocut",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psyshock",
+   "events": [
+    "data:overrideDefensiveStat"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "quickguard",
+   "events": [
+    "condition.onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ragefist",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ragingbull",
+   "events": [
+    "onModifyType",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "reflect",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "reversal",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "revivalblessing",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "risingvoltage",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "rockblast",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "roleplay",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "roost",
+   "events": [
+    "code:isGrounded",
+    "condition.onType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "round",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "sacredsword",
+   "events": [
+    "data:ignoreDefensive",
+    "data:ignoreEvasion"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "scaleshot",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "seismictoss",
+   "events": [
+    "data:damage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "selfdestruct",
+   "events": [
+    "code:getDamage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "shadowclaw",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "shedtail",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "sheercold",
+   "events": [
+    "data:ohko"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "shellsidearm",
+   "events": [
+    "onModifyMove",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "simplebeam",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "skyattack",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "slash",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "smackdown",
+   "events": [
+    "code:isGrounded"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "snipeshot",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "solarbeam",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "solarblade",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "spikyshield",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "spitup",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stompingtantrum",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stoneedge",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "storedpower",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stormthrow",
+   "events": [
+    "data:willCrit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "struggle",
+   "events": [
+    "code:runEffectiveness",
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "substitute",
+   "events": [
+    "condition.onTryPrimaryHit",
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "superfang",
+   "events": [
+    "damageCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "switcheroo",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "tailslap",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "tailwind",
+   "events": [
+    "condition.onModifySpe"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "telekinesis",
+   "events": [
+    "code:isGrounded"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "temperflare",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "terrainpulse",
+   "events": [
+    "onModifyMove",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "throatchop",
+   "events": [
+    "condition.onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "thunder",
+   "events": [
+    "onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "toxic",
+   "events": [
+    "code:hitStepAccuracy"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "trick",
+   "events": [
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "trickroom",
+   "events": [
+    "code:getActionSpeed"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "triplearrows",
+   "events": [
+    "data:critRatio"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "tripleaxel",
+   "events": [
+    "basePowerCallback",
+    "data:multiaccuracy",
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "twinbeam",
+   "events": [
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "uproar",
+   "events": [
+    "onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "venoshock",
+   "events": [
+    "onBasePower"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "watershuriken",
+   "events": [
+    "basePowerCallback",
+    "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "waterspout",
+   "events": [
+    "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "weatherball",
+   "events": [
+    "onModifyMove",
+    "onModifyType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "wideguard",
+   "events": [
+    "condition.onTryHit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "wonderroom",
+   "events": [
+    "code:calculateStat",
+    "code:getStat",
+    "condition.onModifyMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "worryseed",
+   "events": [
+    "onTryHit",
+    "onTryImmunity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "yawn",
+   "events": [
+    "onTryHit"
+   ]
+  }
+ ]
+}

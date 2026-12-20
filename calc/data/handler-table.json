@@ -1,0 +1,6511 @@
+{
+ "generatedFrom": {
+  "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+  "generator": "engine/tools/calc_gen.js"
+ },
+ "events": [
+  "ModifyType",
+  "ModifyMove",
+  "PrepareHit",
+  "TryHit",
+  "TryPrimaryHit",
+  "TryImmunity",
+  "NegateImmunity",
+  "ModifyCritRatio",
+  "CriticalHit",
+  "BasePower",
+  "ModifyAtk",
+  "ModifyDef",
+  "ModifySpA",
+  "ModifySpD",
+  "ModifySpe",
+  "ModifyBoost",
+  "WeatherModifyDamage",
+  "ModifySTAB",
+  "Effectiveness",
+  "ModifyDamage",
+  "Damage",
+  "ModifyAccuracy",
+  "Accuracy",
+  "ModifyWeight",
+  "Type",
+  "ModifyPriority",
+  "FractionalPriority",
+  "HitProtect",
+  "UseItem",
+  "TryEatItem",
+  "EatItem",
+  "AfterUseItem"
+ ],
+ "counts": {
+  "condition": {
+   "rows": 17,
+   "ported": 12,
+   "not_computed": 4,
+   "not_affecting": 1,
+   "unassigned": 0
+  },
+  "item": {
+   "rows": 60,
+   "ported": 57,
+   "not_computed": 1,
+   "not_affecting": 2,
+   "unassigned": 0
+  },
+  "ability": {
+   "rows": 125,
+   "ported": 119,
+   "not_computed": 0,
+   "not_affecting": 6,
+   "unassigned": 0
+  },
+  "move": {
+   "rows": 176,
+   "ported": 166,
+   "not_computed": 3,
+   "not_affecting": 7,
+   "unassigned": 0
+  }
+ },
+ "rows": [
+  {
+   "kind": "condition",
+   "id": "arceus",
+   "events": [
+    "onType"
+   ],
+   "status": "not_computed",
+   "cause": "Arceus's type handler: Arceus cannot be in a Reg M-D battle (not in the pinned Champions data)"
+  },
+  {
+   "kind": "condition",
+   "id": "brn",
+   "events": [
+    "code:modifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/scripts.ts",
+    "handler": "Scripts.actions.modifyDamage (pokemon.status === 'brn')"
+   },
+   "reads": [
+    "mon.status",
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "commanding",
+   "events": [
+    "code:ignoringAbility"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.ignoringAbility (and the Champions getMoveTargets, data/mods/champions/scripts.ts)"
+   },
+   "reads": [
+    "mon.volatiles:commanding"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "deltastream",
+   "events": [
+    "onEffectiveness"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.deltastream.onEffectiveness"
+   },
+   "reads": [
+    "field.weather",
+    "mon.types",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "desolateland",
+   "events": [
+    "onWeatherModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.desolateland.onWeatherModifyDamage"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "dynamax",
+   "events": [
+    "code:getDamage",
+    "code:hitStepAccuracy",
+    "onSourceModifyDamage"
+   ],
+   "status": "not_computed",
+   "cause": "Dynamax: the Champions format has no Dynamax, so a Dynamaxed Pokemon cannot be in a Reg M-D battle"
+  },
+  {
+   "kind": "condition",
+   "id": "frz",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.frz.onModifyMove"
+   },
+   "reads": [
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "gem",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.gem.onBasePower"
+   },
+   "reads": [
+    "mon.volatiles:gem"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "par",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.par.onModifySpe (priority -101: finalModify, then 50% unless Quick Feet)"
+   },
+   "reads": [
+    "mon.status",
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.stats.spe",
+    "mon.boosts.spe"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "partiallytrapped",
+   "events": [
+    "code:spreadDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path code is in Battle.spreadDamage (sim/battle.ts), which prints the '-damage ... [partiallytrapped]' log line for the residual damage the condition itself deals; it changes no damage value, accuracy, type or speed of a move"
+  },
+  {
+   "kind": "condition",
+   "id": "primordialsea",
+   "events": [
+    "onWeatherModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.primordialsea.onWeatherModifyDamage"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "raindance",
+   "events": [
+    "onWeatherModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.raindance.onWeatherModifyDamage"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "rolloutstorage",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "not_computed",
+   "cause": "Rollout / Ice Ball's power storage: neither move is in the pinned Champions data, so it cannot be in a Reg M-D battle"
+  },
+  {
+   "kind": "condition",
+   "id": "sandstorm",
+   "events": [
+    "onModifySpD"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.sandstorm.onModifySpD"
+   },
+   "reads": [
+    "field.weather",
+    "mon.types",
+    "mon.addedType",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "silvally",
+   "events": [
+    "onType"
+   ],
+   "status": "not_computed",
+   "cause": "Silvally's type handler: Silvally cannot be in a Reg M-D battle (not in the pinned Champions data)"
+  },
+  {
+   "kind": "condition",
+   "id": "snowscape",
+   "events": [
+    "onModifyDef"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.snowscape.onModifyDef"
+   },
+   "reads": [
+    "field.weather",
+    "mon.types",
+    "mon.addedType",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "condition",
+   "id": "sunnyday",
+   "events": [
+    "onWeatherModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/conditions.ts",
+    "handler": "Conditions.sunnyday.onWeatherModifyDamage"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "airballoon",
+   "events": [
+    "code:isGrounded"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded (item === 'airballoon'; battle.rs is_grounded)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "assaultvest",
+   "events": [
+    "onModifySpD"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.assaultvest.onModifySpD (1.5x; its onDisableMove only disables status moves)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "babiriberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.babiriberry.onSourceModifyDamage (super-effective Steel moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "blackbelt",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.blackbelt.onBasePower (Fighting moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "blackglasses",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.blackglasses.onBasePower (Dark moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "brightpowder",
+   "events": [
+    "onModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.brightpowder.onModifyAccuracy (3686/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "charcoal",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.charcoal.onBasePower (Fire moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chartiberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.chartiberry.onSourceModifyDamage (super-effective Rock moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chilanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.chilanberry.onSourceModifyDamage (Normal moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choiceband",
+   "events": [
+    "onModifyAtk",
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.choiceband.onModifyAtk (1.5x); onModifyMove (adds the choicelock volatile only)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:dynamax"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choicescarf",
+   "events": [
+    "onModifyMove",
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.choicescarf.onModifySpe (1.5x, spe_modifier, for the speed unit); onModifyMove (adds the choicelock volatile only)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:dynamax"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "choicespecs",
+   "events": [
+    "onModifyMove",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.choicespecs.onModifySpA (1.5x); onModifyMove (adds the choicelock volatile only)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:dynamax"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "chopleberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.chopleberry.onSourceModifyDamage (super-effective Fighting moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "cobaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.cobaberry.onSourceModifyDamage (super-effective Flying moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "colburberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.colburberry.onSourceModifyDamage (super-effective Dark moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "dragonfang",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.dragonfang.onBasePower (Dragon moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "expertbelt",
+   "events": [
+    "onModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.expertbelt.onModifyDamage (4915/4096 when super effective)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "fairyfeather",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.fairyfeather.onBasePower (Fairy moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "focusband",
+   "events": [
+    "onDamage"
+   ],
+   "status": "not_computed",
+   "cause": "Focus Band: in Showdown's Damage step (Battle.spreadDamage, runEvent('Damage')) its onDamage draws randomChance(1, 10) for the holder to survive at 1 HP whenever it takes move damage, so the damage it takes is a random draw that neither the reference nor the calculator can make exact [C12]"
+  },
+  {
+   "kind": "item",
+   "id": "focussash",
+   "events": [
+    "onDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.focussash.onDamage (Damage step: damage_step; the getDamage values are unchanged)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "habanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.habanberry.onSourceModifyDamage (super-effective Dragon moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "hardstone",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.hardstone.onBasePower (Rock moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "ironball",
+   "events": [
+    "code:isGrounded",
+    "onEffectiveness",
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.ironball.onEffectiveness, onModifySpe (0.5x, spe_modifier, for the speed unit); Pokemon.isGrounded"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.types",
+    "mon.addedType",
+    "mon.volatiles:ingrain",
+    "mon.volatiles:smackdown",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kasibberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.kasibberry.onSourceModifyDamage (super-effective Ghost moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kebiaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.kebiaberry.onSourceModifyDamage (super-effective Poison moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "kingsrock",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.kingsrock.onModifyMove (adds a 10% flinch secondary only)"
+   },
+   "reads": [
+    "mon.item"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "leek",
+   "events": [
+    "onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.leek.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.baseSpeciesId"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "lifeorb",
+   "events": [
+    "onModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.lifeorb.onModifyDamage (5324/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "lightball",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.lightball.onModifyAtk, onModifySpA (2x for a Pikachu)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.baseSpeciesId"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "magnet",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.magnet.onBasePower (Electric moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "metalcoat",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.metalcoat.onBasePower (Steel moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "metronome",
+   "events": [
+    "condition.onModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.metronome.condition.onModifyDamage (the volatile's count; 'not computed' when condition.onTryMove would change it)"
+   },
+   "reads": [
+    "mon.volatiles:metronome",
+    "mon.volatiles.move",
+    "mon.volatiles.count",
+    "mon.volatiles:twoturnmove",
+    "mon.moveLastTurnResult",
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "miracleseed",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.miracleseed.onBasePower (Grass moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "muscleband",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.muscleband.onBasePower (physical moves 4505/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "mysticwater",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.mysticwater.onBasePower (Water moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "nevermeltice",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.nevermeltice.onBasePower (Ice moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "normalgem",
+   "events": [
+    "onSourceTryPrimaryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.normalgem.onSourceTryPrimaryHit (Pokemon.useItem, then the Gem volatile: Conditions.gem.onBasePower)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.volatiles:gem",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "occaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.occaberry.onSourceModifyDamage (super-effective Fire moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "oranberry",
+   "events": [
+    "onTryEatItem"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events, onTryEatItem, runs only while the Oran Berry itself is being eaten (its own onUpdate at half HP, or a move such as Bug Bite after the hit); nothing inside a damage computation (the move's preparation, getDamage, modifyDamage, the accuracy step, spreadDamage) eats it, so it changes no damage value, accuracy, type or speed"
+  },
+  {
+   "kind": "item",
+   "id": "passhoberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.passhoberry.onSourceModifyDamage (super-effective Water moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "payapaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.payapaberry.onSourceModifyDamage (super-effective Psychic moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "poisonbarb",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.poisonbarb.onBasePower (Poison moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "quickclaw",
+   "events": [
+    "onFractionalPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.quickclaw.onFractionalPriority (a random draw: the fractional priority is 'random')"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "rindoberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.rindoberry.onSourceModifyDamage (super-effective Grass moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "roseliberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.roseliberry.onSourceModifyDamage (super-effective Fairy moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "scopelens",
+   "events": [
+    "onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.scopelens.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.item"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "sharpbeak",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.sharpbeak.onBasePower (Flying moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "shucaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.shucaberry.onSourceModifyDamage (super-effective Ground moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "silkscarf",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.silkscarf.onBasePower (Normal moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "silverpowder",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.silverpowder.onBasePower (Bug moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "sitrusberry",
+   "events": [
+    "onTryEatItem"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events, onTryEatItem, runs only while the Sitrus Berry itself is being eaten (its own onUpdate at half HP, or a move such as Bug Bite after the hit); nothing inside a damage computation (the move's preparation, getDamage, modifyDamage, the accuracy step, spreadDamage) eats it, so it changes no damage value, accuracy, type or speed"
+  },
+  {
+   "kind": "item",
+   "id": "softsand",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.softsand.onBasePower (Ground moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "spelltag",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.spelltag.onBasePower (Ghost moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "tangaberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.tangaberry.onSourceModifyDamage (super-effective Bug moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "twistedspoon",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.twistedspoon.onBasePower (Psychic moves 4915/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "wacanberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.wacanberry.onSourceModifyDamage (super-effective Electric moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "widelens",
+   "events": [
+    "onSourceModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.widelens.onSourceModifyAccuracy (4505/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "wiseglasses",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.wiseglasses.onBasePower (special moves 4505/4096)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "yacheberry",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.yacheberry.onSourceModifyDamage (super-effective Ice moves 0.5x; Pokemon.eatItem with the UseItem / TryEatItem events)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted",
+    "mon.volatiles:substitute",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "item",
+   "id": "zoomlens",
+   "events": [
+    "onSourceModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/items.ts",
+    "handler": "Items.zoomlens.onSourceModifyAccuracy (4915/4096 unless the target still moves this turn)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.willMove"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "adaptability",
+   "events": [
+    "onModifySTAB"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.adaptability.onModifySTAB"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "aerilate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.aerilate.onModifyType, onBasePower (typeChangerBoosted, 4915/4096)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "analytic",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.analytic.onBasePower (battle.queue.willMove of every other Pokemon on the field)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.willMove",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "auraguard",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.auraguard.onSourceModifyDamage (made standard by the Champions mod)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "battlearmor",
+   "events": [
+    "onCriticalHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.battlearmor.onCriticalHit (the constant false)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "battlebond",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.battlebond.onModifyMove (Greninja-Ash's hit count only; Greninja-Ash is not in the Champions data)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.speciesId"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "berserk",
+   "events": [
+    "onDamage",
+    "onTryEatItem"
+   ],
+   "status": "not_affecting",
+   "reason": "its damage-path handlers are onDamage (the Champions mod's: data/mods/champions/abilities.ts), run in Battle.spreadDamage on the target of a move's hit, which only records effectState.checkedBerserk (for a later healing berry) and returns nothing, and onTryEatItem (data/abilities.ts, added to the table with the item-use events in U6), which returns checkedBerserk only for a healing berry (Aguav, Enigma, Figy, Iapapa, Mago, Sitrus, Wiki, Oran, Berry Juice) and true for every other item; the only berries eaten inside a damage computation are the resist berries and Chilan Berry (their onSourceModifyDamage), for which it returns true, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7; onTryEatItem reviewed at the U6-U8 merge)"
+  },
+  {
+   "kind": "ability",
+   "id": "blaze",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.blaze.onModifyAtk, onModifySpA (hp <= maxhp / 3)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "bulletproof",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.bulletproof.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cheekpouch",
+   "events": [
+    "onEatItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.cheekpouch.onEatItem (heals after the berry: only the Damage step's HP cap changes)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "chlorophyll",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.chlorophyll.onModifySpe (pokemon.effectiveWeather())"
+   },
+   "reads": [
+    "mon.ability",
+    "field.weather",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cloudnine",
+   "events": [
+    "data:suppressWeather"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/field.ts",
+    "handler": "Field.suppressingWeather (battle::suppressing_weather; Abilities.cloudnine.suppressWeather)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "compoundeyes",
+   "events": [
+    "onSourceModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.compoundeyes.onSourceModifyAccuracy"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "cudchew",
+   "events": [
+    "onEatItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.cudchew.onEatItem (remembers the berry for later only)"
+   },
+   "reads": [
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "damp",
+   "events": [
+    "onAnyDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onAnyDamage, which acts only on Aftermath's damage (effect.name 'Aftermath'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (its onAnyTryMove stops Explosion-like moves from being used: whether a move can be used is the move's choice, not a damage fact) (U7)"
+  },
+  {
+   "kind": "ability",
+   "id": "disguise",
+   "events": [
+    "onCriticalHit",
+    "onDamage",
+    "onEffectiveness"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.disguise.onCriticalHit, onEffectiveness; onDamage (damage_event)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.speciesId",
+    "mon.volatiles:substitute",
+    "mon.types"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dragonize",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.dragonize.onModifyType, onBasePower (made standard by the Champions mod)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dragonsmaw",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.dragonsmaw.onModifyAtk, onModifySpA"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "dryskin",
+   "events": [
+    "onSourceBasePower",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.dryskin.onSourceBasePower; onTryHit (heals 1/4; the values are the move's, as the reference ignores TryHit's result)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "eartheater",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.eartheater.onTryHit (heals 1/4)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "eelevate",
+   "events": [
+    "code:isGrounded",
+    "code:runImmunity"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded, Pokemon.runImmunity (battle::is_grounded; Battle.suppressingAbility)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "fairyaura",
+   "events": [
+    "onAnyBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.fairyaura.onAnyBasePower (move.auraBooster: one booster per move)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "filter",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.filter.onSourceModifyDamage (moveHit.typeMod > 0)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.types"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "firemane",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.firemane.onModifyAtk, onModifySpA (made standard by the Champions mod)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "flashfire",
+   "events": [
+    "condition.onModifyAtk",
+    "condition.onModifySpA",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.flashfire.onTryHit (move.accuracy = true, the volatile), condition.onModifyAtk, condition.onModifySpA (Champions)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.volatiles:flashfire"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "fluffy",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.fluffy.onSourceModifyDamage"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "friendguard",
+   "events": [
+    "onAnyModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.friendguard.onAnyModifyDamage"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "furcoat",
+   "events": [
+    "onModifyDef"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.furcoat.onModifyDef"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "galewings",
+   "events": [
+    "onModifyPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.galewings.onModifyPriority (a Flying move at full HP)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.hp",
+    "mon.maxhp",
+    "mon.hpPercent",
+    "mon.moves"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "gluttony",
+   "events": [
+    "onDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, run in Battle.spreadDamage; it only sets abilityState.gluttony (for a later berry) and returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  {
+   "kind": "ability",
+   "id": "goodasgold",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.goodasgold.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "grasspelt",
+   "events": [
+    "onModifyDef"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.grasspelt.onModifyDef (field.isTerrain)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.terrain"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "guts",
+   "events": [
+    "code:modifyDamage",
+    "onModifyAtk"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.guts.onModifyAtk; modifyDamage's burn step (data/mods/champions/scripts.ts, conditions::burn)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "heatproof",
+   "events": [
+    "onDamage",
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.heatproof.onSourceModifyAtk, onSourceModifySpA; onDamage (burn damage only: damage_event)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "heavymetal",
+   "events": [
+    "onModifyWeight"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.heavymetal.onModifyWeight (modify_weight, for the weight-based moves, U8)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.weighthg"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "hugepower",
+   "events": [
+    "onModifyAtk"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.hugepower.onModifyAtk"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "hustle",
+   "events": [
+    "onModifyAtk",
+    "onSourceModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.hustle.onModifyAtk (this.modify(atk, 1.5)), onSourceModifyAccuracy"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "illuminate",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.illuminate.onModifyMove (move.ignoreEvasion)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "infiltrator",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.infiltrator.onModifyMove (move.infiltrates: the screens)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "ironfist",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.ironfist.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "keeneye",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.keeneye.onModifyMove (move.ignoreEvasion)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "klutz",
+   "events": [
+    "code:ignoringItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.ignoringItem (battle::ignoring_item)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "levitate",
+   "events": [
+    "code:isGrounded",
+    "code:runImmunity"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded, Pokemon.runImmunity (battle::is_grounded; Battle.suppressingAbility)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "libero",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.libero.onPrepareHit (Pokemon.setType; effectState.libero)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.proteanUsed",
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "lightmetal",
+   "events": [
+    "onModifyWeight"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.lightmetal.onModifyWeight (modify_weight, for the weight-based moves, U8)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.weighthg"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "lightningrod",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.lightningrod.onTryHit (Sp. Atk +1)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "liquidvoice",
+   "events": [
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.liquidvoice.onModifyType"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.volatiles:dynamax"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "longreach",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.longreach.onModifyMove (the contact flag removed)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "magicbounce",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.magicbounce.onTryHit (the reflected move: 'not computed' when it can change what accuracy reads)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.volatiles:fly"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "magicguard",
+   "events": [
+    "onDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which returns false only when the damage's effect is not a move (effect.effectType !== 'Move'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  {
+   "kind": "ability",
+   "id": "marvelscale",
+   "events": [
+    "onModifyDef"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.marvelscale.onModifyDef"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "megalauncher",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.megalauncher.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "megasol",
+   "events": [
+    "code:effectiveWeather",
+    "onWeatherModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.megasol.onWeatherModifyDamage (Sunny Day's handler, first by priority); Pokemon.effectiveWeather (sim/pokemon.ts)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "merciless",
+   "events": [
+    "onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.merciless.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "minus",
+   "events": [
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.minus.onModifySpA (an ally with Plus or Minus)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "moldbreaker",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.moldbreaker.onModifyMove (move.ignoreAbility; Battle.suppressingAbility)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "motordrive",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.motordrive.onTryHit (Speed +1)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "multiscale",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.multiscale.onSourceModifyDamage (target.hp >= target.maxhp)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "noguard",
+   "events": [
+    "onAnyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.noguard.onAnyAccuracy (hitStepAccuracy's Accuracy event)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "oblivious",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.oblivious.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "overcoat",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.overcoat.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "overgrow",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.overgrow.onModifyAtk, onModifySpA (hp <= maxhp / 3)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "parentalbond",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.parentalbond.onPrepareHit (multihitType 'parentalbond'; the second hit's 0.25x in modifyDamage)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "piercingdrill",
+   "events": [
+    "onHitProtect"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.piercingdrill.onHitProtect (inherited by the Champions mod)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "pixilate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.pixilate.onModifyType, onBasePower (typeChangerBoosted, 4915/4096)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "plus",
+   "events": [
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.plus.onModifySpA (an ally with Plus or Minus)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "poisonheal",
+   "events": [
+    "onDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which acts only on poison damage (effect.id 'psn' or 'tox'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  {
+   "kind": "ability",
+   "id": "prankster",
+   "events": [
+    "onModifyPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.prankster.onModifyPriority (a status move)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.moves"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "protean",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.protean.onPrepareHit (Pokemon.setType; effectState.protean)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.proteanUsed",
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "punkrock",
+   "events": [
+    "onBasePower",
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.punkrock.onBasePower, onSourceModifyDamage"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "purepower",
+   "events": [
+    "onModifyAtk"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.purepower.onModifyAtk"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "purifyingsalt",
+   "events": [
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.purifyingsalt.onSourceModifyAtk, onSourceModifySpA"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "quickdraw",
+   "events": [
+    "onFractionalPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.quickdraw.onFractionalPriority (a random draw for a non-status move: 'random')"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.moves"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "quickfeet",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.quickfeet.onModifySpe (1.5x with a status)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "reckless",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.reckless.onBasePower (move.recoil, move.hasCrashDamage)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "refrigerate",
+   "events": [
+    "onBasePower",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.refrigerate.onModifyType, onBasePower (typeChangerBoosted, 4915/4096)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "ripen",
+   "events": [
+    "onEatItem",
+    "onSourceModifyDamage",
+    "onTryEatItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.ripen.onSourceModifyDamage (abilityState.berryWeaken, set by its onEatItem when a resist berry or Chilan Berry is eaten in this hit; onTryEatItem only adds a message) (onEatItem / onTryEatItem at the U6-U8 merge)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.berryWeaken",
+    "mon.item"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "rivalry",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.rivalry.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.gender"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "rockhead",
+   "events": [
+    "onDamage"
+   ],
+   "status": "not_affecting",
+   "reason": "its only damage-path handler is onDamage, which acts only on recoil damage (effect.id 'recoil', dealt to the attacker after its move); for a move's hit on its target it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (U7)"
+  },
+  {
+   "kind": "ability",
+   "id": "sandforce",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sandforce.onBasePower (field.isWeather)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sandrush",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sandrush.onModifySpe (field.isWeather('sandstorm'))"
+   },
+   "reads": [
+    "mon.ability",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sandveil",
+   "events": [
+    "onModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sandveil.onModifyAccuracy (field.isWeather)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sapsipper",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sapsipper.onTryHit (Attack +1)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "scrappy",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.scrappy.onModifyMove (move.ignoreImmunity Fighting, Normal; Pokemon.runImmunity)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sharpness",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sharpness.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sheerforce",
+   "events": [
+    "onBasePower",
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sheerforce.onModifyMove (hasSheerForce), onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "shellarmor",
+   "events": [
+    "onCriticalHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.shellarmor.onCriticalHit (the constant false)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "skilllink",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.skilllink.onModifyMove (the hit count and per-hit accuracy only: no value the calculator reports)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "slowstart",
+   "events": [
+    "onModifyAtk",
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.slowstart.onModifyAtk; onModifySpe (slow_start_active, for the speed unit U9) (effectState.counter)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.abilityCounter"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "slushrush",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.slushrush.onModifySpe (field.isWeather(['hail', 'snowscape']))"
+   },
+   "reads": [
+    "mon.ability",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sniper",
+   "events": [
+    "onModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sniper.onModifyDamage (moveHit.crit)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "snowcloak",
+   "events": [
+    "onModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.snowcloak.onModifyAccuracy (field.isWeather)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "solarpower",
+   "events": [
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.solarpower.onModifySpA (pokemon.effectiveWeather)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "field.weather"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "solidrock",
+   "events": [
+    "onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.solidrock.onSourceModifyDamage (moveHit.typeMod > 0)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.types"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "soundproof",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.soundproof.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stakeout",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.stakeout.onModifyAtk, onModifySpA (defender.activeTurns)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.activeTurns"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stall",
+   "events": [
+    "onFractionalPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.stall.onFractionalPriority (the constant -0.1)"
+   },
+   "reads": [
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stalwart",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.stalwart.onModifyMove (Champions: tracksTarget, the bypasssub flag)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stancechange",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.stancechange.onModifyMove (Pokemon.formeChange: Champions statModify from the spread, setType)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.speciesId",
+    "mon.spread",
+    "mon.stats"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "steelyspirit",
+   "events": [
+    "onAllyBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.steelyspirit.onAllyBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stench",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.stench.onModifyMove (adds a flinch chance only: no value the calculator reports)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "stormdrain",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.stormdrain.onTryHit (Sp. Atk +1)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "strongjaw",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.strongjaw.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "sturdy",
+   "events": [
+    "onDamage",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.sturdy.onTryHit (blocks a one-hit KO move only); onDamage (damage_event)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "superluck",
+   "events": [
+    "onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.superluck.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "supremeoverlord",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.supremeoverlord.onBasePower (effectState.fallen)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.fallen"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "surgesurfer",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.surgesurfer.onModifySpe (field.isTerrain('electricterrain'))"
+   },
+   "reads": [
+    "mon.ability",
+    "field.terrain"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "swarm",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.swarm.onModifyAtk, onModifySpA (hp <= maxhp / 3)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "swiftswim",
+   "events": [
+    "onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.swiftswim.onModifySpe (pokemon.effectiveWeather())"
+   },
+   "reads": [
+    "mon.ability",
+    "field.weather",
+    "mon.item",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "symbiosis",
+   "events": [
+    "onAllyAfterUseItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.symbiosis.onAllyAfterUseItem (hands its item over: 'not computed' for an attacker's Gem, only the Damage step's item changes after a defender's berry)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.item",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "tangledfeet",
+   "events": [
+    "onModifyAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.tangledfeet.onModifyAccuracy"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.volatiles:confusion"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "technician",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.technician.onBasePower (the base power after the event's modifier so far)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "telepathy",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.telepathy.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "thickfat",
+   "events": [
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.thickfat.onSourceModifyAtk, onSourceModifySpA"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "torrent",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.torrent.onModifyAtk, onModifySpA (hp <= maxhp / 3)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "toughclaws",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.toughclaws.onBasePower"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "toxicboost",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.toxicboost.onBasePower (Champions: physical moves 2x while poisoned)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "transistor",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.transistor.onModifyAtk, onModifySpA"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unaware",
+   "events": [
+    "onAnyModifyBoost"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.unaware.onAnyModifyBoost (calculateStat and hitStepAccuracy's ModifyBoost event)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unburden",
+   "events": [
+    "condition.onModifySpe",
+    "onAfterUseItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.unburden.condition.onModifySpe (2x with no item); onAfterUseItem (adds that volatile: the input carries the volatile itself)"
+   },
+   "reads": [
+    "mon.volatiles:unburden",
+    "mon.item",
+    "mon.ability",
+    "mon.volatiles:gastroacid"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unnerve",
+   "events": [
+    "onFoeTryEatItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.unnerve.onFoeTryEatItem (a foe's berry is not eaten; effectState.unnerved is set by its onStart)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.fainted",
+    "mon.hp",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "unseenfist",
+   "events": [
+    "onHitProtect"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/abilities.ts",
+    "handler": "Abilities.unseenfist.onHitProtect (Champions; the base onModifyMove is removed there)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "voltabsorb",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.voltabsorb.onTryHit (heals 1/4)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "waterabsorb",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.waterabsorb.onTryHit (heals 1/4)"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "waterbubble",
+   "events": [
+    "onModifyAtk",
+    "onModifySpA",
+    "onSourceModifyAtk",
+    "onSourceModifySpA"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/abilities.ts",
+    "handler": "Abilities.waterbubble.onModifyAtk, onModifySpA, onSourceModifyAtk, onSourceModifySpA"
+   },
+   "reads": [
+    "mon.ability",
+    "mon.volatiles:gastroacid",
+    "mon.transformed",
+    "mon.hp",
+    "mon.hpPercent"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "acrobatics",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.acrobatics.basePowerCallback"
+   },
+   "reads": [
+    "mon.item"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "aircutter",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "allyswitch",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.allyswitch.onPrepareHit (its own volatile only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "aquacutter",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "assurance",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.assurance.basePowerCallback"
+   },
+   "reads": [
+    "mon.hurtThisTurn"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "attract",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "aurawheel",
+   "events": [
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.aurawheel.onModifyType"
+   },
+   "reads": [
+    "mon.speciesId"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "auroraveil",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.auroraveil.condition.onAnyModifyDamage"
+   },
+   "reads": [
+    "side.conditions:auroraveil",
+    "side.conditions:reflect",
+    "side.conditions:lightscreen"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "avalanche",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.avalanche.basePowerCallback (pokemon.attackedBy)"
+   },
+   "reads": [
+    "mon.attackedBy.side",
+    "mon.attackedBy.index",
+    "mon.attackedBy.thisTurn",
+    "mon.attackedBy.hit",
+    "mon.attackedBy.damage",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "banefulbunker",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.banefulbunker.condition.onTryHit (a blocked contact move: the attacker is poisoned); onPrepareHit (StallMove)"
+   },
+   "reads": [
+    "mon.volatiles:banefulbunker",
+    "mon.ability",
+    "mon.item",
+    "mon.status",
+    "mon.types",
+    "field.terrain",
+    "side.conditions:safeguard"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "barbbarrage",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.barbbarrage.onBasePower"
+   },
+   "reads": [
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "beatup",
+   "events": [
+    "basePowerCallback",
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.beatup.onModifyMove (move.allies), basePowerCallback (5 + base Attack / 10 of each ally in turn)"
+   },
+   "reads": [
+    "side.active",
+    "side.mons",
+    "mon.sheetSpecies",
+    "mon.fainted",
+    "mon.status",
+    "mon.volatiles:substitute"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "blazekick",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "blizzard",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.blizzard.onModifyMove (field.isWeather)"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "block",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "bodypress",
+   "events": [
+    "data:overrideOffensiveStat"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.overrideOffensiveStat; Wonder Room swaps it)"
+   },
+   "reads": [
+    "mon.stats.def",
+    "mon.boosts.def"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bonerush",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "bounce",
+   "events": [
+    "condition.onSourceBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.bounce.condition.onSourceBasePower (Gust, Twister)"
+   },
+   "reads": [
+    "mon.volatiles:bounce"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "brickbreak",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.brickbreak.onTryHit (removes the target side's screens)"
+   },
+   "reads": [
+    "side.conditions:reflect",
+    "side.conditions:lightscreen",
+    "side.conditions:auroraveil"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "bulletseed",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "charge",
+   "events": [
+    "condition.onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.charge.condition.onBasePower"
+   },
+   "reads": [
+    "mon.volatiles:charge"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "clangoroussoul",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.clangoroussoul.onTryHit (its own boosts only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "comeuppance",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.comeuppance.damageCallback (pokemon.getLastDamagedBy(true))"
+   },
+   "reads": [
+    "mon.attackedBy.side",
+    "mon.attackedBy.hit",
+    "mon.attackedBy.damage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "counter",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.counter.damageCallback (0 without the volatile; with it 'not computed': its damage is not in the input)"
+   },
+   "reads": [
+    "mon.volatiles:counter"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "crabhammer",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "crosschop",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "crosspoison",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "crushgrip",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.crushgrip.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "curse",
+   "events": [
+    "onModifyMove",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/moves.ts",
+    "handler": "Moves.curse.onModifyMove (the target of a status move), onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.types"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "darkestlariat",
+   "events": [
+    "data:ignoreDefensive",
+    "data:ignoreEvasion"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.ignoreDefensive), hitStepAccuracy (move.ignoreEvasion)"
+   },
+   "reads": [
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "destinybond",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.destinybond.onPrepareHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "detect",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.detect.onPrepareHit (StallMove: whether the move works only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "dig",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.dig.condition.onSourceModifyDamage (Earthquake, Magnitude)"
+   },
+   "reads": [
+    "mon.volatiles:dig"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "disable",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/moves.ts",
+    "handler": "Moves.disable.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "dive",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.dive.condition.onSourceModifyDamage (Surf, Whirlpool)"
+   },
+   "reads": [
+    "mon.volatiles:dive"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "doublehit",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "dragoncheer",
+   "events": [
+    "condition.onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.dragoncheer.condition.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.volatiles:dragoncheer"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "dragondarts",
+   "events": [
+    "data:multihit",
+    "data:smartTarget"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit); smartTarget (no spread reduction: trySpreadMoveHit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "dragonenergy",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.dragonenergy.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "drillrun",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "dualwingbeat",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "electricterrain",
+   "events": [
+    "condition.onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.electricterrain.condition.onBasePower"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electrify",
+   "events": [
+    "condition.onModifyType",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.electrify.condition.onModifyType; onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.volatiles:electrify"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electroball",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.electroball.basePowerCallback (pokemon.getStat('spe') / target.getStat('spe'); speed.rs)"
+   },
+   "reads": [
+    "mon.stats.spe",
+    "mon.boosts.spe",
+    "mon.status",
+    "mon.ability",
+    "mon.item",
+    "mon.volatiles:unburden",
+    "mon.volatiles:gastroacid",
+    "mon.abilityCounter",
+    "side.conditions:tailwind",
+    "field.weather",
+    "field.terrain",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "embargo",
+   "events": [
+    "code:ignoringItem"
+   ],
+   "status": "not_computed",
+   "cause": "Embargo's volatile (Pokemon.ignoringItem): Embargo is not in the pinned Champions data (isNonstandard 'Past'), so it cannot be in a Reg M-D battle"
+  },
+  {
+   "kind": "move",
+   "id": "endeavor",
+   "events": [
+    "damageCallback",
+    "onTryImmunity"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.endeavor.damageCallback; onTryImmunity (hitStepTryImmunity, after the damage facts)"
+   },
+   "reads": [
+    "mon.hp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "endure",
+   "events": [
+    "condition.onDamage",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.endure.condition.onDamage (Battle.spreadDamage: the target keeps 1 HP); onPrepareHit (StallMove)"
+   },
+   "reads": [
+    "mon.volatiles:endure",
+    "mon.hp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "entrainment",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.entrainment.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "eruption",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.eruption.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "expandingforce",
+   "events": [
+    "onBasePower",
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.expandingforce.onBasePower, onModifyMove (move.target = 'allAdjacentFoes')"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "explosion",
+   "events": [
+    "code:getDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (the defense halving is gen <= 4 only: no effect)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "facade",
+   "events": [
+    "code:modifyDamage",
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.facade.onBasePower; the burn exception in modifyDamage (conditions::burn)"
+   },
+   "reads": [
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ficklebeam",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "not_computed",
+   "cause": "Fickle Beam: its onBasePower draws a random number (randomChance(3, 10): double power 30% of the time) inside the damage function, so Showdown's values depend on a random draw that is neither the roll nor the critical hit (decisions.md, 'Made during build', U8)"
+  },
+  {
+   "kind": "move",
+   "id": "finalgambit",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.finalgambit.damageCallback (the user's HP; it faints)"
+   },
+   "reads": [
+    "mon.hp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "fissure",
+   "events": [
+    "data:ohko"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (target.maxhp), hitStepAccuracy (the one-hit-KO branch)"
+   },
+   "reads": [
+    "mon.maxhp",
+    "mon.level"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flail",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.flail.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "fling",
+   "events": [
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.fling.onPrepareHit (move.basePower = item.fling.basePower; ignoringItem(true); the item's TakeItem)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.ability",
+    "mon.baseSpeciesId",
+    "mon.volatiles:embargo",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flowertrick",
+   "events": [
+    "data:willCrit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "willCrit (the critical-hit chance only: both lists are given)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "fly",
+   "events": [
+    "condition.onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.fly.condition.onSourceModifyDamage (Gust, Twister)"
+   },
+   "reads": [
+    "mon.volatiles:fly"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "flyingpress",
+   "events": [
+    "onEffectiveness"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.flyingpress.onEffectiveness"
+   },
+   "reads": [
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "focusenergy",
+   "events": [
+    "condition.onModifyCritRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.focusenergy.condition.onModifyCritRatio (the critical-hit chance only)"
+   },
+   "reads": [
+    "mon.volatiles:focusenergy"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "foulplay",
+   "events": [
+    "data:overrideOffensivePokemon"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.overrideOffensivePokemon)"
+   },
+   "reads": [
+    "mon.stats.atk",
+    "mon.boosts.atk"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "freezedry",
+   "events": [
+    "onEffectiveness"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.freezedry.onEffectiveness"
+   },
+   "reads": [
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "frostbreath",
+   "events": [
+    "data:willCrit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "willCrit (the critical-hit chance only: both lists are given)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "futuresight",
+   "events": [
+    "data:ignoreImmunity"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.runImmunity (move.ignoreImmunity)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "gastroacid",
+   "events": [
+    "code:ignoringAbility",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.ignoringAbility (this.volatiles['gastroacid']); Moves.gastroacid.onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.volatiles:gastroacid"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "glaiverush",
+   "events": [
+    "condition.onAccuracy",
+    "condition.onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.glaiverush.condition.onAccuracy, condition.onSourceModifyDamage"
+   },
+   "reads": [
+    "mon.volatiles:glaiverush"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassknot",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.grassknot.basePowerCallback (target.getWeight()); onTryHit (Dynamax only)"
+   },
+   "reads": [
+    "mon.weighthg",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassyglide",
+   "events": [
+    "onModifyPriority"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.grassyglide.onModifyPriority (Grassy Terrain and a grounded user)"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "grassyterrain",
+   "events": [
+    "condition.onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.grassyterrain.condition.onBasePower"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gravapple",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.gravapple.onBasePower"
+   },
+   "reads": [
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gravity",
+   "events": [
+    "code:isGrounded",
+    "condition.onModifyAccuracy",
+    "condition.onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.gravity.condition.onModifyAccuracy, condition.onModifyMove; Pokemon.isGrounded"
+   },
+   "reads": [
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "growth",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.growth.onModifyMove (its own boosts only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "guillotine",
+   "events": [
+    "data:ohko"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (target.maxhp), hitStepAccuracy (the one-hit-KO branch)"
+   },
+   "reads": [
+    "mon.maxhp",
+    "mon.level"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "gyroball",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.gyroball.basePowerCallback (target.getStat('spe') / pokemon.getStat('spe'); speed.rs)"
+   },
+   "reads": [
+    "mon.stats.spe",
+    "mon.boosts.spe",
+    "mon.status",
+    "mon.ability",
+    "mon.item",
+    "mon.volatiles:unburden",
+    "mon.volatiles:gastroacid",
+    "mon.abilityCounter",
+    "side.conditions:tailwind",
+    "field.weather",
+    "field.terrain",
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hardpress",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.hardpress.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "healblock",
+   "events": [
+    "condition.onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.healblock.condition.onModifyMove (a move with the heal flag cannot be used: Recover, Drain Punch, ...)"
+   },
+   "reads": [
+    "mon.volatiles:healblock"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "healingwish",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.healingwish.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "heatcrash",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.heatcrash.basePowerCallback (both weights); onTryHit (Dynamax only)"
+   },
+   "reads": [
+    "mon.weighthg",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "heavyslam",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.heavyslam.basePowerCallback (both weights); onTryHit (Dynamax only)"
+   },
+   "reads": [
+    "mon.weighthg",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "helpinghand",
+   "events": [
+    "condition.onBasePower",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.helpinghand.condition.onBasePower (effectState.multiplier); onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.volatiles:helpinghand",
+    "mon.volatiles.multiplier"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hex",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.hex.basePowerCallback"
+   },
+   "reads": [
+    "mon.status",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "horndrill",
+   "events": [
+    "data:ohko"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (target.maxhp), hitStepAccuracy (the one-hit-KO branch)"
+   },
+   "reads": [
+    "mon.maxhp",
+    "mon.level"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "hurricane",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.hurricane.onModifyMove (target.effectiveWeather())"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "iciclespear",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "infernalparade",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.infernalparade.basePowerCallback"
+   },
+   "reads": [
+    "mon.status",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ingrain",
+   "events": [
+    "code:isGrounded"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded ('ingrain' in this.volatiles)"
+   },
+   "reads": [
+    "mon.volatiles:ingrain"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "kingsshield",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.kingsshield.condition.onTryHit (a blocked contact move: the attacker's Attack -1); onPrepareHit (StallMove)"
+   },
+   "reads": [
+    "mon.volatiles:kingsshield",
+    "mon.ability",
+    "mon.item",
+    "mon.boosts.atk"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "knockoff",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.knockoff.onBasePower (the item's own TakeItem: Mega Stones of the holder's species stay)"
+   },
+   "reads": [
+    "mon.item",
+    "mon.baseSpeciesId"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lashout",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.lashout.onBasePower"
+   },
+   "reads": [
+    "mon.statsLoweredThisTurn"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lastrespects",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.lastrespects.basePowerCallback"
+   },
+   "reads": [
+    "side.totalFainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "leafblade",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "leechseed",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "lightscreen",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.lightscreen.condition.onAnyModifyDamage"
+   },
+   "reads": [
+    "side.conditions:lightscreen"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lockon",
+   "events": [
+    "condition.onSourceAccuracy",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.lockon.condition.onSourceAccuracy ('not computed': the locked target is not in the input); onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.volatiles:lockon"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "lowkick",
+   "events": [
+    "basePowerCallback",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.lowkick.basePowerCallback (target.getWeight()); onTryHit (Dynamax only)"
+   },
+   "reads": [
+    "mon.weighthg",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "magicroom",
+   "events": [
+    "code:ignoringItem"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.ignoringItem (field.pseudoWeather['magicroom'])"
+   },
+   "reads": [
+    "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "magnetrise",
+   "events": [
+    "code:isGrounded"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded ('magnetrise' in this.volatiles)"
+   },
+   "reads": [
+    "mon.volatiles:magnetrise"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "meanlook",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "metalburst",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.metalburst.damageCallback (pokemon.getLastDamagedBy(true))"
+   },
+   "reads": [
+    "mon.attackedBy.side",
+    "mon.attackedBy.hit",
+    "mon.attackedBy.damage"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "minimize",
+   "events": [
+    "condition.onAccuracy",
+    "condition.onSourceModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.minimize.condition.onAccuracy, condition.onSourceModifyDamage (moves with the minimize flag)"
+   },
+   "reads": [
+    "mon.volatiles:minimize"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mirrorcoat",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.mirrorcoat.damageCallback (0 without the volatile; with it 'not computed': its damage is not in the input)"
+   },
+   "reads": [
+    "mon.volatiles:mirrorcoat"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mistyexplosion",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.mistyexplosion.onBasePower"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "mistyterrain",
+   "events": [
+    "condition.onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.mistyterrain.condition.onBasePower"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "nightshade",
+   "events": [
+    "data:damage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.damage === 'level')"
+   },
+   "reads": [
+    "mon.level"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "nightslash",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "octolock",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "payback",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.payback.basePowerCallback (target.newlySwitched, queue.willMove)"
+   },
+   "reads": [
+    "mon.newlySwitched",
+    "mon.willMove"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "pinmissile",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "pollenpuff",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.pollenpuff.onTryHit (an ally: basePower 0, infiltrates)"
+   },
+   "reads": [
+    "side.active"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "poltergeist",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.poltergeist.onTryHit (message only; its onTry is not part of the damage facts)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "populationbomb",
+   "events": [
+    "data:multiaccuracy",
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit); multiaccuracy (hitStepMoveHitLoop only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "powertrip",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.powertrip.basePowerCallback (pokemon.positiveBoosts)"
+   },
+   "reads": [
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "protect",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.protect.condition.onTryHit (blocks the move only, or lets it through via checkMoveBypassesProtect: bypass_protect); onPrepareHit (StallMove)"
+   },
+   "reads": [
+    "mon.volatiles:protect",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychicfangs",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.psychicfangs.onTryHit (removes the target side's screens)"
+   },
+   "reads": [
+    "side.conditions:reflect",
+    "side.conditions:lightscreen",
+    "side.conditions:auroraveil"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychicterrain",
+   "events": [
+    "condition.onBasePower",
+    "condition.onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.psychicterrain.condition.onBasePower, condition.onTryHit (blocks the move only)"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "psychocut",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "psyshock",
+   "events": [
+    "data:overrideDefensiveStat"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.overrideDefensiveStat)"
+   },
+   "reads": [
+    "mon.stats.def",
+    "mon.boosts.def"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "quickguard",
+   "events": [
+    "condition.onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.quickguard.condition.onTryHit (blocks the move, or lets it through via Battle.checkMoveBypassesProtect: bypass_protect)"
+   },
+   "reads": [
+    "side.conditions:quickguard",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ragefist",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.ragefist.basePowerCallback"
+   },
+   "reads": [
+    "mon.timesAttacked"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "ragingbull",
+   "events": [
+    "onModifyType",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.ragingbull.onModifyType, onTryHit (removes the target side's screens)"
+   },
+   "reads": [
+    "mon.speciesId",
+    "side.conditions:reflect",
+    "side.conditions:lightscreen",
+    "side.conditions:auroraveil"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "reflect",
+   "events": [
+    "condition.onAnyModifyDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.reflect.condition.onAnyModifyDamage"
+   },
+   "reads": [
+    "side.conditions:reflect"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "reversal",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.reversal.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "revivalblessing",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.revivalblessing.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "risingvoltage",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.risingvoltage.basePowerCallback"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "rockblast",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "roleplay",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.roleplay.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "roost",
+   "events": [
+    "code:isGrounded",
+    "condition.onType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.roost.condition.onType (Flying removed: battle::types_of); Pokemon.isGrounded"
+   },
+   "reads": [
+    "mon.volatiles:roost",
+    "mon.types"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "round",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.round.basePowerCallback (move.sourceEffect; 'not computed' when another active Pokemon knows Round)"
+   },
+   "reads": [
+    "mon.moves",
+    "side.active"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "sacredsword",
+   "events": [
+    "data:ignoreDefensive",
+    "data:ignoreEvasion"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.ignoreDefensive), hitStepAccuracy (move.ignoreEvasion)"
+   },
+   "reads": [
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "scaleshot",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "seismictoss",
+   "events": [
+    "data:damage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (move.damage === 'level')"
+   },
+   "reads": [
+    "mon.level"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "selfdestruct",
+   "events": [
+    "code:getDamage"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (the defense halving is gen <= 4 only: no effect)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "shadowclaw",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "shedtail",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.shedtail.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "sheercold",
+   "events": [
+    "data:ohko"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.getDamage (target.maxhp), hitStepAccuracy (ohko 'Ice': 20 for a non-Ice user, Ice targets never hit)"
+   },
+   "reads": [
+    "mon.maxhp",
+    "mon.level",
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "shellsidearm",
+   "events": [
+    "onModifyMove",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.shellsidearm.onModifyMove (getStat unboosted = false, unmodified = true); onPrepareHit (message only)"
+   },
+   "reads": [
+    "mon.stats.atk",
+    "mon.stats.def",
+    "mon.stats.spa",
+    "mon.stats.spd",
+    "mon.boosts",
+    "mon.level",
+    "field.pseudoWeather:wonderroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "simplebeam",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.simplebeam.onTryHit (fails the move only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "skyattack",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "slash",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "smackdown",
+   "events": [
+    "code:isGrounded"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.isGrounded ('smackdown' in this.volatiles)"
+   },
+   "reads": [
+    "mon.volatiles:smackdown"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "snipeshot",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "solarbeam",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.solarbeam.onBasePower (pokemon.effectiveWeather())"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "solarblade",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.solarblade.onBasePower (pokemon.effectiveWeather())"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "spikyshield",
+   "events": [
+    "condition.onTryHit",
+    "onPrepareHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.spikyshield.condition.onTryHit (a blocked contact move: the attacker loses 1/8 of its HP); onPrepareHit (StallMove)"
+   },
+   "reads": [
+    "mon.volatiles:spikyshield",
+    "mon.ability",
+    "mon.item",
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "spitup",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.spitup.basePowerCallback"
+   },
+   "reads": [
+    "mon.volatiles:stockpile",
+    "mon.volatiles.layers"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stompingtantrum",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.stompingtantrum.basePowerCallback"
+   },
+   "reads": [
+    "mon.moveLastTurnResult"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stoneedge",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "storedpower",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.storedpower.basePowerCallback (pokemon.positiveBoosts)"
+   },
+   "reads": [
+    "mon.boosts"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "stormthrow",
+   "events": [
+    "data:willCrit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "willCrit (the critical-hit chance only: both lists are given)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "struggle",
+   "events": [
+    "code:runEffectiveness",
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.struggle.onModifyMove (move.type = '???'); Pokemon.runEffectiveness ('???' has no matchup)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "substitute",
+   "events": [
+    "condition.onTryPrimaryHit",
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.substitute.condition.onTryPrimaryHit (its own getDamage: Final Gambit's user faints; recoil, drain, Beat Up and Air Balloon 'not computed'); onTryHit (fails the move only)"
+   },
+   "reads": [
+    "mon.volatiles:substitute",
+    "mon.item",
+    "mon.hp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "superfang",
+   "events": [
+    "damageCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.superfang.damageCallback"
+   },
+   "reads": [
+    "mon.hp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "switcheroo",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "tailslap",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "tailwind",
+   "events": [
+    "condition.onModifySpe"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.tailwind.condition.onModifySpe (2x on its side)"
+   },
+   "reads": [
+    "side.conditions:tailwind"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "telekinesis",
+   "events": [
+    "code:isGrounded"
+   ],
+   "status": "not_computed",
+   "cause": "Telekinesis's volatile (Pokemon.isGrounded, its Accuracy handler): Telekinesis is not in the pinned Champions data (isNonstandard 'Past'), so it cannot be in a Reg M-D battle"
+  },
+  {
+   "kind": "move",
+   "id": "temperflare",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.temperflare.basePowerCallback"
+   },
+   "reads": [
+    "mon.moveLastTurnResult"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "terrainpulse",
+   "events": [
+    "onModifyMove",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.terrainpulse.onModifyType, onModifyMove"
+   },
+   "reads": [
+    "field.terrain",
+    "mon.types",
+    "mon.volatiles",
+    "mon.item",
+    "mon.ability",
+    "field.pseudoWeather:gravity"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "throatchop",
+   "events": [
+    "condition.onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.throatchop.condition.onModifyMove (a sound move cannot be used)"
+   },
+   "reads": [
+    "mon.volatiles:throatchop"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "thunder",
+   "events": [
+    "onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.thunder.onModifyMove (target.effectiveWeather())"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "toxic",
+   "events": [
+    "code:hitStepAccuracy"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "BattleActions.hitStepAccuracy (Toxic used by a Poison type never misses)"
+   },
+   "reads": [
+    "mon.types",
+    "mon.addedType"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "trick",
+   "events": [
+    "onTryImmunity"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  {
+   "kind": "move",
+   "id": "trickroom",
+   "events": [
+    "code:getActionSpeed"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/mods/champions/scripts.ts",
+    "handler": "Scripts.pokemon.getActionSpeed (the Champions mod: -speed under Trick Room); Pokemon.getStat (sim/pokemon.ts)"
+   },
+   "reads": [
+    "field.pseudoWeather:trickroom",
+    "mon.stats.spe",
+    "mon.boosts.spe"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "triplearrows",
+   "events": [
+    "data:critRatio"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "critRatio (the critical-hit chance only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "tripleaxel",
+   "events": [
+    "basePowerCallback",
+    "data:multiaccuracy",
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.tripleaxel.basePowerCallback (20 x move.hit); multihit, multiaccuracy (hitStepMoveHitLoop only)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "twinbeam",
+   "events": [
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/battle-actions.ts",
+    "handler": "multihit (hit by hit)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "uproar",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.uproar.onTryHit (every active sleeper wakes)"
+   },
+   "reads": [
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "venoshock",
+   "events": [
+    "onBasePower"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.venoshock.onBasePower"
+   },
+   "reads": [
+    "mon.status"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "watershuriken",
+   "events": [
+    "basePowerCallback",
+    "data:multihit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.watershuriken.basePowerCallback (Greninja-Ash with Battle Bond); multihit"
+   },
+   "reads": [
+    "mon.speciesId",
+    "mon.ability",
+    "mon.transformed"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "waterspout",
+   "events": [
+    "basePowerCallback"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.waterspout.basePowerCallback"
+   },
+   "reads": [
+    "mon.hp",
+    "mon.maxhp"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "weatherball",
+   "events": [
+    "onModifyMove",
+    "onModifyType"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.weatherball.onModifyType, onModifyMove (pokemon.effectiveWeather())"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "wideguard",
+   "events": [
+    "condition.onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.wideguard.condition.onTryHit (blocks the move, or lets it through via Battle.checkMoveBypassesProtect: bypass_protect)"
+   },
+   "reads": [
+    "side.conditions:wideguard",
+    "mon.ability"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "wonderroom",
+   "events": [
+    "code:calculateStat",
+    "code:getStat",
+    "condition.onModifyMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "sim/pokemon.ts",
+    "handler": "Pokemon.calculateStat, Pokemon.getStat (Wonder Room swaps the stored Def and Sp. Def); Moves.wonderroom.condition.onModifyMove"
+   },
+   "reads": [
+    "field.pseudoWeather:wonderroom",
+    "mon.stats.def",
+    "mon.stats.spd"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "worryseed",
+   "events": [
+    "onTryHit",
+    "onTryImmunity"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.worryseed.onTryHit (fails the move only); onTryImmunity (hitStepTryImmunity, after the damage facts)"
+   },
+   "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "yawn",
+   "events": [
+    "onTryHit"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.yawn.onTryHit (fails the move only)"
+   },
+   "reads": []
+  }
+ ]
+}

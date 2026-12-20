@@ -28,6 +28,10 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
 Decide frames carry rq, obs, opts, actions and request; end frames carry reason, result and trace
 (engine/src/worker.js). Play and echo modes are unchanged.
 
+Phase 3 (U12, check 3.7): `facts={"mode": "verify" | "production", ...}` is passed to every worker as its
+`facts` option; in play mode each decide frame then carries the deciding player's facts, and
+totals()["fact_decisions"] counts the answered decide frames that carried them.
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -118,7 +122,8 @@ class BridgeServer:
     def __init__(self, cfg: dict, mode: str = "play", policy=None, *, games_per_worker: int = 32,
                  teams_per_worker: int = 100, quotas=None, fault: str | None = None, fault_every: int = 1000,
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
-                 log_dir=None, node: str = "node", batch_policy=None, scheduler=None) -> None:
+                 log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
+                 facts: dict | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -147,6 +152,7 @@ class BridgeServer:
         self.lost_ms = lost_ms
         self.respawn = respawn
         self.stats_every_ms = stats_every_ms
+        self.facts = dict(facts) if facts else None  # Phase 3 (U12): the workers' fact option, passed through
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -155,7 +161,7 @@ class BridgeServer:
         self.port: int | None = None
         self.started = False
         self.stopping = False
-        self.c = {"replies": 0, "forced": 0, "decides": 0, "begins": 0, "games_finished": 0,
+        self.c = {"replies": 0, "forced": 0, "decides": 0, "fact_decides": 0, "begins": 0, "games_finished": 0,
                   "bad_seq": 0, "frame_errors": 0, "deaths": 0, "respawns": 0, "discarded_games": 0}
         self.ends: dict[str, int] = {}
         self.events: list[dict] = []
@@ -199,6 +205,8 @@ class BridgeServer:
             wcfg["faultEvery"] = self.fault_every
         if self.lost_ms:
             wcfg["lostMs"] = int(self.lost_ms)
+        if self.facts:
+            wcfg["facts"] = self.facts
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
@@ -284,6 +292,7 @@ class BridgeServer:
         t = dict(self.c)
         t["decisions"] = self.c["replies"] + self.c["forced"]
         t["bridged"] = self.c["replies"]
+        t["fact_decisions"] = self.c["fact_decides"]
         t["ends"] = dict(self.ends)
         t["open_games"] = sum(len(s.open_games) for s in self.slots)
         return t
@@ -444,6 +453,8 @@ class BridgeServer:
             slot.last_q = q
             self.c["decides"] += 1
             slot.decides += 1
+            if "facts" in m:
+                self.c["fact_decides"] += 1
             a = self.policy(m)
             conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": q, "a": a})
             self.c["replies"] += 1

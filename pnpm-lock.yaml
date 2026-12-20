@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@smogon/calc':
-        specifier: 0.12.0
-        version: 0.12.0
       pokemon-showdown:
         specifier: github:smogon/pokemon-showdown#24c80eefdadc02bbcac1d3a3e69c9f89dad244f7
         version: https://codeload.github.com/smogon/pokemon-showdown/tar.gz/24c80eefdadc02bbcac1d3a3e69c9f89dad244f7(@types/node@18.19.130)
@@ -183,9 +180,6 @@ packages:
     resolution: {integrity: sha512-1SUf/Cg2GzGDyaf15aR9St9TWlb+XvbZXWpDx8YKs7MLzMH/BCeopv+y9vzrzgkfykCGuWOlSu3mZhj2+FQcrg==}
     engines: {node: '>=10'}
     deprecated: This functionality has been moved to @npmcli/fs
-
-  '@smogon/calc@0.12.0':
-    resolution: {integrity: sha512-rNkdYV/ZGIugxD+hZlHdDaZLdGPYRIm+AaMFM18X2T2Pf8jpuuro9aoeiaZh51zcRR4tN3NRjSPoEXZ5ZDTuuA==}
 
   '@tootallnate/once@1.1.2':
     resolution: {integrity: sha512-RbzJvlNzmRq5c3O09UipeuXno4tA1FE6ikOjxZK0tuxVv3412l64l5t1W5pj4+rJq9vpkm/kwiR07aZXnsKPxw==}
@@ -941,10 +935,6 @@ snapshots:
       mkdirp: 1.0.4
       rimraf: 3.0.2
     optional: true
-
-  '@smogon/calc@0.12.0':
-    dependencies:
-      '@types/node': 18.19.130
 
   '@tootallnate/once@1.1.2':
     optional: true

@@ -6,7 +6,19 @@
 //            seed (32-bit integer), games (games or echo slots in flight), teams (team pool size, play),
 //            quota (echo: requests to issue), fault (echo: null | 'drop' | 'duplicate' | 'crosswire'),
 //            faultEvery (echo, default 1000), lostMs (a request with no reply after this long is lost),
-//            statsEveryMs (default 1000), watchdogMs (play: per-game wall-clock watchdog, default 60000)}
+//            statsEveryMs (default 1000), watchdogMs (play: per-game wall-clock watchdog, default 60000; 600000
+//            with facts),
+//            facts (Phase 3, optional): {mode: 'production' | 'verify', addon?, manifest?}}
+//   facts: the fact calculator (engine/src/calc/binding.js) is loaded at start-up, before the worker connects or
+//   plays anything. If it cannot be loaded the worker writes a clear message naming the fact calculator and the
+//   cause to stderr and exits with code 4: it never plays on without facts (check 3.17d).
+//   Play mode with facts (U12, check 3.7): every decision with more than one legal option carries the deciding
+//   player's facts, the whole C10/C11 scope computed here, uncached (engine/src/calc/session.js: the state
+//   reader, the calculator, the in-game narrowing of both players), in the decide frame's `facts` field
+//   (engine/src/calc/wire.js). The counters gain factDecisions and factErrors, and each stats frame carries
+//   `facts`: the session's counters (fact count, 'not computed' count, the cost split in nanoseconds).
+//   An error while computing facts discards the game as a crash (counted in factErrors): a decision never
+//   goes out without its facts.
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
@@ -60,7 +72,7 @@
 
 const net = require('net');
 const {performance} = require('perf_hooks');
-const {encode, FrameDecoder} = require('./protocol');
+const {encode, encodeBody, FrameDecoder} = require('./protocol');
 
 const cfg = JSON.parse(process.argv[2] || '{}');
 const W = cfg.worker | 0;
@@ -69,7 +81,9 @@ const MODE = cfg.mode || 'play';
 const IN_FLIGHT = cfg.games || 32;
 const LOST_MS = cfg.lostMs || (MODE === 'echo' ? 5000 : MODE === 'match' ? 600000 : 30000);
 const STATS_MS = cfg.statsEveryMs || 1000;
-const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : 60000);
+// play mode with facts (U12): a game runs about 10 times longer in wall-clock time (32 games share the worker), so
+// the hang watchdog's default is 10 minutes instead of 1 (a 150-turn game took over 60 s and was discarded as a hang)
+const WATCHDOG_MS = cfg.watchdogMs || (MODE === 'match' ? 1800000 : cfg.facts ? 600000 : 60000);
 const FAULT = cfg.fault || null;
 const FAULT_EVERY = cfg.faultEvery || 1000;
 const MAX_DECISIONS_PER_GAME = 20000;
@@ -78,6 +92,7 @@ const C = {
 	decisions: 0, forced: 0, bridged: 0, refusedUnavailable: 0, refusedInvalid: 0,
 	gamesStarted: 0, gamesFinished: 0, draws: 0, turncaps: 0, crashes: 0, hangs: 0,
 	issued: 0, replies: 0, ok: 0, lost: 0, duplicated: 0, crosswired: 0, badIndex: 0, faultsPlanted: 0,
+	factDecisions: 0, factErrors: 0,
 };
 let forcedSinceFrame = 0;
 let q = 0;
@@ -91,12 +106,19 @@ const outQueue = [];
 let flushScheduled = false;
 
 // ------------------------------------------------------------------ socket
-function send(obj) {
+// factsText: the decide frame's `facts` as JSON text, written by the calculator (U12); it goes into the frame as it
+// is, as the last field (the same object JSON.stringify would write with msg.facts set)
+function send(obj, factsText = null) {
 	if (obj.t !== 'hello') {
 		obj.f = forcedSinceFrame;
 		forcedSinceFrame = 0;
 	}
-	outQueue.push(encode(obj));
+	if (factsText === null) {
+		outQueue.push(encode(obj));
+	} else {
+		const head = JSON.stringify(obj);
+		outQueue.push(encodeBody(`${head.slice(0, -1)},"facts":${factsText}}`));
+	}
 	if (!flushScheduled) {
 		flushScheduled = true;
 		setImmediate(flush);
@@ -112,9 +134,11 @@ function flush() {
 
 function sendStats(t = 'stats') {
 	const m = process.memoryUsage();
-	send({t, w: W, gen: GEN, c: {...C}, rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal,
+	const msg = {t, w: W, gen: GEN, c: {...C}, rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal,
 		external: m.external, sockBuffered: sock ? sock.writableLength : 0, pending: pending.size,
-		games: games.size, resolved: resolved.size});
+		games: games.size, resolved: resolved.size};
+	if (FACTS) msg.facts = FACTS.countersWith([...games.values()].map(x => x.game).filter(Boolean));
+	send(msg);
 }
 
 function finishAndExit(code = 0) {
@@ -253,6 +277,7 @@ function newGame() {
 		setImmediate(newGame);
 		return;
 	}
+	if (FACTS) FACTS.startGame(st.game);
 	games.set(gameId, st);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -269,6 +294,7 @@ function discard(st, reason, why = '') {
 			`${JSON.stringify(rec)}\n`);
 	}
 	games.delete(st.gameId);
+	if (FACTS && st.game) FACTS.endGame(st.game);
 	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
 	if (reason === 'crash') C.crashes++;
 	if (reason === 'hang') C.hangs++;
@@ -278,6 +304,7 @@ function discard(st, reason, why = '') {
 
 function finished(st) {
 	games.delete(st.gameId);
+	if (FACTS) FACTS.endGame(st.game);
 	const r = st.game.result;
 	C.gamesFinished++;
 	if (r.draw) C.draws++;
@@ -319,14 +346,26 @@ function advance(st) {
 					progressed = true;
 					break; // the battle may have moved on: look again
 				}
+				let facts;
+				if (FACTS) {
+					try {
+						facts = FACTS.decide(g, side).text;
+					} catch (e) {
+						C.factErrors++;
+						process.stderr.write(`worker ${W}: game ${st.gameId}: facts failed: ${e.stack}\n`);
+						return discard(st, 'crash', 'facts failed');
+					}
+					C.factDecisions++;
+				}
 				const myQ = ++q;
 				st.pending[side] = myQ;
 				pending.set(myQ, {g: st.gameId, s: side, n, sentAt: performance.now(), st, legal});
 				C.issued++;
 				const view = g.viewLines(side, st.viewFrom[side]);
 				st.viewFrom[side] += view.length;
-				send({t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, view,
-					request, actions: legal.actions.map(x => x.choice)});
+				const msg = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, view,
+					request, actions: legal.actions.map(x => x.choice)};
+				send(msg, facts === undefined ? null : facts);
 			}
 			if (!progressed) return; // every waiting side is now waiting on Python
 		}
@@ -593,7 +632,29 @@ function onMessage(m) {
 	}
 }
 
+// The fact calculator handle (null when the config asks for no facts) and, in play mode, the fact session.
+let CALC = null;
+let FACTS = null;
+
+/** Loads the calculator if the config asks for facts; on failure the worker stops before playing anything. */
+function loadFacts() {
+	if (!cfg.facts) return;
+	try {
+		CALC = require('./calc/binding').load({mode: cfg.facts.mode || 'production', addonPath: cfg.facts.addon,
+			manifestPath: cfg.facts.manifest});
+		if (MODE === 'play') {
+			const {FactSession} = require('./calc/session');
+			FACTS = new FactSession({calc: CALC, costCounters: cfg.facts.costCounters !== false});
+		}
+	} catch (e) {
+		process.stderr.write(`worker ${W}: the fact calculator could not be loaded, so this worker plays nothing ` +
+			`(it never plays without facts): ${e.message}\n`);
+		process.exit(4);
+	}
+}
+
 function main() {
+	loadFacts();
 	let setup = {setupMs: 0, teamStats: null};
 	sock = net.createConnection({host: cfg.host || '127.0.0.1', port: cfg.port}, () => {
 		sock.setNoDelay(true);
