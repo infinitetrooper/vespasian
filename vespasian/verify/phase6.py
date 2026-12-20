@@ -152,6 +152,17 @@ INTEGRATION = {
 }
 # Judged only at the formal count, on a quiet machine or in a proof run: a dev result is information only.
 FORMAL_ONLY = frozenset({"6.0b", "6.0c", "6.1d", "6.3", "6.6a", "6.6c", "6.8", "6.9", "6.13d"})
+# Judged on the Phase 9 soak (user decision 2026-12-21, "Combine into the soak"; docs/verification/phase-9-design.md):
+# a formal call reports them as "judged in phase-9" (nothing run, no attempt, not a failure); a development call keeps
+# their short versions.
+PHASE9_POINTER = ("judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, "
+                  "runs/phase-9/verify.json and docs/verification/phase-9.md")
+JUDGED_IN_PHASE9 = {
+    "6.6a": "the soak's checks and records: two yardsticks per snapshot, 1,000 games each, trimmed",
+    "6.8": "the whole soak at the real K on the full pool (judge_6_8 on its run folder)",
+    "6.13d": "the soak's ratings",
+    "6.15e": "the soak's games.jsonl and the scripted interrupted-check test (interrupted_check_replay)",
+}
 
 FORMAL = {"gatestats_trials": T["6.2"]["trials"], "pairs": T["6.1"]["pairs"], "eval_pairs": T["6.1"]["pairs"],
           "rating_pairs": T["6.13"]["reference_games"] // 2, "same_checks": T["6.3"]["checks"],
@@ -797,35 +808,8 @@ class Phase6:
                          "hparams_applied_after_load": idx_hp > idx_load, "lr": hp_after[1], "last_call": last})
 
     def c_6_15e(self):
-        from vespasian.league import loop, schedule, scripted
-        lg, tr, pl, d, cfg = self._scripted_league("6.15e", {1: 0.6, 2: 0.4}, crash_at=None)
-        lg.run(checks=1)
-        tr.calls.clear()
-        pl.crash_at = (len(pl.calls) + 2, 3)
-        try:
-            lg.run(checks=1)
-            crashed = False
-        except RuntimeError:
-            crashed = True
-        tr2 = scripted.ScriptedTrainer(seed=1)
-        pl2 = scripted.ScriptedPlayer(tr2, gate={2: 0.4})
-        lg2 = loop.League(d, cfg, tr2, player=pl2)
-        sha = json.loads((d / "league.json").read_text())["in_progress"]["challenger_sha256"]
-        lg2.run(checks=1)
-        sched = schedule.schedule(cfg.run_seed, "gate", 2, pairs=cfg.pairs)
-        log = [g for g in loop.games_log(d) if g["check"] == 2 and g["kind"] == "gate" and g["attempt"] == 2]
-        replay_same = [(g["battle_seed"], g["team_seed"], g["seat_of"]) for g in log] == \
-            [(g["battle_seed"], g["team_seed"], g["seat_of"]) for g in sched]
-        first = pl2.calls[0]["first_seed"] == sched[0]["battle_seed"] and pl2.calls[0]["kind"] == "gate"
-        no_train_first = not any(c[0] == "train" for c in tr2.calls)
-        same_challenger = lg2.checks[-1]["challenger_sha256"] == sha and lg2.checks[-1]["attempt"] == 2
-        all_logged = loop.games_log(d)
-        match = sum(1 for g in all_logged if g["teams_ok"] and g["logged_seed"] == loop._seed_string(g["battle_seed"]))
-        r = {"scripted": {"crashed_mid_check": crashed, "replayed_from_first_game": first,
-                          "replay_equals_schedule": replay_same, "no_training_before_replay": no_train_first,
-                          "same_challenger": same_challenger, "games_logged": len(all_logged),
-                          "on_schedule": match}}
-        ok = crashed and first and replay_same and no_train_first and same_challenger and match == len(all_logged)
+        ok, scripted_part = interrupted_check_replay(self.out / "scripted" / "6.15e", self.seed_for("6.15e"))
+        r = {"scripted": scripted_part}
         lp = self.loop68()
         j = lp["judge"]
         r["engine_loop"] = {"games_logged": j["games_logged"], "schedule_match": j["schedule_match"]}
@@ -1135,6 +1119,48 @@ class Phase6:
         return getattr(self, "c_" + cid.replace(".", "_"))
 
 
+def interrupted_check_replay(d: Path, seed: int) -> tuple:
+    """6.15e's scripted part (the scripted trainer and player, no engine): a check interrupted by a crash mid-check
+    is replayed from its first game, on its schedule, with the same challenger and no training before the replay;
+    every logged game is on its schedule. Phase 6 and Phase 9 (where 6.15e is judged formally) both call it."""
+    from vespasian.league import loop, model_api, schedule, scripted
+    clock = scripted.Clock()
+    tr = scripted.ScriptedTrainer(seed=seed % 2**31, clock=clock)
+    pl = scripted.ScriptedPlayer(tr, gate={1: 0.6, 2: 0.4}, crash_at=None)
+    d = Path(d)
+    shutil.rmtree(d, ignore_errors=True)
+    cfg = loop.LoopConfig(run_seed=seed, k_updates=2, pairs=5, eval_pairs=2, rating_pairs=2,
+                          model_config=model_api.tiny_config(), round_robin_pairs=1)
+    lg = loop.League(d, cfg, tr, player=pl, clock=clock)
+    lg.run(checks=1)
+    tr.calls.clear()
+    pl.crash_at = (len(pl.calls) + 2, 3)
+    try:
+        lg.run(checks=1)
+        crashed = False
+    except RuntimeError:
+        crashed = True
+    tr2 = scripted.ScriptedTrainer(seed=1)
+    pl2 = scripted.ScriptedPlayer(tr2, gate={2: 0.4})
+    lg2 = loop.League(d, cfg, tr2, player=pl2)
+    sha = json.loads((d / "league.json").read_text())["in_progress"]["challenger_sha256"]
+    lg2.run(checks=1)
+    sched = schedule.schedule(cfg.run_seed, "gate", 2, pairs=cfg.pairs)
+    log = [g for g in loop.games_log(d) if g["check"] == 2 and g["kind"] == "gate" and g["attempt"] == 2]
+    replay_same = [(g["battle_seed"], g["team_seed"], g["seat_of"]) for g in log] == \
+        [(g["battle_seed"], g["team_seed"], g["seat_of"]) for g in sched]
+    first = pl2.calls[0]["first_seed"] == sched[0]["battle_seed"] and pl2.calls[0]["kind"] == "gate"
+    no_train_first = not any(c[0] == "train" for c in tr2.calls)
+    same_challenger = lg2.checks[-1]["challenger_sha256"] == sha and lg2.checks[-1]["attempt"] == 2
+    all_logged = loop.games_log(d)
+    match = sum(1 for g in all_logged if g["teams_ok"] and g["logged_seed"] == loop._seed_string(g["battle_seed"]))
+    m = {"crashed_mid_check": crashed, "replayed_from_first_game": first, "replay_equals_schedule": replay_same,
+         "no_training_before_replay": no_train_first, "same_challenger": same_challenger,
+         "games_logged": len(all_logged), "on_schedule": match}
+    ok = crashed and first and replay_same and no_train_first and same_challenger and match == len(all_logged)
+    return ok, m
+
+
 # ------------------------------------------------------------------------------------- verify.json helpers
 def exit_check() -> tuple[dict, int]:
     status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
@@ -1155,9 +1181,11 @@ def _blank(cid: str) -> dict:
 
 
 def _summary(checks: dict) -> dict:
-    by = {s: [c for c, x in checks.items() if x["status"] == s] for s in ("pass", "fail", "error", "not_run")}
+    by = {s: [c for c, x in checks.items() if x["status"] == s]
+          for s in ("pass", "fail", "error", "not_run", "judged in phase-9")}
     return {"pass": len(by["pass"]), "fail": len(by["fail"]), "error": len(by["error"]), "not_run": len(by["not_run"]),
             "failed": by["fail"], "errors": by["error"], "not_run_ids": by["not_run"],
+            "judged_in_phase9": by["judged in phase-9"],
             "not_built": [c for c, x in checks.items() if x.get("not_built")],
             "info_only": [c for c, x in checks.items() if x.get("info_only")]}
 
@@ -1209,7 +1237,7 @@ def refusals(todo: list[str], run_seed: int | None) -> int:
         raise Refused("K is not fixed by Phase 5's check 5.11 (no K record: set VESPASIAN_K_RECORD or merge Phase 5's "
                       "kfix with its record path); 6.8 and 6.9 need it and it is never guessed")
     att = load_attempts()
-    done_for = [c for c in todo if attempts_used(att, c) >= MAX_ATTEMPTS]
+    done_for = [c for c in todo if c not in JUDGED_IN_PHASE9 and attempts_used(att, c) >= MAX_ATTEMPTS]
     if done_for:
         raise Refused(f"attempts used up for {', '.join(done_for)} ({MAX_ATTEMPTS} real failures each) [A1]: stop "
                       "and ask")
@@ -1271,6 +1299,16 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
             rec.update(started=_now(), formal=formal, run_seed=run_seed)
             _log(f"{cid} {TITLES[cid]}")
             t0 = time.monotonic()
+            if formal and cid in JUDGED_IN_PHASE9:
+                rec.update(status="judged in phase-9", measured={"pointer": PHASE9_POINTER,
+                                                                 "judged_on": JUDGED_IN_PHASE9[cid]})
+                rec["finished"] = _now()
+                rec["seconds"] = 0.0
+                v["checks"][cid] = rec
+                run_ids.append(cid)
+                _log(f"{cid}: judged in phase-9 ({JUDGED_IN_PHASE9[cid]})")
+                save()
+                continue
             log = out / "env" / f"{cid}.jsonl"
             log.parent.mkdir(parents=True, exist_ok=True)
             log.unlink(missing_ok=True)
@@ -1302,5 +1340,5 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
     v["finished"] = _now()
     v["env"]["end"] = snapshot()
     save()
-    code = 0 if run_ids and all(v["checks"][c]["status"] == "pass" for c in run_ids) else 1
+    code = 0 if run_ids and all(v["checks"][c]["status"] in ("pass", "judged in phase-9") for c in run_ids) else 1
     return v, code

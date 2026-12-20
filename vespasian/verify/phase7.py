@@ -140,6 +140,21 @@ JOB_SEEDS = ("7.1", "7.2", "7.2:engine", "7.3", "7.4", "7.5", "7.7a", "7.7bc", "
 # 7.2's engine run saves its folder here (inside its job folder) just before its first gate check; 7.3d's trials and
 # 7.8a start from copies of it (ops/saved.py; user decision 2026-12-20)
 SAVED_DIR = "saved-before-gate"
+# Judged on the Phase 9 8-hour soak (user decision 2026-12-21, "Combine into the soak";
+# docs/verification/phase-9-design.md): a formal call reports them as "judged in phase-9" (nothing run, no attempt, not
+# a failure); a development call keeps their short versions. 7.2's kill is the soak's planned trainer kill (9.6).
+PHASE9_POINTER = ("judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, "
+                  "runs/phase-9/verify.json and docs/verification/phase-9.md")
+JUDGED_IN_PHASE9 = {
+    "7.2a": "the soak's planned trainer kill (9.6) and its resume record, plus the scripted trainer's rows",
+    "7.2b": "work lost at the soak's trainer kill, plus the scripted trainer's rows",
+    "7.2c": "the soak's version numbers, plus the scripted trainer's rows",
+    "7.2d": "the soak's loss steps, plus the scripted trainer's rows",
+    "7.8a": "the soak's metric series (the planned restart's gap excused)",
+}
+# A formal call's 7.3d trials and 15-minute monitoring run (7.7d, 7.8b, 7.8c) start from the copy the soak's run saved
+# just before its first gate check
+SOAK_SAVED = ROOT / "runs" / "phase-9" / "soak" / "saved-before-gate"
 
 
 class Refused(RuntimeError):
@@ -364,9 +379,19 @@ class Phase7:
         return [{"id": "engine", "pass": True, "measured": m, "threshold": None}]
 
     def saved_before_gate(self) -> Path:
-        """The run folder 7.2's engine run saved just before its first gate check (ops/saved.py); 7.3d's trials and
-        7.8a start from copies of it (user decision 2026-12-20, "Start from a saved copy"). 7.2's engine run is run
-        first if this call has not run it yet."""
+        """The run folder saved just before a first gate check (ops/saved.py); 7.3d's trials and the monitoring run
+        start from copies of it (user decision 2026-12-20, "Start from a saved copy"). A formal call takes the copy
+        the Phase 9 soak's run saved (SOAK_SAVED; the soak runs before the rest of Phase 7, decision 2026-12-21) and
+        fails loudly without it or if it changed; a development call runs 7.2's engine run first if this call has not
+        run it yet and takes its copy."""
+        if self.formal:
+            from vespasian.ops import saved
+            sd = Path(SOAK_SAVED)
+            if not (sd / saved.IDENTITY).exists():
+                raise RuntimeError(f"no saved copy from the Phase 9 soak at {sd}: a formal Phase 7 call runs after "
+                                   "`verify phase-9` (7.3d and the monitoring run start from the soak's copy)")
+            saved.identity(sd)                  # SavedCopyError when the folder no longer hashes to its identity
+            return sd
         e = self.rows("7.2-engine", self._resume_engine, target=self.n["engine_updates"])["engine"]["measured"]
         ident = e.get("saved_copy")
         if not ident:
@@ -696,9 +721,10 @@ def _blank(cid: str) -> dict:
 
 def _summary(checks: dict) -> dict:
     by = {s: [c for c, x in checks.items() if x["status"] == s]
-          for s in ("pass", "fail", "error", "not_run", "not applicable")}
+          for s in ("pass", "fail", "error", "not_run", "not applicable", "judged in phase-9")}
     return {"pass": len(by["pass"]), "fail": len(by["fail"]), "error": len(by["error"]), "not_run": len(by["not_run"]),
-            "not_applicable": by["not applicable"], "failed": by["fail"], "errors": by["error"],
+            "not_applicable": by["not applicable"], "judged_in_phase9": by["judged in phase-9"],
+            "failed": by["fail"], "errors": by["error"],
             "not_run_ids": by["not_run"], "not_built": [c for c, x in checks.items() if x.get("not_built")],
             "info_only": [c for c, x in checks.items() if x.get("info_only")]}
 
@@ -750,7 +776,7 @@ def refusals(todo: list[str], run_seed: int | None) -> int:
         raise Refused("K is not fixed by Phase 5's check 5.11 (no K record: set VESPASIAN_K_RECORD or merge Phase 5's "
                       "kfix with its record path); the runs need it and it is never guessed")
     att = load_attempts()
-    done_for = [c for c in todo if attempts_used(att, c) >= MAX_ATTEMPTS]
+    done_for = [c for c in todo if c not in JUDGED_IN_PHASE9 and attempts_used(att, c) >= MAX_ATTEMPTS]
     if done_for:
         raise Refused(f"attempts used up for {', '.join(done_for)} ({MAX_ATTEMPTS} real failures each) [A1]: stop "
                       "and ask")
@@ -812,6 +838,16 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
             rec.update(started=_now(), formal=formal, run_seed=run_seed)
             _log(f"{cid} {TITLES[cid]}")
             t0 = time.monotonic()
+            if formal and cid in JUDGED_IN_PHASE9:
+                rec.update(status="judged in phase-9", measured={"pointer": PHASE9_POINTER,
+                                                                 "judged_on": JUDGED_IN_PHASE9[cid]})
+                rec["finished"] = _now()
+                rec["seconds"] = 0.0
+                v["checks"][cid] = rec
+                run_ids.append(cid)
+                _log(f"{cid}: judged in phase-9 ({JUDGED_IN_PHASE9[cid]})")
+                save()
+                continue
             if cid in NOT_APPLICABLE:
                 rec.update(status="not applicable", measured={"reason": NOT_APPLICABLE[cid]})
                 rec["finished"] = _now()
@@ -853,5 +889,6 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
     v["finished"] = _now()
     v["env"]["end"] = snapshot()
     save()
-    code = 0 if run_ids and all(v["checks"][c]["status"] in ("pass", "not applicable") for c in run_ids) else 1
+    code = 0 if run_ids and all(v["checks"][c]["status"] in ("pass", "not applicable", "judged in phase-9")
+                                for c in run_ids) else 1
     return v, code
