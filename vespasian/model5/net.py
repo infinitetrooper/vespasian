@@ -196,19 +196,19 @@ def _desc_rows() -> int:
 
 
 # ---------------------------------------------------------------------------------------------- small helpers
-def _select(x: torch.Tensor, idx: torch.Tensor, valid: Optional[torch.Tensor] = None) -> torch.Tensor:
-    """x [B, T, D], idx Long[B, ...] -> [B, ..., D]: row idx of x, zeros where not valid (or idx < 0). A one-hot
-    batched matmul: an exact copy, with a matmul backward (a gather's backward is a scatter-add, slow on MPS)."""
-    B, T, D = x.shape
-    ok = idx >= 0 if valid is None else valid & (idx >= 0)
-    hot = (idx.unsqueeze(-1) == torch.arange(T, device=idx.device)) & ok.unsqueeze(-1)
-    n = math.prod(idx.shape[1:])
-    return torch.bmm(hot.reshape(B, n, T).to(x.dtype), x).reshape(*idx.shape, D)
+def _rows(x: torch.Tensor, idx: torch.Tensor, ok: torch.Tensor) -> torch.Tensor:
+    """x [R, D], idx Long[...], ok Bool[...] -> [..., D]: row idx of x where ok, zeros elsewhere. A plain index read
+    (index_select; its backward is an index_add over the rows read, fast enough on the Mac's GPU for these sizes)."""
+    R, D = x.shape
+    if R == 0:
+        return x.new_zeros(*idx.shape, D)
+    g = x.index_select(0, idx.clamp(0, R - 1).reshape(-1)).reshape(*idx.shape, D)
+    return torch.where(ok.unsqueeze(-1), g, torch.zeros((), dtype=g.dtype, device=g.device))
 
 
-def _ref(x: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
-    """A token reference column (0 none, t + 1 = token t) -> rows of x [B, T, D] (zeros for none)."""
-    return _select(x, ref - 1)
+def _onehot(idx: torch.Tensor, n: int, dtype) -> torch.Tensor:
+    """Long[...] -> [..., n]: one-hot rows (an all-zero row for an index outside 0..n-1)."""
+    return (idx.unsqueeze(-1) == torch.arange(n, device=idx.device)).to(dtype)
 
 
 class MLP(nn.Module):
@@ -296,6 +296,61 @@ def match_moves(actor, move, mvec, mv_id, mv_vec, mv_mask) -> torch.Tensor:
             & (actor > 0).unsqueeze(-1) & (move > 0).unsqueeze(-1))
 
 
+def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(first, inv) on the CPU for the move rows of a batch (move_cat [..., 5], move_num [..., K], flattened to R
+    rows): first Long[U] = the index of each distinct row's first copy (in order of first appearance), inv Long[R] =
+    which distinct row each row is. Rows are the same only when every value is bit-for-bit the same."""
+    c = move_cat.detach().reshape(-1, move_cat.shape[-1]).cpu().numpy().astype(np.int64)
+    n = np.ascontiguousarray(move_num.detach().reshape(-1, move_num.shape[-1]).cpu().numpy())
+    key = np.ascontiguousarray(np.concatenate([c.view(np.uint8).reshape(len(c), -1),
+                                               n.view(np.uint8).reshape(len(n), -1)], axis=1))
+    rows = key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
+    seen: dict = {}
+    first: list = []
+    inv = np.empty(len(rows), dtype=np.int64)
+    for i, r in enumerate(rows):
+        j = seen.get(r)
+        if j is None:
+            j = seen[r] = len(first)
+            first.append(i)
+        inv[i] = j
+    return torch.tensor(first, dtype=torch.long), torch.from_numpy(inv)
+
+
+MOVE_FIRST, MOVE_INV = "_move_first", "_move_inv"   # optional batch keys: unique_move_rows of the batch, precomputed
+
+
+def move_rows(b, find: bool = True) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    """unique_move_rows for batch b on b's device: the precomputed MOVE_FIRST / MOVE_INV keys when the batch has them
+    (the trainer computes them on the CPU ahead of time), else computed now (a copy to the CPU and back) when `find`,
+    else None (every row is its own distinct row)."""
+    dev = b["move_cat"].device
+    if MOVE_FIRST in b:
+        return b[MOVE_FIRST], b[MOVE_INV]
+    if not find:
+        return None
+    first, inv = unique_move_rows(b["move_cat"], b["move_num"])
+    return first.to(dev), inv.to(dev)
+
+
+# Below this many positions on a GPU, the model computes every option, fact row and preview row and does not look
+# for distinct move rows: finding the rows that matter costs a few host round trips, which small acting batches
+# do not win back. Either way the outputs are the same (only which unused rows get computed differs).
+PACK_MIN_ROWS = 128
+
+
+def packs(device: torch.device, rows: int) -> bool:
+    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS)."""
+    return device.type == "cpu" or rows >= PACK_MIN_ROWS
+
+
+def _which(mask: torch.Tensor, pack: bool) -> torch.Tensor:
+    """The flat indices to compute: where mask is set (one host sync) when packing, else every index."""
+    if pack:
+        return mask.reshape(-1).nonzero().squeeze(1)
+    return torch.arange(mask.numel(), device=mask.device)
+
+
 # ---------------------------------------------------------------------------------------------- the scorers
 class OptionScorer(nn.Module):
     """Scores a decision's joint options by what each slot option is [A5, C6].
@@ -335,48 +390,82 @@ class OptionScorer(nn.Module):
         nn.init.normal_(self.v.weight, std=0.1 / math.sqrt(D))
         self.rank = rank
 
-    def embed(self, p: dict, cat: torch.Tensor, num: torch.Tensor) -> torch.Tensor:
-        """Slot-option embeddings [B, 2, S, D]: each depends only on its own slot option and the position."""
+    def embed(self, p: dict, fp: torch.Tensor, nump: torch.Tensor, b_of: torch.Tensor,
+              slot_b: torch.Tensor) -> torch.Tensor:
+        """Embeddings [P, D] of P slot options given as rows: fp Long[P, C] (their sopt_cat rows), nump [P, K] (their
+        sopt_num rows), b_of Long[P] (the batch row each belongs to), slot_b Bool[P] (slot b). Each depends only on
+        its own slot option and its position."""
         c = self.c
-        B, _, S, _ = cat.shape
-        M = 2 * S
         T = N_TOKENS
-        dev = cat.device
         h, mv = p["h"], p["mv"]
-        flat = cat.reshape(B, M, -1)
-        actor, move, mvec = flat[..., c["actor"]], flat[..., c["move"]], flat[..., c["move_vec"]]
-        target, switch_in = flat[..., c["target"]], flat[..., c["switch_in"]]
-        links = flat[..., [c["fact_link1"], c["fact_link2"]]]
-        ar = torch.arange(T, device=dev)
+        B, _, D = h.shape
+        actor, move, mvec = fp[:, c["actor"]], fp[:, c["move"]], fp[:, c["move_vec"]]
+        target, switch_in = fp[:, c["target"]], fp[:, c["switch_in"]]
         # the move's properties, matched in the actor's own move list by id and description row (both, so it holds
         # when names are hidden and every id reads 2)
-        match = match_moves(actor, move, mvec, p["mv_id"], p["mv_vec"], p["mv_mask"])          # [B, M, 4]
-        a_hot = (actor - 1).unsqueeze(-1) == ar                                              # [B, M, 12]
-        hot = torch.cat([a_hot, (target - 1).unsqueeze(-1) == ar, (switch_in - 1).unsqueeze(-1) == ar,
-                         (a_hot.unsqueeze(-1) & match.unsqueeze(-2)).reshape(B, M, T * 4)], dim=-1)
-        vals = torch.cat([self.actor(h), self.target(h), self.switch(h), self.props(mv).reshape(B, T * 4, -1)], 1)
-        rows = p["rows"]
-        fhot = ((links.unsqueeze(-1) - 1) == torch.arange(rows.shape[1], device=dev)).any(-2)   # [B, M, Fr]
-        slot = (torch.arange(M, device=dev) >= S).to(torch.long).view(1, M).expand(B, M)
-        sl = [(slot == 0).unsqueeze(-1), (slot == 1).unsqueeze(-1)]
-        e = (self.small(flat, num.reshape(B, M, -1), sl)
-             + torch.bmm(hot.to(vals.dtype), vals)
-             + self.fact(torch.bmm(fhot.to(rows.dtype), rows))
+        # (match_moves on the option rows: the actor's move list read at its token's row)
+        tok = b_of * T
+        ti = tok + (actor - 1).clamp(min=0)
+        match = (p["mv_mask"].reshape(B * T, -1)[ti] & (p["mv_id"].reshape(B * T, -1)[ti] == move.unsqueeze(-1))
+                 & (p["mv_vec"].reshape(B * T, -1)[ti] == mvec.unsqueeze(-1))
+                 & (actor > 0).unsqueeze(-1) & (move > 0).unsqueeze(-1))                    # [P, 4]
+        # token-referenced parts: the actor's, the target's and the switch-in's token rows (none for 0) and the
+        # matched moves' property rows, each read by index from its own projection of the tokens
+        a_ok = (actor >= 1) & (actor <= T)
+        e_tok = (_rows(self.actor(h).reshape(B * T, D), tok + actor - 1, a_ok)
+                 + _rows(self.target(h).reshape(B * T, D), tok + target - 1, (target >= 1) & (target <= T))
+                 + _rows(self.switch(h).reshape(B * T, D), tok + switch_in - 1, (switch_in >= 1) & (switch_in <= T)))
+        # (props has no bias, so props(sum of the matched move rows) = the sum of their props rows)
+        m_ok = match & a_ok.unsqueeze(-1)
+        base = ((tok + actor - 1) * 4).unsqueeze(-1) + torch.arange(4, device=fp.device)
+        e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1))
+        # the linked fact rows (fact_link1/2: 0 none, r + 1 = row r; a row named twice counts once)
+        rows, row_map, Fr = p["rows_p"], p["row_map"], p["Fr"]
+        if Fr:
+            l1, l2 = fp[:, c["fact_link1"]], fp[:, c["fact_link2"]]
+            ok1 = (l1 >= 1) & (l1 <= Fr)
+            ok2 = (l2 >= 1) & (l2 <= Fr) & (l2 != l1)
+            r1 = row_map[(b_of * Fr + l1 - 1).clamp(0, B * Fr - 1)]
+            r2 = row_map[(b_of * Fr + l2 - 1).clamp(0, B * Fr - 1)]
+            e_fact = _rows(rows, r1, ok1 & (r1 >= 0)) + _rows(rows, r2, ok2 & (r2 >= 0))
+        else:
+            e_fact = rows.new_zeros(fp.shape[0], rows.shape[-1])
+        sl = [(~slot_b).unsqueeze(-1), slot_b.unsqueeze(-1)]
+        e = (self.small(fp, nump, sl)
+             + e_tok
+             + self.fact(e_fact)
              + F.embedding(move, p["move_table"]) * self.move_gain
              + self.desc(F.embedding(mvec, p["desc"]))
-             + (p["ctx"] * self.ctx).unsqueeze(1))
-        return self.mlp(self.in_ln(e)).reshape(B, 2, S, -1)
+             + (p["ctx"] * self.ctx).index_select(0, b_of))
+        return self.mlp(self.in_ln(e))
 
     def forward(self, p: dict, cat, num, ix):
-        e = self.embed(p, cat, num).float()                         # [B, 2, S, D]
+        """Only the slot options some joint row names are embedded (each joint row reads its slot-a and slot-b option;
+        an option no row names changes no output); the others' rows of the per-option table stay zero."""
+        B, _, S, C = cat.shape
+        M = 2 * S
+        dev = cat.device
+        ar = torch.arange(S, device=dev)
+        hot_a = ix[..., 0].unsqueeze(-1) == ar                     # [B, N, S] (no row for an index outside 0..S-1)
+        hot_b = ix[..., 1].unsqueeze(-1) == ar
+        used = torch.stack([hot_a.any(1), hot_b.any(1)], dim=1).reshape(B * M)   # [B * 2S]
+        pidx = _which(used, p["pack"])                             # the options to embed
+        b_of = torch.div(pidx, M, rounding_mode="floor")
+        slot_b = (pidx % M) >= S
+        e = self.embed(p, cat.reshape(B * M, C).index_select(0, pidx), num.reshape(B * M, -1).index_select(0, pidx),
+                       b_of, slot_b).float()                       # [P, D]
         with torch.autocast(device_type=e.device.type, enabled=False):   # fp32 from here, whatever the autocast
             e = self.out_ln(e)
-            s = self.score(e)                                      # [B, 2, S, 1]
-            a = torch.cat([s[:, 0], self.u(e[:, 0])], dim=-1)     # [B, S, 1 + r]
-            b = torch.cat([s[:, 1], self.v(e[:, 1])], dim=-1)
-            ga, gb = _select(a, ix[..., 0]), _select(b, ix[..., 1])   # [B, N, 1 + r]
-            inter = (ga[..., 1:] * gb[..., 1:]).sum(-1) / self.rank ** 0.5
-            return soft_cap(ga[..., 0]), soft_cap(gb[..., 0]), soft_cap(inter)
+            # [score | u | v] for every embedded option; slot a keeps u, slot b keeps v
+            suv = torch.cat([self.score(e), torch.where(slot_b.unsqueeze(-1), self.v(e), self.u(e))], dim=-1)
+            tab = e.new_zeros(B * M, suv.shape[-1]).index_copy(0, pidx, suv).reshape(B, 2, S, -1)
+            a, b = tab[:, 0], tab[:, 1]                            # [B, S, 1 + r]
+            ha, hb = hot_a.to(e.dtype), hot_b.to(e.dtype)
+            s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)             # [B, N]: row i's slot-a option's score
+            s2 = torch.bmm(hb, b[..., :1]).squeeze(-1)
+            q = torch.bmm(a[..., 1:], b[..., 1:].transpose(1, 2))  # [B, S, S]: u(slot-a option) . v(slot-b option)
+            inter = (torch.bmm(ha, q) * hb).sum(-1) / self.rank ** 0.5
+            return soft_cap(s1), soft_cap(s2), soft_cap(inter)
 
 
 class PreviewScorer(nn.Module):
@@ -400,14 +489,15 @@ class PreviewScorer(nn.Module):
         z = self.mlp(p["h"] + (p["ctx"] * self.ctx).unsqueeze(1)).float()      # [B, 12, D]
         with torch.autocast(device_type=z.device.type, enabled=False):
             z = self.out_ln(z)
-            per = torch.cat([self.lead(z), self.back(z), self.u(z), self.v(z)], dim=-1)  # [B, 12, 2 + 2r]
-            g = _ref(per, pv)                                       # [B, N, 4, 2 + 2r]
             r = self.rank
-            s1 = g[:, :, 0, 0] + g[:, :, 1, 0]                      # the two leads
-            s2 = g[:, :, 2, 1] + g[:, :, 3, 1]                      # the two brought to the back
-            ua, va = g[:, :, 0, 2:2 + r], g[:, :, 0, 2 + r:]
-            ub, vb = g[:, :, 1, 2:2 + r], g[:, :, 1, 2 + r:]
-            inter = ((ua * vb).sum(-1) + (ub * va).sum(-1)) / (2 * r ** 0.5)
+            hot = _onehot(pv - 1, z.shape[1], z.dtype)              # [B, N, 4, 12] (zero rows for "none")
+            h0, h1, h2, h3 = hot.unbind(2)
+            s1 = torch.bmm(h0 + h1, self.lead(z)).squeeze(-1)       # the two leads' scores, added
+            s2 = torch.bmm(h2 + h3, self.back(z)).squeeze(-1)       # the two brought to the back
+            u, v = self.u(z), self.v(z)                             # [B, 12, r]
+            q = torch.bmm(u, v.transpose(1, 2))                     # q[i, j] = u_i . v_j
+            q = q + q.transpose(1, 2)                               # u_i . v_j + u_j . v_i
+            inter = (torch.bmm(h0, q) * h1).sum(-1) / (2 * r ** 0.5)   # lead 1 with lead 2, both ways
             return soft_cap(s1), soft_cap(s2), soft_cap(inter)
 
 
@@ -498,6 +588,7 @@ class FullNet(nn.Module):
         self.has_pred = True
         self._c = {t: _cols(t) for t in ("move_cat", "hist_act_cat", "fact_cat")}
         self._group_active = _schema()["vocabs"]["fact_group"].index("active")
+        self._link_cols = (_cols("sopt_cat")["fact_link1"], _cols("sopt_cat")["fact_link2"])
 
     # ---- layout ----
     @staticmethod
@@ -511,17 +602,30 @@ class FullNet(nn.Module):
         mc = b["mon_cat"]
         B = mc.shape[0]
         dev = mc.device
+        pack = packs(dev, B)
         # Pokémon: its names and types, the Mega form's, and its history's moves [C7] (one lookup), the description
         # vectors of its item, ability and Mega ability (one lookup), the small columns and the numbers
         both = torch.cat([mc, b["hist_mon_cat"]], dim=-1)
-        x = (self._names(both, "mon")
+        names = self._name_table()
+        x = (self._names(both, "mon", names)
              + torch.einsum("btck,ckd->btd", F.embedding(mc[..., self.mon_desc_cols], desc), self.mon_desc)
              + self.mon_small(mc, b["mon_num"]) + self.hmon_num(None, b["hist_mon_num"]))
         # moves: each through a small network, then an order-free average per Pokémon
+        # A move's embedding reads only its own row (move_cat, move_num), so each distinct row is embedded once and
+        # copied to every place it appears (the same numbers as embedding every row).
         vc, cv = b["move_cat"], self._c["move_cat"]
-        mv = (self._names(vc, "move") + self.move_desc(F.embedding(vc[..., cv["move_vec"]], desc))
-              + self.mv_small(vc, b["move_num"]))
-        mv = self.mv_mlp(self.mv_ln(mv))                            # [B, 12, 4, D]
+        vn = b["move_num"]
+        R = vc.shape[0] * vc.shape[1] * vc.shape[2]
+        uc, un = vc.reshape(R, vc.shape[-1]), vn.reshape(R, vn.shape[-1])
+        rows_of = move_rows(b, find=pack)
+        if rows_of is not None:
+            uc, un = uc.index_select(0, rows_of[0]), un.index_select(0, rows_of[0])   # [U, ...]: the distinct rows
+        mv = (self._names(uc, "move", names) + self.move_desc(F.embedding(uc[:, cv["move_vec"]], desc))
+              + self.mv_small(uc, un))
+        mv = self.mv_mlp(self.mv_ln(mv))                            # [U, D]
+        if rows_of is not None:
+            mv = mv.index_select(0, rows_of[1])
+        mv = mv.reshape(*vc.shape[:3], -1)                         # [B, 12, 4, D]
         mmask = b["move_mask"]
         mw = mmask.unsqueeze(-1).to(mv.dtype)
         x = x + self.mv_pool((mv * mw).sum(2) / mw.sum(2).clamp(min=1.0))
@@ -531,7 +635,7 @@ class FullNet(nn.Module):
         tr = torch.arange(2, device=dev).view(1, 2, 1, 1) == torch.arange(2, device=dev).view(1, 1, 1, 2)
         rr = torch.arange(4, device=dev).view(1, 1, 4, 1) == torch.arange(4, device=dev).view(1, 1, 1, 4)
         where = torch.cat([tr.expand(B, 2, 4, 2), rr.expand(B, 2, 4, 4)], dim=-1)
-        act = self.act_small(ac, b["hist_act_num"], [where]) + self._names(ac, "act") + turn.unsqueeze(2)
+        act = self.act_small(ac, b["hist_act_num"], [where]) + self._names(ac, "act", names) + turn.unsqueeze(2)
         act = act.reshape(B, 8, -1)
         actor = ac[..., ca["act_actor"]].reshape(B, 8)
         a_hot = ((actor.unsqueeze(1) - 1) == torch.arange(N_TOKENS, device=dev).view(1, -1, 1))
@@ -542,23 +646,45 @@ class FullNet(nn.Module):
              + self.act_to_field(act.sum(1)))
         f = self.field_ln(f).unsqueeze(1)                               # [B, 1, D]
         # fact rows (width Df), then fact tokens by group
+        # Only the rows something reads are embedded: the rows pooled into a fact token and the rows an option's
+        # fact link names (in either head); a row nothing reads changes no output.
         fc, cf = b["fact_cat"], self._c["fact_cat"]
-        ar = torch.arange(N_TOKENS, device=dev)
-        at_hot = torch.cat([(fc[..., cf["attacker"]] - 1).unsqueeze(-1) == ar,
-                            (fc[..., cf["target"]] - 1).unsqueeze(-1) == ar], dim=-1)      # [B, Fr, 24]
-        who = torch.cat([self.fact_att(x), self.fact_tgt(x)], dim=1)                       # [B, 24, Df]
-        rows = (self.fact_small(fc, b["fact_num"])
-                + F.embedding(fc[..., cf["move"]], self.fact_move(self._move_table()))
-                + F.embedding(fc[..., cf["move_vec"]], self.fact_desc(desc))
-                + torch.bmm(at_hot.to(who.dtype), who))
-        rows = self.fact_mlp(self.fact_ln(rows))                         # [B, Fr, Df]
+        Fr = fc.shape[1]
+        T, K = N_TOKENS, N_FACT_TOKENS
         grp = fc[..., cf["group"]]
         theirs = fc[..., cf["attacker"]] > 6                              # an opponent's Pokémon attacks
-        slot = torch.where((grp == self._group_active) & theirs, torch.full_like(grp, N_FACT_TOKENS - 1), grp - 1)
-        f_hot = ((slot.unsqueeze(1) == torch.arange(N_FACT_TOKENS, device=dev).view(1, -1, 1))
-                 & b["fact_mask"].unsqueeze(1) & (grp > 0).unsqueeze(1))             # [B, 7, Fr]
-        cnt = f_hot.sum(-1, keepdim=True).to(rows.dtype)
-        pooled = torch.bmm(f_hot.to(rows.dtype), rows) / cnt.clamp(min=1.0)
+        slot = torch.where((grp == self._group_active) & theirs, torch.full_like(grp, K - 1), grp - 1)
+        pool_ok = b["fact_mask"] & (grp > 0) & (slot < K)                # the rows pooled into fact token `slot`
+        need = pool_ok
+        links = [b[k][..., [self._link_cols[0], self._link_cols[1]]].reshape(B, -1)
+                 for k in ("sopt_cat", "o_sopt_cat") if k in b]
+        if links and Fr:
+            ln = torch.cat(links, dim=1)                                    # [B, L]: 0 none, r + 1 = row r
+            mark = torch.zeros(B, Fr + 1, dtype=torch.uint8, device=dev).scatter_(
+                1, torch.where((ln >= 1) & (ln <= Fr), ln - 1, torch.full_like(ln, Fr)), 1)
+            need = need | (mark[:, :Fr] > 0)
+        fidx = _which(need, pack)                                           # [Pf]
+        row_map = torch.full((B * Fr,), -1, dtype=torch.long, device=dev)
+        row_map[fidx] = torch.arange(fidx.shape[0], device=dev)
+        fb = torch.div(fidx, Fr, rounding_mode="floor") if Fr else fidx
+        fcp = fc.reshape(B * Fr, fc.shape[-1]).index_select(0, fidx)       # [Pf, C]
+        att, tgt = fcp[:, cf["attacker"]], fcp[:, cf["target"]]
+        who = torch.cat([self.fact_att(x), self.fact_tgt(x)], dim=1).reshape(B * 2 * T, -1)   # [B * 24, Df]
+        fnum = b["fact_num"]
+        rows = (self.fact_small(fcp, fnum.reshape(B * Fr, fnum.shape[-1]).index_select(0, fidx))
+                + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()))
+                + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc))
+                + (_rows(who, fb * 2 * T + att - 1, (att >= 1) & (att <= T))
+                   + _rows(who, fb * 2 * T + T + tgt - 1, (tgt >= 1) & (tgt <= T))))
+        rows = self.fact_mlp(self.fact_ln(rows))                         # [Pf, Df]
+        # fact tokens: the mean of each group's rows (summed in fp32), and the count of rows
+        key = torch.where(pool_ok.reshape(-1).index_select(0, fidx), fb * K + slot.reshape(-1).index_select(0, fidx),
+                          torch.full_like(fb, B * K))
+        acc = torch.zeros(B * K + 1, rows.shape[-1], dtype=torch.float32, device=dev).index_add(0, key, rows.float())
+        cnt = torch.zeros(B * K + 1, dtype=torch.float32, device=dev).index_add(
+            0, key, torch.ones(key.shape[0], dtype=torch.float32, device=dev))[:B * K].view(B, K, 1)
+        pooled = (acc[:B * K].view(B, K, -1) / cnt.clamp(min=1.0)).to(rows.dtype)
+        cnt = cnt.to(rows.dtype)
         ft = self.ftok_ln(self.ftok_lin(pooled) + self.ftok_type + torch.log1p(cnt) * self.ftok_count)
         # transformer over 12 + 1 + 7 tokens
         z = torch.cat([x, f, ft], dim=1)
@@ -569,13 +695,24 @@ class FullNet(nn.Module):
         ctx = self.ctx_proj(torch.cat([h[:, :6].mean(1), h[:, 6:].mean(1), z[:, N_TOKENS],
                                        z[:, N_TOKENS + 1:].mean(1)], dim=-1))
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
-                "rows": rows, "ctx": ctx, "desc": desc, "move_table": self._move_table()}
+                "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
+                "move_table": self._move_table()}
 
-    def _names(self, cat: torch.Tensor, key: str) -> torch.Tensor:
-        """Sum over the named columns (MON_NAMES / MOVE_NAMES / ACT_NAMES) of name embedding x that column's gain."""
-        idx = cat[..., getattr(self, f"{key}_cols")] + getattr(self, f"{key}_off")
-        e = F.embedding(idx, self.names.weight)                    # [..., n, D]
-        return (e * self.gain[getattr(self, f"{key}_gain")]).sum(-2)
+    def _name_table(self) -> torch.Tensor:
+        """[G * V, D]: row g * V + i = name embedding i x gain g (every gain times every name row), fp32."""
+        W = self.names.weight
+        return (W.unsqueeze(0) * self.gain.unsqueeze(1)).reshape(-1, W.shape[1])
+
+    def _names(self, cat: torch.Tensor, key: str, table: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Sum over the named columns (MON_NAMES / MOVE_NAMES / ACT_NAMES) of name embedding x that column's gain:
+        one summing lookup (embedding_bag) in the gain-scaled table, so the [..., n, D] products are never stored."""
+        if table is None:
+            table = self._name_table()
+        V = self.names.weight.shape[0]
+        idx = cat[..., getattr(self, f"{key}_cols")] + getattr(self, f"{key}_off") + getattr(self, f"{key}_gain") * V
+        with torch.autocast(device_type=idx.device.type, enabled=False):   # fp32, as the products were
+            e = F.embedding_bag(idx.reshape(-1, idx.shape[-1]), table, mode="sum")
+        return e.reshape(*idx.shape[:-1], table.shape[1])
 
     def _move_table(self) -> torch.Tensor:
         o = self.offsets["moves"]
@@ -583,19 +720,32 @@ class FullNet(nn.Module):
 
     # ---- heads ----
     @staticmethod
-    def _choose(preview, t, p):
-        pre = preview.unsqueeze(-1)
-        return tuple(torch.where(pre, pp, tt).float() for tt, pp in zip(t, p))
+    def _parts(turn, preview, b, p, cat, num, ix, pv):
+        """The turn scorer's parts, with the team-preview positions' rows replaced by the preview scorer's. The
+        preview scorer runs on the preview positions only (its rows for other positions were never used)."""
+        t = turn(p, cat, num, ix)
+        if not p["pack"]:   # every row: the preview scorer's rows where the position is a team preview
+            q = preview(p, pv)
+            pre = b["preview"].unsqueeze(-1)
+            return tuple(torch.where(pre, qq, tt).float() for tt, qq in zip(t, q))
+        pre = p.get("pre_idx")
+        if pre is None:
+            pre = p["pre_idx"] = b["preview"].nonzero().squeeze(1)      # (one host sync per forward)
+        if pre.shape[0] == 0:
+            # no team-preview position: every preview output is unused; run it on one row at weight zero so its
+            # parameters still get their (zero) gradients, as when it ran on every row
+            q = preview({"h": p["h"][:1], "ctx": p["ctx"][:1]}, pv[:1])
+            return tuple(tt.float() + 0.0 * qq.sum() for tt, qq in zip(t, q))
+        q = preview({"h": p["h"].index_select(0, pre), "ctx": p["ctx"].index_select(0, pre)}, pv.index_select(0, pre))
+        return tuple(tt.float().index_copy(0, pre, qq.float()) for tt, qq in zip(t, q))
 
     def _policy_parts(self, b, p):
-        t = self.policy(p, b["sopt_cat"], b["sopt_num"], b["joint"])
-        q = self.preview_head(p, b["preview_opt"])
-        return self._choose(b["preview"], t, q)
+        return self._parts(self.policy, self.preview_head, b, p, b["sopt_cat"], b["sopt_num"], b["joint"],
+                           b["preview_opt"])
 
     def _pred_parts(self, b, p):
-        t = self.pred_turn(p, b["o_sopt_cat"], b["o_sopt_num"], b["o_joint"])
-        q = self.pred_preview(p, b["o_preview_opt"])
-        return self._choose(b["preview"], t, q)
+        return self._parts(self.pred_turn, self.pred_preview, b, p, b["o_sopt_cat"], b["o_sopt_num"], b["o_joint"],
+                           b["o_preview_opt"])
 
     @staticmethod
     def _mask(parts, mask):

@@ -24,6 +24,9 @@ What is faster (none of it changes a number the reference computes, except where
     was tried first and dropped: its rounding differs in the last bits, which on the full model took fast vs reference
     to 9.2e-5 in the outputs at full precision (dev run, 10 updates), three times the GPU's own drift and close to
     5.14's 1e-4. On the CPU the reference's own Adam is kept unchanged.
+  - FullNet batches: each minibatch's distinct move rows (vespasian.model5.net.unique_move_rows) are found on the CPU
+    from the rollout's CPU copy and handed to the model with the minibatch, so the model does not stop the GPU to find
+    them (the model embeds each distinct move row once; same numbers).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import torch
 
+from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
                                  VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout)
@@ -51,6 +55,14 @@ def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
     coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
     torch._foreach_mul_(grads, coef.to(grads[0].device))
     return total
+
+
+def _cpu_move_rows(batch):
+    """(move_cat, move_num) of a FullNet batch held on the CPU, else None (another model's batch, or already on a
+    device: the model then finds the distinct move rows itself)."""
+    if not isinstance(batch, dict) or "move_cat" not in batch or batch["move_cat"].device.type != "cpu":
+        return None
+    return batch["move_cat"], batch["move_num"]
 
 
 class FastPPOTrainer(PPOTrainer):
@@ -131,7 +143,9 @@ class FastPPOTrainer(PPOTrainer):
         if measure_share:
             idx = torch.randperm(n, generator=self.gen)[:MINIBATCH].to(dev)
             grad_share = self._measure_share(batch, t, idx)
-        perms = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)]).to(dev)
+        perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
+        perms = perms_cpu.to(dev)
+        moves = _cpu_move_rows(rollout.batch)
 
         self._snapshot()
         self.model.train()
@@ -144,6 +158,10 @@ class FastPPOTrainer(PPOTrainer):
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH]
                 mb = batch.index(idx)
+                if moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
+                    ic = perms_cpu[pass_no, start:start + MINIBATCH]
+                    mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
+                    mb[MOVE_FIRST], mb[MOVE_INV] = mv_first.to(dev), mv_inv.to(dev)
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
