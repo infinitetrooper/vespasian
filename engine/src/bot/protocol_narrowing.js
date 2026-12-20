@@ -23,8 +23,10 @@
 //     committed at the end of the turn unless the turn's lines from its first move action on show a move-order
 //     effect. The training path reads the two actions' priorities from Showdown's queue; the bot works them out
 //     from the moves and what it knows of the two Pokémon (actionPriority below: the move's priority and every
-//     priority change the format's Pokémon can have). When the first Pokémon could not move and is the opponent's,
-//     its move is not shown and the observation is not made (counted in ordersUnknown).
+//     priority change the format's Pokémon can have). The first Pokémon's move is the one its action's own move line
+//     names (any tag), read when the action ends, so a move shown right after another opening line (Stance Change,
+//     confusion, waking up) counts as shown. When the first Pokémon could not move and is the opponent's, its move is
+//     not shown and the observation is not made (counted in ordersUnknown).
 // An error is counted and the observation skipped, as in InGameNarrowing (it never stops the game).
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
@@ -220,9 +222,10 @@ class ProtocolNarrowing {
 			const hSlot = hiddenFirst ? slot : ySlot;
 			const mSlot = hiddenFirst ? ySlot : slot;
 			const hiddenIndex = hiddenFirst ? ev.k : yCtx.k;
+			const aFraction = this.fraction.get(slot) || 0;
 			this.pendingOrder.push({ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
 				yHint: ySlot.slice(0, 2) === this.viewer ? this.ownMoves.get(ySlot) || null : null,
-				aPrio: aMove ? actionPriority(aCtx, aMove, this.fraction.get(slot) || 0) : null, hiddenFirst, input,
+				aPrio: aMove ? actionPriority(aCtx, aMove, aFraction) : null, aCtx, aFraction, first: pend, hiddenFirst, input,
 				hiddenIndex, hSlot, mSlot});
 		}
 	}
@@ -232,9 +235,27 @@ class ProtocolNarrowing {
 		if (!pend) return;
 		this.pend = null;
 		const act = parseAction(pend.lines);
+		this._shownFirstMove(pend, act);
 		const valid = this._validMove(pend, act);
 		this._orders(pend, valid);
 		this._hits(pend, act, valid);
+	}
+
+	/**
+	 * The action's own move line (the first naming this Pokémon, any tag) gives its move when the action's opening line
+	 * did not (Stance Change, confusion, waking up open it): the order pairs it moved first in get that move.
+	 */
+	_shownFirstMove(pend, act) {
+		if (pend.aMove) return;
+		const own = act.moves.find(m => m.slot === pend.slot);
+		const mv = own ? DEX.moves.get(own.move) : null;
+		if (!mv || !mv.exists) return;
+		pend.aMove = mv.id;
+		for (const o of this.pendingOrder) {
+			if (o.first !== pend || o.aMove) continue;
+			o.aMove = mv.id;
+			o.aPrio = actionPriority(o.aCtx, mv.id, o.aFraction);
+		}
 	}
 
 	_validMove(pend, act) {

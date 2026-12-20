@@ -144,6 +144,19 @@ test('server games played again in the engine: the bot\'s own Pokémon encored b
 	assert.equal(r.identical, r.positions, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
 });
 
+test('the first mover\'s move is read from its action\'s own move line, after an opening line (Stance Change): identical', () => {
+	// 8.4c part seed 802945126 (generator teams), game 56: p1b Aegislash's action opens with Stance Change
+	// (|-formechange|) and then shows Poltergeist, before p2a Grimmsnarl moves. Training observes that order pair (the
+	// move was shown); the bot read the first mover's move only from the action's opening line and dropped the pair
+	// (ordersUnknown). Rule: the first mover's move is its action's own move line (confusion and waking up open an
+	// action the same way).
+	const H = require('../src/harness/bot_inputs');
+	const L = require('./fixtures/bot-server/stance-change.logged.json');
+	const r = H.compareEngineGames({logged: {seed: L.seed, teams: L.teams, choices: L.choices}, noise: true});
+	assert.ok(r.positions >= 20 && !r.replayErrors, JSON.stringify({positions: r.positions, replayErrors: r.replayErrors}));
+	assert.equal(r.identical, r.positions, JSON.stringify({byCause: r.byCause, differences: r.differences.slice(0, 3)}, null, 1));
+});
+
 test('a logged charging move (second turn) replays in the index form the player sent', () => {
 	// Showdown logs 'move electroshot' for the locked second turn; replayed as text it is refused ('needs a target'),
 	// so 8.4a would lose the rest of the game. The index form is accepted.
