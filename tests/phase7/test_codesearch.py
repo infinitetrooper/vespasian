@@ -91,3 +91,25 @@ def test_the_command_line():
                        text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "no keep-awake, notification or backup code found" in p.stdout
+
+
+def test_reviewed_non_calls_are_exempt_only_on_their_own_line(tmp_path):
+    """Found by the 2026-12-20 hunt: Phase 8's bot code names Showdown chat commands (the set "say", ...) and has a
+    --chat-win-chance help text starting "say '...'": the `say` pattern (a program name right after a quote) hits
+    both, though neither runs the macOS `say` program. codesearch.REVIEWED lists such lines by path and exact text,
+    each with a reason; the patterns are unchanged, the same text on another path or line is still a hit, and every
+    entry must still match a line in the project (no stale exemptions)."""
+    from vespasian.ops import codesearch
+
+    assert codesearch.REVIEWED and all(isinstance(why, str) and why for why in codesearch.REVIEWED.values())
+    raw = codesearch.search(ROOT, reviewed={})
+    assert {(h["path"], h["text"]) for h in raw} == set(codesearch.REVIEWED)
+    (path, text), = [k for k in codesearch.REVIEWED if k[0] == "vespasian/bot/leaks.py"]
+    p = tmp_path / path
+    p.parent.mkdir(parents=True)
+    p.write_text(text + "\nsubprocess.run(['say', 'done'])\n")
+    hits = codesearch.search(tmp_path)
+    assert [(h["path"], h["line"]) for h in hits] == [(path, 2)]
+    q = tmp_path / "vespasian" / "bot" / "other.py"
+    q.write_text(text + "\n")
+    assert [(h["path"], h["line"]) for h in codesearch.search(tmp_path)] == [(path, 2), ("vespasian/bot/other.py", 1)]

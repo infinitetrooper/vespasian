@@ -135,7 +135,7 @@ New product code is in `vespasian/ops/` (Python). Phase 6's `vespasian/league/lo
 | `throughput.py` | 7.6 | `ThroughputAlert(alert, ...)` with `sample(t, decisions_total, training)`, `state()` |
 | `audit.py` | 7.11 | `CachingOff`, `CachingNotBuilt`, `caching_state(cfg)`, `cache_code_files(root)`, `loaded_cache_modules()`, `assert_no_cache(cfg, root)`, `load_cache()` (always refuses), `status_line(cfg)` |
 | `alerts.py` | 7.5 | `FORMAT`, `KINDS`, `STOPS`, `write_alert(dir, kind, message, **data)`, `read_alerts(dir)`, `DiscardMonitor(dir).check(finished, discarded)` |
-| `codesearch.py` | 7.5b | `CATEGORIES`, `SCOPE`, `search(root)`; `python -m vespasian.ops.codesearch [ROOT]` |
+| `codesearch.py` | 7.5b | `CATEGORIES`, `SCOPE`, `REVIEWED` (lines reviewed as not running a named program, by path and exact text), `search(root)`; `python -m vespasian.ops.codesearch [ROOT]` |
 | `status.py` | 7.5, 7.8b | `ITEMS`, `status(run_dir)`, `render(d)`; `python -m vespasian.ops.status RUN_DIR [--json]` |
 | `monitor.py` | 7.8 | `SERIES`, `STEP_KEY`, `Metrics(run_dir, session).log(series, step, value)`, `read_series`, `gaps`, `Sampler(...)`.tick(), `start_record(run_dir, cfg, actual)`, `judge_7_8(run_dir, run_s)` |
 | `launchd.py` + `tools/launchd/com.vespasian.supervisor.plist` | 7.10 | `LABEL`, `PLIST`, `main_root()`, `plist_dict(root, run_dir)`, `write`, `lint`, `install_command`; `python -m vespasian.ops.launchd [--check]` |

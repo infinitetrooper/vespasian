@@ -108,13 +108,20 @@ def _read_json(p: Path):
 
 
 def _rel(run_dir: Path, p) -> str:
+    """A league record's path relative to the run folder. The loop writes str(run_dir / "versions" / ...), so with a
+    relative run folder the path is relative to the working folder it ran in (not to the run folder): try it as
+    written, then resolved against the working folder; a path that is neither is taken as already run-relative."""
     p = Path(p)
+    try:
+        return p.relative_to(run_dir).as_posix()
+    except ValueError:
+        pass
     if p.is_absolute():
-        try:
-            return p.relative_to(run_dir).as_posix()
-        except ValueError:
-            return p.resolve().relative_to(run_dir.resolve()).as_posix()
-    return p.as_posix()
+        return p.resolve().relative_to(run_dir.resolve()).as_posix()
+    try:
+        return p.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return p.as_posix()
 
 
 def _files(run_dir: Path) -> list:

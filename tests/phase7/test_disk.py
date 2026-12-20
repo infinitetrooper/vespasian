@@ -246,3 +246,20 @@ def test_a_missing_promoted_version_shows_in_expected_files(tmp_path):
     (rd / "versions" / "V4.pt").unlink()
     exp = disk.expected_files(rd)
     assert "versions/V4.pt" in exp and exp == keep
+
+
+def test_retention_reads_version_paths_the_loop_wrote_relative_to_its_working_folder(tmp_path, monkeypatch):
+    """The loop records each version's path as str(run_dir / "versions" / ...), so a run started with a relative run
+    folder (as verify does, under runs/) holds paths relative to the working folder, not to the run folder. Found by
+    the 2026-12-20 hunt: 7.7a failed on every round whose output folder was under runs/. expected_files must still
+    list versions/V<n>.pt, whether it is given the run folder as written or as an absolute path."""
+    from vespasian.ops import disk
+
+    monkeypatch.chdir(tmp_path)
+    rd = Path("runs") / "phase-7" / "x" / "run"
+    keep = _simulated_run(rd)
+    league = json.loads((rd / "league.json").read_text())
+    assert league["records"][0]["path"] == "runs/phase-7/x/run/versions/V0.pt"
+    assert disk.expected_files(rd) == keep
+    assert disk.expected_files(rd.resolve()) == keep
+    assert disk.prune(rd)["deleted"] and {str(p.relative_to(rd)) for p in rd.rglob("*") if p.is_file()} == keep

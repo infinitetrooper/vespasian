@@ -4,7 +4,10 @@
     CATEGORIES   {"keep_awake": [regex, ...], "notification": [...], "backup": [...]} (case-sensitive, word boundaries)
     SCOPE        product code only (not tests, docs, node_modules, .venv, runs, caches, build output) and not this
                  file, which holds the patterns
-    search(root, scope=SCOPE) -> [{"category", "path", "line", "text"}]   one hit per category per line, sorted
+    REVIEWED     {(path, exact stripped line): reason}: lines reviewed as not running a program the patterns name
+                 (the patterns stay as they are; the same text on another path or line is still a hit)
+    search(root, scope=SCOPE, reviewed=REVIEWED) -> [{"category", "path", "line", "text"}]   one hit per category
+                 per line, sorted
     python -m vespasian.ops.codesearch [ROOT]   prints the hits, exits 1 if any
 Reading power settings (`pmset -g`) and reading the thermal state (osascript) are not hits; neither is the word
 "backup" in prose.
@@ -45,6 +48,14 @@ CATEGORIES = {
 }
 _COMPILED = {c: [re.compile(p) for p in ps] for c, ps in CATEGORIES.items()}
 
+# Reviewed 2026-12-20 (hunt finding on 7.5b): Showdown chat words in Phase 8's bot, not the macOS `say` program.
+REVIEWED = {
+    ("vespasian/bot/__main__.py", 'lv.add_argument("--chat-win-chance", action="store_true", help="say \'I think I win X%%\' (off by default)")'):
+        "argparse help text (prose): the bot's opt-in Showdown chat line; nothing is spoken or shown on the Mac",
+    ("vespasian/bot/leaks.py", 'CHAT_COMMANDS = {"msg", "pm", "w", "whisper", "tell", "r", "reply", "me", "mee", "say", "msgroom", "wall", "announce",'):
+        "the names of Showdown chat commands the leak filter screens in the bot's outgoing messages (data)",
+}
+
 SCOPE = ("vespasian", "engine/src", "engine/tools", "calc/*/src", "encoder", "tools")
 SKIP_DIRS = {"node_modules", ".venv", "venv", "runs", ".cache", "target", "__pycache__", ".git", "tests", "dist"}
 EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".ts", ".rs", ".sh", ".zsh", ".bash", ".plist", ".toml"}
@@ -74,7 +85,8 @@ def _files(root: Path, scope):
                 yield p, rel.as_posix()
 
 
-def search(root, scope=SCOPE) -> list:
+def search(root, scope=SCOPE, reviewed=None) -> list:
+    reviewed = REVIEWED if reviewed is None else reviewed
     root = Path(root)
     hits = []
     for p, rel in _files(root, scope):
@@ -85,6 +97,8 @@ def search(root, scope=SCOPE) -> list:
         except OSError:
             continue
         for n, text in enumerate(lines, 1):
+            if (rel, text.strip()) in reviewed:
+                continue
             for cat, pats in _COMPILED.items():
                 if any(rx.search(text) for rx in pats):
                     hits.append({"category": cat, "path": rel, "line": n, "text": text.strip()})
