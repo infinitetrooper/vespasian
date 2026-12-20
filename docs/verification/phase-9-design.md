@@ -54,7 +54,7 @@ said here.
 | 9.8 Learning on the full pool | the final evaluation | ≥ 70% vs random (1,000 games, trimmed) | |
 | 9.9 Projection | the soak's counters | games/day, checks/day, time per check, rating + top-choice games per promotion, draw and cap rate, disk/day stated | |
 | 9.10 Clean start | `python -m vespasian.ops.cleanstart` after cleanup | as the plan | Run after cleanup; prints JSON, writes nothing (like the other phases' exit checks). |
-| 9.11 Runs as the rules chose | the configuration, the start record, the workers' build hashes | field by field | |
+| 9.11 Runs as the rules chose | the configuration, the start record, each worker's readback (`soak/worker-readback.json`: format id from running battles, calculator build, manifest check, non-Rust damage calls, Smogon's calculator) | field by field | |
 | 9.12 Cached facts | the configuration and the cache audit | caching off: said, no cache code loaded | |
 | **6.8** | league.json of the soak (`loop.judge_6_8`) | ≥ 3 promotions (V1–V3), complete records, versions without gaps or duplicates, V3 above V0 against random; plus 6.11's optimiser state after every promotion | **Measured on the whole 8-h soak at the real K on the full pool** (user decision), instead of ≤ 3 h at a 15-minute K on the top 25. See question 1. |
 | **6.6a** | the soak's checks and records | every snapshot's two yardsticks, 1,000 games each, trimmed; top-choice games for every promoted version | |
@@ -92,6 +92,15 @@ phase-9").
 pass marks. The ≤ 3 h length, the reduced pool and the 15-minute K described how to get 3 promotions quickly in a
 separate run; the soak runs the real K and the full pool, so the promotions come at about hours 2, 4 and 6.
 
+### The extension for 6.8
+
+At 8 h the watcher does not stop the run. It copies `league.json` to `soak/league-8h.json` and the newest valid
+rolling checkpoint to `soak/at-8h/rolling`, then keeps sampling until V3 is in the league or 2 more gate checks have
+finished (or another 8 h passed: a stalled run), and stops the supervisor. `summary.json` records `ended_at_8h` and
+`extension` {checks_at_8h, checks_added, ended_because: v3 | cap | time | run_exited_N, extension_s}. The analysis cuts
+everything 9.x reads at the mark (`soak.first_window`); 9.8 evaluates the 8-hour checkpoint copy; 6.8 reads the whole
+league and names the cap when it fails there. No kill happens in the extension.
+
 ### Kills and timing interplay
 
 - The Node-worker kill is in gate check 1 (training is paused: no effect on 9.2's training-time rates; the copy is
@@ -122,5 +131,7 @@ checks it judges re-run with it.
 
 1. **6.8 needs 3 promotions inside the 8-h soak.** At the real K (about 2 h of training per check) the soak reaches
    about 3 gate checks, so 6.8 and 6.13d pass only if all three promote. Early in training that is likely, but not
-   certain; a miss fails 6.8 and costs a full 8-h soak attempt. Built: judged on the 8-h soak as is. Alternative: let
-   the same run continue past 8 h until V3 or one more check (9.x still judged on the first 8 h).
+   certain; a miss fails 6.8 and costs a full 8-h soak attempt. **Decided 2026-12-21 (orchestrator, overnight on the
+   user's instruction; decisions.md "The soak runs on until V3 for 6.8")**: the same run continues past 8 h until V3,
+   at most 2 further gate checks; 9.x, 7.2 and 7.8a are judged on the first 8 h only; 6.8 and riders on the whole run.
+   See "The extension for 6.8".

@@ -22,6 +22,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -179,20 +180,88 @@ def _append(path: Path, obj: dict) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- the soak
+READBACK_DIR = "worker-readback"
+
+
+def supervisor_env(out_dir) -> dict:
+    """The supervisor's environment: every Node worker of the run inherits VESPASIAN_READBACK_DIR through the bridge
+    and writes its readback there (engine/src/readback.js, check 9.11)."""
+    env = dict(os.environ)
+    env["VESPASIAN_READBACK_DIR"] = str(Path(out_dir) / READBACK_DIR)
+    return env
+
+
+def write_readback(out_dir) -> list | None:
+    """out/worker-readback.json: the workers' readback files merged per slot (soak.aggregate_readback)."""
+    from vespasian.ops import soak
+
+    out = Path(out_dir)
+    agg = soak.aggregate_readback(out / READBACK_DIR)
+    if agg is not None:
+        (out / "worker-readback.json").write_text(json.dumps(agg, indent=1))
+    return agg
+
+
+def extension_decision(league: dict, *, checks_at_8h: int, until_version: int, max_checks: int) -> str | None:
+    """Whether the soak's extension (orchestrator decision 2026-12-21) ends: "v3" once version `until_version` is in
+    the league, "cap" once `max_checks` gate checks were finished after the 8-hour mark without it, None: go on."""
+    if any(int(r.get("version", -1)) >= int(until_version) for r in league.get("records") or []):
+        return "v3"
+    if len(league.get("checks") or []) >= int(checks_at_8h) + int(max_checks):
+        return "cap"
+    return None
+
+
+def _league(run_dir: Path) -> dict:
+    try:
+        return json.loads((Path(run_dir) / "league.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def mark_8h(out: Path, rd: Path) -> dict:
+    """The run's state at the 8-hour mark, kept for the checks judged on the first 8 h: league.json as league-8h.json
+    (9.7, 9.9) and the newest valid rolling checkpoint as at-8h/rolling (9.8's final evaluation)."""
+    from vespasian.ops.ckpt import RollingStore
+
+    lg = _league(rd)
+    (out / "league-8h.json").write_text(json.dumps(lg))
+    dst = out / "at-8h" / "rolling"
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True)
+    seq = None
+    for v in RollingStore(rd / "rolling").valid():
+        pt = Path(v["path"])
+        try:
+            shutil.copy2(pt, dst / pt.name)
+            shutil.copy2(pt.with_suffix(".json"), dst / pt.with_suffix(".json").name)
+        except OSError:
+            continue
+        seq = int(pt.stem.split("-")[1])
+        break
+    return {"ran": False, "checks_at_8h": len(lg.get("checks") or []), "rolling_seq_at_8h": seq}
+
+
 def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_at_s: float, seed: int,
              save_dir=None, kinds=("node_worker", "trainer"), final_pairs: int = 500, final: bool = True,
-             record_pid=None, progress=None, clock=time.time) -> dict:
+             record_pid=None, progress=None, clock=time.time, extend_until_version: int | None = None,
+             extend_max_checks: int = 2, extend_max_s: float | None = None) -> dict:
+    """extend_until_version (6.8 at the real K; orchestrator decision 2026-12-21): at soak_s the run is not stopped;
+    its state is kept (mark_8h) and it goes on until that version appears or extend_max_checks more gate checks are
+    finished (or extend_max_s more seconds, default soak_s, pass: a stalled run). Kills happen inside soak_s only."""
     from vespasian.ops import runcfg
 
     out = Path(out_dir)
     rd = out / "run"
     rd.mkdir(parents=True, exist_ok=True)
     runcfg.write(rd / "run-config.json", cfg)
-    for name in ("samples.jsonl", "kills.jsonl"):
+    for name in ("samples.jsonl", "kills.jsonl", "league-8h.json"):
         (out / name).unlink(missing_ok=True)
+    shutil.rmtree(out / "at-8h", ignore_errors=True)
     run_args = ["--witness"] + (["--save-before-gate", str(save_dir)] if save_dir is not None else [])
+    shutil.rmtree(out / READBACK_DIR, ignore_errors=True)
     sup = subprocess.Popen([PY, "-m", "vespasian.ops.supervisor", str(rd), "--", *run_args], cwd=ROOT,
-                           stdout=open(out / "supervisor.stdout.log", "w"),
+                           env=supervisor_env(out), stdout=open(out / "supervisor.stdout.log", "w"),
                            stderr=open(out / "supervisor.stderr.log", "w"))
     if record_pid:
         record_pid(sup.pid, "phase-9 soak supervisor")
@@ -203,6 +272,9 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
     kills: list = []
     next_sample = t0
     ended = None
+    ended_at_8h = None
+    ext = None
+    ext_max = float(soak_s if extend_max_s is None else extend_max_s)
     say = progress or (lambda msg: None)
     try:
         while True:
@@ -210,10 +282,31 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
             el = now - t0
             if sup.poll() is not None:
                 ended = f"run_exited_{sup.returncode}"
+                if ext is not None:
+                    ext["ended_because"] = ended
                 break
-            if el >= soak_s:
-                ended = "stopped_by_watcher"
-                break
+            if el >= soak_s and ext is None:
+                if extend_until_version is None:
+                    ended = "stopped_by_watcher"
+                    break
+                ended_at_8h = "running"
+                ext = mark_8h(out, rd)
+                say(f"soak end ({el / 3600:.2f} h): the run goes on until V{extend_until_version} or "
+                    f"{extend_max_checks} more gate checks (now {ext['checks_at_8h']})")
+            if ext is not None:
+                lg = _league(rd)
+                why = extension_decision(lg, checks_at_8h=ext["checks_at_8h"], until_version=extend_until_version,
+                                         max_checks=extend_max_checks)
+                if why is None and el >= soak_s + ext_max:
+                    why = "time"
+                if why is None:
+                    ext["ran"] = True
+                else:
+                    ext.update(ended_because=why, checks_added=len(lg.get("checks") or []) - ext["checks_at_8h"],
+                               extension_s=round(el - soak_s, 3))
+                    ended = "stopped_by_watcher"
+                    say(f"extension ended ({why}) after {ext['checks_added']} more gate checks")
+                    break
             hb = _hb(rd, now)
             roles = _roles(rd)
             if now >= next_sample:
@@ -221,7 +314,7 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
                 next_sample += every_s
                 say(f"soak {el / 3600:.2f} h: phase {(hb or {}).get('phase')}, updates {(hb or {}).get('updates')}")
             saved_exists = save_dir is not None and (Path(save_dir) / "saved-copy.json").exists()
-            for kind in plan.kinds:
+            for kind in (plan.kinds if el < soak_s else ()):
                 if plan.due(kind, elapsed_s=el, hb=hb, roles=roles, saved_exists=saved_exists):
                     k = _kill(kind, rd, sup, hb, roles, rng, now, t0)
                     plan.done.add(kind)
@@ -253,11 +346,18 @@ def run_soak(out_dir, cfg: dict, *, soak_s: float, every_s: float, trainer_kill_
         k.update(ok=False, error="no recovery before the soak ended")
         kills.append(k)
         _append(out / "kills.jsonl", k)
+    write_readback(out)
     summary = {"ended": ended, "soak_s": soak_s, "every_s": every_s, "t0": t0, "t_end": float(clock()),
                "kills": [k["kind"] for k in kills], "supervisor_exit": sup.returncode, "seed": seed}
+    if ext is not None:
+        ext.setdefault("ended_because", ended)
+        ext.setdefault("checks_added", len(_league(rd).get("checks") or []) - ext["checks_at_8h"])
+        summary.update(ended_at_8h=ended_at_8h, extension=ext, until_version=extend_until_version,
+                       extend_max_checks=extend_max_checks)
     if final:
         try:
-            fe = final_eval(rd, cfg, pairs=final_pairs)
+            at8 = out / "at-8h" / "rolling"
+            fe = final_eval(rd, cfg, pairs=final_pairs, rolling_dir=at8 if ext is not None else None)
         except Exception as e:  # noqa: BLE001  (9.8 then reads "final evaluation missing"; the error is kept)
             fe = None
             summary["final_eval_error"] = f"{type(e).__name__}: {e}"
@@ -281,7 +381,8 @@ def _kill(kind: str, rd: Path, sup, hb: dict, roles: dict, rng, now: float, t0: 
 
 
 # ---------------------------------------------------------------------------------------------- 9.8
-def final_eval(run_dir, cfg: dict, *, pairs: int = 500, max_in_flight: int | None = None) -> dict:
+def final_eval(run_dir, cfg: dict, *, pairs: int = 500, max_in_flight: int | None = None, rolling_dir=None) -> dict:
+    """rolling_dir: the checkpoint folder to evaluate (the 8-hour copy when the soak was extended)."""
     from vespasian.league import gate, loop, play, schedule
     from vespasian.ops import run
     from vespasian.ops.ckpt import RollingStore
@@ -290,7 +391,7 @@ def final_eval(run_dir, cfg: dict, *, pairs: int = 500, max_in_flight: int | Non
     if (cfg.get("dev_run") or {}).get("trainer") == "scripted":
         return {"skipped": "a scripted development run has no model to evaluate", "games": 0, "score": 0.0,
                 "opponent": "random", "sampling": "trimmed", "schedule": ["final", 0]}
-    meta, payload = RollingStore(rd / "rolling").latest()
+    meta, payload = RollingStore(Path(rolling_dir) if rolling_dir is not None else rd / "rolling").latest()
     tr = payload["trainer"]
     model = loop._model_from(tr["weights"], run.model_config_of(cfg))
     sched = schedule.schedule(int(cfg["run_seed"]), "final", 0, pairs=int(pairs))
