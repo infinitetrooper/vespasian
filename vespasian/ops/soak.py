@@ -336,7 +336,8 @@ def judge_9_6(kills, resumes, league, *, gate_integrity, loss_gaps, version_file
                 entry["work_lost_s"] = round(float(k["t"]) - float(r["checkpoint_time"]), 3)
                 entry["resumed_at_updates"] = r.get("updates")
                 after = [int((s.get("hb") or {}).get("updates") or 0) for s in samples or []
-                         if (s.get("hb") or {}).get("session") == r["session"]]
+                         if (s.get("hb") or {}).get("session") == r["session"]
+                         and (s.get("hb") or {}).get("phase") != "start"]     # before its restore: 0 updates
                 if after and min(after) < int(r.get("updates") or 0):
                     failed.append(f"{kind}_updates_went_back_after_the_resume")
         if entry.get("work_lost_s") is not None and entry["work_lost_s"] > M["max_work_lost_s"]:

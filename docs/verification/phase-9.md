@@ -72,6 +72,21 @@ records and the supervisor's run arguments (`test_run_hooks9.py`); 9.10 and the 
 (`test_cleanstart.py`); the moved checks in Phases 6 and 7 (`test_moved_checks.py`); the verify command
 (`test_verify_cli9.py`).
 
+## Development results (2026-12-21; information, not formal)
+
+`verify phase-9 --dev --scripted` (the scripted trainer and player, one process, 40 s, an "hour" = 5 s; 57 s in all):
+the supervisor started the run with the witness limit; the watcher sampled 41 times, killed the run's trainer at 12 s,
+saw the new session resume after 9.9 s from the checkpoint written 0.03 s before the kill (0 field differences),
+and stopped the supervisor at 40 s. 9.1, 9.9, 9.12, 6.13d, 6.15e and 7.2a–d passed. The rest failed as expected at
+this size or in this variant: no Node worker to kill (9.6), no final evaluation and no calculator build in a scripted
+run (9.8, 9.11), 9.11's readback not built, no 7.7d rate yet (9.5), sub-second "hours" (9.2–9.4, 7.8a), development
+gate counts without top-choice games (6.6a, 9.7), V3 not above V0 with a scripted player (6.8). It found one bug in
+9.6, fixed with a test: a resumed run's "start" heartbeats (0 updates, before its restore) were read as updates going
+back.
+
+The engine development profile (`--dev` without `--scripted`) was not run: the bridge is frozen at 8 Node workers
+and the machine was running the combined bug hunt.
+
 ## Soak attempts
 
 | Attempt | Run seed | Started | Ended | Result | What failed | Fix |

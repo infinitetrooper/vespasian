@@ -185,6 +185,23 @@ def test_recovery_passes_with_both_kills_recovered_and_consistent_counters():
     assert r["kills"]["node_worker"]["work_lost_s"] == 0.0
 
 
+def test_a_new_sessions_start_heartbeat_before_its_restore_is_no_step_back():
+    """Found on the scripted development soak: the resumed run beats "start" with 0 updates before it has restored
+    the checkpoint; only its heartbeats after that count."""
+    from vespasian.ops import soak
+
+    s = synth9.soak()
+    first = next(x for x in s["samples"] if (x["hb"] or {}).get("session") == "s2")
+    first["hb"] = dict(first["hb"], phase="start", updates=0)
+    r = soak.judge_9_6(s["kills"], s["resumes"], s["league"], gate_integrity=_integrity_ok(), loss_gaps=[],
+                       version_files=[0, 1, 2, 3], samples=s["samples"])
+    assert r["ok"], r
+    later = next(x for x in s["samples"] if (x["hb"] or {}).get("session") == "s2" and x["hb"]["phase"] == "train")
+    later["hb"] = dict(later["hb"], updates=1)
+    assert not soak.judge_9_6(s["kills"], s["resumes"], s["league"], gate_integrity=_integrity_ok(), loss_gaps=[],
+                              version_files=[0, 1, 2, 3], samples=s["samples"])["ok"]
+
+
 def test_recovery_fails_on_a_missing_kill_lost_work_or_broken_counters():
     from vespasian.ops import soak
 
