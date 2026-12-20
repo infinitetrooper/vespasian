@@ -34,7 +34,10 @@ signal), which the supervisor restarts with back-off.
                (trainer block DEV_TRAINER: Phase 6's development profile, the CPU and lockstep)
     trainer_options(cfg) -> Trainer5's keyword arguments, every one read from the configuration
     check_settings(cfg, root) raises Refused for a setting the trainer would not really use
-    Run(run_dir, *, override=None, root=ROOT) -> .league, .go() -> exit code
+    Run(run_dir, *, override=None, root=ROOT, limits=None) -> .league, .go() -> exit code
+        limits (verify's command-line flags, never in the configuration or its hash): max_checks, max_seconds,
+        witness, save_before_gate (a folder: the run copies itself there right after the first gate check's begin
+        checkpoint, ops/saved.py; 7.3d's trials and 7.8a start from that copy)
     main(argv) -> exit code
 
 The "dev_run" block (only with "dev": true; DEV_RUN_KEYS): trainer ("phase5" | "scripted"), player ("engine" |
@@ -339,7 +342,7 @@ class _Hooks:
         self.r.after_chunk(league, info)
 
     def on_checkpoint(self, league, sidecar: dict) -> None:
-        pass                    # the rolling store's sidecars are the record
+        self.r.on_checkpoint(league, sidecar)   # the rolling store's sidecars are the record; verify's saved copy
 
     def on_check(self, league, record: dict) -> None:
         self.r.on_check(league, record)
@@ -360,9 +363,10 @@ class Run:
         self.cfg = runcfg.load(self.rd / "run-config.json")
         self.opts = _dev_options(self.cfg)
         # verify's harness limits (command-line flags, never part of the configuration or its hash): stop after N
-        # checks or S seconds of run time, and write ops.resume witness files beside each rolling checkpoint
+        # checks or S seconds of run time, write ops.resume witness files beside each rolling checkpoint, and save a
+        # copy of the folder right after the first gate check's begin checkpoint (ops/saved.py; 7.3d and 7.8a)
         self.limits = {k: v for k, v in dict(limits or {}).items() if v is not None}
-        unknown = sorted(set(self.limits) - {"max_checks", "max_seconds", "witness"})
+        unknown = sorted(set(self.limits) - {"max_checks", "max_seconds", "witness", "save_before_gate"})
         if unknown:
             raise Refused(f"unknown limits {unknown}")
         self.dev = bool(self.cfg["dev"])
@@ -723,6 +727,19 @@ class Run:
                             c["discarded"] + self.eval_discarded)
         self.drawrate.check(c["games"], c["draws"] + c["capped"])
 
+    def on_checkpoint(self, league, sidecar: dict) -> None:
+        """verify's save_before_gate: the first gate check's begin checkpoint is on disk (the challenger saved, attempt
+        0, no gate game played) and league.json mirrors it; the folder is copied now (ops/saved.py)."""
+        dest = self.limits.get("save_before_gate")
+        ip = league.in_progress or {}
+        if not dest or int(ip.get("check", -1)) != 1 or int(ip.get("attempt", -1)) != 0 or Path(dest).exists():
+            return
+        from vespasian.ops import saved
+
+        ident = saved.save(self.rd, dest, league=league, sidecar=sidecar)
+        self.note(f"saved a copy of the run folder before its first gate check to {dest} (checkpoint "
+                  f"{ident['rolling_seq']}, {ident['updates']} updates, sha256 {ident['sha256'][:12]})")
+
     def on_check(self, league, rec: dict) -> None:
         self.fields["checks"] = int(rec["check"])
         self._log_check(rec)
@@ -778,6 +795,11 @@ class Run:
         from vespasian.league.state import Halted
 
         try:
+            lg = self.league
+            if lg.resumed_from is not None:
+                # resumed from the first check's begin checkpoint itself (killed right after writing it): the folder
+                # is in that state now, so the copy verify asked for is made here
+                self.on_checkpoint(lg, lg.resumed_from)
             try:
                 out = self.league.run()
             except PauseRun as e:
@@ -853,9 +875,13 @@ def main(argv=None) -> int:
     ap.add_argument("--max-seconds", type=float, default=None, help="(verify) end after this much run time (exit 0)")
     ap.add_argument("--witness", action="store_true", default=None,
                     help="(verify) write a witness of the 7.2 fields beside every rolling checkpoint")
+    ap.add_argument("--save-before-gate", default=None, metavar="DIR",
+                    help="(verify) copy the run folder to DIR right after the first gate check's begin checkpoint "
+                         "(7.3d and 7.8a start from it)")
     a = ap.parse_args(argv)
     rd = Path(a.run_dir)
-    limits = {"max_checks": a.max_checks, "max_seconds": a.max_seconds, "witness": a.witness}
+    limits = {"max_checks": a.max_checks, "max_seconds": a.max_seconds, "witness": a.witness,
+              "save_before_gate": a.save_before_gate}
     if _dev_crash(rd):
         print("injected crash (inject/crash.json in a development configuration)", file=sys.stderr)
         return EXIT_CRASH

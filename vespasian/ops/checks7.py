@@ -403,8 +403,10 @@ def engine_config(run_seed: int, *, formal: bool, k_updates: int, checkpoint_eve
     return cfg
 
 
-def _run_cmd(rd: Path, *, max_checks=None, max_seconds=None, witness=False) -> list:
+def _run_cmd(rd: Path, *, max_checks=None, max_seconds=None, witness=False, save_before_gate=None) -> list:
     argv = [PY, "-m", "vespasian.ops.run", str(rd)]
+    if save_before_gate is not None:
+        argv += ["--save-before-gate", str(save_before_gate)]
     if max_checks is not None:
         argv += ["--max-checks", str(int(max_checks))]
     if max_seconds is not None:
@@ -428,23 +430,34 @@ def _wait_heartbeat(rd: Path, pred, proc, timeout_s: float):
     raise TimeoutError(f"no heartbeat met the condition within {timeout_s} s")
 
 
+def stop_checks_7_2(updates: int, k: int) -> int:
+    """The checks 7.2's engine run ends after: the checks it reaches by the kill (updates // K) and one more gate cycle
+    after the resume, so the gate fires and acts once during training after the kill (user decision 2026-12-20,
+    "One cycle": before, + 2)."""
+    return int(updates) // int(k) + 1
+
+
 def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s: float, k: int, record_pid=None,
-                 progress=None) -> dict:
+                 progress=None, save_before_gate=None) -> dict:
     """7.2 on the trainer the run builds (Phase 5's): the run command as a child process, killed with
     SIGKILL (its own process group) at or after `updates` updates, then resumed in this process: every 7.2 field
     equal to the witness of the checkpoint resumed from; work lost (wall time from that checkpoint's write to the
-    kill, an upper bound of the run time lost) against the interval; then a further check, versions without gaps
-    and the update-keyed metrics without a gap."""
-    from vespasian.ops import monitor, resume, run
+    kill, an upper bound of the run time lost) against the interval; then one further gate cycle (stop_checks_7_2), versions without gaps
+    and the update-keyed metrics without a gap.
+    save_before_gate (a folder): the run, in whichever of its two sessions reaches it, copies its folder there right
+    after the first gate check's begin checkpoint (ops/saved.py); the result's "saved_copy" is that copy's identity
+    (7.3d's trials and 7.8a start from it). It changes nothing the run does."""
+    from vespasian.ops import monitor, resume, run, saved
 
     out = Path(out_dir)
     shutil.rmtree(out, ignore_errors=True)
     rd = out / "run"
     cfg = engine_config(run_seed, formal=formal, k_updates=k, checkpoint_every_s=every_s)
     _write_cfg(rd, cfg)
-    stop_at = updates // k + 2                          # a further check after the resume
-    p = subprocess.Popen(_run_cmd(rd, max_checks=stop_at, witness=True), cwd=ROOT, start_new_session=True,
-                         stdout=subprocess.DEVNULL, stderr=open(out / "child.stderr.log", "w"))
+    stop_at = stop_checks_7_2(updates, k)               # one further gate cycle after the resume
+    p = subprocess.Popen(_run_cmd(rd, max_checks=stop_at, witness=True, save_before_gate=save_before_gate), cwd=ROOT,
+                         start_new_session=True, stdout=subprocess.DEVNULL,
+                         stderr=open(out / "child.stderr.log", "w"))
     if record_pid:
         record_pid(p.pid, "7.2 run (killed)")
     try:
@@ -459,7 +472,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     _record_run_pids(rd, record_pid)
     if progress:
         progress(f"7.2 engine: killed at {hb.get('updates')} updates; resuming")
-    r = run.Run(rd, limits={"max_checks": stop_at, "witness": True})
+    r = run.Run(rd, limits={"max_checks": stop_at, "witness": True, "save_before_gate": save_before_gate})
     meta = r.league.resumed_from
     witness = json.loads((rd / "rolling" / f"witness-{meta['seq']:08d}.json").read_text())
     diffs = resume.compare(witness, resume.fields_of(r.league))
@@ -477,16 +490,24 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
             "versions": vs, "version_files": files, "version_gaps_or_duplicates": vs != list(range(len(vs)))
             or files != vs, "loss_steps": [steps[0], steps[-1]] if steps else None,
             "loss_step_gaps": monitor.gaps(monitor.read_series(rd, "losses"), kind="step"),
-            "trainer": r.kind}
+            "trainer": r.kind,
+            "saved_copy": (dict(saved.identity(save_before_gate), path=str(save_before_gate))
+                           if save_before_gate is not None and Path(save_before_gate).exists() else None)}
 
 
-def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_pid=None, progress=None) -> list:
-    """The kill matrix on the real run under the real supervisor: `trials` trials per role, each on a fresh run
-    folder (python -m vespasian.ops.supervisor RUN_DIR, this job's own child). 7.3d adds the gate integrity of the
-    gate-runner trials' folders and the replay of the interrupted check with the next attempt number."""
+def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_pid=None, progress=None,
+          saved=None) -> list:
+    """The kill matrix on the real run under the real supervisor: `trials` trials per role (python -m
+    vespasian.ops.supervisor RUN_DIR, this job's own child). The node worker, inference and trainer trials each start
+    a fresh run folder. Each gate-runner trial (7.3d) starts from its own copy of `saved`, a run folder saved just
+    before its first gate check (ops/saved.py copy_to; user decision 2026-12-20): the gate check starts at once,
+    instead of after K updates of training. Each trial draws its own trial seed; its result names the saved copy
+    (path and sha256) it started from. 7.3d adds the gate integrity of the gate-runner trials' folders and the
+    replay of the interrupted check with the next attempt number."""
     import random
 
     from vespasian.ops import killmatrix
+    from vespasian.ops import saved as saved_mod
 
     out = Path(out_dir)
     shutil.rmtree(out, ignore_errors=True)
@@ -496,7 +517,11 @@ def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_p
     for role in killmatrix.ROLES:
         for i in range(trials):
             rd = out / f"{role}-{i}"
-            _write_cfg(rd, engine_config(rng.randrange(2**31), formal=formal, k_updates=k))
+            started_from = None
+            if role == "gate_runner" and saved is not None:
+                started_from = saved_mod.copy_to(saved, rd)
+            else:
+                _write_cfg(rd, engine_config(rng.randrange(2**31), formal=formal, k_updates=k))
 
             def start(rd=rd):
                 p = subprocess.Popen([PY, "-m", "vespasian.ops.supervisor", str(rd)], cwd=ROOT,
@@ -512,8 +537,10 @@ def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_p
                 except (OSError, ValueError):
                     return False
                 return any(int(c.get("attempt", 1)) >= 2 for c in lg.get("checks", []))
-            t = killmatrix.run_trial(role, rd, start, seed=rng.randrange(2**31), timeout_s=1800 if formal else 900,
+            trial_seed = rng.randrange(2**31)
+            t = killmatrix.run_trial(role, rd, start, seed=trial_seed, timeout_s=1800 if formal else 900,
                                      settle=settle if role == "gate_runner" else None)
+            t = dict(t, trial_seed=trial_seed, started_from=started_from)
             _record_run_pids(rd, record_pid)
             trials_out.append(t)
             if role == "gate_runner":
@@ -536,7 +563,8 @@ def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_p
     rows = []
     for cid, role in (("7.3a", "node_worker"), ("7.3b", "inference"), ("7.3c", "trainer"), ("7.3d", "gate_runner")):
         mine = [{k: t.get(k) for k in ("ok", "recovery_s", "killed_pid", "session_before", "session_after",
-                                       "leftover_pids", "error")} for t in trials_out if t["role"] == role]
+                                       "leftover_pids", "error", "trial_seed", "started_from")}
+                for t in trials_out if t["role"] == role]
         ok = j["roles"][role]["ok"]
         m = {"trials": mine, "max_recovery_s": j["roles"][role]["max_recovery_s"], "per_role": trials}
         if role == "gate_runner":
@@ -547,20 +575,34 @@ def j_7_3(out_dir, run_seed: int, *, formal: bool, trials: int, k: int, record_p
     return rows
 
 
-def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_pid=None, progress=None) -> list:
+def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_pid=None, progress=None,
+          saved=None) -> list:
     """The monitoring run: the run command on the real engine for run_s seconds (the plan's 15 minutes formally;
     about 5 in development), then 7.8a (every series has data, no gaps; judge_7_8), 7.8b (the one-screen status on
     that folder), 7.8c (the start record from the live bridge equals the configuration) and 7.7d (the disk growth
-    from the run's samples, information)."""
-    from vespasian.ops import disk, monitor, status
+    from the run's samples, information).
+    saved: a run folder saved just before its first gate check (ops/saved.py; user decision 2026-12-20). The run
+    starts from a copy of it, so its first gate check starts at once (a fresh run trains K updates first, which the
+    15 minutes never reach); run_s is then counted from the copy's run time (the limit is run time), the time series
+    are judged from the run's start (judge_7_8 since_t), and 7.8a's result names the copy (path and sha256)."""
+    from vespasian.ops import disk, monitor, runcfg, status
+    from vespasian.ops import saved as saved_mod
 
     out = Path(out_dir)
     shutil.rmtree(out, ignore_errors=True)
     rd = out / "run"
-    cfg = engine_config(run_seed, formal=formal, k_updates=k)
-    _write_cfg(rd, cfg)
+    started_from, since_t, max_seconds = None, None, run_s
+    if saved is not None:
+        out.mkdir(parents=True, exist_ok=True)
+        started_from = saved_mod.copy_to(saved, rd)
+        cfg = runcfg.load(rd / "run-config.json")
+        max_seconds = float(started_from["saved"]["run_time_s"]) + run_s
+        since_t = time.time()
+    else:
+        cfg = engine_config(run_seed, formal=formal, k_updates=k)
+        _write_cfg(rd, cfg)
     t0 = time.monotonic()
-    p = subprocess.Popen(_run_cmd(rd, max_seconds=run_s), cwd=ROOT, start_new_session=True,
+    p = subprocess.Popen(_run_cmd(rd, max_seconds=max_seconds), cwd=ROOT, start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=open(out / "run.stderr.log", "w"))
     if record_pid:
         record_pid(p.pid, "7.8a run")
@@ -576,10 +618,11 @@ def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_
         p.wait()
     took = time.monotonic() - t0
     _record_run_pids(rd, record_pid)
-    j = monitor.judge_7_8(rd, min(run_s, took), sample_every_s=T["7.8"]["sample_every_s"])
+    j = monitor.judge_7_8(rd, min(run_s, took), sample_every_s=T["7.8"]["sample_every_s"], since_t=since_t)
     long_enough = took >= run_s * (1.0 if formal else 0.8)
     rows = [_row("7.8a", j["ok"] and p.returncode == 0 and long_enough,
-                 {"exit": p.returncode, "seconds": round(took, 1), "run_s": run_s, **j}, dict(T["7.8"]))]
+                 {"exit": p.returncode, "seconds": round(took, 1), "run_s": run_s, "started_from": started_from, **j},
+                 dict(T["7.8"]))]
     d = status.status(rd)
     text = status.render(d)
     lines = text.splitlines()
@@ -611,7 +654,9 @@ def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_
         g = disk.growth(samples)
     except ValueError as e:
         g = {"error": str(e), "samples": len(samples)}
+    from_copy = None if started_from is None else \
+        sum(1 for t, _ in samples if t <= float(started_from["saved"]["run_time_s"]))
     rows.append(_row("7.7d", "bytes_per_hour" in g, {"growth": g, "measured_on": "the run folder" if cfg["dev"] else "the project folder",
-                                                     "samples": samples},
+                                                     "samples": samples, "samples_from_saved_copy": from_copy},
                      {"measure_every_s": T["7.7"]["measure_every_s"]}))
     return rows

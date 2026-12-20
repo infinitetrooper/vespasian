@@ -105,7 +105,8 @@ CHECKS = (
 )
 CHECK_IDS = tuple(c for c, _ in CHECKS)
 TITLES = dict(CHECKS)
-FIRST = ("7.8a",)          # the monitoring run first (it also gives 7.7d, 7.8b and 7.8c)
+FIRST = ("7.8a",)          # the monitoring run first (it also gives 7.7d, 7.8b and 7.8c); it starts from the copy
+                           # 7.2's engine run saves, so that run (shared with 7.2a-d) goes before it
 LAST = ("7.0a", "7.0b", "7.0c", "reg", "exit")
 
 # Every check is built. A check another step builds would be listed here and fail loudly as "not built yet".
@@ -136,6 +137,9 @@ FORMAL = {"ckpt_trials": T["7.1"]["trials"], "scripted_updates": T["7.2"]["updat
 DEV = {"ckpt_trials": T["7.1"]["trials"], "scripted_updates": T["7.2"]["updates"], "engine_updates": 10,
        "engine_every_s": 60, "engine_k": 2, "kill_trials": 1, "monitor_s": 300, "real_waits": False}
 JOB_SEEDS = ("7.1", "7.2", "7.2:engine", "7.3", "7.4", "7.5", "7.7a", "7.7bc", "7.8", "7.9")
+# 7.2's engine run saves its folder here (inside its job folder) just before its first gate check; 7.3d's trials and
+# 7.8a start from copies of it (ops/saved.py; user decision 2026-12-20)
+SAVED_DIR = "saved-before-gate"
 
 
 class Refused(RuntimeError):
@@ -356,8 +360,19 @@ class Phase7:
         from vespasian.ops import checks7
         m = checks7.j_7_2_engine(d, self.seed_for("7.2:engine"), formal=self.formal,
                                  updates=self.n["engine_updates"], every_s=self.n["engine_every_s"], k=self.k(),
-                                 record_pid=record_pid, progress=progress)
+                                 record_pid=record_pid, progress=progress, save_before_gate=d / SAVED_DIR)
         return [{"id": "engine", "pass": True, "measured": m, "threshold": None}]
+
+    def saved_before_gate(self) -> Path:
+        """The run folder 7.2's engine run saved just before its first gate check (ops/saved.py); 7.3d's trials and
+        7.8a start from copies of it (user decision 2026-12-20, "Start from a saved copy"). 7.2's engine run is run
+        first if this call has not run it yet."""
+        e = self.rows("7.2-engine", self._resume_engine, target=self.n["engine_updates"])["engine"]["measured"]
+        ident = e.get("saved_copy")
+        if not ident:
+            raise RuntimeError("7.2's engine run made no saved copy before its first gate check; 7.3d and 7.8a start "
+                               "from it")
+        return Path(ident["path"])
 
     def _seven_two(self, cid: str) -> dict:
         """7.2a-d: the scripted trainer's rows (vespasian/ops/resume.py) and the run command on the engine with the
@@ -385,7 +400,7 @@ class Phase7:
     def _kills(self, d, progress):
         from vespasian.ops import checks7
         return checks7.j_7_3(d, self.seed_for("7.3"), formal=self.formal, trials=self.n["kill_trials"], k=self.k(),
-                             record_pid=record_pid, progress=progress)
+                             record_pid=record_pid, progress=progress, saved=self.saved_before_gate())
 
     def _supervisor(self, d, progress):
         from vespasian.ops import checks7
@@ -398,7 +413,7 @@ class Phase7:
     def _monitor(self, d, progress):
         from vespasian.ops import checks7
         return checks7.j_7_8(d, self.seed_for("7.8"), formal=self.formal, run_s=self.n["monitor_s"], k=self.k(),
-                             record_pid=record_pid, progress=progress)
+                             record_pid=record_pid, progress=progress, saved=self.saved_before_gate())
 
     def note_dev(self, cid: str) -> str | None:
         if self.formal or cid not in FORMAL_ONLY:
@@ -464,15 +479,19 @@ class Phase7:
 
     # ---- 7.3 ------------------------------------------------------------------------------------------------
     def c_7_3a(self):
+        self.saved_before_gate()
         return self.from_rows("7.3", "7.3a", self._kills, target=4 * self.n["kill_trials"])
 
     def c_7_3b(self):
+        self.saved_before_gate()
         return self.from_rows("7.3", "7.3b", self._kills, target=4 * self.n["kill_trials"])
 
     def c_7_3c(self):
+        self.saved_before_gate()
         return self.from_rows("7.3", "7.3c", self._kills, target=4 * self.n["kill_trials"])
 
     def c_7_3d(self):
+        self.saved_before_gate()
         return self.from_rows("7.3", "7.3d", self._kills, target=4 * self.n["kill_trials"])
 
     # ---- 7.4 ------------------------------------------------------------------------------------------------
@@ -521,16 +540,20 @@ class Phase7:
         return self.from_rows("7.7bc", "7.7c", self._disk_pauses)
 
     def c_7_7d(self):
+        self.saved_before_gate()
         return self.from_rows("7.8", "7.7d", self._monitor)
 
     # ---- 7.8 ------------------------------------------------------------------------------------------------
     def c_7_8a(self):
+        self.saved_before_gate()
         return self.from_rows("7.8", "7.8a", self._monitor)
 
     def c_7_8b(self):
+        self.saved_before_gate()
         return self.from_rows("7.8", "7.8b", self._monitor)
 
     def c_7_8c(self):
+        self.saved_before_gate()
         return self.from_rows("7.8", "7.8c", self._monitor)
 
     # ---- 7.9 ------------------------------------------------------------------------------------------------
