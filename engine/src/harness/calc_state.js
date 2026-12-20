@@ -88,6 +88,9 @@ function shown(battle, viewer) {
 	const back = {p1: new Set(), p2: new Set()};
 	// names whose stay on the field Illusion's end revealed ('|replace|') with no own move shown since
 	const lockHidden = {p1: new Set(), p2: new Set()};
+	// slot ('p2a') -> the first own move shown since the last switch-in there ('' none yet): the Choice lock a player
+	// infers for a disguise (hunt round 1 decision)
+	const firstMove = {};
 	const mega = {p1: false, p2: false};
 	for (const line of lines) {
 		const parts = line.split('|');
@@ -98,6 +101,7 @@ function shown(battle, viewer) {
 		} else if (tag === 'switch' || tag === 'drag' || tag === 'replace') {
 			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
 			if (m) {
+				if (tag !== 'replace') firstMove[parts[2].slice(0, 3)] = '';
 				seen[m[1]].add(m[2]);
 				if (down[m[1]].delete(m[2])) back[m[1]].add(m[2]);
 				if (tag === 'replace') lockHidden[m[1]].add(m[2]);
@@ -107,6 +111,7 @@ function shown(battle, viewer) {
 			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
 			const called = parts.slice(4).some(t => t.startsWith('[from]') && t !== '[from]lockedmove');
 			if (m && !called) lockHidden[m[1]].delete(m[2]);
+			if (m && !called && firstMove[parts[2].slice(0, 3)] === '') firstMove[parts[2].slice(0, 3)] = toID(parts[3]);
 		} else if (tag === 'faint') {
 			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
 			if (m) {
@@ -121,7 +126,7 @@ function shown(battle, viewer) {
 			if (m) mega[m[1]] = true;
 		}
 	}
-	return {genders, seen, fainted, back, lockHidden, mega};
+	return {genders, seen, fainted, back, lockHidden, firstMove, mega};
 }
 
 function healthOf(p) {
@@ -339,12 +344,16 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 				const e = expectedMon(d.set, dVisible ? d : null, {own, exact, gender: view.genders[s][k], megaUsed,
 					within});
 				const h = healthOf(p);
-				// the item-given volatiles as the shown Pokémon's item and moves give them (a player infers a Choice lock
-				// from the item it is shown, and only on a move of that Pokémon; hunt round 1 decision)
-				const inferable = v => (v.id === 'choicelock' ? CHOICE.has(e.item) && e.moves.includes(v.move) :
-					v.id === 'metronome' ? e.item === 'metronome' : true);
+				// the item-given volatiles as the player infers them from the shown Pokémon's item (hunt round 1
+				// decisions): not the Illusion user's own; a Choice lock on the first own move shown in this stay
+				const volatiles = vols(p).filter(v => v.id !== 'choicelock' && (v.id !== 'metronome' || e.item === 'metronome'));
+				const lockMove = i < bs.active.length ? view.firstMove[`${s}${'abcdef'[i]}`] : '';
+				if (lockMove && CHOICE.has(e.item) && e.ability !== 'klutz') {
+					volatiles.push({id: 'choicelock', layers: null, stat: '', move: lockMove, count: null, multiplier: null});
+					volatiles.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+				}
 				Object.assign(e, {inPlay: true, hpPercent: h.pct, hpMark: h.mark, fainted: p.fainted, status: p.status,
-					boosts: {...p.boosts}, volatiles: vols(p).filter(inferable), activeTurns: p.activeTurns,
+					boosts: {...p.boosts}, volatiles, activeTurns: p.activeTurns,
 					activeMoveActions: p.activeMoveActions, ...turnOf(p), ...withinOf(battle, p, within),
 					hp: exact ? p.hp : null,
 					maxhp: exact ? p.maxhp : null});
