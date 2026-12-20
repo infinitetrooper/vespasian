@@ -19,7 +19,13 @@
         row from that same call), and the installed Showdown matches the port list. Otherwise refused (exit 2).
     bot(out_dir=None) -> (result, exit_code)
         `verify phase-3-bot`: check 3.8, only when verify.json shows every other formal check passed on the current
-        build (refused otherwise, exit 2). Built in U14; until then it fails loudly as not built.
+        build (refused otherwise, exit 2; also refused when 3.8's attempts are used up or its seed was used before).
+        Built in U14: runs the 3.8 fast tests (run_bot_tests), then max-damage vs max-damage games of yardstick v1
+        (engine/src/harness/calc_bot.js, up to 8 Node processes, seed derived from the run seed by name
+        "3.8:games") until 5,000 turn decisions, each judged by the independent statement of the C3 rule
+        (engine/src/bots/maxdamage_spec.js); 0 calls to Smogon's calculator (no v1 process loads it); the Phase 1
+        build's disagreement share over the same decisions, information only (judge_bot). Writes the 3.8 row into
+        DIR/verify.json and records the attempt.
     exit_check() -> (result, exit_code)   `exit`: runs/phase-3/ is gone and `git status` is clean.
 
 How a formal call works (decisions.md "Made during build", rows "Phase 3 verify ..."):
@@ -2652,6 +2658,26 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
     return v, code
 
 
+def combined_refusal(v: dict) -> str | None:
+    """The combined result (vespasian/verify/phase3_combine.py; the user's rolling decision of 2026-12-18) stands in for
+    one full formal call only if every required row is accounted for: run in the base formal call (its run seed),
+    carried by the identity replay with 0 differences, or judged by the combine step on saved job outputs."""
+    comb = v["combined"]
+    judged = set(comb.get("judged_here") or [])
+    for c in manifestlib.REQUIRED_CHECKS:
+        row = v["checks"][c]
+        car = row.get("carried")
+        if car is not None:
+            if car.get("differences") != 0 or c not in (comb.get("carried") or []):
+                return f"check {c} is carried without a clean replay record"
+        elif c in judged:
+            if not row.get("judged_from"):
+                return f"check {c} has no record of what it was judged on"
+        elif row.get("run_seed") != v.get("run_seed"):
+            return f"check {c} was neither in the base formal call, carried, nor judged on saved data"
+    return None
+
+
 def write_manifest_cmd(out_dir=None) -> tuple[dict, int]:
     """`--write-manifest` (3.19c): only after one full formal call in which every required check passed."""
     out = Path(out_dir) if out_dir else RUNS_DIR
@@ -2662,9 +2688,11 @@ def write_manifest_cmd(out_dir=None) -> tuple[dict, int]:
     if b["addon_hash"] != b["source_hash"]:
         raise Refused(f"stale build: the addon is {b['addon_hash']}, the source tree {b['source_hash']}")
     reason = manifestlib.refusal(v, b["source_hash"])
-    if reason is None and not v.get("full_call"):
+    if reason is None and v.get("combined"):
+        reason = combined_refusal(v)
+    elif reason is None and not v.get("full_call"):
         reason = "the verify result is not one full formal call (`verify phase-3` without --only)"
-    if reason is None:
+    if reason is None and not v.get("combined"):
         other = [c for c in manifestlib.REQUIRED_CHECKS if v["checks"][c].get("run_seed") != v.get("run_seed")]
         if other:
             reason = f"checks {', '.join(other)} were not run in that same formal call"
@@ -2675,6 +2703,105 @@ def write_manifest_cmd(out_dir=None) -> tuple[dict, int]:
         raise Refused(f"manifest not written: {reason}")
     m = manifestlib.write_manifest(MANIFEST, v, b["source_hash"], sources)
     return {"written": str(MANIFEST.relative_to(ROOT)), "manifest": m}, 0
+
+
+# 3.8 (U14): yardstick v1's games (engine/src/harness/calc_bot.js). About 9.5 counted decisions a game, so 5,000 need
+# about 530 games; a second batch of games is added if the first falls short.
+BOT_SEED_NAME = "3.8:games"
+# the Phase 1 build of the bot (test only, on Smogon's calculator) for 3.8's information-only report; removed with
+# Smogon's calculator at Phase 3's cleanup (plan), after which 3.8 reports no Phase 1 comparison
+PHASE1_BOT = ROOT / "engine" / "src" / "reference" / "maxdamage_phase1.js"
+BOT_PROCESSES = 8
+BOT_FIRST_GAMES = 640
+BOT_MAX_GAMES = 5000
+BOT_PLANT_GAMES = 40
+
+
+def run_bot_games(seed: int, start: int, stop: int, processes: int, plant: str | None = None, phase1: bool = True,
+                  out: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """Games [start, stop) of engine/src/harness/calc_bot.js in up to `processes` Node processes at once (game i in
+    process i % n). Returns (the per-game rows sorted by game, each process's summary without its rows)."""
+    n = max(1, min(int(processes), stop - start))
+    procs = []
+    for w in range(n):
+        argv = ["node", "engine/src/harness/calc_bot.js", "--games", str(stop), "--start", str(start), "--seed", str(seed),
+                "--worker", str(w), "--workers", str(n), "--phase1", "1" if phase1 else "0"]
+        if plant:
+            argv += ["--plant", plant]
+        procs.append((argv, subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)))
+    rows, summaries, failed = [], [], []
+    for argv, p in procs:
+        so, se = p.communicate()
+        if p.returncode != 0 or not so.strip():
+            failed.append(f"{' '.join(argv)}: exit {p.returncode}: {(se or '')[-1500:]}")
+            continue
+        r = json.loads(so.strip().splitlines()[-1])
+        rows.extend(r.pop("games"))
+        summaries.append(r)
+    if failed:
+        raise RuntimeError("calc_bot failed: " + " | ".join(failed))
+    rows.sort(key=lambda x: x["i"])
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"seed": seed, "start": start, "stop": stop, "plant": plant, "processes": summaries,
+                                   "games": rows}) + "\n")
+    return rows, summaries
+
+
+def judge_bot(rows: list[dict], processes: list[dict], threshold: dict) -> tuple[bool, dict, dict]:
+    """3.8's pass mark on the harness's output: the first `decisions` counted decisions in game order all agree with
+    the rule (match_fraction), 0 calls to Smogon's calculator (no v1 process loaded it), version v1. The Phase 1
+    build's disagreement share over the same decisions is reported only (information)."""
+    need = int(threshold["decisions"])
+    marks, p1 = [], []
+    used, ties, illusion = 0, 0, 0
+    examples, p1_examples = [], []
+    for r in sorted(rows, key=lambda x: x["i"]):
+        have = sum(len(m) for m in marks)
+        if have >= need:
+            break
+        take = need - have
+        m = r["marks"][:take]
+        marks.append(m)
+        p1.append((r.get("phase1Marks") or "")[:len(m)])
+        used += 1
+        ties += int(r.get("judgedTies") or 0)
+        illusion += int(r.get("illusionDecisions") or 0)
+        examples.extend(r.get("disagreements") or [])
+        p1_examples.extend(r.get("phase1Examples") or [])
+    marks_s, p1_s = "".join(marks), "".join(p1)
+    decisions, agree = len(marks_s), marks_s.count("A")
+    frac = agree / decisions if decisions else 0.0
+    loaded = [k for k, p in enumerate(processes) if (p.get("v1") or {}).get("smogonLoaded")]
+    smogon_calls = 0 if processes and not loaded else None
+    versions = sorted({p.get("version") for p in processes})
+    differ = p1_s.count("x")
+    stats: dict = {}
+    for p in processes:
+        for k, x in ((p.get("v1") or {}).get("stats") or {}).items():
+            stats[k] = stats.get(k, 0) + x
+    ok = (decisions == need and frac >= float(threshold["match_fraction"]) and smogon_calls is not None
+          and smogon_calls <= int(threshold["max_smogon_calls"]) and versions == [threshold["version"]])
+    measured = {
+        "decisions": decisions, "agree": agree, "match_fraction": frac, "games_used": used,
+        "disagreement_examples": examples[:20],
+        "smogon_calls": smogon_calls, "smogon_loaded_processes": loaded,
+        "reference_loaded_processes": [k for k, p in enumerate(processes) if (p.get("v1") or {}).get("referenceLoaded")],
+        "version": versions[0] if len(versions) == 1 else versions,
+        "calc_modes": sorted({p.get("calcMode") for p in processes}),
+        "addon_build_hashes": sorted({p.get("buildHash") for p in processes}),
+        "random_ties_judged": ties, "illusion_decisions": illusion,
+        "note_games": "random_ties_judged and illusion_decisions are over the games used (the last one whole)",
+        "bot_stats": stats,
+        "phase1": {"information_only": True, "decisions": len(p1_s), "differ": differ,
+                   "share": differ / len(p1_s) if p1_s else None, "examples": p1_examples[:20],
+                   "replay_mismatches": sum(int((p.get("phase1") or {}).get("replayMismatches") or 0) for p in processes),
+                   "what": "the Phase 1 build of the bot (on Smogon's calculator; the one Phase 2 was measured against), "
+                           "watching the same decisions with the same seeds: the share where it chose differently "
+                           "from v1"},
+    }
+    counts = {"decisions": decisions, "agree": agree, "games": used}
+    return ok, measured, counts
 
 
 def bot(out_dir=None) -> tuple[dict, int]:
@@ -2690,18 +2817,68 @@ def bot(out_dir=None) -> tuple[dict, int]:
         reason = reason or f"stale build: the addon is {b['addon_hash']}, the source tree {b['source_hash']}"
     if reason is not None:
         raise Refused(f"3.8 not run: {reason}")
+    if attempts_used(load_attempts(ATTEMPTS), "3.8") >= MAX_ATTEMPTS:
+        raise Refused(f"3.8 not run: its {MAX_ATTEMPTS} attempts are used up [A1]: stop and ask the user")
+    run_seed = int(v["run_seed"])
+    seed = seedlib.derive(run_seed, BOT_SEED_NAME)
+    if seed in used_seeds():
+        raise Refused(f"3.8 not run: the seed {seed} derived for {BOT_SEED_NAME!r} was already used in development or "
+                      "by a fast test (3.0b)")
+    t = T["3.8"]
     rec = _blank("3.8")
-    # the fast tests `reg` leaves to 3.8 (BOT_TEST_PATTERN) run here; U14 keeps them as part of 3.8's pass mark
+    started, t0, env0 = _now(), time.monotonic(), snapshot()
+    _log(f"3.8: the 3.8 fast tests, then yardstick v1's games (seed {seed}, up to {BOT_PROCESSES} processes)")
+    # the fast tests `reg` leaves to 3.8 (BOT_TEST_PATTERN) run here, as part of 3.8's pass mark
     tests = run_bot_tests()
-    rec.update(started=_now(), formal=False, run_seed=v.get("run_seed"), build_hash=b["source_hash"], status="fail",
-               not_built="U14 (the bot switch to the verified calculator)",
-               measured={"not_built": "not built yet: built in U14 (the bot switch to the verified calculator)",
-                         "bot_tests": _jsonable(tests)},
-               finished=_now())
-    _log("3.8: NOT BUILT YET (built in U14); this check fails until then")
+    rows, procs, start, batch = [], [], 0, BOT_FIRST_GAMES
+    tg = time.monotonic()
+    while True:
+        r, s = run_bot_games(seed, start, start + batch, BOT_PROCESSES, phase1=PHASE1_BOT.exists(),
+                             out=out / "bot" / f"calc_bot-games-{start}-{start + batch}.json")
+        rows += r
+        procs += s
+        have = sum(len(x["marks"]) for x in rows)
+        _log(f"3.8: games {start}-{start + batch - 1}: {have} counted decisions so far")
+        start += batch
+        if have >= t["decisions"] or start >= BOT_MAX_GAMES:
+            break
+    games_s = time.monotonic() - tg
+    ok, measured, counts = judge_bot(rows, procs, t)
+    if any(h != b["source_hash"] for h in measured["addon_build_hashes"]):
+        ok = False
+        measured["addon_build_mismatch"] = f"the harness ran addon builds {measured['addon_build_hashes']}, not {b['source_hash']}"
+    # the comparison's own control (information): a planted bot with the 100% cap dropped must disagree somewhere
+    pr, _ = run_bot_games(seed, 0, BOT_PLANT_GAMES, BOT_PROCESSES, plant="nocap", phase1=False)
+    planted = "".join(x["marks"] for x in pr)
+    measured["planted_control"] = {"plant": "nocap (the 100% cap of rule 1 dropped)", "games": len(pr),
+                                   "decisions": len(planted), "disagreements": planted.count("D"),
+                                   "information_only": True}
+    measured["bot_tests"] = _jsonable(tests)
+    measured["games_played"] = len(rows)
+    measured["processes"] = len({(p.get("start"), p.get("worker")) for p in procs})
+    measured["games_seconds"] = round(games_s, 2)
+    v1_s = sum((p.get("v1") or {}).get("seconds") or 0 for p in procs)
+    all_decisions = sum(len(x["marks"]) for x in rows)
+    measured["v1_pass_cpu_seconds"] = round(v1_s, 2)
+    measured["counted_decisions_per_s_wall"] = round(all_decisions / games_s, 1) if games_s else None
+    ok = ok and bool(tests.get("ok"))
+    rec.update(status="pass" if ok else "fail", formal=True, run_seed=run_seed, build_hash=b["source_hash"],
+               measured=_jsonable(measured), counts=counts, not_built=None,
+               seeds={"run_seed": run_seed, BOT_SEED_NAME: seed},
+               artifacts={"games": sorted(str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)
+                                          for p in (out / "bot").glob("calc_bot-games-*.json"))},
+               started=started, finished=_now(), seconds=round(time.monotonic() - t0, 2),
+               env={"start": env0, "end": snapshot()})
+    rec["problems"] = [] if ok else _jsonable(problemslib.problems_of("3.8", rec))
     v["checks"]["3.8"] = rec
+    v["summary"] = _summary(v["checks"])
     _write(v, path)
-    return {"3.8": rec}, 1
+    record_attempt("3.8", rec, ATTEMPTS)
+    ph = measured["phase1"]
+    _log(f"3.8: {rec['status'].upper()}: {counts['agree']} of {counts['decisions']} decisions agree with the rule; "
+         f"Smogon calls {measured['smogon_calls']}; Phase 1 build chose differently in {ph['differ']} of "
+         f"{ph['decisions']} (information only); {rec['seconds']} s")
+    return {"3.8": rec}, 0 if ok else 1
 
 
 def rescore_3_0c(out_dir: Path | str, pmset_text: str | None = None) -> dict:

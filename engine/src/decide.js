@@ -4,7 +4,9 @@
 // player had not been shown), the refused option is removed, the player is shown the updated request
 // and chooses again [C1]. Every refusal is counted by the Game and kept in its replay record.
 //
-//   decider.decide({request, view, legal, exclude}) -> {choice}
+//   decider.decide({request, view, legal, exclude, factInput}) -> {choice}
+//     factInput: () => game.factInput(side), the player's calculator input (engine/src/calc/state.js), read only
+//     when called (the max-damage bot reads it at turn decisions; the random bot ignores it) (check 3.8, U14)
 //   decide(...) -> {choice, tries, refused: [{choice, kind}]}
 //
 // An [Invalid choice] is never expected (check 1.2a counts them); if one happens it is counted by the
@@ -21,7 +23,8 @@ function decide(game, side, decider) {
 		if (!legal.actions.length) {
 			throw new Error(`${game.gameId} ${side}: no legal option left after ${refused.length} refusal(s)`);
 		}
-		const {choice} = decider.decide({request, view, legal, exclude: exclude.slice()});
+		const factInput = () => game.factInput(side);
+		const {choice} = decider.decide({request, view, legal, exclude: exclude.slice(), factInput});
 		const r = game.choose(side, choice);
 		if (r.ok) return {choice, tries, refused};
 		refused.push({choice, kind: r.kind, message: r.message});

@@ -10,6 +10,8 @@
 //     spread   p2's team differs only in its Stat Points and natures (turn 1)
 //     seed     the battle's random seed differs (turn 1)
 //     pending  the same game, a few turns in, where p2 has already sent two different choices for the turn
+//   Each bot is also handed factInput (the player's calculator input, Game.factInput; 3.8, U14), as decide.js
+//   hands it, so a leak through the state reader would show as a differing pair too.
 //   A candidate whose p1 data is not byte-identical (e.g. switch-in abilities ordered by a different
 //   Speed) is skipped and another is drawn; skips are counted. In each pair two fresh bots with the same
 //   seed decide; the pair is "identical" when both choices and both rankings ({choice, score} lists) are
@@ -64,7 +66,7 @@ function replayInto(game, choices) {
 function input(game, side) {
 	const {request, view} = game.playerInput(side);
 	const legal = game.legal(side);
-	return {request, view, legal, exclude: []};
+	return {request, view, legal, exclude: [], factInput: () => game.factInput(side)};
 }
 
 function sameInput(x, y) {

@@ -1,6 +1,6 @@
 # Phase 3 verification report: our own fact calculator in Rust, built and verified [B7 amended]
 
-**Status: in progress. Loop steps 1-4 are done (goals and verification, code layout, tests written and shown to fail, build units). Units U1 to U5 are built: the reference and the comparison harness (U1); provisional teams, the state reader, pack / unpack, the rebuild and the round trip (U2); the Rust workspace, binding, build hash and generator (U3); the core damage formula (U4); and the condition handlers: weather, terrain, screens, statuses, side and field effects, ally support (U5). Items, abilities, moves, speed and the later parts follow (see "Build progress").** Written 2026-12-15 (started about 12:25 IST, on mains power). This file is the Phase 3 report: the goals and every check are copied from the plan (docs/implementation-plan.md, Phase 3) with their wording kept; checks this phase adds are marked "Added". The "Measured" and "Result" columns stay empty until the formal runs; every number will be copied in from `runs/phase-3/verify.json` before `runs/phase-3/` is deleted.
+**Status (2026-12-20): passed. All 75 formal checks pass on build 0b970865ed1f... (see "Formal result" below), checked by the independent checker; 3.8 (the bot switch to the verified calculator, yardstick v1) passed last; calc/manifest.json is written. The "Measured" and "Result" columns of "Every check" are filled from `runs/phase-3/formal-combined/verify.json`.** Written 2026-12-15 (started about 12:25 IST, on mains power). This file is the Phase 3 report: the goals and every check are copied from the plan (docs/implementation-plan.md, Phase 3) with their wording kept; checks this phase adds are marked "Added".
 
 ## What this phase is for (in plain English)
 
@@ -8,9 +8,9 @@ The model will be shown "facts" every turn: how much damage each move can do to 
 
 So this phase writes **our own calculator in Rust** (a fast compiled language), translated line by line from Showdown's own damage code at the pinned commit, and then proves, at very large scale, that it gives **exactly** the same numbers as Showdown: all 16 possible damage rolls, with and without a critical hit, number for number. "Close" doesn't count. A case we can't make exact is marked "not computed" instead of being guessed, and at most 1% of attacks may be marked that way.
 
-The proof has several independent parts: a suite of at least 150 hand-picked situations, at least 5,000,000 randomly generated situations weighted towards rare items and abilities, at least 20,000 attacks from real simulated games, exact speed and move-order checks, checks of the probability and "narrowing" logic (ruling out stat spreads the opponent can't have), and checks that the program reading the battle into the calculator copies every value exactly. Every comparison is against Showdown itself (its own damage function run on a copy of the battle), never against numbers typed by hand and never against Smogon's calculator.
+The proof has several independent parts: a suite of at least 150 hand-picked situations, at least 2,000,000 randomly generated situations (user decision 2026-12-16; was 5,000,000) weighted towards rare items and abilities, at least 20,000 attacks from real simulated games, exact speed and move-order checks, checks of the probability and "narrowing" logic (ruling out stat spreads the opponent can't have), and checks that the program reading the battle into the calculator copies every value exactly. Every comparison is against Showdown itself (its own damage function run on a copy of the battle), never against numbers typed by hand and never against Smogon's calculator.
 
-It also has to be fast enough: with all facts switched on, the simulator must still produce at least **F = 978** decisions per second, so the learner is never starved. Only if it isn't fast enough may a cache be added, and only if the cache is proven to give identical answers.
+It also has to be fast enough: with all facts switched on, the simulator must still produce at least **F = 800** decisions per second (978 until the user lowered it on 2026-12-16; measured starting cool), so the learner is never starved. Only if it isn't fast enough may a cache be added, and only if the cache is proven to give identical answers.
 
 Last, once everything has passed, the max-damage yardstick bot is switched from Smogon's calculator to the verified Rust calculator and frozen as "yardstick v1".
 
@@ -103,14 +103,14 @@ Every turn, from the player's view only:
 | 3.4 Speed and move order are exact | Over ≥ 20,000 turns from real games (true stats known): each Pokémon's effective speed from the calculator **equals the value Showdown's own code gives on a copy of the battle: 100%**; the predicted order of the Pokémon on the field matches the order they actually moved, within the same priority level and excluding exact ties and random-order effects, in **100% of computed cases** (raised from ≥ 99.9%). Plus ≥ 1,000,000 generated speed situations weighted towards rare speed effects (the 3.14 generator), effective speed and order equal to Showdown's: 0 mismatches. Named scenarios pass: Tailwind, Trick Room, paralysis, speed items, weather-speed abilities, priority moves, Mega Evolution changing speed. |
 | 3.5 Type matchups and KO flags agree with the ranges | "Certain KO" flag set ⇒ the target fainted, in 100% of sampled hits (excluding misses, protection and listed survive-at-1-HP effects, which are themselves tested). "No KO possible" ⇒ target survived, 100%. Type-effectiveness matches Showdown for every attacking type against every pool Pokémon and every pool Mega form (exhaustive). Accuracy matches Showdown's for every sampled move (100%). |
 | 3.6 Computing facts never disturbs the game | Battle state and random-number state are identical before and after a fact computation (10,000 checks). 500 games replayed with facts on and off give identical logs. The calculator only reads: in production play it makes 0 copies of a battle and 0 calls into the simulator's damage code (counted over those 500 games). |
-| 3.7 Fast enough for the learner **[C18]**, measured **uncached first** | Simulator + facts, with the whole C10/C11 scope switched on, through the production binding (3.17), with **no caching of any kind**, at the B8 operating point with the B5 worker count, sustained 10 minutes: ≥ **F** decisions per second (F = 1.5 × the learner's consumption L₀ at 2 PPO passes, fixed when Phase 0 finishes; about 1,200). The report shows the cost per decision split into state reading, modifiers, the batched rolls, probabilities and narrowing. The same floor is applied again with the encoder in 4.16. **If the uncached figure is ≥ F, no cache is built** and the run configuration records "caching off". If it is below F, caching is built under 3.18 and this check is measured again with it. **If the exact calculator still misses F, the workflow stops and asks**; it does not cut the facts back or weaken any check **[C10, B7 amended]**. |
+| 3.7 Fast enough for the learner **[C18; F = 800, started cool, user decision 2026-12-16]**, measured **uncached first** | **Run once, at the end of the formal call, only after every other check of the call has passed, on the same build (user decision 2026-12-16).** Simulator + facts, with the whole C10/C11 scope switched on, through the production binding (3.17), with **no caching of any kind**, at the B8 operating point with the B5 worker count, sustained 10 minutes: ≥ **F** decisions per second (F = 1.5 × the learner's consumption L₀ at 2 PPO passes, fixed when Phase 0 finishes; about 1,200). The report shows the cost per decision split into state reading, modifiers, the batched rolls, probabilities and narrowing. The same floor is applied again with the encoder in 4.16. **If the uncached figure is ≥ F, no cache is built** and the run configuration records "caching off". If it is below F, caching is built under 3.18 and this check is measured again with it. **If the exact calculator still misses F, the workflow stops and asks**; it does not cut the facts back or weaken any check **[C10, B7 amended]**. |
 | 3.8 Max-damage bot switched to the verified calculator, then frozen | At the end of this phase, after 3.1–3.21 have passed, the bot is switched from Smogon's calculator (its Phase 1 build) to the verified Rust calculator. Phase 1's bot tests still pass; chosen option matches the C3 spec computed from the verified calculator in 100% of 5,000 decisions; tagged yardstick v1. The frozen bot makes 0 calls to Smogon's calculator (asserted). Reported, information only: over the same 5,000 decisions, how often the Phase 1 build of the bot (the one Phase 2 was measured against) chose differently from v1. |
 | 3.9 Every fact group in C10 is present and right | A schema lists each group above. ≥ 40 scripted positions, 100%: each group present with the simulator's values; a benched or not-yet-active target carries its status; the preview table is computed once and matches; Mega what-if facts appear only while that side's Mega is unused and its holder is alive, and equal the simulator's result after a real Mega Evolution on a copy. On real games, ≥ 5,000 sampled what-if facts per group (bench, their non-active, own Mega, their Mega, preview) equal the copy-battle result by the exact comparison (all 16 values) in 100% of computed facts. |
 | 3.10 Usage-weighted probabilities **[C11]** | Every pool Pokémon (and Mega form with its own stats entry) has at most 20 buckets, and at least 10 unless the stats list fewer distinct spreads; every listed spread belongs to exactly one bucket; bucket weights equal the summed blended usage of their members and sum to 1 (to 1e-6). Over ≥ 20,000 sampled pairs: every probability is between 0 and 1; it is 1 where the guaranteed range says certain and 0 where it says impossible (100%); it equals the weight of the remaining buckets for which the statement holds (recomputed independently, to 1e-6). The gap between the bucketed probability and the same probability over every listed spread is reported (information only). |
 | 3.11 **In-game narrowing never rules out the truth [C11]** (frozen) | Over ≥ 5,000 full games, every observation, both seats: whenever a Pokémon's true spread is one of its listed spreads, the bucket holding it is **never** ruled out: **100%**. For the 10% with an unusual spread **[C17]** (outside every bucket), the guaranteed range still contains the truth in 100%. Whenever observations contradict every remaining bucket, the odds **reset to the usage prior**: 100% of such events, never an empty or non-finite set. ≥ 30 named scenarios pass, each computed with Showdown's own code: Tailwind, Trick Room, paralysis, speed items, speed abilities, stat changes, priority, exact speed ties (nothing ruled out), move-order effects, every damage roll, critical hits, spread reduction, screens, weather, terrain, items and abilities that change damage, multi-hit moves. Narrowing uses only the player's view: 200 pairs of games that differ only in something the player hasn't observed give identical odds. Narrowing never changes the guaranteed range. Average buckets remaining by turn is reported (information only). |
 | 3.12 'Not computed' works as decided **[C12]** | Schema check: every fact has the marker; the test fails naming any without. A fact marked 'not computed' carries the neutral value and nothing else (scripted, 100%). Facts against a possibly disguised (Illusion) target are marked 'not computed' (scripted). The report lists every interaction switched to 'not computed' with its cause. Over the ≥ 20,000 attacks of 3.2, the share with any fact marked 'not computed' is **≤ 1%**; above 1% the build stops. The share is also reported for the differential run (3.14), per handler, as information. |
 | 3.13 The exact-comparison harness can be trusted | The harness that compares the calculator with Showdown's own damage function is itself tested before the calculator exists. (a) Against a stub calculator it fails (tests fail first). (b) Planted errors: ≥ 20 deliberately wrong variants of the calculator (a rounding step moved, two modifiers swapped, one item left out, one roll off by 1, a critical hit ignored, spread reduction skipped, and the like) are each caught by the suite: 20 of 20. (c) The reference forces only the damage roll and the critical hit and nothing else, and leaves the live battle and its random-number state unchanged (10,000 checks). (d) A comparison is counted only when both sides produced all 32 values; a skipped or errored comparison fails the run, it is never dropped from the count. |
-| 3.14 **Random differential testing: 0 mismatches [B7 amended]** | A generator builds battle situations directly, each set up in a real Showdown battle through the engine's own functions so the reference can run on it. It varies: attacker and defender (every pool Pokémon and Mega form, plus other Reg M-D species), their spreads and natures (usage spreads, unusual ones, extremes), move, item (held, used up, removed), ability (active, suppressed, changed), HP, status, stat boosts from −6 to +6, weather, terrain, screens, Tailwind, Trick Room, Mega state, single or spread targeting with one or two targets standing, and ally effects (partner abilities and support moves). **Weighted towards rare effects:** every *ported* row of the handler table is active in at least 2,000 situations, and at least 30% of situations have three or more modifiers active at once; the report gives the count per handler. **Formal run: at least 5,000,000 situations on a fresh seed, each compared by the exact comparison (16 values + 16 critical-hit values) through the production path (state reader, binding, batch): 0 mismatches on computed facts.** In at least 500,000 of them every one of the 10–20 batched spread guesses is compared with the reference run with that spread set, so the once-per-matchup shortcut and the per-guess handling of stat-dependent moves are proven exact. **It runs as long as it needs**; the count is never reduced. Expected: several hours to about a day of compute on this Mac (an estimate, not a limit). |
+| 3.14 **Random differential testing: 0 mismatches [B7 amended]** | A generator builds battle situations directly, each set up in a real Showdown battle through the engine's own functions so the reference can run on it. It varies: attacker and defender (every pool Pokémon and Mega form, plus other Reg M-D species), their spreads and natures (usage spreads, unusual ones, extremes), move, item (held, used up, removed), ability (active, suppressed, changed), HP, status, stat boosts from −6 to +6, weather, terrain, screens, Tailwind, Trick Room, Mega state, single or spread targeting with one or two targets standing, and ally effects (partner abilities and support moves). **Weighted towards rare effects:** every *ported* row of the handler table is active in at least 2,000 situations, and at least 30% of situations have three or more modifiers active at once; the report gives the count per handler. **Formal run: at least 2,000,000 situations (user decision 2026-12-16; was 5,000,000) on a fresh seed, each compared by the exact comparison (16 values + 16 critical-hit values) through the production path (state reader, binding, batch): 0 mismatches on computed facts.** In at least 500,000 of them every one of the 10–20 batched spread guesses is compared with the reference run with that spread set, so the once-per-matchup shortcut and the per-guess handling of stat-dependent moves are proven exact. **It runs as long as it needs**; the count is never reduced. Expected: several hours to about a day of compute on this Mac (an estimate, not a limit). |
 | 3.15 Reading battle state into the calculator is exact | State round-trip test against Showdown's battle object, at ≥ 100,000 decision points sampled from real games (both seats) and at every scenario state. (a) Field by field: every value the calculator receives (species and form, types including changed ones, level, own stats, HP, status, boosts, item and whether it's used up or removed, ability and whether it's suppressed or changed, the volatile conditions the handlers read, side conditions, weather, terrain, field effects with turns left, Mega state, who is standing where) equals the battle object's: 100%. (b) Round trip: a fresh Showdown battle rebuilt from the calculator's input alone (true spreads supplied) gives the same reference damage values as the original battle for every pair: 100%. (c) Completeness (automated): every battle field read by any ported handler is in the calculator's input; the test fails naming any that isn't. (d) Player's view only: 200 pairs of positions that differ only in something the player hasn't been shown give identical input. |
 | 3.16 Probabilities and narrowing are exact against Showdown **[C11, B7 amended]** | The same exact-against-Showdown approach as for damage. Over ≥ 20,000 sampled pairs from real games and ≥ 200,000 generated situations (the 3.14 generator): each bucket's damage values and speed come out equal to the reference run with that bucket's spread set (100%); every probability equals the one recomputed from the reference's values by an independently written script (to 1e-6, 100%); and for every observation in the 5,000 games of 3.11, the buckets the calculator rules out are exactly the buckets ruled out when the reference's values are used instead (100%). 3.10 and 3.11 stay as frozen. |
 | 3.17 Called inside the simulator workers | The calculator runs inside each Node simulator worker (napi-rs native addon or WebAssembly; see the readings table for how the choice is made). Asserted over 1,000 games: 0 extra processes, and 0 battle-state messages to another process for facts. Every check in this phase runs through the binding production uses; the scenario suite also passes as plain Rust tests, with identical values. Same input gives the same output across 3 runs and across all workers (bit for bit, 100,000 decisions). A worker that fails to load the calculator stops with a clear message; it never plays on without facts. |
@@ -123,7 +123,9 @@ Every turn, from the player's view only:
 
 **Order of work (riskiest first):** (1) the reference harness, proven able to fail (3.13); (2) the state reader and its round trip (3.15), since every later comparison depends on it; (3) the core formula with no items or abilities, exact on the differential generator restricted to plain attacks; (4) handlers, category by category, each driven to 0 mismatches on development seeds before the next; (5) speed; (6) probabilities and narrowing; (7) the uncached speed measurement (3.7), and caching only if needed (3.18); (8) the formal runs on fresh seeds; (9) the bot (3.8).
 
-**Proof-of-concept runs:** the formal differential run (≥ 5,000,000 situations, hours to about a day), the real-game batches, the 5,000 narrowing games, and, only if caching is built, the 2,000,000-decision identity run. None is fixed in hours; each runs until its count is complete.
+**Proof-of-concept runs:** the formal differential run (≥ 2,000,000 situations, user decision 2026-12-16; was 5,000,000; hours), the real-game batches, the 5,000 narrowing games, and, only if caching is built, the 2,000,000-decision identity run. None is fixed in hours; each runs until its count is complete.
+
+**Bug hunt, then one clean formal run (user decision 2026-12-16).** Before the formal call, `verify phase-3 --hunt` runs every check except 3.7, 3.8 and 3.18 again and again in slices of about 100,000 situations (or the check's own unit), each on a fresh registered seed, on 8 processes, until it is stopped. Every problem is saved in full with a cause signature; fixes are made in worktrees and landed into the running hunt with `python -m vespasian.verify.hunt_land <worktree>` (pause, wait for the running job, apply, rebuild to a staging path, swap in one rename, 1-minute smoke check, resume; everything is restored if the build or smoke check fails). The hunt is not a formal run and uses no attempts. It ends when 1,000,000 situations in a row on the latest build, across every check, show no problem and every check has run at least one full slice on that build. Then one clean formal call runs with these rules: a failure stops the call at the next 100,000-situation checkpoint (so a few more problems are gathered first); a capped quantity (3.12d's share) stops it only when above 1.5 times its cap, at a checkpoint; 3.7 runs once, at the end, only after every other check has passed, on the same build, after a cool start; every job's full output and every example are kept under the run folder, also when the call is stopped (SIGTERM).
 
 **Exit criteria:** all rows pass on one build (3.21); the report lists scenario count by category, the handler table with its three statuses, coverage (must be 100%), the per-handler counts of the differential run, the 'not computed' list with its share, the binding chosen, whether caching is on, the uncached and (if any) cached speed against F, and the Rust version.
 
@@ -137,81 +139,81 @@ Each plan check is split into the parts `verify phase-3` runs and records separa
 
 | ID | Source | What is checked (pass mark) | Formal count | Run by | Tests (fast) | Measured | Result |
 |---|---|---|---|---|---|---|---|
-| 3.0a | Added | Frozen settings: every engine and timing run asserts format `gen9championsvgc2026regmd`, Showdown commit `24c80ee…`, 8 workers, TCP loopback, full-load operating point, F = 978 (a run asking for anything else is refused). | every run | verify | test_thresholds | | |
-| 3.0b | Added | Fresh seeds: every formal run's seeds are derived from a fresh run seed recorded in verify.json, and none of them is in the development-seed register (`runs/phase-3/seeds-dev.jsonl`) or among the fast tests' fixed seeds. | every formal run | verify | test_seeds | | |
-| 3.0c | Added | Long runs are watched: every harness run longer than 5 minutes appended a progress line to `runs/phase-3/progress.jsonl` (time, check, done, target, mismatches, errors) with no gap over 300 s (lines are written every 60 s). | every long run | verify | test_progress | | |
-| 3.0d | Added | Production path: every formal comparison went through the state reader, the packed input, the napi-rs binding and the batch call; a comparison made any other way fails the run. | every formal comparison | verify | calc_differential | | |
-| 3.0e | Added | Reference and Smogon kept out of the fact path: a fresh Node process that loads the fact path (`engine/src/calc/index.js`) has neither the reference (`engine/src/reference/`), `@smogon/calc` nor Showdown's `sim/battle-actions` in its module cache. | 1 process | verify | calc_purity | | |
-| 3.1a | Plan 3.1 | Scenario suite: ≥ 150 scenarios, 100% pass by the exact comparison (16 values and 16 critical-hit values equal the reference), covering every category the plan names (held items that change damage; abilities that change damage or immunity; weather; terrain; screens; spread-move reduction; critical hits; same-type bonus including after Mega Evolution; burn; stat boosts and drops; ally support effects; multi-hit and fixed-damage moves; stat-dependent moves; type immunities). Every mismatch found by 3.2 or 3.14 at any time is a named scenario and stays. Run through the binding. | all scenarios | verify, fast | calc_scenarios | | |
-| 3.1b | Plan 3.1 | Coverage (automated, from the handler table): every item, ability and move the pool can carry (the stats table's full lists for the 100 entries, Showdown's random-doubles sets for them, the 12 items Reg M-D allows and Reg M-C bans) and every other item, ability and move legal in Reg M-D that has a damage- or speed-affecting handler is in ≥ 1 scenario or on the 'not computed' list; fails listing any that aren't. | whole table | verify, fast | calc_coverage | | |
-| 3.1c | Plan 3.1 | Every "not damage- or speed-affecting" row carries its reason, and an independent reviewer agent has confirmed each one against Showdown's source (a review record for the current handler-table checksum, every row confirmed). | whole table | verify | calc_coverage | | |
-| 3.1d | Added | No drift and nothing typed by hand: every scenario's committed expected values equal a fresh run of the reference on that scenario. | all scenarios | verify, fast | calc_scenarios | | |
-| 3.2a | Plan 3.2 | ≥ 20,000 attacks sampled from random and max-damage games across the whole pool, true spreads known: for every computed attack the calculator's 16 values and 16 critical-hit values equal the reference's, number for number: 100%, 0 mismatches. | 20,000 attacks | verify, fast | calc_games | | |
-| 3.2b | Plan 3.2 | The damage actually dealt (Showdown's exact-HP battle log of the same game) is one of those values: 100%. | same attacks | verify, fast | calc_games | | |
-| 3.2c | Added | The values after Showdown's Damage event and HP cap (Focus Sash, Sturdy, remaining HP) also equal the reference's: 100%. | same attacks | verify, fast | calc_games | | |
-| 3.2d | Added | "Across the whole pool": every one of the 100 pool entries is the attacker in ≥ 1 compared attack and the target in ≥ 1. | same attacks | verify | calc_games | | |
-| 3.3 | Plan 3.3 | ≥ 20,000 samples: the range computed without knowing the spread or nature contains the true-spread result: 100%. Median width reported (information only). | 20,000 | verify, fast | calc_games | | |
-| 3.4a | Plan 3.4 | ≥ 20,000 turns from real games (true stats known): each Pokémon's effective speed equals Showdown's own value on a copy of the battle: 100%. | 20,000 turns | verify, fast | calc_games | | |
-| 3.4b | Plan 3.4 | Predicted order of the Pokémon on the field matches the order they actually moved, within the same priority level, excluding exact ties and random-order effects: 100% of computed cases. | same turns | verify, fast | calc_games | | |
-| 3.4c | Plan 3.4 | ≥ 1,000,000 generated speed situations weighted towards rare speed effects (the 3.14 generator): effective speed and order equal Showdown's: 0 mismatches. | 1,000,000 | verify, fast | calc_differential | | |
-| 3.4d | Plan 3.4 | Named scenarios pass: Tailwind, Trick Room, paralysis, speed items, weather-speed abilities, priority moves, Mega Evolution changing speed. | 7 named | verify, fast | calc_speed | | |
-| 3.5a | Plan 3.5 | "Certain KO" flag set ⇒ the target fainted: 100% of sampled hits (misses, protection and listed survive-at-1-HP effects excluded; those are tested in 3.5e). | all sampled hits of 3.2 | verify, fast | calc_games | | |
-| 3.5b | Plan 3.5 | "No KO possible" ⇒ the target survived: 100%. | same | verify, fast | calc_games | | |
-| 3.5c | Plan 3.5 | Type effectiveness equals Showdown's for every attacking type against every pool Pokémon and every pool Mega form (exhaustive). | all pairs | verify, fast | calc_games | | |
-| 3.5d | Plan 3.5 | Accuracy equals Showdown's for every sampled move: 100%. | sampled moves of 3.2 | verify, fast | calc_games | | |
-| 3.5e | Plan 3.5 | The listed survive-at-1-HP effects (Focus Sash, Sturdy and every other row the handler table marks "survive") each have a scripted test that passes. | every listed effect | verify, fast | calc_facts | | |
-| 3.6a | Plan 3.6 | Battle state and random-number state identical before and after a fact computation. | 10,000 checks | verify, fast | calc_purity | | |
-| 3.6b | Plan 3.6 | 500 games replayed with facts on and off give identical logs. | 500 games | verify, fast | calc_purity | | |
-| 3.6c | Plan 3.6 | In production play the calculator makes 0 battle copies and 0 calls into the simulator's damage code (counted over those 500 games). | 500 games | verify, fast | calc_purity | | |
-| 3.7 | Plan 3.7 | Simulator + facts, whole C10/C11 scope, through the production binding, **no caching of any kind**, 8 workers at full load, sustained 10 minutes: ≥ **F = 978** decisions per second (reading: both the whole-window mean and the last-5-minute mean, counting only decisions that carry facts). Cost per decision split into state reading, modifiers, batched rolls, probabilities and narrowing (reported). If ≥ F: no cache is built, "caching off" recorded. If below: 3.18. If the exact calculator still misses F: stop and ask. | 10 minutes | verify, fast (smoke, no mark) | calc_bench, calc_speedwork | | |
-| 3.8 | Plan 3.8 | After 3.1-3.21 have passed: the max-damage bot is switched to the verified Rust calculator; Phase 1's bot tests still pass; its chosen option matches the C3 spec computed from the verified calculator in 100% of 5,000 decisions; tagged yardstick v1; 0 calls to Smogon's calculator (asserted). Reported: how often the Phase 1 build chose differently over the same 5,000 decisions. | 5,000 decisions | bot | calc_bot | | |
-| 3.9a | Plan 3.9 | Schema lists each C10 group. ≥ 40 scripted positions, 100%: each group present with the simulator's values; a benched or not-yet-active target carries its status; the preview table is computed once and matches; Mega what-if facts appear only while that side's Mega is unused and its holder is alive, and equal the simulator's result after a real Mega Evolution on a copy. | 40 positions | verify, fast | calc_facts | | |
-| 3.9b | Plan 3.9 | Real games: ≥ 5,000 sampled what-if facts per group (bench, their non-active, own Mega, their Mega, preview) equal the copy-battle result by the exact comparison: 100% of computed facts. | 5,000 per group | verify, fast | calc_games | | |
-| 3.10a | Plan 3.10 | Every pool Pokémon (and Mega form with its own stats row) has ≤ 20 buckets and ≥ 10 unless the stats list fewer distinct spreads; every listed spread is in exactly one bucket; bucket weights equal the summed blended usage of their members and sum to 1 (1e-6). | 151 rows | verify, fast | test_buckets | | |
-| 3.10b | Plan 3.10 | ≥ 20,000 sampled pairs: every probability in [0, 1]; 1 where the guaranteed range says certain and 0 where it says impossible (100%); equals the weight of the remaining buckets for which the statement holds, recomputed independently (1e-6). Gap to the probability over every listed spread reported (information only). | 20,000 pairs | verify, fast | test_probcheck, calc_narrowing | | |
-| 3.11a | Plan 3.11 | ≥ 5,000 full games, every observation, both seats: whenever the true spread is a listed spread, its bucket is never ruled out: 100%. | 5,000 games | verify, fast | calc_narrowing | | |
-| 3.11b | Plan 3.11 | For the 10% with an unusual spread [C17] (outside every bucket), the guaranteed range contains the truth: 100%. | same games | verify, fast | calc_narrowing | | |
-| 3.11c | Plan 3.11 | When observations contradict every remaining bucket, the odds reset to the usage prior: 100% of such events, never an empty or non-finite set. | same games | verify, fast | calc_narrowing | | |
-| 3.11d | Plan 3.11 | ≥ 30 named scenarios pass, each computed with Showdown's own code: Tailwind, Trick Room, paralysis, speed items, speed abilities, stat changes, priority, exact speed ties (nothing ruled out), move-order effects, every damage roll, critical hits, spread reduction, screens, weather, terrain, items and abilities that change damage, multi-hit moves. | ≥ 30 | verify, fast | calc_narrowing | | |
-| 3.11e | Plan 3.11 | 200 pairs of games that differ only in something the player hasn't observed give identical odds. | 200 pairs | verify, fast | calc_narrowing | | |
-| 3.11f | Plan 3.11 | Narrowing never changes the guaranteed range (every observation of 3.11a). | same games | verify, fast | calc_narrowing | | |
-| 3.11g | Plan 3.11 | Average buckets remaining by turn (information only). | same games | verify | — | | |
-| 3.12a | Plan 3.12 | Schema: every fact has the 'not computed' marker; fails naming any without. | every fact type | verify, fast | calc_facts | | |
-| 3.12b | Plan 3.12 | A fact marked 'not computed' carries the neutral value and nothing else (scripted, 100%). | scripted | verify, fast | calc_facts | | |
-| 3.12c | Plan 3.12 | Facts against a possibly disguised (Illusion) target are 'not computed' (scripted). | scripted | verify, fast | calc_facts | | |
-| 3.12d | Plan 3.12 | Over the ≥ 20,000 attacks of 3.2, the share with any fact 'not computed' is **≤ 1%** (above 1% the build stops and asks). Every interaction switched to 'not computed' is listed with its cause; the share per handler in 3.14 is reported (information only). | 3.2's attacks | verify | calc_games | | |
-| 3.13a | Plan 3.13 | Against a stub calculator the harness fails (tests fail first). | — | verify, fast | calc_reference | | |
-| 3.13b | Plan 3.13 | ≥ 20 deliberately wrong variants of the calculator (planted errors) are each caught by the suite: 20 of 20. | ≥ 20 variants | verify, fast | calc_planted | | |
-| 3.13c | Plan 3.13 | The reference forces only the damage roll and the critical hit, and leaves the live battle and its random-number state unchanged. | 10,000 checks | verify, fast | calc_reference | | |
-| 3.13d | Plan 3.13 | A comparison counts only when both sides produced all 32 values; a skipped or errored comparison fails the run (planted skip and planted error each fail it). | — | verify, fast | calc_reference | | |
-| 3.14a | Plan 3.14 | ≥ 5,000,000 generated situations on a fresh seed, each set up in a real Showdown battle, compared exactly (16 + 16) through the production path: 0 mismatches on computed facts. | 5,000,000 | verify, fast | calc_differential | | |
-| 3.14b | Plan 3.14 | Every *ported* row of the handler table is active in ≥ 2,000 situations (count per handler reported). "Active" = its handler actually ran in the reference's computation. | same run | verify, fast | calc_differential | | |
-| 3.14c | Plan 3.14 | ≥ 30% of situations have three or more modifiers active at once. | same run | verify, fast | calc_differential | | |
-| 3.14d | Plan 3.14 | In ≥ 500,000 situations every one of the 10-20 batched spread guesses is compared with the reference run with that spread set (proves the once-per-matchup shortcut and per-guess stat-dependent moves exact). | 500,000 | verify, fast | calc_differential | | |
-| 3.14e | Added | Every dimension the plan says the generator varies occurs: each of the plan's listed values (every boost stage −6 to +6 for each stat, each weather, terrain, screen, Tailwind, Trick Room, Mega state, one or two targets standing, item held / used up / removed, ability active / suppressed / changed, each major status, HP bands, usage / unusual / extreme spreads, other Reg M-D species) in ≥ 1,000 situations. | same run | verify | calc_differential | | |
-| 3.15a | Plan 3.15 | ≥ 100,000 decision points from real games (both seats) and every scenario state: every value the calculator receives equals the battle object's, field by field: 100%. | 100,000 | verify, fast | calc_state | | |
-| 3.15b | Plan 3.15 | Round trip: a fresh Showdown battle rebuilt from the calculator's input alone (true spreads supplied) gives the same reference damage values as the original for every pair: 100%. | same points | verify, fast | calc_state | | |
-| 3.15c | Plan 3.15 | Completeness (automated): every battle field read by any ported handler is in the calculator's input; fails naming any that isn't. | whole table | verify, fast | calc_state, calc_coverage | | |
-| 3.15d | Plan 3.15 | Player's view only: 200 pairs of positions that differ only in something the player hasn't been shown give identical input. | 200 pairs | verify, fast | calc_state | | |
-| 3.16a | Plan 3.16 | ≥ 20,000 sampled pairs from real games and ≥ 200,000 generated situations: each bucket's damage values and speed equal the reference run with that bucket's spread set: 100%. | 20,000 + 200,000 | verify, fast | calc_narrowing | | |
-| 3.16b | Plan 3.16 | Every probability equals the one recomputed from the reference's values by an independently written script (1e-6): 100%. | same | verify, fast | test_probcheck | | |
-| 3.16c | Plan 3.16 | For every observation in 3.11's 5,000 games, the buckets the calculator rules out are exactly those ruled out using the reference's values: 100%. | 5,000 games | verify, fast | calc_narrowing | | |
-| 3.17a | Plan 3.17 | Over 1,000 games: 0 extra processes, and 0 battle-state messages to another process for facts. | 1,000 games | verify, fast | calc_binding | | |
-| 3.17b | Plan 3.17 | The scenario suite also passes as plain Rust tests, with values identical to the binding's. | all scenarios | verify, fast | calc/core/tests/scenarios.rs, calc_scenarios | | |
-| 3.17c | Plan 3.17 | Same input gives the same output across 3 runs and across all 8 workers, bit for bit. | 100,000 decisions | verify, fast | calc_binding | | |
-| 3.17d | Plan 3.17 | A worker that fails to load the calculator stops with a clear message; it never plays on without facts. | — | verify, fast | calc_binding | | |
-| 3.17e | Added | The binding every check ran through is the napi-rs native addon (the reading below), recorded in verify.json and the run configuration. | — | verify | calc_binding | | |
-| 3.18 | Plan 3.18 | Only if 3.7 misses F uncached; otherwise "caching not needed; not built" and pass. If built: ≥ 2,000,000 decisions in real games, every fact both ways, 100% identical bit for bit; every cache key contains everything the value depends on (automated, from the handler table's field lists); the 1-in-1,000 seeded audit hook catches a planted wrong entry 20 of 20; 3.7 measured again with the cache on. Can't be made exact: dropped, stop and ask. | 2,000,000 (if built) | verify | test_verify_phase3 (the decision rule; the cache tests are written only if a cache is built) | | |
-| 3.19a | Plan 3.19 | At start-up a worker compares the manifest with the installed Showdown and refuses to compute facts on an altered checksum (clear message). | — | verify, fast | calc_binding | | |
-| 3.19b | Plan 3.19 | Same with an altered commit: refused, clear message. | — | verify, fast | calc_binding | | |
-| 3.19c | Plan 3.19 | The manifest can only be rewritten by the command that runs this phase's full suite at the full formal counts and passes (the writer refuses otherwise). | — | verify, fast | test_manifest | | |
-| 3.19d | Added | The manifest lists every Showdown source file a *ported* handler-table row (and the core formula and speed code) was ported from. | whole table | verify, fast | test_manifest, calc_coverage | | |
-| 3.20a | Plan 3.20 | `cargo build --release --locked` succeeds with the `rustc` and `cargo` on the PATH (Homebrew); version in the report; `Cargo.lock` committed. | — | verify, fast | test_hygiene | | |
-| 3.20b | Plan 3.20 | No toolchain file or setting that would fetch another Rust; 0 hits for `rustup`, `brew install rust`, `brew upgrade rust`, `brew uninstall rust` and the like in the project's scripts. | whole project | verify, fast | test_hygiene | | |
-| 3.20c | Plan 3.20 | Crates and build output inside the project: after a clean build the listing of `~/.cargo` is unchanged (it does not exist now and must still not exist), and `.cache/cargo` holds the crates. | 1 clean build | verify | test_hygiene | | |
-| 3.20d | Plan 3.20 | `rustc --version` is the same before and after the phase. Before: `rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)`, `cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)` (recorded 2026-12-15). | — | verify | test_hygiene | | |
-| 3.21 | Plan 3.21 | Every formal result carries the build hash (source checksum plus `Cargo.lock`); all are equal, and equal to the build the workers load. A change to the calculator's code changes the hash and makes every formal result stale. | every row | verify, fast | test_buildhash, calc_binding | | |
-| reg | Plan (standing rule) | All earlier phases' fast tests pass, and the whole fast suite (now with Phase 3's tests and `cargo test`) passes; target under 5 minutes, time reported. The tests named `3.8 ...` (the bot switch, built after the formal pass) are left out here and run by 3.8 instead (decisions.md row "Phase 3 verify: the 3.8 tests run in 3.8, not in reg"). | — | verify | the whole fast suite | | |
+| 3.0a | Added | Frozen settings: every engine and timing run asserts format `gen9championsvgc2026regmd`, Showdown commit `24c80ee…`, 8 workers, TCP loopback, full-load operating point, F = 800 (978 until 2026-12-16; a run asking for anything else is refused). | every run | verify | test_thresholds | 115 jobs checked, 0 wrong (format, commit, 8 workers, TCP loopback, full load, F = 800) | Pass (formal-r6) |
+| 3.0b | Added | Fresh seeds: every formal run's seeds are derived from a fresh run seed recorded in verify.json, and none of them is in the development-seed register (`runs/phase-3/seeds-dev.jsonl`) or among the fast tests' fixed seeds. | every formal run | verify | test_seeds | 24 seeds from run seed 7124179905875002433, 0 in the development register or the fast tests' fixed seeds | Pass (formal-r6) |
+| 3.0c | Added | Long runs are watched: every harness run longer than 5 minutes appended a progress line to `runs/phase-3/progress.jsonl` (time, check, done, target, mismatches, errors) with no gap over 300 s (lines are written every 60 s). | every long run | verify | test_progress | 69 long jobs; 25 had sleep time left out (16,815 s asleep in all); 2 awake gaps of 304 s and 349 s (mark 300 s), accepted by the user | Pass (formal-r6, re-scored leaving out sleep time, user decision 2026-12-19; the 2 awake gaps accepted by the user 2026-12-20) |
+| 3.0d | Added | Production path: every formal comparison went through the state reader, the packed input, the napi-rs binding and the batch call; a comparison made any other way fails the run. | every formal comparison | verify | calc_differential | 101 comparison jobs, 0 through any other path | Pass (formal-r6) |
+| 3.0e | Added | Reference and Smogon kept out of the fact path: a fresh Node process that loads the fact path (`engine/src/calc/index.js`) has neither the reference (`engine/src/reference/`), `@smogon/calc` nor Showdown's `sim/battle-actions` in its module cache. | 1 process | verify | calc_purity | fresh process loaded the fact path (46 modules); reference, @smogon/calc and sim/battle-actions absent | Pass (formal-r6) |
+| 3.1a | Plan 3.1 | Scenario suite: ≥ 150 scenarios, 100% pass by the exact comparison (16 values and 16 critical-hit values equal the reference), covering every category the plan names (held items that change damage; abilities that change damage or immunity; weather; terrain; screens; spread-move reduction; critical hits; same-type bonus including after Mega Evolution; burn; stat boosts and drops; ally support effects; multi-hit and fixed-damage moves; stat-dependent moves; type immunities). Every mismatch found by 3.2 or 3.14 at any time is a named scenario and stays. Run through the binding. | all scenarios | verify, fast | calc_scenarios | 859 scenarios (mark 150), 0 mismatches, 0 errors | Pass (formal-r6) |
+| 3.1b | Plan 3.1 | Coverage (automated, from the handler table): every item, ability and move the pool can carry (the stats table's full lists for the 100 entries, Showdown's random-doubles sets for them, the 12 items Reg M-D allows and Reg M-C bans) and every other item, ability and move legal in Reg M-D that has a damage- or speed-affecting handler is in ≥ 1 scenario or on the 'not computed' list; fails listing any that aren't. | whole table | verify, fast | calc_coverage | 1,982 required rows, all covered (354 ported, 16 not affecting, 8 not computed) | Pass (formal-r6) |
+| 3.1c | Plan 3.1 | Every "not damage- or speed-affecting" row carries its reason, and an independent reviewer agent has confirmed each one against Showdown's source (a review record for the current handler-table checksum, every row confirmed). | whole table | verify | calc_coverage | 378 rows, every reason confirmed | Pass (formal-r6) |
+| 3.1d | Added | No drift and nothing typed by hand: every scenario's committed expected values equal a fresh run of the reference on that scenario. | all scenarios | verify, fast | calc_scenarios | 859 scenarios equal a fresh reference run | Pass (formal-r6) |
+| 3.2a | Plan 3.2 | ≥ 20,000 attacks sampled from random and max-damage games across the whole pool, true spreads known: for every computed attack the calculator's 16 values and 16 critical-hit values equal the reference's, number for number: 100%, 0 mismatches. | 20,000 attacks | verify, fast | calc_games | 145,084 attacks (mark 20,000) in 2,800 games, 0 mismatches, 3,927 not computed | Pass (carried from formal-r4, replay 0 differences) |
+| 3.2b | Plan 3.2 | The damage actually dealt (Showdown's exact-HP battle log of the same game) is one of those values: 100%. | same attacks | verify, fast | calc_games | 43,943 of 43,943 observed hits fall among the calculator's values | Pass (carried from formal-r4, replay 0 differences) |
+| 3.2c | Added | The values after Showdown's Damage event and HP cap (Focus Sash, Sturdy, remaining HP) also equal the reference's: 100%. | same attacks | verify, fast | calc_games | 145,084 compared, 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.2d | Added | "Across the whole pool": every one of the 100 pool entries is the attacker in ≥ 1 compared attack and the target in ≥ 1. | same attacks | verify | calc_games | all 100 pool entries seen as attacker and as target (mark 1 each) | Pass (carried from formal-r4, replay 0 differences) |
+| 3.3 | Plan 3.3 | ≥ 20,000 samples: the range computed without knowing the spread or nature contains the true-spread result: 100%. Median width reported (information only). | 20,000 | verify, fast | calc_games | 198,182 samples (mark 20,000), 0 not contained, 5,896 not computed | Pass (carried from formal-r4, replay 0 differences) |
+| 3.4a | Plan 3.4 | ≥ 20,000 turns from real games (true stats known): each Pokémon's effective speed equals Showdown's own value on a copy of the battle: 100%. | 20,000 turns | verify, fast | calc_games | 20,013 turns (mark 20,000), 409,759 speeds compared, 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.4b | Plan 3.4 | Predicted order of the Pokémon on the field matches the order they actually moved, within the same priority level, excluding exact ties and random-order effects: 100% of computed cases. | same turns | verify, fast | calc_games | 58,296 move-order pairs, 0 mismatches; 17,720 priority pairs, 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.4c | Plan 3.4 | ≥ 1,000,000 generated speed situations weighted towards rare speed effects (the 3.14 generator): effective speed and order equal Showdown's: 0 mismatches. | 1,000,000 | verify, fast | calc_differential | 1,000,000 situations, 999,993 compared, 0 mismatches, 7 not computed | Pass (carried from formal-r4, replay 0 differences) |
+| 3.4d | Plan 3.4 | Named scenarios pass: Tailwind, Trick Room, paralysis, speed items, weather-speed abilities, priority moves, Mega Evolution changing speed. | 7 named | verify, fast | calc_speed | 62 named scenarios, all pass | Pass (carried from formal-r4, replay 0 differences) |
+| 3.5a | Plan 3.5 | "Certain KO" flag set ⇒ the target fainted: 100% of sampled hits (misses, protection and listed survive-at-1-HP effects excluded; those are tested in 3.5e). | all sampled hits of 3.2 | verify, fast | calc_games | 124,432 flags checked, 30,581 certain, 0 certain but survived | Pass (carried from formal-r4, replay 0 differences) |
+| 3.5b | Plan 3.5 | "No KO possible" ⇒ the target survived: 100%. | same | verify, fast | calc_games | 124,432 flags checked, 47,863 impossible, 0 impossible but fainted | Pass (carried from formal-r4, replay 0 differences) |
+| 3.5c | Plan 3.5 | Type effectiveness equals Showdown's for every attacking type against every pool Pokémon and every pool Mega form (exhaustive). | all pairs | verify, fast | calc_games | 2,700 type pairs (150 defenders x 18 types), 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.5d | Plan 3.5 | Accuracy equals Showdown's for every sampled move: 100%. | sampled moves of 3.2 | verify, fast | calc_games | 48,023 compared, 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.5e | Plan 3.5 | The listed survive-at-1-HP effects (Focus Sash, Sturdy and every other row the handler table marks "survive") each have a scripted test that passes. | every listed effect | verify, fast | calc_facts | 6 of 6 tests pass | Pass (carried from formal-r4, replay 0 differences) |
+| 3.6a | Plan 3.6 | Battle state and random-number state identical before and after a fact computation. | 10,000 checks | verify, fast | calc_purity | 10,000 checks (mark 10,000), all unchanged | Pass (carried from formal-r4, replay 0 differences) |
+| 3.6b | Plan 3.6 | 500 games replayed with facts on and off give identical logs. | 500 games | verify, fast | calc_purity | 500 games, 500 identical, 10,216 decisions | Pass (carried from formal-r4, replay 0 differences) |
+| 3.6c | Plan 3.6 | In production play the calculator makes 0 battle copies and 0 calls into the simulator's damage code (counted over those 500 games). | 500 games | verify, fast | calc_purity | 500 games, 10,216 decisions, 0 battle copies, 0 damage calls | Pass (carried from formal-r4, replay 0 differences) |
+| 3.7 | Plan 3.7 | Simulator + facts, whole C10/C11 scope, through the production binding, **no caching of any kind**, 8 workers at full load, sustained 10 minutes: ≥ **F = 800** decisions per second (978 until 2026-12-16; reading: both the whole-window mean and the last-5-minute mean, counting only decisions that carry facts). **Starts cool:** a formal call waits (no time limit, a reading every 60 s) until the battery is not charging and the thermal state is 'nominal', then starts at once, records those start conditions beside the result, and keeps `runs/QUIET-3.7` in place while it waits and runs. Cost per decision split into state reading, modifiers, batched rolls, probabilities and narrowing (reported). If ≥ F: no cache is built, "caching off" recorded. If below: 3.18. If the exact calculator still misses F: stop and ask. | 10 minutes (plus any wait to start cool) | verify, fast (smoke, no mark) | calc_bench, calc_speedwork, test_verify_phase3 (the start gate) | 876 fact decisions/s over 10 minutes (mark 800); last 5 minutes 845/s; 594,227 decisions, 8 workers, no caching | Pass (formal-r6) |
+| 3.8 | Plan 3.8 | After 3.1-3.21 have passed: the max-damage bot is switched to the verified Rust calculator; Phase 1's bot tests still pass; its chosen option matches the C3 spec computed from the verified calculator in 100% of 5,000 decisions; tagged yardstick v1; 0 calls to Smogon's calculator (asserted). Reported: how often the Phase 1 build chose differently over the same 5,000 decisions. | 5,000 decisions | bot | calc_bot | 5,000 of 5,000 decisions agree with the C3 rule; 0 Smogon calls; tagged v1; production calculator; 21 s. Information only: the Phase 1 build chose differently in 219 of 5,000 | Pass (formal, run seed 7124179905875002433) |
+| 3.9a | Plan 3.9 | Schema lists each C10 group. ≥ 40 scripted positions, 100%: each group present with the simulator's values; a benched or not-yet-active target carries its status; the preview table is computed once and matches; Mega what-if facts appear only while that side's Mega is unused and its holder is alive, and equal the simulator's result after a real Mega Evolution on a copy. | 40 positions | verify, fast | calc_facts | 40 positions (mark 40), 0 problems | Pass (carried from formal-r4, replay 0 differences) |
+| 3.9b | Plan 3.9 | Real games: ≥ 5,000 sampled what-if facts per group (bench, their non-active, own Mega, their Mega, preview) equal the copy-battle result by the exact comparison: 100% of computed facts. | 5,000 per group | verify, fast | calc_games | 5 groups, 60,126 to 67,537 each (mark 5,000), 0 errors | Pass (carried from formal-r4, replay 0 differences) |
+| 3.10a | Plan 3.10 | Every pool Pokémon (and Mega form with its own stats row) has ≤ 20 buckets and ≥ 10 unless the stats list fewer distinct spreads; every listed spread is in exactly one bucket; bucket weights equal the summed blended usage of their members and sum to 1 (1e-6). | 151 rows | verify, fast | test_buckets | 151 rows, bucket counts and weights within bounds | Pass (carried from formal-r4, replay 0 differences) |
+| 3.10b | Plan 3.10 | ≥ 20,000 sampled pairs: every probability in [0, 1]; 1 where the guaranteed range says certain and 0 where it says impossible (100%); equals the weight of the remaining buckets for which the statement holds, recomputed independently (1e-6). Gap to the probability over every listed spread reported (information only). | 20,000 pairs | verify, fast | test_probcheck, calc_narrowing | 538,694 probabilities (mark 20,000), 0 mismatches; independent recompute 0 mismatches | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11a | Plan 3.11 | ≥ 5,000 full games, every observation, both seats: whenever the true spread is a listed spread, its bucket is never ruled out: 100%. | 5,000 games | verify, fast | calc_narrowing | 5,000 games (mark 5,000), 220,876 truth checks, 0 ruled out | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11b | Plan 3.11 | For the 10% with an unusual spread [C17] (outside every bucket), the guaranteed range contains the truth: 100%. | same games | verify, fast | calc_narrowing | 13,624 unusual-spread checks, 0 not contained | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11c | Plan 3.11 | When observations contradict every remaining bucket, the odds reset to the usage prior: 100% of such events, never an empty or non-finite set. | same games | verify, fast | calc_narrowing | 0 reset events, 0 bad resets | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11d | Plan 3.11 | ≥ 30 named scenarios pass, each computed with Showdown's own code: Tailwind, Trick Room, paralysis, speed items, speed abilities, stat changes, priority, exact speed ties (nothing ruled out), move-order effects, every damage roll, critical hits, spread reduction, screens, weather, terrain, items and abilities that change damage, multi-hit moves. | ≥ 30 | verify, fast | calc_narrowing | 43 named scenarios (mark 30), all pass | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11e | Plan 3.11 | 200 pairs of games that differ only in something the player hasn't observed give identical odds. | 200 pairs | verify, fast | calc_narrowing | 200 pairs (mark 200), 200 identical; planted leak caught 30 of 30 | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11f | Plan 3.11 | Narrowing never changes the guaranteed range (every observation of 3.11a). | same games | verify, fast | calc_narrowing | 138,666 hits, 0 ranges changed | Pass (carried from formal-r4, replay 0 differences) |
+| 3.11g | Plan 3.11 | Average buckets remaining by turn (information only). | same games | verify | — | information only: 57 turns of bucket averages recorded (15.3 at turn 2) | Pass (carried from formal-r4, replay 0 differences) |
+| 3.12a | Plan 3.12 | Schema: every fact has the 'not computed' marker; fails naming any without. | every fact type | verify, fast | calc_facts | 40 positions, 3 of 3 tests pass, 0 problems | Pass (carried from formal-r4, replay 0 differences) |
+| 3.12b | Plan 3.12 | A fact marked 'not computed' carries the neutral value and nothing else (scripted, 100%). | scripted | verify, fast | calc_facts | 40 positions, 1 of 1 test passes, 0 problems | Pass (carried from formal-r4, replay 0 differences) |
+| 3.12c | Plan 3.12 | Facts against a possibly disguised (Illusion) target are 'not computed' (scripted). | scripted | verify, fast | calc_facts | 40 positions, 1 of 1 test passes, 0 problems | Pass (carried from formal-r4, replay 0 differences) |
+| 3.12d | Plan 3.12 | Over the ≥ 20,000 attacks of 3.2, the share with any fact 'not computed' is **≤ 1%** (above 1% the build stops and asks). Every interaction switched to 'not computed' is listed with its cause; the share per handler in 3.14 is reported (information only). | 3.2's attacks | verify | calc_games | not-computed share 0.056% toward the cap (mark 1%); 2.6% of all attacks | Pass (carried from formal-r4, replay 0 differences) |
+| 3.13a | Plan 3.13 | Against a stub calculator the harness fails (tests fail first). | — | verify, fast | calc_reference | 3 of 3 tests pass (the harness fails against a stub) | Pass (formal-r6) |
+| 3.13b | Plan 3.13 | ≥ 20 deliberately wrong variants of the calculator (planted errors) are each caught by the suite: 20 of 20. | ≥ 20 variants | verify, fast | calc_planted | 108 planted bugs (mark 20), 108 caught | Pass (formal-r6) |
+| 3.13c | Plan 3.13 | The reference forces only the damage roll and the critical hit, and leaves the live battle and its random-number state unchanged. | 10,000 checks | verify, fast | calc_reference | 10,000 checks (mark 10,000), all unchanged, 0 other random draws | Pass (formal-r6) |
+| 3.13d | Plan 3.13 | A comparison counts only when both sides produced all 32 values; a skipped or errored comparison fails the run (planted skip and planted error each fail it). | — | verify, fast | calc_reference | 3 of 3 tests pass | Pass (formal-r6) |
+| 3.14a | Plan 3.14 | ≥ 2,000,000 generated situations on a fresh seed, each set up in a real Showdown battle, compared exactly (16 + 16) through the production path: 0 mismatches on computed facts (user decision 2026-12-16; was 5,000,000). | 2,000,000 | verify, fast | calc_differential | 2,000,000 situations, 1,890,917 compared, 0 mismatches, 0 errors | Pass (formal-r6) |
+| 3.14b | Plan 3.14 | Every *ported* row of the handler table is active in ≥ 2,000 situations (count per handler reported). "Active" = its handler actually ran in the reference's computation. | same run | verify, fast | calc_differential | 354 handler rows, each counted at least 3,055 times (mark 2,000) | Pass (formal-r6) |
+| 3.14c | Plan 3.14 | ≥ 30% of situations have three or more modifiers active at once. | same run | verify, fast | calc_differential | 67.05% of situations (1,341,068 of 2,000,000) had three or more modifiers (mark 30%) | Pass (formal-r6) |
+| 3.14d | Plan 3.14 | In ≥ 500,000 situations every one of the 10-20 batched spread guesses is compared with the reference run with that spread set (proves the once-per-matchup shortcut and per-guess stat-dependent moves exact). | 500,000 | verify, fast | calc_differential | 500,000 situations, 7,206,953 guesses compared, 0 mismatches | Pass (formal-r6) |
+| 3.14e | Added | Every dimension the plan says the generator varies occurs: each of the plan's listed values (every boost stage −6 to +6 for each stat, each weather, terrain, screen, Tailwind, Trick Room, Mega state, one or two targets standing, item held / used up / removed, ability active / suppressed / changed, each major status, HP bands, usage / unusual / extreme spreads, other Reg M-D species) in ≥ 1,000 situations. | same run | verify | calc_differential | 137 values, each in at least 33,021 situations (mark 1,000) | Pass (formal-r6) |
+| 3.15a | Plan 3.15 | ≥ 100,000 decision points from real games (both seats) and every scenario state: every value the calculator receives equals the battle object's, field by field: 100%. | 100,000 | verify, fast | calc_state | 100,000 points (mark 100,000), 0 mismatches, 0 errors | Pass (formal-r6) |
+| 3.15b | Plan 3.15 | Round trip: a fresh Showdown battle rebuilt from the calculator's input alone (true spreads supplied) gives the same reference damage values as the original for every pair: 100%. | same points | verify, fast | calc_state | 87,206 positions, 2,007,554 pairs, 0 mismatches | Pass (formal-r6) |
+| 3.15c | Plan 3.15 | Completeness (automated): every battle field read by any ported handler is in the calculator's input; fails naming any that isn't. | whole table | verify, fast | calc_state, calc_coverage | 0 fields missing across 378 rows | Pass (formal-r6) |
+| 3.15d | Plan 3.15 | Player's view only: 200 pairs of positions that differ only in something the player hasn't been shown give identical input. | 200 pairs | verify, fast | calc_state | 200 pairs, 200 identical; planted peek caught 15 of 30 pairs | Pass (formal-r6) |
+| 3.16a | Plan 3.16 | ≥ 20,000 sampled pairs from real games and ≥ 200,000 generated situations: each bucket's damage values and speed equal the reference run with that bucket's spread set: 100%. | 20,000 + 200,000 | verify, fast | calc_narrowing | 500,000 generated damage situations (7,206,953 guesses) and 200,000 speed situations (18,332,288 values), 0 mismatches; 2,675,179 bucket values | Pass (judged on saved data) |
+| 3.16b | Plan 3.16 | Every probability equals the one recomputed from the reference's values by an independently written script (1e-6): 100%. | same | verify, fast | test_probcheck | 538,694 records, independent recompute 0 mismatches | Pass (judged on saved data) |
+| 3.16c | Plan 3.16 | For every observation in 3.11's 5,000 games, the buckets the calculator rules out are exactly those ruled out using the reference's values: 100%. | 5,000 games | verify, fast | calc_narrowing | 5,000 games, 138,666 hits, 106,984 orders, 0 mismatches | Pass (judged on saved data) |
+| 3.17a | Plan 3.17 | Over 1,000 games: 0 extra processes, and 0 battle-state messages to another process for facts. | 1,000 games | verify, fast | calc_binding | 1,000 games, 20,349 decisions, 0 extra processes, 0 state messages, 0 copies | Pass (formal-r6) |
+| 3.17b | Plan 3.17 | The scenario suite also passes as plain Rust tests, with values identical to the binding's. | all scenarios | verify, fast | calc/core/tests/scenarios.rs, calc_scenarios | 859 scenarios pass as Rust tests | Pass (formal-r6) |
+| 3.17c | Plan 3.17 | Same input gives the same output across 3 runs and across all 8 workers, bit for bit. | 100,000 decisions | verify, fast | calc_binding | 100,000 decisions, 3 runs, 8 shares, none differ | Pass (formal-r6) |
+| 3.17d | Plan 3.17 | A worker that fails to load the calculator stops with a clear message; it never plays on without facts. | — | verify, fast | calc_binding | 2 of 2 tests pass | Pass (formal-r6) |
+| 3.17e | Added | The binding every check ran through is the napi-rs native addon (the reading below), recorded in verify.json and the run configuration. | — | verify | calc_binding | 102 jobs, all used the napi-rs binding, production path | Pass (formal-r6) |
+| 3.18 | Plan 3.18 | Only if 3.7 misses F uncached; otherwise "caching not needed; not built" and pass. If built: ≥ 2,000,000 decisions in real games, every fact both ways, 100% identical bit for bit; every cache key contains everything the value depends on (automated, from the handler table's field lists); the 1-in-1,000 seeded audit hook catches a planted wrong entry 20 of 20; 3.7 measured again with the cache on. Can't be made exact: dropped, stop and ask. | 2,000,000 (if built) | verify | test_verify_phase3 (the decision rule; the cache tests are written only if a cache is built) | not needed: 3.7 passed uncached at 876/s; caching not built | Pass (formal-r6) |
+| 3.19a | Plan 3.19 | At start-up a worker compares the manifest with the installed Showdown and refuses to compute facts on an altered checksum (clear message). | — | verify, fast | calc_binding | 3 of 3 tests pass | Pass (formal-r6) |
+| 3.19b | Plan 3.19 | Same with an altered commit: refused, clear message. | — | verify, fast | calc_binding | 1 of 1 test passes | Pass (formal-r6) |
+| 3.19c | Plan 3.19 | The manifest can only be rewritten by the command that runs this phase's full suite at the full formal counts and passes (the writer refuses otherwise). | — | verify, fast | test_manifest | 9 of 9 tests pass | Pass (formal-r6) |
+| 3.19d | Added | The manifest lists every Showdown source file a *ported* handler-table row (and the core formula and speed code) was ported from. | whole table | verify, fast | test_manifest, calc_coverage | 30 Showdown files listed, 0 missing | Pass (formal-r6) |
+| 3.20a | Plan 3.20 | `cargo build --release --locked` succeeds with the `rustc` and `cargo` on the PATH (Homebrew); version in the report; `Cargo.lock` committed. | — | verify, fast | test_hygiene | cargo build --release --locked succeeds with rustc and cargo 1.100.1 | Pass (formal-r6) |
+| 3.20b | Plan 3.20 | No toolchain file or setting that would fetch another Rust; 0 hits for `rustup`, `brew install rust`, `brew upgrade rust`, `brew uninstall rust` and the like in the project's scripts. | whole project | verify, fast | test_hygiene | 0 hits for the forbidden commands and files | Pass (formal-r6) |
+| 3.20c | Plan 3.20 | Crates and build output inside the project: after a clean build the listing of `~/.cargo` is unchanged (it does not exist now and must still not exist), and `.cache/cargo` holds the crates. | 1 clean build | verify | test_hygiene | clean build in 30.9 s, 43 crates in the project, home cargo unchanged | Pass (formal-r6) |
+| 3.20d | Plan 3.20 | `rustc --version` is the same before and after the phase. Before: `rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)`, `cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)` (recorded 2026-12-15). | — | verify | test_hygiene | rustc and cargo 1.100.1 (Homebrew), as recorded | Pass (formal-r6) |
+| 3.21 | Plan 3.21 | Every formal result carries the build hash (source checksum plus `Cargo.lock`); all are equal, and equal to the build the workers load. A change to the calculator's code changes the hash and makes every formal result stale. | every row | verify, fast | test_buildhash, calc_binding | 38 rows checked, 0 stale; build hash 0b970865ed1f... on every formal-r6 row. The 32 carried rows were measured on formal-r4's build 7582855b7a9f... (their `carried.formal_r4_build_hash`) and hold for 0b97... by the identity replay | Pass (formal-r6; carried rows by the replay) |
+| reg | Plan (standing rule) | All earlier phases' fast tests pass, and the whole fast suite (now with Phase 3's tests and `cargo test`) passes; target under 5 minutes, time reported. The tests named `3.8 ...` (the bot switch, built after the formal pass) are left out here and run by 3.8 instead (decisions.md row "Phase 3 verify: the 3.8 tests run in 3.8, not in reg"). | — | verify | the whole fast suite | fast suite 317.3 s in formal-r6 (target 300 s); 268.6 s in formal-r7-reg | Pass (formal-r6, confirmed by formal-r7-reg) |
 | exit | Plan (standing rule) | After cleanup: `runs/phase-3/` is gone and `git status` is clean. | — | `--exit-check` | test_verify_cli | | |
 
 **What "exact" means (copied from the plan, used by every comparison above).** For one attacker, move, target and battle state with the true spreads known: the reference runs Showdown's own damage function on a copy of the battle once for each of the **16 damage rolls**, with the roll forced, without a critical hit and again with one forced. That gives two ordered lists of 16 numbers. The calculator's two lists must **equal them number for number**. "The predicted set contains the damage that was dealt" is not enough and is not what is tested. Multi-hit moves are compared hit by hit; fixed-damage moves, immunities and zero-damage results are compared as values too, along with the type multiplier and accuracy.
@@ -367,7 +369,8 @@ export UV_CACHE_DIR=$PWD/.cache/uv UV_PYTHON_INSTALL_DIR=$PWD/.cache/uv-python C
 uv run python -m vespasian.calc.build                      # cargo build --release --locked -> calc/target/release/vespasian_calc.node
 uv run python -m vespasian.verify phase-3 --dev            # every check at development counts, development seeds
 uv run python -m vespasian.verify phase-3 --dev --only 3.14a   # one check in development mode
-uv run python -m vespasian.verify phase-3                  # FORMAL: every check at its formal count, fresh seeds -> runs/phase-3/verify.json
+uv run python -m vespasian.verify phase-3 --preflight      # the formal call's preflight gate alone (no formal result, no attempt)
+uv run python -m vespasian.verify phase-3                  # FORMAL: preflight gate, then every check at its formal count, fresh seeds -> runs/phase-3/verify.json
 uv run python -m vespasian.verify phase-3 --only 3.2a,3.2b # some formal checks (merged into verify.json)
 uv run python -m vespasian.verify phase-3 --list           # the check ids
 uv run python -m vespasian.verify phase-3 --write-manifest # only after a passing formal call on the current build
@@ -1453,6 +1456,314 @@ All four are logged in decisions.md under "Made during build". New tests: `engin
 
 **Development mismatches still open: 0.**
 
+### After the stopped first formal run: the run can now pass, except for 3.7 (2026-12-16, in the main checkout, on mains power, battery 72% charging, thermal state "fair"; no timing measurement was taken: 3.7 was not run)
+
+**Result in one line:** of the four causes that stopped formal run 1 (`runs/phase-3/formal-r1/`), two are fixed (3.20a, `reg`'s 3.8 tests), one is left to the independent reviewer (3.1c's record), and 3.7 is being decided with the user and was not touched. A new preflight gate now refuses a formal call in about 6 minutes if anything judged quickly would fail; today it refuses on 3.1c alone.
+
+**What stopped formal run 1** (run seed 3960985067980846630, stopped by the orchestrator 50 minutes in):
+- 3.20a failed: `calc/Cargo.lock` was not committed.
+- 3.1c failed: the independent reviewer's record `calc/data/handler-review.json` does not exist yet.
+- `reg` would fail: it held the three tests of 3.8 (the bot switch, U14), which the plan builds only after the formal pass.
+- 3.7 missed F because the Mac heated up. Its conditions are being decided with the user, so nothing about 3.7 was changed or run here.
+
+**What was done** (decisions.md, "Made during build", the three rows dated 2026-12-16 after the answer-key speed-up):
+1. **3.20a: `calc/Cargo.lock` is committed**, alone, to `main` (commit 491e781, "Phase 3: commit calc/Cargo.lock (check 3.20a)"). That is all 3.20a asks: the lock file tracked in git and unchanged since the last commit, and `cargo build --release --locked` succeeding. The build hash is unchanged (it covers the file's contents, not its git state). Every other Phase 3 file stays uncommitted until the phase passes.
+2. **The 3.8 tests run in 3.8, not in `reg`.** The plan switches the bot "after 3.1–3.21 have passed" and orders it last, so U14 is **not** built now.
+   - `reg` inside `verify phase-3` now runs the whole fast suite with exactly the tests named `3.8 ...` left out (Node's `--test-skip-pattern=^3\.8 `). Today these are the three tests of `engine/test/calc_bot.test.js`; `reg`'s record lists them by name under `left_to_3_8`.
+   - `verify phase-3-bot` (3.8) now runs those three tests and records them. U14 keeps them in 3.8's pass mark.
+   - `verify fast` on its own, and Phases 1 and 2, still run every test. Nothing is loosened: the tests move to the check they belong to and must pass there.
+3. **A preflight gate for formal calls** (`vespasian/verify/phase3.py`, `gate`).
+   - Before the long run starts, a formal call runs every check that uses no seed and is judged in seconds to minutes, with its own formal code and pass mark: 3.20a-d, 3.0a, 3.0e, 3.1a-d, 3.4d, 3.5c, 3.5e, 3.10a, 3.11d, 3.13a, 3.13d, 3.15c, 3.17b, 3.17d, 3.17e, 3.19a-d and `reg`. A full call also checks the manifest's prerequisite: the installed Showdown equals the port list `calc/data/sources.json`, which `--write-manifest` requires after the run.
+   - If any item fails, the call is refused (exit 2) and the message names each failing item with a short reason. The build hash, the planted addon, fresh seeds (3.0b) and attempts left were already refused before this.
+   - The gate records no formal result and no attempt, and uses no seed. It writes `runs/phase-3/preflight/preflight.json`. A formal `--only` call gates only its own listed checks.
+   - Not in the gate: 3.7 and 3.18 (a timed measurement and the check it decides), every seeded check, and the call-wide summaries (3.0b-d, 3.21).
+   - `verify phase-3 --preflight` runs the gate alone.
+   - No pass mark changed: the gate runs the same checks early, and the formal call still runs them all again.
+
+**Tests** (`tests/phase3/test_verify_phase3.py`, 5 new, all passing): the 3.8 tests are exactly the tests of `calc_bot.test.js` and no other file's; `reg` passes the skip pattern while `verify fast` does not, and every other suite is unchanged; the gate holds no timed or seeded check and refuses to hand out a seed; the gate names each failing item and writes its file; a formal call with a failing gate is refused before anything is written or any attempt recorded, `--preflight` returns the gate's result, and `--preflight --dev` is refused.
+
+**Measured:**
+- **`verify phase-3 --preflight`** (formal marks, 366 s): 25 of 27 items pass. Among them: 3.20a now passes; the manifest prerequisite passes (installed Showdown 24c80eef equals the port list, 30 files, 0 differing). It fails on:
+  - **3.1c:** "no review record calc/data/handler-review.json". It needs the independent reviewer agent.
+  - **`reg`:** 258.9 s, within its 5-minute target. pytest 233 passed (the Cargo.lock test now passes); cargo passes; Phase 0's script passes; Node 285 of 286, its one failure being the 3.1c review test. The three 3.8 tests were left out and listed.
+- **`verify fast`, unfiltered** (270.0 s, target 300 s): pytest 233 passed; Node 284 of 288, the 4 failures being the three 3.8 tests (U14) and the 3.1c review test; Phase 0's script and cargo pass.
+- **The 3.8 tests run alone** (`run_bot_tests`): 3 run, 3 fail, as expected before U14.
+
+**Still needed before the formal run can pass:**
+- 3.1c's review record, written by an independent reviewer agent.
+- The decision on 3.7's conditions (with the user).
+- **Attempts already recorded by formal run 1:** `runs/phase-3/attempts.json` holds unclassified failures for 3.20a, 3.1c, 3.7 and 3.18 (run seed 3960985067980846630). Under [A1] each counts as one used attempt until the independent reviewer classifies it (`phase3.classify`).
+
+**Development mismatches still open: 0.**
+
+### 3.7 now starts cool, and F = 800 is read from the settings file everywhere (2026-12-16, in the main checkout, on mains power, battery 81-86% charging, thermal state "nominal" at the start and "fair" after the fast suite; no timing measurement was taken: 3.7 was not run)
+
+**Result in one line:** a formal `verify phase-3` call now waits before 3.7 until the Mac is cool (battery not charging, thermal state 'nominal'), then starts 3.7 at once and writes down the conditions it started under. Nothing else about 3.7 changed. Every place that uses F reads 800 from `vespasian/config.py`.
+
+**Why:** the user lowered the speed floor F from 978 to 800, on the condition that 3.7 is measured starting cool (decisions.md, "Speed floor F lowered to 800, measured cool"). Formal run 1's 3.7 started while the battery was charging, and the Mac heated up within 2 minutes. The same code passed on a cool Mac that morning.
+
+**What was built** (`vespasian/verify/phase3.py`):
+- **The wait.** In a formal call, just before 3.7, the command reads power and heat every 60 seconds, with no time limit, until both of these hold:
+  - the battery is **not charging**: `pmset -g batt` says "discharging" (on battery), "charged", "AC attached; not charging", or the Mac has no battery. "charging" and "finishing charge" count as charging, so it waits. If the line can't be read, it also waits.
+  - the macOS thermal state is **'nominal'**: the same reading `vespasian/envlog.py` records for every timed run (`snapshot()["thermal_state"]`).
+  Then 3.7 starts at once. A failed reading never crashes the call: it counts as "not yet", and the next reading comes a minute later.
+- **Watching the wait.** Every reading adds a line to `runs/phase-3/progress.jsonl` under the check name `3.7:cool-wait`. The line has the usual fields (`done` is 0 while waiting and 1 when the conditions are met) plus what was read: battery state and percent, thermal state, what is not met yet, and seconds waited. The call's own heartbeat line still comes every 60 seconds, and the 4-hourly progress review still runs, so a long wait is visible.
+- **What is recorded.** `verify.json` gets `checks["3.7"]["start_conditions"]`. It holds: `met` (always true when 3.7 starts in a formal call), the rule, seconds waited, number of readings, the full reading at the start (the `pmset -g batt` text, battery state, mains power or not, thermal state, low power mode), the first reading, and, for information only, any other process using more than one core at that moment (Phase 0's contamination rule). 3.7's own `started` time and `seconds` begin after the wait, so the wait is not part of the measured run.
+- **The quiet marker.** While 3.7 waits and while it runs, the file `runs/QUIET-3.7` exists (JSON: process id, start time, run seed, reason), so parallel build work (the Phase 4 worktree) can pause.
+  - It is removed as soon as 3.7's result is recorded, before 3.18 runs.
+  - It is also removed if 3.7 errors, on Ctrl-C, or when the process is stopped with SIGTERM. For that time a SIGTERM is turned into a normal exit, so the throughput run's own cleanup of its workers also runs.
+  - Only a SIGKILL can leave it behind. A watcher can spot that: the process id in the file is no longer running.
+- **Only formal calls wait.** A development call (`--dev`) never waits and never makes the marker; it is never a formal result.
+- **F = 800 from the settings file.**
+  - The 3.7 check title is now built from `FROZEN["f"]`, `FROZEN["workers"]` and the threshold's minutes: "Uncached facts throughput >= F = 800 decisions/s, 8 workers, 10 minutes, started cool".
+  - The pass mark (`thresholds3.py`) and `throughput.py` already read `FROZEN["f"]`. The tests check 800 against `FROZEN["f"]`.
+  - The only 978 left in code is Phase 0's own record of what it fixed (`tools/phase0/verify_phase0.py`). That is history and stays.
+  - This report's goal text and its 3.0a and 3.7 rows now say 800. The earlier unit logs above keep 978, the floor at the time.
+
+**Decisions made here** (clear-cut; logged in decisions.md, "Made during build", row "Phase 3 verify: 3.7 waits to start cool"):
+- "finishing charge" counts as charging.
+- A battery line that can't be read means wait.
+- Only formal calls wait.
+- Other heavy processes are recorded, not waited on. The user's rule pauses our own build work through the marker. Waiting on every process above one core, macOS's own included, could block forever with nobody watching.
+- The marker is removed on SIGTERM.
+
+**Tests** (`tests/phase3/test_verify_phase3.py`, 7 new, all passing, all with fake readings):
+- the `pmset` battery line read for charging, finishing charge, not charging, charged, on battery, no battery and unreadable;
+- the rule needs both "not charging" and "nominal";
+- the wait polls every 60 s until the conditions are met, survives a failed reading, and writes one progress line per reading with every field 3.0c needs;
+- the marker exists only inside its block and is removed after an error;
+- a formal `--only 3.18,3.7` call reads three times, starts 3.7 only after the third (cool) reading, has the marker during 3.7 but not during 3.18, and records the start conditions in `verify.json`;
+- a dev call never reads or waits;
+- the 3.7 title and pass mark carry F from the settings file.
+
+**Measured:**
+- `pytest tests/phase3/test_verify_phase3.py`: 25 passed.
+- **`verify fast`, unfiltered** (260.9 s, target 300 s): pytest **240 passed** (233 before, plus 7 new). Phase 0's script and cargo pass. Node 285 of 288. The 3 failures are exactly the three 3.8 tests of `engine/test/calc_bot.test.js`: they wait for U14, and `reg` inside `verify phase-3` leaves them to 3.8. The 3.1c review test now passes. So the fast suite is green for everything the formal call runs.
+- A live reading right after the fast suite: battery "charging" at 86%, thermal state "fair". A formal call started at that moment would have waited before 3.7, as intended.
+
+**For the formal run:** nothing else to do. Start `verify phase-3` as before. It pauses before 3.7 until the Mac is cool, and logs why while it waits. If the battery keeps charging, the wait lasts that long (no time limit, by design). It ends by itself when the battery shows "charged" or "not charging" and the thermal state is 'nominal'.
+
+### Formal run 2: causes of the 3.2 mismatches and errors, and their fixes (2026-12-16, in the main checkout, on mains power, battery 80-82%, "AC attached; not charging", no thermal or performance warning recorded; no timing measurement was taken)
+
+**Result in one line:** the 7 mismatches and the errors of formal run 2's real-game check (3.2) have **3 distinct causes**. Two were real calculator bugs (Heal Block; a hit between the player's own Pokémon beside a disguised Zoroark-Hisui). One was a bug in the answer key's speed reader, not in the calculator (a tie between two Unaware Pokémon). All three are fixed. **All 7 affected batches, re-run alone on their formal seeds, now show 0 mismatches and 0 errors.**
+
+**Which batches were affected** (from `runs/phase-3/progress.jsonl`, run seed 3573062124310063491). Each was re-run alone with the old code first, to see every problem, then with the fixes. Outputs are in `runs/phase-3/r2-repro/` (before) and `runs/phase-3/r2-repro/after/` (after).
+
+| Batch | Seed | Formal run 2 | Cause | After the fixes |
+|---|---|---|---|---|
+| 3.2/b0/s1 | 1078490747 | 21 errors | 2 (game cg16: Clefable vs Clefable, both Unaware) | 0 mismatches, 0 errors |
+| 3.2/b2/s5 | 2212249900 | 2 mismatches | 1 (game cg8 turn 2: Toxapex's Recover after Psychic Noise) | 0, 0 |
+| 3.2/b2/s6 | 1956600429 | 11 errors | 2 (game cg23) | 0, 0 |
+| 3.2/b3/s4 | 2170287255 | 8 errors | 2 (game cg40) | 0, 0 |
+| 3.2/b3/s7 | 3728801050 | 1 error | 2 (game cg7, team-preview what-if: the Clefable pair) | 0, 0 |
+| 3.2/b4/s4 | 2952512504 | 2 mismatches, 7 errors | 3 (game cg36 turns 6-7) and 2 (game cg37) | 0, 0 |
+| 3.2/b4/s6 | 1237957014 | 1 error | 2 (game cg14, team-preview what-if) | 0, 0 |
+
+Every after-run passed its whole batch: attacks, values after the damage step, accuracy, ranges, speed and order, KO flags and the what-if facts. Build `800f1b8f9afd...`. Each batch: 50 games, 2,450 to 2,985 attacks compared.
+
+**Cause 1: Heal Block was missing from the calculator.** (A calculator bug.)
+- *What happened.* Psychic Noise puts Heal Block on its target. Showdown then refuses any move with the "heal" flag. That covers Recover and Roost, and also damaging moves like Drain Punch, Giga Drain and Horn Leech. Showdown said Recover "cannot be used"; the calculator said "does no damage". With a draining move, the calculator would have given damage numbers for a move that cannot be used.
+- *Why.* The list of every Showdown rule that can change a fact (the handler table) is built from the moves, abilities and items in the Champions data. Heal Block's rule is stored inside the Heal Block move, and that move is not in the Champions data. So the table never listed it, even though Psychic Noise, which is in the data, causes it.
+- *Fix.* The generator now also collects every condition that an in-format move, ability or item can give: their data fields, and calls like `addVolatile('...')` in their code and in Showdown's simulator code. It adds the owner's rule to the table. That adds exactly one row, `move:healblock`. Its rule is ported exactly from Showdown (`calc/core/src/handlers/moves.rs`, `modify_move_event`).
+- *Order.* Three scenarios were written first: `heal_block_recover`, `heal_block_drain_punch` and `heal_block_other` (in `calc/scenarios/stat_dependent/`). The first two failed before the port (Drain Punch: the calculator gave 16 damage values where Showdown says "cannot") and pass after it. The differential generator now places Heal Block too, so 3.14b can reach the new row.
+- *Why the development runs never saw it.* The scenarios and the generated situations are built from the handler table, so a missing row was invisible to both. In real games it needs Psychic Noise, then a heal-flag move by the same Pokémon within 2 turns. That is rare.
+- *New test of the whole class* (`engine/test/calc_r2_causes.test.js`): an independent, wider scan of Showdown's code finds every out-of-format condition that an in-format entry gives or names. Each one must be a row, or appear on a short reviewed list of names that are only tested, copied or removed, never added (for example Court Change swapping the Pledge conditions).
+
+**Cause 2: the answer key's speed reader treated a tie as an error.** (Not a calculator bug; the calculator's speeds were right.)
+- *What happened.* When two Pokémon with Unaware and the same Speed are on the field, Showdown runs both Unaware rules every time it reads a Speed, and breaks their tie by drawing a random number. The answer key's damage part already handled such ties: it tries every order, and requires all orders to agree. That is how decisions.md rows "Phase 3 3.13c" say it must work. The speed part was missed. It counted the draw as "Showdown used randomness" and threw an error: "reference speed: N random draws while reading speeds". In each case this happened either on the real battle (check 3.4a) or on a what-if copy (3.9b).
+- *Fix.* `engine/src/reference/speed.js` now reads every Speed through the same walk as the damage part (`walkDraws`, moved out of `Reference._walk` unchanged). Each tie order runs on its own fresh copy. Every order must give the same number, or the answer key throws. This adds a requirement; it removes none.
+- *Why the development runs never saw it.* It needs two Unaware Pokémon with exactly equal Speed on the field at once: a Clefable mirror with the same Speed spread. The what-if checks make it more likely, because they put every possible lead pair on the field at team preview. Development runs played far fewer games.
+- *New tests.* A test builds two Unaware Clefable of equal Speed: the old reader drew 1 random number there; the new one agrees with the calculator. A test also replays the real game (seed 1078490747, game cg16). A named speed scenario, `speed_tie_unaware_handlers`, joins 3.4d.
+
+**Cause 3: a hit on your own partner, beside a disguised Zoroark-Hisui.** (A calculator bug, in a rule chosen during the build.)
+- *What happened.* In game cg36, Zoroark-Hisui was disguised as Alakazam. The real Alakazam had fainted in the other slot. The player sees "Alakazam" in both slots, one alive and one fainted. The state reader can show one entry only, so its input held one live "Alakazam" in both slots. Then Milotic's Icy Wind and Primarina's Hyper Voice were asked against their own partner. The calculator counted two foes standing and applied the 0.75x spread cut. Showdown, with only one foe standing, does not (for example 8 instead of 10, 23 instead of 31).
+- *Why.* A choice made during the build (U4) said a hit between the player's own Pokémon is not touched by a possible disguise, so those hits were still computed. That is wrong. The other side can change such a hit in two ways. One is how many foes are standing (spread moves). The other is the foes' abilities and items (Fairy Aura, the Ruin abilities, Cloud Nine, Unnerve). A disguise shows the imitated Pokémon's ability and item.
+- *Fix* (`calc/core/src/damage.rs`). While the opponent may hold a disguised Pokémon, every damage answer is now "not computed" with the Illusion cause, including hits between your own Pokémon.
+- *What this costs.* The facts the model sees do not change at all: the production fact path never asks for a hit between your own Pokémon, and it already marks every fact while the opponent may be disguised. Only the real-game comparison loses those hits. They count as Illusion-only, which is outside the 1% cap (user decision "C12 Illusion outside the 1% cap"). The 7 after-runs show the Illusion-only share at 45 to 79 attacks per 50 games, and the share that counts toward the cap at 0 to 0.098%.
+- *Test change.* The U4 test that required such a hit to be computed now requires it to be marked. It still compares the hit exactly with Showdown, with the flag cleared. That keeps its exactness check, and adds one.
+- *Why the development runs never saw it.* It needs Zoroark-Hisui disguised as a Pokémon that is also on the field and fainted, plus a spread move aimed at the player's own partner. A real-game test of this game is in `engine/test/calc_r2_causes.test.js`.
+- *Known limit, unchanged.* The state reader still cannot show two entries with the same name. Every fact it could affect is now marked.
+
+**Checks after the fixes** (addon rebuilt: production build `800f1b8f9afd...`, planted build `4831d9b82737...`; `calc_gen check`: every generated file up to date):
+
+*Development call, seed 1800.* Command: `python -m vespasian.verify phase-3 --dev --seed 1800 --only <every check except 3.7, 3.8 and exit>`. Seeds 1800-1802 are registered. Log: `runs/phase-3/r2-repro/dev/verify-dev-1800.log`; it ran 16:57 to 17:34.
+- **69 pass, 4 fail, 0 errors.** Every comparison shows 0 mismatches. Examples:
+  - 3.2a: 4,045 real-game attacks, 81 games.
+  - 3.14a: 14,208 of 15,000 generated situations compared.
+  - 3.14b: the new Heal Block row was active in 52 situations against the scaled mark of 6 (Throat Chop: 58).
+  - 3.4c, 3.4d, 3.9a, 3.9b, 3.13c and 3.15a all pass.
+- The 4 failures, none of them new:
+  - **3.1c:** the review fingerprint (above).
+  - **`reg`:** only that same 3.1c test.
+  - **3.18:** it decides from 3.7, which a call without 3.7 cannot give.
+  - **3.2d:** a dev-size coverage count. In 81 games, Basculegion-F, Indeedee-F and Tyranitar never attacked or were hit. The formal run adds batches until every pool entry appears.
+
+*Fast suite.* `python -m vespasian.verify fast`, on its own, on mains power, "AC attached; not charging", 80%. Copy: `runs/phase-3/r2-repro/fast.json`.
+- pytest: 240 passed. Phase 0's script and cargo pass.
+- Node: 289 of 293. The 4 failures are the three 3.8 tests (they wait for U14; `reg` leaves them to 3.8) and the 3.1c review test.
+- Time: 372 s, against 277 s at seed 1740's call. Other work was running on the Mac (load average about 7). pytest, which this job did not touch, slowed by the same share as Node. The new test file adds about 3 s.
+
+**One item for the orchestrator: check 3.1c needs its independent review re-run.** 3.1c's reviewer file (`calc/data/handler-review.json`) is tied to the exact handler table by a fingerprint (sha256). The table has gained one row, `move:healblock`, so the fingerprint no longer matches, and 3.1c and the test `3.1c the independent review confirms every not-affecting row of the current table` now fail for that reason alone. Nothing the reviewer judged has changed:
+- Removing the Heal Block row from today's table gives back exactly the reviewed fingerprint (`5e55cf47...`).
+- The not-affecting rows are the same 16, and `handler-status.json` is untouched.
+
+I did not edit the reviewer's file myself, because that would replace an independent confirmation with mine. The reviewer step must confirm the same 16 rows against the new table (`d8e5af3b...`) before the preflight gate passes.
+
+### The bug hunt and the clean formal run's rules (2026-12-16)
+
+**The user's decision** (decisions.md, "Open" table, rows "Phase 3 bug hunt before the clean formal run" and "Phase 3 clean formal run: ..."): "Yes, set it up that way but the final formal run can just be 2M instead of 5M". So instead of more full formal calls, the checks run as a long bug hunt first; fixes land into it while it runs; then one clean formal call runs, with a smaller differential count.
+
+**What was built** (nothing was committed; the hunt was not started):
+
+1. **The bug hunt**, `python -m vespasian.verify phase-3 --hunt` (`vespasian/verify/hunt.py`). In plain words:
+   - It runs the checks in "slices", one after another, round and round, until it is stopped. A slice is one kind of run (for example 100,000 generated damage situations, or 400 real games) plus every check that reads it. Each slice gets its own new seed, written to `runs/phase-3/seeds-hunt.jsonl` before it is used. It uses 8 processes, like the formal call.
+   - Every check is in it except 3.7 (the timed run), 3.8 (the bot), 3.18 (decided by 3.7) and `exit`. Checks whose answer never changes for the same build (the scenario suite, the Rust hygiene checks, the fast tests, and so on) run once per build.
+   - Each slice is its own fresh process, so it always runs the code on disk at its start. At the start it computes the build hash from disk and reads the addon's built-in hash; if they differ, the slice is thrown away ("discarded") at once. It also records a hash of all the verification code, so a fix to the answer key or a harness also counts as a new build.
+   - Every problem (a mismatch, an error, a cap over its limit, a crash, a failed check) is saved in full in `runs/phase-3/hunt/problems.jsonl`, with a "cause signature" (the check, the kind, the move/item/ability/field, and the message with numbers taken out) so repeats of the same bug group together.
+   - `runs/phase-3/hunt/status.json`, written every minute, shows the current build; per check, how many situations ran and how many problems were found on the latest build; how many situations in a row on the latest build had no problem; every signature with when it was first and last seen, how often and on which builds; and which signatures were seen on the latest build. It also projects 3.14b's per-row counts to the clean run's 2,000,000 situations and warns about rows projected below 2,000.
+   - The hunt waits before each slice while `runs/phase-3/hunt/PAUSE` exists (also while `runs/QUIET-3.7` exists). Its process id is in `runs/phase-3/hunt/pid`. Stopping it (SIGTERM or Ctrl-C) stops the running slice cleanly: its harnesses end at their next progress update, and everything they found so far is saved.
+   - It ends when 1,000,000 situations in a row on the latest build, across every check, show no problem, and every check has run a full slice on that build (status.json: `end_condition_met`).
+2. **The landing tool**, `python -m vespasian.verify.hunt_land <worktree>` (`vespasian/verify/hunt_land.py`). It pauses the hunt, waits up to 10 minutes for the running slice (then stops it and marks it discarded), copies the worktree's change into main's working tree (nothing is staged or committed), builds both addons to a side path and moves each into place in one step, runs a smoke check of about 40 seconds, and lifts the pause. If the build or the smoke check fails, every changed file and both addons are put back as they were, and then the pause is lifted.
+3. **The clean formal call's rules** (`vespasian/verify/phase3.py`, `vespasian/verify/checkpoint.py`):
+   - A failure stops the call at the **next 100,000-situation checkpoint**, not at once, so a few more problems are collected first. A capped number (3.12d's share of 'not computed' facts) stops it only when it is **more than 1.5 times its cap** at a checkpoint. A check that only fell short because its run was cut off is marked "stopped": not a pass, not a fail, and not an attempt.
+   - **3.7 runs once, at the end**, only if every other check of the call passed and the build has not changed, after the cool start. 3.18 follows it; the call's summaries come last.
+   - 3.14a's formal count is now **2,000,000** (`vespasian/verify/thresholds3.py`, its test, the plan and this report). Nothing else was loosened.
+   - **Everything is kept**: every job's full output is saved as `<run folder>/jobs/<job>.json`, the merged example lists keep up to 10,000 examples each (were 20-50), and all of it is saved when the call is stopped by SIGTERM.
+4. **An earlier rule was removed.** A previous agent had added "stop at the first mismatch" to the progress writers (`engine/src/calc/progress.js`, `vespasian/calc/progress.py`, `vespasian/bench/throughput.py` and the harnesses). It was never switched on in `verify phase-3`, and it contradicted the user's checkpoint rule. A harness now stops only when a stop file appears (written by the checkpoint stop or by SIGTERM).
+
+**Tests written first, then the code** (all pass):
+- `tests/phase3/test_checkpoint.py` (6): no failure never stops; a mismatch stops at the next checkpoint, not at once; lines from other runs are ignored; a failed check arms the stop; a cap stops only above 1.5 times, at a checkpoint; problems are split into examples, errors, caps and plain failures, and grouped by signature.
+- `tests/phase3/test_clean_run.py` (12): 3.7 runs once at the end with 3.18 after it; 3.7 does not run if any earlier check failed, or on a changed build; a failure stops the call at the next checkpoint and the remaining checks are "not run"; a check on a cut-off run is "stopped" unless it shows a real problem; a job's stop file and full output; merging keeps every example; both progress writers stop on the stop file only; the old rule is gone; SIGTERM stops a call and keeps its output.
+- `tests/phase3/test_hunt.py` (10): fake slices (a small script) run round-robin on fresh registered seeds; problems are saved with signatures and reset the clean run; crashed and discarded slices; once-per-build checks; PAUSE is honoured; status.json's clean run, end condition and 3.14b projection; a slice on a mismatched addon is discarded; SIGTERM stops the hunt and its slice cleanly; the code hash.
+- `tests/phase3/test_hunt_land.py` (8): a landing applies the change (main's own uncommitted work untouched), swaps both addons and lifts the pause; a failed build or smoke check restores everything; a change that does not apply changes nothing; a running slice is waited for; one still running after the wait is stopped and discarded; a pause set by hand stays; two landings never overlap.
+
+**Real checks of the new code** (small, not part of a hunt; their seeds are registered in `seeds-hunt.jsonl`; output in `runs/phase-3/hunt-codecheck/`):
+- One real diff slice (2,000 situations) and one real games slice (16 games, 851 attacks): every check passed or recorded its slice counts; every job's output was saved.
+- A real diff slice stopped with SIGTERM after 25 seconds: it ended 2 seconds later, saved 3,855 situations' results from all 8 jobs, and marked the rest of its checks "not run".
+- The landing smoke check on the current build: passed in 38 seconds.
+- A staged build of both addons: the embedded hashes matched (`800f1b8f9afd...`, planted `4831d9b82737...`); the addons in place were not touched.
+
+**Fast suite** (`python -m vespasian.verify fast`, 285 s): pytest 276 passed (36 of them new); Phase 0's script and cargo pass; Node 289 of 293. The 4 Node failures are the same as before this change: the three 3.8 tests (they wait for the bot; `reg` leaves them to 3.8) and the 3.1c review test (the reviewer step must re-confirm the table with the Heal Block row; see above). The affected Node test files (differential, games, reference, row focus) pass on their own: 24 of 24.
+
+**A risk to watch (not changed):** at 2,000,000 situations, 3.14b's mark of 2,000 per ported row is tight for the rarest rows. In two development runs, Growth (the rarest) was active 17-18 times per 15,000 situations, which projects to about 2,270-2,400 at 2,000,000 (about 1.15 times the mark; at 5,000,000 it was about 2.9 times). The hunt's status.json will show the projection from much larger counts. If rows show up below about 1.25 times the mark, the fix is to raise the generator's row-focus share before the clean run, not to change the mark.
+
+### Bug hunt
+
+The hunt started at 18:20 (local time) on 2026-12-16 with run seed 4867328699776601549 (`runs/phase-3/hunt/`). Each round below lists what was found, its cause and its fix. Fixes are made in `.cache/worktrees/p3-hunt-fix` (branch `wip/phase-3-hunt-fix`) and landed with `python -m vespasian.verify.hunt_land`.
+
+**Round 1 (2026-12-16, on mains power; no timing measurement taken).**
+- *3.1c "the review is of table 5e55..., not the current table d8e5..."* (first slice, `unseeded`): seen only on the build before 18:21, when the reviewer's record (`calc/data/handler-review.json`) had not yet been redone for the current handler table. The record was redone at 18:21 by the readiness work, which started a new build; that slice was discarded because the build changed under it. On the current tree 3.1c's review check reports no problem. Nothing to fix.
+- *Not a fact bug, but a slow slice:* the first `diff` slice put all 25,000 "compare every guess" situations of 3.14d on 2 of its 8 processes. Those situations run at about 0.7-1 per second each (every one compares 10-20 spread guesses against the answer key), so those 2 processes would have needed about 4-5 hours while the other 6 finished in about 25 minutes and then sat idle. **Fix:** the same number of all-guess situations is now spread evenly over every chunk (`phase3.spread_guesses`, for 3.14d and 3.16a's speed guesses alike); the counts and marks are unchanged. Test written first: `tests/phase3/test_guess_spread.py` (8 cases, failed before the change, pass after). Development check in the worktree on 2 processes: 2,000 diff situations with 300 all-guess ones (4,167 guesses compared) and 2,000 speed situations with 300 all-guess ones (27,536 compared), 0 mismatches, 0 errors. Landed at 19:00 (`runs/phase-3/hunt/landings/20261216T185822`); the running diff slice was stopped and discarded by the landing (0 problems in it up to then: about 72,000 situations and 2,100 all-guess situations compared, 0 mismatches, 0 errors), and the smoke check passed. Logged in decisions.md ("Made during build", row "Phase 3 bug hunt: the all-guess situations spread over every chunk"). This also balances the clean formal call, whose first 10 chunks of 50,000 would otherwise all have been all-guess chunks.
+- *End of round 1 (19:58, 90 minutes after it began):* no problem on the latest build (`800f1b8f9afd.c3f073f521ba`): 7 slices (facts, games, viewpairs, speeddiff, pairs, narrow, planted), 131,345 situations in a row with no problem, 0 problems on any build except the one stale 3.1c record above. 34 of the 72 hunted checks have had a full slice on this build; the other 38 (the once-per-build `unseeded` and `reg` slices, which must run again because the landing made a new build, plus diff, state, statecheck, reference, purity, processes and determinism) come next in the cycle. The speeddiff slice confirmed the spread: 2,500 all-guess situations on each of the 8 processes, all at the same speed.
+
+**Round 2 (2026-12-16, 19:58-21:45; no timing measurement taken).**
+- *Before the problem:* on build `800f1b8f9afd.c3f073f521ba` the cycle went on with no problem: state (8,000 decision points), statecheck, reference (20,000 checks), purity (500), processes (1,000), determinism (50,000), the once-per-build `unseeded` slice (3,650, including 3.1c's review check, which now passes on this build) and `reg` (the fast test suite, passed). The streak reached 224,495 situations with no problem, and 67 of the 72 hunted checks had had a full slice.
+- *3.14a error "Cannot read properties of undefined (reading 'set')"* (diff slice `20261216T205312-diff-1`, seed 3312909329, situation 12871; seen in its progress lines at about 21:00, then reproduced alone in a few seconds). The situation: Maushold uses Beat Up, hit 4 of 4, into a Ceruledge behind a Substitute. The error was thrown inside Showdown's own Beat Up code, run by the reference (the answer key), because no ally was left to make the hit. **Cause, checked against the pinned Showdown source:** Beat Up keeps a list of the Pokémon that take part, one per hit. For hit k, Showdown has already taken k-1 of them off the list before the hit starts, and a Substitute works out the hit with Showdown's own damage function (taking Pokémon number k off the list). Nothing else works out that hit's damage, so hit k always comes from Pokémon number k. The reference did two things in the wrong order. It ran the Substitute's step first, which took the first Pokémon off the list. Only after that did it take off the earlier hits' Pokémon, and then it worked out the value itself. So the value for hit k used Pokémon number k+1: a power Showdown never uses for that hit. On the last hit, no Pokémon was left. The calculator had marked every "Beat Up into a Substitute" as 'not computed', with a cause that described this reference quirk ("Substitute's own damage roll uses up one more ally"), so no comparison had ever been made on it. That is why it showed up as an error and not as a mismatch. **Fix:** the reference now does these steps in Showdown's order (the hit number and the earlier hits' Pokémon are set before the move's own TryHit and the TryPrimaryHit step), and the value uses the same Pokémon as the Substitute's own calculation, because it is the same hit. The calculator's 'not computed' cause for Beat Up into a Substitute is removed, because it was never Showdown's behaviour. Beat Up into a Substitute is now computed like any other Beat Up hit, and hits that come from the bench keep their own cause. Every existing scenario's stored values are unchanged (`calc_scenarios check`). Tests written first: `engine/test/calc_hunt2.test.js` (3 cases, all 3 failed before the fix and pass after it), plus two new named scenarios, `found_hunt2_beat_up_substitute_hit1` and `_hit2` (3.1a keeps them). Checks in the worktree (2 processes): the related engine test files (28 tests), the Rust tests, `calc_gen check`, the planted-errors test (3.13b, 3 tests), and a sweep of Beat Up into a Substitute or not: user and ally statuses, both attacker slots, both targets, every hit, two kinds of bench (160 compared and equal, 64 'not computed' for the bench order, 0 errors). Two differential runs: the failing chunk's first 400 situations again, all of them all-guess (378 compared, 5,768 guesses compared, 0 mismatches, 0 errors), and 2,000 situations on a new registered dev seed 1770808166, 300 of them all-guess (1,896 compared, 4,244 guesses, 0 mismatches, 0 errors). Landed at 21:44 (`runs/phase-3/hunt/landings/20261216T213245`); the smoke check passed. The diff slice was stopped and discarded by the landing after the 10-minute wait. Up to then it had covered 31,864 situations with 0 mismatches and only this 1 error. Logged in decisions.md ("Made during build", row "Phase 3 bug hunt: Beat Up into a Substitute"; the row "Phase 3 moves 'not computed' causes" no longer lists it).
+- *End of round 2 (21:45):* the landing started a new build, `7582855b7a9f.5b4941c8d1e8`. The streak starts again at 0 on it, and no check has had a full slice on it yet. The hunt resumed at once with the `facts` slice.
+
+**Round 3 (2026-12-16, 21:45-23:16; on mains power, AC attached and not charging; no timing measurement taken).**
+- *No problem found.* On build `7582855b7a9f.5b4941c8d1e8` (the one with the Beat Up fix) the hunt ran 14 slices in 90 minutes: facts, games, viewpairs, speeddiff, pairs, narrow, planted, state, statecheck, reference, purity, processes, determinism and the once-per-build `unseeded` slice. 224,878 situations in a row, 0 mismatches, 0 errors, 0 problems; no signature was seen on this build, so nothing needed a fix this round. The hunt process was alive the whole time and no job crashed.
+- *End of round 3 (23:16):* the streak on the latest build is 224,878 of the 1,000,000 needed. 66 of the 72 hunted checks have had a full slice on this build. The other 6 are the differential checks 3.14a-3.14e (the `diff` slice, which is where round 2's Beat Up problem was found, so it is the important one to see again on the fixed build) and the fast test suite (`reg`, running at 23:13). Both come next in the cycle.
+
+**Round 4 (2026-12-16 23:17 to 2026-12-17 00:47; on mains power, AC attached and not charging; no timing measurement taken).**
+- *No problem found.* Still on build `7582855b7a9f.5b4941c8d1e8`. The hunt ran the fast test suite (`reg`, passed), then the `diff` slice (100,000 differential situations on seed 1659535245, 53 minutes: 94,467 compared, 5,533 'not computed', 0 mismatches, 0 errors; its 25,000 all-guess situations compared 359,587 guesses with 0 mismatches; 3.14a-3.14e all passed, and 3.14b's projection to the clean run's 2,000,000 situations has no handler row below its mark of 2,000, the lowest being Minus at about 2,780). This is the slice where round 2 found the Beat Up error, and it is clean on the fixed build. After it came facts, games (20,990), viewpairs, speeddiff (100,000) and pairs, and narrow was running at the end of the round. No new signature was seen, so nothing needed a fix. The hunt process was alive the whole time and no job crashed.
+- *End of round 4 (00:47):* the streak on the latest build is 446,308 situations in a row with no problem, of the 1,000,000 needed. All 72 hunted checks have now had at least one full slice on this build, so the coverage part of the end condition is met; only the count remains.
+
+**Round 5 (workflow round 7; 2026-12-17 00:48-02:19; on mains power, AC attached and not charging, battery 80%; no thermal warning recorded; no timing measurement taken).**
+- *No problem found.* Still on build `7582855b7a9f.5b4941c8d1e8`. The hunt finished `narrow`, then ran planted (108), state (8,000 decision points), statecheck (10,000), reference (20,000), purity (500), processes (1,000), determinism (50,000), a second `diff` slice (100,000 differential situations on seed 2303473242, 44 minutes with the Phase 4 work running alongside: 94,551 compared, 5,449 'not computed', 0 mismatches, 0 errors; its 25,000 all-guess situations compared 362,162 guesses with 0 mismatches; 3.14a, 3.14c, 3.14d, 3.14e and 3.16a passed), facts (40), games (21,294) and viewpairs (200), and began `speeddiff`. Every job: 0 mismatches, 0 errors, 0 problems. No signature was seen on this build, so nothing needed a fix and nothing was landed.
+- *End of round 5 (02:19):* the streak on the latest build is 667,590 situations in a row with no problem, of the 1,000,000 needed. All hunted checks have had at least one full slice on this build (coverage part of the end condition met). The hunt process (pid 81362) is healthy and running.
+
+**Round 6 (workflow round 8; 2026-12-17 02:19-03:49; on mains power, battery 80%, AC attached and not charging; no thermal or performance warning recorded; no timing measurement taken).**
+- *No problem found.* Still on build `7582855b7a9f.5b4941c8d1e8`. The hunt finished `speeddiff` (100,200), then ran pairs (200), narrow (about 10,000), planted (108), state (8,000 decision points), statecheck (10,000), reference (20,000), purity (500), processes (1,000) and determinism (50,000), all with 0 problems. At 03:14 it started a third `diff` slice (seed 511854981); at 03:49 that slice had done 43,251 of its 100,000 differential situations with 0 mismatches and 0 errors, and was still moving (checked at every poll). No new problem signature appeared on any build; the only two signatures ever seen (round 1's stale 3.1c record and round 2's Beat Up error) are both on older builds and were discarded or fixed.
+- *End of round 6 (03:49, the 90-minute limit):* the streak on the latest build is 867,528 situations in a row with no problem, of the 1,000,000 needed (43 jobs on this build; 1,092,023 situations and 0 problems across all builds since the hunt began). Every hunted check has had at least one full slice on this build. When the running `diff` slice finishes cleanly (about 04:10), its 200,000 counted situations will take the streak past 1,000,000, which meets the end condition. The hunt process (pid 81362) is healthy and running; nothing needed fixing this round.
+
+**Round 7 (workflow round 9; 2026-12-17 03:50, ended early by the workflow; on mains power, battery 80%, AC attached and not charging; no timing measurement taken).**
+- *No problem found.* Still on build `7582855b7a9f.5b4941c8d1e8`. The third `diff` slice (seed 511854981) was still running with 0 mismatches and 0 errors in every progress line. No signature was seen on this build, so nothing needed a fix and nothing was landed.
+- *End of round 7 (03:50):* the streak is still 867,528 situations in a row with no problem, of the 1,000,000 needed, and every hunted check has had at least one full slice on this build. The end condition is not yet met; it will be once the running `diff` slice finishes cleanly. The hunt process (pid 81362) is alive.
+
+**End of the hunt (2026-12-17 04:12; on mains power, battery 80%, "AC attached; not charging"; no thermal or performance warning recorded; no timing measurement taken).**
+- *The quiet condition was met at 04:09:50,* when the `speeddiff` slice `20261217T040301-speeddiff-4` finished: 1,089,102 situations in a row on build `7582855b7a9f.5b4941c8d1e8` with no problem, and all 72 hunted checks had run at least one full slice on that build. (A correction to round 6's note: the third `diff` slice counted 100,000 situations, not 200,000, so it took the streak to 967,528, not past 1,000,000; the next four slices, facts, games, viewpairs and speeddiff, took it past the mark.) `runs/phase-3/hunt/status.json` said so itself: `end_condition_met: true`, `every_check_full_slice: true`, no check missing, 0 problems on the latest build, no signature seen on it.
+- *How it was stopped:* at 04:12 the hunt's own process (pid 81362) was sent the normal stop signal (SIGTERM); nothing else was signalled. It stopped its running slice (`20261217T041000-narrow-4`, seed 497174408) cleanly: that slice had done 1,108 situations with 0 problems, and they are saved and counted. The hunt wrote "hunt stopped after 69 jobs" to `hunt.log`, wrote its last `status.json` and removed its pid file. Afterwards no process of the hunt was left: not the hunt, not its `uv run` wrapper (pid 81360), not the slice (pid 19701) and not any of its 8 harness processes. No `PAUSE` file was left behind. The Phase 4 worktree's processes were not touched.
+- *The hunt-fix worktree* (`.cache/worktrees/p3-hunt-fix`) was removed with `git worktree remove`; its branch `wip/phase-3-hunt-fix` is kept (it points at the snapshot commit 933c4ea). Before removing it, each of its 7 changed files was checked byte for byte against main's working tree: all 7 are the same, so every fix is in main (still uncommitted, as the plan asks). Its development-run outputs (`hunt2-dev`, `devcheck-spread`) were copied first to `runs/phase-3/worktrees/p3-hunt-fix/`, like the earlier worktrees. Its one development seed (1770808166) is already in `runs/phase-3/seeds-dev.jsonl`.
+
+**Hunt summary.**
+- *Length:* from 2026-12-16 18:20 to 2026-12-17 04:12 (about 9 hours 52 minutes), run seed 4867328699776601549, 8 processes, with the Phase 4 work running alongside. 69 slices (jobs): 65 finished, 1 stopped at the end, 3 thrown away (discarded) because the build changed under them, 0 crashed. 1,314,905 situations on all builds, **0 problems counted on any build.** Every slice's seed is in `runs/phase-3/seeds-hunt.jsonl` (382 entries).
+- *Builds* (a build is "addon hash . code hash"; the addon is the compiled Rust calculator):
+  1. `800f1b8f9afd.d7309f4fac52`: the build the hunt started on (18:20). One slice ran on it and was discarded.
+  2. `800f1b8f9afd.837b81f2e18a` (18:21): the readiness work redid the reviewer's record for 3.1c (`calc/data/handler-review.json`). No code fix; same addon.
+  3. `800f1b8f9afd.c3f073f521ba` (19:00): landing 1, the all-guess spread. Python only; same addon.
+  4. `7582855b7a9f.5b4941c8d1e8` (21:44): landing 2, the Beat Up into a Substitute fix. New addon. This is the final build, the one the clean formal run must use.
+- *Every signature (cause group) the hunt ever saw* (only these two, both on older builds; neither was seen on the final build):
+
+  | Signature | Check | What was seen | Build | Cause | Fix | Result |
+  |---|---|---|---|---|---|---|
+  | `482d3d2efe6a` | 3.1c | "check failed: see measured" (the review was of an older handler table) | `800f1b8f9afd.d7309f4fac52` | The reviewer's record had not yet been redone for the current handler table when the hunt started. | None needed in code: the readiness work redid the record at 18:21 (build 2). | The slice was discarded (build changed under it), so it never counted. 3.1c passed on builds 3 and 4. |
+  | `2c51013b7b53` | 3.14a | Error "Cannot read properties of undefined (reading 'set')", Beat Up hit 4 into a Substitute, seed 3312909329, situation 12871 | `800f1b8f9afd.c3f073f521ba` | The reference (the answer key) ran the Substitute step before setting up the earlier hits, so hit k used ally k+1 and the last hit had no ally left. The calculator had wrongly marked every Beat Up into a Substitute 'not computed' because of this quirk. | Landing 2: the reference now follows Showdown's order; the 'not computed' cause was removed, so these hits are now compared. Tests: `engine/test/calc_hunt2.test.js` (3), scenarios `found_hunt2_beat_up_substitute_hit1`/`_hit2`. Logged in decisions.md ("Phase 3 bug hunt: Beat Up into a Substitute"). | The slice was stopped by the landing and discarded. Three later `diff` slices on build 4 (300,000 differential situations, 75,000 all-guess ones): 0 mismatches, 0 errors. |
+
+- *One more fix that was not a fact bug:* landing 1 (19:00) spread the slow "compare every guess" situations of 3.14d and 3.16a evenly over all chunks, so 2 processes no longer did all of them for hours while 6 sat idle. Counts and marks unchanged. Test: `tests/phase3/test_guess_spread.py` (8). Logged in decisions.md ("Phase 3 bug hunt: the all-guess situations spread over every chunk").
+- *The quiet stretch on the final build* (`7582855b7a9f.5b4941c8d1e8`, 21:44 to 04:12, about 6 hours 28 minutes): 50 slices, **1,090,410 situations in a row, 0 problems, 0 mismatches, 0 errors**, every one of the 72 hunted checks with at least one full slice. By slice kind: diff 3 slices (300,000 differential situations), speeddiff 4 (400,000), determinism 3 (150,000), games 4 (85,044), reference 3 (60,000), narrow 4 (31,130, the last one stopped at the end), statecheck 3 (30,000), state 3 (24,000 decision points), unseeded 1 (3,652), processes 3 (3,000), purity 3 (1,500), viewpairs 4 (800), pairs 4 (800), planted 3 (324), facts 4 (160), and the fast test suite (`reg`) 1 (passed).
+- *3.14b's projection to the clean run's 2,000,000 situations* (information only, from the 300,000 differential situations on the final build): no handler row is projected below its mark of 2,000. The lowest are Healing Wish (about 2,813, 1.41 times the mark), Minus and Detect (about 3,040 each). All are above the 1.25-times level that would have called for more row focus, so nothing was changed.
+- *What this means:* the hunt found one real fact-path bug (in the answer key's Beat Up order, which also hid those cases from comparison) and one slow-work imbalance; both are fixed and tested. Since the last fix, more than 1,000,000 situations across every hunted check ran with no problem of any kind. The hunt is over; the clean formal run (2,000,000 differential situations, 3.7 once at the end after a cool start) comes next, on build `7582855b7a9f.5b4941c8d1e8`.
+
+### After the clean formal run stopped (verify round 1): what comes next, decided under the "clear-cut calls" rule (2026-12-17; no run, no timing measurement)
+
+**Flag for the user (decided, not asked).** The clean formal run stopped at its 1,300,000-situation checkpoint on one narrowing mismatch (Dual Wingbeat hit 1 into Aegislash: the calculator kept bucket 13, the reference ruled it out), and 3.10b ended in an error because the stop step tried to read files of narrowing shards that had never started. Two questions came up; each has one logically right answer, so the workflow decided them and logged them in decisions.md ("Phase 3 after the clean formal run stopped (verify round 1)"):
+
+- *Resume the bug hunt first, not a straight second formal run.* Your rule says the clean formal run may start only after 1,000,000 problem-free situations in a row **on the latest build**. Fixing the mismatch makes a new build, so that quiet stretch has to be earned again. The mismatch also shows why: the hunt's last quiet stretch contained only 31,130 narrowing observations, while the formal run hit this bug after 67,658. Both faults are fixed and tested, landed into the resumed hunt, the hunt runs until the quiet condition is met again (rules and marks unchanged), and then a new clean formal run starts on fresh seeds (2,000,000 differential situations, 3.7 once at the end).
+- *3.10b's error is the test's own fault: the independent reviewer should class it invalid_test,* so it does not use up a 3.10b attempt. It measured nothing about the calculator. The stop path is fixed so a stopped run judges only the narrowing shards that actually ran and records the check as "stopped", as the existing rule already says.
+
+### Verify round 1: the fixes for the stopped clean formal run (2026-12-17, in the main checkout, on mains power, battery 80%, "AC attached; not charging", thermal state "nominal", no thermal or performance warning recorded; no timing measurement was taken)
+
+The independent reviewer classed all three findings of the stopped clean formal run (run seed 2430131483214853112, build `7582855b7a9f.5b4941c8d1e8`) as **invalid_test**: faults of the test harness, not of the calculator. No real attempt was used. The calculator (the Rust code) did not change, so its build hash is still `7582855b7a9f...`. The harness code changed, so this is a new "latest build" for the hunt.
+
+**1. The narrowing mismatch (3.11 shard s28, judged by 3.16c / 3.11): the answer key reused a cached answer that was filed under the wrong forme.**
+- *Before:* the reference keeps a cache so it computes each distinct case only once. Each case is filed under the values Showdown actually read, such as the Defense stat. The harness built those values from the hidden Pokémon's species as it was *after* the move. Here an Aegislash-Blade fainted on Dual Wingbeat's second hit, and Showdown turns a fainted Aegislash back into its Shield forme. So the cache keys used Shield-forme Defense (base 140), while the reference copy really computed with Blade-forme Defense (base 50). Two spreads with the same Shield Defense but different Blade Defense shared one cached answer, and bucket 13 was wrongly ruled out. The reviewer measured it: Showdown with no cache keeps bucket 13, the same as the calculator.
+- *After:* the fix the reviewer checked (worktree `.cache/worktrees/p3-fix-dwb`, commit 78da869) is copied into the main checkout unchanged. The harness records each Pokémon's forme at the start of the action and uses it. The cache key also checks itself: if a value Showdown read is not the value the key was made from, the case is filed under the whole spread. Its decisions.md row is "Phase 3 formal run: the narrowing reference keyed its cases by the wrong forme".
+- *Added check (the reviewer's item 4):* every reference evaluation now compares the key's stats and forme with the copy's own stats for the guessed Pokémon, right after the guess is set and before the move runs. If they differ, it throws a harness error. So a key made for the wrong forme now shows up as a loud error, never as a quiet wrong verdict (`checkKeyStats` in `engine/src/harness/calc_narrow.js`; `SpreadReference.start` in `engine/src/reference/spread.js`).
+- *Tests:* `engine/test/calc_hunt3.test.js` (4 tests, all pass). They rebuild the found game and check that refMismatch is 0 and bucket 13 is kept. They check that the cached reference gives the same answer as the uncached one for every bucket, both on the found observation and when an Aegislash changes Shield to Blade inside its own attack. They run the named scenario `found_hunt3_dual_wingbeat_blade_faints`. They also check that the new guard refuses the wrong forme in both situations. The reviewer's worktree showed the first two tests failing before the fix.
+
+**2. 3.10b's error: the stop step read files of narrowing shards that never started.**
+- *Before:* after the checkpoint stop, the 3.16b recompute tried to open the dump file of every planned shard (all 200). Only shards 0-101 had run, so it raised `FileNotFoundError` on `narrow-s102.jsonl`. 3.10b was recorded as an error.
+- *After:* the recompute reads only the dump files of the shards whose results are counted (`Phase3.parallel_ran` pairs each result with its call). So the number of records it reads matches the number of probabilities those shards compared. Shards that never started, or were killed by a signal and returned no result, are left out of both counts. A shard that did return a result but has no dump file is still a real error. If no shard returned anything before the stop, the check is recorded as "stopped" (in the formal call and in hunt slices), not as an error. A run that is not stopped still reads every shard, and every count mark is unchanged.
+- *Tests:* 5 new tests in `tests/phase3/test_clean_run.py`, all of which pass:
+  - a call stopped after shard 1 of 3 raises no exception, reads only shard 0's dump, and its record count equals its probabilities compared;
+  - a call that is not stopped reads every shard;
+  - a shard that returned a result without its dump raises an error;
+  - in a formal call, 3.10b, 3.16b and 3.11a on a stopped narrowing run are recorded "stopped", with no attempt;
+  - a narrowing run with no shard result is recorded "stopped".
+  On the old code, 4 of these 5 failed (`FileNotFoundError`, then `KeyError`).
+- *Attempt record:* the 3.10b entry for run seed 2430131483214853112 in `runs/phase-3/attempts.json` is now classed `invalid_test` through `phase3.classify`. Attempts used for 3.10b: 0.
+
+**3. The 46 checks that never ran** (3.0a-d, 3.11a-g, 3.12a-d, 3.13a-d, 3.14a-e, 3.15a-d, 3.16a-c, 3.17a-e, 3.18, 3.19a-d, 3.21, reg, 3.7): `runs/phase-3/verify.json` records them as "not run" (the 1,300,000-situation checkpoint stop). None of them has an entry for that run seed in attempts.json, so none used an attempt. They run in the next clean formal run on fresh seeds, at unchanged counts except 3.14a at 2,000,000. 3.7 runs once at the end, on the same build, after a cool start.
+
+**Checked after the fixes:**
+- A development call of the narrowing checks on fresh development seed 504583464 (3 processes, 30 games, `runs/phase-3/round1-dev/`) passed all 7 of 3.10b, 3.11a, 3.11b, 3.11c, 3.11d, 3.16b and 3.16c. It compared 758 hits with the reference, made 48,443 reference evaluations, and found 0 mismatches. The new key guard never fired. The independent recompute covered 2,956 records, which equals the 2,956 probabilities compared.
+- The fast suite (`reg`'s suites, 3.8's tests left to 3.8) passed: pytest 289, node 298, Phase 0's check script, and cargo. Its first run took 350 s against the 5-minute target, because it ran at the same time as the development call above. A second run on its own took 277 s, within the target (pytest 150 s, node 126 s; `runs/phase-3/round1-dev/fast-alone.json`).
+
+**What comes next** (decisions.md row "Phase 3 after the clean formal run stopped (verify round 1)", unchanged): land these fixes into the resumed bug hunt, which picks up the code on disk at its next job. Earn 1,000,000 problem-free situations in a row on the new latest build, with every hunted check running at least one full slice. Then run a new clean formal run on fresh seeds (3.14a at 2,000,000; 3.7 once at the end after a cool start). This job did not restart the hunt or start a formal run.
+
+## Formal result
+
+The formal result is not one run. It combines three runs and a replay, as the user decided on 2026-12-18 (decisions.md, "Phase 3 after formal-r4's calculator fix"). Every number below is copied from `runs/phase-3/formal-combined/verify.json` (written by `vespasian/verify/phase3_combine.py`) or from the decisions.md row named.
+
+- **formal-r4** (run seed 1549349952416687183, build `7582855b7a9f...`) passed 45 checks. Then check 3.14d, inside the 3.14a differential run, found a real calculator bug: Heal Block did not stop the Volt Absorb family's heal (decisions.md, "Phase 3 formal run r4"). The calculator was fixed.
+- **formal-r5** (run seed 1532361131847970746, build `4729ba008ab1...`) found a second bug at 800,000 situations of 3.14a: a Spiky Shield that knocks the attacker out takes its No Guard and Unaware out of the accuracy step (decisions.md, "Phase 3 formal run r5"). The calculator was fixed again.
+- **formal-r6** (run seed 7124179905875002433, build `0b970865ed1f...`) ran every check still owed except 3.16a-c, at full counts, on fresh seeds (3.16a-c were judged afterwards on saved data; see below). Key results:
+  - 3.14a: 2,000,000 situations, 1,890,917 compared, 0 mismatches.
+  - 3.14d: 500,000 situations, 7,206,953 guesses compared, 0 mismatches.
+  - 3.15a: 100,000 points, 0 mismatches.
+  - 3.7: 876 fact decisions per second over 10 minutes (last 5 minutes 845; mark 800), with no caching.
+
+**3.0c ("long runs are watched").** It failed at first, only because the Mac was asleep during the progress gaps of 26 jobs (gaps of 12 to 17 minutes, all at the same moments, shown by the Mac's power log). The user decided on 2026-12-19 to score it leaving out sleep time (decisions.md, "3.0c leaves out time the Mac was asleep"). Re-scored from the saved files, 24 of the 26 jobs pass. The other 2 keep an awake gap (304 s and 349 s; mark 300 s); the job was advancing, but one slow situation held its progress line back. The user accepted these two on 2026-12-20. The rule itself is unchanged. In the combined file, 3.0c shows 25 jobs with sleep time left out (16,815 s in all). The independent checker also found 10 of formal-r4's narrowing jobs (the data behind the carried 3.10b, 3.11 and 3.16a-c) with 347-585 s between progress lines, a run no 3.0 check covered (that job writes one line per finished game; whether the Mac slept cannot be told any more). The user accepted these as information on 2026-12-20 ("Accept them"); the narrowing checks are re-run in full after the leak fix, with progress every minute.
+
+**reg (the earlier phases' tests).** formal-r6 ran it in 317.3 s (target 300 s) and it passed; formal-r7-reg ran it again in 268.6 s and confirmed it.
+
+**The 32 carried passes.** Of formal-r4's 45 passes, 32 are carried to the fixed build by the user's rolling decision (decisions.md, 2026-12-18). Every calculator answer was compared between the old build and the new build, over about 10.8 million calls in all (1,120,763 in the real-game run, 7,623,246 in the speed differential, 1,977,014 in the narrowing run, and the smaller jobs), with 0 differences, so formal-r4's comparison with Showdown holds for the new build. The summary is `runs/phase-3/carryover/carryover.md`. The rows say "carried from formal-r4" in the Result column. The other formal-r4 passes (3.0e, 3.1a-d, 3.13a-d, 3.20a-d) were run again in formal-r6.
+
+**3.16a-c (judged on saved data).** The user's decision lists 3.16a-c among the checks owed by the formal call; judging them on the saved data instead was the build's own clear-cut call (decisions.md, "Made during build", row "Phase 3: the combined formal result"); the independent checker confirmed the data and check code are the same as a real call would use. Phase 3's unchanged check code (`Phase3.c_3_16a/b/c`) judged them on the saved job outputs: formal-r4's carried narrowing run (200 jobs, 538,694 probability records re-checked, 0 mismatches) and formal-r6's own differential and speed-differential runs. The file names are in the `judged_from` record of each row in `runs/phase-3/formal-combined/verify.json`.
+
+**Combined result.** 74 of 74 checks pass (3.8 and exit not run yet), and the manifest rule accepts it (`manifest_refusal` is empty). The formal result was written 2026-12-20 13:55 UTC.
+
 ## Downloads
 
 - 2026-12-15, probe for the binding reading (3.17): cargo downloaded the crates `napi` 3, `napi-derive` 3.8.0, `napi-build` 2 and their dependencies from crates.io into `.cache/cargo` (about 23 MB, git-ignored; pre-approved: Rust crates the calculator needs, through cargo, into the project folder). `~/.cargo` was not created. The probe's build output was in `runs/phase-3/probe/` and has been deleted.
@@ -1461,4 +1772,261 @@ All four are logged in decisions.md under "Made during build". New tests: `engin
 
 ## Progress reviews
 
-None yet (written every 4 hours while a run is longer than 4 hours).
+Written every 4 hours while a run is longer than 4 hours.
+
+- The bug hunt (2026-12-16 18:20 to 2026-12-17 04:12, about 9 hours 52 minutes) is the only run so far longer than 4 hours. It was reviewed every 90 minutes, more often than every 4 hours, in the round notes under "Bug hunt" above (rounds 1-7), and its end and summary are there too.
+- **Clean formal run, 4-hour review (2026-12-17 08:20; on mains power, battery 80%, "AC attached; not charging"; no thermal or performance warning recorded).** Started 04:20 (log `runs/phase-3/formal-r3/verify.log`, run seed 2430131483214853112, build `7582855b7a9f...`, the hunt's final build; preflight passed first). Passed so far: the preflight checks, 3.20a-d, 3.0e, 3.1a-d, 3.2a-d (games), 3.3, 3.4a-d (1,000,000 speed situations, 0 mismatches), 3.5a-e, 3.6a-c, 3.9a-b, 3.10a. Running now: the narrowing games (3.10b/3.11/3.16), about 1,050 of 5,000 games after 1 h 45 min (about 10 games a minute). **One mismatch was reported at about 07:31** by narrowing shard `3.11/s28` (seed 3726142613); by the clean run's rule this arms a stop at the next 100,000-situation checkpoint, which at the current pace is roughly 2 hours away. 0 errors anywhere. The run is alive and moving; nothing was changed.
+
+### Review 1 (2026-12-17T02:57:15+00:00, formal call, run seed 2430131483214853112, build 7582855b7a9f..., 4.0 hours in)
+
+- Passed so far: 29; failed: none; errors: none; not run yet: 47.
+- Running now: 3.10b (>= 20,000 pairs: probabilities in [0, 1], consistent with ranges, recomputed independently).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.11/s38: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s39: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s40: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s41: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s42: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s43: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s44: 22 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s45: 20 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s46: 15 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s47: 13 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s48: 13 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s49: 10 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s50: 3 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s51: 3 of 25 done, 0 mismatches, 0 errors
+  - verify phase-3: 29 of 74 done, 0 mismatches, 0 errors
+- **Clean formal run, end (2026-12-17 10:44; on mains power, battery 80%, "AC attached; not charging"; no thermal warning).** The run stopped itself at the 1,300,000-situation checkpoint (1,300,129 situations, 6 h 24 min), as the clean run's rule says, because of the one narrowing mismatch: shard `3.11/s28` (seed 3726142613), Dual Wingbeat hit 1 from p1b into p2a (row Aegislash), shown HP 22% to 5%, no crit; the calculator kept bucket 13 and the reference ruled it out (`runs/phase-3/jobs/3.11_narrow_s28.json`, `examples.refMismatch`). Narrowing totals at the stop: 2,461 of 5,000 games, 67,658 hits compared with the reference, 1 mismatch, 612 not computed, 109,650 true-spread checks with 0 ruled out, 0 errors. 29 checks passed (3.20a-d, 3.0e, 3.1a-d, 3.2a-d, 3.3, 3.4a-d, 3.5a-e, 3.6a-c, 3.9a-b, 3.10a). **3.10b ended in an error, not a measurement:** `FileNotFoundError ... runs/phase-3/dumps/narrow-s102.jsonl`: after the checkpoint stop, the 3.16b recompute step tried to read the dump files of narrowing shards that were never started (shards 102-199). That is a fault of the verify command's stop path, recorded in attempts.json as an error pending the reviewer's classification. 46 checks were not run (including 3.11, 3.12, 3.13, 3.14, 3.16, 3.7). Nothing was fixed by this run.
+- **Verify round 1, progress review (2026-12-17 11:15; on mains power, battery 80%, "AC attached; not charging", thermal state "nominal").** Every finding of the stopped clean formal run was classed invalid_test. All three are fixed in the main checkout (see "Verify round 1: the fixes for the stopped clean formal run"):
+  - the narrowing answer key's cache keys now use the forme at the action's start, check themselves, and are guarded by a new added check;
+  - the stop step now judges only the narrowing shards that ran;
+  - the 3.10b attempt is classed invalid_test, and attempts used are 0 for every check.
+  Development call on fresh seeds: 7 of 7 narrowing checks passed, with 0 mismatches and 0 errors. The fast suite passed both times. Run on its own it took 277 s, within its 5-minute target (pytest 150 s, node 126 s). The earlier 350 s run was slow because the development call ran at the same time. No long run was started by this job, and nothing is committed. Next: land the fixes into the resumed bug hunt, then 1,000,000 problem-free situations in a row on the new latest build, then a new clean formal run.
+
+### Review 1 (2026-12-17T10:01:12+00:00, formal call, run seed 1549349952416687183, build 7582855b7a9f..., 4.0 hours in)
+
+- Passed so far: 29; failed: none; errors: none; not run yet: 47.
+- Running now: 3.10b (>= 20,000 pairs: probabilities in [0, 1], consistent with ranges, recomputed independently).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.11/s12: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s13: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s14: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s15: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s16: 22 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s17: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s18: 14 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s19: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s20: 8 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s21: 8 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s22: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s23: 4 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s8: 25 of 25 done, 0 mismatches, 0 errors
+  - verify phase-3: 29 of 74 done, 0 mismatches, 0 errors
+- **Fresh clean formal run (formal-r4), 4-hour review in plain English (2026-12-17 15:31 IST; now on mains power, battery 100% and charged; it started on battery power, 70% and discharging; no thermal or performance warning recorded).** This is the run the user asked for ("go straight to a fresh clean formal run"); it skipped the resumed bug hunt. It started 11:24 (log `runs/phase-3/formal-r4/verify.log`, run seed 1549349952416687183, build `7582855b7a9f...`, the same calculator build as before; the harness fixes of verify round 1 included). The independent reviewer classed the open entry for this run as "flaky" (it had only been reported before the run finished), so nothing was changed, re-run or restarted; this job only watches it (every 10 minutes, checking that the process is alive, the log and progress lines keep moving, and mismatches and errors stay at 0).
+  - *Passed so far (29):* the whole preflight gate, including the fast suite (`reg`: pytest 289, node 298, Phase 0's check script and cargo, 299.7 s, inside its 5-minute target), then 3.20a-d, 3.0e, 3.1a-d, **3.2a-d (the real-game batches that failed in formal run 2 now passed: 0 mismatches, 0 errors, 61 minutes)**, 3.3, 3.4a-d (the 1,000,000 speed situations, 0 mismatches), 3.5a-e, 3.6a-c, 3.9a-b and 3.10a.
+  - *Running now:* the narrowing games (3.10b, 3.11, 3.16): 494 of 5,000 games after 72 minutes (about 7 games a minute, slower than formal run 3's 10 a minute; the Phase 4 work runs alongside and the new key-check guard adds a little work), 0 mismatches, 0 errors. At this pace the narrowing games need about 11 more hours, then 3.11-3.21 (with 3.14a at 2,000,000 differential situations), and 3.7 once at the end after a cool start.
+  - *Failed / errors:* none. Nothing was fixed or changed by this job.
+
+### Review 2 (2026-12-17T14:01:14+00:00, formal call, run seed 1549349952416687183, build 7582855b7a9f..., 8.0 hours in)
+
+- Passed so far: 29; failed: none; errors: none; not run yet: 47.
+- Running now: 3.10b (>= 20,000 pairs: probabilities in [0, 1], consistent with ranges, recomputed independently).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.11/s78: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s79: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s80: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s81: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s82: 23 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s83: 22 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s84: 17 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s85: 15 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s86: 12 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s87: 9 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s88: 4 of 25 done, 0 mismatches, 0 errors
+  - verify phase-3: 29 of 74 done, 0 mismatches, 0 errors
+- **Fresh clean formal run (formal-r4), 8-hour review in plain English (2026-12-17 19:32 IST; on mains power, battery 100% and charged; no thermal or performance warning recorded).** Still alive and moving, run seed 1549349952416687183. Nothing new has passed or failed since the 4-hour review (29 passed, 0 failed, 0 errors): the run is still in the narrowing games (3.10b, 3.11, 3.16), now 2,163 of 5,000 games (shards up to s89 of 200) after 5 h 13 min, with 0 mismatches and 0 errors. That is about 6.9 games a minute, so roughly 7 more hours of narrowing games, then 3.11-3.21 (3.14a at 2,000,000 differential situations), and 3.7 once at the end after a cool start. Note: formal run 3 hit its one narrowing mismatch after 67,658 compared hits (about game 2,460); this run is about to pass that point on the fixed harness. Nothing was changed by this job.
+
+### Review 3 (2026-12-17T18:01:16+00:00, formal call, run seed 1549349952416687183, build 7582855b7a9f..., 12.0 hours in)
+
+- Passed so far: 29; failed: none; errors: none; not run yet: 47.
+- Running now: 3.10b (>= 20,000 pairs: probabilities in [0, 1], consistent with ranges, recomputed independently).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.11/s144: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s145: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s146: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s147: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s148: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s149: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s150: 25 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s151: 17 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s152: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s153: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s154: 11 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s155: 2 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s156: 3 of 25 done, 0 mismatches, 0 errors
+  - 3.11/s157: 1 of 25 done, 0 mismatches, 0 errors
+  - verify phase-3: 29 of 74 done, 0 mismatches, 0 errors
+- **Fresh clean formal run (formal-r4), 12-hour review in plain English (2026-12-17 23:32 IST; on mains power, battery 100% and charged; no thermal or performance warning recorded).** Still alive and moving, run seed 1549349952416687183; still 29 passed, 0 failed, 0 errors. The narrowing games (3.10b, 3.11, 3.16) are at about 3,800 of 5,000 games (shards up to s158 of 200) after 9 h 13 min, with 0 mismatches and 0 errors: this run is now well past the point where formal run 3 met its narrowing mismatch, on the fixed harness. About 3 more hours of narrowing games, then 3.11-3.21 (3.14a at 2,000,000 differential situations), then 3.7 once at the end after a cool start. Nothing was changed by this job.
+
+### Review 4 (2026-12-17T22:01:19+00:00, formal call, run seed 1549349952416687183, build 7582855b7a9f..., 16.0 hours in)
+
+- Passed so far: 45; failed: none; errors: none; not run yet: 31.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/0: 2390 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/100000: 2598 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/150000: 2793 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/200000: 2368 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/250000: 2888 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/300000: 2579 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/350000: 2623 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/50000: 2688 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 45 of 74 done, 0 mismatches, 0 errors
+- **Fresh clean formal run (formal-r4), 16-hour review in plain English (2026-12-18 03:32 IST; on mains power, battery 100% and charged; no thermal or performance warning recorded).** Still alive and moving, run seed 1549349952416687183. **45 checks have now passed, 0 failed, 0 errors.** New since the 12-hour review: the narrowing games finished (all 5,000 games, 02:52, 0 mismatches against the reference, 0 errors), and 3.10b, 3.11a-g, 3.12a-d and 3.13a-d all passed. 3.13c (other random draws) found 12 Fickle Beam cases in 10,000 checks, all handled as 'not computed' with their cause listed (Fickle Beam's power doubling is itself a random draw), 0 failed. Running now: 3.14a, the 2,000,000 generated differential situations, in waves of 8 processes x 50,000; the first wave is about 22,000 situations in after 36 minutes with 0 mismatches and 0 errors. Each process starts with its share of the slow "compare every guess" situations (3.14d), so the rate should rise later in each wave; from the bug hunt's timings the 2,000,000 situations should take roughly 14 hours, then the remaining checks (3.14b-3.21) and 3.7 once at the end after a cool start. Nothing was changed by this job.
+
+### Review 1 (2026-12-18T08:06:42+00:00, formal call, run seed 1532361131847970746, build 4729ba008ab1..., 4.0 hours in)
+
+- Passed so far: 0; failed: none; errors: none; not run yet: 76.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/200000: 44398 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/250000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/350000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/400000: 1903 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/450000: 1459 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/50000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/500000: 1256 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/550000: 1281 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/600000: 606 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/650000: 484 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/700000: 72 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 0 of 26 done, 0 mismatches, 0 errors
+
+### Review 2 (2026-12-18T12:06:44+00:00, formal call, run seed 1532361131847970746, build 4729ba008ab1..., 8.0 hours in)
+
+- Passed so far: 0; failed: none; errors: none; not run yet: 76.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/400000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/450000: 47042 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/500000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/550000: 44268 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/600000: 33416 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/650000: 28905 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/700000: 33094 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/750000: 23053 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/800000: 175 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/850000: 81 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 0 of 26 done, 0 mismatches, 0 errors
+
+### Review 1 (2026-12-18T17:28:25+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 4.0 hours in)
+
+- Passed so far: 4; failed: none; errors: none; not run yet: 72.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on battery (logged only; a run on battery counts); thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/0: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/100000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/150000: 29442 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/200000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/250000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/300000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/350000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/400000: 900 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/450000: 966 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/50000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/500000: 523 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/550000: 199 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/600000: 403 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/650000: 275 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 4 of 39 done, 0 mismatches, 0 errors
+
+### Review 2 (2026-12-18T21:29:12+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 8.0 hours in)
+
+- Passed so far: 4; failed: none; errors: none; not run yet: 72.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/400000: 39264 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/450000: 45869 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/500000: 33305 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/550000: 20847 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/600000: 30720 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/650000: 30128 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/700000: 29550 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/750000: 12704 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 4 of 39 done, 0 mismatches, 0 errors
+
+### Review 3 (2026-12-19T01:29:14+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 12.0 hours in)
+
+- Passed so far: 4; failed: none; errors: none; not run yet: 72.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/1000000: 13737 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1050000: 12384 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1100000: 11502 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1150000: 11345 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/800000: 35745 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/850000: 29160 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/900000: 22805 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/950000: 19246 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 4 of 39 done, 0 mismatches, 0 errors
+
+### Review 4 (2026-12-19T05:29:16+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 16.0 hours in)
+
+- Passed so far: 4; failed: none; errors: none; not run yet: 72.
+- Running now: 3.14a (>= 2,000,000 generated situations through the production path: 0 mismatches).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.14a/1450000: 48539 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1500000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1550000: 50000 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1600000: 3367 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1650000: 2977 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1700000: 2914 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1750000: 2920 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1800000: 2077 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1850000: 1107 of 50000 done, 0 mismatches, 0 errors
+  - 3.14a/1900000: 575 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 4 of 39 done, 0 mismatches, 0 errors
+
+### Review 5 (2026-12-19T10:31:55+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 21.1 hours in)
+
+- Passed so far: 5; failed: none; errors: none; not run yet: 71.
+- Running now: 3.14b (Every ported handler-table row active in >= 2,000 compared situations).
+- Power and heat: on battery (logged only; a run on battery counts); thermal state nominal.
+- Latest progress lines (last 15 minutes):
+  - 3.4c/0: 40492 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/100000: 38478 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/150000: 40594 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/200000: 40360 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/250000: 39061 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/300000: 39455 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/350000: 40173 of 50000 done, 0 mismatches, 0 errors
+  - 3.4c/50000: 40524 of 50000 done, 0 mismatches, 0 errors
+  - verify phase-3: 5 of 39 done, 0 mismatches, 0 errors
+
+### Review 6 (2026-12-19T13:29:06+00:00, formal call, run seed 7124179905875002433, build 0b970865ed1f..., 24.0 hours in)
+
+- Passed so far: 9; failed: none; errors: none; not run yet: 67.
+- Running now: 3.15a (>= 100,000 decision points and every scenario state: the input equals the battle field by field).
+- Power and heat: on mains power; thermal state fair.
+- Latest progress lines (last 15 minutes):
+  - 3.15/s0: 3493 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s1: 3956 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s2: 3492 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s3: 3570 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s4: 3578 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s5: 3913 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s6: 3404 of 12500 done, 0 mismatches, 0 errors
+  - 3.15/s7: 3624 of 12500 done, 0 mismatches, 0 errors
+  - verify phase-3: 9 of 39 done, 0 mismatches, 0 errors

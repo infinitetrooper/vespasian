@@ -114,7 +114,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
 
 **How it is proven right.** Verification is the top priority of the whole build and takes all the time it needs. The reference is Showdown's own damage function run on a copied battle. Every check is 100%, 0 mismatches, on every computed fact:
 - **Exact equality** of all 16 damage values, and the 16 critical-hit values, with Showdown's. "The range contains the damage dealt" is not enough.
-- **Random differential testing:** at least 5,000,000 generated situations (attacker, defender, move, item, ability, weather, terrain, screens, boosts, Mega, spread targeting, ally effects), weighted towards rare effects.
+- **Random differential testing:** at least 2,000,000 generated situations (user decision 2026-12-16; was 5,000,000) (attacker, defender, move, item, ability, weather, terrain, screens, boosts, Mega, spread targeting, ally effects), weighted towards rare effects.
 - **Real games:** at least 20,000 attacks from simulated games with known spreads, exact, and the damage actually dealt is among the values.
 - **A scenario suite and a coverage check:** every damage- or speed-affecting handler the pool can carry, and everything else legal in Reg M-D, is in a scenario or on the 'not computed' list.
 - **Speed order, the usage-weighted probabilities and the narrowing** are checked against Showdown in the same exact way.
