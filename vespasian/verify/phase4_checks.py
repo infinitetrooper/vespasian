@@ -49,6 +49,10 @@ JOB_SEEDS4 = ("sample:open", "sample:closed", "mirror", "pairs:item", "pairs:mov
               "pairs:spread-observed", "pairs:unobserved", "names", "shuffle", "narrow", "bench", "rsenc",
               "rsenc:match")
 NARROW_SHARD = 100  # games per gen_narrow.js process
+# 4.20 runs at most this many gen_narrow.js shards at once, formal and dev (user decision 2026-12-20, decisions.md:
+# 0.22 games/s on 4 processes against 0.13 on 8). A shard's seed comes from its shard number alone, so the count
+# cannot change a result.
+NARROW_PROCESSES = 4
 RSENC_SHARD = 12_500  # decisions per encoder_identity.js process (4.28a)
 SAMPLE_SHARD = 250  # games per positions4.js sample process
 
@@ -159,8 +163,8 @@ class Phase4Checks:
             raise RuntimeError(f"{' '.join(argv)} failed (exit {rc}): {logf.read_text()[-1500:]}")
         return n
 
-    def run_parallel(self, calls):
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.processes) as ex:
+    def run_parallel(self, calls, max_workers: int | None = None):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers or self.processes) as ex:
             return [f.result() for f in [ex.submit(c) for c in calls]]
 
     # ---- the open-sheet sample: 4.7b, 4.9, 4.12, 4.24b, 4.26b -------------------------------------------
@@ -576,16 +580,19 @@ class Phase4Checks:
 
     # ---- 4.20 narrowing on the real generator ------------------------------------------------------------
     def c_4_20(self):
+        """Phase 3's never-rule-out test on generator teams. The reference cross-check is off (--refCheck false) in
+        both profiles: the verdict never reads it and 3.11 proved it formally (user decision 2026-12-20)."""
         n = T["4.20"]["min_games"] if self.formal else self.n4("narrow_games")
         seed = self.seed_for("narrow")
         shards = [(i, min(NARROW_SHARD, n - a)) for i, a in enumerate(range(0, n, NARROW_SHARD))]
+        procs = min(self.processes, NARROW_PROCESSES)
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
 
         def one(i, g):
             s = seedlib.derive(seed, f"shard{i}")
             argv = ["node", "engine/src/harness/gen_narrow.js", "--games", str(g), "--seed", str(s),
-                    "--progressPath", str(self.progress), "--check", f"4.20[{i}]", "--progressEveryS",
+                    "--refCheck", "false", "--progressPath", str(self.progress), "--check", f"4.20[{i}]", "--progressEveryS",
                     str(T["4.0c"]["progress_every_s"])]
             started = time.time()
             p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
@@ -605,19 +612,28 @@ class Phase4Checks:
                 raise RuntimeError(f"gen_narrow.js shard {i} failed (exit {p.returncode}): {p.stderr[-1500:]}")
             return r
 
-        parts = self.run_parallel([lambda i=i, g=g: one(i, g) for i, g in shards])
+        parts = self.run_parallel([lambda i=i, g=g: one(i, g) for i, g in shards], max_workers=procs)
+        if any(p.get("refCheck") is not False for p in parts):
+            raise RuntimeError("gen_narrow.js ran with the reference cross-check on; 4.20 runs it off")
         tot = {k: sum(p[k] for p in parts) for k in ("games", "observations", "truthRuledOut", "errors")}
         tot["unusualNotContained"] = sum(p["unusual"]["notContained"] for p in parts)
         tot["unusualChecked"] = sum(p["unusual"].get("checked", 0) or p["unusual"].get("mons", 0) or 0 for p in parts)
         tot["phase3_passed_all_shards"] = all(p["phase3_passed"] for p in parts)
-        tot["phase3_tallies"] = {k: sum(p[k] for p in parts) for k in ("refMismatch", "rangeChanged")}
+        # Phase 3's tallies beside the verdict: rangeChanged (3.11f) still runs; the reference cross-check's do not
+        tot["phase3_tallies"] = {"rangeChanged": sum(p["rangeChanged"] for p in parts),
+                                 "refMismatch": None}
+        tot["ref_check"] = False
+        tot["processes"] = procs
         tot["teams"] = {"byPart": {}}
         for p in parts:
             for k, v in (p.get("teams", {}).get("byPart") or {}).items():
                 tot["teams"]["byPart"][k] = tot["teams"]["byPart"].get(k, 0) + v
         ok = tot["games"] >= n and tot["observations"] > 0 and tot["truthRuledOut"] == 0 and \
             tot["unusualNotContained"] == 0 and tot["errors"] == 0 and all(p["passed"] for p in parts)
-        return _res(ok, {**tot, "shards": len(parts)}, {"games": tot["games"]})
+        return _res(ok, {**tot, "shards": len(parts),
+                         "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): "
+                                 "refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's "
+                                 "tallies only"}, {"games": tot["games"]})
 
     # ---- 4.27 exposure table ---------------------------------------------------------------------------
     def c_4_27(self):

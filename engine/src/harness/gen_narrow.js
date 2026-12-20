@@ -6,9 +6,13 @@
 // 18). Phase 3's file is not edited (its formal run uses it); this wrapper swaps the team source by giving
 // calc_narrow.js a Teams3 that draws from TeamGenerator before calc_narrow.js is first loaded.
 //
-//   node engine/src/harness/gen_narrow.js --games N --seed S [--progressPath P --check C --runSeed R
-//        --progressEveryS 60] [--out file]
-//   run({games, seed, ...}) -> Phase 3's summary + {teams: the generator's stats, verdict}
+//   node engine/src/harness/gen_narrow.js --games N --seed S [--refCheck false|true] [--progressPath P --check C
+//        --runSeed R --progressEveryS 60] [--out file]
+//   run({games, seed, refCheck = false, ...}) -> Phase 3's summary + {teams: the generator's stats, refCheck, verdict}
+// refCheck (default false, 4.20's setting; user decision 2026-12-20, docs/decisions.md): Phase 3's reference
+// cross-check (copies of the battle re-run through Showdown to check every narrowing step: 3.16a/c, 3.10b/3.16b, the
+// bucket values) is off. The verdict below never reads those tallies and 3.11 proved them formally; with it off a
+// game takes about 0.5 s instead of about 25 s, and every field the verdict reads is the same (gen_narrow.test.js).
 // verdict (4.20): observations > 0, the true spread never ruled out (3.11a truthRuledOut = 0), every unusual
 // spread's values inside the guaranteed range (3.11b unusual.notContained = 0) and no errors. Phase 3's other
 // tallies (3.11c/f, 3.16a/c, probabilities) come with it as information (`phase3_passed`).
@@ -45,11 +49,11 @@ function verdict(r) {
 	return r.observations > 0 && r.truthRuledOut === 0 && r.unusual.notContained === 0 && r.errors === 0;
 }
 
-async function run({games, seed, progressPath = null, progressEveryS = 60, refCheck = true, check = '4.20'} = {}) {
+async function run({games, seed, progressPath = null, progressEveryS = 60, refCheck = false, check = '4.20'} = {}) {
 	const r = await narrow.run({games, seed, calculator: 'verify', progressPath, progressEveryS, refCheck, check});
 	const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
 	return {...r, source: 'teamgen', frozen: {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT},
-		phase3_passed: r.passed, passed: verdict(r)};
+		refCheck: Boolean(refCheck), phase3_passed: r.passed, passed: verdict(r)};
 }
 
 module.exports = {run, verdict, GeneratorTeams};
@@ -58,8 +62,12 @@ if (require.main === module) {
 	const fs = require('node:fs');
 	const {parseArgs} = require('./cli');
 	const a = parseArgs(process.argv.slice(2));
+	if (a.refCheck !== undefined && !['true', 'false'].includes(String(a.refCheck))) {
+		process.stderr.write(`gen_narrow: --refCheck must be true or false, not ${a.refCheck}\n`);
+		process.exit(2);
+	}
 	run({games: a.games, seed: a.seed, progressPath: a.progressPath || null, progressEveryS: a.progressEveryS || 60,
-		check: a.check || '4.20'}).then(r => {
+		refCheck: String(a.refCheck) === 'true', check: a.check || '4.20'}).then(r => {
 		const text = JSON.stringify(r);
 		if (a.out) fs.writeFileSync(path.resolve(a.out), text + '\n');
 		process.stdout.write(text + '\n');
