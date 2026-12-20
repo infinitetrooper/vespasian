@@ -227,6 +227,18 @@ def test_precomputed_move_rows_give_the_same_numbers(model, tbatch):
     assert torch.equal(oa.pred_logits, ob.pred_logits)
 
 
+def test_cpu_fp32_without_packing(model, tbatch, monkeypatch):
+    """The path small GPU batches take (every option, fact row and preview row computed, move rows not merged),
+    forced on the CPU: the same outputs, losses and gradients."""
+    import vespasian.model5.net as net
+
+    monkeypatch.setattr(net, "packs", lambda device, rows: False)
+    for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 30), **_edge_batches(tbatch)}.items():
+        r = _compare(model, b, "cpu")
+        print("cpu fp32 unpacked", name, r)
+        assert r["out"] <= TOL and r["loss"] <= TOL and r["grad"] <= TOL, (name, r)
+
+
 def test_eval_mode_and_no_grad_match(model, tbatch):
     """The acting path (eval, no gradient, no opponent arrays) gives the same logits and value too."""
     from vespasian.model5.batch import Batch5
@@ -244,10 +256,16 @@ mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Mac G
 
 @mps
 def test_mps_fp32_same_outputs_losses_and_gradients(model, tbatch):
-    for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 20), **_edge_batches(tbatch)}.items():
-        r = _compare(model, b, "mps")
-        print("mps fp32", name, r)
-        assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)
+    import vespasian.model5.net as net
+
+    for pack in (True, False):   # both the large-batch path and the small-batch path, whatever the batch size
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(net, "packs", lambda device, rows: pack)
+            for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 20),
+                            **_edge_batches(tbatch)}.items():
+                r = _compare(model, b, "mps")
+                print("mps fp32", "packed" if pack else "unpacked", name, r)
+                assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)
 
 
 @mps

@@ -320,14 +320,35 @@ def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[to
 MOVE_FIRST, MOVE_INV = "_move_first", "_move_inv"   # optional batch keys: unique_move_rows of the batch, precomputed
 
 
-def move_rows(b) -> tuple[torch.Tensor, torch.Tensor]:
+def move_rows(b, find: bool = True) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
     """unique_move_rows for batch b on b's device: the precomputed MOVE_FIRST / MOVE_INV keys when the batch has them
-    (the trainer computes them on the CPU ahead of time), else computed now (a copy to the CPU and back)."""
+    (the trainer computes them on the CPU ahead of time), else computed now (a copy to the CPU and back) when `find`,
+    else None (every row is its own distinct row)."""
     dev = b["move_cat"].device
     if MOVE_FIRST in b:
         return b[MOVE_FIRST], b[MOVE_INV]
+    if not find:
+        return None
     first, inv = unique_move_rows(b["move_cat"], b["move_num"])
     return first.to(dev), inv.to(dev)
+
+
+# Below this many positions on a GPU, the model computes every option, fact row and preview row and does not look
+# for distinct move rows: finding the rows that matter costs a few host round trips, which small acting batches
+# do not win back. Either way the outputs are the same (only which unused rows get computed differs).
+PACK_MIN_ROWS = 128
+
+
+def packs(device: torch.device, rows: int) -> bool:
+    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS)."""
+    return device.type == "cpu" or rows >= PACK_MIN_ROWS
+
+
+def _which(mask: torch.Tensor, pack: bool) -> torch.Tensor:
+    """The flat indices to compute: where mask is set (one host sync) when packing, else every index."""
+    if pack:
+        return mask.reshape(-1).nonzero().squeeze(1)
+    return torch.arange(mask.numel(), device=mask.device)
 
 
 # ---------------------------------------------------------------------------------------------- the scorers
@@ -428,7 +449,7 @@ class OptionScorer(nn.Module):
         hot_a = ix[..., 0].unsqueeze(-1) == ar                     # [B, N, S] (no row for an index outside 0..S-1)
         hot_b = ix[..., 1].unsqueeze(-1) == ar
         used = torch.stack([hot_a.any(1), hot_b.any(1)], dim=1).reshape(B * M)   # [B * 2S]
-        pidx = used.nonzero().squeeze(1)                           # the options to embed (one host sync)
+        pidx = _which(used, p["pack"])                             # the options to embed
         b_of = torch.div(pidx, M, rounding_mode="floor")
         slot_b = (pidx % M) >= S
         e = self.embed(p, cat.reshape(B * M, C).index_select(0, pidx), num.reshape(B * M, -1).index_select(0, pidx),
@@ -581,6 +602,7 @@ class FullNet(nn.Module):
         mc = b["mon_cat"]
         B = mc.shape[0]
         dev = mc.device
+        pack = packs(dev, B)
         # Pokémon: its names and types, the Mega form's, and its history's moves [C7] (one lookup), the description
         # vectors of its item, ability and Mega ability (one lookup), the small columns and the numbers
         both = torch.cat([mc, b["hist_mon_cat"]], dim=-1)
@@ -593,13 +615,17 @@ class FullNet(nn.Module):
         # copied to every place it appears (the same numbers as embedding every row).
         vc, cv = b["move_cat"], self._c["move_cat"]
         vn = b["move_num"]
-        first, inv = move_rows(b)
         R = vc.shape[0] * vc.shape[1] * vc.shape[2]
-        uc = vc.reshape(R, vc.shape[-1]).index_select(0, first)            # [U, 5]: the distinct rows
+        uc, un = vc.reshape(R, vc.shape[-1]), vn.reshape(R, vn.shape[-1])
+        rows_of = move_rows(b, find=pack)
+        if rows_of is not None:
+            uc, un = uc.index_select(0, rows_of[0]), un.index_select(0, rows_of[0])   # [U, ...]: the distinct rows
         mv = (self._names(uc, "move", names) + self.move_desc(F.embedding(uc[:, cv["move_vec"]], desc))
-              + self.mv_small(uc, vn.reshape(R, vn.shape[-1]).index_select(0, first)))
+              + self.mv_small(uc, un))
         mv = self.mv_mlp(self.mv_ln(mv))                            # [U, D]
-        mv = mv.index_select(0, inv).reshape(*vc.shape[:3], -1)    # [B, 12, 4, D]
+        if rows_of is not None:
+            mv = mv.index_select(0, rows_of[1])
+        mv = mv.reshape(*vc.shape[:3], -1)                         # [B, 12, 4, D]
         mmask = b["move_mask"]
         mw = mmask.unsqueeze(-1).to(mv.dtype)
         x = x + self.mv_pool((mv * mw).sum(2) / mw.sum(2).clamp(min=1.0))
@@ -637,7 +663,7 @@ class FullNet(nn.Module):
             mark = torch.zeros(B, Fr + 1, dtype=torch.uint8, device=dev).scatter_(
                 1, torch.where((ln >= 1) & (ln <= Fr), ln - 1, torch.full_like(ln, Fr)), 1)
             need = need | (mark[:, :Fr] > 0)
-        fidx = need.reshape(-1).nonzero().squeeze(1)                        # [Pf] (one host sync)
+        fidx = _which(need, pack)                                           # [Pf]
         row_map = torch.full((B * Fr,), -1, dtype=torch.long, device=dev)
         row_map[fidx] = torch.arange(fidx.shape[0], device=dev)
         fb = torch.div(fidx, Fr, rounding_mode="floor") if Fr else fidx
@@ -669,7 +695,7 @@ class FullNet(nn.Module):
         ctx = self.ctx_proj(torch.cat([h[:, :6].mean(1), h[:, 6:].mean(1), z[:, N_TOKENS],
                                        z[:, N_TOKENS + 1:].mean(1)], dim=-1))
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
-                "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc,
+                "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
                 "move_table": self._move_table()}
 
     def _name_table(self) -> torch.Tensor:
@@ -698,6 +724,10 @@ class FullNet(nn.Module):
         """The turn scorer's parts, with the team-preview positions' rows replaced by the preview scorer's. The
         preview scorer runs on the preview positions only (its rows for other positions were never used)."""
         t = turn(p, cat, num, ix)
+        if not p["pack"]:   # every row: the preview scorer's rows where the position is a team preview
+            q = preview(p, pv)
+            pre = b["preview"].unsqueeze(-1)
+            return tuple(torch.where(pre, qq, tt).float() for tt, qq in zip(t, q))
         pre = p.get("pre_idx")
         if pre is None:
             pre = p["pre_idx"] = b["preview"].nonzero().squeeze(1)      # (one host sync per forward)
