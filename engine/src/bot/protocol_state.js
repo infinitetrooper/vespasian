@@ -634,8 +634,9 @@ class ProtocolState {
 		sd.active[id.pos] = k;
 		if (this.turn > 0) this.actedThisTurn.add(id.side + SLOTS[id.pos]); // a switch-in has no move this turn
 		if (!this.movePhase) this.switchedThisTurn = true;
-		// own Pokémon carrying a Metronome item: Showdown adds its volatile on switch-in
-		if (m.item === 'metronome') m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: null, multiplier: null});
+		// a Pokémon carrying a Metronome item: Showdown adds its volatile on switch-in (its onStart: lastMove '',
+		// numConsecutive 0; an item's Start runs even when the item is ignored; one passed by Baton Pass is kept)
+		if (m.item === 'metronome' && !m.volatiles.has('metronome')) m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
 	}
 
 	/**
@@ -710,6 +711,9 @@ class ProtocolState {
 		// the shown state moves to the Pokémon really there; the disguise's own Pokémon never came in (it is as it
 		// was before that switch-in)
 		if (prev && prev !== m) this._moveShown(sd, prev, m, id.pos);
+		// a Choice lock inferred from the disguise's item and moves: the Illusion user's own lock is shown only after
+		// a move shown as itself (hunt round 1 decision 2026-12-21; state.js illusionShown lockHidden)
+		if (!sd.own) m.volatiles.delete('choicelock');
 		const d = parseDetails(p[3]);
 		const sp = species(d.species);
 		m.speciesId = sp.id;
@@ -1015,6 +1019,10 @@ class ProtocolState {
 		if (tags.from && /^(move: (Trick|Switcheroo|Thief|Covet|Bestow|Recycle)|ability: (Harvest|Pickup|Pickpocket|Magician))$/.test(tags.from)) {
 			m.item = toID(p[3]);
 			if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
+			// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
+			if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
+				m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
+			}
 		} else if (!tags.from || /^ability: Frisk/.test(tags.from)) {
 			// revealed (Air Balloon on entry, Frisk): the item is what it already was
 			if (!m.item) m.item = toID(p[3]);
@@ -1274,8 +1282,11 @@ class ProtocolState {
 			const mv = moveData(a.move);
 			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4))) {
 				a.neutral = true; // the move's own TryMove check (Double Shock: null)
+				if (mv.onTryMove) this._metronomeUndo(a);
 				break;
 			}
+			// the weather's TryMove check (Primordial Sea, Desolate Land): before the Metronome item's
+			if (/^(Primordial Sea|Desolate Land)$/.test(tagsOf(p, 4).from || '') && p[2] && this._isUser(p[2])) this._metronomeUndo(a);
 			if (eff === 'unboost') { // a stat drop stopped (Clear Body, -6): the move itself went through
 				const t = p[2] && !this._isUser(p[2]) ? this._tgt(p[2]) : null;
 				if (t) t.effect = true;
@@ -1288,6 +1299,7 @@ class ProtocolState {
 		}
 		case '-activate': {
 			const id = effectId(p[3]);
+			if (id === 'powder' && p[2] && this._isUser(p[2])) this._metronomeUndo(a); // Powder's TryMove (priority -1)
 			const t = this._tgt(p[2]);
 			if (PROTECTS.has(id)) { if (t) t.neutral = true; else a.neutral = true; }
 			else if (FAIL_ACTIVATE.has(id) && t) { t.failed = true; t.effect = false; }
@@ -1298,6 +1310,9 @@ class ProtocolState {
 			// a move blocked by an ability on the target side (Queenly Majesty, Dazzling, Armor Tail): '[of]' the user
 			const of = tagsOf(p, 4).of;
 			if (of && this._isUser(of)) a.failed = true;
+			// stopped at TryMove before the Metronome item's step: by an ability ([of] the user: Damp, Dazzling, Armor
+			// Tail) or by the move's own check (Pollen Puff under Heal Block, Shell Trap not hit)
+			if ((of && this._isUser(of)) || (!of && p[2] && this._isUser(p[2]))) this._metronomeUndo(a);
 			break;
 		}
 		case '-ability': {
@@ -1384,6 +1399,7 @@ class ProtocolState {
 		this.act = null;
 		const m = a.mon;
 		if (!m) return;
+		if (a.charging) this._metronomeUndo(a); // a charge turn: the move's TryMove gives null before the item's step
 		if (!a.move) {
 			if (a.cant) {
 				m.moveThisTurnResult = a.recharge ? null : false; // (mustrecharge's BeforeMove gives null)
@@ -1521,6 +1537,40 @@ class ProtocolState {
 			this._setMove(a, m, mv, p, tags);
 		}
 		m.lastMove = mv;
+		this._metronomeUse(m, mv, p, tags);
+	}
+
+	/**
+	 * The Metronome item's consecutive-use count (Showdown items.js metronome condition, onTryMove at priority -2). It
+	 * runs at the move's TryMove step, after the '|move|' line, for every move that gets there (the Pokémon's own, a
+	 * called, bounced or danced one; not a move that calls another): the count goes up when the move is the last one
+	 * and the user's move last turn worked, a two-turn move's second turn makes it 1 (a new move) or one more, anything
+	 * else makes it 0; the item no longer held (or ignored: Klutz, Embargo, Magic Room), the volatile goes. A move that
+	 * stops before that step does not change it: one with no target at all ('[notarget]' with no target named), a
+	 * charge turn, and the ones _actNote undoes from the lines that follow (_metronomeUndo).
+	 */
+	_metronomeUse(m, mv, p, tags) {
+		const v = m.volatiles.get('metronome');
+		if (!v) return;
+		if ('notarget' in tags && !p[4]) return; // Showdown's first '[notarget]' check comes before TryMove
+		const undo = {mon: m, prev: v};
+		if (m.item !== 'metronome' || this._ignoresItem(m)) m.volatiles.delete('metronome');
+		else if (!moveData(mv).callsMove) {
+			let count;
+			if (v.move === mv && m.moveLastTurnResult) count = (v.count || 0) + 1;
+			else if (m.volatiles.has('twoturnmove')) count = v.move !== mv ? 1 : (v.count || 0) + 1;
+			else count = 0;
+			m.volatiles.set('metronome', {...v, move: mv, count});
+		}
+		if (this.act && this._isUser(p[2])) this.act.metronome = undo;
+	}
+
+	/** The move stopped before its TryMove step reached the Metronome item (see _metronomeUse): its count is as it was. */
+	_metronomeUndo(a) {
+		const u = a.metronome;
+		if (!u) return;
+		a.metronome = null;
+		u.mon.volatiles.set('metronome', u.prev);
 	}
 
 	_setMove(a, m, mv, p, tags) {

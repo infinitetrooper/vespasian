@@ -332,11 +332,19 @@ function ownMoveLine(line) {
 	return !line.split('|').slice(4).some(t => t.startsWith('[from]') && t !== '[from]lockedmove');
 }
 
-/** The item-given volatiles a player can infer only from the item it was shown (Choice lock, the Metronome item's). */
-function itemVolatileShown(v, item, moves) {
-	if (v.id === 'choicelock') return !!DEX.items.get(item).isChoice && moves.includes(v.move);
-	if (v.id === 'metronome') return item === 'metronome';
-	return true;
+/**
+ * The item-given volatiles on a disguise's entry (hunt round 1 decisions 2026-12-21): the Illusion user's own are not
+ * what the player sees; it infers them from the item it is shown (the imitated Pokémon's). A Choice lock: the shown
+ * item is a Choice item (not under Klutz) and a move of its own was shown in this stay, the first one (`lockMove`;
+ * the bot's rule: protocol_state.js adds the lock at that move line). The Metronome item's volatile only when the
+ * shown item is the Metronome item (both holding one cannot happen: Item Clause).
+ */
+function disguiseVolatiles(p, base, lockMove) {
+	const out = volatilesOf(p).filter(v => v.id !== 'choicelock' && (v.id !== 'metronome' || base.item === 'metronome'));
+	if (lockMove && DEX.items.get(base.item).isChoice && toID(base.ability) !== 'klutz') {
+		out.push(...volatilesOf({volatiles: {choicelock: {move: lockMove}}}));
+	}
+	return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
@@ -382,8 +390,9 @@ function illusionShown(battle, side) {
 		out.set(p, st);
 		byName.set(p.name, st);
 	}
+	out.firstMove = {}; // slot letter -> the first own move shown since its last switch-in ('' none yet)
 	if (!out.size) return out;
-	const rx = new RegExp(`^\\|(switch|drag|replace|faint|move)\\|${side.id}[a-f]: ([^|]*)`);
+	const rx = new RegExp(`^\\|(switch|drag|replace|faint|move)\\|${side.id}([a-f]): ([^|]*)`);
 	const revived = new RegExp(`^\\|-heal\\|${side.id}[a-f]?: ([^|]*)\\|.*\\|\\[from\\] move: Revival Blessing`);
 	const down = new Set(); // names a '|faint|' line named, not shown since alive on the field or revived
 	let byReturn = false;
@@ -393,14 +402,19 @@ function illusionShown(battle, side) {
 			down.delete(r[1]);
 			continue;
 		}
-		const m = rx.exec(line);
-		if (!m) continue;
+		const x = rx.exec(line);
+		if (!x) continue;
+		const m = [x[0], x[1], x[3]];
 		if (m[1] === 'move') {
 			// a move it is shown using as itself (its own move: not one called by another effect)
 			const st = byName.get(m[2]);
-			if (st && ownMoveLine(line)) st.lockHidden = false;
+			if (ownMoveLine(line)) {
+				if (st) st.lockHidden = false;
+				if (out.firstMove[x[2]] === '') out.firstMove[x[2]] = toID(line.split('|')[3]);
+			}
 			continue;
 		}
+		if (m[1] === 'switch' || m[1] === 'drag') out.firstMove[x[2]] = '';
 		if (m[1] === 'faint') {
 			out.faintNames.add(m[2]);
 			down.add(m[2]);
@@ -515,8 +529,9 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 			const h = shownHealth(p.hp, p.maxhp);
 			Object.assign(base, {
 				inPlay: true, hpPercent: h.pct, hpMark: h.mark, fainted: !!p.fainted, status: p.status || '',
-				// the item-given volatiles only as the shown item and moves give them (hunt round 1 decision)
-				boosts: {...p.boosts}, volatiles: volatilesOf(p).filter(v => itemVolatileShown(v, base.item, base.moves)),
+				// the item-given volatiles as the shown item and moves give them (hunt round 1 decisions)
+				boosts: {...p.boosts},
+				volatiles: disguiseVolatiles(p, base, p.isActive ? oppIllu.firstMove['abcdef'[side.active.indexOf(p)]] : ''),
 				activeTurns: p.activeTurns, activeMoveActions: p.activeMoveActions, ...turnState(p),
 				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs}),
 				hp: trueSpreads ? p.hp : null, maxhp: trueSpreads ? p.maxhp : null,

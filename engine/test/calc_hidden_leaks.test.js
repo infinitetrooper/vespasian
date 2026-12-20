@@ -426,3 +426,66 @@ test('8.4c leak (2): no order observation from an opponent\'s move re-queued by 
 	}
 	assert.deepEqual(seen.ingame.slice().sort(), seen.watcher.slice().sort(), 'both narrowers observe the same pairs');
 });
+
+// Hunt round 1 (orchestrator request 2026-12-21): Choice items on the Illusion user and on the Pokémon it imitates.
+// The player infers a Choice lock from the item it is shown (the imitated Pokémon's) and the first move shown in this
+// stay; the Illusion user's own lock (Showdown's) is not what it sees. readState shows the inferred lock on the
+// disguise's entry, as the bot's reader does; 3.15a's checker follows. (Both holding a Metronome item cannot happen:
+// Item Clause.)
+for (const [what, zItem, dItem, p2Turns, lock] of [
+	['the imitated Pokémon holds a Choice item, the Illusion user does not', 'Expert Belt', 'Choice Specs',
+		['move hypervoice, move recover', 'move shadowball 1, move scald 1', 'move flamethrower 2, move protect'], 'hypervoice'],
+	['both hold a Choice item', 'Choice Scarf', 'Choice Specs',
+		['move hypervoice, move recover', 'move hypervoice, move scald 1', 'move hypervoice, move protect'], 'hypervoice'],
+	['only the Illusion user holds a Choice item', 'Choice Specs', 'Sitrus Berry',
+		['move hypervoice, move recover', 'move hypervoice, move scald 1', 'move hypervoice, move protect'], null],
+]) {
+	test(`hunt r1: a disguise's Choice lock is the one the player infers (${what}): bot = readState, 3.15a agrees`, () => {
+		const Z = mon('Zoroark-Hisui', {item: zItem, ability: 'Illusion', moves: ['Shadow Ball', 'Hyper Voice', 'Focus Blast', 'Flamethrower']});
+		const D = mon('Farigiraf', {item: dItem, ability: 'Armor Tail', moves: ['Protect', 'Psychic', 'Trick Room', 'Hyper Voice']});
+		// p2 brings Zoroark-Hisui, Milotic, Garchomp and Farigiraf: Zoroark-Hisui comes in as Farigiraf
+		const b = turnOne({p1: P1, p2: [Z, P2[1], P2[2], P2[3], P2[4], D], bring2: 'team 1236'});
+		const botInput = botReader(b);
+		const FARIGIRAF = 5;
+		const p1Turns = ['move protect, move protect', 'move dragonclaw 2, move protect', 'move protect, move thunderbolt 2'];
+		const locks = [];
+		for (let t = 0; t < p2Turns.length; t++) {
+			b.turn(p1Turns[t], p2Turns[t]);
+			assert.ok(b.battle.p2.active[0].illusion, 'still disguised');
+			const input = state().readState(b.battle, 'p1');
+			assert.deepEqual(botInput(), input, `turn ${t + 1}`);
+			assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1').mismatches, [], `turn ${t + 1}`);
+			const v = input.sides.p2.mons[FARIGIRAF].volatiles.find(x => x.id === 'choicelock');
+			locks.push(v ? v.move : null);
+		}
+		assert.deepEqual(locks, [lock, lock, lock]);
+	});
+}
+
+for (const [what, zItem, dItem, locks] of [
+	['the imitated Pokémon holds a Choice item, the Illusion user does not', 'Expert Belt', 'Choice Specs', ['hypervoice', null, null]],
+	['both hold a Choice item', 'Choice Scarf', 'Choice Specs', ['hypervoice', null, 'hypervoice']],
+	['only the Illusion user holds a Choice item', 'Choice Specs', 'Sitrus Berry', [null, null, 'hypervoice']],
+]) {
+	test(`hunt r1: Illusion's end mid-stay drops the inferred lock; its own lock shows after a move as itself (${what}): bot = readState`, () => {
+		const Z = mon('Zoroark-Hisui', {item: zItem, ability: 'Illusion', moves: ['Shadow Ball', 'Hyper Voice', 'Focus Blast', 'Flamethrower']});
+		const D = mon('Farigiraf', {item: dItem, ability: 'Armor Tail', moves: ['Protect', 'Psychic', 'Trick Room', 'Hyper Voice']});
+		const b = turnOne({p1: P1, p2: [Z, P2[1], P2[2], P2[3], P2[4], D], bring2: 'team 1236'});
+		const botInput = botReader(b);
+		const turns = [['move protect, move protect', 'move hypervoice, move recover'],
+			['move dragonclaw 1, move protect', 'move hypervoice, move scald 1'], // Zoroark moves first, then is hit
+			['move protect, move thunderbolt 2', 'move hypervoice, move protect']];
+		const seen = [];
+		for (const [c1, c2] of turns) {
+			b.turn(c1, c2);
+			const input = state().readState(b.battle, 'p1');
+			assert.deepEqual(botInput(), input, c1);
+			assert.deepEqual(stateHarness().compareInputToBattle(input, b.battle, 'p1').mismatches, [], c1);
+			const k = input.sides.p2.active[0];
+			const v = input.sides.p2.mons[k].volatiles.find(x => x.id === 'choicelock');
+			seen.push(v ? v.move : null);
+		}
+		assert.ok(b.battle.log.includes('|-end|p2a: Zoroark|Illusion'), 'the disguise ended on turn 2');
+		assert.deepEqual(seen, locks);
+	});
+}
