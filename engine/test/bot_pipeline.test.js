@@ -127,7 +127,8 @@ test('open sheets: every difference from training has a hidden-information cause
 	for (const [seed, teams] of [[SEED_OPEN + 20, 'generator'], [SEED_ILLUSION, 'illusion']]) {
 		const r = compareEngineGames({games: 2, seed, rules: 'open', noise: true, teams});
 		const counted = Object.values(r.byCause).reduce((a, b) => a + b, 0);
-		assert.equal(counted, r.positions - r.identical);
+		// the accepted Illusion residue (user decision 2026-12-20) is counted apart (bot_inputs_residue.test.js)
+		assert.equal(counted, r.positions - r.identical - r.residue);
 		assert.equal(r.byCause.other, 0, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
 	}
 });

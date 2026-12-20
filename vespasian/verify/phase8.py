@@ -128,9 +128,14 @@ FORMAL = {"starts": T["8.1a"]["starts"], "stops": T["8.1b"]["stops_ctrl_c"], "so
           "games": T["8.2a"]["games"], "offpool": T["8.2c"]["games"], "legal": T["8.3a"]["legal"],
           "illegal": T["8.3a"]["illegal"], "engine_positions": T["8.4c"]["positions"],
           "top_decisions": T["8.6b"]["decisions"], "bo3_sets": T["8.10a"]["sets"], "closed": T["8.10b"]["games"]}
-DEV = {"starts": 1, "stops": 1, "sources": T["8.1c"]["sources"], "games": 2, "offpool": 1, "legal": 2, "illegal": 2,
+# games: 12 in development (decisions.md "Hunt 2026-12-20 follow-ups ... 8.2b's development count raised after the leak
+# fix": 2 games missed Mega about 0.61 of the time)
+DEV = {"starts": 1, "stops": 1, "sources": T["8.1c"]["sources"], "games": 12, "offpool": 1, "legal": 2, "illegal": 2,
        "engine_positions": 200, "top_decisions": 20, "bo3_sets": 1, "closed": 1}
 CAUSES = ("illusion", "unshown-queued-move", "both", "other")   # bot_inputs.js trackCauses (8.4a, 8.4c)
+# the accepted Illusion residue, left out of 8.4a's and 8.4c's count (bot_inputs.js trackResidue / residueDifference;
+# user decision 2026-12-20, decisions.md "The leak fix: leftover Illusion cases accepted ...")
+RESIDUE_EVENTS = ("left-disguised", "shown-then-disguised", "imitates-partner")
 GAME_FILES = ("battle.log", "odds.jsonl", "decisions.jsonl", "sent.jsonl", "result.json")
 FORBIDDEN_MODULES = ("vespasian.selfplay.learner", "vespasian.selfplay.ring", "vespasian.selfplay.run",
                      "vespasian.selfplay.run5", "vespasian.selfplay.actor", "vespasian.selfplay.trajectory",
@@ -786,7 +791,7 @@ class Phase8:
             kinds.update({k: int(v) for k, v in (g.get("kinds") or {}).items()})
         miss = [k for k in T["8.2b"]["kinds"] if kinds.get(k, 0) < T["8.2b"]["min_each"]]
         return _res(not miss, {"kinds": dict(kinds), "missing": miss},
-                    note=None if self.formal else "development: 2 games may not reach every kind")
+                    note=None if self.formal else f"development: {self.n['games']} games may not reach every kind")
 
     def c_8_2c(self):
         m = self.main_games()
@@ -837,10 +842,13 @@ class Phase8:
     # ---- 8.4
     def c_8_4a(self):
         """Open-sheet server games only (user decision 2026-12-18: identity is judged on open sheets; a closed-sheet
-        game is listed as skipped). Each differing position is counted by its hidden-information cause."""
+        game is listed as skipped). The accepted Illusion residue (user decision 2026-12-20) is left out of the count and
+        reported (left_out_residue, by event); every other position must be identical. Each other differing position is
+        counted by its hidden-information cause."""
         m = self.main_games()
         reps, skipped = [], []
         by_cause = {c: 0 for c in CAUSES}
+        by_event = {e: 0 for e in RESIDUE_EVENTS}
         for g in m["games"]:
             gdir = Path(m["games_dir"]) / g["room"]
             if (m["saved"].get(g["room"]) or {}).get("result", {}).get("sheets") == "closed":
@@ -860,17 +868,22 @@ class Phase8:
                 continue
             for c in CAUSES:
                 by_cause[c] += int((last.get("byCause") or {}).get(c, 0))
-            reps.append({"room": g["room"], **{k: last.get(k) for k in ("positions", "identical", "replayErrors",
-                                                                          "recordsLeft", "byCause")},
+            for e in RESIDUE_EVENTS:
+                by_event[e] += int((last.get("residueByEvent") or {}).get(e, 0))
+            reps.append({"room": g["room"], **{k: last.get(k) for k in ("positions", "identical", "residue",
+                                                                          "replayErrors", "recordsLeft", "byCause")},
                          "differences": (last.get("differences") or [])[:4]})
         pos = sum(int(r.get("positions") or 0) for r in reps)
         same = sum(int(r.get("identical") or 0) for r in reps)
+        left = sum(int(r.get("residue") or 0) for r in reps)
+        judged = pos - left
         need = T["8.4a"]["positions"] if self.formal else 1
         broken = [r["room"] for r in reps if "error" in r or r.get("replayErrors") or r.get("recordsLeft")]
-        ok = pos >= need and same == pos and not broken
-        return _res(ok, {"positions": pos, "identical": same, "different_by_cause": by_cause,
+        ok = judged >= need and same == judged and not broken
+        return _res(ok, {"positions": pos, "judged": judged, "identical": same, "left_out_residue": left,
+                         "left_out_by_event": by_event, "different_by_cause": by_cause,
                          "games_not_replayed_whole": broken, "skipped_closed": skipped, "games": reps},
-                    {"positions": pos})
+                    {"positions": judged})
 
     def c_8_4b(self):
         r = one_pass_from_odds(self.all_main())
@@ -882,12 +895,14 @@ class Phase8:
         lines mixed in), three quarters from generator teams and a quarter from teams with an Illusion user. Passes only
         when every position is identical. Each differing position is counted by cause: 'illusion' (an opponent's
         disguised Illusion user), 'unshown-queued-move' (a speed-order observation from a queued move never shown),
-        'both', 'other'. The first two are training's own leaks, to be fixed in Phase 3's code before training; they
-        are reported, never excluded. Any 'other' is a bug."""
+        'both', 'other'. The leak fix removed training's own leaks; the residue the battle object cannot show (user
+        decision 2026-12-20: accepted) is left out of the count by bot_inputs.js's precise rule and reported
+        (left_out_residue, by event). positions - residue are judged; every one must be identical."""
         n = self.n["engine_positions"]
         parts = {"open-generator": ("generator", n - n // 4), "open-illusion": ("illusion", n // 4)}
         reps = {}
         by_cause = {c: 0 for c in CAUSES}
+        by_event = {e: 0 for e in RESIDUE_EVENTS}
         others = []
         for name, (teams, want) in parts.items():
             lines = _node(["engine/tools/bot_inputs.js", "engine", "--games", want, "--max-positions", want, "--seed",
@@ -896,18 +911,24 @@ class Phase8:
             last = lines[-1] if lines else {}
             if last.get("error"):
                 raise RuntimeError(f"bot_inputs.js engine ({name}): {last['error']}")
-            reps[name] = {k: last.get(k) for k in ("games", "positions", "identical", "byCause", "illusionPositions",
-                                                     "narrowingErrors", "ordersUnknown")}
+            reps[name] = {k: last.get(k) for k in ("games", "positions", "identical", "residue", "residueByEvent",
+                                                     "byCause", "illusionPositions", "narrowingErrors", "ordersUnknown")}
             reps[name]["differences"] = (last.get("differences") or [])[:3]
+            reps[name]["residue_examples"] = (last.get("residueExamples") or [])[:3]
             for c in CAUSES:
                 by_cause[c] += int((last.get("byCause") or {}).get(c, 0))
+            for e in RESIDUE_EVENTS:
+                by_event[e] += int((last.get("residueByEvent") or {}).get(e, 0))
             others += [dict(o, part=name) for o in (last.get("otherDifferences") or [])[:5]]
         pos = sum(int(r["positions"] or 0) for r in reps.values())
         same = sum(int(r["identical"] or 0) for r in reps.values())
-        return _res(pos >= n and same == pos,
-                    {"positions": pos, "identical": same, "different_by_cause": by_cause,
-                     "other_differences": others[:5], "rules": "open (closed-sheet games: 8.10b)", "by_part": reps},
-                    {"positions": pos})
+        left = sum(int(r.get("residue") or 0) for r in reps.values())
+        judged = pos - left
+        return _res(judged >= n and same == judged,
+                    {"positions": pos, "judged": judged, "identical": same, "left_out_residue": left,
+                     "left_out_by_event": by_event, "different_by_cause": by_cause, "other_differences": others[:5],
+                     "rules": "open (closed-sheet games: 8.10b)", "by_part": reps},
+                    {"positions": judged})
 
     # ---- 8.5
     def c_8_5a(self):

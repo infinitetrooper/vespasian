@@ -177,9 +177,11 @@ function trackCauses(g, tstate) {
 		};
 	}
 	const lastUnknown = {p1: 0, p2: 0};
+	const residue = trackResidue(g.battle);
 	return {
 		taint,
-		decision() { disguised(); },
+		residue,
+		decision() { disguised(); residue.check(); },
 		botOrdersUnknown(side, n) {
 			if (n > lastUnknown[side]) taint[side].add('unshown-queued-move');
 			lastUnknown[side] = Math.max(lastUnknown[side], n);
@@ -193,6 +195,83 @@ function trackCauses(g, tstate) {
 		},
 	};
 }
+
+// ------------------------------------------------------------------------------------------------ accepted residue
+/**
+ * The Illusion residue the user accepted (decisions.md "The leak fix: leftover Illusion cases accepted ...", user
+ * decision 2026-12-20): positions where Showdown's battle object no longer holds what the player was shown of an
+ * opponent's Illusion user, so the training path cannot read it as shown. Left out of 8.4c's and 8.4a's count by
+ * the rule below (engine/test/bot_inputs_residue.test.js); every other difference still fails.
+ *
+ *   trackResidue(battle) -> {events: {p1: [...], p2: [...]}, check()}
+ *     events[v]: the residue events of the viewer v facing an Illusion user (its opponent), each {event, mon, turn}:
+ *       'left-disguised'        the Illusion user left the field (switched or dragged out, not fainted) still
+ *                               disguised;
+ *       'shown-then-disguised'  it is on the field disguised after the battle log showed it as itself (a |switch|,
+ *                               |drag| or |replace| line naming it);
+ *       'imitates-partner'      it is on the field disguised as a Pokémon on the field on its own side.
+ *     Read at every Showdown switch-in (battle.actions.switchIn is wrapped here, in the test harness; it only reads)
+ *     and at check() (each decision). One event per (kind, Illusion user).
+ */
+const RESIDUE_EVENTS = ['left-disguised', 'shown-then-disguised', 'imitates-partner'];
+const OPP = {p1: 'p2', p2: 'p1'};
+const reEscape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isIllusionUser = p => String(p.set.ability).toLowerCase().replace(/[^a-z0-9]+/g, '') === 'illusion';
+
+function trackResidue(battle) {
+	const events = {p1: [], p2: []};
+	const seen = new Set();
+	const add = (sd, z, event) => {
+		const key = `${sd.id}:${z.name}:${event}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		events[OPP[sd.id]].push({event, mon: z.name, turn: battle.turn});
+	};
+	const shownAsItself = (sd, z) => {
+		const rx = new RegExp(`^\\|(switch|drag|replace)\\|${sd.id}[a-f]: ${reEscape(z.name)}\\|`);
+		return battle.log.some(l => rx.test(l));
+	};
+	const check = () => {
+		for (const sd of battle.sides) {
+			for (const z of sd.active) {
+				if (!z || z.fainted || !z.illusion || !isIllusionUser(z)) continue;
+				if (sd.active.includes(z.illusion)) add(sd, z, 'imitates-partner');
+				if (shownAsItself(sd, z)) add(sd, z, 'shown-then-disguised');
+			}
+		}
+	};
+	const actions = battle.actions;
+	const switchIn = actions.switchIn.bind(actions);
+	actions.switchIn = (pokemon, pos, ...rest) => {
+		const sd = pokemon.side;
+		const old = sd.active[pos];
+		if (old && old !== pokemon && !old.fainted && old.illusion && isIllusionUser(old)) add(sd, old, 'left-disguised');
+		const res = switchIn(pokemon, pos, ...rest);
+		check();
+		return res;
+	};
+	return {events, check};
+}
+
+const MODEL_RESIDUE_FIELDS = new Set(['facts', 'block', 'facts_sha256', 'block_sha256']);
+
+/**
+ * A differing position is accepted residue when its viewer has a residue event earlier in the game, the model's inputs
+ * differ only through the facts (modelFields: facts / block, or their hashes), and every differing calculator-input
+ * path (null: not known, a server game) is about what the player knows of the opponent's Pokémon (its mons, active
+ * slots, Illusion marker) or who hit the viewer's Pokémon (attackedBy). The narrowing (opponent buckets) may differ.
+ */
+function residueDifference({events, viewer, modelFields, inputPaths = null, narrowingPaths = []}) {
+	if (!events || !events.length) return false;
+	if (!modelFields.every(f => MODEL_RESIDUE_FIELDS.has(f))) return false;
+	if (inputPaths === null) return true;
+	const opp = OPP[viewer];
+	const oppRx = new RegExp(`^input\\.sides\\.${opp}\\.(mons|active|illusion)(\\[|\\.|$)`);
+	const hitRx = new RegExp(`^input\\.sides\\.${viewer}\\.mons\\[\\d+\\]\\.attackedBy(\\[|\\.|$)`);
+	return inputPaths.every(p => oppRx.test(p) || hitRx.test(p)) && narrowingPaths.every(p => /^narrowing(\.|\[|$)/.test(p));
+}
+
+const noResidue = () => Object.fromEntries(RESIDUE_EVENTS.map(e => [e, 0]));
 
 const CAUSES = ['illusion', 'unshown-queued-move', 'both', 'other'];
 const noCauses = () => Object.fromEntries(CAUSES.map(c => [c, 0]));
@@ -326,9 +405,11 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 	const r = {games: 0, positions: 0, identical: 0, differences: [], decisions: 0, forced: 0, forcedIdentical: 0,
 		sheetsSeen: 0, natureFiltered: 0, illusionPositions: 0, differentPositions: 0, inputDiffs: {}, narrowingDiffs: 0,
 		fieldCounts: {}, droppedViewLines: 0, narrowingErrors: 0, ordersUnknown: 0, natureChecked: 0, natureLeaks: 0,
-		byCause: noCauses(), otherDifferences: [], ms: {training: 0, bot: 0}};
+		byCause: noCauses(), otherDifferences: [], residue: 0, residueByEvent: noResidue(), residueExamples: [],
+		ms: {training: 0, bot: 0}};
 	const t0 = Date.now();
-	for (let gi = 0; gi < games && r.positions < maxPositions; gi++) {
+	// maxPositions counts the positions judged: accepted residue (left out) does not use it up
+	for (let gi = 0; gi < games && r.positions - r.residue < maxPositions; gi++) {
 		const g = logged ? new Game({gameId: 'bot-inputs-logged', seed: seedOf(logged.seed), teams: logged.teams}) :
 			new Game({gameId: `bot-inputs-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams: gameTeams(seed, gi, teams)});
 		const queue = logged ? {p1: logged.choices.filter(c => c.side === 'p1').map(c => c.choice),
@@ -358,7 +439,7 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 			bots[s].feed(batch);
 		};
 		let steps = 0;
-		while (!g.ended && steps++ < 5000 && r.positions < maxPositions) {
+		while (!g.ended && steps++ < 5000 && r.positions - r.residue < maxPositions) {
 			const waiting = g.waiting();
 			if (!waiting.length) break;
 			const side = waiting[0];
@@ -381,8 +462,12 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 			const illusionNow = g.battle.sides.some(sd => sd.active.some(p => p && !p.fainted && p.ability === 'illusion'));
 			if (!forced && illusionNow) r.illusionPositions++;
 			let diffs = decisionDiffs(tdec, bdec);
+			const modelFields = diffs.map(d => d.field);
 			if (forced && diffs.length === 0) r.forcedIdentical++;
+			let residue = false;
 			if (!forced) {
+				const events = causes.residue.events[side];
+				let inputPaths = null, narrowingPaths = [];
 				// the cause first: the calculator inputs and the narrowing, when anything differs
 				if (diffs.length && C) {
 					const tin = readState(g.battle, side);
@@ -396,11 +481,23 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 					const bn = bots[side].narrowing.narrowing.snapshot();
 					const nd = diffPaths(tn, bn, 'narrowing', [], 2);
 					if (nd.length) r.narrowingDiffs++;
+					if (events.length) { // every differing path, for the residue rule
+						inputPaths = diffPaths(tin, bin, 'input', [], Infinity).map(d => d.path);
+						narrowingPaths = diffPaths(tn, bn, 'narrowing', [], Infinity).map(d => d.path);
+					}
 					diffs = [...inp.map(d => ({field: d.path, training: d.training, bot: d.bot})),
 						...nd.map(d => ({field: d.path, training: d.training, bot: d.bot})), ...diffs];
 				}
 				if (diffs.length === 0) r.identical++;
-				else {
+				else if (C && residueDifference({events, viewer: side, modelFields, inputPaths, narrowingPaths})) {
+					residue = true; // accepted residue: left out of the count, reported apart
+					r.residue++;
+					r.residueByEvent[events[0].event]++;
+					if (r.residueExamples.length < maxDifferences) {
+						r.residueExamples.push({game: gi, side, q: r.decisions, turn: g.battle.turn, events,
+							fields: diffs.slice(0, 4).map(d => d.field)});
+					}
+				} else {
 					r.differentPositions++;
 					const cause = causes.cause(side);
 					r.byCause[cause]++;
@@ -410,6 +507,7 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 					}
 				}
 			}
+			if (residue) diffs = []; // listed in residueExamples, not among the differences
 			for (const d of diffs) r.fieldCounts[d.field.replace(/\[\d+\]/g, '[]')] = (r.fieldCounts[d.field.replace(/\[\d+\]/g, '[]')] || 0) + 1;
 			for (const d of diffs) {
 				if (r.differences.length >= maxDifferences) break;
@@ -421,7 +519,7 @@ function compareEngineGames({games, seed, rules = 'open', noise = false, teams =
 				r.natureChecked++;
 				if (natureLeak(bots[side], g, side, bdec)) r.natureLeaks++;
 			}
-			if (onPosition) onPosition({game: gi, side, training: tdec, bot: bdec, diffs, g, tstate, botPlayer: bots[side]});
+			if (onPosition) onPosition({game: gi, side, training: tdec, bot: bdec, diffs, residue, g, tstate, botPlayer: bots[side]});
 			if (queue) {
 				// the logged choice, in the index form the bot's legal list uses; a refused one is the player's redo
 				if (!queue[side].length) break;
@@ -587,7 +685,8 @@ function compareServerGame({log, record, side = null, calc = undefined, encoder 
 	const tstate = trainingState(g, {calc: C, encoder: E, rules});
 	const causes = trackCauses(g, tstate);
 	const r = {rules, side: bot, positions: 0, identical: 0, decisions: 0, forced: 0, forcedIdentical: 0, differences: [],
-		recordsLeft: 0, replayErrors: 0, replayErrorList: [], indexFormReplays: 0, byCause: noCauses()};
+		recordsLeft: 0, replayErrors: 0, replayErrorList: [], indexFormReplays: 0, byCause: noCauses(), residue: 0,
+		residueByEvent: noResidue(), residueExamples: []};
 	let i = 0;
 	for (const c of parsed.choices) {
 		if (g.ended) break;
@@ -615,7 +714,15 @@ function compareServerGame({log, record, side = null, calc = undefined, encoder 
 				} else {
 					r.positions++;
 					if (!diffs.length) r.identical++;
-					else r.byCause[causes.cause(bot)]++;
+					else if (residueDifference({events: causes.residue.events[bot], viewer: bot, modelFields: diffs})) {
+						// accepted residue (hashes only: the calculator input is not recorded): left out, reported apart
+						r.residue++;
+						r.residueByEvent[causes.residue.events[bot][0].event]++;
+						if (r.residueExamples.length < maxDifferences) {
+							r.residueExamples.push({decision: r.decisions - 1, turn: g.battle.turn, events: causes.residue.events[bot], fields: diffs});
+						}
+						continue;
+					} else r.byCause[causes.cause(bot)]++;
 				}
 				for (const f of diffs) {
 					if (r.differences.length < maxDifferences) r.differences.push({decision: r.decisions - 1, turn: g.battle.turn, field: f, training: th[f], bot: bh[f] === undefined ? null : bh[f]});
@@ -649,5 +756,5 @@ function compareServerGame({log, record, side = null, calc = undefined, encoder 
 	return r;
 }
 
-module.exports = {trackCauses, CAUSES, playerLines, Channel, sha, factPath, loadCalc, loadEncoder, trainingState, trainingDecision,
+module.exports = {trackCauses, CAUSES, trackResidue, residueDifference, RESIDUE_EVENTS, playerLines, Channel, sha, factPath, loadCalc, loadEncoder, trainingState, trainingDecision,
 	compareEngineGames, compareServerGame, parseInputLog, decisionDiffs, diffPaths, gameTeams, natureLeak, indexForm, factsDiff};
