@@ -159,8 +159,9 @@ class FastPPOTrainer(PPOTrainer):
                 idx = perm[start:start + MINIBATCH]
                 mb = batch.index(idx)
                 if moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
-                    first, inv = unique_move_rows(*(m[perms_cpu[pass_no, start:start + MINIBATCH]] for m in moves))
-                    mb[MOVE_FIRST], mb[MOVE_INV] = first.to(dev), inv.to(dev)
+                    ic = perms_cpu[pass_no, start:start + MINIBATCH]
+                    mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
+                    mb[MOVE_FIRST], mb[MOVE_INV] = mv_first.to(dev), mv_inv.to(dev)
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)

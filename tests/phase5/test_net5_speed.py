@@ -256,3 +256,31 @@ def test_mps_fp16_autocast_information(model, tbatch):
     r = _compare(model, tbatch, "mps", amp=True)
     print("mps fp16 autocast (information only)", r)
     assert r["out"] < float("inf") and r["loss"] < float("inf")
+
+
+def test_fast_trainer_on_the_full_model_matches_the_reference(model, tbatch, monkeypatch):
+    """FastPPOTrainer (which hands the model each minibatch's distinct move rows, found on the CPU) and the reference
+    PPOTrainer, same FullNet weights and rollout, CPU fp32: the same statistics and weights after two updates. The
+    minibatch is shrunk for the test so each pass has several minibatches."""
+    from vespasian.train import ppo, ppo5
+    from vespasian.train.ppo import PPOConfig, PPOTrainer, Rollout
+
+    monkeypatch.setattr(ppo, "MINIBATCH", 48)
+    monkeypatch.setattr(ppo5, "MINIBATCH", 48)
+    calls = []
+    real = ppo5.unique_move_rows
+    monkeypatch.setattr(ppo5, "unique_move_rows", lambda *a: calls.append(1) or real(*a))
+    cfg = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=len(tbatch), gae_lambda=0.95)
+    ma, mb = copy.deepcopy(model), copy.deepcopy(model)
+    ref, fast = PPOTrainer(ma, cfg, seed=SEED_SPEED_DATA), ppo5.FastPPOTrainer(mb, cfg, seed=SEED_SPEED_DATA)
+    for k in range(2):
+        actions, old_logp, adv, ret, label = _ppo_inputs(tbatch, SEED_SPEED_DATA + 100 + k)
+        ro = Rollout(batch=tbatch, actions=actions, old_logp=old_logp, old_value=torch.rand(len(tbatch)),
+                     advantages=adv, returns=ret, opp_label=label)
+        sa, sb = ref.update(copy.deepcopy(ro)), fast.update(copy.deepcopy(ro))
+        assert sa["minibatches"] == sb["minibatches"] > 2
+        for key in ("policy_loss", "value_loss", "pred_loss", "entropy", "approx_kl", "clip_frac", "grad_norm"):
+            assert sb[key] == pytest.approx(sa[key], rel=1e-5, abs=1e-6), key
+    assert len(calls) == 2 * sb["minibatches"]
+    for (n1, p1), (n2, p2) in zip(ma.named_parameters(), mb.named_parameters()):
+        assert n1 == n2 and float((p1 - p2).abs().max()) <= 1e-6, n1
