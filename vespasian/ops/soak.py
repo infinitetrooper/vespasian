@@ -597,6 +597,49 @@ def load(out_dir) -> dict:
             "run_bytes": [(s["elapsed_s"], s["run_bytes"]) for s in samples if s.get("run_bytes") is not None]}
 
 
+def first_window(d: dict) -> dict:
+    """The soak as it stood at its 8-hour mark (soak_s), for every 9.x check, 7.2 and 7.8a: a soak extended for 6.8
+    (orchestrator decision 2026-12-21) keeps running past it, and nothing written after the mark is read. Samples,
+    kills, supervisor events, resume records and disk samples up to the mark; the league as copied then
+    (league-8h.json); "ended" as it was at the mark ("running" there reads as the watcher's stop). A soak without an
+    extension is returned whole."""
+    sm = d.get("summary") or {}
+    if "extension" not in sm:
+        return dict(d, ended=sm.get("ended") or "unknown")
+    soak_s = float(sm["soak_s"])
+    cut_t = float(sm["t0"]) + soak_s
+    lg8 = None
+    try:
+        lg8 = json.loads((Path(d["out"]) / "league-8h.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        lg8 = None
+    at8 = sm.get("ended_at_8h") or sm.get("ended") or "unknown"
+    return dict(d, samples=[x for x in d["samples"] if float(x["elapsed_s"]) <= soak_s],
+                kills=[k for k in d["kills"] if float(k.get("elapsed_s", 0)) <= soak_s],
+                sup_events=[e for e in d["sup_events"] if float(e.get("wall", 0)) <= cut_t],
+                resumes=[r for r in d["resumes"] if float(r.get("time", 0)) <= cut_t],
+                run_bytes=[b for b in d["run_bytes"] if float(b[0]) <= soak_s],
+                league=lg8 if lg8 is not None else {"checks": [], "records": [], "missing": "league-8h.json"},
+                ended="stopped_by_watcher" if at8 == "running" else at8)
+
+
+def judge_6_8_extended(j68: dict, extension: dict | None) -> dict:
+    """6.8 judged on the whole run, the soak's extension included; when the extension reached its cap (or its time
+    limit, or the run stopped) without V3 the failure says so."""
+    out = dict(j68, extension=extension)
+    if extension and not j68.get("ok"):
+        why = extension.get("ended_because")
+        n = extension.get("checks_added")
+        if why == "cap":
+            msg = f"no V3 after the 8-hour soak and {n} further gate checks (the cap)"
+        elif why == "time":
+            msg = f"no V3 after the 8-hour soak: the extension's time limit passed after {n} further gate checks"
+        else:
+            msg = f"no V3: the extension ended ({why}) after {n} further gate checks"
+        out["failed"] = [msg] + list(j68.get("failed") or [])
+    return out
+
+
 def version_files(run_dir) -> list:
     out = []
     for p in (Path(run_dir) / "versions").glob("V*.pt"):
@@ -622,7 +665,8 @@ def analyze(out_dir, *, final_cfg: dict, e0: float, hours: float = None, hour_s:
     from vespasian.league import loop
     from vespasian.ops import killmatrix, monitor
 
-    d = load(out_dir)
+    whole = load(out_dir)
+    d = first_window(whole)            # every 9.x check, 7.2 and 7.8a: the first 8 h only (6.8 reads the whole run)
     hours = float(T["soak"]["hours"] if hours is None else hours)
     every = float(d["summary"].get("every_s") or T["soak"]["sample_every_s"])
     soak_s = float(d["summary"].get("soak_s") or hours * hour_s)
@@ -636,7 +680,7 @@ def analyze(out_dir, *, final_cfg: dict, e0: float, hours: float = None, hour_s:
     r = {}
     r["9.2"] = judge_9_2(d["samples"], kills, hour_s=hour_s, hours=hours, e0=e0)
     r["9.1"] = judge_9_1(d["sup_events"], kills, nan_triggers=nan, explanations=d["explanations"],
-                         ended=d["summary"].get("ended") or "unknown")
+                         ended=d["ended"])
     r["9.3"] = judge_9_3(d["samples"], hour_s=hour_s, hours=hours)
     r["9.4"] = judge_9_4(d["samples"], kills, every_s=every, throughput_ok=r["9.2"]["ok"])
     r["9.5"] = judge_9_5(d["run_bytes"], phase7_bytes_per_hour=phase7_bytes_per_hour, hour_s=hour_s)
@@ -653,7 +697,7 @@ def analyze(out_dir, *, final_cfg: dict, e0: float, hours: float = None, hour_s:
         j68 = loop.judge_6_8(rd, min_promotions=min_promotions)
     except (OSError, ValueError, KeyError) as e:
         j68 = {"ok": False, "failed": [f"league.json unreadable: {type(e).__name__}: {e}"]}
-    r["6.8"] = j68
+    r["6.8"] = judge_6_8_extended(j68, whole["summary"].get("extension"))
     r.update(judge_7_2_soak(kills, d["resumes"], league, loss_gaps=lgaps, version_files=vfiles))
     t0 = d["summary"].get("t0")
     run_every = float((d["cfg"].get("dev_run") or {}).get("sample_every_s", 60))   # the run's own sampler

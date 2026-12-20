@@ -90,13 +90,17 @@ SOAK_CHECKS = frozenset(CHECK_IDS)          # every check reads the soak (7.2a-d
 # result is information only; the call shows the driver and the analysis run end to end.
 FORMAL_ONLY = SOAK_CHECKS
 
+# extend_until_version / extend_max_checks / extend_max_s: the soak's extension for 6.8 (thresholds9 "extension");
+# the formal soak's time limit on it is another 8 h (a stalled run), the development call's half its soak
 FORMAL = {"soak_s": T["soak"]["hours"] * 3600, "every_s": T["soak"]["sample_every_s"],
           "trainer_kill_at_s": T["9.6"]["trainer_kill_at_s"], "final_pairs": T["9.8"]["pairs"],
-          "kinds": T["9.6"]["kills"], "min_promotions": 3}
+          "kinds": T["9.6"]["kills"], "min_promotions": 3, "extend_until_version": T["extension"]["until_version"],
+          "extend_max_checks": T["extension"]["max_checks"], "extend_max_s": T["soak"]["hours"] * 3600}
 DEV = {"soak_s": 600, "every_s": 5, "trainer_kill_at_s": 300, "final_pairs": 5, "k": 2, "checkpoint_every_s": 60,
-       "kinds": T["9.6"]["kills"], "min_promotions": 3}
+       "kinds": T["9.6"]["kills"], "min_promotions": 3, "extend_until_version": T["extension"]["until_version"],
+       "extend_max_checks": T["extension"]["max_checks"], "extend_max_s": 300}
 SCRIPTED = {"soak_s": 40, "every_s": 1, "trainer_kill_at_s": 12, "final_pairs": 0, "k": 4,
-            "kinds": ("trainer",), "min_promotions": 3}
+            "kinds": ("trainer",), "min_promotions": 3, "extend_until_version": None}
 JOB_SEEDS = ("9:soak", "9:kills", "7.2", "6.15e")
 
 
@@ -352,7 +356,9 @@ class Phase9:
         return self.job("soak", lambda progress: soakrun.run_soak(
             d, cfg, soak_s=n["soak_s"], every_s=n["every_s"], trainer_kill_at_s=n["trainer_kill_at_s"],
             seed=self.seed_for("9:kills"), save_dir=None if self.scripted else d / SAVED, kinds=n["kinds"],
-            final_pairs=n["final_pairs"], final=not self.scripted, record_pid=record_pid, progress=progress),
+            final_pairs=n["final_pairs"], final=not self.scripted, record_pid=record_pid, progress=progress,
+            extend_until_version=n.get("extend_until_version"), extend_max_checks=n.get("extend_max_checks", 2),
+            extend_max_s=n.get("extend_max_s")),
             target=int(n["soak_s"] // n["every_s"]))
 
     def analysis(self) -> dict:

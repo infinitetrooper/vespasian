@@ -22,6 +22,9 @@ HOUR = 3600
 THRESHOLDS = MappingProxyType({
     # ---- the soak itself [A2] ------------------------------------------------------------------------------------
     "soak": _ro({"hours": 8, "sample_every_s": 60, "attempts": 3}),
+    # the same run goes on past 8 h until V3 appears, at most 2 further gate checks; 9.x reads the first 8 h only, 6.8
+    # and its riders the whole run (orchestrator decision 2026-12-21, taken overnight on the user's instruction)
+    "extension": _ro({"until_version": 3, "max_checks": 2}),
     # ---- 9.1 stays up ---------------------------------------------------------------------------------------------
     "9.1": _ro({"max_unrecovered": 0, "max_unplanned_restarts": 2, "planned_restart_within_s": 120}),
     # ---- 9.2 throughput holds -------------------------------------------------------------------------------------

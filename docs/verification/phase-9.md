@@ -57,9 +57,9 @@ cleanup → finalize → `--clean-start` → launch readiness.
 
 ## Not built (named)
 
-- **9.11's per-worker readback**: the workers do not report the format id read back from running battles, the
-  calculator build each loaded, its manifest check, or a count of Smogon/simulator damage calls. 9.11 fails "worker
-  readback not built" until `engine/src/worker.js` writes them (into `runs/phase-9/soak/worker-readback.json`).
+- Nothing named. (9.11's per-worker readback, listed here before, is built: `engine/src/readback.js`, merged by the
+  driver into `runs/phase-9/soak/worker-readback.json`. The soak's extension for 6.8 is built: decisions.md "The soak
+  runs on until V3 for 6.8".)
 
 ## Tests written before the code
 
