@@ -8,7 +8,9 @@
 //   Pokémon have been seen, the preview genders and whether a side has Mega Evolved from the player's own view
 //   (Phase 1's engine/src/view.js on the battle log). The input's shape is checked against SCHEMA (no field
 //   missing, none extra). An opponent side whose sheet holds an Illusion user has its "seen" rule checked
-//   against the battle fields instead of the view (the view shows the disguise; counted by run()).
+//   against the battle fields instead of the view (the view shows the disguise; counted by run()), except the
+//   Illusion user itself: seen once the view has named it, and the side's Illusion marker on until the view has
+//   shown it faint (user decision 2026-12-18 on check 8.4c's leaks).
 //
 // run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, shard = 0, shards = 1, progressPath?,
 //      progressEveryS = 60, check = '3.15', runSeed?, buildHash?}) -> summary
@@ -71,6 +73,7 @@ function shown(battle, viewer) {
 	const lines = viewLines(battle.log, viewer);
 	const genders = {p1: [], p2: []};
 	const seen = {p1: new Set(), p2: new Set()};
+	const fainted = {p1: new Set(), p2: new Set()}; // names shown fainting
 	const mega = {p1: false, p2: false};
 	for (const line of lines) {
 		const parts = line.split('|');
@@ -81,12 +84,15 @@ function shown(battle, viewer) {
 		} else if (tag === 'switch' || tag === 'drag' || tag === 'replace') {
 			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
 			if (m) seen[m[1]].add(m[2]);
+		} else if (tag === 'faint') {
+			const m = /^(p[12])[ab]: (.*)$/.exec(parts[2]);
+			if (m) fainted[m[1]].add(m[2]);
 		} else if (tag === '-mega') {
 			const m = /^(p[12])/.exec(parts[2]);
 			if (m) mega[m[1]] = true;
 		}
 	}
-	return {genders, seen, mega};
+	return {genders, seen, fainted, mega};
 }
 
 function healthOf(p) {
@@ -244,6 +250,9 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 			const p = objOf(set);
 			let visible;
 			if (own) visible = !!p;
+			// the Illusion user itself (8.4c decision): seen once the view has named it (a disguised switch-in names
+			// the imitated Pokémon; Illusion's end is a '|replace|' naming it)
+			else if (toID(set.ability) === 'illusion') visible = !!p && view.seen[s].has(set.name);
 			else if (illusionSheet) visible = !!p && (p.previouslySwitchedIn > 0 || p.isActive);
 			// U13 (3.15a at every scenario state): a name two sheet entries share (only in scenario fixtures; real
 			// teams have one of each species) does not tell from the log which of the two was shown, so the battle
@@ -266,9 +275,18 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 		});
 		const active = bs.active.map(p => (p ? bs.team.indexOf(p.set) : null));
 		if (!own) {
-			bs.active.forEach((p, i) => {
-				if (!p || !p.illusion) return;
-				const d = p.illusion;
+			// 8.4c decision: an Illusion user the view never named that fainted was shown as the Pokémon it imitated
+			// fainting (a '|faint|' line naming one whose Pokémon has not fainted): checked as a disguise below
+			const disguiseOf = p => {
+				if (p.illusion) return p.illusion;
+				if (!p.fainted || toID(p.set.ability) !== 'illusion' || view.seen[s].has(p.set.name)) return null;
+				const named = bs.pokemon.filter(d => d !== p && !d.fainted && view.fainted[s].has(d.set.name));
+				return named.length === 1 ? named[0] : null;
+			};
+			const fallen = bs.pokemon.filter(p => !bs.active.includes(p) && disguiseOf(p));
+			[...bs.active, ...fallen].forEach((p, i) => {
+				const d = p && disguiseOf(p);
+				if (!d) return;
 				const k = bs.team.indexOf(d.set);
 				const dVisible = d.previouslySwitchedIn > 0 || d.isActive;
 				const e = expectedMon(d.set, dVisible ? d : null, {own, exact, gender: view.genders[s][k], megaUsed,
@@ -281,12 +299,14 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 					maxhp: exact ? p.maxhp : null});
 				if (exact && !dVisible && objOf(d.set)) e.stats = {...d.storedStats};
 				mons[k] = e;
-				active[i] = k;
+				if (i < bs.active.length) active[i] = k;
 			});
 		}
 		expected.sides[s] = {
 			active, megaUsed,
-			illusion: !own && bs.team.some(set => toID(set.ability) === 'illusion' && !(objOf(set) && objOf(set).fainted)),
+			// on until the view has shown an Illusion user faint as itself (8.4c decision)
+			illusion: !own && bs.team.some(set => toID(set.ability) === 'illusion' &&
+				!(objOf(set) && objOf(set).fainted && view.fainted[s].has(set.name))),
 			totalFainted: bs.totalFainted,
 			conditions: Object.keys(bs.sideConditions).sort().map(id => ({id, turns: dur(bs.sideConditions[id]),
 				layers: typeof bs.sideConditions[id].layers === 'number' ? bs.sideConditions[id].layers : null})),

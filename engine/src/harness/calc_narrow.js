@@ -16,7 +16,10 @@
 //         after the other (the second's '|move|' line seen, naming its queued move with no '[from]'); committed at
 //         the end of the turn, and a turn with a move-order effect anywhere in the player's log of it (After You,
 //         Quash, Instruct, Round, the Pledges, Dancer, a Quick Claw / Custap Berry / Quick Draw activation) gives
-//         none. The speeds come from the speed
+//         none. A pair whose queued move the viewer was never shown is not observed (user decision 2026-12-18 on
+//         check 8.4c's leaks): the opponent's first mover showed no move line of its own naming its queued move
+//         (it could not move), or the opponent's second mover was shown encored before it moved (Champions'
+//         Encore re-queues its action). The speeds come from the speed
 //         interface (engine/src/calc/speedsource.js CalcSpeedSource: the speed unit's port, U9, from the viewer's
 //         own view); the reference (ReferenceSpeedSource, Showdown's own queue keys on a copy) only checks it.
 // Checks, at every observation (both seats):
@@ -403,7 +406,8 @@ class Watcher {
 				this.pendingOrder.push({v, Y: Y.pokemon, yMove: Y.move.id, hiddenFirst, H, mine, standIn, running,
 					input: inputs[v], hiddenIndex: H.side.team.indexOf(H.set), hSlot: slotOf(H), mSlot: slotOf(mine),
 					moves: {[aSlot]: action.move.id, [slotOf(Y.pokemon)]: Y.move.id},
-					livePriority: {[aSlot]: action.priority, [slotOf(Y.pokemon)]: Y.priority}});
+					livePriority: {[aSlot]: action.priority, [slotOf(Y.pokemon)]: Y.priority},
+					firstAction: pend, secondSlot: slotOf(Y.pokemon)});
 			}
 		}
 		return pend;
@@ -416,6 +420,7 @@ class Watcher {
 			const lines = viewLines(slice, v);
 			const act = parseAction(lines);
 			this.turnLines[v].push(...lines);
+			this._shownQueued(v, pend, act);
 			this._orders(v, pend, act);
 			this._hits(v, pend, act);
 		}
@@ -426,6 +431,19 @@ class Watcher {
 		const name = this.battle.dex.moves.get(pend.move).name;
 		return first && first.slot === pend.aSlot && first.move === name && !first.from &&
 			act.moves.filter(m => m.slot === pend.aSlot).length === 1;
+	}
+
+	/** 8.4c decision: which queued moves of the pending pairs this action showed the viewer (see the header). */
+	_shownQueued(v, pend, act) {
+		const moveName = this.battle.dex.moves.get(pend.move).name;
+		const ownLine = act.moves.find(m => m.slot === pend.aSlot && m.move === moveName);
+		const encoredSlots = act.raw.map(l => /^\|-start\|(p[12][a-f]): [^|]*\|(?:move: )?Encore(?:\||$)/.exec(l))
+			.filter(Boolean).map(m => m[1]);
+		for (const o of this.pendingOrder) {
+			if (o.v !== v) continue;
+			if (o.firstAction === pend) o.firstMoveShown = !!ownLine;
+			if (o.seen === undefined && encoredSlots.includes(o.secondSlot)) o.secondEncored = true;
+		}
 	}
 
 	_orders(v, pend, act) {
@@ -453,6 +471,7 @@ class Watcher {
 		for (const o of pending) {
 			if (!o.seen || !o.standIn) { this.t.orderSkipped++; continue; }
 			if (excluded[o.v]) { this.t.orderExcluded++; continue; }
+			if (o.hiddenFirst ? !o.firstMoveShown : o.secondEncored) { this.t.orderSkipped++; continue; }
 			this._orderObservation(o.v, o);
 		}
 	}

@@ -15,7 +15,11 @@
 //   - order: two move actions of equal order and priority, one per side, the second's move line seen naming its
 //     queued move; committed at the end of the turn (its residual action) unless the player's log of the turn shows
 //     a move-order effect (After You, Quash, Instruct, Round, the Pledges, Dancer, Quick Claw / Custap Berry / Quick
-//     Draw); the speeds come from the calculator's speed port (CalcSpeedSource).
+//     Draw); the speeds come from the calculator's speed port (CalcSpeedSource). A pair is not observed by a
+//     player who was never shown one of the two queued moves (user decision 2026-12-18 on check 8.4c's leaks,
+//     shownQueued below): the first mover is the opponent's and its action showed no move line of its own naming
+//     its queued move (it could not move: sleep, flinch, ...), or the second mover is the opponent's and was
+//     encored before it moved (Champions' Encore re-queues its action: the move it had queued is never shown).
 // It only reads the battle (its log, its queue and the state reader's view); it never changes the battle, copies it
 // or calls Showdown's damage code. An error inside it is counted (`errors`, with the last message) and the
 // observation skipped, so a fault rules nothing out (narrowing only ever keeps more buckets) and never stops the
@@ -66,6 +70,37 @@ function parseAction(lines) {
 		}
 	});
 	return out;
+}
+
+/**
+ * What the viewer `v` was shown of the queued moves of the order pairs pending (user decision 2026-12-18 on check
+ * 8.4c's leaks), from its view of one move action (`lines`, parsed `act`; `name` the action's queued move's name):
+ *   - a pair whose first action this is: firstShown = the action showed a move line of its own naming its queued
+ *     move (any tag; none when it could not move: '|cant|', a confusion self-hit, ...);
+ *   - a pair whose second Pokémon has not moved yet and is shown encored here ('|-start|<its slot>: ...|Encore'):
+ *     encored (Champions' Encore re-queues its action with the encored move, queue.changeAction).
+ * Shared with the narrowing harness's Watcher (engine/src/harness/calc_narrow.js), which observes the same pairs.
+ */
+function shownQueued(pendingOrder, v, pend, lines, act, name) {
+	const firstShown = act.moves.some(m => m.slot === pend.aSlot && m.move === name);
+	const encored = new Set();
+	for (const l of lines) {
+		const p = l.split('|');
+		if (p[1] !== '-start' || !/^(move: )?Encore$/.test(p[3] || '')) continue;
+		const slot = /^(p[12][a-f]): /.exec(p[2] || '');
+		if (slot) encored.add(slot[1]);
+	}
+	for (const o of pendingOrder) {
+		if (o.v !== v) continue;
+		if (o.first === pend) o.firstShown = firstShown;
+		if (o.seen === undefined && encored.has(o.ySlot)) o.encored = true;
+	}
+}
+
+/** The pair uses a queued move its viewer was never shown: the opponent's first mover's, or the opponent's second
+ * mover's from before an Encore re-queued it. */
+function unshownQueued(o) {
+	return o.hiddenFirst ? !o.firstShown : !!o.encored;
 }
 
 class InGameNarrowing {
@@ -160,7 +195,7 @@ class InGameNarrowing {
 				const mine = hiddenFirst ? Y.pokemon : A;
 				this.pendingOrder.push({v, Y: Y.pokemon, yMove: Y.move.id, hiddenFirst, input: inputs[v],
 					hiddenIndex: H.side.team.indexOf(H.set), hSlot: slotOf(H), mSlot: slotOf(mine),
-					moves: {[aSlot]: action.move.id, [slotOf(Y.pokemon)]: Y.move.id}});
+					moves: {[aSlot]: action.move.id, [slotOf(Y.pokemon)]: Y.move.id}, first: pend, ySlot: slotOf(Y.pokemon)});
 			}
 		}
 		this.ms.read += performance.now() - t0;
@@ -170,7 +205,9 @@ class InGameNarrowing {
 	after(pend) {
 		const slice = this.battle.log.slice(pend.logStart);
 		for (const v of SIDES) {
-			const act = parseAction(viewLines(slice, v));
+			const lines = viewLines(slice, v);
+			const act = parseAction(lines);
+			shownQueued(this.pendingOrder, v, pend, lines, act, this.battle.dex.moves.get(pend.move).name);
 			this._orders(v, pend, act);
 			this._hits(v, pend, act);
 		}
@@ -202,7 +239,7 @@ class InGameNarrowing {
 			});
 		}
 		for (const o of pending) {
-			if (!o.seen || excluded[o.v]) continue;
+			if (!o.seen || excluded[o.v] || unshownQueued(o)) continue;
 			const t0 = performance.now();
 			try {
 				this._orderObservation(o.v, o);
@@ -274,4 +311,4 @@ class InGameNarrowing {
 	}
 }
 
-module.exports = {InGameNarrowing, parseAction, parseShown, parseExact};
+module.exports = {InGameNarrowing, parseAction, parseShown, parseExact, shownQueued, unshownQueued};
