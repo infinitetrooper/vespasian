@@ -1,0 +1,97 @@
+{
+ "config": {
+  "caching": "off",
+  "calculator_build_hash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+  "checkpoint_every_s": 600,
+  "dev": false,
+  "disk": {
+   "cap_bytes": 50000000000,
+   "min_free_bytes": 10000000000
+  },
+  "encoder_build_hash": "c25a979d819da97d2f6272742bc888a3eec80882fab03365c892fbb988390d36",
+  "format": "vespasian-run-config/1",
+  "frozen": {
+   "draw_value": 0.5,
+   "e0": 651.6,
+   "f": 800,
+   "format_id": "gen9championsvgc2026regmd",
+   "l0": 651.9,
+   "operating_point": "full-load",
+   "ppo_passes": 2,
+   "s0": 5828,
+   "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "transport": "tcp-loopback",
+   "turn_cap": 150,
+   "workers": 8
+  },
+  "gate": {
+   "eval_pairs": 500,
+   "pairs": 500,
+   "rating_pairs": 500,
+   "references": [
+    0,
+    5,
+    15
+   ]
+  },
+  "k_updates": null,
+  "model": {
+   "config": "standard",
+   "kind": "full5",
+   "layers": null,
+   "params_max": 5500000,
+   "params_min": 4500000,
+   "width": null
+  },
+  "opponent_mix": {
+   "max_loaded": 4,
+   "past_share": 0.2,
+   "weighting": "struggle"
+  },
+  "pool": {
+   "archetype_share": 0.3,
+   "name": "full",
+   "names_hidden_share": 0.25,
+   "random_share": 0.7,
+   "species": 100
+  },
+  "ppo": {
+   "batch_size": 8192,
+   "clip": 0.2,
+   "discount": 1,
+   "entropy_coef": 0.01,
+   "gae_lambda": 0.95,
+   "lr": 0.0003,
+   "opp_pred_weight": 0.1
+  },
+  "run_seed": null,
+  "trainer": {
+   "amp": true,
+   "compile": false,
+   "device": "mps",
+   "kind": "phase5",
+   "learner": "fast",
+   "lockstep": false
+  }
+ },
+ "final": false,
+ "format": "vespasian-final-run-config/1",
+ "sources": {
+  "caching": "Phase 3 (3.18): off, not needed",
+  "calculator_build_hash": "Phase 3 (3.21), calc/manifest.json; equals the live build",
+  "checkpoint_every_s": "A11: 10 minutes",
+  "disk": "A13: 50 GB cap, 10 GB free",
+  "frozen": "config.FROZEN: Phase 0 (B5 rule: 8 workers, tcp-loopback, 2 PPO passes; B8 rule: full-load), B1/B2/C15 format id",
+  "gate": "A7, A8, C20, C23: 500 pairs vs the best, 500 pairs per yardstick, 500 pairs per rating reference V0/V5/V15",
+  "model": "B6: standard ~5M (4.5-5.5M) on MPS",
+  "opponent_mix": "A10: 80% self, 20% past weighted to the hard ones",
+  "pool": "B4, C13, C15, C17, C19: full 100-entry pool from the first game, 70/30 teams, names hidden 25% (workflow reading)",
+  "trainer": "Phase 5's formal profile (runcfg.real_trainer); compile off by user decision 2026-12-21 ('Turn it off (Recommended)')"
+ },
+ "unconfirmed": {
+  "encoder_build_hash": "the live encoder build now; re-stamped by --finalize after the last bug-hunt fix lands",
+  "k_updates": "fixed by Phase 5's check 5.11 (about 2 hours of updates); not run formally yet",
+  "ppo": "Phase 5's attempt-1 values (runcfg.template); the final values are the one set that passes both 5.5 and 5.10 in the formal run",
+  "run_seed": "drawn fresh at 9.10 by `python -m vespasian.ops.launch --finalize` (never a seed used before)"
+ }
+}
