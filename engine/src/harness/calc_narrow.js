@@ -378,12 +378,17 @@ class Watcher {
 		// the slot can hold another Pokémon (the hit forced a switch: Red Card on the target, Dragon Tail, Circle Throw,
 		// Roar), while the narrowing judges the start-of-action input's Pokémon (4.20 shard 9, game 48, 2026-12-22)
 		pend.monAt = new Map();
+		// an Illusion user disguised at the action's start: the team index of the Pokémon it is shown as. The player's
+		// input shows that one in the slot (engine/src/calc/state.js; user decision 2026-12-20, "treat the illusion
+		// Pokemon as what Pokemon shown"), so the narrowing judges the disguise's index for a hit it makes or takes
+		pend.shownAt = new Map();
 		for (const side of battle.sides) {
 			for (const p of side.active) {
 				if (!p) continue;
 				pend.hp.set(slotOf(p), p.hp);
 				pend.species.set(slotOf(p), {name: p.species.name, id: p.species.id});
 				pend.monAt.set(slotOf(p), p);
+				if (p.illusion) pend.shownAt.set(slotOf(p), p.side.team.indexOf(p.illusion.set));
 			}
 		}
 		// order: queued move actions of equal order and priority on the other side
@@ -616,7 +621,10 @@ class Watcher {
 		// the hidden Pokémon as it was at the action's start (pend.monAt), never the slot's Pokémon after the action
 		const H = pend.monAt.get(hiddenSlot) || null;
 		if (!H) return;
-		const k = H.side.team.indexOf(H.set);
+		// disguised at the action's start: the narrowing works on the Pokémon shown (its index k); the hit was made or
+		// taken by the real one (H), so it says nothing about the shown Pokémon's true spread
+		const disguised = pend.shownAt.has(hiddenSlot);
+		const k = disguised ? pend.shownAt.get(hiddenSlot) : H.side.team.indexOf(H.set);
 		const row = n.rowOf(k);
 		const before = n.remaining(k);
 		if (!row) { this.t.noRow++; return; }
@@ -639,17 +647,30 @@ class Watcher {
 		}
 		this.t.observations++;
 		this.t.hits++;
+		if (disguised) {
+			// left out of the truth check and of the checks below that compare with the true spread (range contains the
+			// truth, the reference's values: those would be the real Pokémon's); counted, and whether the shown
+			// Pokémon's own true spread was ruled out is reported (information: the shown rule's cost, not a fault)
+			const shownSet = H.side.team[k];
+			const tb = bucketOfText(this.table, row, spreadText(shownSet));
+			this.t.illusionHits.observations++;
+			this.t.illusionHits.leftOut++;
+			if (tb !== null && ev.before.includes(tb) && !ev.kept.includes(tb)) {
+				this.t.illusionHits.shownTruthRuledOut++;
+				this.t.example('illusionShownRuledOut', {viewer: v, turn: this.battle.turn, slot: hiddenSlot, shown: shownSet.species,
+					real: H.species.name, request, observation, before: ev.before, kept: ev.kept, gameId: this.game.gameId});
+			}
+			this._reset(v, ev);
+			this.events.push({viewer: v, type: 'hit', k, before: ev.before, after: ev.after, reset: ev.reset, request, observation});
+			if (this.checks && this.mode === 'calc') this._rangeUnchanged(input, request, pairBefore, ev); // 3.11f reads no truth
+			return;
+		}
 		const truthText = spreadText(H.set);
 		this._truth(v, ev, row, truthText, {type: 'hit', request, observation});
 		this._reset(v, ev);
 		this.events.push({viewer: v, type: 'hit', k, before: ev.before, after: ev.after, reset: ev.reset, request, observation});
 		if (!this.checks || this.mode !== 'calc') return;
-		// 3.11f: the guaranteed range does not change with narrowing
-		const pairAfter = odds.pairOdds(this.calc, input, request, {table: this.table, remaining: ev.after});
-		if (JSON.stringify(pairBefore.range) !== JSON.stringify(pairAfter.range)) {
-			this.t.rangeChanged++;
-			this.t.example('rangeChanged', {request, before: pairBefore.range, after: pairAfter.range});
-		}
+		this._rangeUnchanged(input, request, pairBefore, ev);
 		// 3.11b (and 3.3 samples): the range contains Showdown's values with the true spread
 		this._rangeContains(pend, request, pairBefore, row, truthText);
 		if (!this.refCheck) return;
@@ -690,6 +711,15 @@ class Watcher {
 		this.t.refCompared++;
 		// 3.16a and the probabilities (3.10b, 3.16b) on the pair before the observation
 		this._bucketValues(pend, ctx, pairBefore, request, input, H, row, before);
+	}
+
+	/** 3.11f: the guaranteed range does not change with narrowing */
+	_rangeUnchanged(input, request, pairBefore, ev) {
+		const pairAfter = odds.pairOdds(this.calc, input, request, {table: this.table, remaining: ev.after});
+		if (JSON.stringify(pairBefore.range) !== JSON.stringify(pairAfter.range)) {
+			this.t.rangeChanged++;
+			this.t.example('rangeChanged', {request, before: pairBefore.range, after: pairAfter.range});
+		}
 	}
 
 	_referenceObservation(v, pend, request, observation, k, row, before) {
@@ -871,6 +901,9 @@ class Tally {
 	constructor() {
 		this.observations = 0; this.hits = 0; this.orders = 0; this.orderSkipped = 0; this.orderExcluded = 0;
 		this.truthChecked = 0; this.truthRuledOut = 0; this.unusualObservations = 0; this.noRow = 0;
+		// hits whose hidden Pokémon was a disguised Illusion user at the action's start: narrowed as the Pokémon shown,
+		// left out of the truth check; shownTruthRuledOut: the shown Pokémon's own true spread ruled out (information)
+		this.illusionHits = {observations: 0, leftOut: 0, shownTruthRuledOut: 0};
 		this.hitSkipped = {};
 		this.resets = {events: 0, nonFinite: 0, empty: 0, notPrior: 0};
 		this.unusual = {checked: 0, notContained: 0};
@@ -914,6 +947,7 @@ function summarize(t, games, extra = {}) {
 		games, observations: t.observations, hits: t.hits, orders: t.orders,
 		orderSkipped: t.orderSkipped, orderExcluded: t.orderExcluded, hitSkipped: t.hitSkipped, noRow: t.noRow,
 		truthChecked: t.truthChecked, truthRuledOut: t.truthRuledOut, unusualObservations: t.unusualObservations,
+		illusionHits: t.illusionHits,
 		unusual: t.unusual, resets: t.resets,
 		ranges: {samples: t.ranges.samples, notContained: t.ranges.notContained, notComputed: t.ranges.notComputed,
 			medianWidth: widths.length ? widths[widths.length >> 1] : null},
