@@ -374,11 +374,16 @@ class Watcher {
 		// battle's after the action can differ (a fainted Pokémon reverts to its base forme: Showdown's faintMessages
 		// calls clearVolatile, which calls setSpecies(baseSpecies); Stance Change switches forme inside a move)
 		pend.species = new Map();
+		// the Pokémon in each active slot at the action's start: the one a hit observation is about. After the action
+		// the slot can hold another Pokémon (the hit forced a switch: Red Card on the target, Dragon Tail, Circle Throw,
+		// Roar), while the narrowing judges the start-of-action input's Pokémon (4.20 shard 9, game 48, 2026-12-22)
+		pend.monAt = new Map();
 		for (const side of battle.sides) {
 			for (const p of side.active) {
 				if (!p) continue;
 				pend.hp.set(slotOf(p), p.hp);
 				pend.species.set(slotOf(p), {name: p.species.name, id: p.species.id});
+				pend.monAt.set(slotOf(p), p);
 			}
 		}
 		// order: queued move actions of equal order and priority on the other side
@@ -608,7 +613,8 @@ class Watcher {
 		const request = {attacker: pend.aSlot, target: tSlot, move: pend.move, hit: 1};
 		const input = pend.inputs[v];
 		const hiddenSlot = observation.kind === 'exact' ? pend.aSlot : tSlot;
-		const H = this._slotMon(hiddenSlot);
+		// the hidden Pokémon as it was at the action's start (pend.monAt), never the slot's Pokémon after the action
+		const H = pend.monAt.get(hiddenSlot) || null;
 		if (!H) return;
 		const k = H.side.team.indexOf(H.set);
 		const row = n.rowOf(k);
@@ -624,6 +630,13 @@ class Watcher {
 			ev = n.observeHit({input, request, observation});
 		}
 		if (ev.skipped) { this.t.hitSkipped[ev.skipped] = (this.t.hitSkipped[ev.skipped] || 0) + 1; return; }
+		// the narrowing's hidden Pokémon must be the one judged here: a different index would compare one Pokémon's
+		// true spread with another's narrowing
+		if (ev.k !== k) {
+			this.t.error(new Error(`hit observation: the narrowing judged team index ${ev.k}, the harness ${k} (${hiddenSlot})`),
+				{turn: this.battle.turn, request});
+			return;
+		}
 		this.t.observations++;
 		this.t.hits++;
 		const truthText = spreadText(H.set);
@@ -677,11 +690,6 @@ class Watcher {
 		this.t.refCompared++;
 		// 3.16a and the probabilities (3.10b, 3.16b) on the pair before the observation
 		this._bucketValues(pend, ctx, pairBefore, request, input, H, row, before);
-	}
-
-	_slotMon(slot) {
-		const side = this.battle.sides[Number(slot[1]) - 1];
-		return side.active[SLOTS.indexOf(slot[2])] || null;
 	}
 
 	_referenceObservation(v, pend, request, observation, k, row, before) {
