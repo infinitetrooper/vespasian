@@ -24,6 +24,8 @@
 //   diff --n N --seed S --start K [...]        3.14a-c, 3.14e and the 3.12 information (differential.js run, full
 //                                              draw), with the per-value counts of 3.14e from each situation
 //   state --points N --seed S --shard k --shards n [...]   3.15a, 3.15b (calc_state.js run)
+//   narrow / state ... --illusion 1             the focused Illusion re-check (2026-12-21): every game holds an
+//                                              Illusion user (harness/illusion_teams.js); summary gains `illusion`
 //   pairs --pairs N --plantPairs M --seed S    3.15d (calc_state.js viewPairs, and the planted peek)
 // Joined at the merge of U9, U11 and U13 (the checks those units built, run for real):
 //   diff ... --guesses G                       3.14d: the first G situations of the chunk also compare every batched
@@ -307,7 +309,7 @@ function state(args) {
 	const r = run({points: int(args, 'points', {min: 1}), seed: int(args, 'seed'), shard: int(args, 'shard'),
 		shards: int(args, 'shards', {min: 1}), progressPath: args.progressPath || null, progressEveryS: args.progressEveryS || 60,
 		check: args.check || '3.15', runSeed: int(args, 'seed'), buildHash: calculator().buildHash(),
-		examplesPath: args.examplesPath || null});
+		examplesPath: args.examplesPath || null, illusion: args.illusion === true || args.illusion === 1});
 	return {...r, calc: calcInfo(), frozen: frozen()};
 }
 
@@ -359,7 +361,7 @@ async function narrow(args) {
 	const calc = calculator();
 	const r = await run({games: int(args, 'games', {min: 1}), seed: int(args, 'seed'), calculator: calc,
 		dumpPath: args.dumpPath || null, progressPath: args.progressPath || null, progressEveryS: args.progressEveryS || 60,
-		check: args.check || '3.11'});
+		check: args.check || '3.11', illusion: args.illusion === true || args.illusion === 1});
 	return {...r, calc: calcInfo(calc), frozen: frozen()};
 }
 
