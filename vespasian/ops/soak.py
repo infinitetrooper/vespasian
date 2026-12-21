@@ -11,7 +11,7 @@ A sample (one line of soak/samples.jsonl, every `every_s` seconds):
 A kill (one line of soak/kills.jsonl): {"kind": "node_worker" | "trainer", "t", "elapsed_s", "pid",
     "session_before", "session_after", "recovered_t", "recovery_s", "ok", "error"?, "phase_at_kill"}
 A resume record (run/resumes.jsonl, written by the run when it resumes with --witness): {"session",
-    "resumed_from_seq", "checkpoint_time", "time", "updates", "field_differences"}
+    "resumed_from_seq", "checkpoint_time", "time", "updates", "field_differences", "learning_rate" (resume.rate_report)}
 
     judge_9_1(sup_events, kills, *, nan_triggers, explanations, ended)
     judge_9_2(samples, kills, *, hour_s, hours, e0)          hourly decisions/s of training time
@@ -358,6 +358,8 @@ def judge_7_2_soak(kills, resumes, league, *, loss_gaps, version_files) -> dict:
     """7.2a-d on the soak's planned trainer kill (9.6's kill; design note): the resume record's field comparison and
     at least one gate check committed by the resumed session (the gate fires and acts after the kill), work lost,
     version numbers, loss steps."""
+    from vespasian.ops.resume import rate_report
+
     every = 600.0
     k = next((x for x in kills or [] if x["kind"] == "trainer"), None)
     r = _resume_after(k, resumes) if k else None
@@ -377,6 +379,7 @@ def judge_7_2_soak(kills, resumes, league, *, loss_gaps, version_files) -> dict:
     return {
         "7.2a": _res(a_fail, resumed_from_seq=r and r.get("resumed_from_seq"),
                      field_differences=r and r.get("field_differences"), checks_after_resume=after,
+                     learning_rate=(r or {}).get("learning_rate") or rate_report(None, None),      # information only
                      killed_at=k and k.get("t")),
         "7.2b": _res([] if lost is not None and lost <= every else ["work_lost_above_one_interval"],
                      work_lost_s=lost, interval_s=every),

@@ -2,7 +2,7 @@
 of these, 1 - 5 and make this as fast as possible"; docs/decisions.md "Path to launch: cuts to the formal schedule").
 
     uv run --offline python tools/formal/chain.py [--from STEP] [--provisional-k N] [--phase8-league-from-soak]
-                                                  [--skip-phase3-reruns] [--standalone-5-10] [--lane-confirmed]
+                                                  [--skip-phase3-reruns] [--standalone-5-10] [--confirm-step STEP]
                                                   [--dry-run]
 
 Run it from the checkout whose code is under test (after wip/formal-chain is merged into wip/phase-8: the p8
@@ -33,7 +33,12 @@ Order (each step starts the moment the one before it passes; "||" runs beside):
   timing block, alone, each from a cool start: 3.7 (+3.18), 4.16, 6.9, 8.7a, 8.7b
   finalize        launch --finalize --k K --ppo-confirmed (fresh run seed, live builds, hash), launch --dry-run
 Resuming past the lane (--from 5.10-standalone or later) never runs the lane again: the chain refuses to start while
-a lane command is still running, or (unless --lane-confirmed) while a lane step's last END in chain.log is not PASS.
+a lane command is still running, or while a lane step's last END in chain.log is not a PASS of the code being resumed.
+Every END line names the commit the step started on (code_commit=); a PASS from a commit whose files under vespasian/,
+engine/, calc/, encoder/ or config/ differ from the checkout's now is refused (tests and docs may differ, and so may what
+the chain itself writes into config/final-run-config.json): run that step again. A step the log can't vouch for (no PASS,
+a line without a commit, code that was uncommitted or changed while it ran) is accepted only when the user confirmed it
+by name: --confirm-step lane-B:phase-4 (once per step; it replaces --lane-confirmed).
 The Phase 3 re-run step is exempt: it is replaced by the separate Illusion check (branch wip/illusion-check), which
 the user confirms before the resume.
 Then STOP. Manual (never chained): archiving runs/ and emptying it, 9.10 (verify phase-9 --clean-start), the exit
@@ -138,14 +143,107 @@ def last_ends(log_text: str) -> dict:
     return out
 
 
-def lane_problems(log_text: str, running: list, confirmed: bool = False) -> list:
-    """Why a resume past the lane must not start: a lane command still running (always), or a lane step whose last END
-    in chain.log is not PASS (unless confirmed). The Phase 3 re-run step is exempt (LANE_REPLACED)."""
+CODE_DIRS = ("vespasian", "engine", "calc", "encoder", "config")
+FINAL_CONFIG = "config/final-run-config.json"
+FINAL_HASH = "config/final-run-config.hash.json"
+
+
+def _git(root, *args) -> str | None:
+    try:
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _is_test(path: str) -> bool:
+    return bool({"test", "tests"} & set(path.split("/")[:-1]))
+
+
+def _without_the_chains_own(name: str, text: str | None):
+    """The final configuration (or its hash file) without what prepare-config and finalize write into it: K, the build
+    hashes (other builds are other files under calc/ or encoder/), the run seed, the final and unconfirmed marks."""
+    try:
+        d = json.loads(text or "")
+        if name == FINAL_HASH:
+            return {k: v for k, v in d.items() if k not in ("config_hash", "final")}
+        cfg = {k: v for k, v in d["config"].items()
+               if k not in ("k_updates", "run_seed", "calculator_build_hash", "encoder_build_hash")}
+        src = {k: v for k, v in (d.get("sources") or {}).items() if k != "k_updates"}
+        return {**{k: v for k, v in d.items() if k not in ("final", "unconfirmed")}, "config": cfg, "sources": src}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return text
+
+
+def code_changes(commit: str, root=None) -> list:
+    """The files under CODE_DIRS that differ between `commit` and the checkout as it is now, uncommitted and untracked
+    ones included; tests, and what the chain itself writes into the final configuration, left out. Never empty when git
+    cannot compare."""
+    root = Path(root or CHECKOUT)
+    diff = _git(root, "diff", "--name-only", "--no-renames", str(commit), "--", *CODE_DIRS)
+    new = _git(root, "ls-files", "--others", "--exclude-standard", "--", *CODE_DIRS)
+    if diff is None or new is None:
+        return [f"(git cannot compare with commit {commit})"]
+    out = []
+    for f in sorted(set(diff.splitlines()) | set(new.splitlines())):
+        if _is_test(f) or (root / f).is_symlink():           # a symlinked build folder (calc/target) is no source
+            continue
+        if f in (FINAL_CONFIG, FINAL_HASH) and (root / f).exists() and \
+                _without_the_chains_own(f, _git(root, "show", f"{commit}:{f}")) == \
+                _without_the_chains_own(f, (root / f).read_text()):
+            continue
+        out.append(f)
+    return out
+
+
+def _short(files: list, n: int = 5) -> str:
+    return ",".join(files[:n]) + (f",+{len(files) - n}_more" if len(files) > n else "")
+
+
+def end_records(log_text: str) -> dict:
+    """{step: {"word", "commit", "why_not"}} of each step's last END line; why_not: why the commit does not name the code
+    that ran (uncommitted changes, or the checkout changed while it ran), else None."""
+    out = {}
+    for line in log_text.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[1] != "STEP" or parts[3] != "END":
+            continue
+        kv = {k: v for k, _, v in (x.partition("=") for x in parts) if k.startswith("code_")}
+        commit = kv.get("code_commit")
+        why = None
+        if "code_dirty" in kv:
+            why = f"it ran with uncommitted changes ({kv['code_dirty']})"
+        elif "code_commit_at_end" in kv:
+            why = f"the code changed while it ran (then at {kv['code_commit_at_end']})"
+        out[parts[2]] = {"word": parts[4], "commit": commit if commit != "unknown" else None, "why_not": why}
+    return out
+
+
+def lane_problems(log_text: str, running: list, confirmed=(), changes=code_changes) -> list:
+    """Why a resume past the lane must not start: a lane command still running (always), a lane step whose last PASS is
+    of other code than the checkout's (always: run it again), or one the log can't vouch for (no PASS, no commit, the
+    commit does not name the code) that is not in `confirmed` by name. The Phase 3 re-run step is exempt
+    (LANE_REPLACED)."""
     probs = [f"still running: {r}" for r in running]
-    if not confirmed:
-        ends = last_ends(log_text)
-        probs += [f"{sid}: last END in chain.log is {ends.get(sid) or 'none'}, not PASS" for sid in LANE
-                  if sid not in LANE_REPLACED and ends.get(sid) != "PASS"]
+    ends = end_records(log_text)
+    for sid in LANE:
+        if sid in LANE_REPLACED:
+            continue
+        e = ends.get(sid) or {"word": "none", "commit": None, "why_not": None}
+        if e["word"] != "PASS":
+            why = f"last END in chain.log is {e['word']}, not PASS"
+        elif e["commit"] is None:
+            why = "its PASS in chain.log names no commit, so which code it tested is unknown"
+        elif e["why_not"]:
+            why = f"its PASS names commit {e['commit'][:12]}, but {e['why_not']}"
+        else:
+            diff = changes(e["commit"])
+            if diff:
+                probs.append(f"{sid}: its PASS tested commit {e['commit'][:12]}; the code differs now ({_short(diff)}): "
+                             f"run the step again")
+            continue
+        if sid not in confirmed:
+            probs.append(f"{sid}: {why} (only when the user confirmed it: --confirm-step {sid})")
     return probs
 
 
@@ -203,8 +301,33 @@ class Chain:
         self.state_path = self.log_dir / "chain-state.json"
         self.state = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
         self.last_heavy_end = time.time()
+        self._code: dict = {}                 # step -> (commit, uncommitted files) when it started
+
+    def _code_now(self) -> tuple:
+        head = (_git(CHECKOUT, "rev-parse", "HEAD") or "").strip()
+        return (head, code_changes(head, CHECKOUT)) if head else ("unknown", [])
+
+    def _code_tag(self, msg: str) -> str:
+        """For a "STEP x END" line: the commit the step started on, and why it may not name the code that ran."""
+        w = msg.split()
+        if len(w) < 3 or w[0] != "STEP" or w[2] not in ("START", "END"):
+            return ""
+        if w[2] == "START":
+            self._code[w[1]] = self._code_now()
+            return ""
+        commit, dirty = self._code.pop(w[1], None) or self._code_now()
+        tag = f" code_commit={commit}"
+        if commit == "unknown":
+            return tag
+        if dirty:
+            return tag + f" code_dirty={_short(dirty).replace(' ', '_')}"
+        if code_changes(commit, CHECKOUT):
+            head = (_git(CHECKOUT, "rev-parse", "HEAD") or "unknown").strip()
+            return tag + f" code_commit_at_end={head}"
+        return tag
 
     def log(self, msg: str) -> None:
+        msg += self._code_tag(msg)
         line = f"{_dt.datetime.now().isoformat(timespec='seconds')} {msg}"
         with self.lock:
             with open(self.log_path, "a") as fh:
@@ -430,9 +553,10 @@ def main(argv=None) -> int:
     ap.add_argument("--standalone-5-10", action="store_true",
                     help="cut 4 without cut 5: a separate 1-hour `phase-5-fullpool 1` after 5.5 and lane B, its K "
                          "recorded by the command, then the soak at that K (no provisional K, no fold)")
-    ap.add_argument("--lane-confirmed", action="store_true",
-                    help="resuming past the lane: the user confirmed it passed (skips the chain.log PASS check; a "
-                         "lane command still running always refuses)")
+    ap.add_argument("--confirm-step", action="append", default=[], choices=[x for x in LANE if x not in LANE_REPLACED],
+                    help="resuming past the lane: the user confirmed this step by name although chain.log can't vouch for "
+                         "it (no PASS, or no commit on its line); once per step. A PASS of other code is refused all the "
+                         "same, and so is a lane command still running")
     ap.add_argument("--settle-s", type=float, default=900.0, help="idle seconds before each timing step")
     ap.add_argument("--log-dir", default=str(MAIN / "runs" / "formal-2026-12-21"))
     ap.add_argument("--dry-run", action="store_true", help="log the commands only; runs nothing")
@@ -476,7 +600,7 @@ def main(argv=None) -> int:
         all_lane += [("lane-B:phase-3-reruns", ["phase-3", "--only", ",".join(P3_LEAK_RERUN)])] \
             if a.skip_phase3_reruns else []
         probs = lane_problems(c.log_path.read_text() if c.log_path.exists() else "", lane_running(ps, all_lane),
-                              confirmed=a.lane_confirmed)
+                              confirmed=a.confirm_step)
         for sid in LANE:
             c.log(f"STEP {sid} SKIP resume past the lane: not run again"
                   + (f" ({LANE_REPLACED[sid]})" if sid in LANE_REPLACED else ""))
@@ -485,7 +609,7 @@ def main(argv=None) -> int:
                 c.log(f"CHAIN WOULD REFUSE (dry run): {probs}")
             else:
                 c.log(f"CHAIN REFUSED resume past the lane: {probs} (let running lane steps finish; a lane step that "
-                      "did not pass needs a fix and a decision; --lane-confirmed only when the user confirmed it)")
+                      "did not pass needs a fix and a decision; --confirm-step only for a step the user confirmed)")
                 return 2
 
     def lane_b():

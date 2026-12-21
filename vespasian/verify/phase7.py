@@ -408,7 +408,8 @@ class Phase7:
         if cid == "7.2a":
             eng_ok = e["field_differences"] == [] and e["exit_after_resume"] == 0
             what = {"field_differences": e["field_differences"], "resumed_from_seq": e["resumed_from_seq"],
-                    "killed_at_updates": e["killed_at_updates"], "resumed_at_updates": e["resumed_at_updates"]}
+                    "killed_at_updates": e["killed_at_updates"], "resumed_at_updates": e["resumed_at_updates"],
+                    "learning_rate": e["learning_rate"]}
         elif cid == "7.2b":
             eng_ok = e["work_lost_wall_s"] <= every
             what = {"work_lost_wall_s (an upper bound of the run time lost)": e["work_lost_wall_s"],

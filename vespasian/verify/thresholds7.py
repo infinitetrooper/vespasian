@@ -41,8 +41,8 @@ THRESHOLDS = MappingProxyType({
     "7.4": _ro({"max_crashes": 5, "window_s": 600, "backoff_s": (5, 10, 20, 40, 60)}),
     # ---- 7.5 stops and alerts are files and `status` only [C26, B7 amended] --------------------------------------
     "7.5": _ro({"kinds": ("crash_loop", "disk_cap", "low_disk", "plateau", "throughput_drop", "draw_rate",
-                          "discarded_games", "nan_guard", "cache_difference"),
-                "stops": ("crash_loop", "disk_cap", "low_disk", "plateau", "cache_difference"),
+                          "discarded_games", "nan_guard", "cache_difference", "resume_refused"),
+                "stops": ("crash_loop", "disk_cap", "low_disk", "plateau", "cache_difference", "resume_refused"),
                 "draw_rate_above": 0.01, "discarded_above": 0.001, "nan_alert_at": 3, "nan_window_s": 86_400,
                 "max_code_hits": 0, "categories": ("keep_awake", "notification", "backup")}),
     # ---- 7.6 throughput alert ---------------------------------------------------------------------------------------

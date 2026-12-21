@@ -297,14 +297,15 @@ def test_the_run_refuses_a_schedule_it_cannot_run_and_a_real_one_that_is_not_nam
     base = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95}
     good = dict(base, **ATTEMPT_3)
     run.check_lr_settings({"dev": False, "ppo": good})
-    run.check_lr_settings({"dev": False, "ppo": dict(base, lr_schedule="fixed")})
+    run.check_lr_settings({"dev": True, "ppo": dict(base, lr_schedule="fixed")})
+    refused(dict(base, lr_schedule="fixed"), "adaptive")             # user decision 2026-12-22: the only rule
     run.check_lr_settings({"dev": True, "ppo": base})                # an older development configuration: fixed
     refused(base, "lr_schedule")
     refused({k: v for k, v in good.items() if k != "target_kl"}, "target_kl")
     refused({k: v for k, v in good.items() if k != "target_kl"}, "target_kl", dev=True)
     refused(dict(good, lr_schedule="step"), "lr_schedule")
     refused(dict(good, lr_min=1e-3, lr_max=1e-3), "lr_min")
-    refused(dict(good, lr_schedule="fixed"), "fixed")
+    refused(dict(good, lr_schedule="fixed"), "fixed", dev=True)
 
 
 def test_the_final_configuration_matches_attempt_3s_menu_end_to_end(tmp_path, monkeypatch):
@@ -372,3 +373,110 @@ def test_the_run_logs_the_rate_and_resumes_on_it(tmp_path):
     d = status.status(tmp_path / "split")
     assert d["learning_rate"]["lr"] == a[-1][3] and d["learning_rate"]["kl"] == a[-1][1]
     assert "Learning rate" in status.render(d)
+
+
+# ------------------------------------------------------------------------------------------------ review of 2026-12-22
+def _run_folder(rd, **ppo):
+    from vespasian.ops import run, runcfg
+
+    rd.mkdir(parents=True, exist_ok=True)
+    cfg = run.dev_config(77, k_updates=5, trainer="scripted", player="scripted", gate_script={"1": 0.6})
+    cfg["ppo"] = dict(cfg["ppo"], **ppo)
+    runcfg.write(rd / "run-config.json", cfg)
+
+
+def _alerts(rd):
+    from vespasian.ops import alerts
+
+    return [(a["kind"], a["stop"], a["message"]) for a in alerts.read_alerts(rd / "alerts")]
+
+
+def test_a_refused_resume_writes_an_alert_and_a_refused_first_start_does_not(tmp_path):
+    from vespasian.ops import run, status
+
+    rd = tmp_path / "run"
+    _run_folder(rd, target_kl=0.5)                                    # settings the trainer refuses
+    assert run.main([str(rd)]) == 3 and _alerts(rd) == []
+    _run_folder(rd)
+    assert run.main([str(rd), "--max-checks", "1"]) == 0 and _alerts(rd) == []
+    _run_folder(rd, target_kl=0.02)                                   # another configuration, no override
+    assert run.main([str(rd)]) == 3
+    (kind, stop, msg), = _alerts(rd)
+    assert kind == "resume_refused" and stop and "ConfigMismatch" in msg
+    assert "resume_refused" in status.render(status.status(rd))
+    (rd / "run-config.json").unlink()                                 # unreadable configuration: also a refusal
+    assert run.main([str(rd)]) == 3 and len(_alerts(rd)) == 2
+
+
+def test_an_override_whose_bounds_leave_the_saved_rate_outside_is_refused_and_starts_no_segment(tmp_path, capsys):
+    from vespasian.ops import run, runcfg
+
+    rd = tmp_path / "run"
+    _run_folder(rd)
+    assert run.main([str(rd), "--max-checks", "1"]) == 0
+    _run_folder(rd, lr=2e-5, lr_max=5e-5)
+    capsys.readouterr()
+    assert run.main([str(rd), "--override", "lower", "--max-checks", "2"]) == 3
+    err = capsys.readouterr().err
+    assert "outside" in err and "5e-05" in err
+    assert len(runcfg.History(rd).segments) == 1 and _alerts(rd)[0][0] == "resume_refused"
+
+
+def test_an_override_is_refused_when_only_the_best_versions_rate_is_outside(tmp_path):
+    """A rollback would bring that rate back in the middle of the run."""
+    from vespasian.league import loop, versions
+    from vespasian.ops import ckpt
+    from vespasian.train.ppo import saved_lr
+
+    run_dir, clock = tmp_path / "run", FakeClock()
+    tr = ScriptedTrainer7(seed=1, clock=clock, kl=lambda u: 0.05)       # falls every update
+    lg = _league(run_dir, tr, clock, k=3, script=gate_script(9, promote=(1,)))
+    lg.run(checks=2)
+    best = saved_lr(versions.load_optimizer_state(lg.records[1]["path"]))
+    cfg = loop_config(k_updates=3, lr_bounds=(1e-5, best * 0.9))
+    assert tr.lr < best * 0.9
+    tr2 = ScriptedTrainer7(seed=2, clock=FakeClock())
+    with pytest.raises(loop.LeagueError, match="V1.*outside"):
+        loop.League(run_dir, cfg, tr2, player=ScriptedPlayer(tr2), clock=tr2.clock,
+                    store=ckpt.RollingStore(run_dir / "rolling", keep=3), config_hash="hash-B", config_override="x")
+
+
+def test_an_override_with_another_starting_rate_says_it_is_not_applied(tmp_path):
+    from vespasian.ops import run
+
+    rd = tmp_path / "run"
+    _run_folder(rd)
+    r = run.Run(rd, limits={"max_checks": 1})
+    assert r.go() == 0
+    rate = r.trainer.lr
+    _run_folder(rd, lr=5e-4)
+    r = run.Run(rd, override="try", limits={"max_checks": 2})
+    assert r.trainer.lr == rate != 5e-4
+    r.close()
+    log = (rd / "run.log").read_text()
+    assert "0.0005 is NOT applied" in log and repr(rate) in log
+
+
+def test_a_resume_reports_whether_the_rate_had_moved(tmp_path):
+    from vespasian.ops import resume, run
+
+    assert resume.rate_report(3e-4, 2e-4)["reset_to_start_test"] == "exercised"
+    assert resume.rate_report(3e-4, 3e-4)["reset_to_start_test"].startswith("not exercised")
+    assert resume.rate_report(3e-4, None)["reset_to_start_test"].startswith("not recorded")
+    rd = tmp_path / "run"
+    _run_folder(rd)
+    assert run.main([str(rd), "--witness", "--max-checks", "1"]) == 0
+    assert run.main([str(rd), "--witness", "--max-checks", "2"]) == 0
+    rec = json.loads((rd / "resumes.jsonl").read_text())
+    assert rec["learning_rate"]["start"] == 3e-4 != rec["learning_rate"]["restored"]
+    assert rec["learning_rate"]["reset_to_start_test"] == "exercised"
+
+
+def test_6_8_reports_the_distinct_rates(tmp_path):
+    from vespasian.league import loop
+
+    assert loop.rates_seen(tmp_path) is None
+    (tmp_path / "trainer").mkdir()
+    (tmp_path / "trainer" / "metrics.jsonl").write_text("".join(json.dumps({"update": i, "lr": x}) + "\n" for i, x in
+                                                                 enumerate((3e-4, 2e-4, 3e-4, 2e-4))) + '{"cut')
+    assert loop.rates_seen(tmp_path) == {"updates": 4, "distinct": 2, "rates": [2e-4, 3e-4]}

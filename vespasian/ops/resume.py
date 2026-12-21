@@ -26,6 +26,8 @@ can be compared field by field with the run at the checkpoint it resumed from:
     FIELDS = thresholds7 "7.2" fields
     fields_of(league) -> {field: JSON value}
     compare(before, after) -> [{"field", "before", "after"}]   (empty when every field is equal)
+    rate_report(start, restored) -> {"start", "restored", "reset_to_start_test"}   whether a resume could have shown a rate
+                           wrongly reset to the starting one ("not exercised" when it had not moved); information only
     tensor_sha256(obj) -> hex   canonical sha256 over nested dicts / lists / tuples of tensors and plain values
 """
 from __future__ import annotations
@@ -161,6 +163,16 @@ def compare(before: dict, after: dict) -> list:
         if f not in b or f not in a or not _equal(vb, va):
             diffs.append({"field": f, "before": vb, "after": va})
     return diffs
+
+
+def rate_report(start, restored) -> dict:
+    if restored is None or start is None:
+        word = "not recorded"
+    elif float(restored) == float(start):
+        word = "not exercised: the restored rate equals the starting rate, so a reset to it would not show"
+    else:
+        word = "exercised"
+    return {"start": start, "restored": restored, "reset_to_start_test": word}
 
 
 # ---------------------------------------------------------------------------------------------- verify jobs (7.2)
@@ -300,7 +312,8 @@ def run_checks(seed: int, out_dir, dev: bool = True, updates: int | None = None,
     r72a = _result("7.2a", last >= n and seq == newest and not diffs and all(trivial.values()),
                    {"updates_before_kill": last, "resumed_seq": seq, "newest_valid_seq": newest,
                     "resumed_updates": after["updates"], "differences": diffs[:5], "n_differences": len(diffs),
-                    "fields": len(after), "state_not_trivial": trivial},
+                    "fields": len(after), "state_not_trivial": trivial,
+                    "learning_rate": rate_report(scripted7.ADAPTIVE["lr"], after["lr"][0])},
                    {"updates": M["updates"], "fields": list(FIELDS)})
     lost_s = (last - lg2.trainer.updates) * scripted7.SECONDS_PER_UPDATE
     lg2.run(checks=4)

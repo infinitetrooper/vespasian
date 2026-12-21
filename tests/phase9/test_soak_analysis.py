@@ -230,6 +230,13 @@ def test_7_2_from_the_soaks_trainer_kill():
     s = synth9.soak()
     r = soak.judge_7_2_soak(s["kills"], s["resumes"], s["league"], loss_gaps=[], version_files=[0, 1, 2, 3])
     assert all(r[c]["ok"] for c in ("7.2a", "7.2b", "7.2c", "7.2d")), r
+    # the rate is reported, never a pass mark: moved, unmoved ("not exercised") or an older record without it
+    from vespasian.ops import resume
+    assert r["7.2a"]["learning_rate"]["reset_to_start_test"].startswith("not recorded")
+    for restored, word in ((2e-4, "exercised"), (3e-4, "not exercised")):
+        rec = [dict(s["resumes"][0], learning_rate=resume.rate_report(3e-4, restored))]
+        got = soak.judge_7_2_soak(s["kills"], rec, s["league"], loss_gaps=[], version_files=[0, 1, 2, 3])["7.2a"]
+        assert got["ok"] and got["learning_rate"]["reset_to_start_test"].startswith(word)
     diff = [dict(s["resumes"][0], field_differences=["opponent_stats"])]
     assert not soak.judge_7_2_soak(s["kills"], diff, s["league"], loss_gaps=[], version_files=[0, 1, 2, 3])["7.2a"]["ok"]
     # no gate check committed after the resume: the gate never fired after the kill

@@ -386,6 +386,6 @@ The user decided that the adaptive rule is the only thing that changes the learn
 
 - **Removed:** the step-down in `state.py`, `loop.py`, the reports, the summary and `status`; `set_hparams` and the learner's `hparams` command (nothing outside the trainer can set the rate or the exploration bonus any more).
 - **Where the rate lives:** only in the optimiser state. A resume continues from the checkpoint's rate; a rollback restores the rate saved with the best version. After each load the loop compares the live rate with the saved one and refuses to go on when they differ.
-- **Checks whose meaning changed:** 6.10 (now: no step-down), 6.11b (the best's own rate comes back; it used to be overwritten), 6.7a (rollbacks alone), 6.14 (no step-down line), 6.8 (its training uses the real run's settings, the adaptive rate included; before, the fixed 0.0003).
+- **Checks whose meaning changed:** 6.10 (now: no step-down), 6.11b (the best's own rate comes back; it used to be overwritten), 6.7a (rollbacks alone), 6.14 (no step-down line), 6.8 (its training uses the real run's settings, the adaptive rate included; before, the fixed 0.0003). It also reports the distinct learning rates its updates used (`learning_rates`; no pass mark).
 - **Old run folders:** a league state saved with the step-down (`vespasian-league-state-v1`) is refused with a message that says why.
-- **What a stall does now:** nothing before the 12th failed check in a row, which still stops the run.
+- **What a stall does now:** two checks in a row below 45% against the best still roll back to the best version (6.11); otherwise nothing happens before the 12th failed check in a row, which still stops the run.

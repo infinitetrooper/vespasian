@@ -26,7 +26,8 @@ What it does, in order (docs/verification/phase-7.md, "Code layout", and the aft
      evaluation games are played here) and the learner's own process "trainer" (Trainer5.pids()).
 
 Exit codes (procs): 0 finished (max_checks / max_seconds of a development run), 3 stopped on purpose (plateau, disk
-cap, low free disk, a stop alert, any refusal: never restarted by the supervisor), anything else a crash (1, or the
+cap, low free disk, a stop alert, any refusal: never restarted by the supervisor; a refused resume also writes a
+"resume_refused" alert), anything else a crash (1, or the
 signal), which the supervisor restarts with back-off.
 
     dev_config(run_seed, k_updates=2, *, gate_pairs=2, eval_pairs=1, rating_pairs=1, round_robin_pairs=0,
@@ -184,14 +185,15 @@ def trainer_options(cfg: dict) -> dict:
 
 
 def check_lr_settings(cfg: dict) -> None:
-    """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand; a real configuration must
-    also name its schedule (left out, the trainer would quietly run the fixed rate)."""
+    """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand. A real configuration must say
+    "adaptive": the KL-adaptive rule is the only one a real run uses (user decision 2026-12-22); "fixed", or no schedule at
+    all (the trainer's default is the fixed rate), is for development configurations and tests."""
     from vespasian.ops import runcfg
 
     p = cfg.get("ppo") or {}
-    if not cfg.get("dev") and "lr_schedule" not in p:
-        raise Refused("ppo names no lr_schedule: a real configuration says \"adaptive\" (with target_kl, lr_min, lr_max) or "
-                      "\"fixed\"")
+    if not cfg.get("dev") and p.get("lr_schedule") != "adaptive":
+        raise Refused(f"ppo lr_schedule is {p.get('lr_schedule')!r}; a real run uses \"adaptive\" (with target_kl, lr_min, "
+                      f"lr_max), the only rule that may change its learning rate (user decision 2026-12-22)")
     try:
         runcfg.ppo_config(p)
     except (KeyError, TypeError, ValueError) as e:
@@ -394,6 +396,8 @@ class Run:
         self.kind = self.opts.get("trainer", "phase5")
         if self.kind == "phase5":
             check_settings(self.cfg, self.root)                         # 7.9: the configuration is the real one
+        else:
+            check_lr_settings(self.cfg)
         self.inject = _Inject(self.rd, self.dev)
         self.alert_dir = self.rd / "alerts"
         self._alerts_mod = alerts
@@ -457,6 +461,7 @@ class Run:
             self.player = self._build_player()
             self._start_ticker()
             self.league = self._build_league(override)
+            self._say_what_an_override_leaves()
         except BaseException:
             self.close()
             raise
@@ -468,6 +473,15 @@ class Run:
                                        draws_capped=lambda: (self.counters["draws"], self.counters["capped"],
                                                              self.counters["games"]))
         self._resume_record()
+
+    def _say_what_an_override_leaves(self) -> None:
+        """A new segment (--override) keeps the run's saved learning rate: the configuration's lr is a starting rate."""
+        if not self.league.segment_changed:
+            return
+        want, live = float(self.cfg["ppo"]["lr"]), (self.trainer.state() or {}).get("lr")
+        if live is not None and float(live) != want:
+            self.note(f"override: the configuration's lr {want!r} is NOT applied: it is only the rate a fresh run starts "
+                      f"at. This run goes on from its saved rate {float(live)!r}, which only the adaptive rule changes")
 
     def _resume_record(self) -> None:
         """verify's witness limit (7.2 and the Phase 9 soak): a run resumed from a rolling checkpoint that has a witness
@@ -485,7 +499,8 @@ class Run:
             diffs = [f"witness unreadable: {type(e).__name__}: {e}"]
         rec = {"session": self.session, "resumed_from_seq": int(meta["seq"]), "checkpoint_time": float(meta["time"]),
                "time": time.time(), "updates": int((self.league.trainer_state or {}).get("updates", 0)),
-               "field_differences": diffs}
+               "field_differences": diffs,
+               "learning_rate": resume.rate_report(float(self.cfg["ppo"]["lr"]), (self.trainer.state() or {}).get("lr"))}
         with open(self.rd / "resumes.jsonl", "a") as fh:
             fh.write(json.dumps(rec, default=str) + "\n")
 
@@ -524,13 +539,15 @@ class Run:
         from vespasian.ops.ckpt import RollingStore
 
         g = self.cfg["gate"]
+        ppo = runcfg.ppo_config(self.cfg["ppo"])
         lc = self._loop.LoopConfig(
             run_seed=int(self.cfg["run_seed"]), k_updates=int(self.cfg["k_updates"]), pairs=int(g["pairs"]),
             eval_pairs=int(g["eval_pairs"]), rating_pairs=int(g["rating_pairs"]), max_in_flight=self._max_in_flight(),
             pool=self._pool(), model_config=self._model_config(), round_robin_pairs=int(g.get("round_robin_pairs", 50)),
             max_checks=self.limits.get("max_checks", self.opts.get("max_checks")),
             max_seconds=self.limits.get("max_seconds", self.opts.get("max_seconds")),
-            top_choice=bool(g.get("top_choice", True)))
+            top_choice=bool(g.get("top_choice", True)),
+            lr_bounds=(ppo.lr_min, ppo.lr_max) if ppo.lr_schedule == "adaptive" else None)
         return self._loop.League(
             self.rd, lc, self.trainer, player=self._play, clock=self.clock, progress=self.note,
             store=RollingStore(self.rd / "rolling", keep=3), checkpoint_every_s=float(self.cfg["checkpoint_every_s"]),
@@ -850,6 +867,7 @@ class Run:
             except Halted as e:
                 self.note(f"refused: {e}")
                 print(f"refused: {e}", file=sys.stderr)
+                alert_refused_resume(self.rd, e)
                 self.beat("stopped")
                 return EXIT_STOP
             if out["ended_by"] == "plateau":
@@ -895,6 +913,20 @@ def _refusals():
             Halted, FileNotFoundError)
 
 
+def alert_refused_resume(rd: Path, e: BaseException) -> None:
+    """A run folder that already holds a run was not resumed (exit 3: the supervisor does not try again): one
+    "resume_refused" alert file, so `status` shows it. A refused first start writes none: nothing stopped."""
+    from vespasian.ops import alerts
+
+    if not any((rd / n).exists() for n in ("league.json", "run-history.json", "rolling")):
+        return
+    try:
+        alerts.write_alert(rd / "alerts", "resume_refused", f"the run was not resumed and is not training "
+                           f"({type(e).__name__}: {e}); it is not restarted by itself", error=type(e).__name__)
+    except OSError as x:
+        print(f"the refusal could not be written as an alert: {x}", file=sys.stderr)
+
+
 class _Terminated(SystemExit):
     pass
 
@@ -930,6 +962,7 @@ def main(argv=None) -> int:
             r = Run(rd, override=a.override, limits=limits)
         except _refusals() as e:
             print(f"refused: {type(e).__name__}: {e}", file=sys.stderr)
+            alert_refused_resume(rd, e)
             return EXIT_STOP
         return r.go()
     except _Terminated as e:

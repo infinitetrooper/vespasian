@@ -97,17 +97,22 @@ def test_the_5_3_stop_message_names_the_rate_and_the_user():
     assert "missing" in c.message_5_3(None)
 
 
+A = "a" * 40
 LOG = """2026-12-21T18:25:27 STEP lane-B:phase-5 START cmd=x
 2026-12-21T18:25:27 STEP lane-B:phase-5 END SKIP dry-run
 2026-12-21T18:54:46 STEP lane-B:phase-3-reruns START cmd=x
 2026-12-21T21:23:04 STEP lane-B:phase-3-reruns END FAIL rc=1 hours=2.47 (2 = refused before running; see y)
 2026-12-21T21:23:04 STEP lane-B:phase-5 START cmd=x
-2026-12-21T23:00:00 STEP lane-B:phase-5 END PASS rc=0 hours=1.6
+2026-12-21T23:00:00 STEP lane-B:phase-5 END PASS rc=0 hours=1.6 code_commit=AAA
 2026-12-21T23:00:00 STEP lane-B:phase-4 START cmd=x
-2026-12-22T01:00:00 STEP lane-B:phase-4 END PASS rc=0 hours=2.0
+2026-12-22T01:00:00 STEP lane-B:phase-4 END PASS rc=0 hours=2.0 code_commit=AAA
 2026-12-22T01:00:00 STEP lane-B:phase-6 START cmd=x
-2026-12-22T02:00:00 STEP lane-B:phase-6 END PASS rc=0 hours=1.0
-"""
+2026-12-22T02:00:00 STEP lane-B:phase-6 END PASS rc=0 hours=1.0 code_commit=AAA
+""".replace("AAA", A)
+
+
+def _same(commit):
+    return []
 
 
 def test_a_resume_past_the_lane_needs_every_lane_step_passed_and_none_running():
@@ -117,13 +122,93 @@ def test_a_resume_past_the_lane_needs_every_lane_step_passed_and_none_running():
     c = _chain()
     assert c.last_ends(LOG)["lane-B:phase-5"] == "PASS"
     assert c.last_ends(LOG)["lane-B:phase-3-reruns"] == "FAIL"
-    assert c.lane_problems(LOG, running=[]) == []
-    assert c.lane_problems(LOG.replace("phase-6 END PASS", "phase-6 END FAIL"), running=[])
-    assert c.lane_problems("\n".join(LOG.splitlines()[:-1]), running=[])          # phase-6 has no END yet
+    assert c.lane_problems(LOG, running=[], changes=_same) == []
+    assert c.lane_problems(LOG.replace("phase-6 END PASS", "phase-6 END FAIL"), running=[], changes=_same)
+    assert c.lane_problems("\n".join(LOG.splitlines()[:-1]), running=[], changes=_same)          # phase-6 has no END yet
     later_fail = LOG + "2026-12-22T03:00:00 STEP lane-B:phase-4 END FAIL rc=1\n"
-    assert any("phase-4" in p for p in c.lane_problems(later_fail, running=[]))
-    assert any("still running" in p for p in c.lane_problems(LOG, running=["123 python -m vespasian.verify phase-6"]))
+    assert any("phase-4" in p for p in c.lane_problems(later_fail, running=[], changes=_same))
+    assert any("still running" in p for p in c.lane_problems(LOG, running=["123 python -m vespasian.verify phase-6"],
+                                                           changes=_same))
     assert "lane-B:phase-3-reruns" in c.LANE_REPLACED
+
+
+def test_a_pass_of_other_code_or_of_unnamed_code_is_refused_by_step_name():
+    """Review finding 2026-12-22: an old PASS says nothing about the code a resume would go on with."""
+    c = _chain()
+    assert c.end_records(LOG)["lane-B:phase-4"] == {"word": "PASS", "commit": A, "why_not": None}
+    probs = c.lane_problems(LOG, running=[], changes=lambda commit: ["calc/core/src/lib.rs"])
+    assert len(probs) == 3 and all("calc/core/src/lib.rs" in p for p in probs) and "lane-B:phase-4" in probs[1]
+    # confirming by name does not cover a PASS of other code
+    assert len(c.lane_problems(LOG, running=[], changes=lambda commit: ["x"], confirmed=["lane-B:phase-4"])) == 3
+    old = LOG.replace(f"hours=2.0 code_commit={A}", "hours=2.0")
+    (p,) = c.lane_problems(old, running=[], changes=_same)
+    assert "lane-B:phase-4" in p and "no commit" in p and "--confirm-step" in p
+    assert c.lane_problems(old, running=[], changes=_same, confirmed=["lane-B:phase-4"]) == []
+    assert c.lane_problems(old, running=[], changes=_same, confirmed=["lane-B:phase-5"]) == [p]
+    # tested with uncommitted changes, or the checkout moved while it ran: the commit does not name the code
+    for extra in (" code_dirty=vespasian/x.py", f" code_commit_at_end={'b' * 40}"):
+        (p,) = c.lane_problems(LOG.replace(f"hours=2.0 code_commit={A}", f"hours=2.0 code_commit={A}{extra}"),
+                               running=[], changes=_same)
+        assert "lane-B:phase-4" in p
+
+
+def _git(root, *a):
+    import subprocess
+
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=root, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def test_code_changes_and_the_commit_on_every_end_line(tmp_path, monkeypatch, capsys):
+    import argparse
+
+    c = _chain()
+    root = tmp_path / "co"
+    files = {"vespasian/a.py": "1", "engine/src/w.js": "1", "engine/test/w.test.js": "1", "calc/core/tests/t.rs": "1",
+             "docs/x.md": "1", "tests/t.py": "1",
+             "config/final-run-config.json": json.dumps({"config": {"k_updates": None, "ppo": {"lr": 1}}, "sources": {},
+                                                         "unconfirmed": {"k_updates": "x"}})}
+    for k, v in files.items():
+        (root / k).parent.mkdir(parents=True, exist_ok=True)
+        (root / k).write_text(v)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "one")
+    one = _git(root, "rev-parse", "HEAD")
+    assert c.code_changes(one, root) == []
+    for k in ("docs/x.md", "tests/t.py", "engine/test/w.test.js", "calc/core/tests/t.rs"):
+        (root / k).write_text("2")
+    # what prepare-config itself writes into the final configuration is not another code
+    (root / "config/final-run-config.json").write_text(json.dumps(
+        {"config": {"k_updates": 174, "ppo": {"lr": 1}, "calculator_build_hash": "h"}, "sources": {"k_updates": "p"},
+         "unconfirmed": {}}))
+    _git(root, "commit", "-qam", "docs, tests, K")
+    assert c.code_changes(one, root) == []
+    (root / "config/final-run-config.json").write_text(json.dumps({"config": {"k_updates": 174, "ppo": {"lr": 2}}}))
+    (root / "engine/src/w.js").write_text("2")                       # not even committed: still other code
+    (root / "vespasian/new.py").write_text("1")
+    assert c.code_changes(one, root) == ["config/final-run-config.json", "engine/src/w.js", "vespasian/new.py"]
+    assert c.code_changes("f" * 40, root) and c.code_changes("nonsense", root)
+    # the log lines
+    monkeypatch.setattr(c, "CHECKOUT", root)
+    ch = c.Chain(argparse.Namespace(log_dir=str(tmp_path / "log"), dry_run=False))
+    head = _git(root, "rev-parse", "HEAD")
+    ch.log("STEP lane-B:phase-4 START cmd=x")
+    ch.log("STEP lane-B:phase-4 END PASS rc=0")
+    r = c.end_records(ch.log_path.read_text())["lane-B:phase-4"]
+    assert r["word"] == "PASS" and r["commit"] == head and "vespasian/new.py" in r["why_not"]
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "two")
+    ch.log("STEP lane-B:phase-5 START cmd=x")
+    two = _git(root, "rev-parse", "HEAD")
+    ch.log("STEP lane-B:phase-5 END PASS rc=0")
+    assert c.end_records(ch.log_path.read_text())["lane-B:phase-5"] == {"word": "PASS", "commit": two, "why_not": None}
+    ch.log("STEP lane-B:phase-6 START cmd=x")
+    (root / "vespasian/a.py").write_text("3")
+    _git(root, "commit", "-qam", "moved under the running step")
+    ch.log("STEP lane-B:phase-6 END PASS rc=0")
+    r = c.end_records(ch.log_path.read_text())["lane-B:phase-6"]
+    assert r["commit"] == two and "changed while" in r["why_not"]
 
 
 def test_running_lane_commands_are_found_in_ps_output():

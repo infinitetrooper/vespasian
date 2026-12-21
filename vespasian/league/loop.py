@@ -36,7 +36,9 @@ integration step):
 The learning rate (user decision 2026-12-22): the loop never sets it, nor the entropy bonus. Both come from the trainer's own
 configuration at the start; after that ppo.next_lr alone moves the rate, which is part of the optimiser state: a resume
 continues from the checkpoint's rate and a rollback restores the best version's. After each load the live rate must equal the
-saved one, else LeagueError.
+saved one, else LeagueError. With LoopConfig.lr_bounds a saved rate outside them is refused too (a configuration changed with
+an override can move them): at the resume, before the new segment is recorded, for the checkpoint's rate and for the best
+version's, which a rollback would bring back. `segment_changed`: this resume started a new segment.
     restore(state)                                     (optional) its state() back after a restart
 Phase 7 additions (docs/verification/phase-7.md; checks 7.2, 7.9). With store=None the loop is Phase 6's exactly:
     League(..., *, store=None, checkpoint_every_s=600, chunk_updates=1, hooks=None, config_hash=None,
@@ -165,6 +167,7 @@ class LoopConfig:
     max_seconds: float | None = None
     top_choice: bool = True
     report_every_days: float = 7
+    lr_bounds: tuple | None = None       # (lr_min, lr_max) of an adaptive configuration: a saved rate outside is refused
 
     def __post_init__(self):
         if self.model_config is None:
@@ -274,6 +277,7 @@ class League:
         self.witness = bool(witness)
         self.session = session if session is not None else new_session()
         self.resumed_from = None
+        self.segment_changed = False
         self._seg = None                    # the training segment in progress {"check", "target", "done", ...}
         self._ckpt_run_time = 0.0           # run time at the last rolling checkpoint
         self._last_chunk_s = 0.0
@@ -343,6 +347,18 @@ class League:
         self.segments = d.get("segments", [])
         self.reports = WeeklyReports.from_json(d["reports"], self.run_dir / "reports")
 
+    def _check_bounds(self, optimizer_state, what: str) -> None:
+        if self.cfg.lr_bounds is None:
+            return
+        lo, hi = self.cfg.lr_bounds
+        try:
+            rate = saved_lr(optimizer_state)
+        except ValueError as e:
+            raise LeagueError(f"{what}: {e}") from None
+        if not lo <= rate <= hi:
+            raise LeagueError(f"{what}: its saved learning rate {rate!r} is outside this configuration's lr_min {lo!r} to "
+                              f"lr_max {hi!r}; refused (the run would train outside its bounds). Use bounds that hold it")
+
     def _load_trainer(self, weights, optimizer_state, what: str, recorded=None) -> None:
         """Loads a saved training state and checks that the live learning rate is the one saved with it (`recorded`: the
         rate the same checkpoint's trainer state names, which must agree too)."""
@@ -353,6 +369,7 @@ class League:
         if recorded is not None and float(recorded) != saved:
             raise LeagueError(f"{what}: the checkpoint's trainer state says learning rate {float(recorded)!r}, its "
                               f"optimiser state {saved!r}; refused")
+        self._check_bounds(optimizer_state, what)
         self.trainer.load(weights, optimizer_state)
         if callable(getattr(self.trainer, "learner_hparams", None)):
             live = sorted({float(x) for x in self.trainer.learner_hparams()["param_group_lrs"]})
@@ -394,10 +411,19 @@ class League:
             raise LeagueError(f"{meta['path']}: not a rolling checkpoint of the league loop ({payload.get('format')!r})")
         if hist.current() is None:
             hist.start(payload["config_hash"])
-        hist.check(self.config_hash, self.config_override)       # runcfg.ConfigMismatch unless overridden
+        self.segment_changed = hist.current()["config_hash"] != self.config_hash
+        if self.config_override is None:
+            hist.check(self.config_hash)                         # runcfg.ConfigMismatch: refused without an override
         self.resumed_from = meta
         self._load_doc(payload["league"])
         tr = payload["trainer"]
+        self._check_bounds(tr["optimizer"], f"resume from {meta['path']}")
+        if self.segment_changed:
+            path = self._version_path(self.best)
+            opt = versions.load_optimizer_state(path) if versions.optim_path(path).exists() else None
+            if opt is not None:
+                self._check_bounds(opt, f"the best version V{self.best}, which a rollback goes back to")
+        hist.check(self.config_hash, self.config_override)       # the new segment, once the resume is accepted
         guard.assert_finite(tr["weights"], "rolling checkpoint weights")
         guard.assert_finite(tr["optimizer"], "rolling checkpoint optimiser state")
         self._load_trainer(tr["weights"], tr["optimizer"], f"resume from {meta['path']}",
@@ -864,6 +890,22 @@ class _OptState:
 RECORD_FIELDS = ("games", "vs_best", "vs_older", "yardsticks", "rating")
 
 
+def rates_seen(run_dir) -> dict | None:
+    """The learning rates the run's updates trained with (the learner's own log); None without one. Information only."""
+    p = Path(run_dir) / "trainer" / "metrics.jsonl"
+    if not p.exists():
+        return None
+    lrs = []
+    for line in p.read_text().splitlines():
+        try:
+            lr = json.loads(line).get("lr")
+        except ValueError:
+            continue                                     # a line cut short by a kill
+        if isinstance(lr, (int, float)):
+            lrs.append(float(lr))
+    return {"updates": len(lrs), "distinct": len(set(lrs)), "rates": sorted(set(lrs))}
+
+
 def judge_6_8(run_dir, min_promotions: int = 3) -> dict:
     """6.8 on a run folder: at least 3 promotions, each with a complete record; version numbers without gaps or
     duplicates; win rate vs random higher at V3 than at V0; the best's optimiser state on disk after every promotion;
@@ -917,7 +959,7 @@ def judge_6_8(run_dir, min_promotions: int = 3) -> dict:
             "duplicates": dups, "incomplete": incomplete, "v0_random": v0r, "v3_random": v3r,
             "ratings": {r["version"]: r.get("rating") for r in recs},
             "schedule_match": (matched / len(log)) if log else None, "games_logged": len(log),
-            "feed_counts": feed, "checks": len(d["checks"]), "run_time_s": d["run_time_s"]}
+            "feed_counts": feed, "learning_rates": rates_seen(run_dir), "checks": len(d["checks"]), "run_time_s": d["run_time_s"]}
 
 
 # ---------------------------------------------------------------------------------------------- 6.3 and 6.9

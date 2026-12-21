@@ -7,7 +7,7 @@
 
 Reads only files: league.json (Phase 6), metrics/decisions_per_s.jsonl, metrics/losses.jsonl (the learning
 rate and KL of the last update), reports/report-week-*.md, alerts/,
-run-config.json and heartbeat.json. Never starts or stops anything.
+run-config.json and heartbeat.json (and whether its pid is alive). Never starts or stops anything.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vespasian.ops import alerts as alerts_mod
+from vespasian.ops import procs
 from vespasian.verify.thresholds7 import THRESHOLDS
 
 ITEMS = tuple(THRESHOLDS["7.8"]["status_items"])
@@ -45,15 +46,24 @@ def _now(now) -> float:
     return float(now() if callable(now) else now)
 
 
-def _learning_rate(rd: Path, cfg) -> dict | None:
-    """The rate the next update uses and what moved it: the last update's row in the losses series, with the adaptive
-    rule's settings from the configuration. None before the first update."""
+def _learning_rate(rd: Path, cfg, league: dict, hb) -> dict | None:
+    """The rate the next update uses, and the last update's KL and change (which may be older: a rollback or a restart goes
+    back to a saved rate). The last update's own lr_next counts only while the session that logged it is still alive and
+    has updated since the last save; otherwise the next update starts from league.json's trainer rate. None when neither
+    file has a rate."""
     row = _last_line(rd / "metrics" / "losses.jsonl")
-    v = row.get("value") if isinstance(row, dict) else None
-    if not isinstance(v, dict) or v.get("lr_next") is None:
+    row = row if isinstance(row, dict) else {}
+    v = row.get("value") if isinstance(row.get("value"), dict) else {}
+    tr = league.get("trainer") or {}
+    saved, saved_at = tr.get("lr"), int(tr.get("updates") or 0)
+    hb = hb if isinstance(hb, dict) else {}
+    newer = v.get("lr_next") is not None and int(row.get("step") or 0) > saved_at \
+        and row.get("session") == hb.get("session") and procs.alive(hb.get("pid"))
+    lr = v["lr_next"] if newer or saved is None and v.get("lr_next") is not None else saved
+    if lr is None:
         return None
     p = (cfg.get("ppo") if isinstance(cfg, dict) else None) or {}
-    return {"lr": v["lr_next"], "change": v.get("lr_change"), "kl": v.get("approx_kl"),
+    return {"lr": lr, "last_update": row.get("step"), "change": v.get("lr_change"), "kl": v.get("approx_kl"),
             "target_kl": p.get("target_kl"), "lr_min": p.get("lr_min"), "lr_max": p.get("lr_max")}
 
 
@@ -86,7 +96,7 @@ def status(run_dir, now=time.time) -> dict:
         hb = dict(hb, age_s=t_now - float(hb["time"]))
     return {"run_dir": str(rd), "version": best, "rating": rating, "last_gate": last,
             "plateau_count": state.get("consecutive_failures") if state else None,
-            "learning_rate": _learning_rate(rd, cfg),
+            "learning_rate": _learning_rate(rd, cfg, league, hb),
             "rollbacks": state.get("rollbacks") if state else None,
             "throughput": throughput, "weekly_report": reports[-1].name if reports else None,
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
@@ -125,10 +135,13 @@ def render(d: dict) -> str:
                  f"rollbacks: {_fmt(d.get('rollbacks'))}")
     lr = d.get("learning_rate")
     if lr:
-        kl = f"{lr['kl']:.4f}" if isinstance(lr["kl"], (int, float)) else str(lr["kl"])     # "nan" is logged as text
-        lines.append(f"Learning rate: {lr['lr']:.3g} ({lr['change']}); KL {kl}"
-                     + (f" (target {lr['target_kl']:g}); floor {lr['lr_min']:g}, ceiling {lr['lr_max']:g}"
-                        if lr["target_kl"] is not None else ""))
+        lines.append(f"Learning rate, next update: {lr['lr']:.3g}"
+                     + (f" (floor {lr['lr_min']:g}, ceiling {lr['lr_max']:g})" if lr["lr_min"] is not None else ""))
+        if lr["last_update"] is not None:
+            kl = f"{lr['kl']:.4f}" if isinstance(lr["kl"], (int, float)) else str(lr["kl"])     # "nan" is logged as text
+            lines.append(f"  last update {lr['last_update']}: KL {kl}"
+                         + (f" (target {lr['target_kl']:g})" if lr["target_kl"] is not None else "")
+                         + f", rate {lr['change']}")
     else:
         lines.append("Learning rate: none yet")
     lines.append(f"Throughput: {_fmt(tp['decisions_per_s'], '.1f') + ' decisions/s' if tp else 'none yet'}")

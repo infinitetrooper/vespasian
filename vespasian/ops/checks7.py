@@ -14,6 +14,7 @@ process group) or, in the kill matrix, through procs.kill_descendant.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
@@ -156,7 +157,7 @@ def j_7_4(out_dir, *, real_waits: bool = False, record_pid=None) -> list:
 
 # ---------------------------------------------------------------------------------------------- 7.5a
 def j_7_5a(out_dir, run_seed: int, record_pid=None) -> dict:
-    """The nine stops and alerts, one injected case each, through the run command (scripted trainer and player) and
+    """Every stop and alert, one injected case each, through the run command (scripted trainer and player) and
     the supervisor: each writes one alert file, `status` shows it, the stop kinds exit 3 (crash loop: the
     supervisor's exit 5, its stop) and nothing is deleted."""
     from vespasian.ops import status, supervisor
@@ -216,6 +217,17 @@ def j_7_5a(out_dir, run_seed: int, record_pid=None) -> dict:
             ok_more = again == 3 and cases[kind]["nothing_deleted"] and len(after["checks"]) == stopped_at and \
                 len([a for a in _alerts(rd) if a["kind"] == kind]) == 1
         cases[kind]["ok"] = cases[kind]["ok"] and cases[kind]["paused_or_stopped"] and ok_more
+    # a resume that is refused (here: another configuration without an override): exit 3, one alert, nothing changed
+    rd = out / "resume_refused"
+    _scripted(rd, run_seed, 2, max_checks=2)
+    first = _go(rd)
+    cfg = json.loads((rd / "run-config.json").read_text())
+    cfg["ppo"]["entropy_coef"] *= 2
+    _write_cfg(rd, cfg)
+    before, league = _files(rd), (rd / "league.json").read_bytes()
+    judge("resume_refused", rd, _go(rd), 3, True)
+    cases["resume_refused"]["ok"] = cases["resume_refused"]["ok"] and first == 0 and before <= _files(rd) \
+        and (rd / "league.json").read_bytes() == league
     # the crash loop: a run that crashes at once under the real supervisor (its waits recorded, not slept)
     rd = out / "crash_loop"
     _scripted(rd, run_seed, 2, max_checks=1)
@@ -358,7 +370,8 @@ def j_7_7bc(out_dir, run_seed: int) -> list:
         league = json.loads((rd / "league.json").read_text())
         paused = any(e["event"] == "pause" and e["reason"] == kind for e in league["events"])
         refused = _go(rd)
-        same_files = _files(rd) == before
+        new = _files(rd) - before                 # nothing but the refused resume's own alert (added 2026-12-22)
+        same_files = before <= _files(rd) and len(new) == 1 and min(new).startswith("alerts/alert-resume_refused-")
         (rd / "inject" / "disk.json").unlink()
         r = run.Run(rd)
         seq = r.league.resumed_from["seq"]
@@ -401,6 +414,17 @@ def engine_config(run_seed: int, *, formal: bool, k_updates: int, checkpoint_eve
                          max_in_flight=1, batch=128, disk_root="run_dir")
     cfg.update(builds)
     return cfg
+
+
+def rate_missing(d: dict, updates: int) -> list:
+    """7.8b: once updates have happened, `status` must show a real learning rate and KL, not just the label."""
+    if not updates:
+        return []
+    lr = d.get("learning_rate") or {}
+
+    def finite(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    return [f"learning_rate.{k}: {lr.get(k)!r} after {updates} updates" for k in ("lr", "kl") if not finite(lr.get(k))]
 
 
 def _run_cmd(rd: Path, *, max_checks=None, max_seconds=None, witness=False, save_before_gate=None) -> list:
@@ -478,6 +502,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     diffs = resume.compare(witness, resume.fields_of(r.league))
     lost_s = kill_t - float(meta["time"])
     resumed_updates = int((r.league.trainer_state or {}).get("updates", 0))
+    rate = resume.rate_report(cfg["ppo"]["lr"], (r.league.trainer_state or {}).get("lr"))
     code = r.go()
     _record_run_pids(rd, record_pid)
     league = json.loads((rd / "league.json").read_text())
@@ -485,7 +510,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     files = sorted(int(f.stem[1:]) for f in (rd / "versions").glob("V*.pt") if not f.name.endswith(".optim.pt"))
     steps = [x["step"] for x in monitor.read_series(rd, "losses")]
     return {"killed_at_updates": hb.get("updates"), "resumed_from_seq": meta["seq"],
-            "resumed_at_updates": resumed_updates, "field_differences": diffs, "fields": len(T["7.2"]["fields"]),
+            "resumed_at_updates": resumed_updates, "learning_rate": rate, "field_differences": diffs, "fields": len(T["7.2"]["fields"]),
             "work_lost_wall_s": round(lost_s, 2), "interval_s": every_s, "exit_after_resume": code,
             "versions": vs, "version_files": files, "version_gaps_or_duplicates": vs != list(range(len(vs)))
             or files != vs, "loss_steps": [steps[0], steps[-1]] if steps else None,
@@ -629,7 +654,9 @@ def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_
     labels = {"version": "Best version", "rating": "rating:", "last_gate": "Last gate", "plateau_count": "Plateau",
               "learning_rate": "Learning rate", "rollbacks": "rollbacks", "throughput": "Throughput",
               "weekly_report": "Weekly report", "alerts": "Alerts"}
-    missing = [i for i in T["7.8"]["status_items"] if labels[i] not in text]
+    updates = max([int((d.get("heartbeat") or {}).get("updates") or 0),
+                   *[int(x["step"]) for x in monitor.read_series(rd, "losses")]])
+    missing = [i for i in T["7.8"]["status_items"] if labels[i] not in text] + rate_missing(d, updates)
     cli = subprocess.run([PY, "-m", "vespasian.ops.status", str(rd)], cwd=ROOT, capture_output=True, text=True,
                          timeout=120)
     ok_b = (not missing and len(lines) <= T["7.8"]["status_max_lines"] and

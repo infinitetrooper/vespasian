@@ -4,7 +4,7 @@ An alert is one small JSON file in the run's alerts folder. Nothing here prints,
 calls another program: the user finds alerts by running `python -m vespasian.ops.status RUN_DIR`.
 
     FORMAT = "vespasian-alert/1"
-    KINDS / STOPS            the nine alert kinds, and the ones that also stop the run (from thresholds7)
+    KINDS / STOPS            the alert kinds, and the ones that also stop the run (from thresholds7)
     write_alert(alert_dir, kind, message, *, clock=time.time, **data) -> Path
     read_alerts(alert_dir) -> [dict]     newest first; also Phase 6's nan-guard-*.json and draw-rate-alert-*.json
     DiscardMonitor(alert_dir, threshold=0.001, clock=time.time).check(finished, discarded) -> Path | None

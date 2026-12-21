@@ -178,10 +178,12 @@ def test_7_7bc_disk_pause_is_clean_and_resumable(tmp_path, kind, inject):
     league = json.loads((rd / "league.json").read_text())
     assert league["checks"] and len(league["checks"]) < 8
     assert any(e["event"] == "pause" and e["reason"] == kind for e in league["events"])
-    # a restart while still over the limit is refused (exit 3, no new file, no new alert)
+    # a restart while still over the limit is refused (exit 3; the only new file is the refused resume's own
+    # alert, added 2026-12-22)
     assert run.main([str(rd)]) == 3
     assert len([a for a in _alerts(rd) if a["kind"] == kind]) == 1
-    assert _files(rd) == before
+    new = sorted(_files(rd) - before)
+    assert before <= _files(rd) and len(new) == 1 and new[0].startswith("alerts/alert-resume_refused-")
     # the limit cleared: it resumes with every field restored (7.2a's comparison), then finishes
     (rd / "inject" / "disk.json").unlink()
     r = run.Run(rd)
