@@ -68,14 +68,15 @@ PLAN = {
     "5.12d": {"max_search_hits": 0},
     # ---- added during the plan: the Rust-frame path and the learner speed-up ------------------------------
     "5.13": {"decisions": 20_000, "max_differences": 0, "min_pairs": 5_000},
-    # 5.14 at half precision: the orchestrator's second decision of 2026-12-18 (option (a); 5.14 is a check added during
-    # the build, so its marks are not a user decision). The Mac GPU's fp16 backward is not repeatable (the reference
-    # against itself drifts 2.5e-1 to 7.8e-1 in the outputs on the full model), so a GPU fp16 mark is a coin flip. The
-    # half-precision proof is fp16 autocast (float16) on the CPU, full model, fast vs reference at batch 1,024 and 5
-    # updates: every statistic, weight and output exactly equal. GPU full precision stays <= 1e-4 over 20 updates; GPU
-    # half-precision numbers are information only. The earlier noise-floor rule is removed.
-    "5.14": {"updates": 20, "positions": 1000, "tolerance_fp32": 1e-4, "half_device": "cpu", "half_model": "full5",
-             "half_batch": 1024, "half_updates": 5, "half_tolerance": 0.0, "half_gpu": "information_only"},
+    # 5.14 at full precision: user decision 2026-12-22 (docs/decisions.md "5.14 is judged on the CPU"): the Mac's GPU
+    # does not repeat its numbers, so the fp32 proof runs on the CPU, full model, real positions, exactly equal, with the
+    # reference against itself (also exactly equal) and a planted difference (must be caught) in the same check. It
+    # replaces "GPU, 20 updates, <= 1e-4". 5.14 at half precision: the orchestrator's second decision of 2026-12-18:
+    # fp16 autocast (float16) on the CPU, batch 1,024, 5 updates, exactly equal. GPU numbers are information only.
+    "5.14": {"positions": 1000, "fp32_device": "cpu", "fp32_model": "full5", "fp32_batch": 1024, "fp32_updates": 10,
+             "fp32_tolerance": 0.0, "fp32_control_tolerance": 0.0, "fp32_plant_caught": True, "half_device": "cpu",
+             "half_model": "full5", "half_batch": 1024, "half_updates": 5, "half_tolerance": 0.0,
+             "gpu": "information_only"},
     # ---- standing rules -------------------------------------------------------------------------------------
     "c9": {"max_mean_share": 0.5},
     "curves": {"information_only": True},

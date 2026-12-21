@@ -138,12 +138,13 @@ FORMAL = {"positions": T["5.1g"]["positions"], "legal_decisions": T["5.1i"]["dec
           "batch": T["5.2a"]["batch"], "routing": T["5.2b"]["requests"], "onepass": T["5.12a"]["decisions_per_kind"],
           "steps_games": T["5.12b"]["games"], "opp_decisions": T["5.13"]["decisions"],
           "opp_pairs": T["5.13"]["min_pairs"], "s3_s": T["5.3a"]["duration_s"], "s4_s": T["5.4"]["duration_s"],
-          "ppo_updates": T["5.14"]["updates"], "ppo_positions": T["5.14"]["positions"], "ppo_batch": 8192,
+          "ppo_updates": T["5.14"]["fp32_updates"], "ppo_positions": T["5.14"]["positions"],
+          "ppo_batch": T["5.14"]["fp32_batch"],
           "ppo_half_updates": T["5.14"]["half_updates"], "ppo_half_batch": T["5.14"]["half_batch"],
-          "ppo_half_threads": None, "workers": FROZEN["workers"]}
+          "ppo_threads": 2, "workers": FROZEN["workers"]}
 DEV = {"positions": 96, "legal_decisions": 600, "batch": 64, "routing": 3_000, "onepass": 60, "steps_games": 4,
        "opp_decisions": 400, "opp_pairs": 60, "s3_s": 180, "s4_s": 120, "ppo_updates": 3, "ppo_positions": 96,
-       "ppo_batch": 256, "ppo_half_updates": 2, "ppo_half_batch": 128, "ppo_half_threads": DEV_PROCESSES,
+       "ppo_batch": 256, "ppo_half_updates": 2, "ppo_half_batch": 128, "ppo_threads": DEV_PROCESSES,
        "workers": DEV_PROCESSES}
 # Fast tests that start 8 (or 4) game workers: left out of a development call's reg (at most 2 processes while the
 # machine is shared); the formal reg runs them (decisions.md "Phase 5 tests not run here (2-process limit)").
@@ -171,11 +172,6 @@ class UnknownCheck(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def torch_mps() -> bool:
-    import torch
-    return bool(torch.backends.mps.is_available())
 
 
 def _log(msg: str) -> None:
@@ -800,34 +796,35 @@ class Phase5:
         return _res(ok, r, {"decisions": r["decisions"], "pairs": r["pairs"]})
 
     def c_5_14(self):
-        """Fast vs reference trainer on the full model and real Rust-frame positions (decisions.md "Phase 5 B: 5.14 at
-        half precision is proven exact on the CPU"): full precision on the Mac's GPU within 1e-4; fp16 autocast
-        (float16) on the CPU exactly equal; fp16 autocast on the GPU is not judged (information only, not run here:
-        `python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --seeds A,B`)."""
+        """Fast vs reference trainer on the full model and real Rust-frame positions, on the CPU, where numbers repeat,
+        exactly equal: at full precision in the real run's settings, with the reference against itself and a planted
+        difference (user decision 2026-12-22, decisions.md "5.14 is judged on the CPU"), and with fp16 autocast
+        (float16). The Mac's GPU is never used here: its numbers are information only (gpu_command, run by hand)."""
         from vespasian.bench import learner5
         t = T["5.14"]
         strip = lambda r: {k: v for k, v in r.items() if k != "per_update"}   # noqa: E731
-        dev = "mps" if torch_mps() else "cpu"
-        fp32 = learner5.identity(model=t["half_model"], updates=self.n["ppo_updates"],
-                                 batch_size=self.n["ppo_batch"], positions=self.n["ppo_positions"],
-                                 n_outputs=self.n["ppo_positions"], device=dev, amp=False,
-                                 seed=self.seed("5.14:False"))
+        worst = lambda r: max(r["max_stat_diff"], r["max_weight_diff"], r["max_output_diff"])   # noqa: E731
+        fp32 = learner5.identity_fp32(model=t["fp32_model"], updates=self.n["ppo_updates"],
+                                      batch_size=self.n["ppo_batch"], positions=self.n["ppo_positions"],
+                                      n_outputs=self.n["ppo_positions"], seed=self.seed("5.14:False"),
+                                      threads=self.n["ppo_threads"])
+        _log(f"5.14 full precision: {'pass' if fp32['passed'] else 'FAIL'}, largest difference {worst(fp32):g}")
         half = learner5.identity_half(model=t["half_model"], updates=self.n["ppo_half_updates"],
                                       batch_size=self.n["ppo_half_batch"], positions=self.n["ppo_positions"],
                                       n_outputs=self.n["ppo_positions"], seed=self.seed("5.14:True"),
-                                      threads=self.n["ppo_half_threads"])
-        ok_fp32 = bool(fp32["structure_ok"] and fp32["tolerance"] == t["tolerance_fp32"]
-                       and max(fp32["max_stat_diff"], fp32["max_weight_diff"], fp32["max_output_diff"])
-                       <= t["tolerance_fp32"])
+                                      threads=self.n["ppo_threads"])
+        ok_fp32 = bool(fp32["passed"] and fp32["structure_ok"] and fp32["device"] == t["fp32_device"]
+                       and not fp32["amp"] and worst(fp32) <= t["fp32_tolerance"]
+                       and worst(fp32["control"]) <= t["fp32_control_tolerance"]
+                       and fp32["planted"]["caught"] == t["fp32_plant_caught"])
         ok_half = bool(half["structure_ok"] and half["device"] == t["half_device"] and half["amp"]
-                       and max(half["max_stat_diff"], half["max_weight_diff"], half["max_output_diff"])
-                       <= t["half_tolerance"])
-        return _res(ok_fp32 and ok_half and dev == "mps",
-                    {"fp32_gpu": strip(fp32), "half_cpu": strip(half), "fp32_device": dev,
-                     "half_gpu": t["half_gpu"]},
+                       and worst(half) <= t["half_tolerance"])
+        return _res(ok_fp32 and ok_half,
+                    {"fp32_cpu": strip(fp32), "half_cpu": strip(half), "gpu": t["gpu"],
+                     "gpu_command": "python -m vespasian.bench.learner5 identity --model full5 --device mps "
+                                    "--seeds A,B --out DIR"},
                     {"updates_fp32": fp32["updates"], "batch_fp32": fp32["batch_size"],
-                     "updates_half": half["updates"], "batch_half": half["batch_size"]},
-                    note=None if dev == "mps" else "no Mac GPU: the fp32 half of 5.14 must run on the GPU")
+                     "updates_half": half["updates"], "batch_half": half["batch_size"]})
 
     # ---- reg
     def c_reg(self):

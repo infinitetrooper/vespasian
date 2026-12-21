@@ -353,7 +353,8 @@ PACK_SMALL_GPU = False
 # n - 1 instead (a real row, so every value stays finite), and whatever it writes for a padding entry goes to an
 # extra row n (or a discard bucket) that nothing reads: no output, loss or gradient changes (each padding row's
 # gradient is exactly zero; only the order of float sums may differ). On the CPU nothing is padded (shapes cost
-# nothing there; the padding rows would): PAD_ON_CPU is for tests only.
+# nothing there; the padding rows would): PAD_ON_CPU is for tests
+# and check 5.14's full-precision proof (vespasian.bench.learner5.identity_fp32).
 FIXED_SHAPES = True
 PAD_ON_CPU = False
 PAD_GRID = 64

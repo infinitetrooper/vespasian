@@ -11,7 +11,7 @@ Contract (vespasian/train/ppo5.py):
         precision (fp16 autocast only when amp=True [B6]). Changes that alter learning are options for the user, not
         built (docs/verification/phase-5.md, "Learner speed-up").
     The fast tests use Phase 2's ThinNet and synthetic batches (model-independent); the identity proof on the full
-    model and real positions is vespasian.bench.learner5.identity (5.14).
+    model and real positions is vespasian.bench.learner5.identity_fp32 and identity_half (5.14).
 """
 from __future__ import annotations
 
@@ -101,22 +101,130 @@ def test_learner_bench_and_identity_harness_smoke(tmp_path):
     assert ident["passed"] and ident["max_weight_diff"] <= 1e-6 and ident["updates"] == 2
 
 
-# ---- 5.14 at half precision: exact on the CPU (orchestrator's second decision 2026-12-18, option (a)) ---------------
-# The earlier noise-floor rule (fast vs reference <= 2 x the GPU's own drift) is removed: on the full model the Mac GPU's
-# fp16 backward drifts 2.5e-1 to 7.8e-1 in the outputs against itself, so any GPU fp16 mark is a coin flip. The proof of
-# "same maths" at half precision is now fp16 autocast (float16) on the CPU, which repeats exactly: difference 0.
-def test_half_precision_marks_are_exact_on_the_cpu_and_information_only_on_the_gpu():
-    from vespasian.bench import learner5
+# ---- 5.14 at full precision: exact on the CPU (user decision 2026-12-22) ----------------------------------------------
+# The Mac's GPU does not repeat its numbers and training amplifies the difference (the reference against itself: 0.208
+# in the statistics after 8 updates), so the fp32 proof is judged on the CPU, where numbers repeat, at difference 0.
+_THIN = dict(model="thin", width=32, updates=2, batch_size=1024, seed=SEED_PPO5, n_outputs=64, threads=1)
+_THIN_SMALL = {**_THIN, "updates": 1, "batch_size": 512}
 
+
+def test_every_cpu_mark_is_exact_and_no_gpu_run_has_a_mark():
+    from vespasian.bench import learner5
+    from vespasian.verify.thresholds5 import THRESHOLDS
+
+    t = THRESHOLDS["5.14"]
+    assert learner5.FP32_TOLERANCE == t["fp32_tolerance"] == 0.0 and learner5.FP32_DEVICE == t["fp32_device"] == "cpu"
+    assert learner5.FP32_MODEL == t["fp32_model"] == "full5"
+    assert learner5.FP32_BATCH == t["fp32_batch"] and learner5.FP32_UPDATES == t["fp32_updates"]
     assert learner5.HALF_TOLERANCE == 0.0 and learner5.HALF_DEVICE == "cpu" and learner5.HALF_MODEL == "full5"
-    assert learner5.HALF_BATCH == 1024 and learner5.HALF_UPDATES == 5 and learner5.TOL_FP32 == 1e-4
-    assert learner5.tolerance_for("cpu", amp=True) == 0.0
+    assert learner5.HALF_BATCH == 1024 and learner5.HALF_UPDATES == 5
+    assert learner5.tolerance_for("cpu", amp=True) == 0.0 and learner5.tolerance_for("cpu", amp=False) == 0.0
     assert learner5.tolerance_for("mps", amp=True) is None          # information only, no pass mark
-    assert learner5.tolerance_for("mps", amp=False) == 1e-4
-    assert learner5.tolerance_for("cpu", amp=False) == 1e-4
+    assert learner5.tolerance_for("mps", amp=False) is None
     assert not hasattr(learner5, "half_rule")                       # the noise-floor pass rule is gone
 
 
+def test_the_fp32_proof_trains_with_the_real_runs_settings():
+    import json
+
+    from vespasian.bench import learner5
+
+    c = json.loads((learner5.ROOT / "config" / "final-run-config.json").read_text())["config"]
+    assert c["trainer"]["amp"] is False and c["trainer"]["compile"] is False and c["trainer"]["learner"] == "fast"
+    assert learner5.REAL_MENU == {k: c["ppo"][k] for k in learner5.REAL_MENU}
+    assert set(learner5.REAL_MENU) == {"lr", "entropy_coef", "gae_lambda", "lr_schedule", "target_kl", "lr_min",
+                                       "lr_max"}
+
+
+def test_identity_fp32_is_exact_with_its_control_and_catches_the_planted_difference():
+    from vespasian.bench import learner5
+    from vespasian.model5 import net
+
+    r = learner5.identity_fp32(**_THIN)
+    assert r["passed"] is True and r["tolerance"] == 0.0 and r["device"] == "cpu" and r["amp"] is False
+    assert r["max_stat_diff"] == r["max_weight_diff"] == r["max_output_diff"] == 0.0
+    c, p = r["control"], r["planted"]
+    assert c["exact"] and c["max_stat_diff"] == c["max_weight_diff"] == c["max_output_diff"] == 0.0
+    assert p["caught"] and p["max_weight_diff"] > 0.0 and p["max_output_diff"] > 0.0
+    assert r["fixed_shapes"] is True and r["foreach_adam"] is True and r["threads"] == 1
+    assert r["skipped_updates"] == 0 and r["weights_moved"] > 0.0
+    assert net.PAD_ON_CPU is False                                  # the padding switch is put back
+
+
+@pytest.mark.parametrize("broken", ["fast", "reference", "planted"])
+def test_identity_fp32_fails_when_any_of_its_three_comparisons_goes_wrong(monkeypatch, broken):
+    """fast: the fast trainer differs by one part in a million. reference: the reference does not repeat itself (each
+    new reference trainer differs). planted: the planted difference is missing, so the check could not have failed."""
+    from vespasian.bench import learner5
+
+    real, made = learner5._trainer, []
+
+    def trainer(name, *a):
+        t = real("fast" if name == "planted" and broken == "planted" else name, *a)
+        made.append(name)
+        if name == broken and broken != "planted":
+            t.set_lr(t.current_lr() * (1 + 1e-6 * made.count(name)))
+        return t
+
+    monkeypatch.setattr(learner5, "_trainer", trainer)
+    assert learner5.identity_fp32(**_THIN_SMALL)["passed"] is False
+
+
+def test_identity_does_not_pass_when_nothing_was_trained_or_numbers_are_not_finite(monkeypatch):
+    from vespasian.bench import learner5
+
+    assert learner5._weights_diff({"w": torch.tensor([float("nan")])}, {"w": torch.tensor([1.0])})[0] == float("inf")
+    real = learner5._Data.rollout
+
+    def nan_rollout(self, k):
+        ro = copy.deepcopy(real(self, k))
+        ro.returns[0] = float("nan")
+        return ro
+
+    monkeypatch.setattr(learner5._Data, "rollout", nan_rollout)     # the guard skips every update: weights never move
+    r = learner5.identity_fp32(**_THIN_SMALL)
+    assert r["passed"] is False and r["skipped_updates"] == 1 and r["weights_moved"] == 0.0
+
+
+def test_grouped_adam_the_gpus_choice_is_bit_for_bit_the_loop_on_the_cpu():
+    """The fast trainer picks foreach Adam only on the Mac's GPU; 5.14 runs that same kernel choice on the CPU."""
+    shapes = [(300, 200), (200,), (64, 64, 3), (5,)]
+    out = []
+    for foreach in (None, True):
+        g = torch.Generator().manual_seed(SEED_PPO5)
+        ps = [torch.nn.Parameter(torch.randn(s, generator=g)) for s in shapes]
+        opt = torch.optim.Adam(ps, lr=3e-4, foreach=foreach)
+        for _ in range(20):
+            for p in ps:
+                p.grad = torch.randn(p.shape, generator=g) * 3
+            opt.step()
+        out.append([p.detach() for p in ps])
+    assert all(torch.equal(x, y) for x, y in zip(*out))
+
+
+def test_verify_judges_5_14_on_the_cpu_and_never_calls_the_gpu(monkeypatch, tmp_path):
+    from vespasian.bench import learner5
+    from vespasian.verify import phase5
+
+    zero = {"structure_ok": True, "tolerance": 0.0, "max_stat_diff": 0.0, "max_weight_diff": 0.0,
+            "max_output_diff": 0.0, "device": "cpu", "updates": 1, "batch_size": 1, "per_update": []}
+    fp32 = {**zero, "passed": True, "amp": False, "control": zero, "planted": {"caught": True}}
+    monkeypatch.setattr(learner5, "identity_fp32", lambda **k: dict(fp32))
+    monkeypatch.setattr(learner5, "identity_half", lambda **k: {**zero, "passed": True, "amp": True})
+    monkeypatch.setattr(learner5, "gpu_info", lambda *a, **k: pytest.fail("5.14 must not run the GPU"))
+    p5 = phase5.Phase5(tmp_path, 1, False)
+    r = p5.c_5_14()
+    assert r["ok"] and r["measured"]["gpu"] == "information_only" and "--device mps" in r["measured"]["gpu_command"]
+    for bad in ({"passed": False}, {"max_weight_diff": 1e-12}, {"device": "mps"}, {"amp": True},
+                {"control": {**zero, "max_stat_diff": 1e-12}}, {"planted": {"caught": False}}):
+        monkeypatch.setattr(learner5, "identity_fp32", lambda **k: {**fp32, **bad})
+        assert not p5.c_5_14()["ok"], bad
+
+
+# ---- 5.14 at half precision: exact on the CPU (orchestrator's second decision 2026-12-18, option (a)) ---------------
+# The earlier noise-floor rule (fast vs reference <= 2 x the GPU's own drift) is removed: on the full model the Mac GPU's
+# fp16 backward drifts 2.5e-1 to 7.8e-1 in the outputs against itself, so any GPU fp16 mark is a coin flip. The proof of
+# "same maths" at half precision is fp16 autocast (float16) on the CPU, which repeats exactly: difference 0.
 def test_identity_half_is_cpu_fp16_and_passes_only_on_exact_equality(monkeypatch):
     """identity_half runs identity on the CPU with fp16 autocast and judges it at tolerance 0: any non-zero difference
     (here a fast trainer whose learning rate is nudged by one part in a million) fails."""
@@ -142,14 +250,15 @@ def test_identity_half_is_cpu_fp16_and_passes_only_on_exact_equality(monkeypatch
     assert r["passed"] is False and r["max_weight_diff"] > 0.0
 
 
-def test_gpu_half_precision_numbers_are_information_only():
-    """half_gpu_info measures fast vs reference beside reference vs reference on each seed (same data per seed) and
-    never gives a verdict. Smoke on the CPU with the thin model (the real numbers come from the Mac's GPU)."""
+@pytest.mark.parametrize("amp", [False, True])
+def test_gpu_numbers_are_information_only(amp):
+    """gpu_info measures fast vs reference beside reference vs reference on each seed (same data per seed) and never
+    gives a verdict. Smoke on the CPU with the thin model (the real numbers come from the Mac's GPU)."""
     from vespasian.bench import learner5
 
-    r = learner5.half_gpu_info(seeds=(SEED_PPO5, SEED_PPO5 + 1), model="thin", width=32, updates=2, batch_size=1024,
-                               device="cpu", n_outputs=64)
-    assert r["passed"] is None and r["information_only"] is True and r["amp"] is True
+    r = learner5.gpu_info(seeds=(SEED_PPO5, SEED_PPO5 + 1), model="thin", width=32, updates=2, batch_size=1024,
+                          device="cpu", n_outputs=64, amp=amp)
+    assert r["passed"] is None and r["information_only"] is True and r["amp"] is amp
     assert [row["seed"] for row in r["per_seed"]] == [SEED_PPO5, SEED_PPO5 + 1]
     for row in r["per_seed"]:
         assert set(row["fast_vs_reference"]) == set(row["reference_vs_reference"]) == {"stat", "weight", "output"}
