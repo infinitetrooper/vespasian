@@ -5,7 +5,7 @@ benchmark itself (docs/verification/phase-5.md).
                                               "why", "mark"}
         samples: [{"t", "decisions", "rss_total_gb"}], one every minute over the measured window (memory: every process
         of the run, reading 10). decisions_per_s = the decisions over the whole window / the window's length.
-        passed = window >= duration_s and decisions_per_s >= 0.70 x e0 and every sample < 12 GB and growth < 5%, where
+        passed = window >= duration_s and decisions_per_s >= 214 (5.3a, user decision 2026-12-21) and every sample < 12 GB and growth < 5%, where
         growth = (last sample's memory / the memory of the sample 20 minutes before it) - 1 (the latest sample taken at
         or before last t - 20 minutes; the first sample when the window is shorter).
     judge_5_4(metrics, shapes) -> {"finite", "same_shapes", "updates", "passed", "bad_losses", "bad_shapes"}
@@ -45,7 +45,7 @@ GB = 1024 ** 3
 # ------------------------------------------------------------------------------------------------- judging
 def judge_5_3(samples, *, e0: float, duration_s: float) -> dict:
     th3a, th3b = T["5.3a"], T["5.3b"]
-    mark = th3a["fraction"] * float(e0)
+    mark = float(th3a["min_decisions_per_s"])          # e0 kept in the signature; unused since 2026-12-21
     why = []
     if len(samples) < 2:
         return {"decisions_per_s": None, "peak_memory_gb": None, "growth": None, "window_s": 0.0, "passed": False,
@@ -63,7 +63,7 @@ def judge_5_3(samples, *, e0: float, duration_s: float) -> dict:
     if window + 1e-6 < duration_s:
         why.append(f"window {window:.0f} s < {duration_s:.0f} s")
     if not dps >= mark:
-        why.append(f"{dps:.1f} decisions/s < {mark:.2f} (0.70 x E0)")
+        why.append(f"{dps:.1f} decisions/s < {mark:.2f} (5.3a)")
     if not all(m < th3b["max_memory_gb"] for m in mem):
         why.append(f"memory {peak:.2f} GB reached the {th3b['max_memory_gb']} GB mark")
     if not growth < th3b["max_growth"]:

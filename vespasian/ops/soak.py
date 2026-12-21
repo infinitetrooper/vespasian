@@ -122,8 +122,8 @@ def judge_9_2(samples, kills, *, hour_s: float = 3600, hours: float = 8, e0: flo
     low = [x["hour"] for x in hs if x["rate"] is None or x["rate"] < M["any_hour_vs_baseline"] * base]
     if low:
         failed.append(f"hour_below_{M['any_hour_vs_baseline']}_of_hour_{M['baseline_hour']}: {low}")
-    if base < M["baseline_vs_e0"] * e0:
-        failed.append(f"hour_{M['baseline_hour']}_below_{M['baseline_vs_e0']}_of_e0")
+    if base < M["baseline_min_decisions_per_s"]:
+        failed.append(f"hour_{M['baseline_hour']}_below_{M['baseline_min_decisions_per_s']:g}_decisions_per_s")
     return _res(failed, hours=hs, baseline=base, final=final, e0=e0,
                 ratios={x["hour"]: (x["rate"] / base if x["rate"] is not None else None) for x in hs},
                 reading="decisions per second of training time (gate checks and planned restarts left out); "

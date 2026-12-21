@@ -42,12 +42,13 @@ def test_a_mild_slowdown_within_the_marks_passes():
     assert soak.judge_9_2(s["samples"], s["kills"], hour_s=3600, hours=8, e0=E0)["ok"]
 
 
-def test_hour_two_must_reach_seventy_percent_of_e0():
+def test_hour_two_must_reach_the_5_3a_rate():
     from vespasian.ops import soak
 
-    s = synth9.soak(rate=0.69 * E0)
+    s = synth9.soak(rate=213.0)
     r = soak.judge_9_2(s["samples"], s["kills"], hour_s=3600, hours=8, e0=E0)
-    assert not r["ok"] and any("e0" in f for f in r["failed"])
+    assert not r["ok"] and any("214" in f for f in r["failed"])
+    assert soak.judge_9_2(synth9.soak(rate=215.0)["samples"], [], hour_s=3600, hours=8, e0=E0)["ok"]
 
 
 def test_stale_heartbeats_while_the_run_is_down_are_not_training_time():

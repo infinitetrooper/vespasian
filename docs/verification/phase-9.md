@@ -18,7 +18,7 @@ the final configuration is fixed with its hash, and the launch command is checke
 | Check | Pass mark | Judged from |
 |---|---|---|
 | 9.1 Stays up | 0 unrecovered failures; unplanned restarts ≤ 2, each explained; every not-a-number trigger explained | supervisor.jsonl, kills.jsonl, soak/explanations.json |
-| 9.2 Throughput holds | final hour ≥ 85% of hour 2; no hour < 75% of hour 2; hour 2 ≥ 0.70 × E₀ (651.6) | samples.jsonl: training-time decisions/s |
+| 9.2 Throughput holds | final hour ≥ 85% of hour 2; no hour < 75% of hour 2; hour 2 ≥ 214 decisions/s, the 5.3a bar (user decision 2026-12-21; was 0.70 × E₀ = 456.12) | samples.jsonl: training-time decisions/s |
 | 9.3 No memory leak | slope over the last 6 h < 50 MB/h; peak < 12 GB; swap growth < 1 GB; never "critical" | samples.jsonl: per-process RSS, swap, pressure |
 | 9.4 Heat | thermal reading every minute; minimum speed limit recorded; pass by 9.2 | samples.jsonl: thermal |
 | 9.5 Disk | growth within ±25% of 7.7d; 30-day projection < 25 GB | samples.jsonl: run folder size; Phase 7's 7.7d (`--rejudge --only 9.5`) |

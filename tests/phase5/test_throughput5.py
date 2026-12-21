@@ -29,14 +29,14 @@ def _samples(rate, minutes, mem0=6.0, growth_per_min=0.0):
 def test_judge_5_3_passes_at_the_mark():
     from vespasian.bench.throughput5 import judge_5_3
 
-    r = judge_5_3(_samples(457.0, 30), e0=651.6, duration_s=1800)
-    assert r["passed"] and r["decisions_per_s"] == pytest.approx(457.0, rel=1e-3)
+    r = judge_5_3(_samples(215.0, 30), e0=651.6, duration_s=1800)
+    assert r["passed"] and r["decisions_per_s"] == pytest.approx(215.0, rel=1e-3)
 
 
 def test_judge_5_3_fails_slow_heavy_growing_or_short():
     from vespasian.bench.throughput5 import judge_5_3
 
-    assert not judge_5_3(_samples(455.0, 30), e0=651.6, duration_s=1800)["passed"]
+    assert not judge_5_3(_samples(213.0, 30), e0=651.6, duration_s=1800)["passed"]
     assert not judge_5_3(_samples(500.0, 30, mem0=12.1), e0=651.6, duration_s=1800)["passed"]
     g = math.exp(math.log(1.06) / 20) - 1  # 6% over the last 20 minutes
     assert not judge_5_3(_samples(500.0, 30, growth_per_min=g), e0=651.6, duration_s=1800)["passed"]

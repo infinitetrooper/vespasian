@@ -9,7 +9,7 @@ MB, GB = 10**6, 10**9
 PLAN = {
     "soak": {"hours": 8, "sample_every_s": 60, "attempts": 3},
     "9.1": {"max_unrecovered": 0, "max_unplanned_restarts": 2, "planned_restart_within_s": 120},
-    "9.2": {"baseline_hour": 2, "final_vs_baseline": 0.85, "any_hour_vs_baseline": 0.75, "baseline_vs_e0": 0.70},
+    "9.2": {"baseline_hour": 2, "final_vs_baseline": 0.85, "any_hour_vs_baseline": 0.75, "baseline_min_decisions_per_s": 214.0},
     "9.3": {"window_last_hours": 6, "max_slope_bytes_per_hour": 50 * MB, "max_peak_bytes": 12 * GB,
             "max_swap_growth_bytes": 1 * GB, "never_pressure": "critical", "settle_s": 900},
     "9.4": {"max_gap_s": 120},

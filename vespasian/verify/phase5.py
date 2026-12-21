@@ -85,7 +85,7 @@ CHECKS = (
     ("5.1i", "Legal index rule on real Rust frames: legal choice i is option row i"),
     ("5.2a", "A position's output alone equals its output in a batch of 512"),
     ("5.2b", "No reply to the wrong game: requests through the real bridge, 0 wrong/crossed/duplicated/lost"),
-    ("5.3a", "Sustained 30 minutes with the learner running: decisions per second >= 0.70 x E0"),
+    ("5.3a", "Sustained 30 minutes with the learner running: decisions per second >= 214"),
     ("5.3b", "Memory < 12 GB at every sample and flat (< 5% over the last 20 minutes)"),
     ("5.3c", "The run used 8 workers, TCP loopback, full load and 2 PPO passes"),
     ("5.4", "10-minute training run with rules closed: finite losses, an update, unchanged shapes"),

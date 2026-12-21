@@ -43,7 +43,9 @@ THRESHOLDS = MappingProxyType({
     "5.2a": _ro({"positions": 1000, "batch": 512, "tolerance_fp32": 1e-4, "tolerance_half": 1e-2}),
     "5.2b": _ro({"requests": 1_000_000, "max_wrong": 0, "max_crosswired": 0, "max_duplicated": 0, "max_lost": 0}),
     # ---- 5.3 end-to-end speed (Sonnet runs it; quiet machine only) -------------------------------------------
-    "5.3a": _ro({"duration_s": 1800, "e0": _E0, "fraction": 0.70, "min_decisions_per_s": 0.70 * _E0}),
+    # user decision 2026-12-21: the measured sustained rate on this laptop (fixed shapes, fp32, hot, 30 min: 213.7;
+    # 15 min: 218.4), replacing 0.70 x E0 = 456.12. docs/decisions.md "5.3a target lowered to the measured rate".
+    "5.3a": _ro({"duration_s": 1800, "min_decisions_per_s": 214.0}),
     "5.3b": _ro({"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200}),
     "5.3c": _ro({k: FROZEN[k] for k in ("workers", "transport", "operating_point", "ppo_passes")}),
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------------

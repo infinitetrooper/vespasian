@@ -32,7 +32,7 @@ PLAN = {
     "5.2a": {"positions": 1000, "batch": 512, "tolerance_fp32": 1e-4, "tolerance_half": 1e-2},
     "5.2b": {"requests": 1_000_000, "max_wrong": 0, "max_crosswired": 0, "max_duplicated": 0, "max_lost": 0},
     # ---- 5.3 end-to-end speed (Sonnet runs it) ----------------------------------------------------------
-    "5.3a": {"duration_s": 1800, "e0": 651.6, "fraction": 0.70, "min_decisions_per_s": 456.12},
+    "5.3a": {"duration_s": 1800, "min_decisions_per_s": 214.0},     # user decision 2026-12-21 (was 0.70 x E0 = 456.12)
     "5.3b": {"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200},
     "5.3c": {"workers": 8, "transport": "tcp-loopback", "operating_point": "full-load", "ppo_passes": 2},
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------
@@ -103,8 +103,7 @@ def test_frozen_settings_come_from_config():
 
     for k in ("format_id", "showdown_commit", "workers", "transport", "operating_point", "ppo_passes"):
         assert THRESHOLDS["5.0a"][k] == FROZEN[k], k
-    assert THRESHOLDS["5.3a"]["e0"] == FROZEN["e0"]
-    assert abs(THRESHOLDS["5.3a"]["min_decisions_per_s"] - 0.70 * FROZEN["e0"]) < 1e-9
+    assert THRESHOLDS["5.3a"]["min_decisions_per_s"] == 214.0      # measured sustained rate, user decision 2026-12-21
     assert THRESHOLDS["5.3c"]["workers"] == FROZEN["workers"]
 
 
