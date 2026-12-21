@@ -1,0 +1,750 @@
+{
+ "what": "focused Illusion re-check of the 2026-12-20/21 leak fix (user decision 2026-12-21, option C)",
+ "run_seed": 8928286252411690740,
+ "seed_prefix": "illusion3:",
+ "seeds_checked_against": 5731,
+ "counts": {
+  "games": 60,
+  "points": 400,
+  "processes": 4,
+  "narrow_per_shard": 15
+ },
+ "build": {
+  "source_hash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+  "addon": "calc/target/release/vespasian_calc.node",
+  "addon_hash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+  "planted_addon": "calc/target/release/vespasian_calc_planted.node",
+  "planted_hash": "c13e7a033fc2de05f801ccd30d9df369e48f729feacd232d6d8dc48e2e184d60",
+  "planted_expected": "c13e7a033fc2de05f801ccd30d9df369e48f729feacd232d6d8dc48e2e184d60"
+ },
+ "git": {
+  "head": "c3032d5626354a1d756454d569ca78429180735d",
+  "branch": "wip/illusion-check",
+  "dirty": true,
+  "status_lines": 1
+ },
+ "node": "Akhils-MacBook-Air-M1.local",
+ "started": "2026-12-21T16:24:35+00:00",
+ "marks": {
+  "coverage": {
+   "title": "Every game holds an Illusion user (narrowing and state runs)",
+   "status": "pass",
+   "seconds": 3038.9,
+   "ok": true,
+   "measured": {
+    "narrow": {
+     "games": 60,
+     "illusion": {
+      "teams": {
+       "pairs": 60,
+       "forcedP1": 32,
+       "forcedP2": 28,
+       "bothSides": 3,
+       "rawDraws": 16285,
+       "rawWithIllusion": 868
+      },
+      "forcedTeams": {
+       "teamsBuilt": 60,
+       "teamsRejected": 808,
+       "draws": 868,
+       "mons": 360,
+       "unusual": 35,
+       "spreadRedraws": 0,
+       "noUsageSpread": 0,
+       "rejectReasons": {
+        "You are limited to 1 of each item by Item Clause.": 808
+       }
+      },
+      "events": {
+       "games": 60,
+       "sides": 61,
+       "tookField": 61,
+       "disguisedSwitchIns": 58,
+       "broken": 54,
+       "shownAsItself": 58,
+       "disguisedFaints": 2,
+       "shownBack": 1,
+       "gamesWithDisguisedSwitchIn": 51,
+       "gamesWithBroken": 52,
+       "gamesWithDisguisedFaint": 2,
+       "gamesWithShownBack": 1
+      }
+     }
+    },
+    "state": {
+     "games": 26,
+     "points": 400,
+     "illusion_side_reads": 408,
+     "illusion": {
+      "teams": {
+       "pairs": 98,
+       "forcedP1": 50,
+       "forcedP2": 48,
+       "bothSides": 2,
+       "rawDraws": 21782,
+       "rawWithIllusion": 1137
+      },
+      "events": {
+       "games": 26,
+       "sides": 27,
+       "tookField": 26,
+       "disguisedSwitchIns": 26,
+       "broken": 19,
+       "shownAsItself": 21,
+       "disguisedFaints": 0,
+       "shownBack": 0,
+       "gamesWithDisguisedSwitchIn": 22,
+       "gamesWithBroken": 19,
+       "gamesWithDisguisedFaint": 0,
+       "gamesWithShownBack": 0
+      }
+     }
+    }
+   },
+   "counts": {
+    "games": 60
+   },
+   "artifacts": {}
+  },
+  "3.10b": {
+   "title": "Probabilities in [0, 1], consistent with ranges, recomputed independently",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "probabilities": {
+     "compared": 4322,
+     "mismatches": 0,
+     "notComputed": 552
+    },
+    "independent_recompute": {
+     "records": 4322,
+     "by_statement": {
+      "certain_ko": 1079,
+      "possible_ko": 1079,
+      "faster": 1082,
+      "slower": 1082
+     },
+     "mismatches": 0,
+     "examples": [],
+     "passed": true
+    },
+    "needed": 1
+   },
+   "counts": {
+    "probabilities": 4322
+   },
+   "artifacts": {}
+  },
+  "3.11a": {
+   "title": "The true spread's bucket is never ruled out",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "games": 60,
+    "observations": 2909,
+    "hits": 1628,
+    "orders": 1281,
+    "truth_checked": 2411,
+    "truth_ruled_out": 0,
+    "order_skipped": 327,
+    "order_excluded": 2,
+    "hit_skipped": {},
+    "no_row": 0,
+    "errors": 0,
+    "error_examples": [],
+    "needed": 60,
+    "examples": []
+   },
+   "counts": {
+    "games": 60,
+    "observations": 2909
+   },
+   "artifacts": {}
+  },
+  "3.11b": {
+   "title": "Unusual spreads: the guaranteed range contains the truth",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "unusual": {
+     "checked": 214,
+     "notContained": 0
+    },
+    "unusual_observations": 498,
+    "examples": []
+   },
+   "counts": {
+    "checked": 214
+   },
+   "artifacts": {}
+  },
+  "3.11c": {
+   "title": "Contradicted buckets reset to the usage prior",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "resets": {
+     "events": 0,
+     "nonFinite": 0,
+     "empty": 0,
+     "notPrior": 0
+    }
+   },
+   "counts": {
+    "events": 0
+   },
+   "artifacts": {}
+  },
+  "3.11f": {
+   "title": "Narrowing never changes the guaranteed range",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "range_changed": 0,
+    "hits": 1628,
+    "ranges": {
+     "samples": 1093,
+     "notContained": 0,
+     "notComputed": 535,
+     "medianWidth": 43
+    },
+    "examples": []
+   },
+   "counts": {
+    "hits": 1628
+   },
+   "artifacts": {}
+  },
+  "3.11g": {
+   "title": "Average buckets remaining by turn (information only)",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "info_only": true,
+    "buckets_by_turn": {
+     "2": 15.654166666666667,
+     "3": 15.398611111111112,
+     "4": 15.198827561327562,
+     "5": 15.00717742905243,
+     "6": 15.01653439153439,
+     "7": 14.729538690476193,
+     "8": 14.7547123015873,
+     "9": 14.736111111111112,
+     "10": 14.339583333333334,
+     "11": 14.364583333333334,
+     "12": 14.072916666666666,
+     "13": 13.76388888888889,
+     "14": 14.055555555555555,
+     "15": 14.0,
+     "16": 12.916666666666668,
+     "17": 12.916666666666668
+    }
+   },
+   "counts": {
+    "turns": 16
+   },
+   "artifacts": {}
+  },
+  "3.16a-real": {
+   "title": "Bucket damage and Speed equal the reference with that spread (real-game part of 3.16a)",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "bucket_values": {
+     "compared": 22309,
+     "mismatches": 0,
+     "notComputed": 8649
+    },
+    "speed_values": {
+     "compared": 23446,
+     "mismatches": 0,
+     "notComputed": 3959
+    },
+    "examples": {
+     "bucketValues": [],
+     "speedValues": []
+    }
+   },
+   "counts": {
+    "bucket_values": 22309,
+    "speed_values": 23446
+   },
+   "artifacts": {}
+  },
+  "3.16b": {
+   "title": "Every probability equals the independent recompute (1e-6)",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "independent_recompute": {
+     "records": 4322,
+     "by_statement": {
+      "certain_ko": 1079,
+      "possible_ko": 1079,
+      "faster": 1082,
+      "slower": 1082
+     },
+     "mismatches": 0,
+     "examples": [],
+     "passed": true
+    },
+    "harness_probabilities": {
+     "compared": 4322,
+     "mismatches": 0,
+     "notComputed": 552
+    }
+   },
+   "counts": {
+    "records": 4322
+   },
+   "artifacts": {}
+  },
+  "3.16c": {
+   "title": "Ruled-out buckets equal those ruled out with the reference's values",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "games": 60,
+    "hits_compared": 1628,
+    "hit_mismatches": 0,
+    "hit_not_computed": 266,
+    "reference_evaluations": 108553,
+    "other_random": 0,
+    "other_random_computed": 0,
+    "orders": {
+     "compared": 1281,
+     "mismatches": 0,
+     "notComputed": 53
+    },
+    "order_priorities": {
+     "compared": 16832,
+     "mismatches": 0
+    },
+    "needed": 60,
+    "examples": {
+     "refMismatch": [],
+     "orderRef": [],
+     "orderPriority": [],
+     "refOtherRandom": []
+    }
+   },
+   "counts": {
+    "games": 60,
+    "hits": 1628,
+    "orders": 1281
+   },
+   "artifacts": {}
+  },
+  "3.15a": {
+   "title": "The input equals the battle field by field (Illusion positions, and every scenario state)",
+   "status": "pass",
+   "seconds": 99.1,
+   "ok": true,
+   "measured": {
+    "points": 400,
+    "bySeat": {
+     "p1": 198,
+     "p2": 202
+    },
+    "byKind": {
+     "preview": 51,
+     "move": 296,
+     "switch": 53
+    },
+    "fieldMismatches": 0,
+    "packMismatches": 0,
+    "readerChanged": 0,
+    "errors": 0,
+    "examples": [],
+    "scenario_states": 859,
+    "scenario_state_mismatches": [],
+    "scenario_input_drift": []
+   },
+   "counts": {
+    "points": 400,
+    "scenario_states": 859
+   },
+   "artifacts": {}
+  },
+  "3.15b": {
+   "title": "A battle rebuilt from the input gives the same reference values (existing Illusion exclusions)",
+   "status": "pass",
+   "seconds": 0.0,
+   "ok": true,
+   "measured": {
+    "positions": 243,
+    "pairs": 4838,
+    "mismatches": 0,
+    "rereadMismatches": 0,
+    "unsupported": 0,
+    "excludedIllusion": 106,
+    "excludedIllusionFaint": 0
+   },
+   "counts": {
+    "pairs": 4838
+   },
+   "artifacts": {}
+  },
+  "units": {
+   "title": "The scripted Illusion cases (unit tests)",
+   "status": "pass",
+   "seconds": 256.9,
+   "ok": true,
+   "measured": {
+    "whole_files": {
+     "command": "node --test --test-reporter=tap --test-name-pattern=. engine/test/calc_hidden_leaks.test.js engine/test/calc_illusion_copies.test.js engine/test/illusion_teams.test.js",
+     "returncode": 0,
+     "tests": 43,
+     "pass": 43,
+     "fail": 0,
+     "passed": [
+      "8.4c leak (1): a disguised Illusion user's own entry is its sheet entry, never its real state",
+      "8.4c leak (1): an Illusion user that left the field still disguised stays its sheet entry",
+      "8.4c leak (1): once Illusion ends the entry is read from the Pok\u00e9mon, as before",
+      "8.4c leak (1): an Illusion user that fainted disguised shows the imitated Pok\u00e9mon fainting; the marker stays on",
+      "8.4c leak (1) hunt r1: the imitated Pok\u00e9mon coming back after a disguised faint is read from itself; the Illusion user is shown fainted",
+      "8.4c leak (1) hunt r1: 3.15b rebuilds the position after the imitated Pok\u00e9mon came back (no UnsupportedInput)",
+      "8.4c leak (1) hunt r1: the 3.15a checker refuses the old reading after the imitated Pok\u00e9mon came back",
+      "8.4c leak (1) hunt r1: the bot's reader (protocol_state.js, from p1's lines) gives the same input after the return",
+      "hunt r1 decision (1): 3.15b leaves out the position showing a disguise's faint, rebuilds it once the imitated Pok\u00e9mon is back",
+      "hunt r1 decision (1): run() reports the positions left out for a disguise's faint (excludedIllusionFaint)",
+      "hunt r1 decision (2): a hit by an Illusion user that then fainted disguised names the Pok\u00e9mon it was shown as",
+      "hunt r1 decision (3): no Choice lock on the entry of the Pok\u00e9mon a Choice-holding Illusion user imitates",
+      "hunt r1 decision (3): an Illusion user revealed mid-stay is shown Choice-locked only after a move shown as itself",
+      "8.4c leak (1): sides without an Illusion user read exactly as before (no log scan changes them)",
+      "8.4c leak (2): no order observation from an opponent's queued move never shown (first mover asleep)",
+      "8.4c leak (2): no order observation from an opponent's queued move never shown (first mover flinched)",
+      "8.4c leak (2): no order observation from an opponent's move re-queued by Encore before it moved",
+      "hunt r1: a disguise's Choice lock is the one the player infers (the imitated Pok\u00e9mon holds a Choice item, the Illusion user does not): bot = readState, 3.15a agrees",
+      "hunt r1: a disguise's Choice lock is the one the player infers (both hold a Choice item): bot = readState, 3.15a agrees",
+      "hunt r1: a disguise's Choice lock is the one the player infers (only the Illusion user holds a Choice item): bot = readState, 3.15a agrees",
+      "hunt r1: Illusion's end mid-stay drops the inferred lock; its own lock shows after a move as itself (the imitated Pok\u00e9mon holds a Choice item, the Illusion user does not): bot = readState",
+      "hunt r1: Illusion's end mid-stay drops the inferred lock; its own lock shows after a move as itself (both hold a Choice item): bot = readState",
+      "hunt r1: Illusion's end mid-stay drops the inferred lock; its own lock shows after a move as itself (only the Illusion user holds a Choice item): bot = readState",
+      "3.9b: a what-if copy reads the opponent's Illusion user as the player was shown it (revealed, on the field)",
+      "3.9b: every computed bench what-if fact equals its copy (revealed, on the field)",
+      "3.15b: the battle rebuilt from the input reads back to the same input (revealed, on the field)",
+      "3.9b: a what-if copy reads the opponent's Illusion user as the player was shown it (revealed, then benched)",
+      "3.9b: every computed bench what-if fact equals its copy (revealed, then benched)",
+      "3.15b: the battle rebuilt from the input reads back to the same input (revealed, then benched)",
+      "3.9b: a what-if copy reads the opponent's Illusion user as the player was shown it (fainted as itself, still in its slot)",
+      "3.9b: every computed bench what-if fact equals its copy (fainted as itself, still in its slot)",
+      "3.15b: the battle rebuilt from the input reads back to the same input (fainted as itself, still in its slot)",
+      "3.9b: a what-if copy reads the opponent's Illusion user as the player was shown it (fainted as itself, replaced)",
+      "3.9b: every computed bench what-if fact equals its copy (fainted as itself, replaced)",
+      "3.15b: the battle rebuilt from the input reads back to the same input (fainted as itself, replaced)",
+      "3.15b: the Illusion marker read back from a rebuilt battle follows the input (on until seen fainting as itself)",
+      "every pair holds an Illusion user on the forced side, alternating p1/p2; the other side is the normal draw",
+      "the same seed gives the same pairs; a different seed different forced teams",
+      "bringIllusion: the forced side always brings its Illusion user; other decisions are the bot's own",
+      "illusionEvents reads a scripted log: disguised switch-in, broken, disguised faint, shown back",
+      "IllusionEvents.step counts each stay that starts disguised (live battle state)",
+      "calc_narrow.run with illusion: every game holds an Illusion user; the summary reports it",
+      "calc_state.run with illusion: every game holds an Illusion user; the summary reports it"
+     ],
+     "failed": [],
+     "ok": true,
+     "tail": null
+    },
+    "illusion_named": {
+     "command": "node --test --test-reporter=tap --test-name-pattern=Illusion|illusion|disguis|Zoroark engine/test/calc_state.test.js engine/test/calc_core.test.js engine/test/calc_facts.test.js engine/test/calc_speed.test.js engine/test/calc_bot_harness.test.js engine/test/bot_inputs_residue.test.js engine/test/calc_r2_causes.test.js engine/test/calc_merge.test.js engine/test/bot_pipeline.test.js",
+     "returncode": 0,
+     "tests": 12,
+     "pass": 12,
+     "fail": 0,
+     "passed": [
+      "residue: no event while the Illusion user stays disguised or has been shown as itself",
+      "residue: an Illusion user that leaves the field still disguised (the viewer facing it)",
+      "residue: an Illusion user shown as itself earlier and disguised again",
+      "the cause tracker puts the Illusion games' differences down to Illusion",
+      "games with an Illusion user: identical (the training path never sees through Illusion either)",
+      "U14 bot: takes an opponent's shown Pok\u00e9mon as real under a possible Illusion (user decision 2026-12-20)",
+      "Illusion [C12]: every fact is not computed while the opponent may hold a disguise; with the flag cleared a hit on the own partner is exact",
+      "3.12b / 3.12c a disguised (Illusion) target is not computed and carries only the neutral value",
+      "merge U6-U8: the real-game run reports the share toward the 1% cap with Illusion-only attacks apart (C12 Illusion outside the 1% cap)",
+      "cause 3 (real game): seed 2952512504 game cg36 turn 6, Icy Wind into the own partner beside a disguised Zoroark-Hisui",
+      "3.4 speeds marks hidden stats and a possible Illusion as not computed, with the cause",
+      "3.15a / 3.15d Illusion: the opponent sees the disguise, the reader shows only that [C12]"
+     ],
+     "failed": [],
+     "ok": true,
+     "tail": null
+    }
+   },
+   "counts": {
+    "tests": 55
+   },
+   "artifacts": {}
+  }
+ },
+ "seeds": {
+  "3.11:narrow/s0": 160982851,
+  "3.11:narrow/s1": 149381164,
+  "3.11:narrow/s2": 1237975834,
+  "3.11:narrow/s3": 36216281,
+  "3.15:state": 4072564300
+ },
+ "jobs": [
+  {
+   "name": "3.11:narrow/s0",
+   "job": "narrow",
+   "seed": 160982851,
+   "progress_check": "3.11/s0",
+   "native_progress": true,
+   "started": 1797870275.9822772,
+   "ended": 1797872495.184087,
+   "seconds": 2219.2,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.11_narrow_s0.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.11_narrow_s0.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.11:narrow/s2",
+   "job": "narrow",
+   "seed": 1237975834,
+   "progress_check": "3.11/s2",
+   "native_progress": true,
+   "started": 1797870275.9824,
+   "ended": 1797872564.16644,
+   "seconds": 2288.18,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.11_narrow_s2.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.11_narrow_s2.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.11:narrow/s1",
+   "job": "narrow",
+   "seed": 149381164,
+   "progress_check": "3.11/s1",
+   "native_progress": true,
+   "started": 1797870275.982453,
+   "ended": 1797872651.541675,
+   "seconds": 2375.56,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.11_narrow_s1.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.11_narrow_s1.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.11:narrow/s3",
+   "job": "narrow",
+   "seed": 36216281,
+   "progress_check": "3.11/s3",
+   "native_progress": true,
+   "started": 1797870275.996724,
+   "ended": 1797872961.4868858,
+   "seconds": 2685.49,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.11_narrow_s3.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.11_narrow_s3.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.16b:probcheck",
+   "job": "python",
+   "seed": null,
+   "progress_check": "3.16b:probcheck",
+   "native_progress": false,
+   "started": 1797872961.5362098,
+   "ended": 1797872962.706113,
+   "seconds": 1.17
+  },
+  {
+   "name": "3.15:state/s2",
+   "job": "state",
+   "seed": 4072564300,
+   "progress_check": "3.15/s2",
+   "native_progress": true,
+   "started": 1797872962.713684,
+   "ended": 1797873236.839943,
+   "seconds": 274.13,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.15_state_s2.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.15_state_s2.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.15:state/s3",
+   "job": "state",
+   "seed": 4072564300,
+   "progress_check": "3.15/s3",
+   "native_progress": true,
+   "started": 1797872962.7708201,
+   "ended": 1797873277.567809,
+   "seconds": 314.8,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.15_state_s3.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.15_state_s3.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.15:state/s0",
+   "job": "state",
+   "seed": 4072564300,
+   "progress_check": "3.15/s0",
+   "native_progress": true,
+   "started": 1797872962.7135968,
+   "ended": 1797873288.232867,
+   "seconds": 325.52,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.15_state_s0.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.15_state_s0.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.15:state/s1",
+   "job": "state",
+   "seed": 4072564300,
+   "progress_check": "3.15/s1",
+   "native_progress": true,
+   "started": 1797872962.712638,
+   "ended": 1797873314.836122,
+   "seconds": 352.12,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.15_state_s1.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.15_state_s1.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "3.1:scenarios",
+   "job": "scenarios",
+   "seed": null,
+   "progress_check": "3.1:scenarios",
+   "native_progress": false,
+   "started": 1797873314.858597,
+   "ended": 1797873413.954296,
+   "seconds": 99.1,
+   "returncode": 0,
+   "log": "runs/phase-3/illusion-check-2026-12-21/logs/3.1_scenarios.log",
+   "output": "runs/phase-3/illusion-check-2026-12-21/jobs/3.1_scenarios.json",
+   "frozen": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+   },
+   "calc": {
+    "binding": "napi-rs",
+    "mode": "verify",
+    "buildHash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+    "addonPath": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-il/calc/target/release/vespasian_calc.node",
+    "planted": false,
+    "path": "production"
+   }
+  },
+  {
+   "name": "units",
+   "job": "python",
+   "seed": null,
+   "progress_check": "units",
+   "native_progress": false,
+   "started": 1797873413.95898,
+   "ended": 1797873670.857586,
+   "seconds": 256.9
+  }
+ ],
+ "finished": "2026-12-21T17:21:10+00:00",
+ "seconds": 3394.9,
+ "all_pass": true,
+ "errors_seen": {
+  "mismatches": 0,
+  "errors": 0
+ }
+}
