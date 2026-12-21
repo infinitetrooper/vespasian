@@ -79,7 +79,9 @@ def opt_embed(self, p: dict, cat: torch.Tensor, num: torch.Tensor) -> torch.Tens
     a_hot = (actor - 1).unsqueeze(-1) == ar                                              # [B, M, 12]
     hot = torch.cat([a_hot, (target - 1).unsqueeze(-1) == ar, (switch_in - 1).unsqueeze(-1) == ar,
                      (a_hot.unsqueeze(-1) & match.unsqueeze(-2)).reshape(B, M, T * 4)], dim=-1)
-    vals = torch.cat([self.actor(h), self.target(h), self.switch(h), self.props(mv).reshape(B, T * 4, -1)], 1)
+    with torch.autocast(device_type=dev.type, enabled=False):   # props in fp32 (fix 2026-12-21)
+        pr = self.props(mv.float()).reshape(B, T * 4, -1)
+    vals = torch.cat([self.actor(h), self.target(h), self.switch(h), pr], 1)
     rows = p["rows"]
     fhot = ((links.unsqueeze(-1) - 1) == torch.arange(rows.shape[1], device=dev)).any(-2)   # [B, M, Fr]
     slot = (torch.arange(M, device=dev) >= S).to(torch.long).view(1, M).expand(B, M)
@@ -138,7 +140,7 @@ def reference_trunk(self, b) -> dict:
     vc, cv = b["move_cat"], self._c["move_cat"]
     mv = (_names(self, vc, "move") + self.move_desc(F.embedding(vc[..., cv["move_vec"]], desc))
           + _multihot(self.mv_small, vc, b["move_num"]))
-    mv = _mlp(self.mv_mlp, self.mv_ln(mv))                            # [B, 12, 4, D]
+    mv = self.mv_out_ln(_mlp(self.mv_mlp, self.mv_ln(mv)))            # [B, 12, 4, D] (mv_out_ln: fix 2026-12-21)
     mmask = b["move_mask"]
     mw = mmask.unsqueeze(-1).to(mv.dtype)
     x = x + self.mv_pool((mv * mw).sum(2) / mw.sum(2).clamp(min=1.0))

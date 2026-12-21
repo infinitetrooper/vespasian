@@ -26,7 +26,9 @@ What is faster (none of it changes a number the reference computes, except where
     5.14's 1e-4. On the CPU the reference's own Adam is kept unchanged.
   - FullNet batches: each minibatch's distinct move rows (vespasian.model5.net.unique_move_rows) are found on the CPU
     from the rollout's CPU copy and handed to the model with the minibatch, so the model does not stop the GPU to find
-    them (the model embeds each distinct move row once; same numbers).
+    them (the model embeds each distinct move row once; same numbers). So are its packed index lists (the options,
+    fact rows and preview rows the model computes: net.row_masks once per update, net.plan_from_masks per minibatch),
+    padded to the fixed-shape grid (net.FIXED_SHAPES; same numbers, tests/phase5/test_fixed_shapes5.py).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import torch
 
+from vespasian.model5 import net as _net
 from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
@@ -146,6 +149,9 @@ class FastPPOTrainer(PPOTrainer):
         perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
+        # the packed index lists' masks for the whole rollout, on the CPU, once (net.row_masks); each minibatch's
+        # lists (padded to the fixed-shape grid) are its rows of them, so the model never stops the GPU to find them
+        masks = _net.row_masks(rollout.batch) if moves is not None else None
 
         self._snapshot()
         self.model.train()
@@ -161,7 +167,10 @@ class FastPPOTrainer(PPOTrainer):
                 if moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
                     ic = perms_cpu[pass_no, start:start + MINIBATCH]
                     mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
+                    mv_first = _net.pad_index(mv_first, mv_inv.shape[0], _net.pads(dev))
                     mb[MOVE_FIRST], mb[MOVE_INV] = mv_first.to(dev), mv_inv.to(dev)
+                    for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
+                        mb[k] = v.to(dev)
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)

@@ -266,6 +266,12 @@ class Actor:
         if self.arrays:  # Rust-frame positions: no Phase 2 padding (the Phase 5 model sets its own shapes)
             from vespasian.model5.layout import OPT_MASK
             mask = batch[OPT_MASK] if OPT_MASK in batch else batch.opt_mask
+            if self.device.type != "cpu":
+                from vespasian.model5 import net as net5
+                from vespasian.model5.batch import Batch5
+                if isinstance(batch, Batch5) and net5.packs(self.device, len(positions)):
+                    # the packed index lists, found on the CPU before the copy (no host sync in the forward pass)
+                    batch.update(net5.plan_rows(batch, self.device))
             return batch.to(self.device), mask
         mask = batch.opt_mask
         if self.device.type != "cpu":

@@ -47,7 +47,9 @@ The model, in plain words:
 
 Speed on the Mac's GPU (as Phase 2's ThinNet): token references and small embedding tables are read through one-hot
 matrix products (exact copies, and a matmul backward instead of a slow scatter-add); each distinct slot option is
-scored once and joint options pick their parts by index. Bounded scores (Phase 2's fix): every scorer's output
+scored once and joint options pick their parts by index. Only the rows that matter are computed (packing); on a GPU
+the packed index lists are padded to a few fixed sizes (FIXED_SHAPES; padding rows are never read, so the maths is
+unchanged) and may be found ahead of time on the CPU (plan_rows; the batch keys ROW_KEYS). Bounded scores (Phase 2's fix): every scorer's output
 step (LayerNorm, score and interaction projections, the pair selection, the interaction product) runs in fp32 under
 fp16 autocast, and each part is soft-capped at 30.
 """
@@ -338,17 +340,144 @@ def move_rows(b, find: bool = True) -> Optional[tuple[torch.Tensor, torch.Tensor
 # do not win back. Either way the outputs are the same (only which unused rows get computed differs).
 PACK_MIN_ROWS = 128
 
+# Small GPU batches pack too (switch, default off = as before): the actor then computes only the options, fact rows
+# and preview rows that matter at any batch size, with the index lists found on the CPU before the batch is copied
+# to the GPU (plan_rows), so the forward pass has no host sync. Move rows are still not merged below PACK_MIN_ROWS on
+# a GPU (merging them is a Python loop on the CPU). Same outputs either way.
+PACK_SMALL_GPU = False
+
+# Fixed shapes (switch, default on; decisions.md "Training stability and precision (2026-12-21)"). A packed index
+# list over a mask of n entries is padded to a size on a coarse grid (pad_size: a multiple of ceil(n / PAD_GRID)), so
+# only a handful of distinct tensor shapes reach the GPU and its kernels are not rebuilt for every minibatch. The
+# padding entries hold the index n: a dummy row past the real ones. Wherever a padded list reads rows it reads row
+# n - 1 instead (a real row, so every value stays finite), and whatever it writes for a padding entry goes to an
+# extra row n (or a discard bucket) that nothing reads: no output, loss or gradient changes (each padding row's
+# gradient is exactly zero; only the order of float sums may differ). On the CPU nothing is padded (shapes cost
+# nothing there; the padding rows would): PAD_ON_CPU is for tests only.
+FIXED_SHAPES = True
+PAD_ON_CPU = False
+PAD_GRID = 64
+
 
 def packs(device: torch.device, rows: int) -> bool:
-    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS)."""
+    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS and
+    PACK_SMALL_GPU)."""
+    return device.type == "cpu" or rows >= PACK_MIN_ROWS or PACK_SMALL_GPU
+
+
+def merges_moves(device: torch.device, rows: int) -> bool:
+    """Whether a forward finds the distinct move rows itself when the batch does not carry them (MOVE_FIRST)."""
     return device.type == "cpu" or rows >= PACK_MIN_ROWS
 
 
-def _which(mask: torch.Tensor, pack: bool) -> torch.Tensor:
-    """The flat indices to compute: where mask is set (one host sync) when packing, else every index."""
+def pad_size(count: int, n: int) -> int:
+    """The padded length of a list of `count` indices into n rows: a multiple of ceil(n / PAD_GRID), at least one."""
+    step = max(1, -(-int(n) // PAD_GRID))
+    return max(step, -(-int(count) // step) * step)
+
+
+def pads(device) -> bool:
+    """Whether index lists for a forward pass on `device` are padded (FIXED_SHAPES; not on the CPU unless
+    PAD_ON_CPU)."""
+    return FIXED_SHAPES and (torch.device(device).type != "cpu" or PAD_ON_CPU)
+
+
+def pad_index(idx: torch.Tensor, n: int, pad: bool = True) -> torch.Tensor:
+    """idx Long[P] (indices < n) padded to pad_size(P, n) with the dummy index n when `pad` (callers pass
+    pads(device)); unchanged otherwise or when n is 0. Entries already equal to n count as padding (padding twice
+    changes nothing)."""
+    if not pad or n <= 0:
+        return idx
+    k = pad_size(idx.shape[0], n) - idx.shape[0]
+    if k <= 0:
+        return idx
+    return torch.cat([idx, idx.new_full((k,), int(n))])
+
+
+def _which(mask: torch.Tensor, pack: bool, pad: Optional[bool] = None) -> torch.Tensor:
+    """The flat indices to compute: where mask is set (one host sync), padded (pad_index; pad None = pads(mask's
+    device)), when packing, else every index."""
     if pack:
-        return mask.reshape(-1).nonzero().squeeze(1)
+        return pad_index(mask.reshape(-1).nonzero().squeeze(1), mask.numel(),
+                         pads(mask.device) if pad is None else pad)
     return torch.arange(mask.numel(), device=mask.device)
+
+
+# Optional batch keys: the packed (and padded) index lists of a batch, found ahead of time (plan_rows), e.g. on the
+# CPU before the batch goes to the GPU. When present the model uses them instead of finding them (no host sync).
+ROWS_OPT, ROWS_O_OPT, ROWS_FACT, ROWS_PRE = "_rows_opt", "_rows_o_opt", "_rows_fact", "_rows_pre"
+ROW_KEYS = (ROWS_OPT, ROWS_O_OPT, ROWS_FACT, ROWS_PRE)
+
+
+def option_used(ix: torch.Tensor, S: int) -> torch.Tensor:
+    """Bool[B, 2, S]: the slot options some joint row names (ix Long[B, N, 2]); the rows the option scorer embeds."""
+    ar = torch.arange(S, device=ix.device)
+    return torch.stack([(ix[..., 0].unsqueeze(-1) == ar).any(1), (ix[..., 1].unsqueeze(-1) == ar).any(1)], dim=1)
+
+
+_FACT_CONSTS = None
+
+
+def _fact_consts() -> tuple:
+    global _FACT_CONSTS
+    if _FACT_CONSTS is None:
+        c = _cols("sopt_cat")
+        _FACT_CONSTS = (_cols("fact_cat"), _schema()["vocabs"]["fact_group"].index("active"),
+                        (c["fact_link1"], c["fact_link2"]))
+    return _FACT_CONSTS
+
+
+def fact_slots(fc: torch.Tensor, fmask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(slot, pool_ok) for fact rows fc [B, Fr, C] with mask fmask [B, Fr]: the fact token each row is pooled into,
+    and whether it is pooled (active facts split by whose Pokémon attacks, then the other groups)."""
+    cf, active, _ = _fact_consts()
+    K = N_FACT_TOKENS
+    grp = fc[..., cf["group"]]
+    theirs = fc[..., cf["attacker"]] > 6                              # an opponent's Pokémon attacks
+    slot = torch.where((grp == active) & theirs, torch.full_like(grp, K - 1), grp - 1)
+    return slot, fmask & (grp > 0) & (slot < K)
+
+
+def fact_need(b, pool_ok: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """Bool[B, Fr]: the fact rows something reads: the rows pooled into a fact token and the rows an option's fact
+    link names (in either head). A row nothing reads changes no output."""
+    fc = b["fact_cat"]
+    B, Fr = fc.shape[0], fc.shape[1]
+    if pool_ok is None:
+        pool_ok = fact_slots(fc, b["fact_mask"])[1]
+    _, _, lc = _fact_consts()
+    need = pool_ok
+    links = [b[k][..., [lc[0], lc[1]]].reshape(B, -1) for k in ("sopt_cat", "o_sopt_cat") if k in b]
+    if links and Fr:
+        ln = torch.cat(links, dim=1)                                    # [B, L]: 0 none, r + 1 = row r
+        mark = torch.zeros(B, Fr + 1, dtype=torch.uint8, device=fc.device).scatter_(
+            1, torch.where((ln >= 1) & (ln <= Fr), ln - 1, torch.full_like(ln, Fr)), 1)
+        need = need | (mark[:, :Fr] > 0)
+    return need
+
+
+def row_masks(b) -> dict:
+    """The masks plan_rows packs, per position (batch dimension first, so a minibatch's masks are rows of these):
+    {ROWS_OPT: Bool[B, 2, S], ROWS_O_OPT (when the batch has opponent arrays), ROWS_FACT: Bool[B, Fr],
+    ROWS_PRE: Bool[B]}."""
+    out = {ROWS_OPT: option_used(b["joint"], b["sopt_cat"].shape[2]), ROWS_FACT: fact_need(b),
+           ROWS_PRE: b["preview"].clone()}
+    if "o_sopt_cat" in b:
+        out[ROWS_O_OPT] = option_used(b["o_joint"], b["o_sopt_cat"].shape[2])
+    return out
+
+
+def plan_from_masks(masks: dict, device=None) -> dict:
+    """The index lists (the masks' set entries, flat; padded when pads(device), device None = the masks' own) for the
+    batch keys ROW_KEYS, for a forward pass on `device`."""
+    return {k: _which(m, True, pads(device if device is not None else m.device)) for k, m in masks.items()}
+
+
+def plan_rows(b, device=None) -> dict:
+    """The packed index lists of batch b (computed on b's device), padded for a forward pass on `device` (None: b's
+    device): add them to the batch (b.update(plan_rows(b, "mps"))) before copying it to the GPU and the forward pass
+    finds no rows itself (no host sync). Same outputs."""
+    return plan_from_masks(row_masks(b), device)
 
 
 # ---------------------------------------------------------------------------------------------- the scorers
@@ -418,7 +547,10 @@ class OptionScorer(nn.Module):
         # (props has no bias, so props(sum of the matched move rows) = the sum of their props rows)
         m_ok = match & a_ok.unsqueeze(-1)
         base = ((tok + actor - 1) * 4).unsqueeze(-1) + torch.arange(4, device=fp.device)
-        e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1))
+        # props in fp32 whatever the autocast setting (fix 2026-12-21: a sum of up to 4 move rows, projected, is the
+        # largest value the scorer forms)
+        with torch.autocast(device_type=fp.device.type, enabled=False):
+            e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1).float())
         # the linked fact rows (fact_link1/2: 0 none, r + 1 = row r; a row named twice counts once)
         rows, row_map, Fr = p["rows_p"], p["row_map"], p["Fr"]
         if Fr:
@@ -439,26 +571,32 @@ class OptionScorer(nn.Module):
              + (p["ctx"] * self.ctx).index_select(0, b_of))
         return self.mlp(self.in_ln(e))
 
-    def forward(self, p: dict, cat, num, ix):
+    def forward(self, p: dict, cat, num, ix, pidx: Optional[torch.Tensor] = None):
         """Only the slot options some joint row names are embedded (each joint row reads its slot-a and slot-b option;
-        an option no row names changes no output); the others' rows of the per-option table stay zero."""
+        an option no row names changes no output); the others' rows of the per-option table stay zero. pidx: the
+        flat indices (into B * 2S) to embed, found ahead of time (plan_rows), else found here; entries equal to B * 2S
+        are padding (pad_index): they embed a copy of the last option and write to a row of the table nothing reads."""
         B, _, S, C = cat.shape
         M = 2 * S
+        n = B * M
         dev = cat.device
         ar = torch.arange(S, device=dev)
         hot_a = ix[..., 0].unsqueeze(-1) == ar                     # [B, N, S] (no row for an index outside 0..S-1)
         hot_b = ix[..., 1].unsqueeze(-1) == ar
-        used = torch.stack([hot_a.any(1), hot_b.any(1)], dim=1).reshape(B * M)   # [B * 2S]
-        pidx = _which(used, p["pack"])                             # the options to embed
-        b_of = torch.div(pidx, M, rounding_mode="floor")
-        slot_b = (pidx % M) >= S
-        e = self.embed(p, cat.reshape(B * M, C).index_select(0, pidx), num.reshape(B * M, -1).index_select(0, pidx),
+        if pidx is None:
+            used = torch.stack([hot_a.any(1), hot_b.any(1)], dim=1)   # [B, 2, S] (= option_used(ix, S))
+            pidx = _which(used, p["pack"])                         # the options to embed
+        g = pidx.clamp(max=n - 1)                                  # padding reads a real row (its result is dropped)
+        b_of = torch.div(g, M, rounding_mode="floor")
+        slot_b = (g % M) >= S
+        e = self.embed(p, cat.reshape(n, C).index_select(0, g), num.reshape(n, -1).index_select(0, g),
                        b_of, slot_b).float()                       # [P, D]
         with torch.autocast(device_type=e.device.type, enabled=False):   # fp32 from here, whatever the autocast
             e = self.out_ln(e)
             # [score | u | v] for every embedded option; slot a keeps u, slot b keeps v
             suv = torch.cat([self.score(e), torch.where(slot_b.unsqueeze(-1), self.v(e), self.u(e))], dim=-1)
-            tab = e.new_zeros(B * M, suv.shape[-1]).index_copy(0, pidx, suv).reshape(B, 2, S, -1)
+            # (row n of the table takes the padding entries and is cut off)
+            tab = e.new_zeros(n + 1, suv.shape[-1]).index_copy(0, pidx, suv)[:n].reshape(B, 2, S, -1)
             a, b = tab[:, 0], tab[:, 1]                            # [B, S, 1 + r]
             ha, hb = hot_a.to(e.dtype), hot_b.to(e.dtype)
             s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)             # [B, N]: row i's slot-a option's score
@@ -546,6 +684,9 @@ class FullNet(nn.Module):
         self.mv_small = MultiHot("move_cat", ("category", "target"), D, num_tensor="move_num")
         self.mv_ln = nn.LayerNorm(D)
         self.mv_mlp = MLP(D, 2 * D)
+        # bounds the move rows (fix 2026-12-21: unnormalised, they grew to ~2,900 in a 90-minute run and the option
+        # scorers' props projection of them passed fp16's 65,504, so every update went NaN)
+        self.mv_out_ln = nn.LayerNorm(D)
         self.mv_pool = nn.Linear(D, D)
         self.hmon_num = MultiHot(None, (), D, num_tensor="hist_mon_num")
         self.mon_ln = nn.LayerNorm(D)
@@ -602,7 +743,7 @@ class FullNet(nn.Module):
         mc = b["mon_cat"]
         B = mc.shape[0]
         dev = mc.device
-        pack = packs(dev, B)
+        pack = packs(dev, B) or ROWS_FACT in b   # (index lists found ahead of time: packed)
         # Pokémon: its names and types, the Mega form's, and its history's moves [C7] (one lookup), the description
         # vectors of its item, ability and Mega ability (one lookup), the small columns and the numbers
         both = torch.cat([mc, b["hist_mon_cat"]], dim=-1)
@@ -617,12 +758,14 @@ class FullNet(nn.Module):
         vn = b["move_num"]
         R = vc.shape[0] * vc.shape[1] * vc.shape[2]
         uc, un = vc.reshape(R, vc.shape[-1]), vn.reshape(R, vn.shape[-1])
-        rows_of = move_rows(b, find=pack)
+        rows_of = move_rows(b, find=merges_moves(dev, B))
         if rows_of is not None:
-            uc, un = uc.index_select(0, rows_of[0]), un.index_select(0, rows_of[0])   # [U, ...]: the distinct rows
+            # [U, ...]: the distinct rows; padding entries (pad_index) embed a copy of a real row that inv never reads
+            first = pad_index(rows_of[0], R, pads(dev)).clamp(max=R - 1)
+            uc, un = uc.index_select(0, first), un.index_select(0, first)
         mv = (self._names(uc, "move", names) + self.move_desc(F.embedding(uc[:, cv["move_vec"]], desc))
               + self.mv_small(uc, un))
-        mv = self.mv_mlp(self.mv_ln(mv))                            # [U, D]
+        mv = self.mv_out_ln(self.mv_mlp(self.mv_ln(mv)))            # [U, D]
         if rows_of is not None:
             mv = mv.index_select(0, rows_of[1])
         mv = mv.reshape(*vc.shape[:3], -1)                         # [B, 12, 4, D]
@@ -650,35 +793,33 @@ class FullNet(nn.Module):
         # fact link names (in either head); a row nothing reads changes no output.
         fc, cf = b["fact_cat"], self._c["fact_cat"]
         Fr = fc.shape[1]
+        nf = B * Fr
         T, K = N_TOKENS, N_FACT_TOKENS
-        grp = fc[..., cf["group"]]
-        theirs = fc[..., cf["attacker"]] > 6                              # an opponent's Pokémon attacks
-        slot = torch.where((grp == self._group_active) & theirs, torch.full_like(grp, K - 1), grp - 1)
-        pool_ok = b["fact_mask"] & (grp > 0) & (slot < K)                # the rows pooled into fact token `slot`
-        need = pool_ok
-        links = [b[k][..., [self._link_cols[0], self._link_cols[1]]].reshape(B, -1)
-                 for k in ("sopt_cat", "o_sopt_cat") if k in b]
-        if links and Fr:
-            ln = torch.cat(links, dim=1)                                    # [B, L]: 0 none, r + 1 = row r
-            mark = torch.zeros(B, Fr + 1, dtype=torch.uint8, device=dev).scatter_(
-                1, torch.where((ln >= 1) & (ln <= Fr), ln - 1, torch.full_like(ln, Fr)), 1)
-            need = need | (mark[:, :Fr] > 0)
-        fidx = _which(need, pack)                                           # [Pf]
-        row_map = torch.full((B * Fr,), -1, dtype=torch.long, device=dev)
+        slot, pool_ok = fact_slots(fc, b["fact_mask"])                    # pool_ok: the rows pooled into `slot`
+        if ROWS_FACT in b:
+            fidx = b[ROWS_FACT]
+        else:
+            fidx = _which(fact_need(b, pool_ok), pack)                      # [Pf]
+        # padding entries (pad_index: index nf) read the last real row, map to row nf of row_map (cut off) and pool
+        # into the discard bucket B * K, so nothing reads what they compute
+        real = fidx < nf
+        fg = fidx.clamp(max=max(nf - 1, 0))
+        row_map = torch.full((nf + 1,), -1, dtype=torch.long, device=dev)
         row_map[fidx] = torch.arange(fidx.shape[0], device=dev)
-        fb = torch.div(fidx, Fr, rounding_mode="floor") if Fr else fidx
-        fcp = fc.reshape(B * Fr, fc.shape[-1]).index_select(0, fidx)       # [Pf, C]
+        row_map = row_map[:nf]
+        fb = torch.div(fg, Fr, rounding_mode="floor") if Fr else fg
+        fcp = fc.reshape(nf, fc.shape[-1]).index_select(0, fg)             # [Pf, C]
         att, tgt = fcp[:, cf["attacker"]], fcp[:, cf["target"]]
         who = torch.cat([self.fact_att(x), self.fact_tgt(x)], dim=1).reshape(B * 2 * T, -1)   # [B * 24, Df]
         fnum = b["fact_num"]
-        rows = (self.fact_small(fcp, fnum.reshape(B * Fr, fnum.shape[-1]).index_select(0, fidx))
+        rows = (self.fact_small(fcp, fnum.reshape(nf, fnum.shape[-1]).index_select(0, fg))
                 + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()))
                 + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc))
                 + (_rows(who, fb * 2 * T + att - 1, (att >= 1) & (att <= T))
                    + _rows(who, fb * 2 * T + T + tgt - 1, (tgt >= 1) & (tgt <= T))))
         rows = self.fact_mlp(self.fact_ln(rows))                         # [Pf, Df]
         # fact tokens: the mean of each group's rows (summed in fp32), and the count of rows
-        key = torch.where(pool_ok.reshape(-1).index_select(0, fidx), fb * K + slot.reshape(-1).index_select(0, fidx),
+        key = torch.where(pool_ok.reshape(-1).index_select(0, fg) & real, fb * K + slot.reshape(-1).index_select(0, fg),
                           torch.full_like(fb, B * K))
         acc = torch.zeros(B * K + 1, rows.shape[-1], dtype=torch.float32, device=dev).index_add(0, key, rows.float())
         cnt = torch.zeros(B * K + 1, dtype=torch.float32, device=dev).index_add(
@@ -720,32 +861,40 @@ class FullNet(nn.Module):
 
     # ---- heads ----
     @staticmethod
-    def _parts(turn, preview, b, p, cat, num, ix, pv):
+    def _parts(turn, preview, b, p, cat, num, ix, pv, key):
         """The turn scorer's parts, with the team-preview positions' rows replaced by the preview scorer's. The
-        preview scorer runs on the preview positions only (its rows for other positions were never used)."""
-        t = turn(p, cat, num, ix)
+        preview scorer runs on the preview positions only (its rows for other positions were never used). key: the
+        batch key of the turn scorer's index list found ahead of time (ROWS_OPT / ROWS_O_OPT), if any."""
+        t = turn(p, cat, num, ix, b.get(key) if p["pack"] else None)
         if not p["pack"]:   # every row: the preview scorer's rows where the position is a team preview
             q = preview(p, pv)
             pre = b["preview"].unsqueeze(-1)
             return tuple(torch.where(pre, qq, tt).float() for tt, qq in zip(t, q))
         pre = p.get("pre_idx")
         if pre is None:
-            pre = p["pre_idx"] = b["preview"].nonzero().squeeze(1)      # (one host sync per forward)
+            pre = b.get(ROWS_PRE)
+            if pre is None:
+                pre = _which(b["preview"], True)                       # (one host sync per forward)
+            p["pre_idx"] = pre
         if pre.shape[0] == 0:
-            # no team-preview position: every preview output is unused; run it on one row at weight zero so its
-            # parameters still get their (zero) gradients, as when it ran on every row
+            # no team-preview position (and no padding): every preview output is unused; run it on one row at weight
+            # zero so its parameters still get their (zero) gradients, as when it ran on every row
             q = preview({"h": p["h"][:1], "ctx": p["ctx"][:1]}, pv[:1])
             return tuple(tt.float() + 0.0 * qq.sum() for tt, qq in zip(t, q))
-        q = preview({"h": p["h"].index_select(0, pre), "ctx": p["ctx"].index_select(0, pre)}, pv.index_select(0, pre))
-        return tuple(tt.float().index_copy(0, pre, qq.float()) for tt, qq in zip(t, q))
+        # padding entries (index B) score a copy of the last position into an extra row B that is cut off
+        B = pv.shape[0]
+        g = pre.clamp(max=B - 1)
+        q = preview({"h": p["h"].index_select(0, g), "ctx": p["ctx"].index_select(0, g)}, pv.index_select(0, g))
+        return tuple(torch.cat([tt.float(), tt.new_zeros(1, tt.shape[1], dtype=torch.float32)])
+                     .index_copy(0, pre, qq.float())[:B] for tt, qq in zip(t, q))
 
     def _policy_parts(self, b, p):
         return self._parts(self.policy, self.preview_head, b, p, b["sopt_cat"], b["sopt_num"], b["joint"],
-                           b["preview_opt"])
+                           b["preview_opt"], ROWS_OPT)
 
     def _pred_parts(self, b, p):
         return self._parts(self.pred_turn, self.pred_preview, b, p, b["o_sopt_cat"], b["o_sopt_num"], b["o_joint"],
-                           b["o_preview_opt"])
+                           b["o_preview_opt"], ROWS_O_OPT)
 
     @staticmethod
     def _mask(parts, mask):

@@ -64,7 +64,8 @@ class ConfigMismatch(RuntimeError):
 
 def real_trainer() -> dict:
     """The trainer block of a real run: Phase 5's training system (league/trainer5.py) with its fast learner, on this
-    Mac's GPU with Phase 5's formal profile (half precision and compilation as in vespasian.selfplay.run5.PROFILES5),
+    Mac's GPU with Phase 5's formal profile (precision and compilation as in vespasian.selfplay.run5.PROFILES5: full
+    precision since 2026-12-21),
     the actor and the learner overlapping (no lockstep)."""
     from vespasian.selfplay.run5 import PROFILES5
 
