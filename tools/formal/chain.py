@@ -2,7 +2,7 @@
 of these, 1 - 5 and make this as fast as possible"; docs/decisions.md "Path to launch: cuts to the formal schedule").
 
     uv run --offline python tools/formal/chain.py [--from STEP] [--provisional-k N] [--phase8-league-from-soak]
-                                                  [--skip-phase3-reruns] [--dry-run]
+                                                  [--skip-phase3-reruns] [--standalone-5-10] [--dry-run]
 
 Run it from the checkout whose code is under test (after wip/formal-chain is merged into wip/phase-8: the p8
 worktree). Every verify command writes under THIS checkout's runs/ (verify's ROOT is the checkout its code is in); the
@@ -73,7 +73,7 @@ JUDGED_IN_9 = {"6.6a", "6.8", "6.13d", "6.15e"}
 
 def step_ids() -> list:
     return ["provisional-K", "5.5", "lane-B:phase-3-reruns", "lane-B:phase-5", "lane-B:phase-4", "lane-B:phase-6",
-            "prepare-config", "soak", "5.10-score", "record-K", "phase-7", "9.5-rejudge", "phase-8",
+            "5.10-standalone", "prepare-config", "soak", "5.10-score", "record-K", "phase-7", "9.5-rejudge", "phase-8",
             "timing:3.7", "timing:4.16", "timing:5.3", "timing:5.4", "timing:6.9", "timing:8.7a", "timing:8.7b",
             "finalize"]
 
@@ -340,6 +340,9 @@ def main(argv=None) -> int:
     ap.add_argument("--phase8-league-from-soak", action="store_true",
                     help="run Phase 8 with runs/final linked to the soak's run folder (a user decision; off = skipped)")
     ap.add_argument("--skip-phase3-reruns", action="store_true")
+    ap.add_argument("--standalone-5-10", action="store_true",
+                    help="cut 4 without cut 5: a separate 1-hour `phase-5-fullpool 1` after 5.5 and lane B, its K "
+                         "recorded by the command, then the soak at that K (no provisional K, no fold)")
     ap.add_argument("--settle-s", type=float, default=900.0, help="idle seconds before each timing step")
     ap.add_argument("--log-dir", default=str(MAIN / "runs" / "formal-2026-12-21"))
     ap.add_argument("--dry-run", action="store_true", help="log the commands only; runs nothing")
@@ -389,14 +392,29 @@ def main(argv=None) -> int:
     if lane_b_failed:
         c.stop(f"lane B failed: {lane_b_failed} (a fix changes the code the soak would run)")
 
+    # ---- standalone 5.10 (only with --standalone-5-10): the 1-hour run alone, K recorded by verify itself ----
+    fold = not a.standalone_5_10
+    k_soak, env_soak = k_prov, env_k
+    if not fold:
+        from vespasian.selfplay import kfix
+        if "5.10-standalone" in todo and c.verify("5.10-standalone", ["phase-5-fullpool", "1"]) != 0:
+            c.stop("5.10 (1-hour full-pool run) or 5.11 did not pass")
+        if not a.dry_run:
+            k_soak = int(json.loads(kfix.K_PATH.read_text())["k"])
+            c.log(f"STEP 5.11 END PASS K {k_soak} recorded by phase-5-fullpool in {kfix.K_PATH}")
+        env_soak = c.env
+
     # ---- the soak, 5.10 and 5.11 in its first hour ----
     if "prepare-config" in todo:
         if a.dry_run:
             c.log("STEP prepare-config END SKIP dry-run")
         else:
-            prepare_config(c, k_prov)
+            prepare_config(c, k_soak)
     soak = {}
-    if "soak" in todo:
+    if "soak" in todo and not fold:
+        if c.verify("soak", ["phase-9"], env=env_soak) != 0:
+            c.stop("the soak (verify phase-9) did not pass")
+    if "soak" in todo and fold:
         th = []
 
         def hook(p):
@@ -432,7 +450,7 @@ def main(argv=None) -> int:
                 c.stop("the soak (verify phase-9) did not pass")
             if soak.get("k_decision") != "match":
                 c.stop(f"5.11 not measured in the soak's first hour: {soak.get('k_error')}")
-    if "record-K" in todo and not a.dry_run:
+    if "record-K" in todo and fold and not a.dry_run:
         from vespasian.selfplay import kfix
         kr = soak.get("k") or (c.state.get("soak") or {}).get("k")
         rec = kfix.record_k(kr, kfix.K_PATH)
