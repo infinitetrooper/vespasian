@@ -385,16 +385,22 @@ def score_hour1(c: Chain, copy_dir: Path) -> dict:
 
 # ---- the final configuration --------------------------------------------------------------------------------------------
 def prepare_config(c: Chain, k: int) -> None:
-    """The soak runs the exact final configuration: K (provisional), the PPO set that passed 5.5 (attempt 1 = the
-    configuration's current values, checked), the live builds; only the run seed stays unconfirmed."""
+    """The soak runs the exact final configuration: K (provisional), the PPO set that passed 5.5 (whichever attempt
+    passed; every PPO key of its menu checked against the configuration, the adaptive learning rate's included), the
+    live builds; only the run seed stays unconfirmed."""
     from vespasian.ops import runcfg
+    from vespasian.verify.phase5 import passing_5_5
     p = CHECKOUT / "config" / "final-run-config.json"
     w = json.loads(p.read_text())
-    res = json.loads((CHECKOUT / "runs" / "phase-5" / "attempt-1" / "result.json").read_text())
+    res = passing_5_5(CHECKOUT / "runs" / "phase-5")
+    if res is None:
+        c.stop("prepare-config: no formal 5.5 attempt has passed; the final configuration can't be checked")
     menu = res.get("menu") or {}
     ppo = w["config"]["ppo"]
-    diff = {k_: (menu[k_], ppo.get(k_)) for k_ in ("lr", "entropy_coef", "batch_size", "gae_lambda")
-            if k_ in menu and menu[k_] != ppo.get(k_)}
+    absent = {"lr_schedule": "fixed", "target_kl": None, "lr_min": None, "lr_max": None}   # older configurations
+    keys = ("lr", "entropy_coef", "batch_size", "gae_lambda", "lr_schedule", "target_kl", "lr_min", "lr_max")
+    diff = {k_: (menu.get(k_, absent.get(k_)), ppo.get(k_, absent.get(k_))) for k_ in keys
+            if menu.get(k_, absent.get(k_)) != ppo.get(k_, absent.get(k_))}
     if diff:
         c.stop(f"prepare-config: 5.5's passing menu differs from the configuration's PPO set {diff}: a user step")
     w["config"]["k_updates"] = int(k)

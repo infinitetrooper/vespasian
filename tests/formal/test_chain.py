@@ -142,3 +142,63 @@ def test_finalize_needs_5_4_passed():
     assert c.check_passed({"checks": {"5.4": {"status": "pass"}}}, "5.4")
     assert not c.check_passed({"checks": {"5.4": {"status": "not_run"}}}, "5.4")
     assert not c.check_passed(None, "5.4")
+
+
+class _StopChain:
+    def __init__(self):
+        self.logs = []
+
+    def stop(self, why):
+        raise SystemExit(why)
+
+    def log(self, line):
+        self.logs.append(line)
+
+
+def _final_cfg(tmp_path, ppo):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "final-run-config.json").write_text(json.dumps({"config": {"ppo": ppo}, "unconfirmed": {}}))
+
+
+def _attempt(tmp_path, k, passed, menu):
+    d = tmp_path / "runs" / "phase-5" / f"attempt-{k}"
+    d.mkdir(parents=True)
+    (d / "result.json").write_text(json.dumps({"attempt": k, "formal": True, "passed": passed, "menu": menu}))
+
+
+FIXED = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95}
+ADAPTIVE = dict(FIXED, lr_schedule="adaptive", target_kl=0.015, lr_min=1e-5, lr_max=1e-3)
+
+
+def test_prepare_config_checks_the_attempt_that_passed_with_its_adaptive_settings(tmp_path, monkeypatch):
+    """The reviewer's scenario (2026-12-22): attempt 1 (fixed 3e-4) failed and attempt 3 passed with the adaptive rate;
+    a configuration still on the fixed rate must stop the chain, not pass because it matches attempt 1."""
+    c = _chain()
+    monkeypatch.setattr(c, "CHECKOUT", tmp_path)
+    _final_cfg(tmp_path, dict(FIXED))
+    _attempt(tmp_path, 1, False, dict(FIXED))
+    _attempt(tmp_path, 2, False, dict(FIXED, lr=1e-4))
+    _attempt(tmp_path, 3, True, dict(ADAPTIVE))
+    with pytest.raises(SystemExit, match="lr_schedule"):
+        c.prepare_config(_StopChain(), 174)
+
+
+def test_prepare_config_passes_when_the_configuration_holds_the_passing_settings(tmp_path, monkeypatch):
+    c = _chain()
+    monkeypatch.setattr(c, "CHECKOUT", tmp_path)
+    monkeypatch.setattr("vespasian.ops.runcfg.live_builds", lambda root: {})
+    _final_cfg(tmp_path, dict(ADAPTIVE))
+    _attempt(tmp_path, 1, False, dict(FIXED))
+    _attempt(tmp_path, 3, True, dict(ADAPTIVE))
+    ch = _StopChain()
+    c.prepare_config(ch, 174)
+    assert any("prepare-config END PASS" in x for x in ch.logs)
+
+
+def test_prepare_config_stops_when_no_attempt_passed(tmp_path, monkeypatch):
+    c = _chain()
+    monkeypatch.setattr(c, "CHECKOUT", tmp_path)
+    _final_cfg(tmp_path, dict(FIXED))
+    _attempt(tmp_path, 1, False, dict(FIXED))
+    with pytest.raises(SystemExit, match="no formal 5.5 attempt has passed"):
+        c.prepare_config(_StopChain(), 174)
