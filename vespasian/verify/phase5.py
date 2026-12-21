@@ -67,6 +67,9 @@ K_RECORD = _kfix.K_PATH          # runs/phase-5/k.json (Phase 6's gates read K f
 ENV_EVERY_S = 30
 PROGRESS_EVERY_S = T["5.0c"]["progress_every_s"]
 MAX_ATTEMPTS = 3
+# 5.5 has no attempt cap (user decision 2026-12-22: "there's no limit on 3 attempts"; each attempt changes the settings,
+# so 5.5 runs attempts until one passes). The full-pool check (5.10) and every other check keep MAX_ATTEMPTS.
+MAX_ATTEMPTS_5_5 = None
 DEV_PROCESSES = max(1, min(2, int(os.environ.get("VESPASIAN_DEV_PROCESSES", "2"))))  # 2 while Phase 3's formal run
 #                                                                   is on the machine; the variable may lower it
 CHECKS = (
@@ -1326,13 +1329,19 @@ def _load_config(config) -> dict:
     return cfg
 
 
-def _k(k) -> int:
+def _k(k, kind: str) -> int:
+    """The attempt number: 5.5's ("attempt") any k >= 1 (MAX_ATTEMPTS_5_5 None: no cap); the full pool's 1-3."""
+    cap = MAX_ATTEMPTS_5_5 if kind == "attempt" else MAX_ATTEMPTS
+    span = "1 or more" if cap is None else f"1-{cap}"
+    if isinstance(k, bool):
+        raise AttemptRefused(f"the attempt number must be {span}, got {k!r}")
     try:
         k = int(k)
     except (TypeError, ValueError):
-        raise AttemptRefused(f"the attempt number must be 1-3, got {k!r}") from None
-    if not 1 <= k <= MAX_ATTEMPTS:
-        raise AttemptRefused(f"the attempt number must be 1-3 (the plan allows at most 3 attempts), got {k}")
+        raise AttemptRefused(f"the attempt number must be {span}, got {k!r}") from None
+    if k < 1 or (cap is not None and k > cap):
+        raise AttemptRefused(f"the attempt number must be {span} (the plan allows at most {cap} attempts here), "
+                             f"got {k}")
     return k
 
 
@@ -1360,7 +1369,9 @@ def _prev(out: Path, kind: str, k: int, dev: bool) -> dict | None:
 
 def passing_5_5(out: Path) -> dict | None:
     """The 5.5 attempt that passed (formal), if any: its menu settings."""
-    for k in range(1, MAX_ATTEMPTS + 1):
+    ks = sorted(int(d.name.split("-", 1)[1]) for d in out.glob("attempt-*")
+                if d.is_dir() and d.name.split("-", 1)[1].isdigit())   # no cap on 5.5's attempts
+    for k in ks:
         p = out / f"attempt-{k}" / "result.json"
         if p.exists():
             try:
@@ -1392,7 +1403,7 @@ def _merge(out: Path, kind: str, k: int, result: dict) -> None:
 def attempt(k, config=None, out_dir=None, seed: int | None = None, dev: bool = False) -> tuple[dict, int]:
     """phase-5-attempt K: the 5.5 learning proof (with 5.6-5.9, c9 and the curves). Refuses before writing anything."""
     from vespasian.selfplay.run5 import run_attempt5, run_config5
-    k = _k(k)
+    k = _k(k, "attempt")
     cfg = _load_config(config)
     out = Path(out_dir) if out_dir else (RUNS_DIR if not dev else DEV_DIR)
     _prev(out, "attempt", k, dev)
@@ -1431,7 +1442,7 @@ def fullpool(k, config=None, out_dir=None, seed: int | None = None, dev: bool = 
     setting later needs 5.5 run again with it (and passing) first."""
     from vespasian.selfplay.kfix import KError, record_k
     from vespasian.selfplay.run5 import run_config5, run_fullpool5
-    k = _k(k)
+    k = _k(k, "fullpool")
     out = Path(out_dir) if out_dir else (RUNS_DIR if not dev else DEV_DIR)
     _prev(out, "fullpool", k, dev)
     passed = passing_5_5(out)

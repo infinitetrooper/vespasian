@@ -38,8 +38,9 @@ PLAN = {
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------
     "5.4": {"duration_s": 600, "rules": "closed", "finite": True, "same_shapes": True},
     # ---- 5.5-5.9 the learning proof in the real setup -----------------------------------------------------
+    # attempts None: no cap on 5.5 (user decision 2026-12-22)
     "5.5a": {"games": 1000, "pairs": 500, "min_win_rate": 0.95, "yardstick": "random", "max_training_h": 12,
-             "attempts": 3},
+             "attempts": None},
     "5.5b": {"games": 1000, "pairs": 500, "min_win_rate": 0.65, "yardstick": "maxdamage-v1"},
     "5.5c": {"snapshot_share": 0.20, "tolerance": 0.02},
     "5.5d": {"information_only": True},

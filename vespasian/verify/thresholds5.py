@@ -51,8 +51,9 @@ THRESHOLDS = MappingProxyType({
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------------
     "5.4": _ro({"duration_s": 600, "rules": "closed", "finite": True, "same_shapes": True}),
     # ---- 5.5-5.9 the learning proof in the real setup [A6, A10, C5, C9] --------------------------------------
+    # attempts None: no cap on 5.5's attempts (user decision 2026-12-22; phase5.MAX_ATTEMPTS_5_5)
     "5.5a": _ro({"games": 1000, "pairs": 500, "min_win_rate": 0.95, "yardstick": "random", "max_training_h": 12,
-                 "attempts": 3}),
+                 "attempts": None}),
     "5.5b": _ro({"games": 1000, "pairs": 500, "min_win_rate": 0.65, "yardstick": "maxdamage-v1"}),
     "5.5c": _ro({"snapshot_share": 0.20, "tolerance": 0.02}),
     "5.5d": _ro({"information_only": True}),
