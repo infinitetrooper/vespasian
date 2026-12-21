@@ -56,6 +56,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {Game} = require('../game');
 const {Teams3} = require('../calc/teams3');
+const {IllusionPairs, IllusionEvents, bringIllusion} = require('./illusion_teams');
 const {RandomBot} = require('../bots/random');
 const {MaxDamageBot} = require('../bots/maxdamage');
 const {spreads} = require('../spreads');
@@ -924,11 +925,12 @@ function summarize(t, games, extra = {}) {
 }
 
 function run({games, seed, calculator = 'verify', sources = ['random', 'maxdamage'], progressPath = null, progressEveryS = 60,
-	dumpPath = null, refCheck = true, check = '3.11'} = {}) {
-	return Promise.resolve().then(() => runSync({games, seed, calculator, sources, progressPath, progressEveryS, dumpPath, refCheck, check}));
+	dumpPath = null, refCheck = true, check = '3.11', illusion = false} = {}) {
+	return Promise.resolve().then(() => runSync({games, seed, calculator, sources, progressPath, progressEveryS, dumpPath, refCheck, check,
+		illusion}));
 }
 
-function runSync({games, seed, calculator, sources, progressPath, progressEveryS, dumpPath, refCheck, check}) {
+function runSync({games, seed, calculator, sources, progressPath, progressEveryS, dumpPath, refCheck, check, illusion}) {
 	if (!(Number.isInteger(games) && games >= 1)) throw new Error(`calc_narrow: bad games ${games}`);
 	if (!Number.isFinite(seed)) throw new Error('calc_narrow: a numeric seed is required');
 	if (typeof sources === 'string') sources = sources.split(',');
@@ -937,6 +939,9 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 	odds.attach(calc, table);
 	const rng = new Rng(seed);
 	const teams = new Teams3({seed: rng.u32()});
+	// the focused Illusion re-check (2026-12-21): every game holds an Illusion user (harness/illusion_teams.js)
+	const ill = illusion ? new IllusionPairs({seed, normal: teams}) : null;
+	const events = illusion ? new IllusionEvents() : null;
 	const t = new Tally();
 	let dumpFd = null;
 	if (dumpPath) {
@@ -953,9 +958,11 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 	let played = games; // games played (fewer when stopped early)
 	for (let gi = 0; gi < games; gi++) {
 		const gameSeed = rng.u32();
-		const t1 = teams.next(), t2 = teams.next();
+		const pair = ill ? ill.pair(gi) : null;
+		const t1 = pair ? pair.p1 : teams.next(), t2 = pair ? pair.p2 : teams.next();
 		const source = sources[gi % sources.length];
 		const bots = makeBots(source, new Rng(rng.u32()));
+		if (pair) bots[pair.forcedSide] = bringIllusion(bots[pair.forcedSide], pair[pair.forcedSide]);
 		const g = new Game({gameId: `cn${seed}-${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		new Watcher(g, {calc, table, checks: true, refCheck, tally: t, record});
 		while (!g.ended) {
@@ -963,15 +970,18 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 				decide(g, side, bots[side]);
 				if (g.ended) break;
 			}
+			if (events) events.step(g.battle);
 			// 3.0c: a line at least every progressEveryS while a long game runs (done: the games finished so far); a
 			// checkpoint stop is still taken between games (prog.update below), so no result changes
 			if (prog && !g.ended) prog.beat(gi, progressCounts());
 		}
+		if (events) events.end(g.battle);
 		if (prog) prog.update(gi + 1, progressCounts());
 		if (prog && prog.stopped) { played = gi + 1; break; } // checkpoint stop (formal calls and hunt slices; progress.js)
 	}
 	if (dumpFd !== null) fs.closeSync(dumpFd);
-	const out = summarize(t, played, {seconds: (Date.now() - t0) / 1000, teams: teams.stats});
+	const out = summarize(t, played, {seconds: (Date.now() - t0) / 1000, teams: teams.stats,
+		...(ill ? {illusion: {teams: ill.stats, forcedTeams: ill.forced.stats, events: events.counts}} : {})});
 	if (prog) prog.close(played, progressCounts());
 	return out;
 }

@@ -52,6 +52,7 @@ const fs = require('node:fs');
 const util = require('node:util');
 const {Game} = require('../game');
 const {Teams3} = require('../calc/teams3');
+const {IllusionPairs, IllusionEvents, bringIllusion} = require('./illusion_teams');
 const {readState, SCHEMA, schemaProblems, BOOSTS, STATS5, STATS6} = require('../calc/state');
 const {packState, unpackState} = require('../calc/pack');
 const {viewLines} = require('../view');
@@ -455,7 +456,8 @@ function makeBots(source, rng) {
 }
 
 function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, shard = 0, shards = 1,
-	examplesPath = null, progressPath = null, progressEveryS = 60, check = '3.15', runSeed = null, buildHash = null} = {}) {
+	examplesPath = null, progressPath = null, progressEveryS = 60, check = '3.15', runSeed = null, buildHash = null,
+	illusion = false} = {}) {
 	if (!(Number.isInteger(points) && points >= 1)) throw new Error(`calc_state: bad points ${points}`);
 	if (!Number.isFinite(seed)) throw new Error('calc_state: a numeric seed is required');
 	if (typeof sources === 'string') sources = sources.split(',');
@@ -463,6 +465,9 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 	const t0 = Date.now();
 	const rng = new Rng(seed);
 	const teams = new Teams3({seed: rng.u32()});
+	// the focused Illusion re-check (2026-12-21): every game holds an Illusion user (harness/illusion_teams.js)
+	const ill = illusion ? new IllusionPairs({seed, normal: teams}) : null;
+	const events = illusion ? new IllusionEvents() : null;
 	const out = {points: 0, bySeat: {p1: 0, p2: 0}, byKind: {preview: 0, move: 0, switch: 0}, games: 0,
 		readerChanged: 0, fieldMismatches: 0, fieldMismatchPoints: 0, packMismatches: 0, illusionSideReads: 0,
 		roundTrip: {positions: 0, pairs: 0, mismatches: 0, rereadMismatches: 0, unsupported: 0, excludedIllusion: 0,
@@ -532,12 +537,14 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 	}
 	const halted = () => !!(prog && prog.stopped); // checkpoint stop (formal calls and hunt slices; progress.js)
 	for (let gi = 0; out.points < points && !halted(); gi++) {
-		const gameSeed = rng.u32(), t1 = teams.next(), t2 = teams.next();
+		const pair = ill ? ill.pair(gi) : null;
+		const gameSeed = rng.u32(), t1 = pair ? pair.p1 : teams.next(), t2 = pair ? pair.p2 : teams.next();
 		const source = sources[gi % sources.length];
 		const botSeed = rng.u32();
 		if (gi % shards !== shard) continue;
 		const g = new Game({gameId: `st${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		const bots = makeBots(source, new Rng(botSeed));
+		if (pair) bots[pair.forcedSide] = bringIllusion(bots[pair.forcedSide], pair[pair.forcedSide]);
 		out.games++;
 		while (!g.ended && out.points < points && !halted()) {
 			for (const side of g.waiting()) {
@@ -556,11 +563,14 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 				decide(g, side, bots[side]);
 				if (g.ended) break;
 			}
+			if (events) events.step(g.battle);
 		}
+		if (events) events.end(g.battle); // a game cut at the point count: its events so far
 	}
 	if (prog) prog.close(out.points, {mismatches: bad(), errors: out.errors});
 	out.seconds = (Date.now() - t0) / 1000;
 	out.teams = teams.stats;
+	if (ill) out.illusion = {teams: ill.stats, forcedTeams: ill.forced.stats, events: events.counts};
 	out.passed = out.points >= points && bad() === 0 && out.errors === 0 && out.fieldMismatches === 0 &&
 		(!rebuild || out.roundTrip.pairs > 0);
 	return out;
