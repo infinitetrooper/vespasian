@@ -65,3 +65,80 @@ def test_step_order():
     assert timing and s.index(timing[0]) > s.index("9.5-rejudge")
     assert s.index("timing:6.9") > s.index("soak")                 # 6.9 needs K
     assert all(x not in s for x in ("9.10", "launch", "cleanup"))  # manual, after the chain stops
+
+
+def test_5_3_is_judged_right_after_the_soak_and_5_4_is_not_chained():
+    """User decision 2026-12-21, "yes, judge 5.3 from the soak and move 5.4": 5.3a-c are read from the soak's hour 2
+    by a step right after the soak (before phase-7); 5.4 is run by hand beside 5.5; the timing block is 3.7 (+3.18),
+    4.16, 6.9 (and 8.7a/b only with Phase 8)."""
+    c = _chain()
+    s = c.step_ids()
+    assert s.index("5.3-from-soak") == s.index("soak") + 1
+    assert s.index("5.3-from-soak") < s.index("phase-7")
+    assert "timing:5.3" not in s and "timing:5.4" not in s and not any("5.4" in x for x in s)
+    assert [x for x in s if x.startswith("timing:")] == ["timing:3.7", "timing:4.16", "timing:6.9", "timing:8.7a",
+                                                          "timing:8.7b"]
+    args = c.judge_5_3_args(Path("/co"))
+    assert args == ["phase-5", "--only", "5.3a,5.3b,5.3c", "--soak", str(Path("/co") / "runs" / "phase-9" / "soak")]
+    assert {"5.3a", "5.3b", "5.3c", "5.4"} <= c.NOT_IN_LANE["5"]           # the lane's phase-5 call leaves them out
+
+
+def test_the_5_3_stop_message_names_the_rate_and_the_user():
+    c = _chain()
+    v = {"checks": {"5.3a": {"status": "fail", "measured": {"decisions_per_s": 212.4, "wall_decisions_per_s": 190.0,
+                                                            "why": ["212.4 decisions/s of training time < 214 (5.3a)"]}},
+                    "5.3b": {"status": "pass", "measured": {}}, "5.3c": {"status": "pass", "measured": {}}}}
+    m = c.message_5_3(v)
+    assert "212.4" in m and "214" in m and "user" in m and "5.3b pass" in m
+    v["checks"]["5.3a"] = {"status": "pass", "measured": {"decisions_per_s": 230.0}}
+    v["checks"]["5.3b"] = {"status": "fail", "measured": {"why": ["memory grew 6.00% over 20 minutes"]}}
+    m = c.message_5_3(v)
+    assert "5.3b fail" in m and "grew" in m
+    assert "missing" in c.message_5_3(None)
+
+
+LOG = """2026-12-21T18:25:27 STEP lane-B:phase-5 START cmd=x
+2026-12-21T18:25:27 STEP lane-B:phase-5 END SKIP dry-run
+2026-12-21T18:54:46 STEP lane-B:phase-3-reruns START cmd=x
+2026-12-21T21:23:04 STEP lane-B:phase-3-reruns END FAIL rc=1 hours=2.47 (2 = refused before running; see y)
+2026-12-21T21:23:04 STEP lane-B:phase-5 START cmd=x
+2026-12-21T23:00:00 STEP lane-B:phase-5 END PASS rc=0 hours=1.6
+2026-12-21T23:00:00 STEP lane-B:phase-4 START cmd=x
+2026-12-22T01:00:00 STEP lane-B:phase-4 END PASS rc=0 hours=2.0
+2026-12-22T01:00:00 STEP lane-B:phase-6 START cmd=x
+2026-12-22T02:00:00 STEP lane-B:phase-6 END PASS rc=0 hours=1.0
+"""
+
+
+def test_a_resume_past_the_lane_needs_every_lane_step_passed_and_none_running():
+    """On resume (--from a step after the lane, e.g. 5.10-standalone) the lane is never run again. The chain starts
+    only when each lane step's last END in chain.log is PASS, except the Phase 3 re-run step (replaced by the separate
+    Illusion check, which the user confirms), and no lane command is still running."""
+    c = _chain()
+    assert c.last_ends(LOG)["lane-B:phase-5"] == "PASS"
+    assert c.last_ends(LOG)["lane-B:phase-3-reruns"] == "FAIL"
+    assert c.lane_problems(LOG, running=[]) == []
+    assert c.lane_problems(LOG.replace("phase-6 END PASS", "phase-6 END FAIL"), running=[])
+    assert c.lane_problems("\n".join(LOG.splitlines()[:-1]), running=[])          # phase-6 has no END yet
+    later_fail = LOG + "2026-12-22T03:00:00 STEP lane-B:phase-4 END FAIL rc=1\n"
+    assert any("phase-4" in p for p in c.lane_problems(later_fail, running=[]))
+    assert any("still running" in p for p in c.lane_problems(LOG, running=["123 python -m vespasian.verify phase-6"]))
+    assert "lane-B:phase-3-reruns" in c.LANE_REPLACED
+
+
+def test_running_lane_commands_are_found_in_ps_output():
+    c = _chain()
+    steps = [("lane-B:phase-5", ["phase-5", "--only", "5.0a,5.0b,reg"]), ("lane-B:phase-4", ["phase-4", "--only", "4.1"])]
+    ps = ("  101 /x/.venv/bin/python -m vespasian.verify phase-5 --only 5.0a,5.0b,reg\n"
+          "  102 /x/.venv/bin/python -m vespasian.verify phase-5 --only 5.4\n"            # the by-hand 5.4: not lane
+          "  103 /x/.venv/bin/python -m vespasian.verify phase-5-attempt 1\n")
+    found = c.lane_running(ps, steps)
+    assert len(found) == 1 and found[0].startswith("lane-B:phase-5") and "101" in found[0]
+    assert c.lane_running("", steps) == []
+
+
+def test_finalize_needs_5_4_passed():
+    c = _chain()
+    assert c.check_passed({"checks": {"5.4": {"status": "pass"}}}, "5.4")
+    assert not c.check_passed({"checks": {"5.4": {"status": "not_run"}}}, "5.4")
+    assert not c.check_passed(None, "5.4")

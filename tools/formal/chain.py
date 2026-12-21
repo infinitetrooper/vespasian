@@ -2,7 +2,8 @@
 of these, 1 - 5 and make this as fast as possible"; docs/decisions.md "Path to launch: cuts to the formal schedule").
 
     uv run --offline python tools/formal/chain.py [--from STEP] [--provisional-k N] [--phase8-league-from-soak]
-                                                  [--skip-phase3-reruns] [--standalone-5-10] [--dry-run]
+                                                  [--skip-phase3-reruns] [--standalone-5-10] [--lane-confirmed]
+                                                  [--dry-run]
 
 Run it from the checkout whose code is under test (after wip/formal-chain is merged into wip/phase-8: the p8
 worktree). Every verify command writes under THIS checkout's runs/ (verify's ROOT is the checkout its code is in); the
@@ -14,17 +15,27 @@ Order (each step starts the moment the one before it passes; "||" runs beside):
   5.5 (phase-5-attempt 1, <= 12 h, ends early on passing)  ||  lane B, one after another: the Phase 3 checks the leak
       fix touched (decisions row "Phase 8 check 8.4c ... fixed later, before training", 2026-12-18), phase-5 without
       5.3/5.4, phase-4 without 4.16, phase-6 without 6.9 (needs K only to start: the provisional record)
+  (5.4, the 10-minute closed-sheet run, is not chained: run by hand beside 5.5, `verify phase-5 --only 5.4`; user
+   decision 2026-12-21 "move 5.4". finalize refuses until runs/phase-5/verify.json shows it passed.)
+  5.10-standalone (only with --standalone-5-10): phase-5-fullpool 1, 1 hour, K recorded by verify
   prepare-config  the final configuration with K = the provisional K, the PPO set that passed 5.5, the live builds;
                   only the run seed left unconfirmed (verify phase-9's refusal rule)
   soak            verify phase-9 (8 h + extension); 5.10/5.11 folded into its first training hour (cut 5): at
                   training_s >= 3600 the first-hour K is measured (kfix.k_from_log, clock_start 0, window_end 3600) and
                   the first rolling checkpoint written after that is copied; a K different from the provisional one
                   stops the soak and the chain
+  5.3-from-soak   verify phase-5 --only 5.3a,5.3b,5.3c --soak runs/phase-9/soak: 5.3 judged from the soak's hour 2
+                  (decisions/s of training time >= 214, memory, the run's settings; user decision 2026-12-21, "judge
+                  5.3 from the soak"); a failure stops the chain, a 5.3a just under 214 goes back to the user
   5.10-score      1,000 games (500 pairs) vs random, trimmed, of the hour-1 copy (after the soak: no load on it)
   record-K        kfix.record_k into runs/phase-5/k.json (the soak's first-hour log)
   phase-7, 9.5-rejudge, phase-8 (only with --phase8-league-from-soak: see the report)
-  timing block, alone, each from a cool start: 3.7 (+3.18), 4.16, 5.3a-c, 5.4, 6.9, 8.7a, 8.7b
+  timing block, alone, each from a cool start: 3.7 (+3.18), 4.16, 6.9, 8.7a, 8.7b
   finalize        launch --finalize --k K --ppo-confirmed (fresh run seed, live builds, hash), launch --dry-run
+Resuming past the lane (--from 5.10-standalone or later) never runs the lane again: the chain refuses to start while
+a lane command is still running, or (unless --lane-confirmed) while a lane step's last END in chain.log is not PASS.
+The Phase 3 re-run step is exempt: it is replaced by the separate Illusion check (branch wip/illusion-check), which
+the user confirms before the resume.
 Then STOP. Manual (never chained): archiving runs/ and emptying it, 9.10 (verify phase-9 --clean-start), the exit
 checks, committing the final configuration, the reports, the independent review, the launch.
 """
@@ -67,15 +78,85 @@ HOUR_S = 3600.0
 # ---- check ids (verify has --only and no exclude flag) -------------------------------------------------------------
 P3_LEAK_RERUN = ["3.10b", "3.11a", "3.11b", "3.11c", "3.11d", "3.11e", "3.11f", "3.11g", "3.12a", "3.12b", "3.12c",
                  "3.12d", "3.15a", "3.15b", "3.15c", "3.15d", "3.16a", "3.16b", "3.16c"]
-TIMED = {"3": {"3.7", "3.18"}, "4": {"4.16"}, "5": {"5.3a", "5.3b", "5.3c", "5.4"}, "6": {"6.9"}, "8": {"8.7a", "8.7b"}}
+TIMED = {"3": {"3.7", "3.18"}, "4": {"4.16"}, "6": {"6.9"}, "8": {"8.7a", "8.7b"}}
+# Left out of the lane's phase-5 call: 5.3a-c are judged from the soak's hour 2 (step 5.3-from-soak) and 5.4 is run by
+# hand beside 5.5 (user decision 2026-12-21, "yes, judge 5.3 from the soak and move 5.4"). The same set as before the
+# decision, so the lane's command line is unchanged.
+NOT_IN_LANE = {"5": {"5.3a", "5.3b", "5.3c", "5.4"}}
 JUDGED_IN_9 = {"6.6a", "6.8", "6.13d", "6.15e"}
+LANE = ["lane-B:phase-3-reruns", "lane-B:phase-5", "lane-B:phase-4", "lane-B:phase-6"]
+LANE_REPLACED = {"lane-B:phase-3-reruns": "replaced by the separate Illusion check (branch wip/illusion-check), "
+                                          "confirmed by the user"}
 
 
 def step_ids() -> list:
-    return ["provisional-K", "5.5", "lane-B:phase-3-reruns", "lane-B:phase-5", "lane-B:phase-4", "lane-B:phase-6",
-            "5.10-standalone", "prepare-config", "soak", "5.10-score", "record-K", "phase-7", "9.5-rejudge", "phase-8",
-            "timing:3.7", "timing:4.16", "timing:5.3", "timing:5.4", "timing:6.9", "timing:8.7a", "timing:8.7b",
+    return ["provisional-K", "5.5", *LANE,
+            "5.10-standalone", "prepare-config", "soak", "5.3-from-soak", "5.10-score", "record-K", "phase-7",
+            "9.5-rejudge", "phase-8", "timing:3.7", "timing:4.16", "timing:6.9", "timing:8.7a", "timing:8.7b",
             "finalize"]
+
+
+def judge_5_3_args(checkout: Path) -> list:
+    """5.3a-c judged from the soak's hour 2 (user decision 2026-12-21): verify phase-5 on the soak folder."""
+    return ["phase-5", "--only", "5.3a,5.3b,5.3c", "--soak", str(Path(checkout) / "runs" / "phase-9" / "soak")]
+
+
+def check_passed(v: dict | None, cid: str) -> bool:
+    return bool(v) and ((v.get("checks") or {}).get(cid) or {}).get("status") == "pass"
+
+
+def message_5_3(v: dict | None) -> str:
+    """Why the 5.3-from-soak step stopped the chain, from runs/phase-5/verify.json."""
+    if not v:
+        return "5.3 judged from the soak's hour 2: runs/phase-5/verify.json missing or unreadable"
+    ch = v.get("checks") or {}
+    parts = []
+    for cid in ("5.3a", "5.3b", "5.3c"):
+        x = ch.get(cid) or {}
+        m = x.get("measured") or {}
+        st = x.get("status", "missing")
+        bit = f"{cid} {st}"
+        if cid == "5.3a" and m.get("decisions_per_s") is not None:
+            bit += (f" ({m['decisions_per_s']:.1f} decisions/s of training time, mark 214; wall clock "
+                    f"{(m.get('wall_decisions_per_s') or 0.0):.1f})")
+        if st != "pass":
+            bit += f": {'; '.join(m.get('why') or []) or x.get('error') or ''}"
+        parts.append(bit)
+    msg = "5.3 judged from the soak's hour 2 did not pass: " + ", ".join(parts)
+    if (ch.get("5.3a") or {}).get("status") != "pass":
+        msg += ". 5.3a under 214/s goes back to the user (a narrow miss is theirs to decide)"
+    return msg
+
+
+def last_ends(log_text: str) -> dict:
+    """The last END word (PASS / FAIL / ERROR / SKIP / ...) of each step in chain.log."""
+    out = {}
+    for line in log_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1] == "STEP" and parts[3] == "END":
+            out[parts[2]] = parts[4]
+    return out
+
+
+def lane_problems(log_text: str, running: list, confirmed: bool = False) -> list:
+    """Why a resume past the lane must not start: a lane command still running (always), or a lane step whose last END
+    in chain.log is not PASS (unless confirmed). The Phase 3 re-run step is exempt (LANE_REPLACED)."""
+    probs = [f"still running: {r}" for r in running]
+    if not confirmed:
+        ends = last_ends(log_text)
+        probs += [f"{sid}: last END in chain.log is {ends.get(sid) or 'none'}, not PASS" for sid in LANE
+                  if sid not in LANE_REPLACED and ends.get(sid) != "PASS"]
+    return probs
+
+
+def lane_running(ps_text: str, steps: list) -> list:
+    """Lines of `ps` output running one of the lane's exact verify commands (not, e.g., a by-hand 5.4)."""
+    out = []
+    for sid, args in steps:
+        needle = "vespasian.verify " + " ".join(args)
+        out += [f"{sid}: {ln.strip()}" for ln in ps_text.splitlines()
+                if ln.rstrip().endswith(needle) or needle + " " in ln]
+    return out
 
 
 def except_ids(all_ids, drop) -> list:
@@ -343,6 +424,9 @@ def main(argv=None) -> int:
     ap.add_argument("--standalone-5-10", action="store_true",
                     help="cut 4 without cut 5: a separate 1-hour `phase-5-fullpool 1` after 5.5 and lane B, its K "
                          "recorded by the command, then the soak at that K (no provisional K, no fold)")
+    ap.add_argument("--lane-confirmed", action="store_true",
+                    help="resuming past the lane: the user confirmed it passed (skips the chain.log PASS check; a "
+                         "lane command still running always refuses)")
     ap.add_argument("--settle-s", type=float, default=900.0, help="idle seconds before each timing step")
     ap.add_argument("--log-dir", default=str(MAIN / "runs" / "formal-2026-12-21"))
     ap.add_argument("--dry-run", action="store_true", help="log the commands only; runs nothing")
@@ -368,16 +452,38 @@ def main(argv=None) -> int:
     # ---- 5.5 || lane B ----
     lane_b_failed: list = []
 
-    def lane_b():
+    def lane_steps() -> list:
         steps = []
         if not a.skip_phase3_reruns:
             steps.append(("lane-B:phase-3-reruns", ["phase-3", "--only", ",".join(P3_LEAK_RERUN)], c.env))
         from vespasian.verify import phase5
         p5 = [x for x in ids["5"] if x in set(phase5.VERIFY_IDS)]       # not the proof's or the full-pool check's ids
-        steps += [("lane-B:phase-5", ["phase-5", "--only", ",".join(except_ids(p5, TIMED["5"] | {"exit"}))], c.env),
+        steps += [("lane-B:phase-5", ["phase-5", "--only", ",".join(except_ids(p5, NOT_IN_LANE["5"] | {"exit"}))], c.env),
                   ("lane-B:phase-4", ["phase-4", "--only", ",".join(except_ids(ids["4"], TIMED["4"] | {"exit"}))], c.env),
                   ("lane-B:phase-6", ["phase-6", "--only", ",".join(except_ids(ids["6"], TIMED["6"] | JUDGED_IN_9 | {"exit"}))], env_k)]
-        for sid, args, env in steps:
+        return steps
+
+    # ---- a resume past the lane never runs it again (user decision 2026-12-21) ----
+    if all(sid not in todo for sid in LANE):
+        ps = subprocess.run(["ps", "-Aww", "-o", "pid=,command="], capture_output=True, text=True).stdout
+        all_lane = [(sid, args) for sid, args, _ in lane_steps()]
+        all_lane += [("lane-B:phase-3-reruns", ["phase-3", "--only", ",".join(P3_LEAK_RERUN)])] \
+            if a.skip_phase3_reruns else []
+        probs = lane_problems(c.log_path.read_text() if c.log_path.exists() else "", lane_running(ps, all_lane),
+                              confirmed=a.lane_confirmed)
+        for sid in LANE:
+            c.log(f"STEP {sid} SKIP resume past the lane: not run again"
+                  + (f" ({LANE_REPLACED[sid]})" if sid in LANE_REPLACED else ""))
+        if probs:
+            if a.dry_run:
+                c.log(f"CHAIN WOULD REFUSE (dry run): {probs}")
+            else:
+                c.log(f"CHAIN REFUSED resume past the lane: {probs} (let running lane steps finish; a lane step that "
+                      "did not pass needs a fix and a decision; --lane-confirmed only when the user confirmed it)")
+                return 2
+
+    def lane_b():
+        for sid, args, env in lane_steps():
             if sid in todo and c.verify(sid, args, env=env) != 0:
                 lane_b_failed.append(sid)
 
@@ -411,9 +517,23 @@ def main(argv=None) -> int:
         else:
             prepare_config(c, k_soak)
     soak = {}
+
+    def step_5_3():
+        """5.3a-c judged from the soak's hour 2 (user decision 2026-12-21, "yes, judge 5.3 from the soak")."""
+        if "5.3-from-soak" not in todo:
+            return
+        if c.verify("5.3-from-soak", judge_5_3_args(CHECKOUT)) != 0 and not a.dry_run:
+            try:
+                v = json.loads((CHECKOUT / "runs" / "phase-5" / "verify.json").read_text())
+            except (OSError, ValueError):
+                v = None
+            c.stop(message_5_3(v))
+
     if "soak" in todo and not fold:
         if c.verify("soak", ["phase-9"], env=env_soak) != 0:
             c.stop("the soak (verify phase-9) did not pass")
+    if not fold:
+        step_5_3()
     if "soak" in todo and fold:
         th = []
 
@@ -450,6 +570,8 @@ def main(argv=None) -> int:
                 c.stop("the soak (verify phase-9) did not pass")
             if soak.get("k_decision") != "match":
                 c.stop(f"5.11 not measured in the soak's first hour: {soak.get('k_error')}")
+    if fold:
+        step_5_3()
     if "record-K" in todo and fold and not a.dry_run:
         from vespasian.selfplay import kfix
         kr = soak.get("k") or (c.state.get("soak") or {}).get("k")
@@ -480,8 +602,8 @@ def main(argv=None) -> int:
                 c.stop("phase-8 did not pass")
 
     # ---- timing block: alone, last, each from a cool start ----
+    # 5.3 is judged from the soak (5.3-from-soak) and 5.4 is run by hand (user decision 2026-12-21)
     timing = [("timing:3.7", ["phase-3", "--only", "3.7,3.18"], c.env), ("timing:4.16", ["phase-4", "--only", "4.16"], c.env),
-              ("timing:5.3", ["phase-5", "--only", "5.3a,5.3b,5.3c"], c.env), ("timing:5.4", ["phase-5", "--only", "5.4"], c.env),
               ("timing:6.9", ["phase-6", "--only", "6.9"], c.env)]
     if p8:
         timing += [("timing:8.7a", ["phase-8", "--only", "8.7a"], c.env), ("timing:8.7b", ["phase-8", "--only", "8.7b"], c.env)]
@@ -501,11 +623,18 @@ def main(argv=None) -> int:
             if linked and final.is_symlink():
                 final.unlink()
     if failed:
-        c.stop(f"timing checks failed: {failed} (5.3a narrowly under 214/s goes back to the user)")
+        c.stop(f"timing checks failed: {failed}")
 
     # ---- the final configuration's hash and the dry run ----
     if "finalize" in todo and not a.dry_run:
         from vespasian.selfplay import kfix
+        try:
+            v5 = json.loads((CHECKOUT / "runs" / "phase-5" / "verify.json").read_text())
+        except (OSError, ValueError):
+            v5 = None
+        if not check_passed(v5, "5.4"):
+            c.stop("finalize: 5.4 has not passed in runs/phase-5/verify.json. It is run by hand (user decision "
+                   "2026-12-21, moved out of the timing block): `verify phase-5 --only 5.4`, then --from finalize")
         k = int(json.loads(kfix.K_PATH.read_text())["k"])
         for sid, cmd in (("finalize", ["-m", "vespasian.ops.launch", "--finalize", "--k", str(k), "--ppo-confirmed"]),
                          ("launch-dry-run", ["-m", "vespasian.ops.launch", "--dry-run"])):
