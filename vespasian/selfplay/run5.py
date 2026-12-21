@@ -90,7 +90,7 @@ PROFILES5 = {
         "holdout_positions": T["5.7a"]["positions"], "holdout_eval_games": T["5.9b"]["games"],
         "label_decisions": T["5.8a"]["decisions"],
         "snapshot_every_s": 15 * 60, "games_per_worker": 32, "workers": FROZEN["workers"], "env_every_s": 30,
-        "amp": True, "compile": False, "eval_teams": 64, "fullpool_train_s": T["5.10a"]["training_h"] * 3600,
+        "amp": False, "compile": False, "eval_teams": 64, "fullpool_train_s": T["5.10a"]["training_h"] * 3600,
         "fullpool_final_games": T["5.10a"]["games"], "batch_size": None, "health_skip_s": T["5.0c"]["health_skip_s"],
         "k_window_s": T["5.11"]["window_s"],
     },
@@ -98,7 +98,7 @@ PROFILES5 = {
         "train_s": 150.0, "eval_every_s": 60.0, "eval_games": 8, "final_games": 16, "top_games": 8, "s6_games": 8,
         "holdout_positions": 120, "holdout_eval_games": 8, "label_decisions": 100, "snapshot_every_s": 30.0,
         "games_per_worker": 6,
-        "workers": 2, "env_every_s": 30, "amp": True, "compile": False, "eval_teams": 12,
+        "workers": 2, "env_every_s": 30, "amp": False, "compile": False, "eval_teams": 12,
         "fullpool_train_s": 150.0, "fullpool_final_games": 16, "batch_size": 512,
         "health_skip_s": T["5.0c"]["health_skip_s"],
         "k_window_s": 60.0,   # development only: K's arithmetic on the last minute of a minutes-long log, never K
