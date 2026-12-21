@@ -185,6 +185,9 @@ class History {
 		}
 		const prev = this.active[p.side][p.pos];
 		if (prev && prev !== key) this.leave(prev, false);
+		// the disguise left unrevealed, so the teammate it copied (a shadow record in the other slot) gets its own name back
+		const other = this.active[p.side][1 - p.pos];
+		if (prev && prev !== key && other === `${prev}#${SLOTS[1 - p.pos]}`) this.rename(other, prev, 1 - p.pos, p.side);
 		const fresh = !this.mons.has(key);
 		const m = this.mon(key);
 		// a new shadow record holds the item the player knows for the name it shows (an item-dependent timer it sets

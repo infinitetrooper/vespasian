@@ -300,6 +300,33 @@ test('Illusion disguised as the teammate in the other slot: two records, joined 
 	assert.equal(s.last[0].actions.opp.a.actor, 'opp:toxapex');
 });
 
+// Formal check 4.15b, 2026-12-22 (shard 6 seed 3454887712, game 75): an Illusion user shown as Politoed in slot a, the
+// real Politoed switches into slot b (a shadow record), then the disguise switches out unrevealed. The shadow was only
+// joined back on |replace|, so it stayed for good and the Politoed on the field vanished from the snapshot. The switch
+// order alone decided it: with the two switches the other way round there is never a shadow.
+test('Illusion disguise leaves unrevealed while the teammate it copied is in the other slot: the teammate gets its name back', () => {
+	const {History} = require('../src/obs4/history');
+	const start = ['|switch|p1a: Mamoswine|Mamoswine, L50, F|217/217', '|switch|p1b: Baxcalibur|Baxcalibur, L50, F|192/192',
+		'|switch|p2a: Politoed|Politoed, L50, M|100/100', '|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|'];
+	const toB = '|switch|p2b: Politoed|Politoed, L50, M|100/100';
+	const toA = '|switch|p2a: Pawmot|Pawmot, L50, F|100/100';
+	const rest = ['|', '|upkeep', '|turn|2', '|', '|move|p2b: Politoed|Muddy Water|p1a: Mamoswine|[spread] p1a,p1b',
+		'|-damage|p1a: Mamoswine|49/217', '|', '|upkeep', '|turn|3'];
+	const h = new History('p1');
+	h.update([...start, toB, toA, ...rest]);
+	const s = h.snapshot();
+	assert.equal(s.mons['opp:politoed'].active, true);
+	assert.equal(s.mons['opp:politoed'].lastMove, 'muddywater');
+	assert.deepEqual([...h.mons.keys()].filter(k => k.includes('#')), [], 'no shadow record left');
+	assert.equal(s.last[0].actions.opp.b.actor, 'opp:politoed', 'turn 2 Muddy Water');
+	assert.equal(s.last[1].actions.opp.b.actor, 'opp:politoed', 'turn 1 switch into slot b');
+	const h2 = new History('p1');
+	h2.update([...start, toA, toB, ...rest]);
+	const s2 = h2.snapshot();
+	assert.deepEqual({mons: s.mons, last: s.last, field: s.field}, {mons: s2.mons, last: s2.last, field: s2.field},
+		'the switch order does not change the snapshot');
+});
+
 test('a choice lock on Transform ends once the Pokémon has transformed', () => {
 	const {History} = require('../src/obs4/history');
 	const h = new History('p1');
