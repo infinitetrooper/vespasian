@@ -1,7 +1,7 @@
 """`verify phase-5`: every Phase 5 check, written to one machine-readable file (docs/verification/phase-5.md, "Every
 check" and "Verify entry point").
 
-    run(only=None, out_dir=None, dev=False, run_seed=None) -> (verify, exit_code)
+    run(only=None, out_dir=None, dev=False, run_seed=None, soak_dir=None) -> (verify, exit_code)
         every check that is not part of a proof run (VERIFY_IDS). FORMAL (dev=False): the formal counts
         (thresholds5.py), a fresh run seed -> runs/phase-5/verify.json. DEV: development counts, a registered
         development seed -> runs/phase-5/dev/verify.json (marked "formal": false, never an attempt). `only`: just
@@ -11,8 +11,11 @@ check" and "Verify entry point").
           - a formal seed already used in development (Phase 5's register, Phase 4's, VESPASIAN_DEV_SEED_REGISTER's) or
             by a fast test (5.0b);
           - a formal check whose 3 attempts are used up [A1] (stop and ask);
-          - any call running 5.3 or 5.4 (timed) while a runs/QUIET-* file exists or another bench is running
-            (require_quiet). A development call with no --only leaves 5.3 and 5.4 out.
+          - any call running 5.4 (a 10-minute training run) while a runs/QUIET-* file exists or another bench is
+            running (require_quiet). A development call with no --only leaves 5.3 and 5.4 out.
+        5.3a-c are judged from the soak's hour 2 (user decision 2026-12-21, "yes, judge 5.3 from the soak and move
+        5.4"): `soak_dir` (--soak DIR), default runs/phase-9/soak (with --dev runs/phase-9/dev/soak); no run of their
+        own, no quiet-machine wait (throughput5.judge_5_3_from_soak).
     attempt(k, config=None, out_dir=None, seed=None, dev=False) -> (result, exit_code)    phase-5-attempt K (5.5-5.9)
     fullpool(k, config=None, out_dir=None, seed=None, dev=False) -> (result, exit_code)   phase-5-fullpool K (5.10, 5.11)
         Refused (AttemptRefused, exit 2, nothing written): K outside 1-3; a configuration key off the Phase 5 menu
@@ -85,9 +88,9 @@ CHECKS = (
     ("5.1i", "Legal index rule on real Rust frames: legal choice i is option row i"),
     ("5.2a", "A position's output alone equals its output in a batch of 512"),
     ("5.2b", "No reply to the wrong game: requests through the real bridge, 0 wrong/crossed/duplicated/lost"),
-    ("5.3a", "Sustained 30 minutes with the learner running: decisions per second >= 214"),
-    ("5.3b", "Memory < 12 GB at every sample and flat (< 5% over the last 20 minutes)"),
-    ("5.3c", "The run used 8 workers, TCP loopback, full load and 2 PPO passes"),
+    ("5.3a", "The soak's hour 2 with the learner running: decisions per second of training time >= 214 (>= 30 min)"),
+    ("5.3b", "The soak's hour 2: memory < 12 GB at every sample and flat (< 5% over the last 20 minutes)"),
+    ("5.3c", "The soak used 8 workers, TCP loopback, full load and 2 PPO passes"),
     ("5.4", "10-minute training run with rules closed: finite losses, an update, unchanged shapes"),
     ("5.5a", "Reduced pool, <= 12 h: final 1,000 games vs random (trimmed) >= 95%"),
     ("5.5b", "The same final model vs max-damage, 1,000 games >= 65%"),
@@ -122,7 +125,10 @@ ATTEMPT_IDS = ("5.5a", "5.5b", "5.5c", "5.5d", "5.6", "5.7a", "5.7b", "5.7c", "5
                "c9", "curves")
 FULLPOOL_IDS = ("5.10a", "5.10b", "5.11")
 VERIFY_IDS = tuple(c for c in CHECK_IDS if c not in ATTEMPT_IDS and c not in FULLPOOL_IDS)
-TIMED = ("5.3a", "5.3b", "5.3c", "5.4")
+TIMED = ("5.4",)                          # runs its own training run; waits for a quiet machine (require_quiet)
+SOAK_JUDGED = ("5.3a", "5.3b", "5.3c")    # read from the soak's hour 2 (user decision 2026-12-21)
+SOAK_DIR = ROOT / "runs" / "phase-9" / "soak"
+DEV_SOAK_DIR = ROOT / "runs" / "phase-9" / "dev" / "soak"
 LAST = ("5.0a", "5.0b", "5.0c", "reg", "exit")
 
 FORMAL = {"positions": T["5.1g"]["positions"], "legal_decisions": T["5.1i"]["decisions"],
@@ -394,8 +400,9 @@ def decoded(rows: list[dict]) -> list:
 class Phase5:
     """One verify call's check functions (c_<id>) and shared state."""
 
-    def __init__(self, out: Path, run_seed: int, formal: bool):
+    def __init__(self, out: Path, run_seed: int, formal: bool, soak_dir=None):
         self.out = Path(out)
+        self.soak_dir = Path(soak_dir) if soak_dir else (SOAK_DIR if formal else DEV_SOAK_DIR)
         self.run_seed = int(run_seed)
         self.formal = formal
         self.n = dict(FORMAL if formal else DEV)
@@ -706,37 +713,27 @@ class Phase5:
               th["max_crosswired"] and r["duplicated"] <= th["max_duplicated"] and r["lost"] <= th["max_lost"])
         return _res(ok, r, {"requests": r["requests"]})
 
-    # ---- 5.3, 5.4 (timed; quiet machine only)
+    # ---- 5.3: judged from the soak's hour 2 (user decision 2026-12-21, "yes, judge 5.3 from the soak and move 5.4")
     def _s3(self):
         def fn():
-            require_quiet()
-            from vespasian.bench.throughput5 import run
-            return run(self.n["s3_s"], self.n["workers"], self.seed("5.3"), self.out / "s3", rules="open",
-                       dev=not self.formal)
+            from vespasian.bench.throughput5 import judge_5_3_from_soak
+            return judge_5_3_from_soak(self.soak_dir)
         return self.shared("s3", fn)
 
+    def _from_soak(self, cid: str):
+        j = self._s3()[cid]
+        return _res(bool(j["passed"]), j, note=None if self.formal else "development call: information only")
+
     def c_5_3a(self):
-        r = self._s3()
-        j = r["judge_5_3"]
-        ok = (r["error"] is None and j["decisions_per_s"] is not None
-              and j["decisions_per_s"] >= T["5.3a"]["min_decisions_per_s"] and j["window_s"] + 1e-6 >= self.n["s3_s"])
-        return _res(ok, {k: j[k] for k in ("decisions_per_s", "window_s", "mark")} |
-                    {"all_decisions_per_s": r.get("all_decisions_per_s"), "formal": r["formal"], "error": r["error"]})
+        return self._from_soak("5.3a")
 
     def c_5_3b(self):
-        r = self._s3()
-        j = r["judge_5_3"]
-        ok = (r["error"] is None and j["peak_memory_gb"] is not None and j["peak_memory_gb"] < T["5.3b"]["max_memory_gb"]
-              and j["growth"] < T["5.3b"]["max_growth"])
-        return _res(ok, {k: j[k] for k in ("peak_memory_gb", "growth", "growth_from_t", "samples")})
+        return self._from_soak("5.3b")
 
     def c_5_3c(self):
-        r = self._s3()
-        th = T["5.3c"]
-        got = {"workers": r["workers"], "transport": r["transport"], "operating_point": FROZEN["operating_point"],
-               "ppo_passes": r["ppo_passes"]}
-        ok = all(got[k] == th[k] for k in th) and OPERATING_POINT["workers"] == th["workers"]
-        return _res(ok, got)
+        return self._from_soak("5.3c")
+
+    # ---- 5.4 (its own 10-minute training run; quiet machine only)
 
     def c_5_4(self):
         require_quiet()
@@ -1208,13 +1205,13 @@ def _order(todo: list[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------- run
-def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None) -> tuple[dict, int]:
+def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None, soak_dir=None) -> tuple[dict, int]:
     ids = parse_only(only)
     formal = not dev
     if ids is None:
         todo = [c for c in VERIFY_IDS if c != "exit"]
         if dev:
-            todo = [c for c in todo if c not in TIMED]
+            todo = [c for c in todo if c not in TIMED and c not in SOAK_JUDGED]
     else:
         not_here = [c for c in ids if c not in VERIFY_IDS]
         if not_here:
@@ -1242,7 +1239,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
         register_dev_seed(run_seed, f"verify phase-5 --dev ({','.join(ids) if ids else 'all'})")
     out.mkdir(parents=True, exist_ok=True)
     path = out / "verify.json"
-    p5 = Phase5(out, run_seed, formal)
+    p5 = Phase5(out, run_seed, formal, soak_dir=soak_dir)
     prev = _load(path)
     v = {"phase": 5, "started": _now(), "finished": None, "formal": formal, "full_call": formal and ids is None,
          "run_seed": run_seed, "seeds": {}, "git": git_info(), "frozen": dict(FROZEN),

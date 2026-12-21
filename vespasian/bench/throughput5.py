@@ -8,6 +8,10 @@ benchmark itself (docs/verification/phase-5.md).
         passed = window >= duration_s and decisions_per_s >= 214 (5.3a, user decision 2026-12-21) and every sample < 12 GB and growth < 5%, where
         growth = (last sample's memory / the memory of the sample 20 minutes before it) - 1 (the latest sample taken at
         or before last t - 20 minutes; the first sample when the window is shorter).
+        Since 2026-12-21 the formal 5.3 is judged from the soak instead (judge_5_3_soak below); this stays for the
+        benchmark run (development and diagnosis).
+    judge_5_3_soak(samples, kills, cfg, start_record, *, hour_s) -> {"5.3a", "5.3b", "5.3c"}    judge_5_3_from_soak(dir)
+        5.3a-c read from the soak's hour 2 (user decision 2026-12-21, "yes, judge 5.3 from the soak and move 5.4").
     judge_5_4(metrics, shapes) -> {"finite", "same_shapes", "updates", "passed", "bad_losses", "bad_shapes"}
         metrics: the learner's rows (metrics.jsonl); every key ending in "_loss" must be finite. shapes: one dict per
         batch {tensor name: shape of one position} (a leading batch dimension is allowed and ignored); each must equal
@@ -70,6 +74,119 @@ def judge_5_3(samples, *, e0: float, duration_s: float) -> dict:
         why.append(f"memory grew {100 * growth:.2f}% over the last {th3b['growth_window_s'] / 60:.0f} minutes")
     return {"decisions_per_s": dps, "peak_memory_gb": peak, "growth": growth, "growth_from_t": ref["t"],
             "window_s": window, "passed": not why, "why": why, "mark": mark, "samples": len(s)}
+
+
+# ------------------------------------------------------------------------------------------------- 5.3 from the soak
+SOAK_HOUR = 2                   # the soak's hour 5.3 is read from (= 9.2's baseline hour)
+
+
+def judge_5_3_soak(samples, kills, cfg: dict | None, start_record: dict | None, *, hour_s: float = 3600.0) -> dict:
+    """5.3a-c judged from the soak's hour 2 (user decision 2026-12-21, "yes, judge 5.3 from the soak and move 5.4";
+    docs/decisions.md "5.3 judged from the soak's hour 2"). The marks are thresholds5's, unchanged.
+
+    5.3a: hour 2's decisions per second of training time (ops/soak.hourly, 9.2's reading: gate checks and planned
+          restarts left out) >= 214, over at least duration_s of training time; the wall-clock rate beside it.
+    5.3b: every hour-2 sample's memory (memory_bytes: the run's processes summed, in GB of 1024**3 as 5.3b's tree
+          total) < 12 GB; growth = last sample / the sample growth_window_s before it - 1 < 5%, over the samples 9.3
+          reads (memory present, a fresh heartbeat of a known session, each session's first settle_s left out).
+    5.3c: the soak's run configuration ("frozen") and the live start record ("actual") show thresholds5["5.3c"].
+    hour_s scales a development soak's "hour" (soak_s / 8); the time marks scale with it."""
+    from vespasian.ops import soak
+    from vespasian.verify.thresholds9 import THRESHOLDS as T9
+
+    th3a, th3b, th3c = T["5.3a"], T["5.3b"], T["5.3c"]
+    scale = float(hour_s) / 3600.0
+    lo, hi = (SOAK_HOUR - 1) * hour_s, SOAK_HOUR * hour_s
+    s = sorted(samples or [], key=lambda x: float(x["elapsed_s"]))
+    reached = bool(s) and float(s[-1]["elapsed_s"]) + 1e-6 >= hi
+    short = [] if reached else [f"the soak did not reach the end of hour {SOAK_HOUR} "
+                                f"(last sample at {float(s[-1]['elapsed_s']) if s else 0:.0f} s < {hi:.0f} s)"]
+    base = {"hour": SOAK_HOUR, "hour_window_s": [lo, hi], "hour_s": hour_s}
+
+    # 5.3a
+    h = soak.hourly(s, kills, hour_s=hour_s, hours=SOAK_HOUR)[SOAK_HOUR - 1]
+    rate, need = h["rate"], float(th3a["duration_s"]) * scale
+    why = list(short)
+    if rate is None or not rate >= th3a["min_decisions_per_s"]:
+        why.append(f"{(rate or 0.0):.1f} decisions/s of training time < {th3a['min_decisions_per_s']:.0f} (5.3a)")
+    if h["train_s"] + 1e-6 < need:
+        why.append(f"hour {SOAK_HOUR} held {h['train_s']:.0f} s of training time < {need:.0f} s (30 minutes)")
+    r3a = dict(base, passed=not why, why=why, decisions_per_s=rate, train_s=h["train_s"], decisions=h["decisions"],
+               wall_decisions_per_s=h["wall_rate"], wall_s=h["wall_s"], mark=float(th3a["min_decisions_per_s"]),
+               reading="decisions per second of training time (gate checks and planned restarts left out), as 9.2; "
+                       "wall_decisions_per_s beside it")
+
+    # 5.3b
+    in_hour = [x for x in s if lo - 1e-6 <= float(x["elapsed_s"]) <= hi + 1e-6 and x.get("memory_bytes") is not None]
+    mem = [float(x["memory_bytes"]) / GB for x in in_hour]
+    peak = max(mem) if mem else None
+    first: dict = {}
+    for x in s:
+        sess = (x.get("hb") or {}).get("session")
+        if sess is not None and x.get("memory_bytes") and sess not in first:
+            first[sess] = float(x["elapsed_s"])
+    settle = float(T9["9.3"]["settle_s"]) * scale
+    read = [x for x in in_hour if x.get("memory_bytes") and (x.get("hb") or {}).get("session") is not None
+            and (x.get("hb") or {}).get("fresh", True)
+            and float(x["elapsed_s"]) - first[(x["hb"])["session"]] >= settle]
+    gw = float(th3b["growth_window_s"]) * scale
+    growth = ref = last = None
+    if len(read) >= 2:
+        last = read[-1]
+        before = [x for x in read if float(x["elapsed_s"]) <= float(last["elapsed_s"]) - gw + 1e-6]
+        ref = before[-1] if before else read[0]
+        growth = float(last["memory_bytes"]) / float(ref["memory_bytes"]) - 1.0
+    why = list(short)
+    if peak is None:
+        why.append(f"no memory sample in hour {SOAK_HOUR}")
+    elif not all(m < th3b["max_memory_gb"] for m in mem):
+        why.append(f"memory {peak:.2f} GB reached the {th3b['max_memory_gb']:g} GB mark")
+    if growth is None:
+        why.append(f"fewer than 2 settled memory samples in hour {SOAK_HOUR}")
+    elif not growth < th3b["max_growth"]:
+        why.append(f"memory grew {100 * growth:.2f}% over {gw / 60:.0f} minutes")
+    r3b = dict(base, passed=not why, why=why, peak_memory_gb=peak, growth=growth, samples=len(in_hour),
+               settled_samples=len(read), growth_from_s=ref and float(ref["elapsed_s"]),
+               growth_to_s=last and float(last["elapsed_s"]), gb=GB)
+
+    # 5.3c
+    frozen = dict((cfg or {}).get("frozen") or {})
+    actual = dict((start_record or {}).get("actual") or {})
+    keys = list(th3c)
+    why = []
+    if not frozen:
+        why.append("no run configuration (run-config.json 'frozen')")
+    if not actual:
+        why.append("no start record (start-record.json 'actual'): what the run really used is unknown")
+    for k in keys:
+        if frozen and frozen.get(k) != th3c[k]:
+            why.append(f"run configuration {k} = {frozen.get(k)!r}, not {th3c[k]!r}")
+        if actual and actual.get(k) != th3c[k]:
+            why.append(f"start record {k} = {actual.get(k)!r}, not {th3c[k]!r}")
+    if OPERATING_POINT["workers"] != th3c["workers"]:
+        why.append(f"OPERATING_POINT workers {OPERATING_POINT['workers']} != {th3c['workers']}")
+    r3c = {"passed": not why, "why": why, "configured": {k: frozen.get(k) for k in keys},
+           "live": {k: actual.get(k) for k in keys}, "want": dict(th3c)}
+    return {"5.3a": r3a, "5.3b": r3b, "5.3c": r3c}
+
+
+def judge_5_3_from_soak(soak_dir) -> dict:
+    """judge_5_3_soak on a soak folder (soakrun.run_soak's out_dir, e.g. runs/phase-9/soak): its first 8 hours
+    (ops/soak.first_window, as every 9.x check), hour_s = the soak's soak_s / 8."""
+    from vespasian.ops import soak
+    from vespasian.verify.thresholds9 import THRESHOLDS as T9
+
+    d = Path(soak_dir)
+    if not (d / "samples.jsonl").exists():
+        raise FileNotFoundError(f"no soak at {d} (samples.jsonl missing): 5.3 is judged from the soak's hour "
+                                f"{SOAK_HOUR} (user decision 2026-12-21); run `verify phase-9` first or pass --soak DIR")
+    w = soak.first_window(soak.load(d))
+    hours = float(T9["soak"]["hours"])
+    hour_s = float((w.get("summary") or {}).get("soak_s") or hours * 3600.0) / hours
+    r = judge_5_3_soak(w["samples"], w["kills"], w.get("cfg"), w.get("start_record"), hour_s=hour_s)
+    for x in r.values():
+        x["soak_folder"] = str(d)
+    return r
 
 
 def _shape_ok(got, want) -> bool:
@@ -266,4 +383,4 @@ def _wrap_actor(actor, tap: ShapeTap) -> None:
     enc.position = position
 
 
-__all__ = ["judge_5_3", "judge_5_4", "run", "tree_rss_gb"]
+__all__ = ["judge_5_3", "judge_5_3_soak", "judge_5_3_from_soak", "judge_5_4", "run", "tree_rss_gb"]

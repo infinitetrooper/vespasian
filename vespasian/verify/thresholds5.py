@@ -45,8 +45,11 @@ THRESHOLDS = MappingProxyType({
     # ---- 5.3 end-to-end speed (Sonnet runs it; quiet machine only) -------------------------------------------
     # user decision 2026-12-21: the measured sustained rate on this laptop (fixed shapes, fp32, hot, 30 min: 213.7;
     # 15 min: 218.4), replacing 0.70 x E0 = 456.12. docs/decisions.md "5.3a target lowered to the measured rate".
-    "5.3a": _ro({"duration_s": 1800, "min_decisions_per_s": 214.0}),
-    "5.3b": _ro({"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200}),
+    # Judged from the soak's hour 2, not a separate 30-minute run (user decision 2026-12-21, "yes, judge 5.3 from the
+    # soak and move 5.4"; docs/decisions.md "5.3 judged from the soak's hour 2"): the rate is hour 2's decisions per
+    # second of training time (9.2's reading), duration_s its least training time; the marks are unchanged.
+    "5.3a": _ro({"duration_s": 1800, "min_decisions_per_s": 214.0, "source": "soak-hour-2"}),
+    "5.3b": _ro({"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200, "source": "soak-hour-2"}),
     "5.3c": _ro({k: FROZEN[k] for k in ("workers", "transport", "operating_point", "ppo_passes")}),
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------------
     "5.4": _ro({"duration_s": 600, "rules": "closed", "finite": True, "same_shapes": True}),

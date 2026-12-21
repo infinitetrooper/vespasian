@@ -31,9 +31,10 @@ PLAN = {
     # ---- 5.2 batched inference --------------------------------------------------------------------------
     "5.2a": {"positions": 1000, "batch": 512, "tolerance_fp32": 1e-4, "tolerance_half": 1e-2},
     "5.2b": {"requests": 1_000_000, "max_wrong": 0, "max_crosswired": 0, "max_duplicated": 0, "max_lost": 0},
-    # ---- 5.3 end-to-end speed (Sonnet runs it) ----------------------------------------------------------
-    "5.3a": {"duration_s": 1800, "min_decisions_per_s": 214.0},     # user decision 2026-12-21 (was 0.70 x E0 = 456.12)
-    "5.3b": {"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200},
+    # ---- 5.3 end-to-end speed: judged from the soak's hour 2 (user decision 2026-12-21, "judge 5.3 from the soak") --
+    "5.3a": {"duration_s": 1800, "min_decisions_per_s": 214.0,      # user decision 2026-12-21 (was 0.70 x E0 = 456.12)
+             "source": "soak-hour-2"},
+    "5.3b": {"max_memory_gb": 12.0, "max_growth": 0.05, "growth_window_s": 1200, "source": "soak-hour-2"},
     "5.3c": {"workers": 8, "transport": "tcp-loopback", "operating_point": "full-load", "ppo_passes": 2},
     # ---- 5.4 closed sheets (Sonnet runs it) -------------------------------------------------------------
     "5.4": {"duration_s": 600, "rules": "closed", "finite": True, "same_shapes": True},
@@ -107,6 +108,8 @@ def test_frozen_settings_come_from_config():
         assert THRESHOLDS["5.0a"][k] == FROZEN[k], k
     assert THRESHOLDS["5.3a"]["min_decisions_per_s"] == 214.0      # measured sustained rate, user decision 2026-12-21
     assert THRESHOLDS["5.3c"]["workers"] == FROZEN["workers"]
+    # 5.3a and 5.3b are read from the soak's hour 2, not a separate 30-minute run (user decision 2026-12-21)
+    assert THRESHOLDS["5.3a"]["source"] == THRESHOLDS["5.3b"]["source"] == "soak-hour-2"
 
 
 def test_check_ids_match_the_report():

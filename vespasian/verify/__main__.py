@@ -43,10 +43,11 @@ python -m vespasian.verify phase-4 [--list | --dev | --only ids | --out DIR | --
                         4.16 is left out unless asked with --only (then refused without calc/manifest.json)
   phase-4 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-4 --exit-check  after cleanup: runs/phase-4/ is gone and git status is clean
-python -m vespasian.verify phase-5 [--list | --dev | --only ids | --out DIR | --seed N | --exit-check]
+python -m vespasian.verify phase-5 [--list | --dev | --only ids | --out DIR | --seed N | --soak DIR | --exit-check]
   phase-5               every Phase 5 check that is not part of a proof run, at its formal count, fresh seeds ->
                         runs/phase-5/verify.json; refused (exit 2) without calc/manifest.json, on a reused seed, when
-                        a check's attempts are used up, or (5.3, 5.4) while the machine is not quiet
+                        a check's attempts are used up, or (5.4) while the machine is not quiet. 5.3a-c are judged
+                        from the soak's hour 2 (--soak DIR, default runs/phase-9/soak; user decision 2026-12-21)
   phase-5 --dev         development counts and seeds -> runs/phase-5/dev/verify.json (never formal); seeds registered
                         in runs/phase-5/seeds-dev.jsonl and VESPASIAN_DEV_SEED_REGISTER; 5.3 and 5.4 only with --only
   phase-5 --only a,b    just those checks; an unknown id is an error (exit 2)
@@ -164,6 +165,9 @@ def main(argv=None) -> int:
     p5.add_argument("--only", action="append", default=None, help="comma-separated check ids")
     p5.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
     p5.add_argument("--seed", type=int, default=None, help="run seed (default: fresh, recorded in verify.json)")
+    p5.add_argument("--soak", default=None,
+                    help="the soak folder 5.3a-c are judged from (its hour 2; user decision 2026-12-21); default "
+                         "runs/phase-9/soak, with --dev runs/phase-9/dev/soak")
     p5.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-5/ gone, git status clean")
     for name, what in (("phase-5-attempt", "the 5.5 learning proof (5.5-5.9, c9, curves): attempt K of 3"),
                        ("phase-5-fullpool", "the 5.10 full-pool check and 5.11 (K): attempt K of 3")):
@@ -394,7 +398,7 @@ def _phase5(a) -> int:
         print(json.dumps(r, indent=1, default=str))
         return code
     try:
-        v, code = phase5.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed)
+        v, code = phase5.run(only=a.only, out_dir=a.out, dev=a.dev, run_seed=a.seed, soak_dir=a.soak)
     except phase5.UnknownCheck as e:
         print(f"unknown check id: {e}", file=sys.stderr)
         return 2
