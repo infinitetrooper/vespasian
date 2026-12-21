@@ -1168,7 +1168,8 @@ def run_fullpool5(k: int, cfg5: dict, out_dir, seed: int, profile: str = "formal
         checks["5.10a"] = {"status": "error", "measured": None, "threshold": dict(T["5.10a"]),
                            "error": (error or "").strip().splitlines()[-1] if error else f"{type(e).__name__}: {e}"}
     try:
-        kr = k_from_log(d / "metrics.jsonl", time_key="training_s", window_s=P["k_window_s"])
+        # clock_start 0: the training clock starts at 0, so a 1-hour run's log covers its hour (cut 4, 2026-12-21)
+        kr = k_from_log(d / "metrics.jsonl", time_key="training_s", window_s=P["k_window_s"], clock_start=0.0)
         checks["5.11"] = _check(True, {**kr, "information": "recorded by the command (record_k) once 5.10 and 5.5 "
                                                             "passed with the same settings"}, dict(T["5.11"]))
     except (KError, OSError) as e:

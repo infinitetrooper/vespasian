@@ -58,9 +58,14 @@ def _rows(path: Path, time_key: str = "t") -> list[dict]:
     return out
 
 
-def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S) -> dict:
+def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, clock_start: float | None = None,
+               window_end: float | None = None) -> dict:
     """window_s: the final-hour window (3600 s). Only a development run passes a shorter one, to exercise the
-    arithmetic on its minutes-long log; such a result says so ("window_s") and record_k refuses it."""
+    arithmetic on its minutes-long log; such a result says so ("window_s") and record_k refuses it.
+    clock_start: where the log's clock started (0.0 for the learner's training clock): the log then covers the hour
+    when window_end - clock_start >= window_s, though its first update comes after the clock started (a 1-hour 5.10
+    run, user decision 2026-12-21, cut 4). window_end: the end of the hour counted (default the last update's time;
+    5.10 folded into the soak counts the soak's first training hour, window_end = 3600, cut 5)."""
     window_s = float(window_s)
     if not window_s > 0:
         raise KError(f"the window must be positive, got {window_s}")
@@ -74,9 +79,14 @@ def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S) ->
         if b["t"] < a["t"]:
             raise KError(f"{p}: time goes backwards at update {b['update']} ({a['t']} then {b['t']})")
     first, last = rows[0]["t"], rows[-1]["t"]
-    if last - first < window_s:
-        raise KError(f"{p}: the log covers {last - first:.0f} s, less than the {window_s:.0f} s K is measured over")
-    start = last - window_s
+    end = last if window_end is None else float(window_end)
+    if end > last:
+        raise KError(f"{p}: the log stops at {last:.0f} s, before the window's end {end:.0f} s")
+    origin = first if clock_start is None else min(float(clock_start), first)
+    if end - origin < window_s:
+        raise KError(f"{p}: the log covers {end - origin:.0f} s, less than the {window_s:.0f} s K is measured over")
+    start = end - window_s
+    last = end
     n = sum(1 for r in rows if start < r["t"] <= last)
     k = round_half_up(n * HOURS_PER_GATE)
     return {"k": k, "updates_last_hour": n, "window_start": start, "window_end": last,

@@ -80,3 +80,44 @@ def test_k_is_recorded_once(tmp_path):
     record_k(r, out)  # the same K again is fine
     with pytest.raises(KError):
         record_k(dict(r, k=r["k"] + 1), out)
+
+
+# ---- a 1-hour 5.10 and 5.10 folded into the soak's first hour (user decision 2026-12-21, cuts 4 and 5;
+# docs/decisions.md "Path to launch: cuts to the formal schedule"). Written before the code.
+#   k_from_log(path, time_key, window_s, clock_start=None, window_end=None)
+#     clock_start: where the clock the log is timed on started (0.0 for the learner's training clock). The log then
+#       covers the hour when window_end - clock_start >= window_s, even though its first update comes some seconds
+#       after the clock started (a 1-hour run's log never spans a full hour from its first update to its last).
+#     window_end: the end of the hour counted (default: the last update's time). The window is
+#       (window_end - window_s, window_end]; refused when the log stops before window_end.
+
+def _tlog(tmp_path, times):
+    p = tmp_path / "metrics.jsonl"
+    p.write_text("\n".join(json.dumps({"update": i, "training_s": t}) for i, t in enumerate(times)) + "\n")
+    return p
+
+
+def test_one_hour_run_from_clock_zero(tmp_path):
+    from vespasian.selfplay.kfix import KError, k_from_log
+    times = [47.7 + 42.0 * i for i in range(85)]          # first update 47.7 s after the clock started; last 3575.7
+    times.append(3601.0)                                  # the run's final update, just past the hour
+    p = _tlog(tmp_path, times)
+    with pytest.raises(KError):                           # first to last spans 3553 s < 3600 s
+        k_from_log(p, time_key="training_s")
+    r = k_from_log(p, time_key="training_s", clock_start=0.0)
+    assert r["updates_last_hour"] == 86 and r["k"] == 172
+    assert r["window_start"] == pytest.approx(1.0) and r["window_end"] == pytest.approx(3601.0)
+
+
+def test_first_hour_of_a_longer_log(tmp_path):
+    from vespasian.selfplay.kfix import KError, k_from_log
+    times = [40.0 * i + 20.0 for i in range(300)]         # 20, 60, ..., 11980: goes on well past the hour
+    p = _tlog(tmp_path, times)
+    r = k_from_log(p, time_key="training_s", clock_start=0.0, window_end=3600.0)
+    assert r["updates_last_hour"] == 90 and r["k"] == 180  # 20 ... 3580 are in (0, 3600]
+    assert r["window_start"] == 0.0 and r["window_end"] == 3600.0
+    short = _tlog(tmp_path, [20.0 + 40.0 * i for i in range(50)])   # stops at 1980 s, before the hour's end
+    with pytest.raises(KError):
+        k_from_log(short, time_key="training_s", clock_start=0.0, window_end=3600.0)
+    with pytest.raises(KError):                           # the window may not reach back before the clock started
+        k_from_log(p, time_key="training_s", clock_start=0.0, window_end=1800.0)

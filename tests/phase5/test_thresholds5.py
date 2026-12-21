@@ -52,7 +52,9 @@ PLAN = {
     "5.8b": {"information_only": True},
     "5.9a": {"pool_top": 25, "held_out": 3, "trained": 22, "max_appearances": 0},
     "5.9b": {"games": 1000, "information_only": True},
-    "5.10a": {"training_h": 3, "games": 1000, "pairs": 500, "min_win_rate": 0.70, "yardstick": "random",
+    # training_h 3 -> 1: user decision 2026-12-21 ("do all of these, 1 - 5"), cut 4; docs/decisions.md "Path to launch:
+    # cuts to the formal schedule". The >= 70% vs random bar is unchanged.
+    "5.10a": {"training_h": 1, "games": 1000, "pairs": 500, "min_win_rate": 0.70, "yardstick": "random",
               "attempts": 3},
     "5.10b": {"same_settings_passed_both": True},
     "5.11": {"window_s": 3600, "hours_per_gate": 2},

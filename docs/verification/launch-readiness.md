@@ -55,7 +55,7 @@ Evidence: `pN` = `docs/verification/phase-N.md`, `dec` = [docs/decisions.md](../
 **Learning**
 - [ ] Thin-slice learning proof passed — [p2](phase-2.md)
 - [ ] Real-setup learning proof passed on the 80/20 opponent mix — [p5](phase-5.md) 5.5
-- [ ] Full-pool 3-hour check passed, ≥ 70% vs random, with the same settings — [p5](phase-5.md) 5.10
+- [ ] Full-pool 1-hour check passed (was 3 hours; user decision 2026-12-21; folded into the soak's first hour), ≥ 70% vs random, with the same settings — [p5](phase-5.md) 5.10
 - [ ] Win chance calibrated — [p2](phase-2.md), [p5](phase-5.md)
 - [ ] Opponent prediction on in every proof; hold-out report written — [p2](phase-2.md), [p5](phase-5.md)
 

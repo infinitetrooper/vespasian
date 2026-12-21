@@ -102,7 +102,7 @@ CHECKS = (
     ("5.8b", "Prediction accuracy at every evaluation beside the most-common baseline (information only)"),
     ("5.9a", "The 3 held-out species appear 0 times in training games"),
     ("5.9b", "Held-out teams, names shown and hidden, 1,000 games per yardstick (information only)"),
-    ("5.10a", "Full pool, 3 h from random weights: 1,000 games vs random (trimmed) >= 70%"),
+    ("5.10a", "Full pool, 1 h from random weights: 1,000 games vs random (trimmed) >= 70%"),
     ("5.10b", "The full-pool settings passed 5.5 too"),
     ("5.11", "K = updates in the final hour of 5.10 x 2, rounded halves up, recorded"),
     ("5.12a", "Exactly one forward pass per multi-option decision; action drawable from that pass"),
