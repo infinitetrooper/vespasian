@@ -775,6 +775,22 @@ def prediction_stats(new_rows: list, all_rows: list) -> dict:
             "entropy_mean": (sum(ents) / len(ents)) if ents else None}
 
 
+def prediction_logged(evals: list) -> bool:
+    """5.8b: every periodic, confirming or final evaluation logged a finite prediction accuracy. One that ran with no
+    update since the evaluation before it (a confirmation right after a periodic evaluation) has no window to measure
+    and is not required to: that window's accuracy is the previous evaluation's, which is itself required."""
+    rows = [e for e in evals if e["kind"] in ("periodic", "confirm", "final")]
+    prev = 0
+    for e in rows:
+        n, acc = e.get("updates"), e.get("pred_acc")
+        if not isinstance(n, int) or isinstance(n, bool):
+            return False
+        if n != prev and not (isinstance(acc, (int, float)) and math.isfinite(acc)):
+            return False
+        prev = n
+    return bool(rows) and prev > 0
+
+
 def most_common_baseline(labels) -> float | None:
     """The accuracy of always guessing the opponent's most common action over a set of labelled decisions: one
     fixed guess (the most frequent label, an index into the opponent's legal list), right where it equals the
@@ -1037,8 +1053,7 @@ def _attempt_result5(k, cfg5, seed, profile, R: _Run5, out: dict, error, started
     safe("5.7d", c7d)
     safe("5.8a", lambda: _check(out["labels"]["passed"], out["labels"], dict(T["5.8a"],
                                                                               decisions_asked=P["label_decisions"])))
-    safe("5.8b", lambda: _check(bool(evals) and all(e.get("pred_acc") is not None for e in evals if e["kind"] in
-                                                    ("periodic", "confirm", "final")),
+    safe("5.8b", lambda: _check(prediction_logged(evals),
                                 {"evaluations": [{"index": e["index"], "kind": e["kind"], "pred_acc": e.get("pred_acc"),
                                                   "most_common_baseline": e.get("pred_base_acc")} for e in evals],
                                  "information_only": True}, dict(T["5.8b"])))
@@ -1226,4 +1241,4 @@ def run_fullpool5(k: int, cfg5: dict, out_dir, seed: int, profile: str = "formal
 __all__ = ["SNAPSHOT_SHARE", "MENU5", "ATTEMPT5_1", "PROFILES5", "RunConfigError", "attempt_config5", "ppo_config5",
            "arch_of",
            "check_model_size", "run_config5", "assert_frozen5", "mix_report", "StreamTeams", "Train5", "Match5",
-           "run_attempt5", "run_fullpool5", "phase2_curve", "most_common_baseline", "prediction_stats"]
+           "run_attempt5", "run_fullpool5", "phase2_curve", "most_common_baseline", "prediction_logged", "prediction_stats"]
