@@ -418,7 +418,10 @@ class OptionScorer(nn.Module):
         # (props has no bias, so props(sum of the matched move rows) = the sum of their props rows)
         m_ok = match & a_ok.unsqueeze(-1)
         base = ((tok + actor - 1) * 4).unsqueeze(-1) + torch.arange(4, device=fp.device)
-        e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1))
+        # props in fp32 whatever the autocast setting (fix 2026-12-21: a sum of up to 4 move rows, projected, is the
+        # largest value the scorer forms)
+        with torch.autocast(device_type=fp.device.type, enabled=False):
+            e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1).float())
         # the linked fact rows (fact_link1/2: 0 none, r + 1 = row r; a row named twice counts once)
         rows, row_map, Fr = p["rows_p"], p["row_map"], p["Fr"]
         if Fr:
@@ -546,6 +549,9 @@ class FullNet(nn.Module):
         self.mv_small = MultiHot("move_cat", ("category", "target"), D, num_tensor="move_num")
         self.mv_ln = nn.LayerNorm(D)
         self.mv_mlp = MLP(D, 2 * D)
+        # bounds the move rows (fix 2026-12-21: unnormalised, they grew to ~2,900 in a 90-minute run and the option
+        # scorers' props projection of them passed fp16's 65,504, so every update went NaN)
+        self.mv_out_ln = nn.LayerNorm(D)
         self.mv_pool = nn.Linear(D, D)
         self.hmon_num = MultiHot(None, (), D, num_tensor="hist_mon_num")
         self.mon_ln = nn.LayerNorm(D)
@@ -622,7 +628,7 @@ class FullNet(nn.Module):
             uc, un = uc.index_select(0, rows_of[0]), un.index_select(0, rows_of[0])   # [U, ...]: the distinct rows
         mv = (self._names(uc, "move", names) + self.move_desc(F.embedding(uc[:, cv["move_vec"]], desc))
               + self.mv_small(uc, un))
-        mv = self.mv_mlp(self.mv_ln(mv))                            # [U, D]
+        mv = self.mv_out_ln(self.mv_mlp(self.mv_ln(mv)))            # [U, D]
         if rows_of is not None:
             mv = mv.index_select(0, rows_of[1])
         mv = mv.reshape(*vc.shape[:3], -1)                         # [B, 12, 4, D]
