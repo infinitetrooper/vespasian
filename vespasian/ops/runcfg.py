@@ -15,6 +15,7 @@ is given; the override starts a new numbered segment in `run-history.json`.
     ConfigMismatch (RuntimeError)   resuming under another hash without an override
     template(**overrides) -> dict   a complete configuration (the real run's settings); overrides replace top-level keys
     real_trainer() -> dict          the trainer block of a real run (Phase 5's trainer, its formal profile)
+    ppo_config(ppo_block, batch_size=None) -> PPOConfig   the trainer's PPO settings, the learning-rate schedule included
     live_builds(root) -> dict       {"calculator_build_hash", "encoder_build_hash"} of the source trees
     validate(cfg) -> cfg            raises ConfigError naming the first problem
     load(path) -> cfg               read + validate
@@ -51,6 +52,9 @@ PLAN = {
     "cap_bytes": _T["7.7"]["cap_bytes"],                                        # 50 GB [A13]
     "min_free_bytes": _T["7.7"]["min_free_bytes"],                              # 10 GB free [A13]
 }
+# The real run's learning rate (user decisions 2026-12-22, docs/decisions.md): the KL-adaptive rule (ppo.next_lr), the only
+# thing that changes the rate; the settings of 5.5's attempt 3.
+ADAPTIVE_LR = {"lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5, "lr_max": 1e-3}
 PAST_SHARE = 0.2                                                                # [A10], never varied after Phase 2
 
 
@@ -74,6 +78,17 @@ def real_trainer() -> dict:
             "lockstep": False}
 
 
+def ppo_config(p: dict, batch_size: int | None = None):
+    """The trainer's PPOConfig from a configuration's ppo block, the learning-rate schedule included (a block that names none,
+    as older development configurations, is the fixed rate; run.check_lr_settings refuses that in a real one)."""
+    from vespasian.train.ppo import PPOConfig
+
+    return PPOConfig(lr=float(p["lr"]), entropy_coef=float(p["entropy_coef"]),
+                     batch_size=int(p["batch_size"] if batch_size is None else batch_size),
+                     gae_lambda=float(p["gae_lambda"]), lr_schedule=p.get("lr_schedule", "fixed"),
+                     target_kl=p.get("target_kl"), lr_min=p.get("lr_min"), lr_max=p.get("lr_max"))
+
+
 def live_builds(root) -> dict:
     """The calculator's and the encoder's build hashes of the source trees under root: the builds the workers load
     (each add-on refuses to load unless its embedded hash equals its source tree's)."""
@@ -86,7 +101,8 @@ def live_builds(root) -> dict:
 
 def template(**overrides) -> dict:
     """A complete configuration from config.FROZEN and the plan's values: the real run's settings (integration step 2:
-    Phase 5's attempt-1 PPO values with the code's clip, discount and prediction weight, Phase 5's model and its
+    Phase 5's attempt-1 PPO values with the adaptive learning rate (ADAPTIVE_LR) and the code's clip, discount and
+    prediction weight, Phase 5's model and its
     trainer block, real_trainer()). `run_seed` has no default (a run must choose it); `k_updates` is None until 5.11
     fixes K; the build hashes are None until they are stamped (live_builds; a real run refuses null ones)."""
     from vespasian.league import model_api
@@ -104,7 +120,7 @@ def template(**overrides) -> dict:
                   "params_min": 4_500_000, "params_max": 5_500_000},
         "ppo": {"lr": ATTEMPT5_1["lr"], "clip": _ppo.CLIP, "entropy_coef": ATTEMPT5_1["entropy_coef"],
                 "batch_size": ATTEMPT5_1["batch_size"], "gae_lambda": ATTEMPT5_1["gae_lambda"], "discount": 1,
-                "opp_pred_weight": _ppo.PRED_WEIGHT},
+                "opp_pred_weight": _ppo.PRED_WEIGHT, **ADAPTIVE_LR},
         "trainer": real_trainer(),
         "opponent_mix": {"past_share": PAST_SHARE, "weighting": "struggle", "max_loaded": 4},
         "gate": {"pairs": 500, "eval_pairs": 500, "rating_pairs": 500, "references": [0, 5, 15]},

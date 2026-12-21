@@ -189,7 +189,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
   - Random bot: uniform over the legal list.
   - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
 - **Strength rating [C23]:** an Elo-style number per version, from gate games plus 1,000 games against each of 3 fixed reference versions at every promotion (V0, V5 and V15: the build's choice, listed for the user). All versions are fitted together and refreshed at each promotion, so they share one scale. The rating is shown in `status`, the weekly report and the plateau summary. This is the progress measure once both bots are beaten nearly every game.
-- **Step-down [C21]:** after 6 failed checks in a row, the learning rate and exploration bonus are halved (at most 3 times in the run).
+- **Learning rate (user decision 2026-12-22, replaces C21's step-down):** the KL-adaptive rule is the only thing that changes it, once per update. Failed checks change neither the learning rate nor the exploration bonus. A resume continues from the adapted rate; a rollback restores the rate saved with the best version.
 - **Rollback [C22]:** if the learner scores below 45% against the current best at two checks in a row, the best version (weights and optimiser state) is reloaded and training continues from it. These still count as failed checks.
 - **Stop [A9]:** 12 failed checks in a row. The run halts cleanly, deletes nothing and can be resumed. A promotion resets the count. There is no time limit; a weekly progress report is written.
 
@@ -229,7 +229,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 | 10 | Input ready for closed sheets and new data from day one | Avoids network "surgery" later (OpenAI Five: it works but is costly and plateaued lower). |
 | 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
 | 12 | League + two-part gate + yardsticks + rating | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers that keep moving. |
-| 13 | Step-down and rollback | Squeezes out late gains and recovers from drift without anyone watching. |
+| 13 | Adaptive learning rate and rollback | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
 | 14 | No look-ahead at decision time | Instant answers. DeepNash also played without search. |
 
 ## Throughput budget
@@ -255,7 +255,7 @@ The phases, their checks and their pass marks are in [implementation-plan.md](im
 | 3 | Our own fact calculator in Rust, ported from Showdown's damage code, built and verified exact against Showdown **[B7 amended]**; the max-damage bot switched to it and frozen |
 | 4 | Team generator, dictionary, description vectors, full encoder |
 | 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
-| 6 | League, gate, yardsticks, rating, plateau, step-down, rollback |
+| 6 | League, gate, yardsticks, rating, plateau, rollback |
 | 7 | Around-the-clock robustness |
 | 8 | Showdown bot, with a one-command local mode |
 | 9 | 8-hour soak test and launch readiness |

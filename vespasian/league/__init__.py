@@ -1,4 +1,4 @@
-"""Phase 6: league, gate, yardsticks, rating, plateau, step-down, rollback (docs/verification/phase-6.md).
+"""Phase 6: league, gate, yardsticks, rating, plateau, rollback (docs/verification/phase-6.md).
 
 Module map (who builds what: docs/verification/phase-6.md, "Build parts"):
 
@@ -6,7 +6,7 @@ Module map (who builds what: docs/verification/phase-6.md, "Build parts"):
     gate.py       6.1  the gate rule, exact at the boundaries; A7's choice of older versions; one check's order
     gatestats.py  6.2  the gate statistics simulation (coin-flip players, vectorised)
     schedule.py   6.15 fixed seed and team-pair schedules from the run seed; training seeds kept apart
-    state.py      6.7, 6.10, 6.11  the plateau / step-down / rollback state machine, saved as JSON
+    state.py      6.7, 6.10, 6.11  the plateau / rollback state machine (no step-down), saved as JSON
     rating.py     6.13 the joint Elo-style rating and the fixed reference versions
     cost.py       6.9  gate cost arithmetic
     summary.py    6.7  the plateau summary and its required contents

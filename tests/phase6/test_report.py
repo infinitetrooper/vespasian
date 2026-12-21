@@ -7,12 +7,12 @@ Interface:
             run_time_s: the run's own run-time counter (seconds the run has been running, kept in its checkpoints, so
             a restart continues it); a report is written each time it passes another 7 days (one report per 7 days,
             never two for one week, none skipped even if a tick comes late)
-            status: {"version", "rating", "promotions", "games", "disk_bytes", "stepdowns", "rollbacks"}
+            status: {"version", "rating", "promotions", "games", "disk_bytes", "rollbacks"}
         .reports -> list of report paths (report-week-NNN.json, with a .md beside it)
         .to_json() / WeeklyReports.from_json(d, dir)       the schedule survives a restart (7.2)
     Each report (JSON) holds: week, run_days, rating, rating_gained (since the previous report; the first: since the
     first tick), rating_gained_total (since the first tick), promotions, promotions_this_week, games, games_this_week,
-    disk_bytes, stepdowns, rollbacks. There is no time limit: nothing here can stop a run.
+    disk_bytes, rollbacks. There is no time limit: nothing here can stop a run.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ DAY = 86_400.0
 
 def _status(h):
     return {"version": int(h // 50), "rating": 2.0 * h, "promotions": int(h // 50), "games": int(1000 * h),
-            "disk_bytes": int(1e6 * h), "stepdowns": 1 if h > 300 else 0, "rollbacks": 2 if h > 500 else 0}
+            "disk_bytes": int(1e6 * h), "rollbacks": 2 if h > 500 else 0}
 
 
 def test_one_report_every_7_days_of_run_time_with_every_item(tmp_path):
@@ -47,6 +47,7 @@ def test_one_report_every_7_days_of_run_time_with_every_item(tmp_path):
     assert second["rating_gained"] == 2.0 * 168 and second["rating_gained_total"] == 2.0 * 336
     assert second["games_this_week"] == 1000 * 168
     assert written[0][1].with_suffix(".md").read_text().strip()
+    assert "stepdowns" not in first and "tep-down" not in written[0][1].with_suffix(".md").read_text()
 
 
 def test_a_late_tick_still_writes_each_week_once(tmp_path):

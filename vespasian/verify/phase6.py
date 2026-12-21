@@ -100,9 +100,9 @@ CHECKS = (
     ("6.7c", "Summary contents"),
     ("6.8", "The whole loop end to end"),
     ("6.9", "Gate cost"),
-    ("6.10", "Step-down on stall"),
+    ("6.10", "No step-down: only the adaptive rule changes the learning rate"),
     ("6.11a", "Rollback rule"),
-    ("6.11b", "Rollback restores the best exactly"),
+    ("6.11b", "Rollback restores the best exactly, its learning rate included"),
     ("6.12", "Not-a-number guard"),
     ("6.13a", "Rating maths"),
     ("6.13b", "One joint rating, fixed references"),
@@ -646,7 +646,7 @@ class Phase6:
         return _res(all(v["one_pass_share"] == 1.0 and v["decisions"] > 0 and v["games"] == T["6.6"]["games"]
                         for v in out.values()), out)
 
-    # ---- 6.7, 6.10, 6.11a (the state machine, scripted outcomes) -------------------------------------------
+    # ---- 6.7, 6.11a (the state machine, scripted outcomes) and 6.10 -------------------------------------------
     @staticmethod
     def _outcome(check, promoted, rate=None, games=1000):
         rate = (0.6 if promoted else 0.5) if rate is None else rate
@@ -655,7 +655,7 @@ class Phase6:
 
     def c_6_7a(self):
         from vespasian.league.state import Halted, LeagueState
-        s = LeagueState.new(3e-4, 0.01)
+        s = LeagueState.new()
         stops = []
         for c in range(1, 13):
             a = s.on_gate(self._outcome(c, False))
@@ -666,22 +666,22 @@ class Phase6:
             halted = False
         except Halted:
             halted = True
-        s2 = LeagueState.new(3e-4, 0.01)
+        s2 = LeagueState.new()
         for c in range(1, 12):
             s2.on_gate(self._outcome(c, False))
         s2.on_gate(self._outcome(12, True))
         reset = s2.consecutive_failures == 0 and s2.stopped is None
-        s3 = LeagueState.new(3e-4, 0.01)
+        s3 = LeagueState.new()
         for c in range(1, 8):
-            s3.on_gate(self._outcome(c, False, rate=0.4))   # step-down at 6, rollbacks from 2
-        no_reset = s3.consecutive_failures == 7 and s3.rollbacks > 0 and s3.stepdowns == 1
+            s3.on_gate(self._outcome(c, False, rate=0.4))   # rollbacks from 2
+        no_reset = s3.consecutive_failures == 7 and s3.rollbacks > 0
         s4 = LeagueState.from_json(json.loads(json.dumps(s3.to_json())))
         for c in range(8, 13):
             a = s4.on_gate(self._outcome(c, False))
         restart = "stop" in a and s4.consecutive_failures == 12
         return _res(stop_at_12 and halted and reset and no_reset and restart,
                     {"stops_after_exactly_12": stop_at_12, "halted_after_stop": halted, "promotion_resets": reset,
-                     "stepdown_and_rollback_do_not_reset": no_reset, "count_survives_restart": restart})
+                     "rollback_does_not_reset": no_reset, "count_survives_restart": restart})
 
     def c_6_7c(self):
         from vespasian.league import summary
@@ -699,36 +699,53 @@ class Phase6:
                          "required": list(summary.REQUIRED)})
 
     def c_6_10(self):
-        from vespasian.league.state import LeagueState
+        """User decision 2026-12-22 (it replaces C21's step-down): failed checks change no training setting. The loop with
+        a scripted trainer whose rate moves by the real ppo.next_lr: through 11 failed checks in a row, with a restart in
+        the middle, every update's rate is next_lr's alone and the entropy bonus stays; the 12th failure still stops the
+        run; a fixed schedule never moves; a restart that loses the adapted rate is refused."""
+        from vespasian.league import loop, scripted
+        from vespasian.ops.scripted7 import ADAPTIVE, scripted_kl
+        from vespasian.train.ppo import PPOConfig
         M = T["6.10"]
-        s = LeagueState.new(4e-4, 0.02)
-        log = []
-        for c in range(1, 13):
-            a = s.on_gate(self._outcome(c, False))
-            log.append((c, "stepdown" in a, s.lr, s.entropy_coef))
-        at6 = [c for c, sd, _, _ in log if sd] == [M["stepdown_at"]]
-        halved = log[5][2] == 4e-4 * M["factor"] and log[5][3] == 0.02 * M["factor"]
-        nothing_7_11 = all(x[2] == log[5][2] for x in log[6:11])
-        stops = s.stopped == "plateau"
-        s2 = LeagueState.new(4e-4, 0.02)
-        c = 0
-        steps = 0
-        for _round in range(5):
-            for _ in range(6):
-                c += 1
-                steps += "stepdown" in s2.on_gate(self._outcome(c, False))
-            c += 1
-            s2.on_gate(self._outcome(c, True))
-        never_4th = s2.stepdowns == M["max_stepdowns"] and steps == M["max_stepdowns"]
-        return _res(at6 and halved and nothing_7_11 and stops and never_4th,
-                    {"stepdown_at": [x[0] for x in log if x[1]], "lr_after": log[5][2], "entropy_after": log[5][3],
-                     "nothing_at_7_11": nothing_7_11, "stops_at_12": stops, "stepdowns_over_5_streaks": steps})
+        last = M["plateau"] - 1
+        out, ok = {}, True
+        for name, ppo in (("adaptive", PPOConfig(**ADAPTIVE)), ("fixed", PPOConfig(lr=4e-4, entropy_coef=0.02))):
+            kl = scripted_kl if name == "adaptive" else (lambda u: 0.05)
+            lg, tr, _pl, d, cfg = self._scripted_league(f"6.10-{name}", {}, ppo=ppo, kl=kl)
+            lg.run(checks=M["min_failed_checks"])
+
+            class Loses(scripted.ScriptedTrainer):          # a restart that puts the starting rate back
+                def load(self, weights, optimizer_state):
+                    super().load(weights, optimizer_state)
+                    for g in self.opt.param_groups:
+                        g["lr"] = ppo.lr * 2
+            bad = Loses(seed=2, ppo=ppo, kl=kl)
+            try:
+                loop.League(d, cfg, bad, player=scripted.ScriptedPlayer(bad))
+                refused = False
+            except loop.LeagueError as e:
+                refused = "learning rate" in str(e)
+            tr2 = scripted.ScriptedTrainer(seed=3, ppo=ppo, kl=kl)
+            lg2 = loop.League(d, cfg, tr2, player=scripted.ScriptedPlayer(tr2))
+            lg2.run(checks=last - M["min_failed_checks"])
+            rates = tr.rates + tr2.rates
+            want = self._next_lr_only(ppo, kl, last * cfg.k_updates)
+            changed = sum(1 for x, y in zip(rates, want) if x != y) + abs(len(rates) - len(want)) \
+                + sum(1 for c in lg2.checks if c["entropy_coef"] != ppo.entropy_coef or c["actions"])
+            distinct = len({r for _, r in rates})
+            stop = lg2.run(checks=1)
+            good = changed == M["max_setting_changes"] and refused and stop["ended_by"] == "plateau" \
+                and stop["checks"] == M["plateau"] and (distinct > 2 if name == "adaptive" else distinct == 1)
+            ok = ok and good
+            out[name] = {"failed_checks": last, "updates": len(rates), "rates_not_from_next_lr_or_entropy_changes": changed,
+                         "distinct_rates": distinct, "lost_rate_refused_at_restart": refused, "stops_at": stop["checks"]}
+        return _res(ok, out)
 
     def c_6_11a(self):
         from vespasian.league.state import LeagueState
 
         def run(rates):
-            s = LeagueState.new(3e-4, 0.01)
+            s = LeagueState.new()
             out = []
             for c, r in enumerate(rates, 1):
                 out.append("rollback" in s.on_gate(self._outcome(c, r >= 0.55, rate=r)))
@@ -746,7 +763,7 @@ class Phase6:
     def _scripted_league(self, name, gate_rates, **kw):
         from vespasian.league import loop, model_api, scripted
         clock = scripted.Clock()
-        tr = scripted.ScriptedTrainer(seed=self.seed_for(name) % 2**31, clock=clock)
+        tr = scripted.ScriptedTrainer(seed=self.seed_for(name) % 2**31, clock=clock, ppo=kw.get("ppo"), kl=kw.get("kl"))
         pl = scripted.ScriptedPlayer(tr, gate=gate_rates, **{k: v for k, v in kw.items() if k in ("older",
                                                                                                     "crash_at")})
         d = self.out / "scripted" / name
@@ -754,6 +771,16 @@ class Phase6:
         cfg = loop.LoopConfig(run_seed=self.seed_for(name), k_updates=2, pairs=5, eval_pairs=2, rating_pairs=2,
                               model_config=model_api.tiny_config(), round_robin_pairs=1)
         return loop.League(d, cfg, tr, player=pl, clock=clock), tr, pl, d, cfg
+
+    @staticmethod
+    def _next_lr_only(cfg, kl, n: int) -> list:
+        """[(update, rate)] for updates 1..n from ppo.next_lr alone (the answer 6.10 compares the loop with)."""
+        from vespasian.train.ppo import next_lr
+        lr, out = cfg.lr, []
+        for u in range(1, n + 1):
+            out.append((u, lr))
+            lr, _ = next_lr(lr, kl(u), cfg)
+        return out
 
     def c_6_7b(self):
         from vespasian.league import summary
@@ -785,7 +812,10 @@ class Phase6:
     def c_6_11b(self):
         import torch
         from vespasian.league import model_api, versions
-        lg, tr, pl, d, cfg = self._scripted_league("6.11b", {1: 0.6, 2: 0.4, 3: 0.4})
+        from vespasian.ops.scripted7 import ADAPTIVE
+        from vespasian.train.ppo import PPOConfig, saved_lr
+        lg, tr, pl, d, cfg = self._scripted_league(
+            "6.11b", {1: 0.6, 2: 0.4, 3: 0.4}, ppo=PPOConfig(**ADAPTIVE), kl=lambda u: 0.05)      # the rate falls each update
         lg.run(checks=1)
         rec = lg.records[1]
         stored, _ = versions.load_version(rec["path"])
@@ -797,15 +827,14 @@ class Phase6:
         st = tr.opt.state_dict()["state"]
         same_opt = all(torch.equal(st[k]["exp_avg"], best_opt["state"][k]["exp_avg"]) and
                        torch.equal(st[k]["exp_avg_sq"], best_opt["state"][k]["exp_avg_sq"]) for k in st)
-        last = tr.calls[-1] if tr.calls else None
-        hp_after = [c for c in tr.calls if c[0] == "set_hparams"][-1]
-        idx_load = max(i for i, c in enumerate(tr.calls) if c[0] == "load")
-        idx_hp = max(i for i, c in enumerate(tr.calls) if c[0] == "set_hparams")
-        ok = lg.state.rollbacks == 1 and loads and same_w and same_opt and opt_on_disk and idx_hp > idx_load \
-            and hp_after[1] == lg.state.lr
+        best_lr, before = saved_lr(best_opt), tr.rates[-1][1]
+        same_lr = tr.lr == best_lr and before != best_lr and lg.checks[-1]["lr"] == best_lr
+        ok = lg.state.rollbacks == 1 and bool(loads) and same_w and same_opt and opt_on_disk and same_lr \
+            and tr.entropy_coef == ADAPTIVE["entropy_coef"]
         return _res(ok, {"rollbacks": lg.state.rollbacks, "weights_byte_identical": same_w,
                          "optimiser_state_identical": same_opt, "best_optimiser_state_on_disk": opt_on_disk,
-                         "hparams_applied_after_load": idx_hp > idx_load, "lr": hp_after[1], "last_call": last})
+                         "learning_rate_is_the_bests": same_lr, "lr_before": before, "lr_after": tr.lr,
+                         "entropy_coef": tr.entropy_coef})
 
     def c_6_15e(self):
         ok, scripted_part = interrupted_check_replay(self.out / "scripted" / "6.15e", self.seed_for("6.15e"))
@@ -823,7 +852,8 @@ class Phase6:
     def _loop68(self) -> dict:
         from vespasian.league import loop, model_api
         from vespasian.league.trainer5 import Trainer5
-        from vespasian.train.ppo import PPOConfig
+        from vespasian.ops import runcfg
+        real_ppo = runcfg.template()["ppo"]               # the real run's settings: the adaptive learning rate
         seed = self.seed_for("6.8")
         d = self.out / "loop68"
         shutil.rmtree(d, ignore_errors=True)
@@ -837,15 +867,14 @@ class Phase6:
                                   rating_pairs=self.n["rating_pairs"], max_in_flight=self.n["in_flight"],
                                   pool=T["6.8"]["pool"], model_config=model_api.standard_config(),
                                   round_robin_pairs=self.n["round_robin_pairs"], max_seconds=self.n["loop_seconds"])
-            ppo, dev_opts = None, {}
+            ppo, dev_opts = runcfg.ppo_config(real_ppo), {}
         else:
             cfg = loop.LoopConfig(run_seed=seed, k_updates=self.n["loop_k"], pairs=self.n["loop_pairs"],
                                   eval_pairs=self.n["eval_pairs"], rating_pairs=self.n["rating_pairs"],
                                   max_in_flight=self.n["in_flight"], pool=T["6.8"]["pool"],
                                   model_config=model_api.tiny_config(), round_robin_pairs=self.n["round_robin_pairs"],
                                   max_seconds=self.n["loop_seconds"])
-            ppo = PPOConfig(lr=cfg.lr, entropy_coef=cfg.entropy_coef, batch_size=self.n["loop_batch"],
-                            gae_lambda=0.95)
+            ppo = runcfg.ppo_config(real_ppo, batch_size=self.n["loop_batch"])
             # development: the tiny model on the CPU, the learner training only while no game is played (at most one
             # busy process besides the workers); formal: the standard model on the Mac's GPU, overlapped, as Phase 5
             dev_opts = {"device": "cpu", "lockstep": True}
@@ -994,7 +1023,7 @@ class Phase6:
         shutil.rmtree(d, ignore_errors=True)
         w = WeeklyReports(d, every_days=T["6.14"]["every_days"])
         written = []
-        st = {"rating": 0.0, "promotions": 0, "games": 0, "disk_bytes": 1, "stepdowns": 0, "rollbacks": 0}
+        st = {"rating": 0.0, "promotions": 0, "games": 0, "disk_bytes": 1, "rollbacks": 0}
         for day in range(0, 30):
             st = dict(st, rating=st["rating"] + 3, games=st["games"] + 100, promotions=st["promotions"] + day % 2)
             p = w.tick(st, day * DAY + 1)

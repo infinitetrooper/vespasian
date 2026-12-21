@@ -1,24 +1,25 @@
-"""Checks 6.7 (plateau), 6.10 (step-down) and 6.11 (rollback rule): the league's long-run state machine [A9, C21, C22].
+"""Checks 6.7 (plateau), 6.10 (no step-down) and 6.11 (rollback rule): the league's long-run state machine [A9, C22].
 
 Fed one gate outcome per check, it decides what the loop must do, in this order when several apply (reading 9):
   promote   the check passed: a new version. Resets the failed-check count.
-  stepdown  exactly the 6th failed check in a row: halve the learning rate and the exploration (entropy) bonus. At
-            most 3 step-downs in the whole run. Nothing more happens at failures 7-11.
   rollback  the challenger scored below 45% against the current best at two checks in a row (exactly 45% is not
             below): reload the best version's weights and optimiser state. The count of checks below 45% is not reset
             by a rollback (the plan: a rollback "doesn't reset any count"; reading 8), so a third such check in a row
             rolls back again. Both checks still count as failed for the plateau rule.
   stop      12 failed checks in a row: the run halts cleanly (state "plateau"); nothing is deleted and it can be
-            continued (continue_after_plateau resets the failed-check count, not the step-down level or rollback
+            continued (continue_after_plateau resets the failed-check count, not the rollback
             count; reading 10). A rollback on the 12th failure comes before the stop, so a continued run starts from
             the best version.
-Neither step-downs nor rollbacks reset the failed-check count. The state is plain JSON, saved atomically, and its
-`stamp()` is written into every checkpoint so the counts and current values survive a restart.
+Failures 1-11 ask for nothing else: the step-down of [C21] (learning rate and entropy bonus halved at the 6th failure) was
+removed by user decision 2026-12-22 (docs/decisions.md): ppo.next_lr is the only thing that changes the learning rate, and
+the entropy bonus stays at its configured value. This state therefore holds neither; the rate lives in the optimiser state.
+A rollback doesn't reset the failed-check count. The state is plain JSON, saved atomically, and its `stamp()` is written
+into every checkpoint so the counts survive a restart. A state saved by a version that had the step-down (FORMAT v1) is
+refused with a message that says so.
 """
 from __future__ import annotations
 
 import json
-import math
 import os
 import tempfile
 from pathlib import Path
@@ -26,29 +27,20 @@ from pathlib import Path
 from vespasian.league import gate
 from vespasian.verify.thresholds6 import THRESHOLDS as _T
 
-FORMAT = "vespasian-league-state-v1"
+FORMAT = "vespasian-league-state-v2"
+FORMAT_WITH_STEPDOWN = "vespasian-league-state-v1"
 PLATEAU = _T["6.7"]["plateau"]                  # 12
-STEPDOWN_AT = _T["6.10"]["stepdown_at"]          # 6
-MAX_STEPDOWNS = _T["6.10"]["max_stepdowns"]      # 3
-FACTOR = _T["6.10"]["factor"]                    # 0.5
 BELOW_RATE = _T["6.11"]["below_rate"]            # 0.45
 IN_A_ROW = _T["6.11"]["in_a_row"]                # 2
-ACTION_ORDER = ("promote", "stepdown", "rollback", "stop")
+ACTION_ORDER = ("promote", "rollback", "stop")
 
-_FIELDS = ("lr0", "entropy0", "lr", "entropy_coef", "consecutive_failures", "stepdowns", "below45_streak",
-           "rollbacks", "promotions", "checks", "last_check", "stopped", "history", "segments")
-_STAMP = ("stepdowns", "lr", "entropy_coef", "consecutive_failures", "below45_streak", "rollbacks", "checks",
-          "promotions", "stopped")
+_FIELDS = ("consecutive_failures", "below45_streak", "rollbacks", "promotions", "checks", "last_check", "stopped",
+           "history", "segments")
+_STAMP = ("consecutive_failures", "below45_streak", "rollbacks", "checks", "promotions", "stopped")
 
 
 class Halted(RuntimeError):
     """The run has stopped on the plateau rule; continue_after_plateau() is needed before another check."""
-
-
-def _positive_float(name, x) -> float:
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0:
-        raise ValueError(f"{name} must be a positive finite number, got {x!r}")
-    return float(x)
 
 
 class LeagueState:
@@ -61,12 +53,9 @@ class LeagueState:
 
     # ---- creation and persistence -------------------------------------------------------------------------------
     @classmethod
-    def new(cls, lr: float, entropy_coef: float) -> "LeagueState":
-        lr = _positive_float("lr", lr)
-        ent = _positive_float("entropy_coef", entropy_coef)
-        return cls(lr0=lr, entropy0=ent, lr=lr, entropy_coef=ent, consecutive_failures=0, stepdowns=0,
-                   below45_streak=0, rollbacks=0, promotions=0, checks=0, last_check=0, stopped=None, history=[],
-                   segments=[{"from_check": 1, "reason": "start"}])
+    def new(cls) -> "LeagueState":
+        return cls(consecutive_failures=0, below45_streak=0, rollbacks=0, promotions=0, checks=0, last_check=0,
+                   stopped=None, history=[], segments=[{"from_check": 1, "reason": "start"}])
 
     def to_json(self) -> dict:
         d = {"format": FORMAT}
@@ -76,8 +65,15 @@ class LeagueState:
 
     @classmethod
     def from_json(cls, d: dict) -> "LeagueState":
+        if d.get("format") == FORMAT_WITH_STEPDOWN:
+            raise ValueError(f"this run was saved by a version that still had the step-down rule ({FORMAT_WITH_STEPDOWN}); "
+                             f"the rule was removed on 2026-12-22 and such a run cannot be continued: start a new run "
+                             f"folder")
         if d.get("format") != FORMAT:
             raise ValueError(f"not a league state ({FORMAT}): format is {d.get('format')!r}")
+        extra = sorted(set(d) - set(_FIELDS) - {"format"})
+        if extra:
+            raise ValueError(f"the league state holds unknown fields {extra}")
         return cls(**{f: json.loads(json.dumps(d[f])) for f in _FIELDS if f in d})
 
     def save(self, path) -> Path:
@@ -104,7 +100,7 @@ class LeagueState:
         return cls.from_json(json.loads(Path(path).read_text()))
 
     def stamp(self) -> dict:
-        """What every checkpoint carries: the step-down level and current values, and every count."""
+        """What every checkpoint carries: every count."""
         return {k: getattr(self, k) for k in _STAMP}
 
     # ---- the rules ---------------------------------------------------------------------------------------------------
@@ -152,11 +148,6 @@ class LeagueState:
         else:
             self.consecutive_failures += 1
             self.below45_streak = self.below45_streak + 1 if below else 0
-            if self.consecutive_failures == STEPDOWN_AT and self.stepdowns < MAX_STEPDOWNS:
-                self.lr = self.lr * FACTOR
-                self.entropy_coef = self.entropy_coef * FACTOR
-                self.stepdowns += 1
-                actions.append("stepdown")
             if self.below45_streak >= IN_A_ROW:
                 self.rollbacks += 1
                 actions.append("rollback")
@@ -168,10 +159,9 @@ class LeagueState:
         self.history.append({"check": outcome["check"], "promoted": outcome["promoted"],
                              "best_score": float(score), "best_games": int(games),
                              "best_rate": gate.rate(score, games), "failed_rule": outcome["failed_rule"],
-                             "below45": below, "actions": list(actions), "stepdown": "stepdown" in actions,
+                             "below45": below, "actions": list(actions),
                              "rollback": "rollback" in actions, "consecutive_failures": self.consecutive_failures,
-                             "below45_streak": self.below45_streak, "stepdowns": self.stepdowns,
-                             "lr": self.lr, "entropy_coef": self.entropy_coef})
+                             "below45_streak": self.below45_streak})
         assert actions == [a for a in ACTION_ORDER if a in actions]
         return actions
 

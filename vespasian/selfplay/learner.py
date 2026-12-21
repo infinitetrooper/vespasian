@@ -42,12 +42,15 @@ Additions that change nothing for a run that does not use them:
         skipped ones (non-finite: the trainer restored the state from before the update and nothing was published)
     LearnerProc.command(cmd) while the learner holds (paused or at its limit), answered in order:
         {"t": "save", "path"}       writes {"weights", "optimizer", "update", "version"} (CPU tensors; refused, nothing
-                                    written, when any value is not finite) -> {"ok", "update", "version"}
+                                    written, when any value is not finite) -> {"ok", "update", "version", "lr"}
         {"t": "load", "path"}       loads {"weights", "optimizer" (or None: the optimiser state is kept)} into the
                                     model and the trainer, drops the carried-over samples (they were played by the
-                                    weights being replaced) and publishes the weights at once (a new version)
-        {"t": "hparams", "lr", "entropy_coef"}   the trainer's learning rate (every parameter group) and entropy bonus
-        {"t": "hparams?"}           -> {"lr", "entropy_coef", "param_group_lrs"} as the trainer holds them
+                                    weights being replaced) and publishes the weights at once (a new version);
+                                    the learning rate is part of the optimiser state, so it comes back with it -> "lr"
+        {"t": "hparams?"}           -> {"lr" (the current rate), "entropy_coef", "param_group_lrs", "lr_schedule",
+                                    "target_kl", "lr_min", "lr_max"} as the trainer holds them
+        No command sets the learning rate or the entropy bonus (user decision 2026-12-22): ppo.next_lr is the only thing
+        that changes the rate.
     spec "any_size": True lets the full model be built at any width and depth (the league's development runs use the
         smallest); the 4.5-5.5M size rule stays the default [B6]
     spec "nan_updates": update numbers at which one return of the batch is set to NaN before the update (checks 6.12
@@ -418,8 +421,6 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
 
 def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) -> dict:
     """One league command while the learner holds (see the module docstring). -> the reply (without its id)."""
-    import dataclasses
-
     from vespasian.league import guard
     t = cmd.get("t")
     try:
@@ -430,7 +431,7 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             guard.assert_finite(opt, "learner optimiser state")
             guard.atomic_torch_save({"weights": weights, "optimizer": opt, "update": update,
                                      "version": int(ctl["version"].value)}, cmd["path"])
-            return {"ok": True, "update": update, "version": int(ctl["version"].value)}
+            return {"ok": True, "update": update, "version": int(ctl["version"].value), "lr": trainer.current_lr()}
         if t == "load":
             raw = torch.load(cmd["path"], map_location="cpu", weights_only=True)
             guard.assert_finite(raw["weights"], "weights to load")
@@ -442,16 +443,13 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             carry.clear()
             save_weights(cpu_state(model), wpath)
             ctl["version"].value = int(ctl["version"].value) + 1
-            return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True}
-        if t == "hparams":
-            lr, ent = float(cmd["lr"]), float(cmd["entropy_coef"])
-            trainer.cfg = dataclasses.replace(trainer.cfg, lr=lr, entropy_coef=ent)
-            for g in trainer.opt.param_groups:
-                g["lr"] = lr
-            return {"ok": True, "lr": lr, "entropy_coef": ent}
+            return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,
+                    "lr": trainer.current_lr()}
         if t == "hparams?":
-            return {"ok": True, "lr": trainer.cfg.lr, "entropy_coef": trainer.cfg.entropy_coef,
-                    "param_group_lrs": [g["lr"] for g in trainer.opt.param_groups]}
+            c = trainer.cfg
+            return {"ok": True, "lr": trainer.current_lr(), "entropy_coef": c.entropy_coef,
+                    "param_group_lrs": [g["lr"] for g in trainer.opt.param_groups], "lr_schedule": c.lr_schedule,
+                    "target_kl": c.target_kl, "lr_min": c.lr_min, "lr_max": c.lr_max}
         return {"ok": False, "error": f"unknown command {t!r}"}
     except Exception as e:     # the command fails, the learner goes on; the caller raises
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}

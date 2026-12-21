@@ -3,7 +3,8 @@ tests carry their own copy on purpose (tests/phase7/helpers7.py), as Phase 6 did
 
 It carries every piece of trainer state check 7.2 names: a real tiny model and Adam optimiser trained a little on
 fixed positions (so weights and optimiser state really change), the opponent mix's statistics, the not-a-number
-guard's trigger times, decision / draw / discard counters, the current learning rate and exploration bonus, plus
+guard's trigger times, decision / draw / discard counters, the learning rate (held by
+the optimiser alone and moved by ppo.next_lr from a scripted KL, as the real trainers do), plus
 Phase 7's trainer protocol additions (state() counters and pids()). It can "die" at a chosen update (Died, the
 in-process stand-in for kill -9) and records one not-a-number trigger at chosen updates. The player is Phase 6's
 ScriptedPlayer (vespasian/league/scripted.py).
@@ -25,6 +26,15 @@ from vespasian.league import guard, mix, model_api, purity
 
 SECONDS_PER_UPDATE = 37.0
 _NO_ALERTS = "/nonexistent-alerts-never-written"
+ADAPTIVE = {"lr": 3e-4, "entropy_coef": 0.01, "lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5,
+            "lr_max": 1e-3}
+
+
+def scripted_kl(update: int) -> float:
+    """Down, down, then up / down in turn: the adaptive rate keeps moving and stays away from the starting rate."""
+    if update <= 2:
+        return 0.05
+    return {0: 0.001, 2: 0.05}.get(update % 4, 0.015)
 
 
 class FakeClock:
@@ -41,9 +51,13 @@ class Died(RuntimeError):
 
 class ScriptedTrainer7:
     def __init__(self, seed: int = 1, clock: FakeClock | None = None, advance_s: float = SECONDS_PER_UPDATE,
-                 die_at_update: int | None = None, nan_at_updates=(), on_update=None):
+                 die_at_update: int | None = None, nan_at_updates=(), on_update=None, ppo=None, kl=scripted_kl):
+        from vespasian.train.ppo import PPOConfig
+
+        self.cfg = ppo or PPOConfig(**ADAPTIVE)
+        self.kl = kl
         self.model = model_api.build(model_api.tiny_config(), seed=seed)
-        self.opt = torch.optim.Adam(self.model.parameters(), lr=3e-4)
+        self.opt = torch.optim.Adam(self.model.parameters(), lr=self.cfg.lr)
         self.pos = model_api.fixed_positions(4, seed)
         self.paused = True
         self.updates = self.games = self.decisions = self.draws = self.capped = self.discarded = 0
@@ -52,16 +66,24 @@ class ScriptedTrainer7:
         self.clock = clock
         self.guard = guard.NanGuard(_NO_ALERTS, clock=(clock or (lambda: 0.0)), alert_at=10**9)
         self.paths: dict = {}
-        self.lr, self.entropy_coef = 3e-4, 0.01
+        self.entropy_coef = self.cfg.entropy_coef
         self.advance_s = float(advance_s)
         self.die_at_update = die_at_update
         self.nan_at_updates = set(nan_at_updates)
         self.on_update = on_update
         self.last_losses: dict = {}
 
+    @property
+    def lr(self) -> float:
+        from vespasian.train.ppo import saved_lr
+
+        return saved_lr(self.opt.state_dict())
+
     def train_updates(self, n: int) -> dict:
         if self.paused:
             raise RuntimeError("train_updates while paused")
+        from vespasian.train.ppo import next_lr
+
         self.model.train()
         for _ in range(int(n)):
             if self.die_at_update is not None and self.updates + 1 >= self.die_at_update:
@@ -87,6 +109,11 @@ class ScriptedTrainer7:
                 self.guard.record("scripted not-a-number")
             self.last_losses = {"policy": float(loss.detach()), "value": float(value.mean().detach()), "opp": 0.0,
                                 "opp_accuracy": 0.25}
+            used, kl = self.lr, self.kl(self.updates)
+            new, change = next_lr(used, kl, self.cfg)
+            for g in self.opt.param_groups:
+                g["lr"] = new
+            self.last_losses.update(approx_kl=kl, lr=used, lr_next=new, lr_change=change)
             if self.clock is not None:
                 self.clock.t += self.advance_s
             if self.on_update is not None:
@@ -108,11 +135,6 @@ class ScriptedTrainer7:
         self.model.load_state_dict(weights)
         if optimizer_state is not None:
             self.opt.load_state_dict(optimizer_state)
-
-    def set_hparams(self, lr: float, entropy_coef: float) -> None:
-        for g in self.opt.param_groups:
-            g["lr"] = float(lr)
-        self.lr, self.entropy_coef = float(lr), float(entropy_coef)
 
     def add_opponent(self, version, path) -> None:
         if version not in self.mix.stats:
@@ -154,8 +176,8 @@ class RunScriptedTrainer(ScriptedTrainer7):
 
     def __init__(self, run_dir, run_seed: int, *, seed: int = 1, clock: FakeClock | None = None,
                  seconds_per_update: float = SECONDS_PER_UPDATE, update_sleep_s: float = 0.0, nan_at_updates=(),
-                 discard_every: int = 0, slow_after_update: int | None = None, slow_factor: float = 0.25):
-        super().__init__(seed=seed, clock=clock, advance_s=seconds_per_update, nan_at_updates=nan_at_updates)
+                 discard_every: int = 0, slow_after_update: int | None = None, slow_factor: float = 0.25, ppo=None):
+        super().__init__(seed=seed, clock=clock, advance_s=seconds_per_update, nan_at_updates=nan_at_updates, ppo=ppo)
         self.run_dir = Path(run_dir)
         self.run_seed = int(run_seed)
         self.update_sleep_s = float(update_sleep_s)

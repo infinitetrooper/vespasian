@@ -31,8 +31,9 @@ Interface (additions to loop.League; with store=None the loop behaves exactly as
         trainer through snapshot() and state(), the league's state machine, ratings, reports, records, checks):
         model / optimizer: tensor_sha256 of the trainer's snapshot weights / optimiser state; updates: the trainer's
         update count; league: {"versions": [[version, weights_sha256], ...], "best"}; gate_history: the state
-        machine's history; plateau_count: its consecutive failures; stepdowns; lr and entropy_coef: [the state
-        machine's value, the trainer's value]; below45_streak; nan_guard: the guard's trigger times; ratings: the
+        machine's history; plateau_count: its consecutive failures; lr: [the trainer's current
+        rate, the rate in its saved optimiser state, the distinct rates its learner's optimiser holds]; entropy_coef:
+        [the trainer's value, its learner's]; below45_streak; nan_guard: the guard's trigger times; ratings: the
         rating store's JSON; references: the fixed reference versions; report_schedule: the weekly reports' JSON;
         opponent_stats: the opponent mix's JSON; yardstick_history: every version's and every check's yardstick
         results; config_hash: the hash the league runs under.
@@ -93,7 +94,7 @@ def _witness(run_dir, seq):
 
 
 # promotions at checks 1-3 (V1-V3); then 7 failures in a row: rollbacks at checks 5 and 9 (two below 45% in a row
-# each time) and a step-down at check 9 (the 6th failure in a row)
+# each time)
 SCRIPT = gate_script(40, promote=(1, 2, 3), below45=(4, 5, 8, 9))
 
 
@@ -119,12 +120,12 @@ def test_resume_restores_every_field_after_50_updates(tmp_path):
     assert resume.compare(before, after) == []
     assert after["updates"] >= 50
     # the comparison can fail: a single changed field is reported
-    changed = dict(after, lr=[after["lr"][0] * 2, after["lr"][1]])
+    changed = dict(after, lr=[after["lr"][0] * 2, *after["lr"][1:]])
     assert [d["field"] for d in resume.compare(before, changed)] == ["lr"]
 
 
 def test_the_state_restored_is_not_trivial(tmp_path):
-    """The scripted outcomes give the 50 updates a promotion history, a step-down, rollbacks, not-a-number triggers
+    """The scripted outcomes give the 50 updates a promotion history, rollbacks, an adapted learning rate, not-a-number triggers
     and opponent statistics, so every field 7.2 lists has something to restore."""
     from vespasian.ops import resume
 
@@ -136,7 +137,7 @@ def test_the_state_restored_is_not_trivial(tmp_path):
     lg2 = _league(run, ScriptedTrainer7(seed=99, clock=FakeClock()), FakeClock(), script=SCRIPT)
     f = resume.fields_of(lg2)
     assert len(f["league"]["versions"]) == 4                       # V0 + promotions at checks 1, 2, 3
-    assert f["stepdowns"] == 1 and f["gate_history"] and f["plateau_count"] == 7
+    assert f["lr"][0] != 3e-4 and f["gate_history"] and f["plateau_count"] == 7
     assert len(f["nan_guard"]) == 3
     assert f["opponent_stats"]["past_games"] > 0
     assert len(f["references"]) >= 1 and f["ratings"]
@@ -450,7 +451,7 @@ def test_a_resumed_run_keeps_the_weekly_reports_starting_point_from_its_checkpoi
     _, start = lg.store.latest()                                   # the fresh start's own checkpoint
     v0 = start["league"]["reports"]["base"]
     assert v0 is not None, "the start checkpoint must already hold the starting point (V0)"
-    assert v0["rating"] == 0.0 and v0["promotions"] == 0 and v0["stepdowns"] == 0 and v0["rollbacks"] == 0
+    assert v0["rating"] == 0.0 and v0["promotions"] == 0 and v0["rollbacks"] == 0
     assert v0["games"] == lg.records[0]["games"]["yardstick"] + lg.records[0]["games"]["top_choice"]
     with pytest.raises(Died):
         lg.run(checks=20)                                         # dies in check 3, after promotions at 1 and 2

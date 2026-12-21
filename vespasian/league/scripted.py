@@ -23,29 +23,50 @@ class Clock:
 
 
 class ScriptedTrainer:
-    def __init__(self, seed: int = 1, clock: Clock | None = None, advance_s: float = 0.0):
+    def __init__(self, seed: int = 1, clock: Clock | None = None, advance_s: float = 0.0, ppo=None, kl=None):
+        """ppo: a PPOConfig (default: fixed 3e-4); kl(update) -> that update's scripted KL (default: the target). After
+        every update the rate moves by ppo.next_lr, in the optimiser only, as in the real trainers; `rates` holds the
+        rate each update trained with."""
+        from vespasian.train.ppo import PPOConfig
+
+        self.cfg = ppo or PPOConfig(lr=3e-4, entropy_coef=0.01)
+        self.kl = kl or (lambda update: self.cfg.target_kl)
+        self.rates: list = []
         self.model = model_api.build(model_api.tiny_config(), seed=seed)
-        self.opt = torch.optim.Adam(self.model.parameters(), lr=3e-4)
+        self.opt = torch.optim.Adam(self.model.parameters(), lr=self.cfg.lr)
         self.pos = model_api.fixed_positions(4, seed)
         self.paused = True
         self.calls: list = []
         self.updates = 0
         self.feed = purity.TrainingFeed()
         self.opponents: list = []
-        self.lr, self.entropy_coef = 3e-4, 0.01
+        self.entropy_coef = self.cfg.entropy_coef
         self.clock, self.advance_s = clock, advance_s
 
+    @property
+    def lr(self) -> float:
+        from vespasian.train.ppo import saved_lr
+
+        return saved_lr(self.opt.state_dict())
+
     def train_updates(self, n: int) -> dict:
+        from vespasian.train.ppo import next_lr
+
         if self.paused:
             raise RuntimeError("train_updates while paused")
         self.model.train()
-        for _ in range(n):
+        for i in range(n):
             self.opt.zero_grad()
             logits, value = model_api.forward(self.model, self.pos)
             loss = value.mean() + torch.where(torch.isfinite(logits), logits, torch.zeros_like(logits)).mean()
             loss.backward()
             self.opt.step()
             self.feed.add({"kind": "train_self", "learner_seat": "p1", "positions": {"p1": [1], "p2": [2]}})
+            u = self.updates + i + 1
+            self.rates.append((u, self.lr))
+            new, _change = next_lr(self.lr, self.kl(u), self.cfg)
+            for g in self.opt.param_groups:
+                g["lr"] = new
         self.model.eval()
         self.updates += n
         if self.clock is not None:
@@ -70,18 +91,13 @@ class ScriptedTrainer:
         self.opt.load_state_dict(optimizer_state)
         self.calls.append(("load", model_api.weights_sha256(self.model)))
 
-    def set_hparams(self, lr: float, entropy_coef: float) -> None:
-        for g in self.opt.param_groups:
-            g["lr"] = lr
-        self.lr, self.entropy_coef = lr, entropy_coef
-        self.calls.append(("set_hparams", lr, entropy_coef))
-
     def add_opponent(self, version, path) -> None:
         self.opponents.append(version)
 
     def state(self) -> dict:
         return {"updates": self.updates, "games": self.updates, "feed_counts": dict(self.feed.counts),
-                "schedule_seeds_in_training": 0, "opponents": list(self.opponents)}
+                "schedule_seeds_in_training": 0, "opponents": list(self.opponents), "lr": self.lr,
+                "entropy_coef": self.entropy_coef}
 
     def restore(self, d: dict) -> None:
         self.updates = d["updates"]

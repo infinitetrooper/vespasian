@@ -2,7 +2,7 @@
 
 A scripted trainer that carries every piece of trainer state check 7.2 names (a real tiny model and Adam optimiser,
 the opponent mix's statistics, the not-a-number guard's trigger times, decision / draw / discard counters, the
-current learning rate and exploration bonus), so a resume test can compare them field by field. It can "die" at a
+adaptive learning rate, held by the optimiser alone and moved by ppo.next_lr from a scripted KL), so a resume test can compare them field by field. It can "die" at a
 chosen update (raising Died, the in-process stand-in for kill -9: the League object is then abandoned and a fresh
 one is built on the same folder) and it records one trigger of the not-a-number guard at chosen updates.
 
@@ -25,6 +25,14 @@ from vespasian.league import guard, mix, model_api, purity
 from vespasian.league.scripted import ScriptedPlayer, scores_for  # noqa: F401  (re-exported for the tests)
 
 SEED = 7070
+ADAPTIVE = dict(lr=3e-4, entropy_coef=0.01, lr_schedule="adaptive", target_kl=0.015, lr_min=1e-5, lr_max=1e-3)
+
+
+def scripted_kl(update: int) -> float:
+    """Down, down, then up / down in turn: the rate keeps moving and stays away from the starting rate."""
+    if update <= 2:
+        return 0.05
+    return {0: 0.001, 2: 0.05}.get(update % 4, 0.015)
 
 
 class FakeClock:
@@ -41,9 +49,14 @@ class Died(RuntimeError):
 
 class ScriptedTrainer7:
     def __init__(self, seed: int = 1, clock: FakeClock | None = None, advance_s: float = 37.0,
-                 die_at_update: int | None = None, nan_at_updates=(), on_update=None):
+                 die_at_update: int | None = None, nan_at_updates=(), on_update=None, ppo=None, kl=None):
+        from vespasian.train.ppo import PPOConfig
+
+        self.cfg = ppo or PPOConfig(**ADAPTIVE)
+        self.kl = kl or scripted_kl
+        self.rates: list = []                         # (update, the rate it was trained with)
         self.model = model_api.build(model_api.tiny_config(), seed=seed)
-        self.opt = torch.optim.Adam(self.model.parameters(), lr=3e-4)
+        self.opt = torch.optim.Adam(self.model.parameters(), lr=self.cfg.lr)
         self.pos = model_api.fixed_positions(4, seed)
         self.paused = True
         self.calls: list = []
@@ -59,17 +72,23 @@ class ScriptedTrainer7:
         self.guard = guard.NanGuard("/nonexistent-alerts-never-written", clock=(clock or (lambda: 0.0)),
                                     alert_at=10**9)
         self.paths: dict = {}
-        self.lr, self.entropy_coef = 3e-4, 0.01
+        self.entropy_coef = self.cfg.entropy_coef
         self.advance_s = float(advance_s)
         self.die_at_update = die_at_update
         self.nan_at_updates = set(nan_at_updates)
         self.on_update = on_update
         self.last_losses: dict = {}
 
+    @property
+    def lr(self) -> float:
+        return float(self.opt.param_groups[0]["lr"])
+
     # ---- the Trainer protocol (loop.py) -------------------------------------------------------------------
     def train_updates(self, n: int) -> dict:
         if self.paused:
             raise RuntimeError("train_updates while paused")
+        from vespasian.train.ppo import next_lr
+
         self.model.train()
         for _ in range(int(n)):
             if self.die_at_update is not None and self.updates + 1 >= self.die_at_update:
@@ -95,8 +114,14 @@ class ScriptedTrainer7:
                 self.draws += 1
             if self.updates in self.nan_at_updates:
                 self.guard.record("scripted not-a-number")
+            used, kl = self.lr, self.kl(self.updates)
+            new, change = next_lr(used, kl, self.cfg)
+            for g in self.opt.param_groups:
+                g["lr"] = new
+            self.rates.append((self.updates, used))
             self.last_losses = {"policy": float(loss.detach()), "value": float(value.mean().detach()),
-                                "opp": 0.0, "opp_accuracy": 0.25}
+                                "opp": 0.0, "opp_accuracy": 0.25, "approx_kl": kl, "lr": used, "lr_next": new,
+                                "lr_change": change}
             if self.clock is not None:
                 self.clock.t += self.advance_s
             if self.on_update is not None:
@@ -122,12 +147,6 @@ class ScriptedTrainer7:
         if optimizer_state is not None:
             self.opt.load_state_dict(optimizer_state)
         self.calls.append(("load", model_api.weights_sha256(self.model)))
-
-    def set_hparams(self, lr: float, entropy_coef: float) -> None:
-        for g in self.opt.param_groups:
-            g["lr"] = float(lr)
-        self.lr, self.entropy_coef = float(lr), float(entropy_coef)
-        self.calls.append(("set_hparams", lr, entropy_coef))
 
     def add_opponent(self, version, path) -> None:
         if version not in self.mix.stats:

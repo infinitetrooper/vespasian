@@ -6,7 +6,8 @@ Phase 5's real training system (vespasian/league/trainer5.py, Trainer5), not the
                                   "phase5"; a configuration asking for "standin" is refused
     Trainer5, Phase 7's additions (reading 20):
         state()        gains decisions, draws, capped, discarded and losses (the learner's last metrics row: policy,
-                       value, pred, entropy, opp_accuracy, skipped); restore() brings them back
+                       value, pred, entropy, opp_accuracy, skipped, approx_kl, clip_frac, lr, lr_next, lr_change); restore() brings
+                       them back
         pids()         by role: inference and gate_runner = this process (the actor answers the training games and
                        the evaluation games are played here), trainer = the learner's own process, node_worker = the
                        live training bridge's workers
@@ -31,7 +32,8 @@ Phase 5's real training system (vespasian/league/trainer5.py, Trainer5), not the
                        build hash missing or not the live one (a development configuration's build hashes may be
                        null, but when set must be the live ones)
     resume.fields_of    lr and entropy_coef read from the learner process itself when the trainer can say
-                       (learner_hparams): [state machine's value, learner's value, the optimiser groups' distinct lrs]
+                       (learner_hparams): lr = [the trainer's current rate, the saved optimiser state's, the learner's
+                       optimiser groups' distinct rates]; entropy_coef = [the trainer's, the learner's]
 """
 from __future__ import annotations
 
@@ -77,6 +79,7 @@ def test_the_template_is_the_real_configuration():
     assert p["batch_size"] == ATTEMPT5_1["batch_size"] == 8192
     for k in ("lr", "entropy_coef", "gae_lambda"):
         assert p[k] == ATTEMPT5_1[k], k
+    assert (p["lr_schedule"], p["target_kl"], p["lr_min"], p["lr_max"]) == ("adaptive", 0.015, 1e-5, 1e-3)
     assert p["clip"] == ppo.CLIP and p["opp_pred_weight"] == ppo.PRED_WEIGHT and p["discount"] == 1
     assert t["model"]["config"] == "standard" and t["model"]["kind"] == model_api.KIND
     assert t["model"]["width"] is None and t["model"]["layers"] is None
@@ -104,6 +107,8 @@ def test_trainer_options_come_from_the_configuration():
     o = run.trainer_options(real)
     assert o["ppo"].batch_size == 8192 and o["ppo"].lr == real["ppo"]["lr"]
     assert o["ppo"].entropy_coef == real["ppo"]["entropy_coef"] and o["ppo"].gae_lambda == real["ppo"]["gae_lambda"]
+    for k in ("lr_schedule", "target_kl", "lr_min", "lr_max"):
+        assert getattr(o["ppo"], k) == real["ppo"][k], k
     assert o["model_config"] == model_api.standard_config()
     assert o["pool"] is None and o["max_in_flight"] == run.REAL_MAX_IN_FLIGHT
     assert (o["device"], o["amp"], o["compile"], o["lockstep"]) == ("mps", real["trainer"]["amp"],
@@ -194,11 +199,11 @@ def test_fields_of_reads_the_learning_rate_from_the_learner_itself(tmp_path):
                      store=ckpt.RollingStore(tmp_path / "run" / "rolling", keep=3), checkpoint_every_s=600,
                      chunk_updates=1, config_hash="h", witness=False)
     plain = resume.fields_of(lg)
-    assert plain["lr"] == [lg.state.lr, tr.lr]
+    assert plain["lr"] == [tr.lr, tr.lr, [tr.lr]]
     tr.learner_hparams = lambda: {"lr": 1.25e-4, "entropy_coef": 0.0075, "param_group_lrs": [1.25e-4, 1.25e-4]}
     f = resume.fields_of(lg)
-    assert f["lr"] == [lg.state.lr, 1.25e-4, [1.25e-4]]
-    assert f["entropy_coef"] == [lg.state.entropy_coef, 0.0075]
+    assert f["lr"] == [tr.lr, tr.lr, [1.25e-4]]
+    assert f["entropy_coef"] == [tr.entropy_coef, 0.0075]
 
 
 # ------------------------------------------------------------------------------------------------ Trainer5 on the engine
@@ -265,7 +270,8 @@ def test_trainer5_counters_roles_live_settings_full_logs_and_a_stale_ring(tmp_pa
         st = tr.state()
         assert st["decisions"] > 0 and st["games"] >= 1
         assert all(isinstance(st[k], int) and st[k] >= 0 for k in ("draws", "capped", "discarded"))
-        assert set(st["losses"]) == {"policy", "value", "pred", "entropy", "opp_accuracy", "skipped"}
+        assert set(st["losses"]) == {"policy", "value", "pred", "entropy", "opp_accuracy", "skipped", "approx_kl", "clip_frac", "lr",
+                                     "lr_next", "lr_change"}
         assert st["losses"]["skipped"] is False and st["losses"]["policy"] is not None
         # the game the draw picked (game 0) keeps its full log with the replay record
         log = tmp_path / "gamelogs" / "train" / "game-000000000.log"

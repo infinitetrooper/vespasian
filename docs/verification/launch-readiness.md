@@ -65,7 +65,7 @@ Evidence: `pN` = `docs/verification/phase-N.md`, `dec` = [docs/decisions.md](../
 - [ ] Opponent mix as configured; plateau rule correct and resumable — [p6](phase-6.md)
 - [ ] Gate, yardstick and rating games follow fixed seed schedules that survive a restart — [p6](phase-6.md) 6.15; 6.15e on the soak in [p9](phase-9.md)
 - [ ] K fixed from the real system's hot speed and frozen — [p5](phase-5.md) 5.11; `k_updates` in the final configuration
-- [ ] Step-down, rollback and not-a-number guard tested; best version's optimiser state kept — [p6](phase-6.md), [p7](phase-7.md)
+- [ ] Adaptive learning rate kept across resumes and rollbacks, no step-down, rollback and not-a-number guard tested; best version's optimiser state kept — [p6](phase-6.md), [p7](phase-7.md)
 - [ ] Rating computed for every promoted version; reference versions fixed; rating shown in `status`, the weekly report and the plateau summary — [p6](phase-6.md), [p7](phase-7.md); 6.13d on the soak in [p9](phase-9.md)
 
 **Operations**

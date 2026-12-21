@@ -53,8 +53,8 @@ THRESHOLDS = MappingProxyType({
                 "seeds_match_schedule": 1.0}),
     # ---- 6.9 gate cost [A8, C20] -----------------------------------------------------------------------------
     "6.9": _ro({"league_sizes": (1, 11, 40), "max_share": 0.10}),
-    # ---- 6.10 step-down [C21] ------------------------------------------------------------------------------
-    "6.10": _ro({"stepdown_at": 6, "max_stepdowns": 3, "factor": 0.5, "plateau": 12}),
+    # ---- 6.10 no step-down (user decision 2026-12-22, replaces C21's step-down): only ppo.next_lr moves the rate ----
+    "6.10": _ro({"min_failed_checks": 6, "max_setting_changes": 0, "plateau": 12}),
     # ---- 6.11 rollback [C22] -------------------------------------------------------------------------------
     "6.11": _ro({"below_rate": 0.45, "in_a_row": 2}),
     # ---- 6.12 not-a-number guard [C22] -----------------------------------------------------------------------
@@ -64,7 +64,7 @@ THRESHOLDS = MappingProxyType({
                  "reference_games": 1_000, "references": (0, 5, 15), "anchor": 0}),
     # ---- 6.14 weekly report [C21, C23] ------------------------------------------------------------------------
     "6.14": _ro({"every_days": 7, "items": ("rating", "rating_gained", "promotions", "games", "disk_bytes",
-                                             "stepdowns", "rollbacks")}),
+                                             "rollbacks")}),
     # ---- 6.15 fixed seed schedules [A14] ------------------------------------------------------------------------
     "6.15": _ro({"gate_checks": 100, "sampled_indices": 3, "fresh_checks": 50, "snapshots": 5, "pairs": 500,
                  "max_repeated_pairs": 0, "kinds": ("gate", "yardstick", "rating", "final")}),

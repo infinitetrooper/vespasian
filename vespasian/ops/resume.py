@@ -9,10 +9,11 @@ can be compared field by field with the run at the checkpoint it resumed from:
     league             {"versions": [[version, weights_sha256], ...], "best"}
     gate_history       the state machine's history (one entry per check)
     plateau_count      its consecutive failed checks
-    stepdowns          its step-down count
-    lr, entropy_coef   [the state machine's current value, the trainer's current value]; when the trainer can ask
-                       its learner process (learner_hparams: Phase 5's trainer), the learner's own values, and for lr
-                       also the distinct learning rates of the learner's optimiser groups
+    lr                 [the rate the trainer reports, the rate inside its saved optimiser state, the distinct rates of
+                       the live optimiser's groups (asked from the learner process when the trainer can:
+                       learner_hparams, Phase 5's trainer)]. The witness holds the rate at the checkpoint, so a resume that
+                       went back to the starting rate, or to any other, differs
+    entropy_coef       [the trainer's value, its learner's]
     below45_streak     its count of consecutive checks below 45% against the best
     nan_guard          the not-a-number guard's trigger times
     ratings            the rating store's JSON (every result, the references, every stored rating)
@@ -102,6 +103,8 @@ def _trainer_value(st: dict, trainer, key):
 
 
 def fields_of(league) -> dict:
+    from vespasian.train.ppo import saved_lr
+
     tr = league.trainer
     snap = tr.snapshot()
     st = tr.state() if hasattr(tr, "state") else {}
@@ -109,11 +112,11 @@ def fields_of(league) -> dict:
     sm = league.state
     hp = tr.learner_hparams() if callable(getattr(tr, "learner_hparams", None)) else None
     if hp is not None:
-        lr = [sm.lr, hp["lr"], sorted(set(hp.get("param_group_lrs") or []))]
-        ent = [sm.entropy_coef, hp["entropy_coef"]]
+        live, live_ent = sorted(set(hp.get("param_group_lrs") or [])), hp["entropy_coef"]
     else:
-        lr = [sm.lr, _trainer_value(st, tr, "lr")]
-        ent = [sm.entropy_coef, _trainer_value(st, tr, "entropy_coef")]
+        live, live_ent = [_trainer_value(st, tr, "lr")], _trainer_value(st, tr, "entropy_coef")
+    lr = [_trainer_value(st, tr, "lr"), saved_lr(snap["optimizer"]), live]
+    ent = [_trainer_value(st, tr, "entropy_coef"), live_ent]
     nan = st.get("nan_guard")
     triggers = list(nan.get("triggers", [])) if isinstance(nan, dict) else (list(nan) if nan else [])
     out = {
@@ -123,7 +126,6 @@ def fields_of(league) -> dict:
         "league": {"versions": [[r["version"], r["weights_sha256"]] for r in league.records], "best": league.best},
         "gate_history": sm.history,
         "plateau_count": sm.consecutive_failures,
-        "stepdowns": sm.stepdowns,
         "lr": lr,
         "entropy_coef": ent,
         "below45_streak": sm.below45_streak,
@@ -231,8 +233,8 @@ def run_checks(seed: int, out_dir, dev: bool = True, updates: int | None = None,
     starts segment n+1), as rows "7.9a:loop" and "7.9b:loop".
       7.2a  a child process runs the loop and is killed with SIGKILL (this job's own child, by its pid) at or after
             `updates` updates (the plan's 50); the resumed League's fields equal the witness of the checkpoint it
-            resumed from (the newest valid one): 0 differences, on a state with promotions, rollbacks, a step-down,
-            not-a-number triggers and opponent statistics
+            resumed from (the newest valid one): 0 differences, on a state with promotions, rollbacks, an adapted
+            learning rate (not the starting one), not-a-number triggers and opponent statistics
       7.2b  work lost (training run time between that checkpoint and the kill) <= 600 s; during training no two
             checkpoints more than 600 s of run time apart
       7.2c  after the resume and further checks the versions are V0..Vn exactly once each (records and files)
@@ -293,6 +295,7 @@ def run_checks(seed: int, out_dir, dev: bool = True, updates: int | None = None,
     trivial = {"versions": len(after["league"]["versions"]) >= 3, "nan_guard": len(after["nan_guard"]) >= 2,
                "rollbacks_or_failures": after["plateau_count"] >= 1 or lg2.state.rollbacks >= 1,
                "opponent_stats": (after["opponent_stats"] or {}).get("past_games", 0) > 0,
+               "adapted_rate": after["lr"][0] != scripted7.ADAPTIVE["lr"],
                "gate_history": bool(after["gate_history"]), "ratings": bool(after["ratings"]["results"])}
     r72a = _result("7.2a", last >= n and seq == newest and not diffs and all(trivial.values()),
                    {"updates_before_kill": last, "resumed_seq": seq, "newest_valid_seq": newest,

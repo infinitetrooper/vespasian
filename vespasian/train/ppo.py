@@ -23,6 +23,7 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
         kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
         kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
         otherwise unchanged ("keep"); kl not finite or None -> unchanged ("hold"); the fixed schedule -> "fixed".
+    saved_lr(optimizer_state) -> the one learning rate a saved optimiser state holds (ValueError when its groups disagree)
     Rollout(batch, actions, old_logp, old_value, advantages, returns, opp_label)
         batch: any object with __len__, index(idx) and to(device); opp_label -1 = no label.
     PPOTrainer(model, cfg, device="cpu", amp=False, compile=False, seed=None).update(rollout, measure_share=False)
@@ -162,6 +163,14 @@ def next_lr(lr: float, kl, cfg: PPOConfig) -> tuple[float, str]:
         new = min(cfg.lr_max, lr * LR_FACTOR)
         return new, ("up" if new > lr else "ceiling")
     return lr, "keep"
+
+
+def saved_lr(optimizer_state: dict) -> float:
+    """The learning rate inside an optimiser's state_dict: every parameter group holds the same one."""
+    lrs = {float(g["lr"]) for g in (optimizer_state or {}).get("param_groups", ())}
+    if len(lrs) != 1:
+        raise ValueError(f"an optimiser state must hold exactly one learning rate, got {sorted(lrs)}")
+    return lrs.pop()
 
 
 @dataclasses.dataclass

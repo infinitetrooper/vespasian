@@ -627,7 +627,7 @@ def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_
     text = status.render(d)
     lines = text.splitlines()
     labels = {"version": "Best version", "rating": "rating:", "last_gate": "Last gate", "plateau_count": "Plateau",
-              "stepdown_level": "Step-down", "rollbacks": "rollbacks", "throughput": "Throughput",
+              "learning_rate": "Learning rate", "rollbacks": "rollbacks", "throughput": "Throughput",
               "weekly_report": "Weekly report", "alerts": "Alerts"}
     missing = [i for i in T["7.8"]["status_items"] if labels[i] not in text]
     cli = subprocess.run([PY, "-m", "vespasian.ops.status", str(rd)], cwd=ROOT, capture_output=True, text=True,

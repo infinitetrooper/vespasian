@@ -30,7 +30,7 @@ THRESHOLDS = MappingProxyType({
     "7.1": _ro({"trials": 20, "keep": 3, "valid_share": 1.0}),
     # ---- 7.2 resume restores everything [A11] --------------------------------------------------------------------
     "7.2": _ro({"updates": 50, "checkpoint_every_s": 600,
-                "fields": ("model", "optimizer", "updates", "league", "gate_history", "plateau_count", "stepdowns",
+                "fields": ("model", "optimizer", "updates", "league", "gate_history", "plateau_count",
                            "lr", "entropy_coef", "below45_streak", "nan_guard", "ratings", "references",
                            "report_schedule", "opponent_stats", "yardstick_history", "config_hash"),
                 "max_version_gaps": 0, "max_version_duplicates": 0, "max_metric_step_gaps": 0}),
@@ -54,7 +54,7 @@ THRESHOLDS = MappingProxyType({
     "7.8": _ro({"run_s": 900,
                 "series": ("gate_results", "yardstick_win_rates", "rating", "losses", "opp_pred_accuracy",
                            "decisions_per_s", "games_per_day", "draw_cap_rate", "memory", "thermal"),
-                "status_items": ("version", "rating", "last_gate", "plateau_count", "stepdown_level", "rollbacks",
+                "status_items": ("version", "rating", "last_gate", "plateau_count", "learning_rate", "rollbacks",
                                  "throughput", "weekly_report", "alerts"),
                 "status_max_lines": 40, "status_max_width": 100, "sample_every_s": 60}),
     # ---- 7.9 one frozen run configuration ----------------------------------------------------------------------

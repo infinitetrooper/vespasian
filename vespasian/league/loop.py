@@ -2,19 +2,19 @@
 
 It ties the parts together: train K updates, take a snapshot (the challenger), pause training, play the gate check
 (gate.py, on the gate schedule of its check number), measure the challenger against both yardsticks, feed the outcome
-to the state machine (state.py) and do what it says (promote / step down / roll back / stop), refresh the joint
+to the state machine (state.py) and do what it says (promote / roll back / stop), refresh the joint
 rating (rating.py), write the weekly report (report.py) and, at a plateau, the summary (summary.py).
 
     LoopConfig(run_seed, k_updates, pairs=500, eval_pairs=500, rating_pairs=500, max_in_flight=1, pool=None,
-               model_config=None, lr=3e-4, entropy_coef=0.01, round_robin_pairs=50, max_checks=None, max_seconds=None,
-               top_choice=True, report_every_days=7)
+               model_config=None, round_robin_pairs=50, max_checks=None, max_seconds=None, top_choice=True,
+               report_every_days=7)
         pairs: team-swapped pairs per gate check (the plan's 500; development runs use fewer, the schedule is then the
         first pairs of the same gate schedule); eval_pairs: per yardstick measurement and top-choice measurement
         (reading 14: 500 pairs = 1,000 games); rating_pairs: per reference (the reading of C23: 1,000 games each).
     League(run_dir, config, trainer, player=play.play_games, clock=time.monotonic, progress=None)
         A fresh folder starts a run: V0 is the trainer's start weights (version file with its optimiser state), it is
         measured against both yardsticks and fixed as the first rating reference. A folder holding league.json resumes
-        the run: the trainer gets its checkpoint, settings and state back, and a check that was interrupted is played
+        the run: the trainer gets its checkpoint and state back, and a check that was interrupted is played
         again from the first game of its schedule with the same challenger (6.15e).
         .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau", "checks", "versions"}
             raises state.Halted on a run that has stopped on the plateau rule (continue_after_plateau first).
@@ -29,8 +29,14 @@ integration step):
     paused (bool attribute; every evaluation game asserts it)
     train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"}
     pause() / resume()                                load(weights, optimizer_state)
-    set_hparams(lr, entropy_coef)                     add_opponent(version, path)   (a promoted version joins the mix)
-    state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"
+    add_opponent(version, path)   (a promoted version joins the mix)
+    state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"; "lr" (the rate the next
+        update uses) and "entropy_coef" when the trainer reports them
+    learner_hparams()                                  (optional) the live learner's {"param_group_lrs", ...}
+The learning rate (user decision 2026-12-22): the loop never sets it, nor the entropy bonus. Both come from the trainer's own
+configuration at the start; after that ppo.next_lr alone moves the rate, which is part of the optimiser state: a resume
+continues from the checkpoint's rate and a rollback restores the best version's. After each load the live rate must equal the
+saved one, else LeagueError.
     restore(state)                                     (optional) its state() back after a restart
 Phase 7 additions (docs/verification/phase-7.md; checks 7.2, 7.9). With store=None the loop is Phase 6's exactly:
     League(..., *, store=None, checkpoint_every_s=600, chunk_updates=1, hooks=None, config_hash=None,
@@ -84,6 +90,7 @@ import torch
 from vespasian.league import gate, guard, model_api, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
 from vespasian.league.state import Halted, LeagueState
+from vespasian.train.ppo import saved_lr
 
 FORMAT = "vespasian-league/1"
 BOTS = ("random", "maxdamage")
@@ -153,8 +160,6 @@ class LoopConfig:
     max_in_flight: int = 1
     pool: object = None
     model_config: dict | None = None
-    lr: float = 3e-4
-    entropy_coef: float = 0.01
     round_robin_pairs: int = 50
     max_checks: int | None = None
     max_seconds: float | None = None
@@ -310,8 +315,7 @@ class League:
         if raw.get("format") != guard.CHECKPOINT_FORMAT:
             raise LeagueError(f"{self.ckpt}: not a trainer checkpoint")
         guard.assert_finite(raw["model"], "trainer checkpoint weights")
-        self.trainer.load(raw["model"], raw["optimizer"])
-        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        self._load_trainer(raw["model"], raw["optimizer"], f"resume from {self.ckpt}")
         if self.trainer_state is not None and hasattr(self.trainer, "restore"):
             self.trainer.restore(self.trainer_state)
         self._check_best_optimizer()
@@ -323,7 +327,10 @@ class League:
             raise LeagueError(f"{self.path}: not a league document ({d.get('format')!r})")
         if d["config"] != _jsonable(self.cfg.identity()):
             raise LeagueError(f"{self.path} was started with {d['config']}, not {self.cfg.identity()}; refused")
-        self.state = LeagueState.from_json(d["state"])
+        try:
+            self.state = LeagueState.from_json(d["state"])
+        except ValueError as e:
+            raise LeagueError(f"{self.path}: {e}") from None
         self.ratings = rating.Ratings.from_json(d["ratings"], self.run_dir / "ratings.json")
         self.records = d["records"]
         self.checks = d["checks"]
@@ -335,6 +342,26 @@ class League:
         self.trainer_state = d["trainer"]
         self.segments = d.get("segments", [])
         self.reports = WeeklyReports.from_json(d["reports"], self.run_dir / "reports")
+
+    def _load_trainer(self, weights, optimizer_state, what: str, recorded=None) -> None:
+        """Loads a saved training state and checks that the live learning rate is the one saved with it (`recorded`: the
+        rate the same checkpoint's trainer state names, which must agree too)."""
+        try:
+            saved = saved_lr(optimizer_state)
+        except ValueError as e:
+            raise LeagueError(f"{what}: {e}") from None
+        if recorded is not None and float(recorded) != saved:
+            raise LeagueError(f"{what}: the checkpoint's trainer state says learning rate {float(recorded)!r}, its "
+                              f"optimiser state {saved!r}; refused")
+        self.trainer.load(weights, optimizer_state)
+        if callable(getattr(self.trainer, "learner_hparams", None)):
+            live = sorted({float(x) for x in self.trainer.learner_hparams()["param_group_lrs"]})
+        else:
+            lr = (self.trainer.state() or {}).get("lr")
+            live = None if lr is None else [float(lr)]
+        if live is not None and live != [saved]:
+            raise LeagueError(f"{what}: the trainer's learning rate is {live} after loading a state saved at {saved!r}; "
+                              f"refused (only the adaptive rule may change it)")
 
     def _check_best_optimizer(self) -> None:
         for r in self.records:
@@ -373,8 +400,8 @@ class League:
         tr = payload["trainer"]
         guard.assert_finite(tr["weights"], "rolling checkpoint weights")
         guard.assert_finite(tr["optimizer"], "rolling checkpoint optimiser state")
-        self.trainer.load(tr["weights"], tr["optimizer"])
-        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+        self._load_trainer(tr["weights"], tr["optimizer"], f"resume from {meta['path']}",
+                           recorded=(tr["state"] or {}).get("lr"))
         self.trainer_state = tr["state"]
         if self.trainer_state is not None and hasattr(self.trainer, "restore"):
             self.trainer.restore(self.trainer_state)
@@ -481,14 +508,13 @@ class League:
 
     def _start(self) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.state = LeagueState.new(self.cfg.lr, self.cfg.entropy_coef)
+        self.state = LeagueState.new()
         self.ratings = rating.Ratings(self.run_dir / "ratings.json")
         self.records, self.checks, self.events, self.segments = [], [], [], []
         self.in_progress = None
         self.run_time_s = 0.0
         self.eval_games = {"gate": 0, "yardstick": 0, "rating": 0, "top_choice": 0, "final": 0}
         self.best = 0
-        self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
         self.trainer.pause()
         snap = self.trainer.snapshot()
         model = _model_from(snap["weights"], self.cfg.model_config)
@@ -607,23 +633,18 @@ class League:
                "vs_best": res["vs_best"], "vs_older": res["vs_older"], "older_selected": res["older_selected"],
                "promoted": res["promoted"], "failed_rule": res["failed_rule"], "best": self.best,
                "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
-               "actions": actions, "lr": self.state.lr, "entropy_coef": self.state.entropy_coef,
+               "actions": actions,
                "schedule_fingerprint": schedule.fingerprint(sched)}
         keep_candidate = False
         if "promote" in actions:
             self._promote(c, attempt, cand, cand_opt, ip, res, yard)
-        if "stepdown" in actions:
-            self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
-            self._event({"check": c, "event": "stepdown", "lr": self.state.lr,
-                                "entropy_coef": self.state.entropy_coef, "stepdowns": self.state.stepdowns})
         if "rollback" in actions:
             path = self._version_path(self.best)
             bm, bmeta = versions.load_version(path)
             bopt = versions.load_optimizer_state(path)
             if bopt is None:
                 raise LeagueError(f"rollback: V{self.best}'s optimiser state is not on disk")
-            self.trainer.load(bm.state_dict(), bopt)
-            self.trainer.set_hparams(self.state.lr, self.state.entropy_coef)
+            self._load_trainer(bm.state_dict(), bopt, f"rollback to V{self.best}")
             self._event({"check": c, "event": "rollback", "to_version": self.best,
                                 "weights_sha256": bmeta["weights_sha256"], "rollbacks": self.state.rollbacks})
         if "stop" in actions:
@@ -633,6 +654,8 @@ class League:
         self.trainer_state = self._trainer_state()
         self._assert_purity()
         rec["feed_counts"] = dict(self.trainer_state.get("feed_counts", {}))
+        rec["lr"] = self.trainer_state.get("lr")              # what the next update uses (a rollback's restored rate)
+        rec["entropy_coef"] = self.trainer_state.get("entropy_coef")
         self.checks.append(rec)
         self.in_progress = None
         if "stop" in actions:
@@ -710,7 +733,7 @@ class League:
         latest = self.ratings.latest()
         self.reports.tick({"rating": float(latest.get(self.best, 0.0)), "promotions": self.state.promotions,
                            "games": self.games_played(), "disk_bytes": disk_bytes(self.run_dir),
-                           "stepdowns": self.state.stepdowns, "rollbacks": self.state.rollbacks}, run_time)
+                           "rollbacks": self.state.rollbacks}, run_time)
 
     def games_played(self) -> int:
         tr = (self.trainer_state or {}).get("games", 0) or 0
@@ -765,8 +788,8 @@ class League:
                         f"plays the best version, V{self.best}, by default; --model N picks another)",
             },
             "next_steps": [
-                f"resume with smaller steps (learning rate now {self.state.lr:g}, exploration bonus "
-                f"{self.state.entropy_coef:g}, {self.state.stepdowns} step-downs so far)",
+                f"continue as it is (learning rate now {(self.trainer_state or {}).get('lr')}, exploration bonus "
+                f"{(self.trainer_state or {}).get('entropy_coef')}, {self.state.rollbacks} rollbacks so far)",
                 f"a 10M model: the rating rose from {ratings_now[0]:.0f} (V0) to {max(ratings_now):.0f} over "
                 f"{len(self.records) - 1} promotions",
                 f"a closed-sheet run: the best version wins {self.records[-1]['yardsticks']['random']:.1%} against the "
@@ -991,8 +1014,9 @@ def main(argv=None) -> int:
         st = d["state"]
         print(json.dumps({"best": d["best"], "versions": [r["version"] for r in d["records"]],
                           "checks": st["checks"], "stopped": st["stopped"], "consecutive_failures":
-                          st["consecutive_failures"], "stepdowns": st["stepdowns"], "rollbacks": st["rollbacks"],
-                          "lr": st["lr"], "entropy_coef": st["entropy_coef"], "run_days": d["run_time_s"] / 86_400,
+                          st["consecutive_failures"], "rollbacks": st["rollbacks"],
+                          "lr": (d["trainer"] or {}).get("lr"),
+                          "entropy_coef": (d["trainer"] or {}).get("entropy_coef"), "run_days": d["run_time_s"] / 86_400,
                           "in_progress": d["in_progress"]}, indent=1))
         return 0
     store = _store_of(a.run_dir)
@@ -1001,8 +1025,8 @@ def main(argv=None) -> int:
         # (same configuration hash), and league.json mirrors it
         meta, payload = store.latest()
         d = payload["league"]
-    st = LeagueState.from_json(d["state"])
     try:
+        st = LeagueState.from_json(d["state"])
         st.continue_after_plateau(a.reason)
     except ValueError as e:
         print(f"refused: {e}", file=sys.stderr)

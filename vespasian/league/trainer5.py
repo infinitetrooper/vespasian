@@ -20,7 +20,9 @@ model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What t
     (FastPPOTrainer restores the weights and optimiser state from before it: the last good state, the one the learner
     keeps publishing) is counted by the not-a-number guard (guard.NanGuard.record: the 3rd within 24 hours writes an
     alert, 6.12); 30 skipped in a row stop the run, as do the learner's own health watch;
-  - snapshot(), load() and set_hparams() go to the learner process as commands while it is held.
+  - snapshot() and load() go to the learner process as commands while it is held. The learning rate is part of the
+    optimiser state, so both carry it; nothing here can set it (ppo.next_lr alone changes it, inside the learner).
+    state()["lr"] is the rate the next update will use, as the learner last reported it.
 pause() stops issuing games, lets the running ones finish (they are trained on later) and stops the bridge, so the
 league's evaluation games get the workers to themselves; the learner is held. resume() starts a new bridge.
 
@@ -28,7 +30,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
   - state() also carries the counters the run's monitor and alerts read: decisions (answered by the actor in training
     games, learner and frozen opponents, over the run), draws (engine ties), capped (games stopped at the turn cap),
     discarded (games that did not finish) and losses (the learner's last metrics row: policy, value, pred, entropy,
-    opp_accuracy = the first-pass prediction accuracy, skipped); restore() brings them back;
+    opp_accuracy = the first-pass prediction accuracy, skipped, approx_kl, clip_frac, lr = the rate it used, lr_next
+    and lr_change = the adaptive rule's step after it); restore() brings them back;
   - pids() names the processes by role: "inference" and "gate_runner" are this process (the actor answers every
     training decision here and the league plays its evaluation games here), "trainer" is the learner's own process,
     "node_worker" the live training bridge's workers;
@@ -429,33 +432,29 @@ class Trainer5:
     def snapshot(self) -> dict:
         self._hold()
         p = self.tdir / "snapshot.pt"
-        self.learner.command({"t": "save", "path": str(p)})
+        self.lr = float(self.learner.command({"t": "save", "path": str(p)})["lr"])
         raw = torch.load(p, map_location="cpu", weights_only=True)
         return {"weights": raw["weights"], "optimizer": raw["optimizer"], "step": self.updates}
 
     def load(self, weights, optimizer_state) -> None:
-        """New weights (a rollback or a restart): samples played by the weights being replaced are dropped (the
-        ring's and the learner's carried-over ones)."""
+        """New weights (a rollback or a restart), with the learning rate their optimiser state was saved with. Samples
+        played by the weights being replaced are dropped (the ring's and the learner's carried-over ones)."""
         if not self.paused:
             raise RuntimeError("load() while training games run: pause() first")
         self._hold()
         p = self.tdir / "load.pt"
         guard.atomic_torch_save({"weights": guard._cpu(dict(weights)),
                                  "optimizer": None if optimizer_state is None else guard._cpu(optimizer_state)}, p)
-        self.learner.command({"t": "load", "path": str(p)})
+        self.lr = float(self.learner.command({"t": "load", "path": str(p)})["lr"])
         if self.ring.backlog():
             self.ring.get(self.ring.backlog())
         self._refresh()
 
-    def set_hparams(self, lr: float, entropy_coef: float) -> None:
-        self._hold()
-        self.learner.command({"t": "hparams", "lr": float(lr), "entropy_coef": float(entropy_coef)})
-        self.lr, self.entropy_coef = float(lr), float(entropy_coef)
-
     def learner_hparams(self) -> dict:
         self._hold()
         r = self.learner.command({"t": "hparams?"})
-        return {"lr": r["lr"], "entropy_coef": r["entropy_coef"], "param_group_lrs": r["param_group_lrs"]}
+        return {k: r[k] for k in ("lr", "entropy_coef", "param_group_lrs", "lr_schedule", "target_kl", "lr_min",
+                                  "lr_max")}
 
     def add_opponent(self, version, path) -> None:
         versions.read_meta(path)                     # a readable version file of this build
@@ -499,7 +498,10 @@ class Trainer5:
         r = json.loads(lines[-1])
         self.losses = {"policy": r.get("policy_loss"), "value": r.get("value_loss"), "pred": r.get("pred_loss"),
                        "entropy": r.get("train_entropy"), "opp_accuracy": r.get("pred_acc"),
-                       "skipped": bool(r.get("skipped"))}
+                       "skipped": bool(r.get("skipped")), "approx_kl": r.get("approx_kl"),
+                       "clip_frac": r.get("clip_frac"), "lr": r["lr"], "lr_next": r["lr_next"],
+                       "lr_change": r["lr_change"]}
+        self.lr = float(r["lr_next"])
 
     def pids(self) -> dict:
         """The processes by role: the actor (inference) and the league's evaluation games (gate runner) run in this

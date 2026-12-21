@@ -173,16 +173,29 @@ def trainer_options(cfg: dict) -> dict:
     every checkpoint describes the trainer that really ran, 7.9): the model, the PPO settings (a development
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
     device, half precision, compilation and lockstep."""
-    from vespasian.train.ppo import PPOConfig
+    from vespasian.ops import runcfg
 
     opts = _dev_options(cfg)
-    p = cfg["ppo"]
     tb = cfg.get("trainer") or {}
     return {"model_config": model_config_of(cfg),
-            "ppo": PPOConfig(lr=float(p["lr"]), entropy_coef=float(p["entropy_coef"]),
-                             batch_size=int(opts.get("batch", p["batch_size"])), gae_lambda=float(p["gae_lambda"])),
+            "ppo": runcfg.ppo_config(cfg["ppo"], batch_size=opts.get("batch")),
             "pool": pool_of(cfg), "max_in_flight": max_in_flight_of(cfg), "device": tb.get("device"),
             "amp": tb.get("amp"), "compile": tb.get("compile"), "lockstep": bool(tb.get("lockstep", False))}
+
+
+def check_lr_settings(cfg: dict) -> None:
+    """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand; a real configuration must
+    also name its schedule (left out, the trainer would quietly run the fixed rate)."""
+    from vespasian.ops import runcfg
+
+    p = cfg.get("ppo") or {}
+    if not cfg.get("dev") and "lr_schedule" not in p:
+        raise Refused("ppo names no lr_schedule: a real configuration says \"adaptive\" (with target_kl, lr_min, lr_max) or "
+                      "\"fixed\"")
+    try:
+        runcfg.ppo_config(p)
+    except (KeyError, TypeError, ValueError) as e:
+        raise Refused(f"the trainer refuses the configuration's ppo settings: {type(e).__name__}: {e}") from None
 
 
 def check_settings(cfg: dict, root=ROOT) -> None:
@@ -190,6 +203,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
     run and its hash describes the real system (7.9):
       - the code fixes PPO's clip, the discount (1 [C2]) and the prediction weight: a configuration that says otherwise
         is refused (the trainer cannot be told);
+      - the learning-rate settings must be ones the trainer accepts, named in a real configuration (check_lr_settings);
       - the trainer block must name Phase 5's training system with its fast learner; the model kind model_api.KIND;
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
@@ -207,6 +221,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
     bs = p.get("batch_size")
     if isinstance(bs, bool) or not isinstance(bs, int) or bs <= 0:
         raise Refused(f"ppo batch_size must be a positive integer (Phase 5's batch of decisions), got {bs!r}")
+    check_lr_settings(cfg)
     tb = cfg.get("trainer")
     if not isinstance(tb, dict):
         raise Refused("the configuration has no trainer block ({\"kind\": \"phase5\", \"learner\": \"fast\", "
@@ -489,7 +504,8 @@ class Run:
             from vespasian.ops.scripted7 import RunScriptedTrainer
             sc = dict(self.opts.get("scripted") or {})
             return RunScriptedTrainer(self.rd, self.cfg["run_seed"], seed=1, clock=self.clock,
-                                      nan_at_updates=tuple(sc.pop("nan_at_updates", ()) or ()), **sc)
+                                      nan_at_updates=tuple(sc.pop("nan_at_updates", ()) or ()),
+                                      ppo=trainer_options(self.cfg)["ppo"], **sc)
         # Phase 5's training system: the actor in this process, the learner in its own (integration step 2)
         from vespasian.league.trainer5 import Trainer5
 
@@ -511,8 +527,7 @@ class Run:
         lc = self._loop.LoopConfig(
             run_seed=int(self.cfg["run_seed"]), k_updates=int(self.cfg["k_updates"]), pairs=int(g["pairs"]),
             eval_pairs=int(g["eval_pairs"]), rating_pairs=int(g["rating_pairs"]), max_in_flight=self._max_in_flight(),
-            pool=self._pool(), model_config=self._model_config(), lr=float(self.cfg["ppo"]["lr"]),
-            entropy_coef=float(self.cfg["ppo"]["entropy_coef"]), round_robin_pairs=int(g.get("round_robin_pairs", 50)),
+            pool=self._pool(), model_config=self._model_config(), round_robin_pairs=int(g.get("round_robin_pairs", 50)),
             max_checks=self.limits.get("max_checks", self.opts.get("max_checks")),
             max_seconds=self.limits.get("max_seconds", self.opts.get("max_seconds")),
             top_choice=bool(g.get("top_choice", True)))

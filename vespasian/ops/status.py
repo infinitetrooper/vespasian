@@ -5,7 +5,8 @@
     render(d) -> str                       at most 40 lines of at most 100 characters
     python -m vespasian.ops.status RUN_DIR [--json]
 
-Reads only files: league.json (Phase 6), metrics/decisions_per_s.jsonl, reports/report-week-*.md, alerts/,
+Reads only files: league.json (Phase 6), metrics/decisions_per_s.jsonl, metrics/losses.jsonl (the learning
+rate and KL of the last update), reports/report-week-*.md, alerts/,
 run-config.json and heartbeat.json. Never starts or stops anything.
 """
 from __future__ import annotations
@@ -44,6 +45,18 @@ def _now(now) -> float:
     return float(now() if callable(now) else now)
 
 
+def _learning_rate(rd: Path, cfg) -> dict | None:
+    """The rate the next update uses and what moved it: the last update's row in the losses series, with the adaptive
+    rule's settings from the configuration. None before the first update."""
+    row = _last_line(rd / "metrics" / "losses.jsonl")
+    v = row.get("value") if isinstance(row, dict) else None
+    if not isinstance(v, dict) or v.get("lr_next") is None:
+        return None
+    p = (cfg.get("ppo") if isinstance(cfg, dict) else None) or {}
+    return {"lr": v["lr_next"], "change": v.get("lr_change"), "kl": v.get("approx_kl"),
+            "target_kl": p.get("target_kl"), "lr_min": p.get("lr_min"), "lr_max": p.get("lr_max")}
+
+
 def status(run_dir, now=time.time) -> dict:
     rd = Path(run_dir)
     t_now = _now(now)
@@ -73,7 +86,7 @@ def status(run_dir, now=time.time) -> dict:
         hb = dict(hb, age_s=t_now - float(hb["time"]))
     return {"run_dir": str(rd), "version": best, "rating": rating, "last_gate": last,
             "plateau_count": state.get("consecutive_failures") if state else None,
-            "stepdown_level": state.get("stepdowns") if state else None,
+            "learning_rate": _learning_rate(rd, cfg),
             "rollbacks": state.get("rollbacks") if state else None,
             "throughput": throughput, "weekly_report": reports[-1].name if reports else None,
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
@@ -108,8 +121,16 @@ def render(d: dict) -> str:
                      f"{'promoted' if g['promoted'] else 'not promoted'}")
     else:
         lines.append("Last gate: none yet")
-    lines.append(f"Plateau count (failed checks in a row): {_fmt(d.get('plateau_count'))}")
-    lines.append(f"Step-down level: {_fmt(d.get('stepdown_level'))}    rollbacks: {_fmt(d.get('rollbacks'))}")
+    lines.append(f"Plateau count (failed checks in a row): {_fmt(d.get('plateau_count'))}    "
+                 f"rollbacks: {_fmt(d.get('rollbacks'))}")
+    lr = d.get("learning_rate")
+    if lr:
+        kl = f"{lr['kl']:.4f}" if isinstance(lr["kl"], (int, float)) else str(lr["kl"])     # "nan" is logged as text
+        lines.append(f"Learning rate: {lr['lr']:.3g} ({lr['change']}); KL {kl}"
+                     + (f" (target {lr['target_kl']:g}); floor {lr['lr_min']:g}, ceiling {lr['lr_max']:g}"
+                        if lr["target_kl"] is not None else ""))
+    else:
+        lines.append("Learning rate: none yet")
     lines.append(f"Throughput: {_fmt(tp['decisions_per_s'], '.1f') + ' decisions/s' if tp else 'none yet'}")
     lines.append(f"Weekly report: {_fmt(d.get('weekly_report'))}")
     if d.get("caching") == "off":

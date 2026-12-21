@@ -39,7 +39,10 @@ def test_trainer5_trains_pauses_and_restores(tmp_path):
     from vespasian.league.trainer5 import Trainer5
     from vespasian.train.ppo import PPOConfig
 
-    ppo = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=48, gae_lambda=0.95)
+    # target_kl 0.1 is far above what these tiny updates reach, so the rule raises the rate after every update
+    ppo = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=48, gae_lambda=0.95, lr_schedule="adaptive", target_kl=0.1,
+                    lr_min=1e-5, lr_max=1e-3)
+    from vespasian.selfplay.learner import LearnerError
     cfg = model_api.tiny_config()
     tr = Trainer5(tmp_path, SEED, model_config=cfg, ppo=ppo, pool="top25", max_in_flight=1, device="cpu",
                   lockstep=True, nan_updates=(1,))
@@ -76,13 +79,24 @@ def test_trainer5_trains_pauses_and_restores(tmp_path):
         assert snap["step"] == 2
         assert model_api.weights_sha256(snap["weights"]) != model_api.weights_sha256(start["weights"])
         assert all(bool(torch.isfinite(v).all()) for v in snap["weights"].values() if v.is_floating_point())
-        tr.set_hparams(1.5e-4, 0.005)
-        assert tr.state()["lr"] == 1.5e-4 and tr.state()["entropy_coef"] == 0.005
-        assert tr.learner_hparams() == {"lr": 1.5e-4, "entropy_coef": 0.005, "param_group_lrs": [1.5e-4]}
+        # the adaptive rule raised the rate after both good updates and held it over the skipped one; nothing else can
+        # set it (no set_hparams, no such learner command)
+        want = 3e-4 * 1.5 * 1.5
+        assert st["lr"] == pytest.approx(want) and st["losses"]["lr_next"] == st["lr"] and st["entropy_coef"] == 0.01
+        hp = tr.learner_hparams()
+        assert hp["lr"] == st["lr"] and hp["param_group_lrs"] == [st["lr"]] and hp["entropy_coef"] == 0.01
+        assert (hp["lr_schedule"], hp["target_kl"], hp["lr_min"], hp["lr_max"]) == ("adaptive", 0.1, 1e-5, 1e-3)
+        assert [g["lr"] for g in snap["optimizer"]["param_groups"]] == [st["lr"]]
+        assert not hasattr(tr, "set_hparams")
+        with pytest.raises(LearnerError, match="unknown command"):
+            tr.learner.command({"t": "hparams", "lr": 1e-4, "entropy_coef": 0.005})
         tr2 = Trainer5(tmp_path / "again", SEED + 1, model_config=cfg, ppo=ppo, pool="top25", device="cpu",
                        lockstep=True)
+        assert tr2.state()["lr"] == 3e-4
         tr2.load(snap["weights"], snap["optimizer"])
+        assert tr2.state()["lr"] == st["lr"]                    # the saved rate, not the starting one
         tr2.restore(st)
+        assert tr2.state()["lr"] == st["lr"] and tr2.learner_hparams() == hp
         assert model_api.weights_sha256(tr2.model) == model_api.weights_sha256(snap["weights"])
         assert model_api.weights_sha256(tr2.snapshot()["weights"]) == model_api.weights_sha256(snap["weights"])
         assert tr2.state()["mix"] == st["mix"] and tr2.updates == 2

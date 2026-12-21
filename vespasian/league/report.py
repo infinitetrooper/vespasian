@@ -51,7 +51,6 @@ def format_markdown(r: dict) -> str:
         f"- Promotions: {r['promotions']} in total, {r['promotions_this_week']} this week.",
         f"- Games played: {r['games']:,} in total, {r['games_this_week']:,} this week.",
         f"- Disk used by the run: {_human_bytes(r['disk_bytes'])}.",
-        f"- Step-downs (training settings lowered after a plateau): {r['stepdowns']}.",
         f"- Rollbacks (going back to the best version after a drop): {r['rollbacks']}.",
     ]
     if r.get("late_by_weeks"):
@@ -88,7 +87,7 @@ class WeeklyReports:
 
     @staticmethod
     def _snap(s: dict) -> dict:
-        return {k: s[k] for k in ("rating", "promotions", "games", "disk_bytes", "stepdowns", "rollbacks")}
+        return {k: s[k] for k in ("rating", "promotions", "games", "disk_bytes", "rollbacks")}
 
     def _write(self, week: int, cur: dict, run_time_s: float, late: int) -> Path:
         r = {
@@ -102,7 +101,6 @@ class WeeklyReports:
             "games": cur["games"],
             "games_this_week": cur["games"] - self._prev["games"],
             "disk_bytes": cur["disk_bytes"],
-            "stepdowns": cur["stepdowns"],
             "rollbacks": cur["rollbacks"],
             "late_by_weeks": late,
         }

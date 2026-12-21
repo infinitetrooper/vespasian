@@ -3,7 +3,7 @@ trainer and a scripted player (no engine, no learning). Written before the code.
 
 Interface:
     loop.LoopConfig(run_seed, k_updates, pairs=500, eval_pairs=500, rating_pairs=500, max_in_flight=1, pool=None,
-                    model_config=None, lr=3e-4, entropy_coef=0.01, round_robin_pairs=50, max_checks=None,
+                    model_config=None, round_robin_pairs=50, max_checks=None,
                     max_seconds=None, top_choice=True, report_every_days=7)
     loop.League(run_dir, config, trainer, player=play.play_games, clock=time.monotonic, progress=None)
         a fresh folder starts a run (V0 = the trainer's start weights, its yardsticks, reference V0); a folder with
@@ -23,7 +23,7 @@ Interface:
     loop.measure_gate_cost(model, run_seed, out_dir, sizes, pairs, player, clock) -> {size: seconds}
 The Trainer protocol: a `paused` attribute, train_updates(n), snapshot() -> {"weights", "optimizer", "step"}, pause(),
 resume(),
-load(weights, optimizer_state), set_hparams(lr, entropy_coef), add_opponent(version, path), state() -> JSON-able
+load(weights, optimizer_state), add_opponent(version, path), state() -> JSON-able
 (feed_counts, schedule_seeds_in_training, games, ...), restore(state).
 """
 from __future__ import annotations
@@ -61,7 +61,6 @@ class ScriptedTrainer:
         self.updates = 0
         self.feed = purity.TrainingFeed()
         self.opponents: list = []
-        self.lr, self.entropy_coef = 3e-4, 0.01
         self.clock, self.advance_s = clock, advance_s
         self.extra_state: dict = {}
 
@@ -98,12 +97,6 @@ class ScriptedTrainer:
         self.model.load_state_dict(weights)
         self.opt.load_state_dict(optimizer_state)
         self.calls.append(("load", model_api.weights_sha256(self.model)))
-
-    def set_hparams(self, lr: float, entropy_coef: float) -> None:
-        for g in self.opt.param_groups:
-            g["lr"] = lr
-        self.lr, self.entropy_coef = lr, entropy_coef
-        self.calls.append(("set_hparams", lr, entropy_coef))
 
     def add_opponent(self, version, path) -> None:
         self.opponents.append(version)
@@ -169,7 +162,7 @@ def _cfg(**kw):
     from vespasian.league import loop
 
     base = dict(run_seed=SEED, k_updates=2, pairs=5, eval_pairs=2, rating_pairs=2, max_in_flight=1,
-                model_config=model_api.tiny_config(), lr=3e-4, entropy_coef=0.01, round_robin_pairs=1)
+                model_config=model_api.tiny_config(), round_robin_pairs=1)
     base.update(kw)
     return loop.LoopConfig(**base)
 
@@ -266,7 +259,7 @@ def test_training_is_paused_for_every_evaluation_game(tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------- 6.11b rollback
-def test_rollback_restores_the_best_exactly_then_applies_current_settings(tmp_path):
+def test_rollback_restores_the_best_exactly_with_its_own_learning_rate(tmp_path):
     lg, tr, pl = _league(tmp_path, {1: 0.6, 2: 0.40, 3: 0.40})
     lg.run(checks=3)
     assert lg.checks[2]["actions"] == ["rollback"]
@@ -281,22 +274,19 @@ def test_rollback_restores_the_best_exactly_then_applies_current_settings(tmp_pa
         for name, t in st.items():
             if isinstance(t, torch.Tensor):
                 assert torch.equal(t, now["state"][k][name].cpu())                # the best's optimiser state
-    i = max(j for j, c in enumerate(tr.calls) if c[0] == "load")
-    assert tr.calls[i + 1] == ("set_hparams", lg.state.lr, lg.state.entropy_coef)
+    assert [g["lr"] for g in now["param_groups"]] == [g["lr"] for g in stored["param_groups"]]
 
 
-def test_rollback_after_a_step_down_keeps_the_halved_settings(tmp_path):
+def test_six_and_more_failed_checks_do_nothing_and_rollback_still_works(tmp_path):
     gate = {1: 0.6, **{c: 0.50 for c in range(2, 8)}, 8: 0.40, 9: 0.40}
     lg, tr, pl = _league(tmp_path, gate)
     lg.run(checks=9)
-    assert lg.checks[6]["actions"] == ["stepdown"]                                # 6th failure in a row (check 7)
+    assert [c["actions"] for c in lg.checks[1:8]] == [[]] * 7                     # failures 1-7 in a row
     assert lg.checks[8]["actions"] == ["rollback"]
-    assert lg.state.lr == pytest.approx(1.5e-4) and lg.state.entropy_coef == pytest.approx(0.005)
-    i = max(j for j, c in enumerate(tr.calls) if c[0] == "load")
-    assert tr.calls[i + 1] == ("set_hparams", pytest.approx(1.5e-4), pytest.approx(0.005))
-    assert all(g["lr"] == pytest.approx(1.5e-4) for g in tr.opt.param_groups)
+    assert not [e for e in lg.events if "step" in e["event"]]
+    assert all(g["lr"] == 3e-4 for g in tr.opt.param_groups)
     stamp = torch.load(lg.run_dir / "trainer-checkpoint.pt", weights_only=True)["stamp"]
-    assert stamp["stepdowns"] == 1 and stamp["lr"] == pytest.approx(1.5e-4)    # stamped in the checkpoint
+    assert stamp["consecutive_failures"] == 8 and stamp["rollbacks"] == 1
 
 
 def test_best_optimiser_state_is_on_disk_after_every_promotion(tmp_path):
@@ -348,7 +338,6 @@ def test_plateau_halt_deletes_nothing_writes_the_summary_and_can_continue(tmp_pa
     lg2.continue_after_plateau("user asked to continue")
     lg2.run(checks=1)
     assert lg2.state.consecutive_failures == 0 and lg2.records[-1]["version"] == 2
-    assert lg2.state.stepdowns == 1
 
 
 # ---------------------------------------------------------------------------------------------- 6.14 in the loop
@@ -360,7 +349,7 @@ def test_weekly_reports_follow_the_run_time(tmp_path):
     reps = sorted((lg.run_dir / "reports").glob("report-week-*.json"))
     assert [p.name for p in reps] == ["report-week-001.json", "report-week-002.json"]
     r = json.loads(reps[-1].read_text())
-    for k in ("rating", "rating_gained", "promotions", "games", "disk_bytes", "stepdowns", "rollbacks"):
+    for k in ("rating", "rating_gained", "promotions", "games", "disk_bytes", "rollbacks"):
         assert k in r
     assert r["disk_bytes"] > 0 and r["games"] > 0
 

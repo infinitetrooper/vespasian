@@ -62,7 +62,11 @@
    "entropy_coef": 0.01,
    "gae_lambda": 0.95,
    "lr": 0.0003,
-   "opp_pred_weight": 0.1
+   "lr_max": 0.001,
+   "lr_min": 1e-05,
+   "lr_schedule": "adaptive",
+   "opp_pred_weight": 0.1,
+   "target_kl": 0.015
   },
   "run_seed": null,
   "trainer": {
@@ -86,12 +90,13 @@
   "model": "B6: standard ~5M (4.5-5.5M) on MPS",
   "opponent_mix": "A10: 80% self, 20% past weighted to the hard ones",
   "pool": "B4, C13, C15, C17, C19: full 100-entry pool from the first game, 70/30 teams, names hidden 25% (workflow reading)",
+  "ppo.lr_schedule": "user decision 2026-12-22: the adaptive rule (ppo.next_lr) is the only thing that changes the learning rate",
   "trainer": "Phase 5's formal profile (runcfg.real_trainer); compile off by user decision 2026-12-21 ('Turn it off (Recommended)')"
  },
  "unconfirmed": {
   "encoder_build_hash": "the live encoder build now; re-stamped by --finalize after the last bug-hunt fix lands",
   "k_updates": "fixed by Phase 5's check 5.11 (about 2 hours of updates); not run formally yet",
-  "ppo": "Phase 5's attempt-1 values (runcfg.template); the final values are the one set that passes both 5.5 and 5.10 in the formal run",
+  "ppo": "Phase 5's attempt-1 values with the adaptive learning rate of 5.5's attempt 3 (runcfg.template; user decisions 2026-12-22); the final values are the one set that passes both 5.5 and 5.10 in the formal run",
   "run_seed": "drawn fresh at 9.10 by `python -m vespasian.ops.launch --finalize` (never a seed used before)"
  }
 }
