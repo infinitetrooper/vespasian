@@ -73,9 +73,12 @@ def test_there_is_no_discount_setting_anywhere():
 def test_config_holds_only_the_trainer_knobs():
     from vespasian.train.ppo import PPOConfig
 
-    assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda"}
+    # lr_schedule..lr_max: the adaptive learning rate (user decision 2026-12-22); the default is the fixed rate
+    assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda",
+                                                             "lr_schedule", "target_kl", "lr_min", "lr_max"}
     c = PPOConfig()
     assert (c.lr, c.entropy_coef, c.batch_size, c.gae_lambda) == (3e-4, 0.01, 8192, 0.95)
+    assert (c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == ("fixed", None, None, None)
     for bad in ("passes", "ppo_passes", "epochs", "n_epochs", "clip", "pred_weight"):
         with pytest.raises(TypeError):
             PPOConfig(**{bad: 3})

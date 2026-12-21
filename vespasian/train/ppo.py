@@ -14,7 +14,15 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
         delta_t = V(t+1) - V(t), delta_last = reward - V(last); A_t = delta_t + lam * A_(t+1); R_t = A_t + V(t).
     gae_rows(values[E, T], reward[E], lam)   the same for E equal-length games at once (the toy game uses it).
 
-    PPOConfig(lr, entropy_coef, batch_size, gae_lambda)   the trainer's menu knobs only (frozen dataclass).
+    PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None)
+        the trainer's menu knobs only (frozen dataclass). lr_schedule "fixed" (the default and the only behaviour before
+        2026-12-22): the learning rate never changes. "adaptive" (user decision 2026-12-22, decisions.md "Adaptive
+        learning rate"): cfg.lr is the starting rate and after every update next_lr() sets the next one from the
+        update's mean approx_kl, within [lr_min, lr_max].
+    next_lr(lr, kl, cfg) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
+        kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
+        kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
+        otherwise unchanged ("keep"); kl not finite or None -> unchanged ("hold"); the fixed schedule -> "fixed".
     Rollout(batch, actions, old_logp, old_value, advantages, returns, opp_label)
         batch: any object with __len__, index(idx) and to(device); opp_label -1 = no label.
     PPOTrainer(model, cfg, device="cpu", amp=False, compile=False, seed=None).update(rollout, measure_share=False)
@@ -55,6 +63,12 @@ PRED_WEIGHT = 0.1
 MINIBATCH = 512
 MAX_GRAD_NORM = 0.5
 ADV_EPS = 1e-8
+LR_SCHEDULES = ("fixed", "adaptive")
+KL_HIGH = 2.0      # the adaptive rule's band: above 2 x target_kl the rate goes down, below half of it up
+KL_LOW = 0.5
+TARGET_KL_MAX = 0.1   # sanity bounds only (a percent typo like target_kl 15 is refused); far above any real setting
+LR_MAX_MAX = 0.01     # the libraries' own ceiling
+LR_FACTOR = 1.5    # each change divides or multiplies the rate by 1.5 (RSL-RL and rl_games use the same constants)
 
 _RESULTS = (0.0, float(FROZEN["draw_value"]), 1.0)   # loss, draw, win [C2]
 
@@ -101,6 +115,10 @@ class PPOConfig:
     entropy_coef: float = 0.01
     batch_size: int = 8192
     gae_lambda: float = 0.95
+    lr_schedule: str = "fixed"
+    target_kl: float | None = None
+    lr_min: float | None = None
+    lr_max: float | None = None
 
     def __post_init__(self):
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
@@ -112,6 +130,38 @@ class PPOConfig:
             raise ValueError(f"batch_size must be a positive integer, got {self.batch_size!r}")
         if not (isinstance(self.gae_lambda, (int, float)) and 0.0 <= self.gae_lambda <= 1.0):
             raise ValueError(f"gae_lambda must be in [0, 1], got {self.gae_lambda!r}")
+        if self.lr_schedule not in LR_SCHEDULES:
+            raise ValueError(f"lr_schedule must be one of {LR_SCHEDULES}, got {self.lr_schedule!r}")
+        extra = {"target_kl": self.target_kl, "lr_min": self.lr_min, "lr_max": self.lr_max}
+        if self.lr_schedule == "fixed":
+            set_ = sorted(k for k, v in extra.items() if v is not None)
+            if set_:
+                raise ValueError(f"{set_} apply only to lr_schedule 'adaptive'; the fixed schedule takes none")
+            return
+        for k, v in extra.items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+                raise ValueError(f"lr_schedule 'adaptive' needs {k} as a positive finite number, got {v!r}")
+        if self.target_kl > TARGET_KL_MAX or self.lr_max > LR_MAX_MAX:
+            raise ValueError(f"adaptive settings out of any sensible range (a typo?): target_kl {self.target_kl!r} "
+                             f"(at most {TARGET_KL_MAX}), lr_max {self.lr_max!r} (at most {LR_MAX_MAX})")
+        if not self.lr_min <= self.lr <= self.lr_max:
+            raise ValueError(f"the adaptive learning rate must start within [lr_min, lr_max]: "
+                             f"{self.lr_min!r} <= {self.lr!r} <= {self.lr_max!r} fails")
+
+
+def next_lr(lr: float, kl, cfg: PPOConfig) -> tuple[float, str]:
+    """The next update's learning rate from this update's mean approx_kl (the module docstring has the rule)."""
+    if cfg.lr_schedule != "adaptive":
+        return lr, "fixed"
+    if kl is None or isinstance(kl, bool) or not math.isfinite(kl):
+        return lr, "hold"
+    if kl > KL_HIGH * cfg.target_kl:
+        new = max(cfg.lr_min, lr / LR_FACTOR)
+        return new, ("down" if new < lr else "floor")
+    if kl < KL_LOW * cfg.target_kl:
+        new = min(cfg.lr_max, lr * LR_FACTOR)
+        return new, ("up" if new > lr else "ceiling")
+    return lr, "keep"
 
 
 @dataclasses.dataclass
@@ -231,10 +281,31 @@ class PPOTrainer:
         the allocator's cached blocks are released at the end (vespasian.devmem.release_cache): without it the
         driver's memory grows with every update (each minibatch's shapes differ). Frees memory only, no result
         changes."""
+        lr = self.current_lr()
         try:
-            return self._update(rollout, measure_share)
+            st = self._update(rollout, measure_share)
         finally:
             release_cache(self.device)
+        # the adaptive learning rate: once per update, after it, from its mean approx_kl; a skipped update (the
+        # not-a-number guard restored the weights and the optimiser) changes nothing. Both trainers pass here.
+        new, change = (lr, "hold") if st["skipped"] else next_lr(lr, st["approx_kl"], self.cfg)
+        if change == "hold" and self.cfg.lr_schedule != "adaptive":
+            change = "fixed"
+        self.set_lr(new)
+        st.update(lr=lr, lr_next=new, lr_change=change)
+        return st
+
+    def current_lr(self) -> float:
+        """The optimiser's learning rate: every parameter group holds the same one (the only place it lives, so a
+        saved optimiser state carries it)."""
+        lrs = {float(g["lr"]) for g in self.opt.param_groups}
+        if len(lrs) != 1:
+            raise RuntimeError(f"the optimiser's parameter groups disagree on the learning rate: {sorted(lrs)}")
+        return lrs.pop()
+
+    def set_lr(self, lr: float) -> None:
+        for g in self.opt.param_groups:
+            g["lr"] = float(lr)
 
     def _update(self, rollout: Rollout, measure_share: bool = False) -> dict:
         rollout.validate()

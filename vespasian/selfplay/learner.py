@@ -32,7 +32,8 @@ count), wall_s, decisions (total trained on), entropy (mean entropy in nats of t
 batch's moves, over its decisions, all of which are non-forced: 2.7b), train_entropy (the trainer's), nonfinite
 (minibatches with NaN or infinity: 2.7a), skipped, the losses, pred_acc (pass 1 only: each minibatch scored
 by weights that haven't trained on it yet), pred_acc_train (both passes), grad_share (every 100 updates,
-counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, update_s, version.
+counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, lr (this update's learning rate),
+lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version.
 
 Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
 Additions that change nothing for a run that does not use them:
@@ -392,7 +393,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "policy_loss": st["policy_loss"], "value_loss": st["value_loss"], "pred_loss": st["pred_loss"],
                    "pred_acc": st["pred_acc_first_pass"], "pred_labels": st["pred_labels"],
                    "pred_acc_train": st["pred_acc"], "grad_share": st["grad_share"], "approx_kl": st["approx_kl"],
-                   "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "update_s": round(dt, 4),
+                   "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "lr": st["lr"],
+                   "lr_next": st["lr_next"], "lr_change": st["lr_change"], "update_s": round(dt, 4),
                    "version": ctl["version"].value}
             mfh.write(json.dumps(_finite_json(row)) + "\n")
             mfh.flush()

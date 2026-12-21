@@ -138,9 +138,9 @@ def test_fixed_seeds_of_the_phase5_fast_tests_are_found():
 
 
 def test_attempt_command_refusals(tmp_path):
-    """phase-5-attempt refuses (exit 2, writes nothing): K outside 1-3, a config key off the menu (snapshot_share is
-    not on Phase 5's menu [A10]), a model size outside 4.5-5.5M."""
-    r = run("phase-5-attempt", "4", "--out", str(tmp_path))
+    """phase-5-attempt refuses (exit 2, writes nothing): K below 1 (5.5 has no upper cap since 2026-12-22), a config key
+    off the menu (snapshot_share is not on Phase 5's menu [A10]), a model size outside 4.5-5.5M."""
+    r = run("phase-5-attempt", "0", "--out", str(tmp_path))
     assert r.returncode == 2
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"snapshot_share": 0.3}))

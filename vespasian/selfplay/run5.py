@@ -4,7 +4,8 @@
 Run configuration (5.0a, 5.5c, 5.9a):
     SNAPSHOT_SHARE = 0.2      the training mix [A10]: 80% learner vs learner, 20% learner vs an earlier snapshot.
                               Fixed for Phase 5, not on the attempt menu.
-    MENU5 = ("lr", "entropy_coef", "batch_size", "gae_lambda", "width", "depth")
+    MENU5 = ("lr", "entropy_coef", "batch_size", "gae_lambda", "width", "depth", "lr_schedule", "target_kl", "lr_min",
+             "lr_max")    the last four: the adaptive learning rate (user decision 2026-12-22); fixed by default
                               Phase 2's menu without the snapshot share, plus model depth; width and depth only
                               within the 4.5-5.5M parameter size [B6] (checked by building the model).
     ATTEMPT5_1                attempt 1's values: Phase 2's starting values (lr 3e-4, entropy bonus 0.01, batch 8,192
@@ -72,8 +73,12 @@ from vespasian.verify.thresholds5 import THRESHOLDS
 T = THRESHOLDS
 ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT_SHARE = 0.2
-MENU5 = ("lr", "entropy_coef", "batch_size", "gae_lambda", "width", "depth")
-ATTEMPT5_1 = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95, "width": None, "depth": None}
+MENU5 = ("lr", "entropy_coef", "batch_size", "gae_lambda", "width", "depth", "lr_schedule", "target_kl", "lr_min",
+         "lr_max")
+# lr_schedule..lr_max: the adaptive learning rate, added to the menu by user decision 2026-12-22 (decisions.md
+# "Adaptive learning rate"); the defaults are the fixed rate, so attempts 1 and 2 read the same as when they ran
+ATTEMPT5_1 = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95, "width": None, "depth": None,
+              "lr_schedule": "fixed", "target_kl": None, "lr_min": None, "lr_max": None}
 YARDSTICKS = ("random", "maxdamage")
 PHASE2_REPORT = ROOT / "docs" / "verification" / "phase-2.md"
 MANIFEST = ROOT / "calc" / "manifest.json"
@@ -150,7 +155,23 @@ def attempt_config5(d=None) -> dict:
     _pos_int("depth", cfg["depth"])
     for k in ("lr", "entropy_coef", "gae_lambda"):
         cfg[k] = float(cfg[k])
+    for k in ("target_kl", "lr_min", "lr_max"):
+        if cfg[k] is not None:
+            cfg[k] = _num(k, cfg[k], 0, lo_open=True)
+    try:
+        ppo_config5(cfg, batch_size=cfg["batch_size"])   # the trainer's own checks of the schedule's settings
+    except ValueError as e:
+        raise RunConfigError(str(e)) from None
     return cfg
+
+
+def ppo_config5(menu: dict, batch_size: int):
+    """The trainer's PPOConfig for a menu configuration (batch_size: the profile's, else the menu's)."""
+    from vespasian.train.ppo import PPOConfig
+
+    return PPOConfig(lr=menu["lr"], entropy_coef=menu["entropy_coef"], batch_size=int(batch_size),
+                     gae_lambda=menu["gae_lambda"], lr_schedule=menu.get("lr_schedule", "fixed"),
+                     target_kl=menu.get("target_kl"), lr_min=menu.get("lr_min"), lr_max=menu.get("lr_max"))
 
 
 def arch_of(cfg: dict) -> dict | None:
@@ -537,7 +558,6 @@ class _Run5:
         from vespasian.model5.frames import Frames5
         from vespasian.selfplay.learner import LearnerProc, make_model, weights_sha256
         from vespasian.selfplay.ring import Ring
-        from vespasian.train.ppo import PPOConfig
 
         self.d.mkdir(parents=True, exist_ok=True)
         (self.d / "weights").mkdir(exist_ok=True)
@@ -565,8 +585,7 @@ class _Run5:
         self.ctx = mp.get_context("spawn")
         self.ring = Ring.create(max(16 << 20, int(2.5 * self.bs * BYTES_PER_DECISION)), self.ctx)
         self.wpath = self.d / "weights" / "learner.pt"
-        ppo = PPOConfig(lr=self.menu["lr"], entropy_coef=self.menu["entropy_coef"], batch_size=self.bs,
-                        gae_lambda=self.menu["gae_lambda"])
+        ppo = ppo_config5(self.menu, self.bs)
         import dataclasses
         spec = {"width": 0, "model": "full5", "arch": self.arch, "trainer": "fast", "init_seed": self.init_seed,
                 "trainer_seed": subseed(self.seed, "trainer"), "ppo": dataclasses.asdict(ppo), "batch_size": self.bs,
@@ -1204,6 +1223,7 @@ def run_fullpool5(k: int, cfg5: dict, out_dir, seed: int, profile: str = "formal
     return result
 
 
-__all__ = ["SNAPSHOT_SHARE", "MENU5", "ATTEMPT5_1", "PROFILES5", "RunConfigError", "attempt_config5", "arch_of",
+__all__ = ["SNAPSHOT_SHARE", "MENU5", "ATTEMPT5_1", "PROFILES5", "RunConfigError", "attempt_config5", "ppo_config5",
+           "arch_of",
            "check_model_size", "run_config5", "assert_frozen5", "mix_report", "StreamTeams", "Train5", "Match5",
            "run_attempt5", "run_fullpool5", "phase2_curve", "most_common_baseline", "prediction_stats"]

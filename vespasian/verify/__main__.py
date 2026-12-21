@@ -53,8 +53,9 @@ python -m vespasian.verify phase-5 [--list | --dev | --only ids | --out DIR | --
   phase-5 --only a,b    just those checks; an unknown id is an error (exit 2)
   phase-5 --exit-check  after cleanup: runs/phase-5/ is gone and git status is clean
 python -m vespasian.verify phase-5-attempt K [--config FILE] [--dev] [--out DIR] [--seed N]
-  the 5.5 learning proof (5.5-5.9, c9, curves), attempt K of 3 -> runs/phase-5/attempt-K/. The config holds Phase 5
-  menu values only (lr, entropy_coef, batch_size, gae_lambda, width, depth; snapshot_share is fixed at 0.2).
+  the 5.5 learning proof (5.5-5.9, c9, curves), attempt K (no cap since 2026-12-22) -> runs/phase-5/attempt-K/. The
+  config holds Phase 5 menu values only (lr, entropy_coef, batch_size, gae_lambda, width, depth, lr_schedule, target_kl,
+  lr_min, lr_max; snapshot_share is fixed at 0.2).
   --dev = the tiny development version (minutes; never an attempt) -> runs/phase-5/dev/attempt-K/
 python -m vespasian.verify phase-5-fullpool K [--config FILE] [--dev] [--out DIR] [--seed N]
   the 5.10 full-pool check and 5.11 (K), attempt K of 3 -> runs/phase-5/fullpool-K/; attempt 1 uses 5.5's passing
@@ -169,13 +170,15 @@ def main(argv=None) -> int:
                     help="the soak folder 5.3a-c are judged from (its hour 2; user decision 2026-12-21); default "
                          "runs/phase-9/soak, with --dev runs/phase-9/dev/soak")
     p5.add_argument("--exit-check", action="store_true", help="check `exit`: runs/phase-5/ gone, git status clean")
-    for name, what in (("phase-5-attempt", "the 5.5 learning proof (5.5-5.9, c9, curves): attempt K of 3"),
-                       ("phase-5-fullpool", "the 5.10 full-pool check and 5.11 (K): attempt K of 3")):
+    for name, what, kk in (("phase-5-attempt", "the 5.5 learning proof (5.5-5.9, c9, curves): attempt K (no cap)",
+                            "attempt number, 1 or more"),
+                           ("phase-5-fullpool", "the 5.10 full-pool check and 5.11 (K): attempt K of 3",
+                            "attempt number, 1-3")):
         pp = sub.add_parser(name, help=what)
-        pp.add_argument("k", help="attempt number, 1-3")
+        pp.add_argument("k", help=kk)
         pp.add_argument("--config", default=None,
                         help="JSON file with Phase 5 menu values only (lr, entropy_coef, batch_size, gae_lambda, width, "
-                             "depth); default: attempt 1's values (full-pool: 5.5's passing settings)")
+                             "depth, lr_schedule, target_kl, lr_min, lr_max); default: attempt 1's values (full-pool: 5.5's passing settings)")
         pp.add_argument("--dev", action="store_true", help="the tiny development version (minutes; never an attempt)")
         pp.add_argument("--out", default=None, help="output folder (default runs/phase-5/, with --dev runs/phase-5/dev/)")
         pp.add_argument("--seed", type=int, default=None, help="attempt seed (default: fresh, recorded)")
