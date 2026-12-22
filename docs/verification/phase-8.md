@@ -1,6 +1,6 @@
 # Phase 8 verification: Showdown bot, with a one-command local mode
 
-Branch `wip/phase-8` (made from `wip/phase-5` at a9493cb), worktree `.cache/worktrees/p8`. This document is the plan for Phase 8 (loop steps 1-3: goals, how each is verified, the tests written first) and, later, its report.
+Branch `wip/phase-8` (made from `wip/phase-5` at cfe7509), worktree `.cache/worktrees/p8`. This document is the plan for Phase 8 (loop steps 1-3: goals, how each is verified, the tests written first) and, later, its report.
 
 ## How this phase is being built (read this first)
 

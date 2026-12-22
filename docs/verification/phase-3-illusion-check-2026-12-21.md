@@ -8,7 +8,7 @@
 The leak fix changed `engine/src/calc/state.js` (and the checkers `calc_state.js`, `protocol_state.js`) only while an opponent holds an Illusion user in the battle: the battle log is read only then, so every other input is unchanged byte for byte (`calc_hidden_leaks.test.js` "sides without an Illusion user read exactly as before"), and Phase 3's formal pass carries for them. The frozen 100-entry pool has exactly one species that can have Illusion: **Zoroark-Hisui** (one generator set, ability Illusion). Zorua, Zorua-Hisui and Zoroark are outside the pool.
 
 ## What ran
-- Build: source hash = addon hash `0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52`; git `c3032d5626354a1d756454d569ca78429180735d` on `wip/illusion-check`.
+- Build: source hash = addon hash `0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52`; git `e20fec52e29508101d0137a2112a0009097e6aa1` on `wip/illusion-check`.
 - Run seed 8928286252411690740; job seeds derived by name with prefix `illusion3:` and checked against 5,731 seeds (every seeds*.jsonl register and verify.json under the main checkout's and every worktree's runs/, the fast tests' fixed seeds) and the hunt's ranges 9,300,000-9,999,999 and 11,000,000-11,099,999:
   - `3.11:narrow/s0`: 160982851
   - `3.11:narrow/s1`: 149381164

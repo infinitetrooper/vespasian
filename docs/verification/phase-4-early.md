@@ -1,6 +1,6 @@
 # Phase 4 one-off jobs, built early (4.17, 4.21, 4.22, 4.23)
 
-Branch `wip/phase-4-early`, worktree `.cache/worktrees/phase-4-early` (from `main` at bb0b53e). Built while Phase 3 runs in the main checkout (user decision "Parallel work" (3), 2026-12-15). Only development runs happen here. The formal checks of these rows run later inside Phase 4 with fresh seeds.
+Branch `wip/phase-4-early`, worktree `.cache/worktrees/phase-4-early` (from `main` at 099c621). Built while Phase 3 runs in the main checkout (user decision "Parallel work" (3), 2026-12-15). Only development runs happen here. The formal checks of these rows run later inside Phase 4 with fresh seeds.
 
 Facts read from the pinned Showdown (24c80ee) while planning:
 - Champions data (`Dex.forFormat('gen9championsvgc2026regmd')`, entries that exist and are not non-standard; same as `Dex.mod('champions')`): 424 species, 525 moves, 178 items, 229 abilities, 19 types (including Stellar).

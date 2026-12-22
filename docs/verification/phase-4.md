@@ -560,7 +560,7 @@ Every coverage minimum of 4.28a is met. A first 3,000-decision check (seed 9101)
 - New check 4.28d (`vespasian/rsenc/match_identity.py`, `tests/phase4/test_rsenc_match.py`), marks in `thresholds4.py`, pinned in `test_thresholds4.py`.
 
 
-**Results (development; machine loaded by Phase 3's bug hunt; at most 2 processes).** `verify phase-4 --dev --only 4.28a,4.28b,4.28c,4.28d` (run seed 154704853, registered; commit 8969b15; `VESPASIAN_DEV_PROCESSES=1`): all four pass.
+**Results (development; machine loaded by Phase 3's bug hunt; at most 2 processes).** `verify phase-4 --dev --only 4.28a,4.28b,4.28c,4.28d` (run seed 154704853, registered; commit 8be1961; `VESPASIAN_DEV_PROCESSES=1`): all four pass.
 
 - **4.28d** (1 match-mode worker, facts in verify mode, 384 s): 20,000 decisions from 891 games (883 finished, 0 crashed; 178 Python-vs-random-bot games), open 9,846 / closed 10,154, training 14,952 / evaluation 5,048, names hidden 3,575, team preview 1,603. **0 differing positions, 0 differing bytes, 0 header mismatches** (49 fact rows dropped for Illusion, each count equal on both sides), 0 one-sided refusals, 0 hidden-draw mismatches, 0 `n` mismatches, 0 frames with a Phase 2 field, 0 encode / fact errors, 0 worker deaths. All 1,603 team-preview observations were in `gameShuffle`'s order, and all 1,603 differed from the unshuffled order. Fast tests (`test_rsenc_match.py`, 5) pass, the shuffle-off negative control included.
 - **4.28a** (development count 2,000, one shard, with the forced-decision and header fixes): 2,001 decisions, 132 forced (not compared, as in the worker), 200 reordered, open 971 / closed 1,030, hidden 661, preview 172: 0 differing positions, bytes or header fields, 0 refusals.
@@ -570,7 +570,7 @@ Every coverage minimum of 4.28a is met. A first 3,000-decision check (seed 9101)
 
 ## Formal results on the final code (2026-12-22)
 
-Commit 496868d, calculator build 731bab52. 4.27 passed earlier the same day and was left out on purpose: that code is unchanged and it would rewrite the kept exposure table. 4.16 is timed and runs after the soak; `reg` is the whole fast suite, run alone afterwards. 4.15b failed once in this round on a checker gap (Encore's length depends on the visible turn order; commit 2c1a6e6) and passes with the fixed checker. Earlier today 4.20 failed on the old calculator build (Electro Shot in rain) and 4.15b on the Illusion history bug; both causes are fixed.
+Commit 3b4b8bd, calculator build 731bab52. 4.27 passed earlier the same day and was left out on purpose: that code is unchanged and it would rewrite the kept exposure table. 4.16 is timed and runs after the soak; `reg` is the whole fast suite, run alone afterwards. 4.15b failed once in this round on a checker gap (Encore's length depends on the visible turn order; commit 71717ee) and passes with the fixed checker. Earlier today 4.20 failed on the old calculator build (Electro Shot in rain) and 4.15b on the Illusion history bug; both causes are fixed.
 
 | ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
 |---|---|---|---|---|

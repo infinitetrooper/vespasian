@@ -1,6 +1,6 @@
 # Phase 6 verification report: league, gate, yardsticks, rating, plateau, rollback
 
-Branch `wip/phase-6`, worktree `.cache/worktrees/p6` (made from `wip/phase-4` at 61c5b91). This document is the plan for Phase 6 (loop steps 1-3) and, later, its report.
+Branch `wip/phase-6`, worktree `.cache/worktrees/p6` (made from `wip/phase-4` at 63de02e). This document is the plan for Phase 6 (loop steps 1-3) and, later, its report.
 
 ## How this phase is being built (read this first)
 
@@ -227,7 +227,7 @@ No part imports another part's module: `test_play.py` builds its two-pair schedu
 
 All of it in `wip/phase-6` (worktree `.cache/worktrees/p6`), tests written first and seen to fail before the code existed (each new module was moved away and its tests run: `test_loop.py` 18 failed, `test_verify_cli6.py` 6 failed and 8 errors, `test_standin.py` 2 failed).
 
-1. **Merge.** Parts A, B and C merged without conflicts (merge commits 03df7ce, e27a481, 85a5fda). Four small interface changes were made for the loop (decisions.md, row "Phase 6 parts merged"): the gate check takes its pair count as a keyword (500 in every formal check), the not-a-number guard can count a trigger for a trainer that undoes a bad update itself, the rating store can be rebuilt from its JSON, and `play_games(..., record=True)` now reports for every game the seed the engine actually built the battle from and whether the two teams it actually played are the scheduled ones.
+1. **Merge.** Parts A, B and C merged without conflicts (merge commits a5957ec, b9e0be4, 8952af9). Four small interface changes were made for the loop (decisions.md, row "Phase 6 parts merged"): the gate check takes its pair count as a keyword (500 in every formal check), the not-a-number guard can count a trigger for a trainer that undoes a bad update itself, the rating store can be rebuilt from its JSON, and `play_games(..., record=True)` now reports for every game the seed the engine actually built the battle from and whether the two teams it actually played are the scheduled ones.
 2. **The league loop** (`vespasian/league/loop.py`, tests `tests/phase6/test_loop.py`, 18 tests with a scripted trainer and a scripted player): train K updates, pause, gate check, the challenger's two yardstick measurements, the state machine's actions (promote with top-choice and reference games and a joint rating refit, step down, roll back, stop with the plateau summary), the weekly report, all kept in one file (`league.json`) written atomically at the end of every check. A crash at any point resumes cleanly; an interrupted check is replayed from the first game of its schedule with the same challenger. Every logged game is checked against its schedule (a difference stops the loop), and the trainer's training data is checked at every commit (any evaluation game or schedule seed in it stops the loop). Also in loop.py: 6.8's judge (`judge_6_8`), 6.3's same-versus-same (`same_vs_same`) and 6.9's worst-case measurement (`measure_gate_cost`), and a small command line (`python -m vespasian.league.loop status|continue <run folder>`).
 3. **The stand-in trainer** (`vespasian/league/standin.py`, tests `tests/phase6/test_standin.py`): the loop's trainer protocol on Phase 2's actor, trajectory builder and PPOTrainer, in one process, with the league's opponent mix, generated teams from the top-25 pool and training seeds only.
 4. **A scripted trainer and player for verify** (`vespasian/league/scripted.py`): the checks judged on the loop's bookkeeping alone (6.7b, 6.11b, 6.15e's replay) run on them inside `verify`, as the fast tests do with their own copy.
@@ -289,7 +289,7 @@ What was checked for wrong numbers that no test would catch, and what was found:
 
 ## Merge step, second pass (2026-12-18, later the same day)
 
-The workflow ran the merge step again. Parts A, B and C were already merged (merge commits 03df7ce, e27a481, 85a5fda; each part branch is an ancestor of `wip/phase-6`, and none had new commits), so nothing new was merged. The part worktrees were already removed; their branches are kept. This pass re-ran the checks, did a fresh self-review, and fixed three silent number problems, each with a test written first and seen to fail:
+The workflow ran the merge step again. Parts A, B and C were already merged (merge commits a5957ec, b9e0be4, 8952af9; each part branch is an ancestor of `wip/phase-6`, and none had new commits), so nothing new was merged. The part worktrees were already removed; their branches are kept. This pass re-ran the checks, did a fresh self-review, and fixed three silent number problems, each with a test written first and seen to fail:
 
 1. **Weekly report, first week (6.14).** The reports' starting point was taken after check 1, so a promotion, its rating gain and its games at check 1 were left out of week 1's "this week" numbers. The starting point is now V0 at the start of the run (`loop.py`, test `test_first_weekly_report_counts_from_the_start_of_the_run`).
 2. **"Long runs are watched" (6.0c).** It read every progress line in `runs/phase-6/dev/progress.jsonl`, which every call appends to, so the earlier call's 6.8 lines made a gap of 12,796 s and 6.0c failed although this call's 6.8 wrote a line every 60 s. It now reads only this call's lines (its run seed, inside the job's time window), as Phase 4's 4.0c does (test `test_watched_check_reads_only_this_calls_progress_lines`).
@@ -299,18 +299,18 @@ The workflow ran the merge step again. Parts A, B and C were already merged (mer
 
 **Results (information only; development counts, stand-in model, machine shared with Phase 3's formal run):**
 - `tests/phase6`: **158 passed** (155 before plus the 3 new tests), one process, 63 s.
-- **Full `python -m vespasian.verify phase-6 --dev`** on a new registered seed (run seed 1260193639, at 457a9f6, before the fixes): 41 of 43 checks pass; the two failures were 6.0c (fix 2 above) and `reg` (Phase 3's 6 known Node failures only). Its whole fast suite, at most 2 processes: pytest **696 passed, 0 failed** (9 min); Node 380 tests, **373 passed, 6 failed, 1 skipped**, exactly Phase 3's known ones (3.8 x3, 3.1c, 3.13b x2); cargo all passed; the Phase 0 script passed. 771 s in all, so the 5-minute target is not judged on this loaded machine.
+- **Full `python -m vespasian.verify phase-6 --dev`** on a new registered seed (run seed 1260193639, at 0c175cf, before the fixes): 41 of 43 checks pass; the two failures were 6.0c (fix 2 above) and `reg` (Phase 3's 6 known Node failures only). Its whole fast suite, at most 2 processes: pytest **696 passed, 0 failed** (9 min); Node 380 tests, **373 passed, 6 failed, 1 skipped**, exactly Phase 3's known ones (3.8 x3, 3.1c, 3.13b x2); cargo all passed; the Phase 0 script passed. 771 s in all, so the 5-minute target is not judged on this loaded machine.
   - 6.2a at its full count (100,000 trials of 1,000 games each): promoted in 0.077% at 50%, 51.2% at 55%, 99.936% at 60%. 6.2b: 3.10% by formula and by simulation.
   - 6.3 (one check of 10 pairs, tiny stand-in against itself): 10 of 20 = 50.0%, not promoted.
   - 6.5b counts by learner win rate (low to high): 997, 594, 301, 76, 32. 6.12: 5 of 5 for the loss and for a gradient, alert at the 3rd trigger. 6.4d: 821,977 bytes, outputs identical, one full game played.
   - 6.8's tiny loop (at most 7 minutes of loop): 16 checks in 447 s, 6 promotions, versions V0-V6 with no gaps or duplicates, 234 evaluation games all on their schedule, training data 112 self-play and 27 past-version games, no evaluation games and no schedule seeds in it.
-- **After the fixes** (commit 554d847), `--dev --only 6.8,6.6a,6.13d,6.15e,6.14,6.0c` on another new registered seed (run seed 741946098): all 6 pass. The loop: 16 checks in 400 s, 7 promotions (V0-V7, no gaps or duplicates), 266 evaluation games all on schedule, training data 144 self-play and 35 past-version games, none from evaluation games. 6.0c: this call's 6.8 had 8 progress lines with no gap over 60 s.
+- **After the fixes** (commit ea26cb2), `--dev --only 6.8,6.6a,6.13d,6.15e,6.14,6.0c` on another new registered seed (run seed 741946098): all 6 pass. The loop: 16 checks in 400 s, 7 promotions (V0-V7, no gaps or duplicates), 266 evaluation games all on schedule, training data 144 self-play and 35 past-version games, none from evaluation games. 6.0c: this call's 6.8 had 8 progress lines with no gap over 60 s.
 - **Not reached at development scale (judged only in the 6.8 proof run):** "win rate against random higher at V3 than at V0". With 1 yardstick pair (2 games) per measurement in a development loop, V0 and V3 both read 50%; in the first call V3's rating was also below V0's. These are tiny-sample numbers on an untrained stand-in, not a finding about learning.
 - One note on the quiet check: before the last `tests/phase6` run, `pgrep -fl "throughput|vespasian.bench"` showed another agent's Phase 5 learner benchmark (`vespasian.bench.learner5`, in the p5 worktrees), not Phase 3's speed check, and there was no `runs/QUIET-*` file. The 1-minute test run had already been started in the same command; nothing else was run after that.
 
 ## Integration with Phase 5 (integration step 1, 2026-12-18)
 
-**What happened.** `wip/phase-5` (a9493cb) was merged into `wip/phase-6` (merge commit 8b81a54). Then every stand-in was swapped for the real Phase 5 part, one at a time. A stand-in was removed only after the real part passed the same tests. No test was removed, and no threshold changed.
+**What happened.** `wip/phase-5` (cfe7509) was merged into `wip/phase-6` (merge commit 7984d0f). Then every stand-in was swapped for the real Phase 5 part, one at a time. A stand-in was removed only after the real part passed the same tests. No test was removed, and no threshold changed.
 
 **Tests written first, and seen to fail.** `tests/phase6/test_integration6.py` (8 tests) and `tests/phase6/test_trainer5.py` (3 tests: the stand-in trainer's tests, moved with `git mv` from `test_standin.py` and pointed at the real trainer). Before the code they failed for the expected reasons: the model's kind was still `thin-standin`; the schema stamp was still Phase 2's (`phase2-thin:a87986cb7789`); there was no `golden_config`, no `guard.trainer_trials` and no `kfix.K_PATH`; `standin.py` still existed; and `vespasian.league.trainer5` did not exist. After the code, all 11 pass.
 
@@ -362,7 +362,7 @@ The workflow ran the merge step again. Parts A, B and C were already merged (mer
 
 ## Formal results (as of 2026-12-22)
 
-**Formal call 1, 2026-12-22 05:19–05:31 UTC, run seed 876807623619660794, commit a6a0405 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-6/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
+**Formal call 1, 2026-12-22 05:19–05:31 UTC, run seed 876807623619660794, commit 253b389 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-6/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
 
 **37 of 37 run checks pass in 13 minutes. 6.6a, 6.8, 6.13d and 6.15e are judged on the Phase 9 soak** (docs/decisions.md, "One soak judges 6.8, 7.2 and 7.8a", "6.8 and its riders on the whole soak") and have not run. **6.9, `reg` and `exit` are not run.**
 
@@ -419,7 +419,7 @@ This call ran on the code before the calculator fix of 2026-12-22. By user decis
 
 ### Re-run on the final code (2026-12-22)
 
-Commit 496868d (6.4d and 6.0a-c again on e2f07a7), calculator build 731bab52. 6.4d failed once here: its reference outputs still held the Baton Pass bug (decisions row "6.4d's reference outputs updated for the Baton Pass fix"); with the reference updated it passes. No row relies on the by-name acceptance any more.
+Commit 3b4b8bd (6.4d and 6.0a-c again on 28e36c0), calculator build 731bab52. 6.4d failed once here: its reference outputs still held the Baton Pass bug (decisions row "6.4d's reference outputs updated for the Baton Pass fix"); with the reference updated it passes. No row relies on the by-name acceptance any more.
 
 | ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
 |---|---|---|---|---|

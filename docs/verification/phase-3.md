@@ -1469,7 +1469,7 @@ All four are logged in decisions.md under "Made during build". New tests: `engin
 - 3.7 missed F because the Mac heated up. Its conditions are being decided with the user, so nothing about 3.7 was changed or run here.
 
 **What was done** (decisions.md, "Made during build", the three rows dated 2026-12-16 after the answer-key speed-up):
-1. **3.20a: `calc/Cargo.lock` is committed**, alone, to `main` (commit 491e781, "Phase 3: commit calc/Cargo.lock (check 3.20a)"). That is all 3.20a asks: the lock file tracked in git and unchanged since the last commit, and `cargo build --release --locked` succeeding. The build hash is unchanged (it covers the file's contents, not its git state). Every other Phase 3 file stays uncommitted until the phase passes.
+1. **3.20a: `calc/Cargo.lock` is committed**, alone, to `main` (commit 6d1d0ff, "Phase 3: commit calc/Cargo.lock (check 3.20a)"). That is all 3.20a asks: the lock file tracked in git and unchanged since the last commit, and `cargo build --release --locked` succeeding. The build hash is unchanged (it covers the file's contents, not its git state). Every other Phase 3 file stays uncommitted until the phase passes.
 2. **The 3.8 tests run in 3.8, not in `reg`.** The plan switches the bot "after 3.1–3.21 have passed" and orders it last, so U14 is **not** built now.
    - `reg` inside `verify phase-3` now runs the whole fast suite with exactly the tests named `3.8 ...` left out (Node's `--test-skip-pattern=^3\.8 `). Today these are the three tests of `engine/test/calc_bot.test.js`; `reg`'s record lists them by name under `left_to_3_8`.
    - `verify phase-3-bot` (3.8) now runs those three tests and records them. U14 keeps them in 3.8's pass mark.

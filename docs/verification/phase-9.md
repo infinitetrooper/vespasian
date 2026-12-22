@@ -1,8 +1,6 @@
 # Phase 9 verification report: soak test and launch readiness
 
-**Status: built, not run.** The code and its tests are in place (branch `wip/phase-9`); the 8-hour soak runs in the
-combined formal run's long-run block (user decision 2026-12-21, "Combine into the soak"). Every result section below
-is empty until then. Design: [phase-9-design.md](phase-9-design.md).
+**Status: the soak has run (2026-12-22, 8 hours); 9.5 and 9.10 are still open.** Design: [phase-9-design.md](phase-9-design.md).
 
 ## What this phase is for (in plain English)
 
@@ -91,49 +89,63 @@ and the machine was running the combined bug hunt.
 
 | Attempt | Run seed | Started | Ended | Result | What failed | Fix |
 |---|---|---|---|---|---|---|
-| 1 | | | | | | |
+| (stopped) | | 2026-12-22 | after 0.3 h | not judged | 160 decisions/s: the league trainer waited for its teams | `league/teamsupply.py`; decisions.md "Soak stopped at 0.3 h and started again" |
+| 1 | 3146055648706068208 | 2026-12-22 15:10 IST | 23:10 IST | all pass but 6.8, 6.13d, 7.8a (accepted by the user) and 9.5 (waits for 7.7d) | see the results | none needed |
 
 ## Results (filled from runs/phase-9/verify.json)
 
 | Check | Status | Measured |
 |---|---|---|
-| 9.1 | | |
-| 9.2 | | |
-| 9.3 | | |
-| 9.4 | | |
-| 9.5 | | |
-| 9.6 | | |
-| 9.7 | | |
-| 9.8 | | |
-| 9.9 | | |
+| 9.1 | pass | no unrecovered failure, no unplanned restart, no not-a-number trigger |
+| 9.2 | pass | hour 2: 238.0 decisions/s (mark 214); last hour 241.1 (101% of hour 2, mark 85%); slowest hour 216.6 (mark 75%) |
+| 9.3 | pass | slope -97 MB/h (mark +50); peak 7.01 GB (mark 12); swap growth 481 MB (mark 1 GB); never critical |
+| 9.4 | pass | 480 readings, no gap; states nominal and fair; macOS reports no speed limit |
+| 9.5 | waits for 7.7d | 31.3 MB/h; 30 days 22.7 GB (mark 25) |
+| 9.6 | pass | Node worker back in 2.2 s, 0 s lost; trainer back in 79.6 s, 533.9 s of work lost (mark 600), resumed at update 355; no version, gate-game or loss-step error |
+| 9.7 | pass | 3 checks with full records, V1 and V2 promoted; ratings 0, 725, 785 |
+| 9.8 | pass | 99.3% vs random over 1,000 games, trimmed (mark 70%), from the 8-hour checkpoint |
+| 9.9 | pass | see the projection below |
 | 9.10 | | |
-| 9.11 | | |
-| 9.12 | | |
-| 6.6a, 6.8, 6.13d, 6.15e | | |
-| 7.2a–d, 7.8a | | |
+| 9.11 | pass | no difference from the final configuration; every worker read back |
+| 9.12 | pass | caching off; no cache code loaded |
+| 6.6a | pass | 3 checks, 3 versions, two yardsticks of 1,000 games each |
+| 6.8 | **fail, accepted by the user** | 2 promotions, mark 3: the third challenger scored 54.9% against V2. The user ended the soak at 8 h instead of running on to V3. Everything else in 6.8 that does not need V3 holds: no version gap or duplicate, complete records, 20,000 of 20,000 games on their schedule |
+| 6.13d | **fail, accepted by the user** | every version rated; no V3 to compare. V2 is 785 above V0 |
+| 6.15e | pass | 20,000 of 20,000 games on their schedule; the scripted interrupted check replays from its first game |
+| 7.2a–d | pass | 0 field differences after the resume, 533.9 s lost (mark 600), checks 2 and 3 after it, no version or loss-step gap |
+| 7.8a | **fail, accepted by the user** | no gap in any series, but the time series cover 28,584 s and the mark is 28,620 s: the model took 172 s to load and the run was stopped 6 s after 8 h, before the next sample |
 
 ### Hour by hour (9.2, 9.3, 9.4)
 
 | Hour | Training decisions/s | Wall decisions/s | Memory (GB) | Swap (GB) | Thermal | Speed limit |
 |---|---|---|---|---|---|---|
-| 1–8 | | | | | | |
+| 1 | 236.9 | 225.0 | mean 3.28, peak 6.18 | 1.88 | fair | none reported |
+| 2 | 238.0 | 238.0 | mean 3.28, peak 5.96 | 1.57 | fair | none reported |
+| 3 | 242.8 | 227.3 | mean 3.86, peak 7.01 | 1.54 | fair | none reported |
+| 4 | 243.7 | 244.7 | mean 3.52, peak 6.66 | 1.50 | fair | none reported |
+| 5 | 216.6 | 196.3 | mean 3.58, peak 6.41 | 1.51 | fair | none reported |
+| 6 | 239.6 | 239.5 | mean 3.50, peak 6.20 | 1.54 | fair | none reported |
+| 7 | 244.8 | 235.0 | mean 3.47, peak 6.55 | 1.37 | fair | none reported |
+| 8 | 241.1 | 237.0 | mean 3.46, peak 5.70 | 1.33 | fair, nominal | none reported |
 
 ### Restarts and explanations (9.1)
 
 | Time | Planned? | Why |
 |---|---|---|
+| 17:18 IST | yes | Node worker killed during a gate check |
+| 19:10 IST | yes | trainer killed; the supervisor restarted the run |
 
 ### Projection for the final run (9.9)
 
 | Item | Value |
 |---|---|
-| Games per day | |
-| Gate checks per day | |
-| Time per check | |
-| Rating games per promotion | |
-| Top-choice games per promotion | |
-| Draw and cap rate | |
-| Disk per day | |
+| Games per day | 1,114,062 |
+| Gate checks per day | 9 |
+| Time per check | 230 s |
+| Rating games per promotion | 1,000 |
+| Top-choice games per promotion | 2,000 |
+| Draw and cap rate | 0 |
+| Disk per day | 751 MB |
 
 ## Exit criteria and cleanup
 

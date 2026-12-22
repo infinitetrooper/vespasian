@@ -386,7 +386,7 @@ All times are IST (UTC + 5:30), 2026-12-15.
 
 | What | When | How long |
 |---|---|---|
-| Phase 2 start, after Phase 1's exit commit `06b8f9a` | 01:08 | |
+| Phase 2 start, after Phase 1's exit commit `eff0db3` | 01:08 | |
 | Goals, checks and the tests written first (all 95 Python and 12 Node tests failing, as required) | 01:08 - about 01:20 | about 12 min |
 | Building units U1-U7, with their tests and small sample runs | about 01:20 - 03:24 | about 2 h |
 | Formal `verify phase-2`, round 1 (every verify check; run seed 1283001877; mains power) | 03:24 - 03:39 | 15 min |

@@ -1,6 +1,6 @@
 # Phase 7 verification report: around-the-clock robustness
 
-Branch `wip/phase-7`, worktree `.cache/worktrees/p7` (made from `wip/phase-6` at 457a9f6). This document is the plan for Phase 7 (loop steps 1-4) and, later, its report.
+Branch `wip/phase-7`, worktree `.cache/worktrees/p7` (made from `wip/phase-6` at 0c175cf). This document is the plan for Phase 7 (loop steps 1-4) and, later, its report.
 
 ## How this phase is being built (read this first)
 
@@ -211,7 +211,7 @@ The rest of the build is split into three parts that own separate files and can 
 
 ## After the parts: what was built (2026-12-18)
 
-The three parts were merged into `wip/phase-7` (part A 72078d8, part B 65d62db, part C a1333c1; the only conflict was `docs/decisions.md`, where both blocks are kept). Then, in order:
+The three parts were merged into `wip/phase-7` (part A 985bf96, part B 1445c83, part C 8263716; the only conflict was `docs/decisions.md`, where both blocks are kept). Then, in order:
 
 - **The run command** (`vespasian/ops/run.py`, `python -m vespasian.ops.run RUN_DIR`), with `tests/phase7/test_run7.py` written first (15 tests; before the code all 15 failed with `ImportError: cannot import name 'run'`). It reads `run-config.json`, checks caching is off and no cache code is loaded, refuses `k_updates` null, refuses to start while the disk guard reports a reason, builds the trainer (the stand-in now) and the League with the rolling store and the configuration hash, and wires the heartbeat, `roles.json`, metrics, the sampler, the throughput alert, the disk guard (pause with a checkpoint, alert, exit 3), the discarded-games and draw-rate alerts, Phase 6's not-a-number guard and the plateau stop (alert, exit 3). It writes `start-record.json` from the trainer's live bridge, records every process it sees in `pids.jsonl`, writes the replay records of the first 20 gate games per check against the best, and samples the disk.
 - **The supervisor's command line** (`python -m vespasian.ops.supervisor RUN_DIR`; `supervisor.build()` starts the run from the project folder in its own process group and writes alerts with `alerts.write_alert(RUN_DIR/alerts)`).
@@ -283,12 +283,12 @@ What was checked, and what was changed:
 
 ## Merge of Phase 6's later commits, and a second development call (2026-12-18)
 
-`wip/phase-6` gained three commits after this branch was made from it (554d847: weekly reports count from V0 at the start of the run, and 6.0c reads only its own call's progress lines; fc1fbf0: 6.8's three hours exact; b7bf7c9: report wording). They were merged into `wip/phase-7` (merge commit 7908b53). Two files conflicted:
+`wip/phase-6` gained three commits after this branch was made from it (ea26cb2: weekly reports count from V0 at the start of the run, and 6.0c reads only its own call's progress lines; 42c4716: 6.8's three hours exact; 0a78334: report wording). They were merged into `wip/phase-7` (merge commit 3668de7). Two files conflicted:
 
 - `docs/decisions.md`: both blocks kept; Phase 6's three new rows sit at the end of the Phase 6 block and the Phase 7 block stays last in "Made during build".
 - `vespasian/league/loop.py`: at the end of a fresh start, Phase 6 added `_tick_reports()` (take the weekly reports' starting point at V0) and Phase 7 had changed `_commit()` to `_commit("start")` (the first rolling checkpoint). Both are kept, in that order, so the first rolling checkpoint already holds the starting point. **The call on resume (clear-cut):** a resumed run never re-takes the starting point; it comes from the checkpoint. The code already works that way (a resume loads the league document from the checkpoint and never runs the fresh-start code), and a new test pins it: `test_a_resumed_run_keeps_the_weekly_reports_starting_point_from_its_checkpoint` (tests/phase7/test_resume.py) kills a run after promotions at checks 1 and 2, resumes it, checks the starting point equals the start checkpoint's (rating 0, no promotions, only V0's yardstick games), then runs past a week and checks week 1 counts both promotions and all the rating gained. Written first; with only Phase 7's side of the conflict it failed ("the start checkpoint must already hold the starting point").
 
-**Found while merging: 7.0c had Phase 6's old 6.0c fault.** 7.0c ("long runs are watched") was copied from 6.0c before Phase 6 fixed it, so it read every progress line in `progress.jsonl` for a job name, including earlier calls' lines; a second development call into the same folder could fail on a gap between yesterday's lines and today's. Now it reads only this call's lines (its run seed, inside the job's start and end times), like 6.0c and 4.0c. Test `test_watched_check_reads_only_this_calls_progress_lines` (tests/phase7/test_verify_cli7.py) written first and seen to fail ("gap of 49760 s between lines"); a real gap in the call's own lines still fails. Commit b443545.
+**Found while merging: 7.0c had Phase 6's old 6.0c fault.** 7.0c ("long runs are watched") was copied from 6.0c before Phase 6 fixed it, so it read every progress line in `progress.jsonl` for a job name, including earlier calls' lines; a second development call into the same folder could fail on a gap between yesterday's lines and today's. Now it reads only this call's lines (its run seed, inside the job's start and end times), like 6.0c and 4.0c. Test `test_watched_check_reads_only_this_calls_progress_lines` (tests/phase7/test_verify_cli7.py) written first and seen to fail ("gap of 49760 s between lines"); a real gap in the call's own lines still fails. Commit 6ecd837.
 
 **Checks after the merge:** `git log wip/phase-7..wip/phase-6` prints nothing; `pytest tests/phase7 tests/phase6` in one process passes (3 min 15 s); `verify phase-7 --list` and `verify phase-6 --list` print their full tables.
 
@@ -319,7 +319,7 @@ What was checked, and what was changed:
 
 ## Integration step 2: Phase 5's trainer in place of the stand-in (2026-12-18)
 
-`wip/phase-6` (which by then carried Phase 5, merged in by Phase 6's integration step 1, and Phase 6's own swap to Phase 5's model and trainer) was merged into this branch (merge commit 068896d; the conflicts and how they were settled are in decisions.md, "Phase 7 integration step 2: wip/phase-6 merged in"). Then the stand-in trainer was swapped for the real one, tests first (`tests/phase7/test_integration7.py`, 8 tests; before the code all 8 failed: the stand-in still existed, the run still built it, the template still had the stand-in's settings, Trainer5 had none of Phase 7's additions):
+`wip/phase-6` (which by then carried Phase 5, merged in by Phase 6's integration step 1, and Phase 6's own swap to Phase 5's model and trainer) was merged into this branch (merge commit 5a5c536; the conflicts and how they were settled are in decisions.md, "Phase 7 integration step 2: wip/phase-6 merged in"). Then the stand-in trainer was swapped for the real one, tests first (`tests/phase7/test_integration7.py`, 8 tests; before the code all 8 failed: the stand-in still existed, the run still built it, the template still had the stand-in's settings, Trainer5 had none of Phase 7's additions):
 
 - **The run trains with Phase 5's training system.** `python -m vespasian.ops.run` builds `Trainer5` (`vespasian/league/trainer5.py`): Phase 5's actor answers every training decision in the run's main process, and the learner (FastPPOTrainer, 2 passes) trains in its own process. Every argument comes from `run-config.json` (`run.trainer_options`).
 - **Process roles (7.3).** `roles.json` now names the learner's own process "trainer" and the run's main process "inference" and "gate_runner" (Phase 5 does the model's inference inside the actor, in the main process, so there is no separate inference process to kill). Killing the learner ends the run as a crash ("the learner process died"), and the supervisor restarts it from the newest checkpoint; killing the main process ends the run and the supervisor's clean-up of the run's process group ends the learner. Both are tested.
@@ -400,7 +400,7 @@ Before `phase-3 --dev` could start it refused because this worktree had no plant
 
 ## Formal results (as of 2026-12-22)
 
-**Formal call 1, 2026-12-22 05:31–05:34 UTC, run seed 952970408121023989, commit a6a0405 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-7/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
+**Formal call 1, 2026-12-22 05:31–05:34 UTC, run seed 952970408121023989, commit 253b389 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-7/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
 
 **17 checks pass.** 7.2a–d and 7.8a are judged on the Phase 9 soak (docs/decisions.md, "One soak judges 6.8, 7.2 and 7.8a", "7.2's kill is 9.6's trainer kill") and have not run. **7.3a, 7.3b and 7.3c ended in an error** because the call started before the soak's saved copy exists (`runs/phase-9/soak/saved-before-gate`): nothing was tested. Each is recorded as one attempt until an independent reviewer classifies it (docs/decisions.md, "Phase 6 passed; 7.3a-c wait for the soak too"). **7.3d, 7.7d, 7.8b, 7.8c, `reg` and `exit` are not run**; they follow the soak. 7.11b and 7.11c are not applicable while caching is off (named exception below).
 
@@ -446,7 +446,7 @@ This call ran on the code before the calculator fix of 2026-12-22. By user decis
 
 ### Re-run on the final code (2026-12-22)
 
-Commit 496868d, calculator build 731bab52. Not in this round: 7.3a-d, 7.7d, 7.8b, 7.8c (they start from the soak's saved copy), `reg` and `exit`. No row relies on the by-name acceptance any more.
+Commit 3b4b8bd, calculator build 731bab52. Not in this round: 7.3a-d, 7.7d, 7.8b, 7.8c (they start from the soak's saved copy), `reg` and `exit`. No row relies on the by-name acceptance any more.
 
 | ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
 |---|---|---|---|---|

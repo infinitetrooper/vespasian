@@ -69,7 +69,7 @@ This phase also builds the two yardstick bots (a random bot and a "max-damage" b
 | 1.9d | Plan | The list equals the frozen pool list in Phase 0's report, entry for entry and in the same order. (A mismatch can only be a bug; it is never a reason to rebuild or re-rank the pool.) | — | equal to Phase 0's frozen list entry for entry, in order | pass |
 | table | Plan (cleanup exception) | The compact stats table (kept after cleanup) reproduces the raw files' lists for all 100 entries (and each Mega entry the stats list, beside its base): every spread, move, item, ability and teammate with its blended usage weight, and it records the source files' checksums. Checked before the raw files are deleted. | 100 entries | 151 rows (100 pool + 51 Mega) checked, 0 mismatches; rebuilt table equals `data/stats-table.json.gz` (sha256 `510b17c3…`) | pass |
 | reg | Plan (standing rule) | All earlier phases' fast tests pass, and the whole fast suite passes (target: under 5 minutes; the time is reported). | — | whole fast suite passes in 54.8 s in the formal run (target 300 s). Later runs: 2026-12-14 about 15:53 UTC, 55.0 s; 19:25-19:26 UTC, 58.0 s (48 Python tests, 121 Node tests, Phase 0's script; started on battery, ended on mains); **close runs: 19:33:57-19:34:56 UTC, 58.2 s, pass; again after the last report edits, 19:36:22-19:37:17 UTC, 55.6 s, pass** (49 Python tests, 121 Node tests, Phase 0's script; on mains throughout) | pass |
-| exit | Plan | After cleanup: `runs/phase-1/` is gone and `git status` is clean (only the named exception, the stats table, is kept). Run with `verify phase-1 --exit-check` after the report is written. | — | run 2026-12-14 19:37:34 UTC, after the commit "Phase 1: report checked, ready to close" (`8a5ed60`) and the deletion of `runs/phase-1/`: `runs/phase-1/` absent, `git status` clean (nothing listed), the stats table `data/stats-table.json.gz` kept; on mains, heat "nominal" | pass |
+| exit | Plan | After cleanup: `runs/phase-1/` is gone and `git status` is clean (only the named exception, the stats table, is kept). Run with `verify phase-1 --exit-check` after the report is written. | — | run 2026-12-14 19:37:34 UTC, after the commit "Phase 1: report checked, ready to close" (`88e133b`) and the deletion of `runs/phase-1/`: `runs/phase-1/` absent, `git status` clean (nothing listed), the stats table `data/stats-table.json.gz` kept; on mains, heat "nominal" | pass |
 
 ### The two yardstick bots (spec copied from the plan) [C3]
 
@@ -404,7 +404,7 @@ All three only add checks; none removes or loosens one.
 
 | What | When (UTC) | How long |
 |---|---|---|
-| Phase 1 start (after the commit `0ecdf1e` that closed Phase 0's review) | 2026-12-14 11:23 | |
+| Phase 1 start (after the commit `e2eabcc` that closed Phase 0's review) | 2026-12-14 11:23 | |
 | Building units U1-U6, with their tests and sample runs | 11:23 - 14:42 | about 3 h 20 min |
 | Formal run of every check (`verify phase-1`, run seed 944867619) | 14:42:49 - 15:51:30 | 1 h 9 min (of which the 10-minute idle and the 21-minute throughput run) |
 | Report filled in; stopped to ask about the 1.7 battery run | 15:51 - 15:56 | |
