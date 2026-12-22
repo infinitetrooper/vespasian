@@ -9,13 +9,13 @@
   "calc_source_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
  },
  "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
- "created": "2026-12-22T07:24:19+00:00",
- "ledger_sha256": "9bcdfd90005ca1f45c18ebb5c385c4dd3a17a37e75b59198f65a85f597eb4063",
+ "created": "2026-12-22T07:41:56+00:00",
+ "ledger_sha256": "a557216621885eb6872d185b12ac050163c5f871a2839f16999f22fe01f59908",
  "checks": {
   "electroshot": {
    "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
-   "status": "fail",
-   "reason": "the narrowing ruled out the truth 0 times, 7 errors",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -36,13 +36,35 @@
      "seed": 1405901950,
      "started": "2026-12-22T07:17:12+00:00",
      "finished": "2026-12-22T07:18:58+00:00",
-     "classifications": [],
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "Replayed the same seed (1405901950) with 9a60ccf's harness on the same build 731bab52526f: the same 825 games and the same hits, 7 errors before and 0 after, all 7 now judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+       "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+       "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+       "at": "2026-12-22T07:38:13+00:00"
+      }
+     ],
      "wrong_values": false,
      "status": "fail",
      "reason": "the narrowing ruled out the truth 0 times, 7 errors",
      "evidence": {
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-2.json",
       "sha256": "001370af3e7f6aabbd26deea5e941e5efabbde7d3268c7a2d029888b1a52732a"
+     }
+    },
+    {
+     "n": 3,
+     "seed": 628894995,
+     "started": "2026-12-22T07:37:06+00:00",
+     "finished": "2026-12-22T07:39:26+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-3.json",
+      "sha256": "81405a41ec7cd625bb2e2da9917f4d84af9a8c6ba1318880dcc56a76bc7d3f35"
      }
     }
    ]
@@ -79,13 +101,27 @@
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-2.json",
       "sha256": "4bb342dbea70c57d39ce10f77978e6ac54942b5ea2af9a7c01798e5ec204b055"
      }
+    },
+    {
+     "n": 3,
+     "seed": 953175765,
+     "started": "2026-12-22T07:37:06+00:00",
+     "finished": "2026-12-22T07:37:18+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-3.json",
+      "sha256": "c264bba9487558575ca324fdf834b19990c6d9469cbdf5704cf7fa699297727c"
+     }
     }
    ]
   },
   "charged-legal": {
    "title": "Electrified Fly, Dig and Phantom Force under Electric Terrain, legal teams: 5,000 hits, at least 300 for each move",
-   "status": "fail",
-   "reason": "the narrowing ruled out the truth 0 times, 6 errors",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -106,13 +142,35 @@
      "seed": 1447804290,
      "started": "2026-12-22T07:17:12+00:00",
      "finished": "2026-12-22T07:24:19+00:00",
-     "classifications": [],
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "Replayed the same seed (1447804290) with 9a60ccf's harness on the same build 731bab52526f: the same 2,036 games and the same hits, 6 errors before and 0 after, 11 hits judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+       "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+       "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+       "at": "2026-12-22T07:38:14+00:00"
+      }
+     ],
      "wrong_values": false,
      "status": "fail",
      "reason": "the narrowing ruled out the truth 0 times, 6 errors",
      "evidence": {
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-2.json",
       "sha256": "d68c45ef1714094e701c3a4ec174b277e6098f2245bc8614b35c3dcd0655fa2d"
+     }
+    },
+    {
+     "n": 3,
+     "seed": 3173675925,
+     "started": "2026-12-22T07:37:06+00:00",
+     "finished": "2026-12-22T07:41:56+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-3.json",
+      "sha256": "e31bb619235313c097f8ef47de4dfd449ab6b680e8d1e0f8bf69cf54aa86331c"
      }
     }
    ]
@@ -149,6 +207,20 @@
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-2.json",
       "sha256": "e844a967fe6f12f50d748f8657005fe0b7ac43a586fbbb90429993ed418a3ee2"
      }
+    },
+    {
+     "n": 3,
+     "seed": 661408582,
+     "started": "2026-12-22T07:37:18+00:00",
+     "finished": "2026-12-22T07:37:57+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-3.json",
+      "sha256": "f87d6328ead1aa4fcd4cc24692661b1a32225335cd9a9bd97dccab9b33046b39"
+     }
     }
    ]
   },
@@ -184,6 +256,20 @@
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-2.json",
       "sha256": "280e348607ed4af6ca586f25fe6cc6626f828dfe494ef1fbdddf99d46a969bc1"
      }
+    },
+    {
+     "n": 3,
+     "seed": 3780568727,
+     "started": "2026-12-22T07:37:06+00:00",
+     "finished": "2026-12-22T07:40:04+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-3.json",
+      "sha256": "5fafbfdbc60b905bd0d7fd1d5123d72945263dc80bf706d669139b46ef997fe1"
+     }
     }
    ]
   },
@@ -218,6 +304,20 @@
      "evidence": {
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-2.json",
       "sha256": "338b451bea26af04e5fb19b93f1358847a074a9e6458001d9b25469635b0f89e"
+     }
+    },
+    {
+     "n": 3,
+     "seed": 1807510172,
+     "started": "2026-12-22T07:37:57+00:00",
+     "finished": "2026-12-22T07:38:32+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-3.json",
+      "sha256": "a3205289470b4bb5834875724de34ad2bcc13a534cb88c20d8465c3cf1a45c00"
      }
     }
    ]

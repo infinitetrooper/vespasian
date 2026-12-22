@@ -150,7 +150,15 @@
    "pid": 78174,
    "error": null,
    "evidence": "electroshot-2.json",
-   "classifications": []
+   "classifications": [
+    {
+     "class": "invalid_test",
+     "reason": "Replayed the same seed (1405901950) with 9a60ccf's harness on the same build 731bab52526f: the same 825 games and the same hits, 7 errors before and 0 after, all 7 now judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+     "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+     "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+     "at": "2026-12-22T07:38:13+00:00"
+    }
+   ]
   },
   {
    "check": "charged-given",
@@ -176,7 +184,15 @@
    "pid": 78175,
    "error": null,
    "evidence": "charged-legal-2.json",
-   "classifications": []
+   "classifications": [
+    {
+     "class": "invalid_test",
+     "reason": "Replayed the same seed (1447804290) with 9a60ccf's harness on the same build 731bab52526f: the same 2,036 games and the same hits, 6 errors before and 0 after, 11 hits judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+     "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+     "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+     "at": "2026-12-22T07:38:14+00:00"
+    }
+   ]
   },
   {
    "check": "charged-legal-control",
@@ -202,6 +218,84 @@
    "pid": 78177,
    "error": null,
    "evidence": "charged-given-control-2.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-given",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 3780568727,
+   "started": "2026-12-22T07:37:06+00:00",
+   "finished": "2026-12-22T07:40:04+00:00",
+   "status": "finished",
+   "pid": 79556,
+   "error": null,
+   "evidence": "charged-given-3.json",
+   "classifications": []
+  },
+  {
+   "check": "electroshot-control",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 953175765,
+   "started": "2026-12-22T07:37:06+00:00",
+   "finished": "2026-12-22T07:37:18+00:00",
+   "status": "finished",
+   "pid": 79557,
+   "error": null,
+   "evidence": "electroshot-control-3.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 3173675925,
+   "started": "2026-12-22T07:37:06+00:00",
+   "finished": "2026-12-22T07:41:56+00:00",
+   "status": "finished",
+   "pid": 79555,
+   "error": null,
+   "evidence": "charged-legal-3.json",
+   "classifications": []
+  },
+  {
+   "check": "electroshot",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 628894995,
+   "started": "2026-12-22T07:37:06+00:00",
+   "finished": "2026-12-22T07:39:26+00:00",
+   "status": "finished",
+   "pid": 79554,
+   "error": null,
+   "evidence": "electroshot-3.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal-control",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 661408582,
+   "started": "2026-12-22T07:37:18+00:00",
+   "finished": "2026-12-22T07:37:57+00:00",
+   "status": "finished",
+   "pid": 79557,
+   "error": null,
+   "evidence": "charged-legal-control-3.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-given-control",
+   "n": 3,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 1807510172,
+   "started": "2026-12-22T07:37:57+00:00",
+   "finished": "2026-12-22T07:38:32+00:00",
+   "status": "finished",
+   "pid": 79557,
+   "error": null,
+   "evidence": "charged-given-control-3.json",
    "classifications": []
   }
  ]
