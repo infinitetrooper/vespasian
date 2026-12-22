@@ -100,12 +100,15 @@ def atomic_torch_save(obj, path) -> None:
             tmp.unlink()
 
 
-def save_checkpoint(path, model, optimizer, stamp) -> None:
+def save_checkpoint(path, model, optimizer, stamp, shuffle=None) -> None:
     weights = _cpu(model.state_dict())
     opt = _cpu(optimizer.state_dict()) if optimizer is not None else None
     assert_finite(weights, f"checkpoint {Path(path).name} weights")
     assert_finite(opt, f"checkpoint {Path(path).name} optimiser state")
-    atomic_torch_save({"format": CHECKPOINT_FORMAT, "stamp": stamp, "model": weights, "optimizer": opt}, path)
+    out = {"format": CHECKPOINT_FORMAT, "stamp": stamp, "model": weights, "optimizer": opt}
+    if shuffle is not None:                      # the trainer's minibatch-shuffle state (loop.py), when it has one
+        out["shuffle"] = shuffle
+    atomic_torch_save(out, path)
 
 
 def load_checkpoint(path, model, optimizer):

@@ -1,4 +1,4 @@
-"""Resume and rollback with an adapted learning rate through the production path, on the Mac's GPU with the full-size
+"""Resume and rollback with an adapted learning rate and the minibatch-shuffle generator through the production path, on the Mac's GPU with the full-size
 model and the real run's settings (vespasian/bench/gpu_resume.py has the method). About 8 minutes of GPU, so it is not in
 the fast suite: it runs only when asked for, on a machine where nothing else uses the GPU:
 
@@ -26,5 +26,6 @@ def test_resume_and_rollback_on_the_gpu_restore_everything_saved(tmp_path):
     assert all(r["exact"].values()), r["exact"]
     assert "learning rate" in r["controls"]["guard_refused"]
     assert set(r["controls"]["witness_saw"]) == {"lr", "optimizer"}
+    assert "shuffle generator" in r["controls"]["no_shuffle_refused"]
     assert r["ok"]
     print(json.dumps(r["distances"], indent=1))              # the GPU's drift: information, no mark

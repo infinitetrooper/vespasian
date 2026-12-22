@@ -499,7 +499,7 @@ class Run:
             diffs = [f"witness unreadable: {type(e).__name__}: {e}"]
         rec = {"session": self.session, "resumed_from_seq": int(meta["seq"]), "checkpoint_time": float(meta["time"]),
                "time": time.time(), "updates": int((self.league.trainer_state or {}).get("updates", 0)),
-               "field_differences": diffs,
+               "field_differences": diffs, "shuffle_generator": resume.shuffle_report(self.league),
                "learning_rate": resume.rate_report(float(self.cfg["ppo"]["lr"]), (self.trainer.state() or {}).get("lr"))}
         with open(self.rd / "resumes.jsonl", "a") as fh:
             fh.write(json.dumps(rec, default=str) + "\n")

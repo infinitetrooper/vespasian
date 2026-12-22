@@ -28,6 +28,10 @@ can be compared field by field with the run at the checkpoint it resumed from:
     compare(before, after) -> [{"field", "before", "after"}]   (empty when every field is equal)
     rate_report(start, restored) -> {"start", "restored", "reset_to_start_test"}   whether a resume could have shown a rate
                            wrongly reset to the starting one ("not exercised" when it had not moved); information only
+    shuffle_report(league) -> {"saved", "live", "updates", "equal"}   right after a resume: the minibatch-shuffle
+                           generator in the checkpoint against the live trainer's (hashes); equal None when the trainer
+                           has none. Beside the comparison, not one of its FIELDS: information only (the loop itself
+                           refuses a resume where they differ)
     tensor_sha256(obj) -> hex   canonical sha256 over nested dicts / lists / tuples of tensors and plain values
 """
 from __future__ import annotations
@@ -173,6 +177,15 @@ def rate_report(start, restored) -> dict:
     else:
         word = "exercised"
     return {"start": start, "restored": restored, "reset_to_start_test": word}
+
+
+def shuffle_report(league) -> dict:
+    saved = league.shuffle_saved
+    if saved is None:
+        return {"saved": None, "live": None, "updates": None, "equal": None}
+    live = league.trainer.snapshot()["shuffle"]
+    a, b = tensor_sha256(saved), tensor_sha256(live)
+    return {"saved": a, "live": b, "updates": int(saved["updates"]), "equal": a == b}
 
 
 # ---------------------------------------------------------------------------------------------- verify jobs (7.2)

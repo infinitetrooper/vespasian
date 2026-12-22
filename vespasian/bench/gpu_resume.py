@@ -15,16 +15,14 @@ Every arm is a new process with its own new learner process, one after another:
               5, 6 train on update 3's and 4's batches again = the continuation after a rollback
     whole-b   fresh start, updates 1 to 4 again: the GPU's own drift between two uninterrupted runs
     resume-1, resume-2   resume from C, updates 3, 4 (two of them: the drift between two runs from the very same state)
-    resume-as-is         one update without lining up the shuffle generator (below): what a real resume does
     control-guard        a resume whose load puts the starting rate back: the loop must refuse it
     control-rate         C edited to hold the starting rate in both places (so the guard cannot see it): the witness must
                          differ, and one update shows how large a lost rate looks beside the drift
+    control-shuffle      C without its shuffle generator: the loop must refuse it
 
-The learner's minibatch shuffle generator (PPOTrainer.gen) is NOT in a checkpoint: a new learner process starts it from
-the run's seed again, a rollback leaves it where it is. The tool records its state after every update, reports this
-(`shuffle_generator`), and in the arms that are compared number by number sets it to the recorded state first (and skips
-the prediction-share measurement a new process makes on its first update, which draws from it), so that a difference in
-the numbers can only come from what was saved and loaded.
+Nothing is lined up by hand in the resume arms: the minibatch-shuffle generator comes back with the checkpoint. A rollback
+leaves it running by design, so for the comparison after the rollback only, whole-a sets it back to its state after update 2
+(traced_learner_main records it after every update).
 
 No tolerance is set: the report gives every distance beside the drift. `exact` (saved == loaded) and the controls are yes or no.
 """
@@ -46,8 +44,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SEED = 71_207
 STEPS = 32                     # decisions per ring record
 OPTIONS = "VESPASIAN_GPU_RESUME_OPTIONS"
-ARMS = ("whole-a", "whole-b", "resume-1", "resume-2", "resume-as-is", "control-guard", "control-rate")
-SHORT = ("resume-as-is", "control-rate")      # one update is enough to show their size
+ARMS = ("whole-a", "whole-b", "resume-1", "resume-2", "control-guard", "control-rate", "control-shuffle")
+SHORT = ("control-rate",)      # one update is enough to show its size
 
 
 def verify_running() -> list:
@@ -79,21 +77,14 @@ def traced_learner_main(spec, ring_handle, ctl, msgq) -> None:
     class Traced(base):
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
-            states.append(self.gen.get_state().clone())        # as the production code starts it
-            if opt.get("gen_from"):
-                self.gen.set_state(torch.load(opt["gen_from"], weights_only=True)[opt["gen_index"]])
-            self._save()
-
-        def _save(self):
-            torch.save(states, opt["trace"])
+            states.append(self.gen.get_state().clone())
 
         def update(self, rollout, measure_share=False):
             back = opt.get("rewind", {}).get(str(self.updates))
             if back is not None:
                 self.gen.set_state(states[back])
-            r = super().update(rollout, measure_share=measure_share and not opt.get("gen_from"))
+            r = super().update(rollout, measure_share=measure_share)
             states.append(self.gen.get_state().clone())
-            self._save()
             return r
 
     ppo5.FastPPOTrainer = Traced
@@ -148,11 +139,11 @@ def _trainer_class():
                     self.guard.record("planted by gpu_resume: one not-a-number trigger to restore")
             return {"updates": int(n), "games": 7 * int(n), "skipped": 0}
 
-        def load(self, weights, optimizer_state) -> None:
+        def load(self, weights, optimizer_state, shuffle=None) -> None:
             if self.lose_rate:
                 optimizer_state = dict(optimizer_state, param_groups=[dict(g, lr=self.ppo_cfg.lr) for g in
                                                                       optimizer_state["param_groups"]])
-            super().load(weights, optimizer_state)
+            super().load(weights, optimizer_state, shuffle)
 
     return FedTrainer5
 
@@ -222,13 +213,7 @@ def arm(out: Path, name: str, after: int, tiny: bool) -> dict:
     states.mkdir(exist_ok=True)
     whole = name.startswith("whole")
     run_dir = out / name
-    aligned = name.startswith("resume-") and name != "resume-as-is" or name == "control-rate"
-    opt = {"trace": str(out / f"{name}-generator.pt")}
-    if name == "whole-a":
-        opt["rewind"] = {str(2 + after): 2}
-    if aligned:
-        opt.update(gen_from=str(out / "whole-a-generator.pt"), gen_index=2)
-    os.environ[OPTIONS] = json.dumps(opt)
+    os.environ[OPTIONS] = json.dumps({"rewind": {str(2 + after): 2}} if name == "whole-a" else {})
     learner.learner_main = traced_learner_main
     rec: dict = {"arm": name, "pid": os.getpid(), "skipped": 0}
     if not whole:
@@ -239,11 +224,15 @@ def arm(out: Path, name: str, after: int, tiny: bool) -> dict:
             for g in payload["trainer"]["optimizer"]["param_groups"]:
                 g["lr"] = start
             payload["trainer"]["state"]["lr"] = start
+        if name == "control-shuffle":
+            del payload["trainer"]["shuffle"]
+        if name.startswith("control-") and name != "control-guard":
             RollingStore(run_dir / "rolling").write(payload)
     o = _settings(tiny)
     tr = _trainer_class()(run_dir, SEED, **o)
     try:
         rec["learner_pid"] = tr.learner.proc.pid
+        fresh = tr.snapshot()["shuffle"]
         rec["settings"] = {"device": tr.device, "amp": tr.amp, "compile": tr.compile, "params": tr.params,
                            "ppo": dict(vars(tr.ppo_cfg)), "torch": str(torch.__version__)}
         tr.batches = pickle.loads((out / "batches.pkl").read_bytes())
@@ -307,6 +296,9 @@ def arm(out: Path, name: str, after: int, tiny: bool) -> dict:
                 "optimizer_differ": _differences(payload["trainer"]["optimizer"], live["optimizer"]),
                 "weights_differ_from_the_first_process": _differences(orig["weights"], live["weights"]),
                 "optimizer_differ_from_the_first_process": _differences(orig["optimizer"], live["optimizer"]),
+                "shuffle_differ": _differences(payload["trainer"]["shuffle"], live["shuffle"]),
+                "shuffle_differ_from_the_first_process": _differences(orig["shuffle"], live["shuffle"]),
+                "shuffle_is_not_a_fresh_one": bool(_differences(fresh, live["shuffle"])),
                 "playing_model_differs": _differences(live["weights"], dict(tr.model.state_dict())),
                 "tensors": len(live["weights"]) + sum(len(s) for s in live["optimizer"]["state"].values()),
                 "witness_fields": len(witness),
@@ -344,20 +336,8 @@ def distance(a: Path, b: Path) -> dict:
     return out
 
 
-def _holds(state, t) -> bool:
-    """Whether a nested state holds a tensor equal to t anywhere."""
-    if isinstance(state, torch.Tensor):
-        return state.dtype == t.dtype and state.shape == t.shape and torch.equal(state, t)
-    if isinstance(state, (dict, list, tuple)):
-        return any(_holds(v, t) for v in (state.values() if isinstance(state, dict) else state))
-    return False
-
-
 def report(out: Path, after: int) -> dict:
-    from vespasian.ops.ckpt import RollingStore
-
     R = {n: json.loads((out / f"{n}.json").read_text()) for n in ARMS if (out / f"{n}.json").exists()}
-    gens = {n: torch.load(out / f"{n}-generator.pt", weights_only=True) for n in R}
     S = out / "states"
     st = lambda n, u: S / f"{n}-u{u}.pt"                                                             # noqa: E731
     pairs: dict = {}
@@ -369,35 +349,33 @@ def report(out: Path, after: int) -> dict:
              "resumed 1 vs uninterrupted a": (st("resume-1", u), st("whole-a", u)),
              "resumed 2 vs uninterrupted a": (st("resume-2", u), st("whole-a", u)),
              "after the rollback vs uninterrupted a": (st("whole-a", u + after), st("whole-a", u)),
-             "resumed as is (other shuffle) vs uninterrupted a": (st("resume-as-is", u), st("whole-a", u)),
              "starting rate vs uninterrupted a": (st("control-rate", u), st("whole-a", u))}
         pairs[f"update {i} after the save"] = {k: distance(*v) for k, v in p.items() if v[0].exists() and v[1].exists()}
     prefix = {f"update {u}": distance(st("whole-a", u), st("whole-b", u)) for u in (1, 2)}
-    same = lambda a, b: bool(torch.equal(a, b))                                                      # noqa: E731
     r1, rb = R["resume-1"]["resumed"], R["whole-a"]["rollback"]
     exact_keys = ("weights_differ", "optimizer_differ", "weights_differ_from_the_first_process",
-                  "optimizer_differ_from_the_first_process", "playing_model_differs", "witness_differ", "state_differ")
+                  "optimizer_differ_from_the_first_process", "playing_model_differs", "witness_differ", "state_differ",
+                  "shuffle_differ", "shuffle_differ_from_the_first_process")
     ctl = R["control-rate"]["resumed"]
     out_ = {
         "exact": {
-            "resume": all(not R[n]["resumed"][k] for n in ("resume-1", "resume-2", "resume-as-is") for k in exact_keys)
+            "resume": all(not R[n]["resumed"][k] for n in ("resume-1", "resume-2") for k in exact_keys)
             and r1["rate_live"] == [r1["rate_saved"]],
             "first_update_trained_at_the_saved_rate": all(
-                R[n]["steps"][0]["lr"] == R[n]["resumed"]["rate_saved"] for n in ("resume-1", "resume-2", "resume-as-is"))
+                R[n]["steps"][0]["lr"] == R[n]["resumed"]["rate_saved"] for n in ("resume-1", "resume-2"))
             and R["whole-a"]["steps"][2 + after]["lr"] == rb["rate_version"],
+            "shuffle_is_not_a_fresh_one": r1["shuffle_is_not_a_fresh_one"],
             "rate_had_moved": r1["rate_saved"] != r1["rate_start"],
             "rollback": not (rb["weights_differ"] or rb["optimizer_differ"] or rb["against_the_state_when_promoted"])
             and rb["rate_live"] == [rb["rate_version"]] and rb["live_was_different"],
             "rollback_rate_differed": rb["rate_before"] != rb["rate_version"]},
         "controls": {"guard_refused": R["control-guard"].get("refused"),
-                     "witness_saw": ctl["witness_differ"]},
-        "shuffle_generator": {
-            "saved_in_the_checkpoint": _holds(RollingStore(out / "saved" / "rolling").latest()[1], gens["whole-a"][2]),
-            "new_process_continues_it": same(gens["resume-as-is"][0], gens["whole-a"][2]),
-            "new_process_restarts_it_from_the_seed": same(gens["resume-as-is"][0], gens["whole-a"][0])},
+                     "witness_saw": ctl["witness_differ"],
+                     "no_shuffle_refused": R["control-shuffle"].get("refused")},
         "no_update_skipped": all(r["skipped"] == 0 for r in R.values()),
         "drift_before_the_save (a vs b)": prefix, "distances": pairs, "arms": R}
     out_["ok"] = bool(all(out_["exact"].values()) and out_["controls"]["guard_refused"]
+                      and "shuffle generator" in (out_["controls"]["no_shuffle_refused"] or "")
                       and set(ctl["witness_differ"]) == {"lr", "optimizer"} and out_["no_update_skipped"])
     (out / "report.json").write_text(json.dumps(out_, indent=1))
     return out_
