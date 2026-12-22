@@ -5,8 +5,8 @@
  "team_slots": 600000,
  "rare_below": 0.0001,
  "dictionary_sha256": "8947c594463057852740a65f132adda51b081ebf75f5f95b8b1296fc510def2a",
- "seed": 2112342293,
- "source": "generator stream (exposure_build.js)",
+ "seed": 3023959883,
+ "source": "batch counts (exposure-counts.json)",
  "categories": {
   "species": {
    "abomasnow": {
@@ -23,8 +23,8 @@
     "battle_only": true
    },
    "absol": {
-    "count": 4803,
-    "share": 0.008005,
+    "count": 4827,
+    "share": 0.008045,
     "never": false,
     "rare": false
    },
@@ -43,8 +43,8 @@
     "battle_only": true
    },
    "aegislash": {
-    "count": 4570,
-    "share": 0.0076166666666666666,
+    "count": 4535,
+    "share": 0.007558333333333334,
     "never": false,
     "rare": false
    },
@@ -56,8 +56,8 @@
     "battle_only": true
    },
    "aerodactyl": {
-    "count": 4731,
-    "share": 0.007885,
+    "count": 4734,
+    "share": 0.00789,
     "never": false,
     "rare": false
    },
@@ -82,8 +82,8 @@
     "battle_only": true
    },
    "alakazam": {
-    "count": 5064,
-    "share": 0.00844,
+    "count": 5111,
+    "share": 0.008518333333333333,
     "never": false,
     "rare": false
    },
@@ -101,8 +101,8 @@
     "rare": false
    },
    "altaria": {
-    "count": 4339,
-    "share": 0.007231666666666667,
+    "count": 4379,
+    "share": 0.007298333333333334,
     "never": false,
     "rare": false
    },
@@ -127,8 +127,8 @@
     "battle_only": true
    },
    "annihilape": {
-    "count": 7109,
-    "share": 0.011848333333333334,
+    "count": 6982,
+    "share": 0.011636666666666667,
     "never": false,
     "rare": false
    },
@@ -139,8 +139,8 @@
     "rare": false
    },
    "araquanid": {
-    "count": 4676,
-    "share": 0.0077933333333333335,
+    "count": 4611,
+    "share": 0.007685,
     "never": false,
     "rare": false
    },
@@ -163,14 +163,14 @@
     "rare": false
    },
    "arcaninehisui": {
-    "count": 5176,
-    "share": 0.008626666666666666,
+    "count": 5135,
+    "share": 0.008558333333333333,
     "never": false,
     "rare": false
    },
    "archaludon": {
-    "count": 10483,
-    "share": 0.017471666666666667,
+    "count": 10474,
+    "share": 0.017456666666666665,
     "never": false,
     "rare": false
    },
@@ -181,8 +181,8 @@
     "rare": false
    },
    "armarouge": {
-    "count": 5076,
-    "share": 0.00846,
+    "count": 5093,
+    "share": 0.008488333333333334,
     "never": false,
     "rare": false
    },
@@ -256,14 +256,14 @@
     "battle_only": true
    },
    "basculegion": {
-    "count": 6561,
-    "share": 0.010935,
+    "count": 6542,
+    "share": 0.010903333333333333,
     "never": false,
     "rare": false
    },
    "basculegionf": {
-    "count": 4903,
-    "share": 0.008171666666666667,
+    "count": 4687,
+    "share": 0.007811666666666666,
     "never": false,
     "rare": false
    },
@@ -274,8 +274,8 @@
     "rare": false
    },
    "baxcalibur": {
-    "count": 5605,
-    "share": 0.009341666666666667,
+    "count": 5478,
+    "share": 0.00913,
     "never": false,
     "rare": false
    },
@@ -312,8 +312,8 @@
     "rare": false
    },
    "blastoise": {
-    "count": 4940,
-    "share": 0.008233333333333334,
+    "count": 4897,
+    "share": 0.008161666666666666,
     "never": false,
     "rare": false
    },
@@ -325,8 +325,8 @@
     "battle_only": true
    },
    "blaziken": {
-    "count": 4414,
-    "share": 0.007356666666666667,
+    "count": 4441,
+    "share": 0.007401666666666667,
     "never": false,
     "rare": false
    },
@@ -338,8 +338,8 @@
     "battle_only": true
    },
    "camerupt": {
-    "count": 5011,
-    "share": 0.008351666666666667,
+    "count": 4955,
+    "share": 0.008258333333333333,
     "never": false,
     "rare": false
    },
@@ -378,14 +378,14 @@
     "battle_only": true
    },
    "ceruledge": {
-    "count": 4186,
-    "share": 0.006976666666666667,
+    "count": 4233,
+    "share": 0.007055,
     "never": false,
     "rare": false
    },
    "chandelure": {
-    "count": 4418,
-    "share": 0.007363333333333334,
+    "count": 4374,
+    "share": 0.00729,
     "never": false,
     "rare": false
    },
@@ -397,8 +397,8 @@
     "battle_only": true
    },
    "charizard": {
-    "count": 4683,
-    "share": 0.007805,
+    "count": 4630,
+    "share": 0.007716666666666667,
     "never": false,
     "rare": false
    },
@@ -455,8 +455,8 @@
     "rare": false
    },
    "clefable": {
-    "count": 4979,
-    "share": 0.008298333333333333,
+    "count": 5119,
+    "share": 0.008531666666666667,
     "never": false,
     "rare": false
    },
@@ -486,8 +486,8 @@
     "rare": false
    },
    "corviknight": {
-    "count": 8185,
-    "share": 0.013641666666666667,
+    "count": 8069,
+    "share": 0.013448333333333333,
     "never": false,
     "rare": false
    },
@@ -543,8 +543,8 @@
     "rare": false
    },
    "delphox": {
-    "count": 4395,
-    "share": 0.007325,
+    "count": 4525,
+    "share": 0.007541666666666667,
     "never": false,
     "rare": false
    },
@@ -587,14 +587,14 @@
     "battle_only": true
    },
    "dragapult": {
-    "count": 8948,
-    "share": 0.014913333333333334,
+    "count": 8717,
+    "share": 0.014528333333333334,
     "never": false,
     "rare": false
    },
    "dragonite": {
-    "count": 8503,
-    "share": 0.014171666666666667,
+    "count": 8570,
+    "share": 0.014283333333333334,
     "never": false,
     "rare": false
    },
@@ -606,8 +606,8 @@
     "battle_only": true
    },
    "drampa": {
-    "count": 4528,
-    "share": 0.007546666666666667,
+    "count": 4558,
+    "share": 0.0075966666666666665,
     "never": false,
     "rare": false
    },
@@ -658,14 +658,14 @@
     "rare": false
    },
    "empoleon": {
-    "count": 4200,
-    "share": 0.007,
+    "count": 4400,
+    "share": 0.007333333333333333,
     "never": false,
     "rare": false
    },
    "espathra": {
-    "count": 5016,
-    "share": 0.00836,
+    "count": 4889,
+    "share": 0.008148333333333334,
     "never": false,
     "rare": false
    },
@@ -676,8 +676,8 @@
     "rare": false
    },
    "excadrill": {
-    "count": 6568,
-    "share": 0.010946666666666667,
+    "count": 6571,
+    "share": 0.010951666666666667,
     "never": false,
     "rare": false
    },
@@ -708,8 +708,8 @@
     "rare": false
    },
    "farigiraf": {
-    "count": 7392,
-    "share": 0.01232,
+    "count": 7527,
+    "share": 0.012545,
     "never": false,
     "rare": false
    },
@@ -745,8 +745,8 @@
     "rare": false
    },
    "floetteeternal": {
-    "count": 5185,
-    "share": 0.008641666666666667,
+    "count": 4963,
+    "share": 0.008271666666666667,
     "never": false,
     "rare": false
    },
@@ -776,8 +776,8 @@
     "rare": false
    },
    "froslass": {
-    "count": 4585,
-    "share": 0.007641666666666666,
+    "count": 4751,
+    "share": 0.007918333333333333,
     "never": false,
     "rare": false
    },
@@ -795,8 +795,8 @@
     "rare": false
    },
    "gallade": {
-    "count": 4896,
-    "share": 0.00816,
+    "count": 4907,
+    "share": 0.008178333333333333,
     "never": false,
     "rare": false
    },
@@ -814,8 +814,8 @@
     "rare": false
    },
    "garchomp": {
-    "count": 8123,
-    "share": 0.013538333333333333,
+    "count": 8131,
+    "share": 0.013551666666666667,
     "never": false,
     "rare": false
    },
@@ -834,8 +834,8 @@
     "battle_only": true
    },
    "gardevoir": {
-    "count": 5510,
-    "share": 0.009183333333333333,
+    "count": 5702,
+    "share": 0.009503333333333334,
     "never": false,
     "rare": false
    },
@@ -853,8 +853,8 @@
     "rare": false
    },
    "gengar": {
-    "count": 4708,
-    "share": 0.007846666666666667,
+    "count": 4778,
+    "share": 0.007963333333333333,
     "never": false,
     "rare": false
    },
@@ -866,8 +866,8 @@
     "battle_only": true
    },
    "gholdengo": {
-    "count": 14640,
-    "share": 0.0244,
+    "count": 14599,
+    "share": 0.024331666666666668,
     "never": false,
     "rare": false
    },
@@ -891,8 +891,8 @@
     "battle_only": true
    },
    "glimmora": {
-    "count": 5372,
-    "share": 0.008953333333333334,
+    "count": 5312,
+    "share": 0.008853333333333333,
     "never": false,
     "rare": false
    },
@@ -904,8 +904,8 @@
     "battle_only": true
    },
    "gliscor": {
-    "count": 4788,
-    "share": 0.00798,
+    "count": 4727,
+    "share": 0.007878333333333333,
     "never": false,
     "rare": false
    },
@@ -916,8 +916,8 @@
     "rare": false
    },
    "golisopod": {
-    "count": 4561,
-    "share": 0.007601666666666666,
+    "count": 4551,
+    "share": 0.007585,
     "never": false,
     "rare": false
    },
@@ -984,8 +984,8 @@
     "rare": false
    },
    "grapploct": {
-    "count": 4955,
-    "share": 0.008258333333333333,
+    "count": 4924,
+    "share": 0.008206666666666666,
     "never": false,
     "rare": false
    },
@@ -1009,8 +1009,8 @@
     "battle_only": true
    },
    "grimmsnarl": {
-    "count": 6833,
-    "share": 0.011388333333333334,
+    "count": 6683,
+    "share": 0.011138333333333333,
     "never": false,
     "rare": false
    },
@@ -1021,8 +1021,8 @@
     "rare": false
    },
    "gyarados": {
-    "count": 4743,
-    "share": 0.007905,
+    "count": 4966,
+    "share": 0.008276666666666667,
     "never": false,
     "rare": false
    },
@@ -1034,8 +1034,8 @@
     "battle_only": true
    },
    "hatterene": {
-    "count": 7078,
-    "share": 0.011796666666666667,
+    "count": 7087,
+    "share": 0.011811666666666666,
     "never": false,
     "rare": false
    },
@@ -1085,8 +1085,8 @@
     "battle_only": true
    },
    "hippowdon": {
-    "count": 5283,
-    "share": 0.008805,
+    "count": 5279,
+    "share": 0.008798333333333333,
     "never": false,
     "rare": false
    },
@@ -1116,26 +1116,26 @@
     "rare": false
    },
    "hydreigon": {
-    "count": 5709,
-    "share": 0.009515,
+    "count": 5694,
+    "share": 0.00949,
     "never": false,
     "rare": false
    },
    "incineroar": {
-    "count": 29030,
-    "share": 0.048383333333333334,
+    "count": 28756,
+    "share": 0.047926666666666666,
     "never": false,
     "rare": false
    },
    "indeedee": {
-    "count": 5002,
-    "share": 0.008336666666666666,
+    "count": 5082,
+    "share": 0.00847,
     "never": false,
     "rare": false
    },
    "indeedeef": {
-    "count": 5630,
-    "share": 0.009383333333333334,
+    "count": 5571,
+    "share": 0.009285,
     "never": false,
     "rare": false
    },
@@ -1158,8 +1158,8 @@
     "rare": false
    },
    "kangaskhan": {
-    "count": 5082,
-    "share": 0.00847,
+    "count": 5022,
+    "share": 0.00837,
     "never": false,
     "rare": false
    },
@@ -1177,14 +1177,14 @@
     "rare": false
    },
    "kingambit": {
-    "count": 21292,
-    "share": 0.035486666666666666,
+    "count": 21029,
+    "share": 0.035048333333333334,
     "never": false,
     "rare": false
    },
    "kleavor": {
-    "count": 5754,
-    "share": 0.00959,
+    "count": 5467,
+    "share": 0.009111666666666667,
     "never": false,
     "rare": false
    },
@@ -1195,8 +1195,8 @@
     "rare": false
    },
    "kommoo": {
-    "count": 5224,
-    "share": 0.008706666666666666,
+    "count": 5171,
+    "share": 0.008618333333333334,
     "never": false,
     "rare": false
    },
@@ -1245,8 +1245,8 @@
     "rare": false
    },
    "lopunny": {
-    "count": 5033,
-    "share": 0.008388333333333333,
+    "count": 5039,
+    "share": 0.008398333333333334,
     "never": false,
     "rare": false
    },
@@ -1258,8 +1258,8 @@
     "battle_only": true
    },
    "lucario": {
-    "count": 4610,
-    "share": 0.007683333333333334,
+    "count": 4706,
+    "share": 0.007843333333333334,
     "never": false,
     "rare": false
    },
@@ -1314,8 +1314,8 @@
     "rare": false
    },
    "malamar": {
-    "count": 4570,
-    "share": 0.0076166666666666666,
+    "count": 4639,
+    "share": 0.007731666666666667,
     "never": false,
     "rare": false
    },
@@ -1327,8 +1327,8 @@
     "battle_only": true
    },
    "mamoswine": {
-    "count": 5133,
-    "share": 0.008555,
+    "count": 5136,
+    "share": 0.00856,
     "never": false,
     "rare": false
    },
@@ -1346,20 +1346,20 @@
     "battle_only": true
    },
    "maushold": {
-    "count": 3000,
-    "share": 0.005,
+    "count": 2951,
+    "share": 0.004918333333333334,
     "never": false,
     "rare": false
    },
    "mausholdfour": {
-    "count": 2404,
-    "share": 0.004006666666666667,
+    "count": 2400,
+    "share": 0.004,
     "never": false,
     "rare": false
    },
    "mawile": {
-    "count": 3874,
-    "share": 0.006456666666666667,
+    "count": 3879,
+    "share": 0.006465,
     "never": false,
     "rare": false
    },
@@ -1384,8 +1384,8 @@
     "battle_only": true
    },
    "meganium": {
-    "count": 4168,
-    "share": 0.006946666666666667,
+    "count": 4181,
+    "share": 0.006968333333333333,
     "never": false,
     "rare": false
    },
@@ -1404,20 +1404,20 @@
     "battle_only": true
    },
    "meowscarada": {
-    "count": 4495,
-    "share": 0.0074916666666666664,
+    "count": 4496,
+    "share": 0.007493333333333334,
     "never": false,
     "rare": false
    },
    "meowstic": {
-    "count": 2462,
-    "share": 0.004103333333333333,
+    "count": 2507,
+    "share": 0.004178333333333333,
     "never": false,
     "rare": false
    },
    "meowsticf": {
-    "count": 2260,
-    "share": 0.003766666666666667,
+    "count": 2253,
+    "share": 0.003755,
     "never": false,
     "rare": false
    },
@@ -1436,8 +1436,8 @@
     "battle_only": true
    },
    "metagross": {
-    "count": 4519,
-    "share": 0.0075316666666666665,
+    "count": 4629,
+    "share": 0.007715,
     "never": false,
     "rare": false
    },
@@ -1449,8 +1449,8 @@
     "battle_only": true
    },
    "milotic": {
-    "count": 5815,
-    "share": 0.009691666666666666,
+    "count": 5878,
+    "share": 0.009796666666666667,
     "never": false,
     "rare": false
    },
@@ -1518,8 +1518,8 @@
     "rare": false
    },
    "ninetalesalola": {
-    "count": 4916,
-    "share": 0.008193333333333334,
+    "count": 4967,
+    "share": 0.008278333333333334,
     "never": false,
     "rare": false
    },
@@ -1601,14 +1601,14 @@
     "rare": false
    },
    "pawmot": {
-    "count": 5280,
-    "share": 0.0088,
+    "count": 5144,
+    "share": 0.008573333333333334,
     "never": false,
     "rare": false
    },
    "pelipper": {
-    "count": 6095,
-    "share": 0.010158333333333333,
+    "count": 6162,
+    "share": 0.01027,
     "never": false,
     "rare": false
    },
@@ -1650,8 +1650,8 @@
     "rare": false
    },
    "pincurchin": {
-    "count": 4698,
-    "share": 0.00783,
+    "count": 4844,
+    "share": 0.008073333333333333,
     "never": false,
     "rare": false
    },
@@ -1669,8 +1669,8 @@
     "battle_only": true
    },
    "politoed": {
-    "count": 5353,
-    "share": 0.008921666666666666,
+    "count": 5231,
+    "share": 0.008718333333333333,
     "never": false,
     "rare": false
    },
@@ -1693,14 +1693,14 @@
     "rare": false
    },
    "primarina": {
-    "count": 5019,
-    "share": 0.008365,
+    "count": 5066,
+    "share": 0.008443333333333334,
     "never": false,
     "rare": false
    },
    "pyroar": {
-    "count": 3208,
-    "share": 0.005346666666666666,
+    "count": 3251,
+    "share": 0.005418333333333333,
     "never": false,
     "rare": false
    },
@@ -1724,8 +1724,8 @@
     "rare": false
    },
    "raichu": {
-    "count": 5290,
-    "share": 0.008816666666666667,
+    "count": 5250,
+    "share": 0.00875,
     "never": false,
     "rare": false
    },
@@ -1804,8 +1804,8 @@
     "rare": false
    },
    "rillaboom": {
-    "count": 10891,
-    "share": 0.018151666666666667,
+    "count": 10849,
+    "share": 0.018081666666666666,
     "never": false,
     "rare": false
    },
@@ -1834,8 +1834,8 @@
     "rare": false
    },
    "rotomheat": {
-    "count": 4528,
-    "share": 0.007546666666666667,
+    "count": 4663,
+    "share": 0.007771666666666666,
     "never": false,
     "rare": false
    },
@@ -1846,8 +1846,8 @@
     "rare": false
    },
    "rotomwash": {
-    "count": 5842,
-    "share": 0.009736666666666666,
+    "count": 5868,
+    "share": 0.00978,
     "never": false,
     "rare": false
    },
@@ -1858,8 +1858,8 @@
     "rare": false
    },
    "sableye": {
-    "count": 5234,
-    "share": 0.008723333333333333,
+    "count": 5226,
+    "share": 0.00871,
     "never": false,
     "rare": false
    },
@@ -1871,8 +1871,8 @@
     "battle_only": true
    },
    "salamence": {
-    "count": 5238,
-    "share": 0.00873,
+    "count": 5290,
+    "share": 0.008816666666666667,
     "never": false,
     "rare": false
    },
@@ -1908,8 +1908,8 @@
     "rare": false
    },
    "sceptile": {
-    "count": 4729,
-    "share": 0.007881666666666667,
+    "count": 4953,
+    "share": 0.008255,
     "never": false,
     "rare": false
    },
@@ -1921,8 +1921,8 @@
     "battle_only": true
    },
    "scizor": {
-    "count": 4862,
-    "share": 0.008103333333333334,
+    "count": 4931,
+    "share": 0.008218333333333333,
     "never": false,
     "rare": false
    },
@@ -1947,8 +1947,8 @@
     "battle_only": true
    },
    "scovillain": {
-    "count": 4874,
-    "share": 0.008123333333333333,
+    "count": 4731,
+    "share": 0.007885,
     "never": false,
     "rare": false
    },
@@ -1960,8 +1960,8 @@
     "battle_only": true
    },
    "scrafty": {
-    "count": 4460,
-    "share": 0.0074333333333333335,
+    "count": 4397,
+    "share": 0.007328333333333333,
     "never": false,
     "rare": false
    },
@@ -2016,20 +2016,20 @@
     "rare": false
    },
    "sinistcha": {
-    "count": 7007,
-    "share": 0.011678333333333334,
+    "count": 7030,
+    "share": 0.011716666666666667,
     "never": false,
     "rare": false
    },
    "sinistchamasterpiece": {
-    "count": 2073,
-    "share": 0.003455,
+    "count": 2120,
+    "share": 0.003533333333333333,
     "never": false,
     "rare": false
    },
    "sirfetchd": {
-    "count": 5106,
-    "share": 0.00851,
+    "count": 5010,
+    "share": 0.00835,
     "never": false,
     "rare": false
    },
@@ -2090,8 +2090,8 @@
     "rare": false
    },
    "sneasler": {
-    "count": 8206,
-    "share": 0.013676666666666667,
+    "count": 8128,
+    "share": 0.013546666666666667,
     "never": false,
     "rare": false
    },
@@ -2132,8 +2132,8 @@
     "rare": false
    },
    "staraptor": {
-    "count": 5174,
-    "share": 0.008623333333333334,
+    "count": 5248,
+    "share": 0.008746666666666666,
     "never": false,
     "rare": false
    },
@@ -2145,8 +2145,8 @@
     "battle_only": true
    },
    "starmie": {
-    "count": 4493,
-    "share": 0.007488333333333333,
+    "count": 4553,
+    "share": 0.007588333333333333,
     "never": false,
     "rare": false
    },
@@ -2189,8 +2189,8 @@
     "rare": false
    },
    "swampert": {
-    "count": 4749,
-    "share": 0.007915,
+    "count": 4894,
+    "share": 0.008156666666666666,
     "never": false,
     "rare": false
    },
@@ -2202,14 +2202,14 @@
     "battle_only": true
    },
    "sylveon": {
-    "count": 6076,
-    "share": 0.010126666666666667,
+    "count": 6041,
+    "share": 0.010068333333333334,
     "never": false,
     "rare": false
    },
    "talonflame": {
-    "count": 4667,
-    "share": 0.007778333333333333,
+    "count": 4697,
+    "share": 0.007828333333333333,
     "never": false,
     "rare": false
    },
@@ -2302,8 +2302,8 @@
     "rare": false
    },
    "torkoal": {
-    "count": 7818,
-    "share": 0.01303,
+    "count": 7651,
+    "share": 0.012751666666666666,
     "never": false,
     "rare": false
    },
@@ -2320,8 +2320,8 @@
     "rare": false
    },
    "toxapex": {
-    "count": 5608,
-    "share": 0.009346666666666666,
+    "count": 5758,
+    "share": 0.009596666666666667,
     "never": false,
     "rare": false
    },
@@ -2332,8 +2332,8 @@
     "rare": false
    },
    "toxtricity": {
-    "count": 4684,
-    "share": 0.007806666666666667,
+    "count": 4813,
+    "share": 0.008021666666666667,
     "never": false,
     "rare": false
    },
@@ -2350,8 +2350,8 @@
     "rare": false
    },
    "tsareena": {
-    "count": 4775,
-    "share": 0.007958333333333333,
+    "count": 4928,
+    "share": 0.008213333333333333,
     "never": false,
     "rare": false
    },
@@ -2362,14 +2362,14 @@
     "rare": false
    },
    "typhlosionhisui": {
-    "count": 4188,
-    "share": 0.00698,
+    "count": 4216,
+    "share": 0.007026666666666666,
     "never": false,
     "rare": false
    },
    "tyranitar": {
-    "count": 5188,
-    "share": 0.008646666666666667,
+    "count": 5127,
+    "share": 0.008545,
     "never": false,
     "rare": false
    },
@@ -2405,8 +2405,8 @@
     "rare": false
    },
    "venusaur": {
-    "count": 5729,
-    "share": 0.009548333333333334,
+    "count": 5737,
+    "share": 0.009561666666666666,
     "never": false,
     "rare": false
    },
@@ -2443,8 +2443,8 @@
     "rare": false
    },
    "vivillon": {
-    "count": 4473,
-    "share": 0.007455,
+    "count": 4437,
+    "share": 0.007395,
     "never": false,
     "rare": false
    },
@@ -2461,8 +2461,8 @@
     "rare": false
    },
    "volcarona": {
-    "count": 5599,
-    "share": 0.009331666666666667,
+    "count": 5776,
+    "share": 0.009626666666666667,
     "never": false,
     "rare": false
    },
@@ -2473,14 +2473,14 @@
     "rare": false
    },
    "weavile": {
-    "count": 6324,
-    "share": 0.01054,
+    "count": 6195,
+    "share": 0.010325,
     "never": false,
     "rare": false
    },
    "whimsicott": {
-    "count": 13815,
-    "share": 0.023025,
+    "count": 14000,
+    "share": 0.023333333333333334,
     "never": false,
     "rare": false
    },
@@ -2509,8 +2509,8 @@
     "rare": false
    },
    "zoroarkhisui": {
-    "count": 3943,
-    "share": 0.006571666666666667,
+    "count": 3909,
+    "share": 0.006515,
     "never": false,
     "rare": false
    }
@@ -2535,8 +2535,8 @@
     "rare": false
    },
    "acrobatics": {
-    "count": 733,
-    "share": 0.0012216666666666667,
+    "count": 780,
+    "share": 0.0013,
     "never": false,
     "rare": false
    },
@@ -2577,8 +2577,8 @@
     "rare": false
    },
    "alluringvoice": {
-    "count": 3049,
-    "share": 0.005081666666666667,
+    "count": 3075,
+    "share": 0.005125,
     "never": false,
     "rare": false
    },
@@ -2595,8 +2595,8 @@
     "rare": false
    },
    "ancientpower": {
-    "count": 911,
-    "share": 0.0015183333333333333,
+    "count": 900,
+    "share": 0.0015,
     "never": false,
     "rare": false
    },
@@ -2637,8 +2637,8 @@
     "rare": false
    },
    "armorcannon": {
-    "count": 3830,
-    "share": 0.006383333333333334,
+    "count": 3839,
+    "share": 0.006398333333333333,
     "never": false,
     "rare": false
    },
@@ -2661,8 +2661,8 @@
     "rare": false
    },
    "aurasphere": {
-    "count": 4392,
-    "share": 0.00732,
+    "count": 4385,
+    "share": 0.007308333333333333,
     "never": false,
     "rare": false
    },
@@ -2673,8 +2673,8 @@
     "rare": false
    },
    "auroraveil": {
-    "count": 6893,
-    "share": 0.011488333333333333,
+    "count": 6944,
+    "share": 0.011573333333333333,
     "never": false,
     "rare": false
    },
@@ -2697,8 +2697,8 @@
     "rare": false
    },
    "banefulbunker": {
-    "count": 5313,
-    "share": 0.008855,
+    "count": 5486,
+    "share": 0.009143333333333333,
     "never": false,
     "rare": false
    },
@@ -2709,8 +2709,8 @@
     "rare": false
    },
    "batonpass": {
-    "count": 2688,
-    "share": 0.00448,
+    "count": 2675,
+    "share": 0.004458333333333333,
     "never": false,
     "rare": false
    },
@@ -2751,14 +2751,14 @@
     "rare": false
    },
    "bitterblade": {
-    "count": 4186,
-    "share": 0.006976666666666667,
+    "count": 4233,
+    "share": 0.007055,
     "never": false,
     "rare": false
    },
    "bittermalice": {
-    "count": 3664,
-    "share": 0.0061066666666666665,
+    "count": 3641,
+    "share": 0.0060683333333333336,
     "never": false,
     "rare": false
    },
@@ -2775,8 +2775,8 @@
     "rare": false
    },
    "blizzard": {
-    "count": 9220,
-    "share": 0.015366666666666667,
+    "count": 9251,
+    "share": 0.015418333333333333,
     "never": false,
     "rare": false
    },
@@ -2787,14 +2787,14 @@
     "rare": false
    },
    "bodypress": {
-    "count": 8187,
-    "share": 0.013645,
+    "count": 8097,
+    "share": 0.013495,
     "never": false,
     "rare": false
    },
    "bodyslam": {
-    "count": 2594,
-    "share": 0.0043233333333333335,
+    "count": 2595,
+    "share": 0.004325,
     "never": false,
     "rare": false
    },
@@ -2805,8 +2805,8 @@
     "rare": false
    },
    "boomburst": {
-    "count": 570,
-    "share": 0.00095,
+    "count": 601,
+    "share": 0.0010016666666666668,
     "never": false,
     "rare": false
    },
@@ -2817,14 +2817,14 @@
     "rare": false
    },
    "bravebird": {
-    "count": 22011,
-    "share": 0.036685,
+    "count": 22023,
+    "share": 0.036705,
     "never": false,
     "rare": false
    },
    "breakingswipe": {
-    "count": 1807,
-    "share": 0.003011666666666667,
+    "count": 1831,
+    "share": 0.0030516666666666665,
     "never": false,
     "rare": false
    },
@@ -2841,20 +2841,20 @@
     "rare": false
    },
    "bugbite": {
-    "count": 2050,
-    "share": 0.003416666666666667,
+    "count": 2106,
+    "share": 0.00351,
     "never": false,
     "rare": false
    },
    "bugbuzz": {
-    "count": 2963,
-    "share": 0.004938333333333334,
+    "count": 3068,
+    "share": 0.0051133333333333334,
     "never": false,
     "rare": false
    },
    "bulkup": {
-    "count": 6577,
-    "share": 0.010961666666666666,
+    "count": 6400,
+    "share": 0.010666666666666666,
     "never": false,
     "rare": false
    },
@@ -2865,8 +2865,8 @@
     "rare": false
    },
    "bulletpunch": {
-    "count": 7779,
-    "share": 0.012965,
+    "count": 7947,
+    "share": 0.013245,
     "never": false,
     "rare": false
    },
@@ -2877,8 +2877,8 @@
     "rare": false
    },
    "burningjealousy": {
-    "count": 1375,
-    "share": 0.0022916666666666667,
+    "count": 1347,
+    "share": 0.002245,
     "never": false,
     "rare": false
    },
@@ -2889,8 +2889,8 @@
     "rare": false
    },
    "calmmind": {
-    "count": 10986,
-    "share": 0.01831,
+    "count": 11050,
+    "share": 0.018416666666666668,
     "never": false,
     "rare": false
    },
@@ -2937,14 +2937,14 @@
     "rare": false
    },
    "clangingscales": {
-    "count": 3782,
-    "share": 0.0063033333333333335,
+    "count": 3682,
+    "share": 0.006136666666666667,
     "never": false,
     "rare": false
    },
    "clangoroussoul": {
-    "count": 3476,
-    "share": 0.0057933333333333335,
+    "count": 3439,
+    "share": 0.005731666666666667,
     "never": false,
     "rare": false
    },
@@ -2955,20 +2955,20 @@
     "rare": false
    },
    "closecombat": {
-    "count": 52960,
-    "share": 0.08826666666666666,
+    "count": 52747,
+    "share": 0.08791166666666667,
     "never": false,
     "rare": false
    },
    "coaching": {
-    "count": 2565,
-    "share": 0.004275,
+    "count": 2585,
+    "share": 0.004308333333333333,
     "never": false,
     "rare": false
    },
    "coil": {
-    "count": 2594,
-    "share": 0.0043233333333333335,
+    "count": 2612,
+    "share": 0.004353333333333333,
     "never": false,
     "rare": false
    },
@@ -3063,8 +3063,8 @@
     "rare": false
    },
    "crunch": {
-    "count": 4026,
-    "share": 0.00671,
+    "count": 4095,
+    "share": 0.006825,
     "never": false,
     "rare": false
    },
@@ -3087,20 +3087,20 @@
     "rare": false
    },
    "darkestlariat": {
-    "count": 12348,
-    "share": 0.02058,
+    "count": 12275,
+    "share": 0.020458333333333332,
     "never": false,
     "rare": false
    },
    "darkpulse": {
-    "count": 8564,
-    "share": 0.014273333333333334,
+    "count": 8571,
+    "share": 0.014285,
     "never": false,
     "rare": false
    },
    "dazzlinggleam": {
-    "count": 23879,
-    "share": 0.03979833333333333,
+    "count": 23848,
+    "share": 0.039746666666666666,
     "never": false,
     "rare": false
    },
@@ -3123,8 +3123,8 @@
     "rare": false
    },
    "detect": {
-    "count": 303,
-    "share": 0.000505,
+    "count": 314,
+    "share": 0.0005233333333333333,
     "never": false,
     "rare": false
    },
@@ -3135,14 +3135,14 @@
     "rare": false
    },
    "direclaw": {
-    "count": 8206,
-    "share": 0.013676666666666667,
+    "count": 8128,
+    "share": 0.013546666666666667,
     "never": false,
     "rare": false
    },
    "disable": {
-    "count": 510,
-    "share": 0.00085,
+    "count": 513,
+    "share": 0.000855,
     "never": false,
     "rare": false
    },
@@ -3165,8 +3165,8 @@
     "rare": false
    },
    "doubleedge": {
-    "count": 3601,
-    "share": 0.0060016666666666664,
+    "count": 3573,
+    "share": 0.005955,
     "never": false,
     "rare": false
    },
@@ -3177,8 +3177,8 @@
     "rare": false
    },
    "doubleshock": {
-    "count": 5280,
-    "share": 0.0088,
+    "count": 5144,
+    "share": 0.008573333333333334,
     "never": false,
     "rare": false
    },
@@ -3189,8 +3189,8 @@
     "rare": false
    },
    "dracometeor": {
-    "count": 24830,
-    "share": 0.041383333333333334,
+    "count": 24698,
+    "share": 0.041163333333333336,
     "never": false,
     "rare": false
    },
@@ -3201,20 +3201,20 @@
     "rare": false
    },
    "dragonclaw": {
-    "count": 12857,
-    "share": 0.021428333333333334,
+    "count": 12901,
+    "share": 0.021501666666666665,
     "never": false,
     "rare": false
    },
    "dragondance": {
-    "count": 6919,
-    "share": 0.011531666666666667,
+    "count": 7111,
+    "share": 0.011851666666666667,
     "never": false,
     "rare": false
    },
    "dragondarts": {
-    "count": 8948,
-    "share": 0.014913333333333334,
+    "count": 8717,
+    "share": 0.014528333333333334,
     "never": false,
     "rare": false
    },
@@ -3225,8 +3225,8 @@
     "rare": false
    },
    "dragonpulse": {
-    "count": 13342,
-    "share": 0.022236666666666665,
+    "count": 13386,
+    "share": 0.02231,
     "never": false,
     "rare": false
    },
@@ -3243,14 +3243,14 @@
     "rare": false
    },
    "drainingkiss": {
-    "count": 798,
-    "share": 0.00133,
+    "count": 770,
+    "share": 0.0012833333333333334,
     "never": false,
     "rare": false
    },
    "drainpunch": {
-    "count": 10650,
-    "share": 0.01775,
+    "count": 10418,
+    "share": 0.017363333333333335,
     "never": false,
     "rare": false
    },
@@ -3261,8 +3261,8 @@
     "rare": false
    },
    "drillrun": {
-    "count": 497,
-    "share": 0.0008283333333333334,
+    "count": 471,
+    "share": 0.000785,
     "never": false,
     "rare": false
    },
@@ -3273,8 +3273,8 @@
     "rare": false
    },
    "dualwingbeat": {
-    "count": 10450,
-    "share": 0.017416666666666667,
+    "count": 10518,
+    "share": 0.01753,
     "never": false,
     "rare": false
    },
@@ -3285,14 +3285,14 @@
     "rare": false
    },
    "earthpower": {
-    "count": 24096,
-    "share": 0.04016,
+    "count": 24140,
+    "share": 0.040233333333333336,
     "never": false,
     "rare": false
    },
    "earthquake": {
-    "count": 3579,
-    "share": 0.005965,
+    "count": 3593,
+    "share": 0.005988333333333333,
     "never": false,
     "rare": false
    },
@@ -3327,20 +3327,20 @@
     "rare": false
    },
    "electroshot": {
-    "count": 5720,
-    "share": 0.009533333333333333,
+    "count": 5759,
+    "share": 0.009598333333333334,
     "never": false,
     "rare": false
    },
    "electroweb": {
-    "count": 7255,
-    "share": 0.012091666666666667,
+    "count": 7437,
+    "share": 0.012395,
     "never": false,
     "rare": false
    },
    "encore": {
-    "count": 33040,
-    "share": 0.05506666666666667,
+    "count": 33088,
+    "share": 0.05514666666666666,
     "never": false,
     "rare": false
    },
@@ -3357,8 +3357,8 @@
     "rare": false
    },
    "energyball": {
-    "count": 11246,
-    "share": 0.018743333333333334,
+    "count": 11010,
+    "share": 0.01835,
     "never": false,
     "rare": false
    },
@@ -3369,14 +3369,14 @@
     "rare": false
    },
    "eruption": {
-    "count": 8405,
-    "share": 0.014008333333333333,
+    "count": 8395,
+    "share": 0.013991666666666666,
     "never": false,
     "rare": false
    },
    "expandingforce": {
-    "count": 10712,
-    "share": 0.017853333333333332,
+    "count": 10763,
+    "share": 0.017938333333333334,
     "never": false,
     "rare": false
    },
@@ -3393,8 +3393,8 @@
     "rare": false
    },
    "extremespeed": {
-    "count": 11231,
-    "share": 0.018718333333333333,
+    "count": 11400,
+    "share": 0.019,
     "never": false,
     "rare": false
    },
@@ -3411,8 +3411,8 @@
     "rare": false
    },
    "fakeout": {
-    "count": 77442,
-    "share": 0.12907,
+    "count": 76632,
+    "share": 0.12772,
     "never": false,
     "rare": false
    },
@@ -3453,14 +3453,14 @@
     "rare": false
    },
    "finalgambit": {
-    "count": 1392,
-    "share": 0.00232,
+    "count": 1411,
+    "share": 0.002351666666666667,
     "never": false,
     "rare": false
    },
    "fireblast": {
-    "count": 21695,
-    "share": 0.036158333333333334,
+    "count": 21776,
+    "share": 0.03629333333333333,
     "never": false,
     "rare": false
    },
@@ -3477,8 +3477,8 @@
     "rare": false
    },
    "firepunch": {
-    "count": 1871,
-    "share": 0.003118333333333333,
+    "count": 1898,
+    "share": 0.0031633333333333335,
     "never": false,
     "rare": false
    },
@@ -3489,8 +3489,8 @@
     "rare": false
    },
    "firstimpression": {
-    "count": 5926,
-    "share": 0.009876666666666667,
+    "count": 5831,
+    "share": 0.009718333333333334,
     "never": false,
     "rare": false
    },
@@ -3513,20 +3513,20 @@
     "rare": false
    },
    "flamethrower": {
-    "count": 1848,
-    "share": 0.00308,
+    "count": 1718,
+    "share": 0.002863333333333333,
     "never": false,
     "rare": false
    },
    "flareblitz": {
-    "count": 37862,
-    "share": 0.06310333333333333,
+    "count": 37551,
+    "share": 0.062585,
     "never": false,
     "rare": false
    },
    "flashcannon": {
-    "count": 19662,
-    "share": 0.03277,
+    "count": 19892,
+    "share": 0.03315333333333333,
     "never": false,
     "rare": false
    },
@@ -3543,14 +3543,14 @@
     "rare": false
    },
    "flipturn": {
-    "count": 12641,
-    "share": 0.021068333333333335,
+    "count": 12510,
+    "share": 0.02085,
     "never": false,
     "rare": false
    },
    "flowertrick": {
-    "count": 4495,
-    "share": 0.0074916666666666664,
+    "count": 4496,
+    "share": 0.007493333333333334,
     "never": false,
     "rare": false
    },
@@ -3567,8 +3567,8 @@
     "rare": false
    },
    "focusblast": {
-    "count": 9899,
-    "share": 0.016498333333333334,
+    "count": 9955,
+    "share": 0.016591666666666668,
     "never": false,
     "rare": false
    },
@@ -3585,8 +3585,8 @@
     "rare": false
    },
    "followme": {
-    "count": 11670,
-    "share": 0.01945,
+    "count": 11844,
+    "share": 0.01974,
     "never": false,
     "rare": false
    },
@@ -3597,14 +3597,14 @@
     "rare": false
    },
    "foulplay": {
-    "count": 618,
-    "share": 0.00103,
+    "count": 599,
+    "share": 0.0009983333333333333,
     "never": false,
     "rare": false
    },
    "freezedry": {
-    "count": 654,
-    "share": 0.00109,
+    "count": 573,
+    "share": 0.000955,
     "never": false,
     "rare": false
    },
@@ -3633,8 +3633,8 @@
     "rare": false
    },
    "gigadrain": {
-    "count": 5276,
-    "share": 0.008793333333333334,
+    "count": 5315,
+    "share": 0.008858333333333333,
     "never": false,
     "rare": false
    },
@@ -3651,26 +3651,26 @@
     "rare": false
    },
    "glaiverush": {
-    "count": 5605,
-    "share": 0.009341666666666667,
+    "count": 5478,
+    "share": 0.00913,
     "never": false,
     "rare": false
    },
    "glare": {
-    "count": 2093,
-    "share": 0.0034883333333333333,
+    "count": 2091,
+    "share": 0.003485,
     "never": false,
     "rare": false
    },
    "grassknot": {
-    "count": 949,
-    "share": 0.0015816666666666668,
+    "count": 967,
+    "share": 0.0016116666666666666,
     "never": false,
     "rare": false
    },
    "grassyglide": {
-    "count": 10891,
-    "share": 0.018151666666666667,
+    "count": 10849,
+    "share": 0.018081666666666666,
     "never": false,
     "rare": false
    },
@@ -3717,8 +3717,8 @@
     "rare": false
    },
    "gunkshot": {
-    "count": 298,
-    "share": 0.0004966666666666666,
+    "count": 326,
+    "share": 0.0005433333333333334,
     "never": false,
     "rare": false
    },
@@ -3729,8 +3729,8 @@
     "rare": false
    },
    "hammerarm": {
-    "count": 304,
-    "share": 0.0005066666666666667,
+    "count": 320,
+    "share": 0.0005333333333333334,
     "never": false,
     "rare": false
    },
@@ -3753,8 +3753,8 @@
     "rare": false
    },
    "headsmash": {
-    "count": 3000,
-    "share": 0.005,
+    "count": 3011,
+    "share": 0.005018333333333333,
     "never": false,
     "rare": false
    },
@@ -3771,8 +3771,8 @@
     "rare": false
    },
    "healpulse": {
-    "count": 1617,
-    "share": 0.002695,
+    "count": 1629,
+    "share": 0.002715,
     "never": false,
     "rare": false
    },
@@ -3783,8 +3783,8 @@
     "rare": false
    },
    "heatwave": {
-    "count": 46263,
-    "share": 0.077105,
+    "count": 46362,
+    "share": 0.07727,
     "never": false,
     "rare": false
    },
@@ -3795,8 +3795,8 @@
     "rare": false
    },
    "helpinghand": {
-    "count": 12957,
-    "share": 0.021595,
+    "count": 13100,
+    "share": 0.021833333333333333,
     "never": false,
     "rare": false
    },
@@ -3807,14 +3807,14 @@
     "rare": false
    },
    "highhorsepower": {
-    "count": 32212,
-    "share": 0.05368666666666667,
+    "count": 32157,
+    "share": 0.053595,
     "never": false,
     "rare": false
    },
    "highjumpkick": {
-    "count": 3528,
-    "share": 0.00588,
+    "count": 3732,
+    "share": 0.00622,
     "never": false,
     "rare": false
    },
@@ -3837,8 +3837,8 @@
     "rare": false
    },
    "hurricane": {
-    "count": 14808,
-    "share": 0.02468,
+    "count": 14798,
+    "share": 0.024663333333333332,
     "never": false,
     "rare": false
    },
@@ -3849,20 +3849,20 @@
     "rare": false
    },
    "hydropump": {
-    "count": 14192,
-    "share": 0.023653333333333332,
+    "count": 14524,
+    "share": 0.024206666666666668,
     "never": false,
     "rare": false
    },
    "hyperbeam": {
-    "count": 310,
-    "share": 0.0005166666666666667,
+    "count": 311,
+    "share": 0.0005183333333333333,
     "never": false,
     "rare": false
    },
    "hypervoice": {
-    "count": 41126,
-    "share": 0.06854333333333333,
+    "count": 41209,
+    "share": 0.06868166666666667,
     "never": false,
     "rare": false
    },
@@ -3873,8 +3873,8 @@
     "rare": false
    },
    "icebeam": {
-    "count": 5388,
-    "share": 0.00898,
+    "count": 5359,
+    "share": 0.008931666666666666,
     "never": false,
     "rare": false
    },
@@ -3891,26 +3891,26 @@
     "rare": false
    },
    "icepunch": {
-    "count": 903,
-    "share": 0.001505,
+    "count": 900,
+    "share": 0.0015,
     "never": false,
     "rare": false
    },
    "iceshard": {
-    "count": 8951,
-    "share": 0.014918333333333334,
+    "count": 8915,
+    "share": 0.014858333333333333,
     "never": false,
     "rare": false
    },
    "icespinner": {
-    "count": 2019,
-    "share": 0.003365,
+    "count": 1969,
+    "share": 0.0032816666666666667,
     "never": false,
     "rare": false
    },
    "iciclecrash": {
-    "count": 10738,
-    "share": 0.01789666666666667,
+    "count": 10614,
+    "share": 0.01769,
     "never": false,
     "rare": false
    },
@@ -3921,8 +3921,8 @@
     "rare": false
    },
    "icywind": {
-    "count": 23202,
-    "share": 0.03867,
+    "count": 23485,
+    "share": 0.039141666666666665,
     "never": false,
     "rare": false
    },
@@ -3945,8 +3945,8 @@
     "rare": false
    },
    "infestation": {
-    "count": 5020,
-    "share": 0.008366666666666666,
+    "count": 5173,
+    "share": 0.008621666666666666,
     "never": false,
     "rare": false
    },
@@ -3963,14 +3963,14 @@
     "rare": false
    },
    "irondefense": {
-    "count": 3581,
-    "share": 0.005968333333333333,
+    "count": 3534,
+    "share": 0.00589,
     "never": false,
     "rare": false
    },
    "ironhead": {
-    "count": 41254,
-    "share": 0.06875666666666666,
+    "count": 40812,
+    "share": 0.06802,
     "never": false,
     "rare": false
    },
@@ -3993,20 +3993,20 @@
     "rare": false
    },
    "kingsshield": {
-    "count": 4570,
-    "share": 0.0076166666666666666,
+    "count": 4535,
+    "share": 0.007558333333333334,
     "never": false,
     "rare": false
    },
    "knockoff": {
-    "count": 49302,
-    "share": 0.08217,
+    "count": 48926,
+    "share": 0.08154333333333333,
     "never": false,
     "rare": false
    },
    "kowtowcleave": {
-    "count": 19308,
-    "share": 0.03218,
+    "count": 19048,
+    "share": 0.031746666666666666,
     "never": false,
     "rare": false
    },
@@ -4017,14 +4017,14 @@
     "rare": false
    },
    "lastresort": {
-    "count": 1070,
-    "share": 0.0017833333333333334,
+    "count": 1019,
+    "share": 0.0016983333333333334,
     "never": false,
     "rare": false
    },
    "lastrespects": {
-    "count": 10540,
-    "share": 0.017566666666666668,
+    "count": 10358,
+    "share": 0.017263333333333332,
     "never": false,
     "rare": false
    },
@@ -4035,50 +4035,50 @@
     "rare": false
    },
    "leafblade": {
-    "count": 1952,
-    "share": 0.0032533333333333333,
+    "count": 1920,
+    "share": 0.0032,
     "never": false,
     "rare": false
    },
    "leafstorm": {
-    "count": 7352,
-    "share": 0.012253333333333333,
+    "count": 7470,
+    "share": 0.01245,
     "never": false,
     "rare": false
    },
    "leechlife": {
-    "count": 3831,
-    "share": 0.006385,
+    "count": 3845,
+    "share": 0.006408333333333334,
     "never": false,
     "rare": false
    },
    "leechseed": {
-    "count": 1825,
-    "share": 0.0030416666666666665,
+    "count": 1714,
+    "share": 0.0028566666666666666,
     "never": false,
     "rare": false
    },
    "lifedew": {
-    "count": 8203,
-    "share": 0.013671666666666667,
+    "count": 8359,
+    "share": 0.013931666666666667,
     "never": false,
     "rare": false
    },
    "lightofruin": {
-    "count": 4387,
-    "share": 0.007311666666666667,
+    "count": 4193,
+    "share": 0.006988333333333333,
     "never": false,
     "rare": false
    },
    "lightscreen": {
-    "count": 8215,
-    "share": 0.013691666666666666,
+    "count": 8089,
+    "share": 0.013481666666666666,
     "never": false,
     "rare": false
    },
    "liquidation": {
-    "count": 9163,
-    "share": 0.015271666666666666,
+    "count": 9164,
+    "share": 0.015273333333333333,
     "never": false,
     "rare": false
    },
@@ -4089,8 +4089,8 @@
     "rare": false
    },
    "lowkick": {
-    "count": 4660,
-    "share": 0.0077666666666666665,
+    "count": 4564,
+    "share": 0.007606666666666667,
     "never": false,
     "rare": false
    },
@@ -4101,14 +4101,14 @@
     "rare": false
    },
    "luminacrash": {
-    "count": 5016,
-    "share": 0.00836,
+    "count": 4889,
+    "share": 0.008148333333333334,
     "never": false,
     "rare": false
    },
    "lunge": {
-    "count": 4359,
-    "share": 0.007265,
+    "count": 4323,
+    "share": 0.007205,
     "never": false,
     "rare": false
    },
@@ -4119,8 +4119,8 @@
     "rare": false
    },
    "machpunch": {
-    "count": 4955,
-    "share": 0.008258333333333333,
+    "count": 4924,
+    "share": 0.008206666666666666,
     "never": false,
     "rare": false
    },
@@ -4155,14 +4155,14 @@
     "rare": false
    },
    "makeitrain": {
-    "count": 14640,
-    "share": 0.0244,
+    "count": 14599,
+    "share": 0.024331666666666668,
     "never": false,
     "rare": false
    },
    "matchagotcha": {
-    "count": 9080,
-    "share": 0.015133333333333334,
+    "count": 9150,
+    "share": 0.01525,
     "never": false,
     "rare": false
    },
@@ -4203,8 +4203,8 @@
     "rare": false
    },
    "meteorassault": {
-    "count": 303,
-    "share": 0.000505,
+    "count": 314,
+    "share": 0.0005233333333333333,
     "never": false,
     "rare": false
    },
@@ -4215,8 +4215,8 @@
     "rare": false
    },
    "meteormash": {
-    "count": 6064,
-    "share": 0.010106666666666667,
+    "count": 6160,
+    "share": 0.010266666666666667,
     "never": false,
     "rare": false
    },
@@ -4257,14 +4257,14 @@
     "rare": false
    },
    "moonblast": {
-    "count": 33016,
-    "share": 0.05502666666666667,
+    "count": 33355,
+    "share": 0.055591666666666664,
     "never": false,
     "rare": false
    },
    "moonlight": {
-    "count": 1150,
-    "share": 0.0019166666666666666,
+    "count": 1162,
+    "share": 0.0019366666666666666,
     "never": false,
     "rare": false
    },
@@ -4275,8 +4275,8 @@
     "rare": false
    },
    "mortalspin": {
-    "count": 2692,
-    "share": 0.004486666666666667,
+    "count": 2639,
+    "share": 0.004398333333333333,
     "never": false,
     "rare": false
    },
@@ -4287,8 +4287,8 @@
     "rare": false
    },
    "muddywater": {
-    "count": 16625,
-    "share": 0.027708333333333335,
+    "count": 16291,
+    "share": 0.027151666666666668,
     "never": false,
     "rare": false
    },
@@ -4305,14 +4305,14 @@
     "rare": false
    },
    "mysticalfire": {
-    "count": 17348,
-    "share": 0.028913333333333333,
+    "count": 17566,
+    "share": 0.029276666666666666,
     "never": false,
     "rare": false
    },
    "nastyplot": {
-    "count": 19784,
-    "share": 0.032973333333333334,
+    "count": 20197,
+    "share": 0.033661666666666666,
     "never": false,
     "rare": false
    },
@@ -4329,8 +4329,8 @@
     "rare": false
    },
    "nightslash": {
-    "count": 2241,
-    "share": 0.003735,
+    "count": 2209,
+    "share": 0.003681666666666667,
     "never": false,
     "rare": false
    },
@@ -4347,14 +4347,14 @@
     "rare": false
    },
    "nuzzle": {
-    "count": 2883,
-    "share": 0.004805,
+    "count": 2888,
+    "share": 0.0048133333333333335,
     "never": false,
     "rare": false
    },
    "octolock": {
-    "count": 294,
-    "share": 0.00049,
+    "count": 289,
+    "share": 0.00048166666666666665,
     "never": false,
     "rare": false
    },
@@ -4371,14 +4371,14 @@
     "rare": false
    },
    "overdrive": {
-    "count": 4684,
-    "share": 0.007806666666666667,
+    "count": 4813,
+    "share": 0.008021666666666667,
     "never": false,
     "rare": false
    },
    "overheat": {
-    "count": 10233,
-    "share": 0.017055,
+    "count": 10345,
+    "share": 0.017241666666666666,
     "never": false,
     "rare": false
    },
@@ -4395,20 +4395,20 @@
     "rare": false
    },
    "partingshot": {
-    "count": 32655,
-    "share": 0.054425,
+    "count": 32370,
+    "share": 0.05395,
     "never": false,
     "rare": false
    },
    "payback": {
-    "count": 4661,
-    "share": 0.007768333333333334,
+    "count": 4635,
+    "share": 0.007725,
     "never": false,
     "rare": false
    },
    "perishsong": {
-    "count": 930,
-    "share": 0.00155,
+    "count": 983,
+    "share": 0.0016383333333333334,
     "never": false,
     "rare": false
    },
@@ -4425,8 +4425,8 @@
     "rare": false
    },
    "phantomforce": {
-    "count": 302,
-    "share": 0.0005033333333333333,
+    "count": 282,
+    "share": 0.00047,
     "never": false,
     "rare": false
    },
@@ -4437,8 +4437,8 @@
     "rare": false
    },
    "playrough": {
-    "count": 7628,
-    "share": 0.012713333333333333,
+    "count": 7675,
+    "share": 0.012791666666666666,
     "never": false,
     "rare": false
    },
@@ -4455,8 +4455,8 @@
     "rare": false
    },
    "poisonjab": {
-    "count": 3253,
-    "share": 0.005421666666666667,
+    "count": 3313,
+    "share": 0.005521666666666667,
     "never": false,
     "rare": false
    },
@@ -4467,20 +4467,20 @@
     "rare": false
    },
    "pollenpuff": {
-    "count": 3612,
-    "share": 0.00602,
+    "count": 3549,
+    "share": 0.005915,
     "never": false,
     "rare": false
    },
    "poltergeist": {
-    "count": 10466,
-    "share": 0.017443333333333335,
+    "count": 10627,
+    "share": 0.017711666666666667,
     "never": false,
     "rare": false
    },
    "populationbomb": {
-    "count": 5404,
-    "share": 0.009006666666666666,
+    "count": 5351,
+    "share": 0.008918333333333334,
     "never": false,
     "rare": false
    },
@@ -4497,8 +4497,8 @@
     "rare": false
    },
    "powergem": {
-    "count": 6435,
-    "share": 0.010725,
+    "count": 6273,
+    "share": 0.010455,
     "never": false,
     "rare": false
    },
@@ -4533,32 +4533,32 @@
     "rare": false
    },
    "powerwhip": {
-    "count": 3387,
-    "share": 0.005645,
+    "count": 3593,
+    "share": 0.005988333333333333,
     "never": false,
     "rare": false
    },
    "protect": {
-    "count": 380262,
-    "share": 0.63377,
+    "count": 380436,
+    "share": 0.63406,
     "never": false,
     "rare": false
    },
    "psychic": {
-    "count": 39834,
-    "share": 0.06639,
+    "count": 40388,
+    "share": 0.06731333333333334,
     "never": false,
     "rare": false
    },
    "psychicfangs": {
-    "count": 4519,
-    "share": 0.0075316666666666665,
+    "count": 4629,
+    "share": 0.007715,
     "never": false,
     "rare": false
    },
    "psychicnoise": {
-    "count": 2019,
-    "share": 0.003365,
+    "count": 2187,
+    "share": 0.003645,
     "never": false,
     "rare": false
    },
@@ -4569,8 +4569,8 @@
     "rare": false
    },
    "psychocut": {
-    "count": 3989,
-    "share": 0.006648333333333333,
+    "count": 3955,
+    "share": 0.006591666666666667,
     "never": false,
     "rare": false
    },
@@ -4599,14 +4599,14 @@
     "rare": false
    },
    "quash": {
-    "count": 1398,
-    "share": 0.00233,
+    "count": 1389,
+    "share": 0.002315,
     "never": false,
     "rare": false
    },
    "quickattack": {
-    "count": 2979,
-    "share": 0.004965,
+    "count": 2939,
+    "share": 0.0048983333333333335,
     "never": false,
     "rare": false
    },
@@ -4617,20 +4617,20 @@
     "rare": false
    },
    "quiverdance": {
-    "count": 3568,
-    "share": 0.005946666666666667,
+    "count": 3696,
+    "share": 0.00616,
     "never": false,
     "rare": false
    },
    "ragefist": {
-    "count": 7109,
-    "share": 0.011848333333333334,
+    "count": 6982,
+    "share": 0.011636666666666667,
     "never": false,
     "rare": false
    },
    "ragepowder": {
-    "count": 12810,
-    "share": 0.02135,
+    "count": 12796,
+    "share": 0.021326666666666667,
     "never": false,
     "rare": false
    },
@@ -4647,14 +4647,14 @@
     "rare": false
    },
    "raindance": {
-    "count": 1511,
-    "share": 0.0025183333333333334,
+    "count": 1594,
+    "share": 0.0026566666666666666,
     "never": false,
     "rare": false
    },
    "rapidspin": {
-    "count": 636,
-    "share": 0.00106,
+    "count": 594,
+    "share": 0.00099,
     "never": false,
     "rare": false
    },
@@ -4665,8 +4665,8 @@
     "rare": false
    },
    "recover": {
-    "count": 17651,
-    "share": 0.029418333333333335,
+    "count": 17976,
+    "share": 0.02996,
     "never": false,
     "rare": false
    },
@@ -4677,8 +4677,8 @@
     "rare": false
    },
    "reflect": {
-    "count": 8215,
-    "share": 0.013691666666666666,
+    "count": 8089,
+    "share": 0.013481666666666666,
     "never": false,
     "rare": false
    },
@@ -4701,14 +4701,14 @@
     "rare": false
    },
    "revivalblessing": {
-    "count": 4662,
-    "share": 0.00777,
+    "count": 4536,
+    "share": 0.00756,
     "never": false,
     "rare": false
    },
    "risingvoltage": {
-    "count": 4698,
-    "share": 0.00783,
+    "count": 4844,
+    "share": 0.008073333333333333,
     "never": false,
     "rare": false
    },
@@ -4731,8 +4731,8 @@
     "rare": false
    },
    "rockslide": {
-    "count": 25908,
-    "share": 0.04318,
+    "count": 25771,
+    "share": 0.042951666666666666,
     "never": false,
     "rare": false
    },
@@ -4755,8 +4755,8 @@
     "rare": false
    },
    "roost": {
-    "count": 14486,
-    "share": 0.024143333333333333,
+    "count": 14460,
+    "share": 0.0241,
     "never": false,
     "rare": false
    },
@@ -4767,8 +4767,8 @@
     "rare": false
    },
    "sacredsword": {
-    "count": 3403,
-    "share": 0.005671666666666667,
+    "count": 3343,
+    "share": 0.005571666666666667,
     "never": false,
     "rare": false
    },
@@ -4797,8 +4797,8 @@
     "rare": false
    },
    "scald": {
-    "count": 8186,
-    "share": 0.013643333333333334,
+    "count": 8415,
+    "share": 0.014025,
     "never": false,
     "rare": false
    },
@@ -4815,8 +4815,8 @@
     "rare": false
    },
    "scorchingsands": {
-    "count": 1630,
-    "share": 0.0027166666666666667,
+    "count": 1652,
+    "share": 0.0027533333333333333,
     "never": false,
     "rare": false
    },
@@ -4845,14 +4845,14 @@
     "rare": false
    },
    "shadowball": {
-    "count": 50195,
-    "share": 0.08365833333333333,
+    "count": 49865,
+    "share": 0.08310833333333334,
     "never": false,
     "rare": false
    },
    "shadowclaw": {
-    "count": 1351,
-    "share": 0.0022516666666666666,
+    "count": 1313,
+    "share": 0.0021883333333333334,
     "never": false,
     "rare": false
    },
@@ -4863,14 +4863,14 @@
     "rare": false
    },
    "shadowsneak": {
-    "count": 6515,
-    "share": 0.010858333333333333,
+    "count": 6451,
+    "share": 0.010751666666666666,
     "never": false,
     "rare": false
    },
    "shedtail": {
-    "count": 1487,
-    "share": 0.0024783333333333333,
+    "count": 1515,
+    "share": 0.002525,
     "never": false,
     "rare": false
    },
@@ -4887,8 +4887,8 @@
     "rare": false
    },
    "shellsmash": {
-    "count": 1545,
-    "share": 0.002575,
+    "count": 1527,
+    "share": 0.002545,
     "never": false,
     "rare": false
    },
@@ -4935,8 +4935,8 @@
     "rare": false
    },
    "slackoff": {
-    "count": 4949,
-    "share": 0.008248333333333333,
+    "count": 4975,
+    "share": 0.008291666666666666,
     "never": false,
     "rare": false
    },
@@ -4947,8 +4947,8 @@
     "rare": false
    },
    "sleeppowder": {
-    "count": 5645,
-    "share": 0.009408333333333333,
+    "count": 5606,
+    "share": 0.009343333333333334,
     "never": false,
     "rare": false
    },
@@ -4959,8 +4959,8 @@
     "rare": false
    },
    "sludgebomb": {
-    "count": 20493,
-    "share": 0.034155,
+    "count": 20640,
+    "share": 0.0344,
     "never": false,
     "rare": false
    },
@@ -4989,8 +4989,8 @@
     "rare": false
    },
    "snarl": {
-    "count": 9944,
-    "share": 0.016573333333333332,
+    "count": 9923,
+    "share": 0.016538333333333332,
     "never": false,
     "rare": false
    },
@@ -5025,8 +5025,8 @@
     "rare": false
    },
    "solarbeam": {
-    "count": 7260,
-    "share": 0.0121,
+    "count": 7229,
+    "share": 0.012048333333333333,
     "never": false,
     "rare": false
    },
@@ -5061,14 +5061,14 @@
     "rare": false
    },
    "spikyshield": {
-    "count": 4460,
-    "share": 0.0074333333333333335,
+    "count": 4434,
+    "share": 0.00739,
     "never": false,
     "rare": false
    },
    "spiritbreak": {
-    "count": 6833,
-    "share": 0.011388333333333334,
+    "count": 6683,
+    "share": 0.011138333333333333,
     "never": false,
     "rare": false
    },
@@ -5097,8 +5097,8 @@
     "rare": false
    },
    "stealthrock": {
-    "count": 6843,
-    "share": 0.011405,
+    "count": 6885,
+    "share": 0.011475,
     "never": false,
     "rare": false
    },
@@ -5109,8 +5109,8 @@
     "rare": false
    },
    "steelroller": {
-    "count": 290,
-    "share": 0.00048333333333333334,
+    "count": 284,
+    "share": 0.0004733333333333333,
     "never": false,
     "rare": false
    },
@@ -5121,8 +5121,8 @@
     "rare": false
    },
    "stickyweb": {
-    "count": 4359,
-    "share": 0.007265,
+    "count": 4323,
+    "share": 0.007205,
     "never": false,
     "rare": false
    },
@@ -5133,20 +5133,20 @@
     "rare": false
    },
    "stompingtantrum": {
-    "count": 6556,
-    "share": 0.010926666666666666,
+    "count": 6561,
+    "share": 0.010935,
     "never": false,
     "rare": false
    },
    "stoneaxe": {
-    "count": 5754,
-    "share": 0.00959,
+    "count": 5467,
+    "share": 0.009111666666666667,
     "never": false,
     "rare": false
    },
    "stoneedge": {
-    "count": 2517,
-    "share": 0.004195,
+    "count": 2399,
+    "share": 0.003998333333333333,
     "never": false,
     "rare": false
    },
@@ -5157,14 +5157,14 @@
     "rare": false
    },
    "stormthrow": {
-    "count": 4955,
-    "share": 0.008258333333333333,
+    "count": 4924,
+    "share": 0.008206666666666666,
     "never": false,
     "rare": false
    },
    "strengthsap": {
-    "count": 707,
-    "share": 0.0011783333333333333,
+    "count": 721,
+    "share": 0.0012016666666666666,
     "never": false,
     "rare": false
    },
@@ -5181,8 +5181,8 @@
     "rare": false
    },
    "strugglebug": {
-    "count": 2031,
-    "share": 0.003385,
+    "count": 2080,
+    "share": 0.0034666666666666665,
     "never": false,
     "rare": false
    },
@@ -5205,14 +5205,14 @@
     "rare": false
    },
    "suckerpunch": {
-    "count": 31503,
-    "share": 0.052505,
+    "count": 31377,
+    "share": 0.052295,
     "never": false,
     "rare": false
    },
    "sunnyday": {
-    "count": 316,
-    "share": 0.0005266666666666667,
+    "count": 272,
+    "share": 0.0004533333333333333,
     "never": false,
     "rare": false
    },
@@ -5223,20 +5223,20 @@
     "rare": false
    },
    "superfang": {
-    "count": 324,
-    "share": 0.00054,
+    "count": 298,
+    "share": 0.0004966666666666666,
     "never": false,
     "rare": false
    },
    "superpower": {
-    "count": 4997,
-    "share": 0.008328333333333333,
+    "count": 5055,
+    "share": 0.008425,
     "never": false,
     "rare": false
    },
    "surf": {
-    "count": 295,
-    "share": 0.0004916666666666666,
+    "count": 272,
+    "share": 0.0004533333333333333,
     "never": false,
     "rare": false
    },
@@ -5265,20 +5265,20 @@
     "rare": false
    },
    "switcheroo": {
-    "count": 1569,
-    "share": 0.002615,
+    "count": 1618,
+    "share": 0.0026966666666666667,
     "never": false,
     "rare": false
    },
    "swordsdance": {
-    "count": 20474,
-    "share": 0.03412333333333333,
+    "count": 20712,
+    "share": 0.03452,
     "never": false,
     "rare": false
    },
    "synthesis": {
-    "count": 1484,
-    "share": 0.0024733333333333335,
+    "count": 1508,
+    "share": 0.002513333333333333,
     "never": false,
     "rare": false
    },
@@ -5295,14 +5295,14 @@
     "rare": false
    },
    "tailwind": {
-    "count": 59912,
-    "share": 0.09985333333333334,
+    "count": 60254,
+    "share": 0.10042333333333334,
     "never": false,
     "rare": false
    },
    "taunt": {
-    "count": 8901,
-    "share": 0.014835,
+    "count": 8880,
+    "share": 0.0148,
     "never": false,
     "rare": false
    },
@@ -5325,8 +5325,8 @@
     "rare": false
    },
    "temperflare": {
-    "count": 912,
-    "share": 0.00152,
+    "count": 930,
+    "share": 0.00155,
     "never": false,
     "rare": false
    },
@@ -5349,20 +5349,20 @@
     "rare": false
    },
    "throatchop": {
-    "count": 11115,
-    "share": 0.018525,
+    "count": 11026,
+    "share": 0.018376666666666666,
     "never": false,
     "rare": false
    },
    "thunder": {
-    "count": 602,
-    "share": 0.0010033333333333333,
+    "count": 586,
+    "share": 0.0009766666666666667,
     "never": false,
     "rare": false
    },
    "thunderbolt": {
-    "count": 17783,
-    "share": 0.029638333333333333,
+    "count": 17894,
+    "share": 0.029823333333333334,
     "never": false,
     "rare": false
    },
@@ -5385,8 +5385,8 @@
     "rare": false
    },
    "thunderwave": {
-    "count": 11773,
-    "share": 0.019621666666666666,
+    "count": 11822,
+    "share": 0.019703333333333333,
     "never": false,
     "rare": false
    },
@@ -5397,8 +5397,8 @@
     "rare": false
    },
    "tidyup": {
-    "count": 2413,
-    "share": 0.0040216666666666664,
+    "count": 2309,
+    "share": 0.0038483333333333334,
     "never": false,
     "rare": false
    },
@@ -5421,14 +5421,14 @@
     "rare": false
    },
    "toxic": {
-    "count": 5320,
-    "share": 0.008866666666666667,
+    "count": 5462,
+    "share": 0.009103333333333333,
     "never": false,
     "rare": false
    },
    "toxicspikes": {
-    "count": 1059,
-    "share": 0.001765,
+    "count": 1038,
+    "share": 0.00173,
     "never": false,
     "rare": false
    },
@@ -5457,8 +5457,8 @@
     "rare": false
    },
    "trick": {
-    "count": 11801,
-    "share": 0.019668333333333333,
+    "count": 11641,
+    "share": 0.019401666666666668,
     "never": false,
     "rare": false
    },
@@ -5469,8 +5469,8 @@
     "rare": false
    },
    "trickroom": {
-    "count": 22726,
-    "share": 0.03787666666666667,
+    "count": 22838,
+    "share": 0.03806333333333333,
     "never": false,
     "rare": false
    },
@@ -5481,14 +5481,14 @@
     "rare": false
    },
    "tripleaxel": {
-    "count": 14256,
-    "share": 0.02376,
+    "count": 14425,
+    "share": 0.024041666666666666,
     "never": false,
     "rare": false
    },
    "tropkick": {
-    "count": 2551,
-    "share": 0.004251666666666667,
+    "count": 2614,
+    "share": 0.004356666666666667,
     "never": false,
     "rare": false
    },
@@ -5511,14 +5511,14 @@
     "rare": false
    },
    "uturn": {
-    "count": 23074,
-    "share": 0.03845666666666667,
+    "count": 22802,
+    "share": 0.03800333333333333,
     "never": false,
     "rare": false
    },
    "vacuumwave": {
-    "count": 1914,
-    "share": 0.00319,
+    "count": 1965,
+    "share": 0.003275,
     "never": false,
     "rare": false
    },
@@ -5529,20 +5529,20 @@
     "rare": false
    },
    "voltswitch": {
-    "count": 8215,
-    "share": 0.013691666666666666,
+    "count": 8418,
+    "share": 0.01403,
     "never": false,
     "rare": false
    },
    "volttackle": {
-    "count": 1001,
-    "share": 0.0016683333333333333,
+    "count": 1020,
+    "share": 0.0017,
     "never": false,
     "rare": false
    },
    "waterfall": {
-    "count": 4743,
-    "share": 0.007905,
+    "count": 4966,
+    "share": 0.008276666666666667,
     "never": false,
     "rare": false
    },
@@ -5559,20 +5559,20 @@
     "rare": false
    },
    "waterspout": {
-    "count": 324,
-    "share": 0.00054,
+    "count": 300,
+    "share": 0.0005,
     "never": false,
     "rare": false
    },
    "wavecrash": {
-    "count": 17094,
-    "share": 0.02849,
+    "count": 17103,
+    "share": 0.028505,
     "never": false,
     "rare": false
    },
    "weatherball": {
-    "count": 16084,
-    "share": 0.026806666666666666,
+    "count": 16085,
+    "share": 0.026808333333333333,
     "never": false,
     "rare": false
    },
@@ -5583,14 +5583,14 @@
     "rare": false
    },
    "whirlwind": {
-    "count": 2038,
-    "share": 0.0033966666666666668,
+    "count": 2164,
+    "share": 0.003606666666666667,
     "never": false,
     "rare": false
    },
    "wideguard": {
-    "count": 8996,
-    "share": 0.014993333333333332,
+    "count": 8984,
+    "share": 0.014973333333333333,
     "never": false,
     "rare": false
    },
@@ -5601,8 +5601,8 @@
     "rare": false
    },
    "willowisp": {
-    "count": 24645,
-    "share": 0.041075,
+    "count": 24748,
+    "share": 0.04124666666666667,
     "never": false,
     "rare": false
    },
@@ -5619,8 +5619,8 @@
     "rare": false
    },
    "woodhammer": {
-    "count": 10891,
-    "share": 0.018151666666666667,
+    "count": 10849,
+    "share": 0.018081666666666666,
     "never": false,
     "rare": false
    },
@@ -5637,26 +5637,26 @@
     "rare": false
    },
    "xscissor": {
-    "count": 5754,
-    "share": 0.00959,
+    "count": 5467,
+    "share": 0.009111666666666667,
     "never": false,
     "rare": false
    },
    "yawn": {
-    "count": 2600,
-    "share": 0.004333333333333333,
+    "count": 2608,
+    "share": 0.004346666666666667,
     "never": false,
     "rare": false
    },
    "zapcannon": {
-    "count": 1112,
-    "share": 0.0018533333333333334,
+    "count": 1055,
+    "share": 0.0017583333333333333,
     "never": false,
     "rare": false
    },
    "zenheadbutt": {
-    "count": 4673,
-    "share": 0.007788333333333334,
+    "count": 4783,
+    "share": 0.007971666666666667,
     "never": false,
     "rare": false
    },
@@ -5675,14 +5675,14 @@
     "rare": false
    },
    "absolite": {
-    "count": 763,
-    "share": 0.0012716666666666666,
+    "count": 776,
+    "share": 0.0012933333333333334,
     "never": false,
     "rare": false
    },
    "absolitez": {
-    "count": 1049,
-    "share": 0.0017483333333333333,
+    "count": 1031,
+    "share": 0.0017183333333333334,
     "never": false,
     "rare": false
    },
@@ -5693,8 +5693,8 @@
     "rare": false
    },
    "aerodactylite": {
-    "count": 2234,
-    "share": 0.0037233333333333333,
+    "count": 2137,
+    "share": 0.0035616666666666665,
     "never": false,
     "rare": false
    },
@@ -5705,20 +5705,20 @@
     "rare": false
    },
    "airballoon": {
-    "count": 1578,
-    "share": 0.00263,
+    "count": 1521,
+    "share": 0.002535,
     "never": false,
     "rare": false
    },
    "alakazite": {
-    "count": 1780,
-    "share": 0.0029666666666666665,
+    "count": 1887,
+    "share": 0.003145,
     "never": false,
     "rare": false
    },
    "altarianite": {
-    "count": 1941,
-    "share": 0.003235,
+    "count": 1862,
+    "share": 0.0031033333333333334,
     "never": false,
     "rare": false
    },
@@ -5729,14 +5729,14 @@
     "rare": false
    },
    "aspearberry": {
-    "count": 1,
-    "share": 0.0000016666666666666667,
+    "count": 5,
+    "share": 0.000008333333333333334,
     "never": false,
     "rare": true
    },
    "assaultvest": {
-    "count": 905,
-    "share": 0.0015083333333333333,
+    "count": 913,
+    "share": 0.0015216666666666666,
     "never": false,
     "rare": false
    },
@@ -5747,8 +5747,8 @@
     "rare": false
    },
    "babiriberry": {
-    "count": 343,
-    "share": 0.0005716666666666667,
+    "count": 376,
+    "share": 0.0006266666666666666,
     "never": false,
     "rare": false
    },
@@ -5765,8 +5765,8 @@
     "rare": false
    },
    "baxcalibrite": {
-    "count": 2508,
-    "share": 0.00418,
+    "count": 2396,
+    "share": 0.003993333333333333,
     "never": false,
     "rare": false
    },
@@ -5777,80 +5777,80 @@
     "rare": false
    },
    "bigroot": {
-    "count": 17,
-    "share": 0.000028333333333333332,
+    "count": 9,
+    "share": 0.000015,
     "never": false,
     "rare": true
    },
    "bindingband": {
-    "count": 163,
-    "share": 0.0002716666666666667,
+    "count": 165,
+    "share": 0.000275,
     "never": false,
     "rare": false
    },
    "blackbelt": {
-    "count": 5096,
-    "share": 0.008493333333333334,
+    "count": 5090,
+    "share": 0.008483333333333334,
     "never": false,
     "rare": false
    },
    "blackglasses": {
-    "count": 11531,
-    "share": 0.019218333333333334,
+    "count": 11351,
+    "share": 0.018918333333333332,
     "never": false,
     "rare": false
    },
    "blastoisinite": {
-    "count": 1878,
-    "share": 0.00313,
+    "count": 1841,
+    "share": 0.0030683333333333335,
     "never": false,
     "rare": false
    },
    "blazikenite": {
-    "count": 1823,
-    "share": 0.0030383333333333334,
+    "count": 1854,
+    "share": 0.00309,
     "never": false,
     "rare": false
    },
    "brightpowder": {
-    "count": 859,
-    "share": 0.0014316666666666666,
+    "count": 824,
+    "share": 0.0013733333333333334,
     "never": false,
     "rare": false
    },
    "cameruptite": {
-    "count": 2415,
-    "share": 0.004025,
+    "count": 2363,
+    "share": 0.003938333333333334,
     "never": false,
     "rare": false
    },
    "chandelurite": {
-    "count": 2036,
-    "share": 0.0033933333333333333,
+    "count": 2037,
+    "share": 0.003395,
     "never": false,
     "rare": false
    },
    "charcoal": {
-    "count": 8107,
-    "share": 0.013511666666666667,
+    "count": 8022,
+    "share": 0.01337,
     "never": false,
     "rare": false
    },
    "charizarditex": {
-    "count": 758,
-    "share": 0.0012633333333333333,
+    "count": 738,
+    "share": 0.00123,
     "never": false,
     "rare": false
    },
    "charizarditey": {
-    "count": 1251,
-    "share": 0.002085,
+    "count": 1227,
+    "share": 0.002045,
     "never": false,
     "rare": false
    },
    "chartiberry": {
-    "count": 380,
-    "share": 0.0006333333333333333,
+    "count": 383,
+    "share": 0.0006383333333333333,
     "never": false,
     "rare": false
    },
@@ -5867,14 +5867,14 @@
     "rare": false
    },
    "chestoberry": {
-    "count": 79,
-    "share": 0.00013166666666666668,
+    "count": 70,
+    "share": 0.00011666666666666667,
     "never": false,
     "rare": false
    },
    "chilanberry": {
-    "count": 5,
-    "share": 0.000008333333333333334,
+    "count": 7,
+    "share": 0.000011666666666666666,
     "never": false,
     "rare": true
    },
@@ -5891,38 +5891,38 @@
     "rare": false
    },
    "choicescarf": {
-    "count": 39961,
-    "share": 0.06660166666666667,
+    "count": 39896,
+    "share": 0.06649333333333333,
     "never": false,
     "rare": false
    },
    "choicespecs": {
-    "count": 2173,
-    "share": 0.0036216666666666667,
+    "count": 2049,
+    "share": 0.003415,
     "never": false,
     "rare": false
    },
    "chopleberry": {
-    "count": 13112,
-    "share": 0.021853333333333332,
+    "count": 13100,
+    "share": 0.021833333333333333,
     "never": false,
     "rare": false
    },
    "clefablite": {
-    "count": 1829,
-    "share": 0.0030483333333333335,
+    "count": 1880,
+    "share": 0.0031333333333333335,
     "never": false,
     "rare": false
    },
    "cobaberry": {
-    "count": 286,
-    "share": 0.0004766666666666667,
+    "count": 291,
+    "share": 0.000485,
     "never": false,
     "rare": false
    },
    "colburberry": {
-    "count": 5625,
-    "share": 0.009375,
+    "count": 5829,
+    "share": 0.009715,
     "never": false,
     "rare": false
    },
@@ -5933,14 +5933,14 @@
     "rare": false
    },
    "damprock": {
-    "count": 2818,
-    "share": 0.004696666666666667,
+    "count": 2875,
+    "share": 0.004791666666666666,
     "never": false,
     "rare": false
    },
    "delphoxite": {
-    "count": 2049,
-    "share": 0.003415,
+    "count": 2128,
+    "share": 0.0035466666666666667,
     "never": false,
     "rare": false
    },
@@ -5951,20 +5951,20 @@
     "rare": false
    },
    "dragonfang": {
-    "count": 902,
-    "share": 0.0015033333333333333,
+    "count": 936,
+    "share": 0.00156,
     "never": false,
     "rare": false
    },
    "dragoninite": {
-    "count": 2749,
-    "share": 0.004581666666666667,
+    "count": 2797,
+    "share": 0.004661666666666666,
     "never": false,
     "rare": false
    },
    "drampanite": {
-    "count": 1781,
-    "share": 0.0029683333333333332,
+    "count": 1727,
+    "share": 0.0028783333333333334,
     "never": false,
     "rare": false
    },
@@ -5975,14 +5975,14 @@
     "rare": false
    },
    "ejectbutton": {
-    "count": 880,
-    "share": 0.0014666666666666667,
+    "count": 919,
+    "share": 0.0015316666666666666,
     "never": false,
     "rare": false
    },
    "electricseed": {
-    "count": 1563,
-    "share": 0.002605,
+    "count": 1530,
+    "share": 0.00255,
     "never": false,
     "rare": false
    },
@@ -5993,20 +5993,20 @@
     "rare": false
    },
    "excadrite": {
-    "count": 1914,
-    "share": 0.00319,
+    "count": 1834,
+    "share": 0.0030566666666666667,
     "never": false,
     "rare": false
    },
    "expertbelt": {
-    "count": 4058,
-    "share": 0.006763333333333333,
+    "count": 4145,
+    "share": 0.006908333333333333,
     "never": false,
     "rare": false
    },
    "fairyfeather": {
-    "count": 5687,
-    "share": 0.009478333333333333,
+    "count": 5623,
+    "share": 0.009371666666666667,
     "never": false,
     "rare": false
    },
@@ -6029,56 +6029,56 @@
     "rare": false
    },
    "floettite": {
-    "count": 1921,
-    "share": 0.0032016666666666665,
+    "count": 1830,
+    "share": 0.00305,
     "never": false,
     "rare": false
    },
    "focusband": {
-    "count": 30,
-    "share": 0.00005,
+    "count": 29,
+    "share": 0.000048333333333333334,
     "never": false,
     "rare": true
    },
    "focussash": {
-    "count": 60787,
-    "share": 0.10131166666666666,
+    "count": 60528,
+    "share": 0.10088,
     "never": false,
     "rare": false
    },
    "froslassite": {
-    "count": 1651,
-    "share": 0.0027516666666666666,
+    "count": 1658,
+    "share": 0.0027633333333333334,
     "never": false,
     "rare": false
    },
    "galladite": {
-    "count": 1782,
-    "share": 0.00297,
+    "count": 1861,
+    "share": 0.0031016666666666666,
     "never": false,
     "rare": false
    },
    "garchompite": {
-    "count": 1049,
-    "share": 0.0017483333333333333,
+    "count": 1057,
+    "share": 0.0017616666666666666,
     "never": false,
     "rare": false
    },
    "garchompitez": {
-    "count": 816,
-    "share": 0.00136,
+    "count": 806,
+    "share": 0.0013433333333333333,
     "never": false,
     "rare": false
    },
    "gardevoirite": {
-    "count": 2726,
-    "share": 0.004543333333333333,
+    "count": 2799,
+    "share": 0.004665,
     "never": false,
     "rare": false
    },
    "gengarite": {
-    "count": 2122,
-    "share": 0.0035366666666666667,
+    "count": 2164,
+    "share": 0.003606666666666667,
     "never": false,
     "rare": false
    },
@@ -6089,14 +6089,14 @@
     "rare": false
    },
    "glimmoranite": {
-    "count": 2061,
-    "share": 0.003435,
+    "count": 2108,
+    "share": 0.003513333333333333,
     "never": false,
     "rare": false
    },
    "golisopite": {
-    "count": 1888,
-    "share": 0.0031466666666666665,
+    "count": 1792,
+    "share": 0.0029866666666666665,
     "never": false,
     "rare": false
    },
@@ -6107,8 +6107,8 @@
     "rare": false
    },
    "grassyseed": {
-    "count": 4189,
-    "share": 0.006981666666666666,
+    "count": 4332,
+    "share": 0.00722,
     "never": false,
     "rare": false
    },
@@ -6119,20 +6119,20 @@
     "rare": false
    },
    "gyaradosite": {
-    "count": 1710,
-    "share": 0.00285,
-    "never": false,
-    "rare": false
-   },
-   "habanberry": {
     "count": 1822,
     "share": 0.0030366666666666667,
     "never": false,
     "rare": false
    },
+   "habanberry": {
+    "count": 1842,
+    "share": 0.00307,
+    "never": false,
+    "rare": false
+   },
    "hardstone": {
-    "count": 68,
-    "share": 0.00011333333333333333,
+    "count": 75,
+    "share": 0.000125,
     "never": false,
     "rare": false
    },
@@ -6149,8 +6149,8 @@
     "rare": false
    },
    "heatrock": {
-    "count": 377,
-    "share": 0.0006283333333333333,
+    "count": 405,
+    "share": 0.000675,
     "never": false,
     "rare": false
    },
@@ -6173,32 +6173,32 @@
     "rare": false
    },
    "ironball": {
-    "count": 683,
-    "share": 0.0011383333333333334,
+    "count": 607,
+    "share": 0.0010116666666666666,
     "never": false,
     "rare": false
    },
    "kangaskhanite": {
-    "count": 1879,
-    "share": 0.0031316666666666667,
+    "count": 1898,
+    "share": 0.0031633333333333335,
     "never": false,
     "rare": false
    },
    "kasibberry": {
-    "count": 2278,
-    "share": 0.0037966666666666665,
+    "count": 2290,
+    "share": 0.0038166666666666666,
     "never": false,
     "rare": false
    },
    "kebiaberry": {
-    "count": 182,
-    "share": 0.00030333333333333335,
+    "count": 194,
+    "share": 0.00032333333333333335,
     "never": false,
     "rare": false
    },
    "kingsrock": {
-    "count": 194,
-    "share": 0.00032333333333333335,
+    "count": 186,
+    "share": 0.00031,
     "never": false,
     "rare": false
    },
@@ -6215,26 +6215,26 @@
     "rare": false
    },
    "leek": {
-    "count": 5106,
-    "share": 0.00851,
+    "count": 5010,
+    "share": 0.00835,
     "never": false,
     "rare": false
    },
    "leftovers": {
-    "count": 57771,
-    "share": 0.096285,
+    "count": 57744,
+    "share": 0.09624,
     "never": false,
     "rare": false
    },
    "leppaberry": {
-    "count": 1190,
-    "share": 0.0019833333333333335,
+    "count": 1145,
+    "share": 0.0019083333333333333,
     "never": false,
     "rare": false
    },
    "lifeorb": {
-    "count": 81890,
-    "share": 0.13648333333333335,
+    "count": 81808,
+    "share": 0.13634666666666667,
     "never": false,
     "rare": false
    },
@@ -6245,44 +6245,44 @@
     "rare": false
    },
    "lightclay": {
-    "count": 12809,
-    "share": 0.021348333333333334,
+    "count": 12783,
+    "share": 0.021305,
     "never": false,
     "rare": false
    },
    "lopunnite": {
-    "count": 1843,
-    "share": 0.0030716666666666666,
+    "count": 1846,
+    "share": 0.003076666666666667,
     "never": false,
     "rare": false
    },
    "lucarionite": {
-    "count": 1055,
-    "share": 0.0017583333333333333,
+    "count": 1059,
+    "share": 0.001765,
     "never": false,
     "rare": false
    },
    "lucarionitez": {
-    "count": 1031,
-    "share": 0.0017183333333333334,
+    "count": 1066,
+    "share": 0.0017766666666666666,
     "never": false,
     "rare": false
    },
    "lumberry": {
-    "count": 4454,
-    "share": 0.007423333333333333,
+    "count": 4390,
+    "share": 0.007316666666666667,
     "never": false,
     "rare": false
    },
    "magnet": {
-    "count": 1393,
-    "share": 0.0023216666666666668,
+    "count": 1428,
+    "share": 0.00238,
     "never": false,
     "rare": false
    },
    "malamarite": {
-    "count": 1781,
-    "share": 0.0029683333333333332,
+    "count": 1835,
+    "share": 0.0030583333333333335,
     "never": false,
     "rare": false
    },
@@ -6293,8 +6293,8 @@
     "rare": false
    },
    "mawilite": {
-    "count": 2115,
-    "share": 0.003525,
+    "count": 2157,
+    "share": 0.003595,
     "never": false,
     "rare": false
    },
@@ -6305,44 +6305,44 @@
     "rare": false
    },
    "meganiumite": {
-    "count": 2079,
-    "share": 0.003465,
+    "count": 2217,
+    "share": 0.003695,
     "never": false,
     "rare": false
    },
    "mentalherb": {
-    "count": 2220,
-    "share": 0.0037,
+    "count": 2255,
+    "share": 0.003758333333333333,
     "never": false,
     "rare": false
    },
    "meowsticite": {
-    "count": 1826,
-    "share": 0.0030433333333333332,
+    "count": 1906,
+    "share": 0.0031766666666666666,
     "never": false,
     "rare": false
    },
    "metagrossite": {
-    "count": 2034,
-    "share": 0.00339,
+    "count": 2109,
+    "share": 0.003515,
     "never": false,
     "rare": false
    },
    "metalcoat": {
-    "count": 695,
-    "share": 0.0011583333333333333,
+    "count": 652,
+    "share": 0.0010866666666666668,
     "never": false,
     "rare": false
    },
    "metronome": {
-    "count": 63,
-    "share": 0.000105,
+    "count": 97,
+    "share": 0.00016166666666666668,
     "never": false,
     "rare": false
    },
    "miracleseed": {
-    "count": 11006,
-    "share": 0.018343333333333333,
+    "count": 10953,
+    "share": 0.018255,
     "never": false,
     "rare": false
    },
@@ -6353,8 +6353,8 @@
     "rare": false
    },
    "mistyseed": {
-    "count": 13,
-    "share": 0.000021666666666666667,
+    "count": 20,
+    "share": 0.000033333333333333335,
     "never": false,
     "rare": true
    },
@@ -6365,44 +6365,44 @@
     "rare": false
    },
    "mysticwater": {
-    "count": 9162,
-    "share": 0.01527,
+    "count": 8935,
+    "share": 0.014891666666666666,
     "never": false,
     "rare": false
    },
    "nevermeltice": {
-    "count": 385,
-    "share": 0.0006416666666666667,
+    "count": 365,
+    "share": 0.0006083333333333333,
     "never": false,
     "rare": false
    },
    "normalgem": {
-    "count": 109,
-    "share": 0.00018166666666666667,
+    "count": 131,
+    "share": 0.00021833333333333335,
     "never": false,
     "rare": false
    },
    "occaberry": {
-    "count": 2306,
-    "share": 0.003843333333333333,
+    "count": 2383,
+    "share": 0.003971666666666667,
     "never": false,
     "rare": false
    },
    "oranberry": {
-    "count": 5,
-    "share": 0.000008333333333333334,
+    "count": 6,
+    "share": 0.00001,
     "never": false,
     "rare": true
    },
    "passhoberry": {
-    "count": 3013,
-    "share": 0.0050216666666666665,
+    "count": 2901,
+    "share": 0.004835,
     "never": false,
     "rare": false
    },
    "payapaberry": {
-    "count": 79,
-    "share": 0.00013166666666666668,
+    "count": 102,
+    "share": 0.00017,
     "never": false,
     "rare": false
    },
@@ -6413,8 +6413,8 @@
     "rare": false
    },
    "persimberry": {
-    "count": 9,
-    "share": 0.000015,
+    "count": 13,
+    "share": 0.000021666666666666667,
     "never": false,
     "rare": true
    },
@@ -6431,92 +6431,92 @@
     "rare": false
    },
    "poisonbarb": {
-    "count": 18,
-    "share": 0.00003,
+    "count": 15,
+    "share": 0.000025,
     "never": false,
     "rare": true
    },
    "psychicseed": {
-    "count": 5702,
-    "share": 0.009503333333333334,
+    "count": 5463,
+    "share": 0.009105,
     "never": false,
     "rare": false
    },
    "pyroarite": {
-    "count": 1820,
-    "share": 0.003033333333333333,
+    "count": 1829,
+    "share": 0.0030483333333333335,
     "never": false,
     "rare": false
    },
    "quickclaw": {
-    "count": 283,
-    "share": 0.0004716666666666667,
+    "count": 249,
+    "share": 0.000415,
     "never": false,
     "rare": false
    },
    "raichunitex": {
-    "count": 1001,
-    "share": 0.0016683333333333333,
+    "count": 1020,
+    "share": 0.0017,
     "never": false,
     "rare": false
    },
    "raichunitey": {
-    "count": 1112,
-    "share": 0.0018533333333333334,
+    "count": 1055,
+    "share": 0.0017583333333333333,
     "never": false,
     "rare": false
    },
    "rawstberry": {
-    "count": 4,
-    "share": 0.000006666666666666667,
+    "count": 2,
+    "share": 0.0000033333333333333333,
     "never": false,
     "rare": true
    },
    "redcard": {
-    "count": 422,
-    "share": 0.0007033333333333334,
+    "count": 424,
+    "share": 0.0007066666666666666,
     "never": false,
     "rare": false
    },
    "rindoberry": {
-    "count": 831,
-    "share": 0.001385,
+    "count": 860,
+    "share": 0.0014333333333333333,
     "never": false,
     "rare": false
    },
    "rockyhelmet": {
-    "count": 15464,
-    "share": 0.025773333333333332,
+    "count": 15645,
+    "share": 0.026075,
     "never": false,
     "rare": false
    },
    "roseliberry": {
-    "count": 1331,
-    "share": 0.0022183333333333334,
+    "count": 1320,
+    "share": 0.0022,
     "never": false,
     "rare": false
    },
    "sablenite": {
-    "count": 2126,
-    "share": 0.0035433333333333332,
+    "count": 2101,
+    "share": 0.003501666666666667,
     "never": false,
     "rare": false
    },
    "salamencite": {
-    "count": 2448,
-    "share": 0.00408,
+    "count": 2397,
+    "share": 0.003995,
     "never": false,
     "rare": false
    },
    "sceptilite": {
-    "count": 1766,
-    "share": 0.0029433333333333334,
+    "count": 1836,
+    "share": 0.00306,
     "never": false,
     "rare": false
    },
    "scizorite": {
-    "count": 1863,
-    "share": 0.003105,
+    "count": 1853,
+    "share": 0.003088333333333333,
     "never": false,
     "rare": false
    },
@@ -6527,26 +6527,26 @@
     "rare": false
    },
    "scopelens": {
-    "count": 1322,
-    "share": 0.002203333333333333,
+    "count": 1305,
+    "share": 0.002175,
     "never": false,
     "rare": false
    },
    "scovillainite": {
-    "count": 1539,
-    "share": 0.002565,
+    "count": 1486,
+    "share": 0.0024766666666666665,
     "never": false,
     "rare": false
    },
    "scraftinite": {
-    "count": 1509,
-    "share": 0.002515,
+    "count": 1416,
+    "share": 0.00236,
     "never": false,
     "rare": false
    },
    "sharpbeak": {
-    "count": 1777,
-    "share": 0.0029616666666666667,
+    "count": 1880,
+    "share": 0.0031333333333333335,
     "never": false,
     "rare": false
    },
@@ -6563,32 +6563,32 @@
     "rare": true
    },
    "shellbell": {
-    "count": 503,
-    "share": 0.0008383333333333333,
+    "count": 496,
+    "share": 0.0008266666666666666,
     "never": false,
     "rare": false
    },
    "shucaberry": {
-    "count": 578,
-    "share": 0.0009633333333333333,
+    "count": 592,
+    "share": 0.0009866666666666667,
     "never": false,
     "rare": false
    },
    "silkscarf": {
-    "count": 2581,
-    "share": 0.004301666666666666,
+    "count": 2503,
+    "share": 0.004171666666666666,
     "never": false,
     "rare": false
    },
    "silverpowder": {
-    "count": 198,
-    "share": 0.00033,
+    "count": 225,
+    "share": 0.000375,
     "never": false,
     "rare": false
    },
    "sitrusberry": {
-    "count": 83166,
-    "share": 0.13861,
+    "count": 83271,
+    "share": 0.138785,
     "never": false,
     "rare": false
    },
@@ -6605,32 +6605,32 @@
     "rare": false
    },
    "smoothrock": {
-    "count": 129,
-    "share": 0.000215,
+    "count": 131,
+    "share": 0.00021833333333333335,
     "never": false,
     "rare": false
    },
    "softsand": {
-    "count": 393,
-    "share": 0.000655,
+    "count": 392,
+    "share": 0.0006533333333333333,
     "never": false,
     "rare": false
    },
    "spelltag": {
-    "count": 896,
-    "share": 0.0014933333333333333,
+    "count": 886,
+    "share": 0.0014766666666666667,
     "never": false,
     "rare": false
    },
    "staraptite": {
-    "count": 1834,
-    "share": 0.0030566666666666667,
+    "count": 1817,
+    "share": 0.0030283333333333334,
     "never": false,
     "rare": false
    },
    "starminite": {
-    "count": 1814,
-    "share": 0.003023333333333333,
+    "count": 1794,
+    "share": 0.00299,
     "never": false,
     "rare": false
    },
@@ -6641,16 +6641,16 @@
     "rare": false
    },
    "swampertite": {
-    "count": 1805,
-    "share": 0.0030083333333333333,
+    "count": 1898,
+    "share": 0.0031633333333333335,
     "never": false,
     "rare": false
    },
    "tangaberry": {
-    "count": 65,
-    "share": 0.00010833333333333333,
+    "count": 56,
+    "share": 0.00009333333333333333,
     "never": false,
-    "rare": false
+    "rare": true
    },
    "tatsugirinite": {
     "count": 0,
@@ -6659,32 +6659,32 @@
     "rare": false
    },
    "terrainextender": {
-    "count": 398,
-    "share": 0.0006633333333333334,
+    "count": 440,
+    "share": 0.0007333333333333333,
     "never": false,
     "rare": false
    },
    "toxicorb": {
-    "count": 590,
-    "share": 0.0009833333333333332,
+    "count": 594,
+    "share": 0.00099,
     "never": false,
     "rare": false
    },
    "twistedspoon": {
-    "count": 793,
-    "share": 0.0013216666666666667,
+    "count": 816,
+    "share": 0.00136,
     "never": false,
     "rare": false
    },
    "tyranitarite": {
-    "count": 1636,
-    "share": 0.0027266666666666667,
+    "count": 1592,
+    "share": 0.0026533333333333335,
     "never": false,
     "rare": false
    },
    "venusaurite": {
-    "count": 1505,
-    "share": 0.0025083333333333333,
+    "count": 1516,
+    "share": 0.0025266666666666666,
     "never": false,
     "rare": false
    },
@@ -6695,8 +6695,8 @@
     "rare": false
    },
    "wacanberry": {
-    "count": 199,
-    "share": 0.0003316666666666667,
+    "count": 183,
+    "share": 0.000305,
     "never": false,
     "rare": false
    },
@@ -6707,40 +6707,40 @@
     "rare": false
    },
    "whiteherb": {
-    "count": 8474,
-    "share": 0.014123333333333333,
+    "count": 8658,
+    "share": 0.01443,
     "never": false,
     "rare": false
    },
    "widelens": {
-    "count": 12809,
-    "share": 0.021348333333333334,
+    "count": 13081,
+    "share": 0.021801666666666667,
     "never": false,
     "rare": false
    },
    "wiseglasses": {
-    "count": 652,
-    "share": 0.0010866666666666668,
+    "count": 664,
+    "share": 0.0011066666666666666,
     "never": false,
     "rare": false
    },
    "yacheberry": {
-    "count": 1733,
-    "share": 0.0028883333333333335,
+    "count": 1823,
+    "share": 0.0030383333333333334,
     "never": false,
     "rare": false
    },
    "zoomlens": {
-    "count": 107,
-    "share": 0.00017833333333333332,
+    "count": 113,
+    "share": 0.00018833333333333332,
     "never": false,
     "rare": false
    }
   },
   "abilities": {
    "adaptability": {
-    "count": 9984,
-    "share": 0.01664,
+    "count": 9747,
+    "share": 0.016245,
     "never": false,
     "rare": false
    },
@@ -6775,8 +6775,8 @@
     "rare": false
    },
    "armortail": {
-    "count": 7392,
-    "share": 0.01232,
+    "count": 7527,
+    "share": 0.012545,
     "never": false,
     "rare": false
    },
@@ -6805,8 +6805,8 @@
     "rare": false
    },
    "berserk": {
-    "count": 4528,
-    "share": 0.007546666666666667,
+    "count": 4558,
+    "share": 0.0075966666666666665,
     "never": false,
     "rare": false
    },
@@ -6817,14 +6817,14 @@
     "rare": false
    },
    "blaze": {
-    "count": 13245,
-    "share": 0.022075,
+    "count": 13350,
+    "share": 0.02225,
     "never": false,
     "rare": false
    },
    "bulletproof": {
-    "count": 3233,
-    "share": 0.0053883333333333335,
+    "count": 3246,
+    "share": 0.00541,
     "never": false,
     "rare": false
    },
@@ -6835,14 +6835,14 @@
     "rare": false
    },
    "chlorophyll": {
-    "count": 7603,
-    "share": 0.012671666666666666,
+    "count": 7453,
+    "share": 0.012421666666666666,
     "never": false,
     "rare": false
    },
    "clearbody": {
-    "count": 11005,
-    "share": 0.018341666666666666,
+    "count": 11036,
+    "share": 0.018393333333333334,
     "never": false,
     "rare": false
    },
@@ -6865,20 +6865,20 @@
     "rare": false
    },
    "competitive": {
-    "count": 12275,
-    "share": 0.020458333333333332,
+    "count": 12531,
+    "share": 0.020885,
     "never": false,
     "rare": false
    },
    "compoundeyes": {
-    "count": 4473,
-    "share": 0.007455,
+    "count": 4437,
+    "share": 0.007395,
     "never": false,
     "rare": false
    },
    "contrary": {
-    "count": 4570,
-    "share": 0.0076166666666666666,
+    "count": 4639,
+    "share": 0.007731666666666667,
     "never": false,
     "rare": false
    },
@@ -6907,8 +6907,8 @@
     "rare": false
    },
    "cursedbody": {
-    "count": 8654,
-    "share": 0.014423333333333333,
+    "count": 8915,
+    "share": 0.014858333333333333,
     "never": false,
     "rare": false
    },
@@ -6919,14 +6919,14 @@
     "rare": false
    },
    "damp": {
-    "count": 1511,
-    "share": 0.0025183333333333334,
+    "count": 1594,
+    "share": 0.0026566666666666666,
     "never": false,
     "rare": false
    },
    "defiant": {
-    "count": 28094,
-    "share": 0.046823333333333335,
+    "count": 27709,
+    "share": 0.04618166666666667,
     "never": false,
     "rare": false
    },
@@ -6955,14 +6955,14 @@
     "rare": false
    },
    "drizzle": {
-    "count": 11448,
-    "share": 0.01908,
+    "count": 11393,
+    "share": 0.018988333333333333,
     "never": false,
     "rare": false
    },
    "drought": {
-    "count": 7818,
-    "share": 0.01303,
+    "count": 7651,
+    "share": 0.012751666666666666,
     "never": false,
     "rare": false
    },
@@ -6997,8 +6997,8 @@
     "rare": false
    },
    "electricsurge": {
-    "count": 4428,
-    "share": 0.00738,
+    "count": 4559,
+    "share": 0.007598333333333334,
     "never": false,
     "rare": false
    },
@@ -7009,8 +7009,8 @@
     "rare": false
    },
    "emergencyexit": {
-    "count": 4561,
-    "share": 0.007601666666666666,
+    "count": 4551,
+    "share": 0.007585,
     "never": false,
     "rare": false
    },
@@ -7033,20 +7033,20 @@
     "rare": false
    },
    "flamebody": {
-    "count": 5302,
-    "share": 0.008836666666666666,
+    "count": 5465,
+    "share": 0.009108333333333333,
     "never": false,
     "rare": false
    },
    "flashfire": {
-    "count": 7882,
-    "share": 0.013136666666666666,
+    "count": 7906,
+    "share": 0.013176666666666666,
     "never": false,
     "rare": false
    },
    "flowerveil": {
-    "count": 5185,
-    "share": 0.008641666666666667,
+    "count": 4963,
+    "share": 0.008271666666666667,
     "never": false,
     "rare": false
    },
@@ -7087,8 +7087,8 @@
     "rare": false
    },
    "galewings": {
-    "count": 4667,
-    "share": 0.007778333333333333,
+    "count": 4697,
+    "share": 0.007828333333333333,
     "never": false,
     "rare": false
    },
@@ -7099,8 +7099,8 @@
     "rare": false
    },
    "goodasgold": {
-    "count": 14640,
-    "share": 0.0244,
+    "count": 14599,
+    "share": 0.024331666666666668,
     "never": false,
     "rare": false
    },
@@ -7117,8 +7117,8 @@
     "rare": false
    },
    "grassysurge": {
-    "count": 10891,
-    "share": 0.018151666666666667,
+    "count": 10849,
+    "share": 0.018081666666666666,
     "never": false,
     "rare": false
    },
@@ -7159,8 +7159,8 @@
     "rare": false
    },
    "hospitality": {
-    "count": 9080,
-    "share": 0.015133333333333334,
+    "count": 9150,
+    "share": 0.01525,
     "never": false,
     "rare": false
    },
@@ -7189,8 +7189,8 @@
     "rare": false
    },
    "hypercutter": {
-    "count": 4496,
-    "share": 0.007493333333333334,
+    "count": 4442,
+    "share": 0.007403333333333333,
     "never": false,
     "rare": false
    },
@@ -7207,8 +7207,8 @@
     "rare": false
    },
    "illusion": {
-    "count": 3943,
-    "share": 0.006571666666666667,
+    "count": 3909,
+    "share": 0.006515,
     "never": false,
     "rare": false
    },
@@ -7225,8 +7225,8 @@
     "rare": false
    },
    "infiltrator": {
-    "count": 3848,
-    "share": 0.006413333333333333,
+    "count": 3714,
+    "share": 0.00619,
     "never": false,
     "rare": false
    },
@@ -7237,8 +7237,8 @@
     "rare": false
    },
    "innerfocus": {
-    "count": 7424,
-    "share": 0.012373333333333333,
+    "count": 7513,
+    "share": 0.012521666666666667,
     "never": false,
     "rare": false
    },
@@ -7249,20 +7249,20 @@
     "rare": false
    },
    "intimidate": {
-    "count": 57110,
-    "share": 0.09518333333333333,
+    "count": 57071,
+    "share": 0.09511833333333333,
     "never": false,
     "rare": false
    },
    "ironfist": {
-    "count": 5280,
-    "share": 0.0088,
+    "count": 5144,
+    "share": 0.008573333333333334,
     "never": false,
     "rare": false
    },
    "justified": {
-    "count": 5979,
-    "share": 0.009965,
+    "count": 6058,
+    "share": 0.010096666666666667,
     "never": false,
     "rare": false
    },
@@ -7273,20 +7273,20 @@
     "rare": false
    },
    "klutz": {
-    "count": 1569,
-    "share": 0.002615,
+    "count": 1618,
+    "share": 0.0026966666666666667,
     "never": false,
     "rare": false
    },
    "leafguard": {
-    "count": 1484,
-    "share": 0.0024733333333333335,
+    "count": 1583,
+    "share": 0.0026383333333333332,
     "never": false,
     "rare": false
    },
    "levitate": {
-    "count": 16079,
-    "share": 0.026798333333333334,
+    "count": 16225,
+    "share": 0.027041666666666665,
     "never": false,
     "rare": false
    },
@@ -7297,20 +7297,20 @@
     "rare": false
    },
    "lightmetal": {
-    "count": 1516,
-    "share": 0.0025266666666666666,
+    "count": 1532,
+    "share": 0.0025533333333333332,
     "never": false,
     "rare": false
    },
    "lightningrod": {
-    "count": 4990,
-    "share": 0.008316666666666667,
+    "count": 4934,
+    "share": 0.008223333333333332,
     "never": false,
     "rare": false
    },
    "limber": {
-    "count": 3464,
-    "share": 0.0057733333333333334,
+    "count": 3421,
+    "share": 0.0057016666666666665,
     "never": false,
     "rare": false
    },
@@ -7321,8 +7321,8 @@
     "rare": false
    },
    "liquidvoice": {
-    "count": 4706,
-    "share": 0.007843333333333334,
+    "count": 4745,
+    "share": 0.007908333333333333,
     "never": false,
     "rare": false
    },
@@ -7333,14 +7333,14 @@
     "rare": false
    },
    "magicbounce": {
-    "count": 7078,
-    "share": 0.011796666666666667,
+    "count": 7087,
+    "share": 0.011811666666666666,
     "never": false,
     "rare": false
    },
    "magicguard": {
-    "count": 6367,
-    "share": 0.010611666666666667,
+    "count": 6385,
+    "share": 0.010641666666666667,
     "never": false,
     "rare": false
    },
@@ -7351,8 +7351,8 @@
     "rare": false
    },
    "magmaarmor": {
-    "count": 582,
-    "share": 0.00097,
+    "count": 587,
+    "share": 0.0009783333333333332,
     "never": false,
     "rare": false
    },
@@ -7393,14 +7393,14 @@
     "rare": false
    },
    "mirrorarmor": {
-    "count": 7000,
-    "share": 0.011666666666666667,
+    "count": 6846,
+    "share": 0.01141,
     "never": false,
     "rare": false
    },
    "moldbreaker": {
-    "count": 4655,
-    "share": 0.007758333333333333,
+    "count": 4744,
+    "share": 0.007906666666666666,
     "never": false,
     "rare": false
    },
@@ -7423,8 +7423,8 @@
     "rare": false
    },
    "multiscale": {
-    "count": 5993,
-    "share": 0.009988333333333333,
+    "count": 6083,
+    "share": 0.010138333333333333,
     "never": false,
     "rare": false
    },
@@ -7435,8 +7435,8 @@
     "rare": false
    },
    "naturalcure": {
-    "count": 8832,
-    "share": 0.01472,
+    "count": 8932,
+    "share": 0.014886666666666666,
     "never": false,
     "rare": false
    },
@@ -7465,8 +7465,8 @@
     "rare": false
    },
    "overgrow": {
-    "count": 11011,
-    "share": 0.018351666666666665,
+    "count": 11054,
+    "share": 0.018423333333333333,
     "never": false,
     "rare": false
    },
@@ -7483,8 +7483,8 @@
     "rare": false
    },
    "pickpocket": {
-    "count": 4134,
-    "share": 0.00689,
+    "count": 4103,
+    "share": 0.006838333333333333,
     "never": false,
     "rare": false
    },
@@ -7501,8 +7501,8 @@
     "rare": false
    },
    "pixilate": {
-    "count": 6076,
-    "share": 0.010126666666666667,
+    "count": 6041,
+    "share": 0.010068333333333334,
     "never": false,
     "rare": false
    },
@@ -7513,8 +7513,8 @@
     "rare": false
    },
    "poisonheal": {
-    "count": 590,
-    "share": 0.0009833333333333332,
+    "count": 594,
+    "share": 0.00099,
     "never": false,
     "rare": false
    },
@@ -7525,38 +7525,38 @@
     "rare": false
    },
    "poisontouch": {
-    "count": 2723,
-    "share": 0.0045383333333333335,
+    "count": 2701,
+    "share": 0.004501666666666667,
     "never": false,
     "rare": false
    },
    "prankster": {
-    "count": 27555,
-    "share": 0.045925,
+    "count": 27594,
+    "share": 0.04599,
     "never": false,
     "rare": false
    },
    "pressure": {
-    "count": 3692,
-    "share": 0.006153333333333334,
+    "count": 3648,
+    "share": 0.00608,
     "never": false,
     "rare": false
    },
    "protean": {
-    "count": 2421,
-    "share": 0.004035,
+    "count": 2406,
+    "share": 0.00401,
     "never": false,
     "rare": false
    },
    "psychicsurge": {
-    "count": 10632,
-    "share": 0.01772,
+    "count": 10653,
+    "share": 0.017755,
     "never": false,
     "rare": false
    },
    "punkrock": {
-    "count": 4684,
-    "share": 0.007806666666666667,
+    "count": 4813,
+    "share": 0.008021666666666667,
     "never": false,
     "rare": false
    },
@@ -7573,8 +7573,8 @@
     "rare": false
    },
    "queenlymajesty": {
-    "count": 4775,
-    "share": 0.007958333333333333,
+    "count": 4928,
+    "share": 0.008213333333333333,
     "never": false,
     "rare": false
    },
@@ -7591,8 +7591,8 @@
     "rare": false
    },
    "raindish": {
-    "count": 1554,
-    "share": 0.00259,
+    "count": 1541,
+    "share": 0.0025683333333333335,
     "never": false,
     "rare": false
    },
@@ -7621,8 +7621,8 @@
     "rare": false
    },
    "regenerator": {
-    "count": 5608,
-    "share": 0.009346666666666666,
+    "count": 5758,
+    "share": 0.009596666666666667,
     "never": false,
     "rare": false
    },
@@ -7633,20 +7633,20 @@
     "rare": false
    },
    "rivalry": {
-    "count": 301,
-    "share": 0.0005016666666666666,
+    "count": 307,
+    "share": 0.0005116666666666667,
     "never": false,
     "rare": false
    },
    "rockhead": {
-    "count": 603,
-    "share": 0.001005,
+    "count": 567,
+    "share": 0.000945,
     "never": false,
     "rare": false
    },
    "roughskin": {
-    "count": 7537,
-    "share": 0.012561666666666667,
+    "count": 7565,
+    "share": 0.012608333333333333,
     "never": false,
     "rare": false
    },
@@ -7663,8 +7663,8 @@
     "rare": false
    },
    "sandrush": {
-    "count": 1913,
-    "share": 0.0031883333333333334,
+    "count": 1827,
+    "share": 0.003045,
     "never": false,
     "rare": false
    },
@@ -7675,14 +7675,14 @@
     "rare": false
    },
    "sandstream": {
-    "count": 10471,
-    "share": 0.017451666666666667,
+    "count": 10406,
+    "share": 0.017343333333333332,
     "never": false,
     "rare": false
    },
    "sandveil": {
-    "count": 586,
-    "share": 0.0009766666666666667,
+    "count": 566,
+    "share": 0.0009433333333333334,
     "never": false,
     "rare": false
    },
@@ -7693,8 +7693,8 @@
     "rare": false
    },
    "scrappy": {
-    "count": 9884,
-    "share": 0.016473333333333333,
+    "count": 9712,
+    "share": 0.016186666666666665,
     "never": false,
     "rare": false
    },
@@ -7717,8 +7717,8 @@
     "rare": false
    },
    "sharpness": {
-    "count": 9157,
-    "share": 0.015261666666666666,
+    "count": 8810,
+    "share": 0.014683333333333333,
     "never": false,
     "rare": false
    },
@@ -7777,32 +7777,32 @@
     "rare": false
    },
    "snowcloak": {
-    "count": 639,
-    "share": 0.001065,
+    "count": 614,
+    "share": 0.0010233333333333333,
     "never": false,
     "rare": false
    },
    "snowwarning": {
-    "count": 4916,
-    "share": 0.008193333333333334,
+    "count": 4967,
+    "share": 0.008278333333333334,
     "never": false,
     "rare": false
    },
    "solarpower": {
-    "count": 329,
-    "share": 0.0005483333333333333,
+    "count": 313,
+    "share": 0.0005216666666666667,
     "never": false,
     "rare": false
    },
    "solidrock": {
-    "count": 4429,
-    "share": 0.007381666666666667,
+    "count": 4368,
+    "share": 0.00728,
     "never": false,
     "rare": false
    },
    "soundproof": {
-    "count": 1991,
-    "share": 0.0033183333333333333,
+    "count": 1925,
+    "share": 0.0032083333333333334,
     "never": false,
     "rare": false
    },
@@ -7813,8 +7813,8 @@
     "rare": false
    },
    "speedboost": {
-    "count": 9122,
-    "share": 0.015203333333333333,
+    "count": 9038,
+    "share": 0.015063333333333333,
     "never": false,
     "rare": false
    },
@@ -7843,20 +7843,20 @@
     "rare": false
    },
    "stamina": {
-    "count": 10483,
-    "share": 0.017471666666666667,
+    "count": 10474,
+    "share": 0.017456666666666665,
     "never": false,
     "rare": false
    },
    "stancechange": {
-    "count": 4570,
-    "share": 0.0076166666666666666,
+    "count": 4535,
+    "share": 0.007558333333333334,
     "never": false,
     "rare": false
    },
    "static": {
-    "count": 570,
-    "share": 0.00095,
+    "count": 601,
+    "share": 0.0010016666666666668,
     "never": false,
     "rare": false
    },
@@ -7921,8 +7921,8 @@
     "rare": false
    },
    "supremeoverlord": {
-    "count": 307,
-    "share": 0.0005116666666666667,
+    "count": 302,
+    "share": 0.0005033333333333333,
     "never": false,
     "rare": false
    },
@@ -7933,8 +7933,8 @@
     "rare": false
    },
    "swarm": {
-    "count": 297,
-    "share": 0.000495,
+    "count": 311,
+    "share": 0.0005183333333333333,
     "never": false,
     "rare": false
    },
@@ -7945,8 +7945,8 @@
     "rare": false
    },
    "swiftswim": {
-    "count": 1480,
-    "share": 0.0024666666666666665,
+    "count": 1482,
+    "share": 0.00247,
     "never": false,
     "rare": false
    },
@@ -7957,8 +7957,8 @@
     "rare": false
    },
    "synchronize": {
-    "count": 1220,
-    "share": 0.002033333333333333,
+    "count": 1262,
+    "share": 0.0021033333333333334,
     "never": false,
     "rare": false
    },
@@ -7969,8 +7969,8 @@
     "rare": false
    },
    "technician": {
-    "count": 13705,
-    "share": 0.022841666666666666,
+    "count": 13674,
+    "share": 0.02279,
     "never": false,
     "rare": false
    },
@@ -7981,20 +7981,20 @@
     "rare": false
    },
    "thermalexchange": {
-    "count": 5605,
-    "share": 0.009341666666666667,
+    "count": 5478,
+    "share": 0.00913,
     "never": false,
     "rare": false
    },
    "thickfat": {
-    "count": 5133,
-    "share": 0.008555,
+    "count": 5136,
+    "share": 0.00856,
     "never": false,
     "rare": false
    },
    "torrent": {
-    "count": 6937,
-    "share": 0.011561666666666666,
+    "count": 6977,
+    "share": 0.011628333333333333,
     "never": false,
     "rare": false
    },
@@ -8011,14 +8011,14 @@
     "rare": false
    },
    "toxicdebris": {
-    "count": 5372,
-    "share": 0.008953333333333334,
+    "count": 5312,
+    "share": 0.008853333333333333,
     "never": false,
     "rare": false
    },
    "trace": {
-    "count": 4593,
-    "share": 0.007655,
+    "count": 4756,
+    "share": 0.007926666666666667,
     "never": false,
     "rare": false
    },
@@ -8029,20 +8029,20 @@
     "rare": false
    },
    "unaware": {
-    "count": 3373,
-    "share": 0.005621666666666666,
+    "count": 3529,
+    "share": 0.005881666666666667,
     "never": false,
     "rare": false
    },
    "unburden": {
-    "count": 6959,
-    "share": 0.011598333333333334,
+    "count": 7029,
+    "share": 0.011715,
     "never": false,
     "rare": false
    },
    "unnerve": {
-    "count": 7322,
-    "share": 0.012203333333333333,
+    "count": 7402,
+    "share": 0.012336666666666666,
     "never": false,
     "rare": false
    },
@@ -8077,8 +8077,8 @@
     "rare": false
    },
    "waterbubble": {
-    "count": 4676,
-    "share": 0.0077933333333333335,
+    "count": 4611,
+    "share": 0.007685,
     "never": false,
     "rare": false
    },
@@ -8095,8 +8095,8 @@
     "rare": false
    },
    "weakarmor": {
-    "count": 5201,
-    "share": 0.008668333333333333,
+    "count": 5212,
+    "share": 0.008686666666666667,
     "never": false,
     "rare": false
    },
