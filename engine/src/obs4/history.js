@@ -39,6 +39,8 @@
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
 const {Teams} = require('pokemon-showdown/dist/sim/teams');
 
+const {DirectHits} = require('../direct_hits');
+
 const DEX = Dex.mod('champions');
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const SLOTS = ['a', 'b'];
@@ -46,6 +48,11 @@ const SLOTS = ['a', 'b'];
 function mayHaveKlutz(key) {
 	const sp = DEX.species.get(key.slice(4));
 	return !sp.exists || Object.values(sp.abilities).some(a => toID(a) === 'klutz');
+}
+
+/** Whether a Pokémon can be an Illusion user (by the species shown: a regional form's name is its label). */
+function mayHaveIllusion(m) {
+	return [m.label, m.key.slice(4)].some(n => Object.values(DEX.species.get(n).abilities || {}).includes('Illusion'));
 }
 
 /** The state that belongs to a Pokémon's current time on the field (moved by an Illusion transfer). */
@@ -101,6 +108,7 @@ class History {
 		this.side = side;
 		this.rules = rules;
 		this.mons = new Map(); // key -> mon state
+		this.direct = new DirectHits();
 		this.active = {p1: [null, null], p2: [null, null]};
 		this.turn = null; // the turn being played (between |turn| and |upkeep|), or null
 		this.turnNo = 0;
@@ -163,6 +171,24 @@ class History {
 		m.choiceMove = '';
 	}
 
+	/** The item changes shown in this stay on the field were an Illusion user's: the item is again what it was before. */
+	undoItems(m) {
+		if (m.entryEpoch === undefined || (m.epoch === m.entryEpoch && m.items[m.epoch] === m.entryItem)) return;
+		m.items.push(m.entryItem); // (appended: a timer set in the stay keeps the item it was set with)
+		m.epoch = m.entryEpoch = m.items.length - 1;
+	}
+
+	/** Illusion's end: the item changes shown on `a` in this stay happened to `b`. */
+	moveItems(a, b) {
+		if (a.entryEpoch === undefined) return;
+		// the item shown used up, taken or revealed, when it was not known to be b's
+		const shown = a.items[a.entryEpoch];
+		if (b.items[b.epoch] === undefined && shown !== a.entryItem) b.items[b.epoch] = shown;
+		const changes = a.items.slice(a.entryEpoch + 1, a.epoch + 1);
+		b.items.push(...changes);
+		b.epoch += changes.length;
+	}
+
 	// ---------------------------------------------------------------- leaving and entering the field
 
 	leave(key, fainted) {
@@ -182,6 +208,9 @@ class History {
 		if (this.active[p.side][1 - p.pos] === key) {
 			shownAs = key;
 			key = `${key}#${SLOTS[p.pos]}`;
+		} else {
+			const m = this.mons.get(key);
+			if (m && m.hp && m.hp.now === 0) this.undoItems(m); // shown fainting, back alive: an Illusion user fainted under its name
 		}
 		const prev = this.active[p.side][p.pos];
 		if (prev && prev !== key) this.leave(prev, false);
@@ -189,9 +218,11 @@ class History {
 		if (prev && prev !== key) this.giveBack(p.side, 1 - p.pos, prev);
 		const fresh = !this.mons.has(key);
 		const m = this.mon(key);
-		// a new shadow record holds the item the player knows for the name it shows (an item-dependent timer it sets
-		// reads it; the timer moves to the real Pokémon when the disguise breaks)
-		if (shownAs && fresh) m.items[0] = this.itemNow(this.mon(shownAs)) ?? undefined;
+		// a new shadow record holds the item the player knows for the name it shows, as it was before the first of the two
+		// came in (an item-dependent timer it sets reads it; the timer moves to the real Pokémon when the disguise breaks)
+		if (shownAs && fresh) m.items[0] = this.mon(shownAs).entryItem;
+		m.entryEpoch = m.epoch;
+		m.entryItem = m.items[m.epoch];
 		m.stint = (m.stint || 0) + 1; // which stay on the field a timer's setter acted in
 		if (!m.label) m.label = p.name;
 		m.hpBefore = m.hp; // restored if this entry turns out to be an Illusion disguise (transfer)
@@ -278,6 +309,7 @@ class History {
 
 	line(line) {
 		if (!line || line[0] !== '|') return;
+		this.direct.line(line);
 		if (line === '|') {
 			this.ctx = null; // a blank line starts the turn's actions or the end-of-turn effects
 			return;
@@ -315,10 +347,12 @@ class History {
 		}
 		case 'faint': {
 			const p = parseIdent(parts[1]);
+			if (p && p.pos !== null) this.realFaints(p);
 			const key = this.keyOf(p);
 			if (key) this.leave(key, true);
 			if (p && p.pos !== null && this.active[p.side][p.pos] === key) this.active[p.side][p.pos] = null;
-			// Illusion: two Pokémon were shown under this name and one fainted unrevealed: the one still standing is the live one
+			// Illusion: two Pokémon were shown under this name and one fainted unrevealed: the one still standing is the live
+			// one, as shown (unless an attack's hit showed the real one fainted: realFaints)
 			if (key && p.pos !== null) this.giveBack(p.side, 1 - p.pos, key);
 			return;
 		}
@@ -462,7 +496,9 @@ class History {
 		if (!from || from === to) return;
 		const a = this.mon(from);
 		const b = this.mon(to);
+		this.moveItems(a, b);
 		this.moveSetter(from, to);
+		this.undoItems(a);
 		for (const k of ON_FIELD) b[k] = a[k];
 		b.active = true; b.pos = p.pos;
 		act[p.pos] = to;
@@ -496,6 +532,18 @@ class History {
 		this.rename(other, key, pos, side);
 	}
 
+	/**
+	 * One of two Pokémon shown under one name faints after an attack's hit that did not end an Illusion: it is the real
+	 * one, so the one still standing is the side's Illusion user (the one species shown at team preview that can have it).
+	 */
+	realFaints(p) {
+		const [x, other] = [this.active[p.side][p.pos], this.active[p.side][1 - p.pos]];
+		if (!x || !other || x.split('#')[0] !== other.split('#')[0] || !this.direct.hit(p.side + SLOTS[p.pos])) return;
+		const rel = this.rel(p.side);
+		const can = [...this.mons.values()].filter(m => m.key.startsWith(`${rel}:`) && !m.key.includes('#') && !m.active && mayHaveIllusion(m));
+		if (can.length === 1) this.transfer({side: p.side, pos: 1 - p.pos}, can[0].key);
+	}
+
 	/** Moves a shadow record (Illusion) back to its real key. */
 	rename(sh, key, pos, side) {
 		const a = this.mon(sh);
@@ -503,8 +551,11 @@ class History {
 		// its item is the one seen on it (appended, so timers set under the name keep the item they were set with);
 		// nothing to carry when no item change was shown on either and its own item is unknown
 		if (a.epoch || b.epoch || a.items[0] !== undefined) {
-			b.epoch = b.items.length + a.epoch;
+			const n = b.items.length;
+			b.epoch = n + a.epoch;
 			b.items.push(...a.items);
+			b.entryEpoch = n + (a.entryEpoch || 0);
+			b.entryItem = a.entryItem;
 		}
 		this.moveSetter(sh, key);
 		for (const k of ON_FIELD) b[k] = a[k];

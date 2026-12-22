@@ -14,6 +14,9 @@
 //            any line with '[from] ability: X' (the holder is the '[of]' Pokémon when there is one, else the subject;
 //            Trace: the subject holds Trace and the '[of]' Pokémon the traced ability), and a Mega Evolution (the
 //            Mega form has a single ability, shown by its species).
+// What is shown of an Illusion user under another's name counts for that name until the lines show it: at Illusion's end
+// (|replace|), or when a Pokémon shown fainting comes in alive, that stay's reveals leave the name's record (under closed
+// sheets they would show an item the player was never shown) and count for the Pokémon really there.
 // Anything this file does not recognise reveals nothing (a missed reveal can only make the record lag; a wrong one
 // could leak an unrevealed detail under closed sheets, check 4.14).
 //
@@ -45,6 +48,8 @@ class Revealed {
 	constructor(tracker) {
 		this.t = tracker;
 		this.rec = {p1: [], p2: []}; // by sheet index
+		this.stays = {}; // slot 'p2a' -> what was revealed in the stay there: {k, before, item, ability, moves}
+		this.fell = {}; // 'p2:<name>' -> the stay that ended with that name shown fainting
 	}
 
 	entry(side, k) {
@@ -72,15 +77,72 @@ class Revealed {
 		return set ? set.moves.map(toID) : [];
 	}
 
+	_stay(ident) {
+		const id = parseIdent(ident);
+		return id && id.position !== null ? this.stays[id.side + 'ab'[id.position]] || null : null;
+	}
+
+	/** Follows the stays on the field; called for every line, before what it reveals. */
+	_follow(cmd, args) {
+		const id = parseIdent(args[0]);
+		if (!id || !this.t.sides[id.side]) return;
+		const slot = id.position === null ? null : id.side + 'ab'[id.position];
+		const key = `${id.side}:${id.name}`;
+		if (cmd === '-heal') {
+			if (slot === null) delete this.fell[key]; // Revival Blessing
+			return;
+		}
+		if (slot === null) return;
+		if (cmd === 'faint') {
+			if (this.stays[slot]) this.fell[key] = this.stays[slot];
+			delete this.stays[slot];
+		} else if (cmd === 'swap') {
+			const [a, b] = [id.side + 'a', id.side + 'b'];
+			if (slot !== id.side + 'ab'[Number(args[1])]) [this.stays[a], this.stays[b]] = [this.stays[b], this.stays[a]];
+		} else if (cmd === 'replace') {
+			const st = this.stays[slot];
+			if (st) this._undo(id.side, st, slot);
+			const x = this._entryOf(args[0]);
+			if (x && st) {
+				if (st.item) x.e.item = true;
+				if (st.ability) x.e.ability = true;
+				for (const mv of st.moves) if (this._sheetMoves(x.side, x.k).includes(mv)) x.e.moves.add(mv);
+			}
+		} else if (cmd === 'switch' || cmd === 'drag') {
+			if (this.fell[key]) this._undo(id.side, this.fell[key], slot);
+			delete this.fell[key];
+			const x = this._entryOf(args[0]);
+			this.stays[slot] = x ? {k: x.k, before: {item: x.e.item, ability: x.e.ability, moves: new Set(x.e.moves)},
+				item: false, ability: false, moves: new Set()} : null;
+		}
+	}
+
+	/** Takes a stay's reveals out of its name's record (kept: what a second Pokémon of that name has revealed). */
+	_undo(side, st, slot) {
+		const e = this.entry(side, st.k);
+		Object.assign(e, {item: st.before.item, ability: st.before.ability, moves: new Set(st.before.moves)});
+		const o = this.stays[side + (slot.endsWith('a') ? 'b' : 'a')];
+		if (!o || o === st || o.k !== st.k) return;
+		e.item = e.item || o.item;
+		e.ability = e.ability || o.ability;
+		for (const mv of o.moves) if (this._sheetMoves(side, st.k).includes(mv)) e.moves.add(mv);
+	}
+
 	_revealMove(ident, moveName) {
 		const x = this._entryOf(ident);
 		if (!x) return;
 		const id = toID(moveName);
+		const st = this._stay(ident);
+		if (st) st.moves.add(id);
 		if (this._sheetMoves(x.side, x.k).includes(id)) x.e.moves.add(id);
 	}
 
-	_reveal(ident, kind) {
+	_reveal(ident, kind, name = null) {
 		const x = this._entryOf(ident);
+		const st = this._stay(ident);
+		if (st) st[kind] = true;
+		// an item named that is not this Pokémon's (an Illusion user's own) does not show this Pokémon's item
+		if (x && kind === 'item' && name && x.mon.item && toID(x.mon.item) !== toID(name)) return;
 		if (x) x.e[kind] = true;
 	}
 
@@ -98,6 +160,7 @@ class Revealed {
 		}
 		const subject = args[0];
 		const from = tags.from !== undefined ? effectOf(tags.from) : null;
+		this._follow(cmd, args);
 		switch (cmd) {
 		case 'move': {
 			const src = tags.from !== undefined ? toID(String(tags.from).replace(/^move:\s*/, '')) : null;
@@ -133,7 +196,7 @@ class Revealed {
 			break;
 		case '-activate': case '-block': case '-start': case '-end': {
 			const eff = effectOf(args[1]);
-			if (eff && eff.kind === 'item') this._reveal(subject, 'item');
+			if (eff && eff.kind === 'item') this._reveal(subject, 'item', eff.name);
 			else if (eff && eff.kind === 'ability') this._reveal(subject, 'ability');
 			break;
 		}
@@ -142,7 +205,7 @@ class Revealed {
 		}
 		if (from && (from.kind === 'item' || from.kind === 'ability') && cmd !== '-ability') {
 			const owner = tags.of !== undefined && tags.of !== '' ? tags.of : subject;
-			if (parseIdent(owner)) this._reveal(owner, from.kind);
+			if (parseIdent(owner)) this._reveal(owner, from.kind, from.name);
 		}
 	}
 

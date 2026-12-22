@@ -91,24 +91,27 @@ test('residue rule: which differing positions are accepted residue', () => {
 });
 
 test('8.4c engine games: the residue is left out (counted apart); every other position is identical', () => {
-	// seed 81105, game 0: p2's Zoroark-Hisui takes the form of its own active partner (turn 4 on)
-	const r = H().compareEngineGames({games: 1, seed: 81105, rules: 'open', noise: true, teams: 'illusion'});
+	// seed 81109, game 0: a Zoroark-Hisui takes the form of its own active partner. (Seed 81105, used here until
+	// 2026-12-22, has no difference left: the bot now keeps two Pokémon shown under one name apart; checked below)
+	const r = H().compareEngineGames({games: 1, seed: 81109, rules: 'open', noise: true, teams: 'illusion'});
 	assert.ok(r.residue > 0, JSON.stringify({residue: r.residue, byCause: r.byCause}));
 	assert.ok(r.residueByEvent['imitates-partner'] > 0, JSON.stringify(r.residueByEvent));
 	assert.equal(r.identical + r.residue, r.positions, JSON.stringify(r.otherDifferences.slice(0, 2), null, 1));
 	assert.equal(Object.values(r.byCause).reduce((a, b) => a + b, 0), 0, 'differences outside the residue');
+	const was = H().compareEngineGames({games: 1, seed: 81105, rules: 'open', noise: true, teams: 'illusion'});
+	assert.equal(was.identical, was.positions);
 });
 
 test('8.4c engine games: a planted difference in a game with residue is still counted (never left out)', () => {
-	const r = H().compareEngineGames({games: 1, seed: 81105, rules: 'open', teams: 'illusion', plant: 'hp'});
+	const r = H().compareEngineGames({games: 1, seed: 81109, rules: 'open', teams: 'illusion', plant: 'hp'});
 	assert.ok(r.positions - r.identical - r.residue > 0, JSON.stringify({positions: r.positions, identical: r.identical,
 		residue: r.residue}));
 });
 
 test('8.4c engine games: --max-positions counts judged positions (left-out residue does not use up the count)', () => {
-	const all = H().compareEngineGames({games: 1, seed: 81105, rules: 'open', teams: 'illusion'});
+	const all = H().compareEngineGames({games: 1, seed: 81109, rules: 'open', teams: 'illusion'});
 	const want = all.positions - all.residue;
-	const r = H().compareEngineGames({games: 5, seed: 81105, rules: 'open', teams: 'illusion', maxPositions: want});
+	const r = H().compareEngineGames({games: 5, seed: 81109, rules: 'open', teams: 'illusion', maxPositions: want});
 	assert.equal(r.games, 1);
 	assert.equal(r.positions - r.residue, want);
 });

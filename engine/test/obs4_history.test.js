@@ -388,8 +388,8 @@ test('one of two same-named Pokémon faints, then the other is revealed: its cou
 		'|switch|p1a: Mamoswine|Mamoswine, L50, F|217/217', '|switch|p1b: Baxcalibur|Baxcalibur, L50, F|192/192',
 		'|switch|p2a: Torkoal|Torkoal, L50, M|100/100', '|switch|p2b: Pyroar|Pyroar, L50, F|100/100',
 		'|-weather|SunnyDay|[from] ability: Drought|[of] p2a: Torkoal', '|turn|1', '|',
-		'|switch|p2b: Torkoal|Torkoal, L50, M|100/100', '|move|p1a: Mamoswine|Earthquake|p2a: Torkoal',
-		'|-damage|p2a: Torkoal|0 fnt', '|faint|p2a: Torkoal', '|', '|upkeep',
+		'|switch|p2b: Torkoal|Torkoal, L50, M|100/100',
+		'|-damage|p2a: Torkoal|0 fnt|[from] psn', '|faint|p2a: Torkoal', '|', '|upkeep',
 		'|switch|p2a: Pyroar|Pyroar, L50, F|100/100', '|turn|2', '|', '|move|p2b: Torkoal|Shadow Ball|p1a: Mamoswine',
 		'|-damage|p1a: Mamoswine|100/217']);
 	let s = h.snapshot();

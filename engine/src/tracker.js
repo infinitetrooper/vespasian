@@ -18,7 +18,10 @@
 //        volatiles (Set of effects shown with -start / -end)}
 //   t.field: {weather, terrain, pseudo: Set (trick room etc.)}; t.turn
 //
-// Not modelled (read as shown): Illusion, Transform. Lines this file doesn't know are ignored.
+// Illusion is read as shown until the lines show it: at its end (|replace|) what was shown under the disguise (HP, status,
+// boosts, effects, item changes) goes to the Pokémon really there, and the Pokémon it was shown as is again what it was
+// before that switch-in (not seen, if it never came in). One shown fainting and then coming in alive likewise.
+// Not modelled (read as shown): Transform. Lines this file doesn't know are ignored.
 
 const {Teams, Dex} = require('pokemon-showdown');
 
@@ -146,7 +149,12 @@ class Tracker {
 			prev.volatiles = new Set();
 			prev.types = null;
 		}
+		const known = side.mons.has(id.name);
 		const m = this.mon(id, details);
+		if (m.fainted) this._undoStay(m); // the one that fainted under this name was an Illusion user
+		m.before = known ? {hp: m.hp, status: m.status, item: m.item, ability: m.ability, species: m.species,
+			level: m.level, fainted: m.fainted} : null;
+		m.itemLine = m.abilityLine = false;
 		m.species = detailsSpecies(details) || m.species;
 		m.level = detailsLevel(details);
 		m.position = id.position;
@@ -156,6 +164,38 @@ class Tracker {
 		m.types = null;
 		side.active[id.position] = m;
 		this._setCondition(m, condition);
+	}
+
+	/** A Pokémon as it was before its last switch-in (an Illusion user came in under its name). */
+	_undoStay(m) {
+		const set = m.sheet || {};
+		Object.assign(m, m.before || {hp: null, status: '', fainted: false, species: set.species || m.species,
+			item: set.item ? DEX.items.get(set.item).name : m.sheet ? '' : undefined,
+			ability: set.ability ? DEX.abilities.get(set.ability).name : m.sheet ? '' : undefined});
+		Object.assign(m, {position: null, boosts: zeroBoosts(), volatiles: new Set(), types: null, moveActions: 0,
+			itemLine: false, abilityLine: false});
+	}
+
+	/** Illusion's end: the slot's Pokémon is shown as itself, with what was shown under the disguise. */
+	_replace(ident, details) {
+		const id = parseIdent(ident);
+		if (!id || id.position === null) return;
+		const side = this.sides[id.side];
+		const was = side.active[id.position];
+		const m = this.mon(id, details);
+		if (was && was !== m) {
+			for (const f of ['hp', 'status', 'boosts', 'volatiles', 'types', 'moveActions', 'itemLine', 'abilityLine']) m[f] = was[f];
+			if (was.itemLine) m.item = was.item;
+			if (was.abilityLine) m.ability = was.ability;
+			const seen = !!was.before;
+			this._undoStay(was);
+			if (!seen && side.mons.get(was.name) === was) side.mons.delete(was.name);
+		}
+		m.species = detailsSpecies(details) || m.species;
+		m.level = detailsLevel(details);
+		m.fainted = false;
+		m.position = id.position;
+		side.active[id.position] = m;
 	}
 
 	_setCondition(m, condition) {
@@ -190,8 +230,11 @@ class Tracker {
 			if (m) m.moveActions++;
 			break;
 		}
-		case 'switch': case 'drag': case 'replace':
+		case 'switch': case 'drag':
 			this._switchIn(a, b, c);
+			break;
+		case 'replace':
+			this._replace(a, b);
 			break;
 		case 'swap': {
 			const id = parseIdent(a);
@@ -300,22 +343,22 @@ class Tracker {
 		}
 		case '-enditem': {
 			const m = this.mon(a);
-			if (m) m.item = '';
+			if (m) { m.item = ''; m.itemLine = true; }
 			break;
 		}
 		case '-item': {
 			const m = this.mon(a);
-			if (m) m.item = DEX.items.get(b).name || b || '';
+			if (m) { m.item = DEX.items.get(b).name || b || ''; m.itemLine = true; }
 			break;
 		}
 		case '-ability': {
 			const m = this.mon(a);
-			if (m && b) m.ability = DEX.abilities.get(b).name || b;
+			if (m && b) { m.ability = DEX.abilities.get(b).name || b; m.abilityLine = true; }
 			break;
 		}
 		case '-endability': {
 			const m = this.mon(a);
-			if (m) m.ability = '';
+			if (m) { m.ability = ''; m.abilityLine = true; }
 			break;
 		}
 		case '-start': {

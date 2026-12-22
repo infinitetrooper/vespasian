@@ -56,6 +56,7 @@
 //   terrain with their turns left (Showdown's duration; null when it has none).
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
+const {DirectHits} = require('../direct_hits');
 
 const DEX = Dex.mod('champions');
 const SIDES = ['p1', 'p2'];
@@ -315,7 +316,8 @@ function withinTurn(battle, p, view) {
 			const src = a.source;
 			let shownSet = src.set;
 			if (src.side.id !== view.viewer) {
-				if (src.illusion) shownSet = src.illusion.set;
+				if (view.known && view.known.has(src)) shownSet = src.set;
+				else if (src.illusion) shownSet = src.illusion.set;
 				else if (view.faintedAs && view.faintedAs.has(src)) shownSet = view.faintedAs.get(src).set;
 			}
 			const hit = typeof a.damageValue === 'number';
@@ -352,11 +354,11 @@ function disguiseVolatiles(p, base, lockMove) {
  * revealed; 8.4c decision): Map Illusion user -> the Pokémon a '|faint|' line showed fainting in its place (the only
  * one named so whose own Pokémon has not fainted). `illu`: illusionShown(battle, side).
  */
-function faintDisguises(side, illu) {
+function faintDisguises(side, illu, names = illu.faintNames) {
 	const out = new Map();
 	for (const [z, st] of illu) {
 		if (st.revealed || !z.fainted) continue;
-		const named = side.pokemon.filter(d => d !== z && !d.fainted && illu.faintNames.has(d.name));
+		const named = side.pokemon.filter(d => d !== z && !d.fainted && names.has(d.name));
 		if (named.length === 1) out.set(z, named[0]);
 	}
 	return out;
@@ -378,11 +380,23 @@ function faintDisguises(side, illu) {
  * name a '|faint|' line has named on the side. lockHidden (hunt round 1 decision 2026-12-21): its current stay on the
  * field was revealed by Illusion's end ('|replace|') and no move of its own has been shown since, so a Choice lock
  * it took while disguised is not shown (the player infers a lock from a move shown with the item; the bot so).
+ * Two of the side's Pokémon can stand under one name (an Illusion user beside the Pokémon it imitates). When one of
+ * them faints unrevealed, the one still standing is the live Pokémon of that name (decision 2026-12-22, as shown): the
+ * name is not in faintNames, only in besideNames (who hit whom still names the fainted one so), and the slot it fainted
+ * in is in `emptied` until another Pokémon comes in there. Unless it fainted after an attack's hit, which always ends
+ * Illusion (../direct_hits.js): then it was the real one, and the player knows the one still standing is the Illusion
+ * user: it counts as shown (revealed) and its slot is in `knownIn` for the rest of that stay. fellIn: slot letter -> the name shown fainting there.
  * Empty when the side has no Illusion user in the battle (then the log is not read).
  */
 function illusionShown(battle, side) {
 	const out = new Map();
 	out.faintNames = new Set(); // every name a '|faint|' line has named on this side
+	out.besideNames = new Set(); // those while another Pokémon stood under the same name
+	out.emptied = new Set(); // slot letters
+	out.fellIn = {};
+	out.knownIn = new Map(); // slot letter -> its {revealed, ...}
+	const at = {}; // slot letter -> the name standing there
+	const direct = new DirectHits();
 	const byName = new Map();
 	for (const p of side.pokemon) {
 		if (toID(p.set.ability) !== 'illusion') continue;
@@ -392,11 +406,12 @@ function illusionShown(battle, side) {
 	}
 	out.firstMove = {}; // slot letter -> the first own move shown since its last switch-in ('' none yet)
 	if (!out.size) return out;
-	const rx = new RegExp(`^\\|(switch|drag|replace|faint|move)\\|${side.id}([a-f]): ([^|]*)`);
+	const rx = new RegExp(`^\\|(switch|drag|replace|faint|move|swap)\\|${side.id}([a-f]): ([^|]*)(?:\\|([^|]*))?`);
 	const revived = new RegExp(`^\\|-heal\\|${side.id}[a-f]?: ([^|]*)\\|.*\\|\\[from\\] move: Revival Blessing`);
 	const down = new Set(); // names a '|faint|' line named, not shown since alive on the field or revived
 	let byReturn = false;
 	for (const line of battle.log) {
+		direct.line(line);
 		const r = revived.exec(line);
 		if (r) {
 			down.delete(r[1]);
@@ -405,9 +420,24 @@ function illusionShown(battle, side) {
 		const x = rx.exec(line);
 		if (!x) continue;
 		const m = [x[0], x[1], x[3]];
+		if (m[1] === 'swap') { // Ally Switch
+			const to = 'abcdef'[Number(x[4])];
+			if (to !== x[2]) {
+				[at[x[2]], at[to]] = [at[to], at[x[2]]];
+				[out.fellIn[x[2]], out.fellIn[to]] = [out.fellIn[to], out.fellIn[x[2]]];
+				const [p, q] = [out.emptied.delete(x[2]), out.emptied.delete(to)];
+				if (p) out.emptied.add(to);
+				if (q) out.emptied.add(x[2]);
+				const known = [out.knownIn.get(x[2]), out.knownIn.get(to)];
+				out.knownIn.clear();
+				if (known[0]) out.knownIn.set(to, known[0]);
+				if (known[1]) out.knownIn.set(x[2], known[1]);
+			}
+			continue;
+		}
 		if (m[1] === 'move') {
 			// a move it is shown using as itself (its own move: not one called by another effect)
-			const st = byName.get(m[2]);
+			const st = byName.get(m[2]) || out.knownIn.get(x[2]);
 			if (ownMoveLine(line)) {
 				if (st) st.lockHidden = false;
 				if (out.firstMove[x[2]] === '') out.firstMove[x[2]] = toID(line.split('|')[3]);
@@ -416,9 +446,26 @@ function illusionShown(battle, side) {
 		}
 		if (m[1] === 'switch' || m[1] === 'drag') out.firstMove[x[2]] = '';
 		if (m[1] === 'faint') {
-			out.faintNames.add(m[2]);
+			at[x[2]] = null;
+			out.fellIn[x[2]] = m[2];
+			const other = Object.keys(at).find(s => at[s] === m[2]);
+			if (out.knownIn.has(x[2])) out.knownIn.get(x[2]).faintShown = true;
+			else if (other && direct.hit(side.id + x[2]) && byName.size === 1) {
+				const [st] = byName.values();
+				Object.assign(st, {revealed: true, lockHidden: true});
+				out.knownIn.set(other, st);
+				out.faintNames.add(m[2]);
+			} else if (other) {
+				out.besideNames.add(m[2]);
+				out.emptied.add(x[2]);
+			} else out.faintNames.add(m[2]);
 			down.add(m[2]);
 		} else if (down.delete(m[2]) && !byName.has(m[2])) byReturn = true;
+		if (m[1] !== 'faint') {
+			at[x[2]] = m[2];
+			out.emptied.delete(x[2]);
+			out.knownIn.delete(x[2]);
+		}
 		const st = byName.get(m[2]);
 		if (!st) continue;
 		if (m[1] === 'faint') st.faintShown = true;
@@ -457,7 +504,7 @@ function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
 }
 
 /** A sheet entry read from its Pokémon. `shown`: the Pokémon whose shown state is used (Illusion). */
-function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer, faintedAs = null}) {
+function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer, faintedAs = null, known = null}) {
 	const exact = own || trueSpreads;
 	const h = shownHealth(shown.hp, shown.maxhp);
 	return {
@@ -477,13 +524,13 @@ function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, vie
 		activeTurns: shown.activeTurns, activeMoveActions: shown.activeMoveActions,
 		canMega: toID(p.canMegaEvo || ''), transformed: !!p.transformed, weighthg: p.weighthg,
 		...turnState(shown),
-		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs}),
+		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs, known}),
 		stats: exact ? {...p.storedStats} : null,
 		spread: exact ? spreadOf(set) : null,
 	};
 }
 
-function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: oppIllu, faintedAs}) {
+function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: oppIllu, fainted, faintedAs, known}) {
 	const side = battle[sid];
 	const own = sid === viewer;
 	const team = side.team;
@@ -502,7 +549,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 		const hidden = !!p && !own && illu.has(p) && !illu.get(p).revealed;
 		const visible = p && !hidden && (own || p.previouslySwitchedIn > 0 || p.isActive);
 		if (!visible) return sheetMon(battle, set, gender, {own, megaUsed, trueSpreads});
-		const e = pokemonMon(p, set, {own, trueSpreads, battle, movePhase, viewer, faintedAs});
+		const e = pokemonMon(p, set, {own, trueSpreads, battle, movePhase, viewer, faintedAs, known});
 		// a Choice lock taken while disguised, the stay revealed since: shown after a move shown as itself
 		if (!own && illu.has(p) && illu.get(p).lockHidden) e.volatiles = e.volatiles.filter(v => v.id !== 'choicelock');
 		return e;
@@ -523,7 +570,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 		const shownAs = (disguise, p) => {
 			const k = team.indexOf(disguise.set);
 			const base = disguise.previouslySwitchedIn > 0 || disguise.isActive ?
-				pokemonMon(disguise, disguise.set, {own, trueSpreads, battle, movePhase, viewer, faintedAs}) :
+				pokemonMon(disguise, disguise.set, {own, trueSpreads, battle, movePhase, viewer, faintedAs, known}) :
 				sheetMon(battle, disguise.set, genders[sid][k] !== undefined ? genders[sid][k] : disguise.gender,
 					{own, megaUsed, trueSpreads});
 			const h = shownHealth(p.hp, p.maxhp);
@@ -533,7 +580,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 				boosts: {...p.boosts},
 				volatiles: disguiseVolatiles(p, base, p.isActive ? oppIllu.firstMove['abcdef'[side.active.indexOf(p)]] : ''),
 				activeTurns: p.activeTurns, activeMoveActions: p.activeMoveActions, ...turnState(p),
-				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs}),
+				...withinTurn(battle, p, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs, known}),
 				hp: trueSpreads ? p.hp : null, maxhp: trueSpreads ? p.maxhp : null,
 			});
 			if (trueSpreads && !base.stats) base.stats = {...disguise.storedStats};
@@ -542,7 +589,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 		};
 		for (let i = 0; i < side.active.length; i++) {
 			const p = side.active[i];
-			if (!p || !p.illusion) continue;
+			if (!p || !p.illusion || known.has(p)) continue; // (known: the lines showed who it is)
 			active[i] = shownAs(p.illusion, p);
 		}
 		// 8.4c decision: an Illusion user that fainted disguised (never shown as itself; Showdown's onFaint then drops
@@ -550,11 +597,22 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 		// named while its own Pokémon has not fainted) shows its state, in the slot while it stays there. Until that
 		// Pokémon is shown back on the field alive (byReturn: the Illusion user then counts as shown, and both entries
 		// are read from their own Pokémon)
-		for (const [z, d] of faintedAs) {
+		for (const [z, d] of fainted) {
 			const k = shownAs(d, z);
 			const i = side.active.indexOf(z);
 			if (i >= 0) active[i] = k;
 		}
+		side.active.forEach((p, i) => {
+			const slot = 'abcdef'[i];
+			if (!p || !p.fainted) return;
+			// one of two under a name fainted here while the other stands: nobody of that name is left in this slot
+			if (oppIllu.emptied && oppIllu.emptied.has(slot)) active[i] = null;
+			// both have fainted: the slot is the name's, not the Illusion user's
+			else if (illu.has(p) && !illu.get(p).revealed && !fainted.has(p)) {
+				const k = team.findIndex(set => set.name === illu.fellIn[slot]);
+				if (k >= 0) active[i] = k;
+			}
+		});
 	}
 	// on while an Illusion user is not known to have fainted: the player saw it faint as itself, or saw the Pokémon it
 	// was shown as fainting come back alive (one that fainted disguised was shown as the Pokémon it imitated fainting)
@@ -579,7 +637,11 @@ function readState(battle, side, {trueSpreads = false} = {}) {
 	// what the player has been shown of the opponent's Illusion users (both sides' entries read it: who hit whom)
 	const oppSide = battle[side === 'p1' ? 'p2' : 'p1'];
 	const illu = illusionShown(battle, oppSide);
-	const ctx = {illu, faintedAs: faintDisguises(oppSide, illu)};
+	// fainted: whose entry shows a disguise's faint; faintedAs: the name a fainted disguise is still called by
+	// known: an Illusion user still disguised that the lines have shown to be one (illusionShown's knownIn)
+	const known = new Set(oppSide.active.filter((p, i) => p && illu.knownIn && illu.knownIn.has('abcdef'[i])));
+	const ctx = {illu, known, fainted: faintDisguises(oppSide, illu),
+		faintedAs: faintDisguises(oppSide, illu, new Set([...illu.faintNames, ...illu.besideNames]))};
 	const turns = st => (st && Number.isInteger(st.duration) ? st.duration : null);
 	return {
 		side,

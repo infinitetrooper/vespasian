@@ -284,7 +284,7 @@ test('Illusion: the newcomer of two same-named Pokémon faints: the other is liv
 	'|switch|p1b: Baxcalibur|Baxcalibur, L50, F|192/192', '|switch|p2a: Torkoal|Torkoal, L50, M|100/100',
 	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|', '|switch|p2b: Torkoal|Torkoal, L50, M|80/100',
 	'|-damage|p2a: Torkoal|90/100|[from] Sandstorm', '|-boost|p2a: Torkoal|spa|2', '|-unboost|p2b: Torkoal|atk|1',
-	'|-enditem|p2b: Torkoal|Heat Rock|[from] move: Knock Off', '|-damage|p2b: Torkoal|0 fnt', '|faint|p2b: Torkoal', '|', '|upkeep',
+	'|-enditem|p2b: Torkoal|Heat Rock|[from] move: Knock Off', '|-damage|p2b: Torkoal|0 fnt|[from] psn', '|faint|p2b: Torkoal', '|', '|upkeep',
 	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|2']);
 	const look = () => ob.observe({side: {pokemon: []}}, {facts: null});
 	let o = look();
@@ -309,7 +309,8 @@ test('Illusion: the disguise faints, then the Pokémon it copied comes into the 
 	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|', '|faint|p2a: Torkoal', '|switch|p2b: Torkoal|Torkoal, L50, M|100/100',
 	'|', '|upkeep', '|switch|p2a: Pyroar|Pyroar, L50, F|100/100', '|turn|2']);
 	const o = ob.observe({side: {pokemon: []}}, {facts: null});
-	assert.deepEqual(oppList(o).map(m => m.slice(0, 3)), [['Torkoal', 1, false], ['Zoroark-Hisui', null, false], ['Pyroar', 0, false]]);
+	assert.deepEqual(oppList(o).map(m => m.slice(0, 3)), [['Torkoal', 1, false], ['Zoroark-Hisui', null, true], ['Pyroar', 0, false]],
+		'it came in alive, so the one that fainted was the Illusion user');
 	agrees(o, 'opp');
 });
 
