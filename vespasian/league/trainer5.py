@@ -46,7 +46,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     would) is removed when the next session starts on the same run folder; close() removes the ring and the file.
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
-             compile=None, lockstep=False, teams_batch=64, clock=time.time, nan_updates=(), learner_threads=2)
+             compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -69,7 +69,7 @@ from pathlib import Path
 import torch
 
 from vespasian.config import FROZEN
-from vespasian.league import guard, mix, model_api, purity, schedule, versions
+from vespasian.league import guard, mix, model_api, purity, schedule, teamsupply, versions
 
 MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
@@ -132,7 +132,7 @@ def _program_class():
                     o.schedule_seeds_in_training += 1
             pick = o.mix.next_game()
             o.game_no += 1
-            ta, tb = o._team(seeds["team_a"]), o._team(seeds["team_b"])
+            ta, tb = o.teams.get(i, "team_a"), o.teams.get(i, "team_b")
             learner_seat = "p1" if (seeds["battle"] >> 3) & 1 == 0 else "p2"
             other = "p2" if learner_seat == "p1" else "p1"
             L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True)
@@ -194,7 +194,7 @@ class Trainer5:
 
     def __init__(self, run_dir, run_seed: int, model_config: dict | None = None, ppo=None, pool="top25",
                  max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
-                 compile: bool | None = None, lockstep: bool = False, teams_batch: int = 64, clock=time.time,
+                 compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2) -> None:
         import dataclasses
 
@@ -233,7 +233,8 @@ class Trainer5:
         self.mix = mix.OpponentMix(seed=subseed(self.run_seed, "mix"))
         self.guard = guard.NanGuard(self.run_dir / "alerts", clock=clock)
         self.paths: dict = {}
-        self.teams: dict = {}
+        self.teams = teamsupply.TeamSupply(lambda i, w: schedule.training_seed(self.run_seed, i, w),
+                                           self._make_teams, batch=self.teams_batch)
         self.feed_counts: dict = {}
         self.traj_by_kind: dict = {}
         self.sampling: dict = {}
@@ -285,15 +286,10 @@ class Trainer5:
             self.model.eval()
             self.loaded_version = v
 
-    def _team(self, seed: int) -> str:
-        if seed not in self.teams:
-            from vespasian.league import play
+    def _make_teams(self, seeds) -> dict:
+        from vespasian.league import play
 
-            want = [schedule.training_seed(self.run_seed, i, w) for i in range(self.game_no, self.game_no +
-                                                                                self.teams_batch)
-                    for w in ("team_a", "team_b")]
-            self.teams = play.teams_for_seeds(sorted(set(want) | {seed}), pool=self.pool)
-        return self.teams[seed]
+        return play.teams_for_seeds(seeds, pool=self.pool)
 
     def _frozen_key(self, v) -> str:
         """The actor's key of past version v, loading it (frozen, at most 4 at once) when needed."""
@@ -581,6 +577,7 @@ class Trainer5:
                     self.srv = self.actor = self.program = None
                     self.paused = True
         finally:
+            self.teams.close()
             if self.ring is not None:
                 self._close_learner()
             if self._threads:

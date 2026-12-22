@@ -74,7 +74,7 @@ def test_trainer5_trains_pauses_and_restores(tmp_path):
         assert tk.get("train_self", 0) == 2 * fc.get("train_self", 0)
         assert tk.get("train_past", 0) == fc.get("train_past", 0)
         assert st["schedule_seeds_in_training"] == 0 and st["training_seeds_checked"] >= 3
-        assert all(not schedule.is_schedule_seed(s) for s in tr.teams)          # every team seed a training seed
+        assert tr.teams.seeds() and all(not schedule.is_schedule_seed(s) for s in tr.teams.seeds())          # every team seed a training seed
         snap = tr.snapshot()
         assert snap["step"] == 2
         assert model_api.weights_sha256(snap["weights"]) != model_api.weights_sha256(start["weights"])
