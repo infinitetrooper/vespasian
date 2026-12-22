@@ -1,0 +1,216 @@
+{
+ "format": "vespasian-focused-recheck/2",
+ "name": "phase-3-focused-recheck-2026-12-22",
+ "directory": "docs/verification/phase-3-focused-recheck-2026-12-22",
+ "basis": "focused re-check, user decision 2026-12-22",
+ "previous_build": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+ "reviewed": {
+  "commit": "fc085b78d97da33b788dc7e68ab599a7ec70bdc1",
+  "calc_source_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+ },
+ "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "created": "2026-12-22T06:06:48+00:00",
+ "ledger_sha256": "07c874350fc1ffc00d62d0e254fb8b6d3d4314d4014c4db1dd7b9db27849d550",
+ "checks": {
+  "electroshot": {
+   "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 757146613,
+     "started": "2026-12-22T05:36:13+00:00",
+     "finished": "2026-12-22T05:37:34+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-1.json",
+      "sha256": "7a2e77d078d4e15d40e405b272bee3d0b7e2eeed0c8bc1fa3d2520fdd56f4d65"
+     }
+    }
+   ]
+  },
+  "electroshot-control": {
+   "title": "The same check catches the old error (planted error 824)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 939252830,
+     "started": "2026-12-22T05:36:13+00:00",
+     "finished": "2026-12-22T05:36:21+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-1.json",
+      "sha256": "ad6a9ffdd8f03f4bf867e371195aed5765cc575e639e067904c7bb8f34b714fc"
+     }
+    }
+   ]
+  },
+  "charged-legal": {
+   "title": "Electrified Fly, Dig and Phantom Force under Electric Terrain, legal teams: 5,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1974416463,
+     "started": "2026-12-22T05:36:13+00:00",
+     "finished": "2026-12-22T05:40:26+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-1.json",
+      "sha256": "0040bf789d4e56e36dfce8cc80356a0cc3c4e6bf57d71418536e6bf3da133cf3"
+     }
+    }
+   ]
+  },
+  "charged-legal-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 76244162,
+     "started": "2026-12-22T05:36:21+00:00",
+     "finished": "2026-12-22T05:36:39+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-1.json",
+      "sha256": "66afe1473f83b93ffe3cc3521c3aa859ccf12ae2c7bb9eeaca5eb60e528be47a"
+     }
+    }
+   ]
+  },
+  "charged-given": {
+   "title": "Electrified Dive and Bounce under Electric Terrain, No Guard given to the user: 2,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 4119191114,
+     "started": "2026-12-22T05:36:13+00:00",
+     "finished": "2026-12-22T05:38:14+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-1.json",
+      "sha256": "0a1d52001bc33a9a06ddaaf2d9c261f6f0397ec1af6b9aafea43d256984248be"
+     }
+    }
+   ]
+  },
+  "charged-given-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 3577480585,
+     "started": "2026-12-22T05:36:39+00:00",
+     "finished": "2026-12-22T05:36:59+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-1.json",
+      "sha256": "4cc3f0402661f9e57013fca1a9c98f246b1d97dfcf6aa075e32b8fa53bd42b94"
+     }
+    }
+   ]
+  },
+  "calc-fast-tests": {
+   "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-22T05:40:43+00:00",
+     "finished": "2026-12-22T05:43:20+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-1.json",
+      "sha256": "f65b0330961e90e34789dfdd5b09e6f92fb6564b331b859d478aff14984556b6"
+     }
+    }
+   ]
+  },
+  "3.1c": {
+   "title": "Every 'not affecting' row has its reason, confirmed by an independent reviewer",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-22T05:36:59+00:00",
+     "finished": "2026-12-22T05:37:00+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/3.1c-1.json",
+      "sha256": "e1e381d00bed9f1ab1ab182265534faa4163a5803dcfddd800ba8b1cef181b7b"
+     }
+    }
+   ]
+  },
+  "4.20": {
+   "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
+   "status": "fail",
+   "reason": "formal True, status 'fail'",
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 916828096530957724,
+     "started": "2026-12-22T05:51:41+00:00",
+     "finished": "2026-12-22T05:51:41+00:00",
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "Replayed shard 10 (seed 2918804479) on build 731bab52526f and reproduced the failure: game cn2918804479-36 turn 4, Maushold's Population Bomb into Pyroar behind a Substitute with 36 HP. The first hit was critical (37 to 45) and broke the Substitute; the second, not critical, took 28 HP. The calculator's values for the true spread equal Showdown's own for hits 1 to 4, and all six full hits after the Substitute (28, 25, 28, 25, 30, 25) are in its non-critical list 25 to 30, so the calculator was right. The log reader read the 28 as a critical hit and ruled out the true spread. The product shared this fault: calc/ingame.js (training) and bot/protocol_narrowing.js (the Showdown bot) read the log the same way; commit 95f97c0 fixes it there too. With it the same replay rules out nothing and skips this hit for both players.",
+       "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+       "test_fault": "calc_narrow.js _hits gave the critical hit that a Substitute absorbed to the next hit of the same multi-hit move, whose HP line is the first one shown (fixed in 95f97c0)",
+       "at": "2026-12-22T06:06:48+00:00"
+      }
+     ],
+     "wrong_values": true,
+     "status": "fail",
+     "reason": "formal True, status 'fail'",
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/4.20-1.json",
+      "sha256": "64a0bd351b81e821b65180efb0aaf30aa391f5704c641f40d50c9c5d7a5df93f"
+     }
+    }
+   ]
+  }
+ },
+ "notes": [
+  "Phase 3's random situation generator never puts a user between a move's two turns: the second turns of Electro Shot, Fly, Dig, Dive, Bounce and Phantom Force are covered by the named tests (engine/test/calc_electroshot.test.js, calc_charged.test.js), the scenarios (calc/scenarios/weather, terrain: *_second_turn) and this re-check's games, not by the generator."
+ ]
+}

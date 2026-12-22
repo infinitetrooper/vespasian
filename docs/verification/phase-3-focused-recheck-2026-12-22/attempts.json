@@ -1,0 +1,130 @@
+{
+ "attempts": [
+  {
+   "check": "charged-given",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 4119191114,
+   "started": "2026-12-22T05:36:13+00:00",
+   "finished": "2026-12-22T05:38:14+00:00",
+   "status": "finished",
+   "pid": 15958,
+   "error": null,
+   "evidence": "charged-given-1.json",
+   "classifications": []
+  },
+  {
+   "check": "electroshot",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 757146613,
+   "started": "2026-12-22T05:36:13+00:00",
+   "finished": "2026-12-22T05:37:34+00:00",
+   "status": "finished",
+   "pid": 15956,
+   "error": null,
+   "evidence": "electroshot-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 1974416463,
+   "started": "2026-12-22T05:36:13+00:00",
+   "finished": "2026-12-22T05:40:26+00:00",
+   "status": "finished",
+   "pid": 15957,
+   "error": null,
+   "evidence": "charged-legal-1.json",
+   "classifications": []
+  },
+  {
+   "check": "electroshot-control",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 939252830,
+   "started": "2026-12-22T05:36:13+00:00",
+   "finished": "2026-12-22T05:36:21+00:00",
+   "status": "finished",
+   "pid": 15959,
+   "error": null,
+   "evidence": "electroshot-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal-control",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 76244162,
+   "started": "2026-12-22T05:36:21+00:00",
+   "finished": "2026-12-22T05:36:39+00:00",
+   "status": "finished",
+   "pid": 15959,
+   "error": null,
+   "evidence": "charged-legal-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-given-control",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 3577480585,
+   "started": "2026-12-22T05:36:39+00:00",
+   "finished": "2026-12-22T05:36:59+00:00",
+   "status": "finished",
+   "pid": 15959,
+   "error": null,
+   "evidence": "charged-given-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "3.1c",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": null,
+   "started": "2026-12-22T05:36:59+00:00",
+   "finished": "2026-12-22T05:37:00+00:00",
+   "status": "finished",
+   "pid": 15959,
+   "error": null,
+   "evidence": "3.1c-1.json",
+   "classifications": []
+  },
+  {
+   "check": "calc-fast-tests",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": null,
+   "started": "2026-12-22T05:40:43+00:00",
+   "finished": "2026-12-22T05:43:20+00:00",
+   "status": "finished",
+   "pid": 16358,
+   "error": null,
+   "evidence": "calc-fast-tests-1.json",
+   "classifications": []
+  },
+  {
+   "check": "4.20",
+   "n": 1,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "seed": 916828096530957724,
+   "started": "2026-12-22T05:51:41+00:00",
+   "finished": "2026-12-22T05:51:41+00:00",
+   "status": "finished",
+   "pid": null,
+   "error": null,
+   "evidence": "4.20-1.json",
+   "classifications": [
+    {
+     "class": "invalid_test",
+     "reason": "Replayed shard 10 (seed 2918804479) on build 731bab52526f and reproduced the failure: game cn2918804479-36 turn 4, Maushold's Population Bomb into Pyroar behind a Substitute with 36 HP. The first hit was critical (37 to 45) and broke the Substitute; the second, not critical, took 28 HP. The calculator's values for the true spread equal Showdown's own for hits 1 to 4, and all six full hits after the Substitute (28, 25, 28, 25, 30, 25) are in its non-critical list 25 to 30, so the calculator was right. The log reader read the 28 as a critical hit and ruled out the true spread. The product shared this fault: calc/ingame.js (training) and bot/protocol_narrowing.js (the Showdown bot) read the log the same way; commit 95f97c0 fixes it there too. With it the same replay rules out nothing and skips this hit for both players.",
+     "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+     "test_fault": "calc_narrow.js _hits gave the critical hit that a Substitute absorbed to the next hit of the same multi-hit move, whose HP line is the first one shown (fixed in 95f97c0)",
+     "at": "2026-12-22T06:06:48+00:00"
+    }
+   ],
+   "phase4_started": "2026-12-22T05:43:35+00:00"
+  }
+ ]
+}

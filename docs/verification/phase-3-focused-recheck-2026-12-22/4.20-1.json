@@ -1,0 +1,82 @@
+{
+ "check": "4.20",
+ "attempt_status": "fail",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "fail",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 99318,
+   "truthRuledOut": 1,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5668,
+   "phase3_passed_all_shards": false,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "builds": [
+    "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+   ],
+   "processes": 4,
+   "teams": {
+    "byPart": {
+     "random": 2792,
+     "archetype": 1208
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 916828096530957724,
+   "narrow": 183776985
+  },
+  "run_seed": 916828096530957724,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 17,
+    "all_on_ac": true,
+    "on_battery": false,
+    "thermal_states": {
+     "fair": 17
+    },
+    "first": {
+     "at": "2026-12-22T05:43:35.495+00:00",
+     "thermal_state": "fair",
+     "ac": true,
+     "low_power_mode": 0
+    },
+    "last": {
+     "at": "2026-12-22T05:51:25.655+00:00",
+     "thermal_state": "fair",
+     "ac": true,
+     "low_power_mode": 0
+    },
+    "log": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-22T05:43:35+00:00",
+  "finished": "2026-12-22T05:51:25+00:00",
+  "seconds": 470.14,
+  "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+ },
+ "git": {
+  "head": "d0b5434080cc658559a3a7a55fbd4e7b489a93e4",
+  "branch": "fix/electro-shot",
+  "dirty": true,
+  "status_lines": 3
+ }
+}
