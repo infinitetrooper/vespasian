@@ -59,6 +59,7 @@ const {Teams3} = require('../calc/teams3');
 const {IllusionPairs, IllusionEvents, bringIllusion} = require('./illusion_teams');
 const {RandomBot} = require('../bots/random');
 const {MaxDamageBot} = require('../bots/maxdamage');
+const {forBots} = require('./bot_calc');
 const {spreads} = require('../spreads');
 const {decide} = require('../decide');
 const {Rng} = require('../rng');
@@ -935,8 +936,8 @@ class Tally {
 	}
 }
 
-function makeBots(source, rng) {
-	if (source === 'maxdamage') return {p1: new MaxDamageBot({seed: rng.u32(), spreads}), p2: new MaxDamageBot({seed: rng.u32(), spreads})};
+function makeBots(source, rng, calc) {
+	if (source === 'maxdamage') return {p1: new MaxDamageBot({seed: rng.u32(), spreads, calc}), p2: new MaxDamageBot({seed: rng.u32(), spreads, calc})};
 	return {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 }
 
@@ -977,6 +978,7 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 	if (!Number.isFinite(seed)) throw new Error('calc_narrow: a numeric seed is required');
 	if (typeof sources === 'string') sources = sources.split(',');
 	const calc = loadCalculator(calculator);
+	const botCalc = forBots(calculator !== 'verify', calc);
 	const table = odds.loadTable();
 	odds.attach(calc, table);
 	const rng = new Rng(seed);
@@ -1003,7 +1005,7 @@ function runSync({games, seed, calculator, sources, progressPath, progressEveryS
 		const pair = ill ? ill.pair(gi) : null;
 		const t1 = pair ? pair.p1 : teams.next(), t2 = pair ? pair.p2 : teams.next();
 		const source = sources[gi % sources.length];
-		const bots = makeBots(source, new Rng(rng.u32()));
+		const bots = makeBots(source, new Rng(rng.u32()), botCalc);
 		if (pair) bots[pair.forcedSide] = bringIllusion(bots[pair.forcedSide], pair[pair.forcedSide]);
 		const g = new Game({gameId: `cn${seed}-${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		new Watcher(g, {calc, table, checks: true, refCheck, tally: t, record});

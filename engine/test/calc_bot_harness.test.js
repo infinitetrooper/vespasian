@@ -5,6 +5,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {run, gameSetup} = require('../src/harness/calc_bot');
+// the calculator under test in verify mode: the bot's own production load refuses a build the manifest does not name yet
+// (decisions.md 2026-12-22, "Test harnesses give the max-damage bot the calculator they test")
+const calculator = require('../src/calc/binding').load({mode: 'verify'});
 
 test('U14 harness: a game is the same whichever process plays it', () => {
 	const a = gameSetup(4243, 5), b = gameSetup(4243, 5);
@@ -13,7 +16,7 @@ test('U14 harness: a game is the same whichever process plays it', () => {
 });
 
 test('U14 harness: a planted bot without the 100% cap is caught by the rule', () => {
-	const r = run({games: 12, seed: 4243, plant: 'nocap', phase1: false});
+	const r = run({games: 12, seed: 4243, plant: 'nocap', phase1: false, calculator});
 	const marks = r.games.map(g => g.marks).join('');
 	assert.ok(marks.length > 50);
 	assert.ok(marks.includes('D'), 'the planted bot disagrees with the rule somewhere');
@@ -21,7 +24,7 @@ test('U14 harness: a planted bot without the 100% cap is caught by the rule', ()
 
 test('U14 harness: v1 vs v1 games agree with the rule at every turn decision', () => {
 	// the Phase 1 build (and its comparison) was removed with Smogon's calculator at Phase 3's cleanup
-	const r = run({games: 8, seed: 4243, workers: 2, worker: 1, phase1: false});
+	const r = run({games: 8, seed: 4243, workers: 2, worker: 1, phase1: false, calculator});
 	assert.equal(r.version, 'v1');
 	assert.deepEqual(r.games.map(g => g.i), [1, 3, 5, 7]);
 	const marks = r.games.map(g => g.marks).join('');

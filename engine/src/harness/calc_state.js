@@ -58,6 +58,7 @@ const {packState, unpackState} = require('../calc/pack');
 const {viewLines} = require('../view');
 const {RandomBot} = require('../bots/random');
 const {MaxDamageBot} = require('../bots/maxdamage');
+const {forBots} = require('./bot_calc');
 const {spreads} = require('../spreads');
 const {decide} = require('../decide');
 const {Rng} = require('../rng');
@@ -448,9 +449,9 @@ function roundTrip(battle, inputT, side) {
 
 // ---------------------------------------------------------------------------------------------------------
 
-function makeBots(source, rng) {
+function makeBots(source, rng, calc) {
 	if (source === 'maxdamage') {
-		return {p1: new MaxDamageBot({seed: rng.u32(), spreads}), p2: new MaxDamageBot({seed: rng.u32(), spreads})};
+		return {p1: new MaxDamageBot({seed: rng.u32(), spreads, calc}), p2: new MaxDamageBot({seed: rng.u32(), spreads, calc})};
 	}
 	return {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 }
@@ -543,7 +544,7 @@ function run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, s
 		const botSeed = rng.u32();
 		if (gi % shards !== shard) continue;
 		const g = new Game({gameId: `st${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
-		const bots = makeBots(source, new Rng(botSeed));
+		const bots = makeBots(source, new Rng(botSeed), forBots(true));
 		if (pair) bots[pair.forcedSide] = bringIllusion(bots[pair.forcedSide], pair[pair.forcedSide]);
 		out.games++;
 		while (!g.ended && out.points < points && !halted()) {

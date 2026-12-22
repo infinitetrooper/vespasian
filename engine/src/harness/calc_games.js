@@ -84,6 +84,7 @@ const {Game} = require('../game');
 const {Teams3, poolEntry} = require('../calc/teams3');
 const {RandomBot} = require('../bots/random');
 const {MaxDamageBot} = require('../bots/maxdamage');
+const {forBots} = require('./bot_calc');
 const {spreads} = require('../spreads');
 const {decide} = require('../decide');
 const {Rng} = require('../rng');
@@ -92,9 +93,9 @@ const {ProgressWriter} = require('../calc/progress');
 
 const NOT_BUILT = [];
 
-function makeBots(source, rng) {
+function makeBots(source, rng, calc) {
 	if (source === 'maxdamage') {
-		return {p1: new MaxDamageBot({seed: rng.u32(), spreads}), p2: new MaxDamageBot({seed: rng.u32(), spreads})};
+		return {p1: new MaxDamageBot({seed: rng.u32(), spreads, calc}), p2: new MaxDamageBot({seed: rng.u32(), spreads, calc})};
 	}
 	return {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 }
@@ -145,6 +146,7 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 	if (typeof sources === 'string') sources = sources.split(',');
 	const {Reference} = require('../reference/damage');
 	const calc = loadCalculator(calculator);
+	const botCalc = forBots(calculator !== 'verify', calc);
 	const rng = new Rng(seed);
 	const teams = new Teams3({seed: rng.u32()});
 	const tally = new Tally();
@@ -481,7 +483,7 @@ function runSync({games, seed, sources, calculator, progressPath, progressEveryS
 			t2 = plainTeam(t2, prng, plain === 'ported');
 		}
 		const source = sources[gi % sources.length];
-		const bots = makeBots(source, new Rng(rng.u32()));
+		const bots = makeBots(source, new Rng(rng.u32()), botCalc);
 		const g = new Game({gameId: `cg${gi}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		readInput = (battle, side) => g.factInput(side, {trueSpreads: true});
 		readView = side => g.factInput(side);
@@ -660,7 +662,7 @@ function replayGame(seed, gi, {onAction = null, onDecision = null} = {}) {
 	for (let i = 0; i <= gi; i++) {
 		const gameSeed = rng.u32();
 		const t1 = teams.next(), t2 = teams.next();
-		const bots = makeBots(sources[i % sources.length], new Rng(rng.u32()));
+		const bots = makeBots(sources[i % sources.length], new Rng(rng.u32()), forBots(true));
 		if (i < gi) continue;
 		const g = new Game({gameId: `cg${i}`, seed: gameSeed, teams: {p1: t1, p2: t2}});
 		const orig = g.battle.runAction;

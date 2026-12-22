@@ -33,14 +33,15 @@ const {Game} = require('../game');
 const {Teams3} = require('../calc/teams3');
 const {RandomBot} = require('../bots/random');
 const {MaxDamageBot} = require('../bots/maxdamage');
+const {forBots} = require('./bot_calc');
 const {spreads} = require('../spreads');
 const {decide} = require('../decide');
 const {Rng} = require('../rng');
 const facts = require('../calc/index');
 
-function makeBots(source, rng) {
+function makeBots(source, rng, calc) {
 	if (source === 'maxdamage') {
-		return {p1: new MaxDamageBot({seed: rng.u32(), spreads}), p2: new MaxDamageBot({seed: rng.u32(), spreads})};
+		return {p1: new MaxDamageBot({seed: rng.u32(), spreads, calc}), p2: new MaxDamageBot({seed: rng.u32(), spreads, calc})};
 	}
 	return {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 }
@@ -57,10 +58,10 @@ function gamePlans(seed, games) {
 	return out;
 }
 
-/** Plays one game; at every decision `onDecision(g, side)` runs first (when given). */
-function play(plan, onDecision = null) {
+/** Plays one game; at every decision `onDecision(g, side)` runs first (when given). botCalc: the bots' calculator. */
+function play(plan, onDecision = null, botCalc = forBots(true)) {
 	const g = new Game({gameId: plan.gameId, seed: plan.gameSeed, teams: plan.teams});
-	const bots = makeBots(plan.source, new Rng(plan.botSeed));
+	const bots = makeBots(plan.source, new Rng(plan.botSeed), botCalc);
 	while (!g.ended) {
 		for (const side of g.waiting()) {
 			if (onDecision) onDecision(g, side);
@@ -137,6 +138,7 @@ function childrenOfThisProcess() {
 
 function replayOnOff({games, seed, off = true, calculator = null, onProgress = null}) {
 	const calc = calculator || facts.openCalculator({mode: 'verify'});
+	const botCalc = forBots(!!calculator, calc);
 	const sp = spies();
 	const before = {...sp.counts};
 	const out = {games: 0, identical: 0, differing: [], decisions: 0, facts: 0, factsNotComputed: 0};
@@ -151,10 +153,10 @@ function replayOnOff({games, seed, off = true, calculator = null, onProgress = n
 				out.facts += l.length;
 				out.factsNotComputed += l.filter(x => x.notComputed).length;
 			}
-		});
+		}, botCalc);
 		out.games++;
 		if (off) {
-			const gOff = play(plan);
+			const gOff = play(plan, null, botCalc);
 			const same = JSON.stringify(gOn.protocolLog()) === JSON.stringify(gOff.protocolLog()) &&
 				JSON.stringify(gOn.result) === JSON.stringify(gOff.result);
 			if (same) out.identical++;
