@@ -511,7 +511,10 @@ def score_hour1(c: Chain, copy_dir: Path) -> dict:
 
 
 # ---- the final configuration --------------------------------------------------------------------------------------------
-def prepare_config(c: Chain, k: int) -> None:
+K_FROM_5_11 = "K {k}, measured by check 5.11 over 5.10's training hour (runs/phase-5/k.json)"
+
+
+def prepare_config(c: Chain, k: int, k_source: str | None = None) -> None:
     """The soak runs the exact final configuration: K (provisional), the PPO set that passed 5.5 (whichever attempt
     passed; every PPO key of its menu checked against the configuration, the adaptive learning rate's included), the
     live builds; only the run seed stays unconfirmed."""
@@ -533,7 +536,7 @@ def prepare_config(c: Chain, k: int) -> None:
     w["config"]["k_updates"] = int(k)
     w["config"].update(runcfg.live_builds(CHECKOUT))
     w["unconfirmed"] = {kk: v for kk, v in (w.get("unconfirmed") or {}).items() if kk == "run_seed"}
-    w.setdefault("sources", {})["k_updates"] = (f"provisional K {k} from today's trial b2 (cut 5, user decision "
+    w.setdefault("sources", {})["k_updates"] = k_source or (f"provisional K {k} from today's trial b2 (cut 5, user decision "
                                                "2026-12-21); confirmed or refused by the soak's first training hour")
     p.write_text(json.dumps(w, indent=1) + "\n")
     c.log(f"STEP prepare-config END PASS k_updates {k}, builds stamped, unconfirmed now {sorted(w['unconfirmed'])} "
@@ -652,7 +655,7 @@ def main(argv=None) -> int:
         if a.dry_run:
             c.log("STEP prepare-config END SKIP dry-run")
         else:
-            prepare_config(c, k_soak)
+            prepare_config(c, k_soak, None if fold else K_FROM_5_11.format(k=k_soak))
     soak = {}
 
     def step_5_3():

@@ -287,6 +287,12 @@ def test_prepare_config_passes_when_the_configuration_holds_the_passing_settings
     assert any("prepare-config END PASS" in x for x in ch.logs)
 
 
+def test_prepare_config_names_where_k_came_from():
+    """A K measured by the standalone 5.10 (5.11) is not called provisional in the final configuration."""
+    c = _chain()
+    assert "5.11" in c.K_FROM_5_11 and "provisional" not in c.K_FROM_5_11 and "{k}" in c.K_FROM_5_11
+
+
 def test_prepare_config_stops_when_no_attempt_passed(tmp_path, monkeypatch):
     c = _chain()
     monkeypatch.setattr(c, "CHECKOUT", tmp_path)
