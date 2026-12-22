@@ -406,6 +406,26 @@ test('one of two same-named Pokémon faints, then the other is revealed: its cou
 	assert.deepEqual([s.field.weather.known, s.field.weather.turnsLeft], [true, 6]);
 });
 
+test('Illusion: an item change seen on the one still standing stays with it when it gets its name back', () => {
+	const {History} = require('../src/obs4/history');
+	const start = ['|showteam|p2|Politoed||choicescarf|drizzle|surf||||||50|', '|switch|p1a: Mamoswine|Mamoswine, L50, F|217/217',
+		'|switch|p2a: Politoed|Politoed, L50, M|100/100', '|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|',
+		'|switch|p2b: Politoed|Politoed, L50, M|100/100', '|', '|upkeep', '|turn|2', '|'];
+	const surf = '|move|p2b: Politoed|Surf|p1a: Mamoswine';
+	const off = s => `|-enditem|p2${s}: Politoed|Choice Scarf|[from] move: Knock Off`;
+	const gone = {faint: '|faint|p2a: Politoed', leave: '|switch|p2a: Pawmot|Pawmot, L50, F|100/100'};
+	for (const [how, line] of Object.entries(gone)) {
+		const choice = lines => {
+			const h = new History('p1');
+			h.update([...start, ...lines, line]);
+			return h.snapshot().mons['opp:politoed'].locks.choice;
+		};
+		assert.deepEqual(choice([surf]), {move: 'surf'}, `${how}: no item change`);
+		assert.equal(choice([surf, off('b')]), null, `${how}: the one standing lost its Choice Scarf`);
+		assert.deepEqual(choice([surf, off('a')]), {move: 'surf'}, `${how}: only the other one lost its item`);
+	}
+});
+
 test('a choice lock on Transform ends once the Pokémon has transformed', () => {
 	const {History} = require('../src/obs4/history');
 	const h = new History('p1');

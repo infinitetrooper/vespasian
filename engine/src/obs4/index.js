@@ -88,8 +88,9 @@ class Observer4 {
 		this.pp = new Map(); // own ident -> {moveid: {pp, maxpp}} as last shown in a request
 		this.shown = new Map(); // own key -> {stats, maxhp} as last shown in a request (kept for the Pokémon left behind)
 		// Illusion beside its disguise (decisions.md, "Phase 4 Illusion beside its disguise"): an opponent slot whose
-		// occupant is disguised as the teammate that came in beside it. slot -> {hp, status, fainted}
+		// occupant is disguised as the teammate that came in beside it. slot -> its own Mon (as the Tracker's)
 		this.disguised = {};
+		this.faintedAs = new Set(); // names one of two such Pokémon fainted under while the other stands
 	}
 
 	update(lines) {
@@ -109,58 +110,78 @@ class Observer4 {
 	 * the field beside it (decisions.md, "Phase 4 Illusion beside its disguise"). The Tracker reads lines by name and
 	 * would merge the two Pokémon, leaving a field slot empty; this keeps the two slots apart. The view alone cannot
 	 * always tell which of the two is the Illusion user, so the observer guesses from the view only: the Pokémon that was
-	 * on the field first keeps a "shadow" record (its shown HP, status and fainting) and is shown as the side's Illusion
-	 * user; the newcomer is read by the Tracker under the name. What the view later shows settles it: |replace| in a
-	 * slot shows that slot's Pokémon is the Illusion user, and a Pokémon that faints while still disguised is the real
-	 * one (Showdown ends the Illusion before its user faints). Returns true when the line belongs to the shadow slot and
-	 * is kept away from the Tracker. The Revealed record and History read every line as before.
+	 * on the field first keeps a "shadow" record (a Tracker Mon of its own) and is shown as the side's Illusion user; the
+	 * newcomer is read by the Tracker under the name. What the view later shows settles it: |replace| in a slot shows
+	 * that slot's Pokémon is the Illusion user. When one of the two faints unrevealed (Memento, Curse, residual damage:
+	 * Illusion's end is not shown) the one still standing is the live Pokémon of that name, as shown (user's rule), and
+	 * nothing is said of the Illusion user; a later |replace| of it shows the one that fainted was the Pokémon named.
+	 * Returns true when the line belongs to the shadow slot and is kept away from the Tracker's own record.
 	 */
 	_disguise(line) {
 		const parts = line.split('|');
 		const cmd = parts[1];
+		if (cmd === '-clearallboost') for (const d of Object.values(this.disguised)) d.boosts = zeroBoosts();
 		const id = parseIdent(parts[2]);
 		if (!id || id.side !== this.foe || id.position === null || id.position === undefined) return false;
 		const side = this.t.sides[this.foe];
 		const p = id.position, other = 1 - p;
+		// the shadow in the other slot is the Pokémon of that name from here on
+		const takeName = () => {
+			const d = this.disguised[other];
+			delete this.disguised[other];
+			d.position = other;
+			side.mons.set(d.name, d);
+			side.active[other] = d;
+			if (side.active[p] && side.active[p].name === d.name) side.active[p] = null;
+		};
 		if (cmd === 'switch' || cmd === 'drag' || cmd === 'replace') {
-			if (cmd === 'replace' && !this.disguised[p] && this.disguised[other]) {
+			if (side.active[p] && side.active[p].position !== p) side.active[p] = null; // its Pokémon is elsewhere now
+			const was = side.active[p];
+			if (cmd === 'replace' && !this.disguised[p]) {
 				// the Illusion user was the Tracker's slot: the shadow's Pokémon is the real one
-				const m = side.active[p];
-				const d = this.disguised[other];
-				if (m && m.position === p) {
-					Object.assign(m, {position: other, hp: d.hp ? {...d.hp} : m.hp, status: d.status, fainted: d.fainted});
-					side.active[other] = m;
-					side.active[p] = null;
+				if (this.disguised[other]) takeName();
+				else if (was && was.name !== id.name && this.faintedAs.has(was.name)) {
+					// one shown under this name fainted, and the one that stood is the Illusion user: the real one fainted
+					Object.assign(was, {fainted: true, hp: {now: 0, max: was.hp ? was.hp.max : null}, status: ''});
 				}
-				delete this.disguised[other];
 			}
+			this.faintedAs.delete(id.name);
 			delete this.disguised[p];
-			const stale = side.active[p];
-			if (stale && stale.position !== p) side.active[p] = null; // its Pokémon is elsewhere now
 			const m = side.active[other];
 			if (cmd !== 'replace' && m && !m.fainted && m.position === other && m.name === id.name) {
-				this.disguised[other] = {hp: m.hp ? {...m.hp} : null, status: m.status || '', fainted: false};
+				this.disguised[other] = {...m, hp: m.hp ? {...m.hp} : null, boosts: {...m.boosts}, volatiles: new Set(m.volatiles)};
+				side.active[other] = null; // the Tracker's record of the name is the newcomer's now
 			}
 			return false;
 		}
-		const d = this.disguised[p];
-		if (!d) return false;
-		const c = cmd === '-damage' || cmd === '-heal' || cmd === '-sethp' ? parseCondition(parts[3]) : null;
-		if (cmd === 'faint' || (c && c.fainted)) {
-			// fainting while disguised: the shadow's Pokémon is the real one and the Tracker's slot is the Illusion user
-			const m = side.active[other];
-			delete this.disguised[p];
-			if (m && m.position === other) {
-				this.disguised[other] = {hp: m.hp ? {...m.hp} : null, status: m.status || '', fainted: false};
-				Object.assign(m, {position: p, hp: d.hp ? {...d.hp} : m.hp, status: d.status});
-				side.active[p] = m;
-				side.active[other] = null;
-			}
-			return false; // the Tracker now reads it for the real Pokémon
+		if (cmd === 'swap') { // Ally Switch: the shadow changes slot too
+			const [a, b] = [this.disguised[0], this.disguised[1]];
+			this.disguised = {...(b ? {0: b} : {}), ...(a ? {1: a} : {})};
+			return false;
 		}
-		if (c) Object.assign(d, {hp: {now: c.now, max: c.max}, status: c.status || ''});
-		else if (cmd === '-status') d.status = parts[3] || '';
-		else if (cmd === '-curestatus') d.status = '';
+		const d = this.disguised[p];
+		if (cmd === 'faint') {
+			const m = side.active[other];
+			const beside = this.disguised[other] && this.disguised[other].name === id.name;
+			if (beside || (d && m && m.position === other && m.name === id.name)) {
+				this.faintedAs.add(id.name);
+				if (beside) takeName();
+				else delete this.disguised[p]; // the Tracker's record already is the one standing
+				return true;
+			}
+			if (d) { // the other one of that name has left the field: the name is shown fainting
+				delete this.disguised[p];
+				side.mons.set(d.name, d);
+				side.active[p] = d;
+				return false;
+			}
+		}
+		if (!d) return false;
+		// the Tracker reads the line for the shadow's own record
+		const named = side.mons.get(d.name);
+		side.mons.set(d.name, d);
+		this.t.updateLines([line]);
+		side.mons.set(d.name, named);
 		return true;
 	}
 

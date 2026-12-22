@@ -186,8 +186,7 @@ class History {
 		const prev = this.active[p.side][p.pos];
 		if (prev && prev !== key) this.leave(prev, false);
 		// the disguise left unrevealed, so the teammate it copied (a shadow record in the other slot) gets its own name back
-		const other = this.active[p.side][1 - p.pos];
-		if (prev && prev !== key && other === `${prev}#${SLOTS[1 - p.pos]}`) this.rename(other, prev, 1 - p.pos, p.side);
+		if (prev && prev !== key) this.giveBack(p.side, 1 - p.pos, prev);
 		const fresh = !this.mons.has(key);
 		const m = this.mon(key);
 		// a new shadow record holds the item the player knows for the name it shows (an item-dependent timer it sets
@@ -319,14 +318,8 @@ class History {
 			const key = this.keyOf(p);
 			if (key) this.leave(key, true);
 			if (p && p.pos !== null && this.active[p.side][p.pos] === key) this.active[p.side][p.pos] = null;
-			// Illusion: two Pokémon were shown under this name and one fainted unrevealed; the one still standing (a shadow
-			// record in the other slot) is the live Pokémon of that name. A new stay: timers the fainted one set stay its own
-			const other = p && p.pos !== null ? this.active[p.side][1 - p.pos] : null;
-			if (key && other && other !== key && other.split('#')[0] === key) {
-				const m = this.mon(key);
-				m.stint = (m.stint || 0) + 1;
-				this.rename(other, key, 1 - p.pos, p.side);
-			}
+			// Illusion: two Pokémon were shown under this name and one fainted unrevealed: the one still standing is the live one
+			if (key && p.pos !== null) this.giveBack(p.side, 1 - p.pos, key);
 			return;
 		}
 		case 'move': return this.onMove(parts);
@@ -490,10 +483,29 @@ class History {
 		if (other && other !== from && other.split('#')[0] === from) this.rename(other, from, 1 - p.pos, p.side);
 	}
 
+	/**
+	 * The Pokémon `key` left the field or fainted unrevealed: a shadow record of that name in slot `pos` (Illusion; its
+	 * tag can name the other slot after an Ally Switch) gets the name back. It is another stay on the field, so timers
+	 * the one that is gone set stay its own if the one standing is later revealed.
+	 */
+	giveBack(side, pos, key) {
+		const other = this.active[side][pos];
+		if (!other || other === key || other.split('#')[0] !== key) return;
+		const m = this.mon(key);
+		m.stint = (m.stint || 0) + 1;
+		this.rename(other, key, pos, side);
+	}
+
 	/** Moves a shadow record (Illusion) back to its real key. */
 	rename(sh, key, pos, side) {
 		const a = this.mon(sh);
 		const b = this.mon(key);
+		// its item is the one seen on it (appended, so timers set under the name keep the item they were set with);
+		// nothing to carry when no item change was shown on either and its own item is unknown
+		if (a.epoch || b.epoch || a.items[0] !== undefined) {
+			b.epoch = b.items.length + a.epoch;
+			b.items.push(...a.items);
+		}
 		this.moveSetter(sh, key);
 		for (const k of ON_FIELD) b[k] = a[k];
 		b.active = true; b.pos = pos;

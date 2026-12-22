@@ -190,3 +190,140 @@ test('Illusion beside its disguise: the opponent slot keeps its disguised Pokém
 	assert.deepEqual(c.opp.filter(m => m.position === 0).map(m => m.name), ['Zoroark-Hisui']);
 	assert.equal(c.opp.find(m => m.name === 'Zoroark-Hisui').ability, null, 'closed: the ability stays unrevealed');
 });
+
+// Illusion disguise that leaves or faints beside the Pokémon it copied (decisions.md, "Observer4: ... faints unrevealed").
+// Real battles: p2 leads Zoroark-Hisui, disguised as the last Pokémon it brings, and both players observe at every decision.
+function illusionObs({choices, order = '1234', edits = [], rules = 'open'}) {
+	const {Teams} = require('pokemon-showdown');
+	const {Game} = require('../src/game');
+	const {Observer4} = require('../src/obs4');
+	const sc = JSON.parse(fs.readFileSync(path.join(__dirname, '../../tests/phase4/positions/history/illusion-opp-revealed.json'), 'utf8'));
+	let team = sc.teams.p1;
+	for (const [from, to] of [['- Hyper Voice', '- Memento'], ...edits]) {
+		assert.ok(team.includes(from), from);
+		team = team.replace(from, to);
+	}
+	const g = new Game({gameId: 'illusion-obs', seed: sc.seed, teams: {p1: Teams.import(sc.teams.p2), p2: Teams.import(team)}});
+	const ob = {p1: new Observer4('p1', {rules}), p2: new Observer4('p2', {rules})};
+	const read = {p1: 0, p2: 0};
+	const obs = {};
+	const look = side => {
+		const lines = g.viewLines(side, read[side]);
+		read[side] += lines.length;
+		ob[side].update(lines);
+		obs[side] = ob[side].observe(g.requestAndLegal(side).request, {facts: null});
+	};
+	for (const [side, choice] of [['p1', 'team 1234'], ['p2', `team ${order}`], ...choices]) {
+		for (const s of g.waiting()) look(s);
+		const r = g.choose(side, choice);
+		assert.ok(r.ok, `${side} ${choice}: ${r.message || r.kind}`);
+	}
+	for (const s of ['p1', 'p2']) look(s);
+	return {obs, lines: g.viewLines('p1', 0)};
+}
+const oppList = o => o.opp.map(m => [m.name, m.position, m.fainted, m.hpFrac, m.seen]);
+/** Every Pokémon of a list is on the field in the list exactly when it is in the history. */
+function agrees(o, rel) {
+	for (const m of o[rel]) {
+		const h = o.history.mons[`${rel}:${m.key}`];
+		assert.equal(!!h && h.active, m.position !== null && !m.fainted, `${rel}:${m.key}`);
+	}
+}
+
+test('Illusion: Zoroark-Hisui uses Memento disguised beside the real Sinistcha: the whole observation, from both sides', () => {
+	for (const rules of ['open', 'closed']) {
+		const {obs, lines} = illusionObs({rules, choices: [['p1', 'move protect, move protect'], ['p2', 'move protect, switch 4'],
+			['p1', 'move tailwind, move trickroom'], ['p2', 'move memento 2, move nightshade 1'], ['p2', 'switch 3']]});
+		assert.ok(lines.includes('|faint|p2a: Sinistcha') && !lines.some(l => l.startsWith('|replace|')));
+		// p1: as shown. One Sinistcha fainted, the one standing is the live one; nothing tells Zoroark-Hisui was there
+		const a = obs.p1;
+		assert.deepEqual(oppList(a), [['Zoroark-Hisui', null, false, 1, 'unseen'], ['Garchomp', null, false, 1, 'field'],
+			['Incineroar', 0, false, 1, 'field'], ['Sinistcha', 1, false, 1, 'field'], ['Farigiraf', null, false, 1, 'unseen'],
+			['Pelipper', null, false, 1, 'unseen']], rules);
+		agrees(a, 'opp');
+		agrees(a, 'own');
+		assert.equal(a.history.mons['opp:sinistcha'].lastMove, 'nightshade');
+		assert.deepEqual(a.counters.mons, a.history.mons);
+		assert.deepEqual(['a', 'b'].map(x => [a.history.last[0].actions.opp[x].actor, a.history.last[0].actions.opp[x].move]),
+			[['opp:sinistcha', 'memento'], ['opp:sinistcha', 'nightshade']]);
+		assert.ok(!JSON.stringify(a.history.last).includes('zoroark'));
+		// p2: its own request tells the truth
+		const b = obs.p2;
+		const own = Object.fromEntries(b.own.map(m => [m.name, [m.position, m.fainted, m.hpFrac]]));
+		assert.equal(own['Zoroark-Hisui'][1], true);
+		assert.deepEqual(own.Sinistcha, [1, false, 1]);
+		assert.deepEqual(own.Incineroar, [0, false, 1]);
+		agrees(b, 'own');
+		agrees(b, 'opp');
+		assert.equal(b.history.mons['own:sinistcha'].lastMove, 'nightshade');
+		assert.deepEqual(['a', 'b'].map(x => [b.history.last[0].actions.own[x].actor, b.history.last[0].actions.own[x].move]),
+			[['own:zoroark', 'memento'], ['own:sinistcha', 'nightshade']]);
+	}
+});
+
+test('Illusion: Ally Switch, then the disguise switches out unrevealed: the real one keeps its name (observation and history)', () => {
+	const {obs, lines} = illusionObs({order: '1235', edits: [['- Reflect', '- Ally Switch']], choices: [
+		['p1', 'move protect, move protect'], ['p2', 'move protect, switch 4'],
+		['p1', 'move tailwind, move trickroom'], ['p2', 'move protect, move allyswitch'],
+		['p1', 'move protect, move protect'], ['p2', 'move nightshade 1, switch 3']]});
+	assert.ok(lines.some(l => l.startsWith('|swap|p2b: Farigiraf|0')), 'the two trade places');
+	assert.ok(!lines.some(l => l.startsWith('|replace|')));
+	const a = obs.p1;
+	assert.deepEqual(oppList(a).filter(m => m[1] !== null).map(m => m.slice(0, 2)), [['Incineroar', 1], ['Farigiraf', 0]]);
+	agrees(a, 'opp');
+	assert.equal(a.history.mons['opp:farigiraf'].lastMove, 'nightshade');
+	agrees(obs.p2, 'own');
+});
+
+// The roles the other way round: the newcomer faints, the first one stands, and a later |replace| shows it was the disguise.
+test('Illusion: the newcomer of two same-named Pokémon faints: the other is live with its own state until |replace| corrects it', () => {
+	const {Observer4} = require('../src/obs4');
+	const ob = new Observer4('p1', {rules: 'open'});
+	ob.update(['|showteam|p2|Torkoal||heatrock|drought|protect||||||50|]Zoroark-Hisui||choicescarf|illusion|shadowball||||||50|]' +
+		'Pyroar||leftovers|unnerve|protect||||||50|', '|switch|p1a: Mamoswine|Mamoswine, L50, F|217/217',
+	'|switch|p1b: Baxcalibur|Baxcalibur, L50, F|192/192', '|switch|p2a: Torkoal|Torkoal, L50, M|100/100',
+	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|', '|switch|p2b: Torkoal|Torkoal, L50, M|80/100',
+	'|-damage|p2a: Torkoal|90/100|[from] Sandstorm', '|-boost|p2a: Torkoal|spa|2', '|-unboost|p2b: Torkoal|atk|1',
+	'|-enditem|p2b: Torkoal|Heat Rock|[from] move: Knock Off', '|-damage|p2b: Torkoal|0 fnt', '|faint|p2b: Torkoal', '|', '|upkeep',
+	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|2']);
+	const look = () => ob.observe({side: {pokemon: []}}, {facts: null});
+	let o = look();
+	let k = o.opp[0];
+	assert.deepEqual([k.position, k.fainted, k.hpFrac, k.boosts.spa, k.boosts.atk, k.item], [0, false, 0.9, 2, 0, 'heatrock']);
+	assert.deepEqual([o.opp[1].position, o.opp[1].fainted, o.opp[1].seen], [null, false, 'unseen']);
+	agrees(o, 'opp');
+	ob.update(['|', '|move|p1a: Mamoswine|Earthquake|p2a: Torkoal', '|-damage|p2a: Torkoal|40/100',
+		'|replace|p2a: Zoroark|Zoroark-Hisui, L50, M', '|-end|p2a: Zoroark|Illusion', '|', '|upkeep', '|turn|3']);
+	o = look();
+	k = o.opp[0];
+	assert.deepEqual([k.position, k.fainted, k.hpFrac], [null, true, 0], 'the Torkoal that fainted was the real one');
+	assert.deepEqual([o.opp[1].position, o.opp[1].fainted, o.opp[1].seen], [0, false, 'field']);
+	agrees(o, 'opp');
+});
+
+test('Illusion: the disguise faints, then the Pokémon it copied comes into the other slot and stays on the board', () => {
+	const {Observer4} = require('../src/obs4');
+	const ob = new Observer4('p1', {rules: 'open'});
+	ob.update(['|showteam|p2|Torkoal||heatrock|drought|protect||||||50|]Zoroark-Hisui||choicescarf|illusion|memento||||||50|]' +
+		'Pyroar||leftovers|unnerve|protect||||||50|', '|switch|p2a: Torkoal|Torkoal, L50, M|100/100',
+	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|', '|faint|p2a: Torkoal', '|switch|p2b: Torkoal|Torkoal, L50, M|100/100',
+	'|', '|upkeep', '|switch|p2a: Pyroar|Pyroar, L50, F|100/100', '|turn|2']);
+	const o = ob.observe({side: {pokemon: []}}, {facts: null});
+	assert.deepEqual(oppList(o).map(m => m.slice(0, 3)), [['Torkoal', 1, false], ['Zoroark-Hisui', null, false], ['Pyroar', 0, false]]);
+	agrees(o, 'opp');
+});
+
+test('Illusion: the newcomer of two same-named Pokémon leaves again, then its replacement or the one that stayed faints', () => {
+	const {Observer4} = require('../src/obs4');
+	const start = ['|showteam|p2|Torkoal||heatrock|drought|protect||||||50|]Zoroark-Hisui||choicescarf|illusion|memento||||||50|]' +
+		'Pyroar||leftovers|unnerve|protect||||||50|', '|switch|p2a: Torkoal|Torkoal, L50, M|100/100',
+	'|switch|p2b: Pyroar|Pyroar, L50, F|100/100', '|turn|1', '|', '|switch|p2b: Torkoal|Torkoal, L50, M|100/100', '|', '|upkeep',
+	'|turn|2', '|', '|switch|p2b: Pyroar|Pyroar, L50, F|100/100'];
+	const fainted = line => {
+		const ob = new Observer4('p1', {rules: 'open'});
+		ob.update([...start, line]);
+		return ob.observe({side: {pokemon: []}}, {facts: null}).opp.filter(m => m.fainted).map(m => m.name);
+	};
+	assert.deepEqual(fainted('|faint|p2b: Pyroar'), ['Pyroar']);
+	assert.deepEqual(fainted('|faint|p2a: Torkoal'), ['Torkoal'], 'as shown');
+});
