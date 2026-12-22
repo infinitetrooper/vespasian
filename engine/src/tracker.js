@@ -64,6 +64,22 @@ function clampBoost(v) {
 	return Math.max(-6, Math.min(6, v));
 }
 
+/**
+ * What a switch-in takes over from the Pokémon it replaces (Showdown's copyVolatileFrom): Baton Pass the boosts and every
+ * effect Showdown does not mark noCopy (Substitute, confusion, Leech Seed, Curse, Perish Song, ...; not Encore, Yawn, ...),
+ * Shed Tail only the Substitute. `tags`: the switch line's parts after the condition. null: nothing is passed.
+ */
+function passedOn(old, tags) {
+	const by = tags.map(t => /^\[from\] (Baton Pass|Shed Tail)$/.exec(t)).find(Boolean);
+	if (!by || !old || old.fainted) return null;
+	if (by[1] === 'Shed Tail') return {boosts: zeroBoosts(), volatiles: new Set(old.volatiles.has('substitute') ? ['substitute'] : [])};
+	const passes = v => {
+		const c = DEX.conditions.get(/^perish\d$/.test(v) ? 'perishsong' : v);
+		return c.exists && !c.noCopy;
+	};
+	return {boosts: {...old.boosts}, volatiles: new Set([...old.volatiles].filter(passes))};
+}
+
 class Tracker {
 	/** @param {'p1'|'p2'} side the player whose view this is */
 	constructor(side) {
@@ -138,11 +154,12 @@ class Tracker {
 			free.find(s => s.name === name) || null;
 	}
 
-	_switchIn(ident, details, condition) {
+	_switchIn(ident, details, condition, tags = []) {
 		const id = parseIdent(ident);
 		if (!id || id.position === null) return;
 		const side = this.sides[id.side];
 		const prev = side.active[id.position];
+		const passed = passedOn(prev, tags);
 		if (prev) {
 			prev.position = null;
 			prev.boosts = zeroBoosts();
@@ -159,8 +176,8 @@ class Tracker {
 		m.level = detailsLevel(details);
 		m.position = id.position;
 		m.moveActions = 0;
-		m.boosts = zeroBoosts();
-		m.volatiles = new Set();
+		m.boosts = passed ? passed.boosts : zeroBoosts();
+		m.volatiles = passed ? passed.volatiles : new Set();
 		m.types = null;
 		side.active[id.position] = m;
 		this._setCondition(m, condition);
@@ -231,7 +248,7 @@ class Tracker {
 			break;
 		}
 		case 'switch': case 'drag':
-			this._switchIn(a, b, c);
+			this._switchIn(a, b, c, parts.slice(5));
 			break;
 		case 'replace':
 			this._replace(a, b);

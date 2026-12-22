@@ -167,6 +167,7 @@ class Observer4 {
 			if (id.side === this.foe && down && (down.fainted || this.faintedAs.has(key))) this._illusionFainted(down);
 			this.faintedAs.delete(key);
 			if (shadows[p] && shadows[p].proven && id.side === this.foe) this._illusionFainted(shadows[p], false);
+			if (shadows[p]) side.active[p] = shadows[p]; // the one the Tracker sees leave (Baton Pass takes over its boosts)
 			delete shadows[p];
 			const m = side.active[other];
 			if (m && !m.fainted && m.position === other && m.name === id.name) {

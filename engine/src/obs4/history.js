@@ -198,7 +198,11 @@ class History {
 		if (fainted) m.hp = {now: 0, max: m.hp ? m.hp.max : 100};
 	}
 
-	enter(p, details, hpText) {
+	enter(p, details, hpText, by = '') {
+		// Baton Pass hands on Showdown's stall counter, Taunt and a rampage (not Encore, Disable or a Choice lock:
+		// noCopy); Shed Tail nothing kept here
+		const giver = by === 'Baton Pass' && this.active[p.side][p.pos] ? this.mon(this.active[p.side][p.pos]) : null;
+		const passed = giver && {protectStreak: giver.protectStreak, taunt: giver.taunt, rampage: giver.rampage};
 		const species = String(details || '').split(',')[0];
 		let key = `${this.rel(p.side)}:${baseKey(species || p.name)}`;
 		// Illusion disguised as the teammate in the other slot: two slots would share one record, so this slot gets
@@ -228,6 +232,7 @@ class History {
 		m.hpBefore = m.hp; // restored if this entry turns out to be an Illusion disguise (transfer)
 		m.active = true; m.pos = p.pos; m.moveActions = 0; m.activeTurns = 0; m.lastMove = ''; m.choiceMove = '';
 		m.protectStreak = 0; m.stall = null;
+		if (passed) Object.assign(m, passed);
 		const hp = parseHP(hpText);
 		if (hp) m.hp = hp;
 		this.active[p.side][p.pos] = key;
@@ -583,7 +588,7 @@ class History {
 		const p = parseIdent(parts[1]);
 		if (!p || p.pos === null) return;
 		const slot = `${this.rel(p.side)}:${SLOTS[p.pos]}`;
-		const key = this.enter(p, parts[2], parts[3]);
+		const key = this.enter(p, parts[2], parts[3], tagsOf(parts, 4).from);
 		if (isSwitch && this.turn) {
 			const A = this.action(slot);
 			if (A.kind === 'none' && !this.turn.acted?.[slot]) {
