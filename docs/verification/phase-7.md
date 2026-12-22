@@ -444,11 +444,45 @@ This call ran on the code before the calculator fix of 2026-12-22. By user decis
 | reg | not run | not run |
 | exit | not run | not run |
 
-### Re-run on the final code (to be filled in)
+### Re-run on the final code (2026-12-22)
 
-| ID | Measured | Result | Date | Run seed |
+Commit 496868d, calculator build 731bab52. Not in this round: 7.3a-d, 7.7d, 7.8b, 7.8c (they start from the soak's saved copy), `reg` and `exit`. No row relies on the by-name acceptance any more.
+
+| ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
 |---|---|---|---|---|
-| (not run yet) | | | | |
+| 7.0a | {"job": "7.9-config", "template_frozen_equals_config": true, "refused_when_changed": {"format_id": true, "showdown_commit": true, "s0": true, "e0": true, "l0... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.0b | {"run_seed": 7244399162728696600, "seeds": {"7.1": 4294397911, "7.5": 2114442054, "7.7a": 3644373728, "7.7a:run": 3644373739, "7.7bc": 2117160468, "7.9": 125... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.0c | {"jobs": [{"name": "7.1", "started": 1797927963.951498, "ended": 1797928036.50485, "seconds": 72.55}, {"name": "7.4", "started": 1797928036.703223, "ended": ... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.1a | {"job": "7.1", "trials": 20, "valid_after_kill": 20, "share": 1.0, "rows": [{"begun": 4, "latest": {"seq": 3, "sha256": "8f773d21a7d09a03d000e3893dc65bf0af14... | pass | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.1b | {"job": "7.1", "ok": true, "problems": [], "valid": [11, 7, 6], "numbers": [1, 2, 3, 4, 5, 6, 7, 10, 11], "threshold": {"keep": 3}} | pass | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.2a | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.2b | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.2c | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.2d | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:27 | 7244399162728696600 |
+| 7.3a | | not in this round | | |
+| 7.3b | | not in this round | | |
+| 7.3c | | not in this round | | |
+| 7.3d | | not in this round | | |
+| 7.4a | {"job": "7.4", "restart_waits_s": [5, 10, 20, 40], "expected": [5, 10, 20, 40], "waited_for_real": true, "seconds": 76.46, "exit_code": 5, "crash_loop_alerts... | pass | 2026-12-22 08:28 | 7244399162728696600 |
+| 7.4b | {"job": "7.4", "restart_waits_s": [5, 10, 20, 40], "expected": [5, 10, 20, 40], "waited_for_real": true, "seconds": 76.46, "exit_code": 5, "crash_loop_alerts... | pass | 2026-12-22 08:28 | 7244399162728696600 |
+| 7.5a | {"job": "7.5a", "cases": {"throughput_drop": {"exit": 0, "want_exit": 0, "alerts": 1, "stop_flag": [false], "in_status": true, "ok": true}, "draw_rate": {"ex... | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.5b | {"hits": [], "scope": ["vespasian", "engine/src", "engine/tools", "calc/*/src", "encoder", "tools"], "categories": ["keep_awake", "notification", "backup"]} | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.6 | {"job": "7.6", "alerts": {"drop_40pct_16min": ["throughput_drop"], "exactly_half_20min": [], "drop_14min": [], "before_norm": [], "paused_minutes": []}, "exp... | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.7a | {"job": "7.7a", "exit": 0, "checks": 50, "versions": 11, "best": 10, "deleted": ["checks/check-0003.pt", "gamelogs/gate/check-0001/game-0020.log", "gamelogs/... | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.7b | {"job": "7.7bc", "exit": 3, "alerts": 1, "paused_at_check": 5, "restart_while_over": 3, "files_unchanged_by_refused_restart": true, "resumed_from_seq": 17, "... | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.7c | {"job": "7.7bc", "exit": 3, "alerts": 1, "paused_at_check": 5, "restart_while_over": 3, "files_unchanged_by_refused_restart": true, "resumed_from_seq": 17, "... | pass | 2026-12-22 08:29 | 7244399162728696600 |
+| 7.7d | | not in this round | | |
+| 7.8a | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:26 | 7244399162728696600 |
+| 7.8b | | not in this round | | |
+| 7.8c | | not in this round | | |
+| 7.9a | {"config": {"pass": true, "settings": 57, "settings_not_in_hash": [], "locks_not_in_hash": [], "same_in_fresh_process": true, "project_hash": "3d436fd6546b87... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.9b | {"config": {"pass": true, "refused_naming_both": true, "segments": [{"config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "n": ... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.10 | {"plist": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8/tools/launchd/com.vespasian.supervisor.plist", "lint": "/Users/akhilvarma/Developer/vesp... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.11a | {"caching": "off", "audit": {"caching": "off", "audit": "off", "audited": 0, "differences": 0, "cache_code_files": [], "loaded_cache_modules": []}, "caching_... | pass | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.11b | {"reason": "caching is off (Phase 3, check 3.18: not needed), so there are no cached facts to audit"} | not applicable | 2026-12-22 08:30 | 7244399162728696600 |
+| 7.11c | {"reason": "caching is off (Phase 3, check 3.18: not needed), so there is no cache difference to plant"} | not applicable | 2026-12-22 08:30 | 7244399162728696600 |
+| reg | | not in this round | | |
+| exit | | not in this round | | |
 
 ## Exit criteria, cleanup and named exceptions
 

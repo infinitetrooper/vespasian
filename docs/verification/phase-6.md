@@ -417,11 +417,56 @@ This call ran on the code before the calculator fix of 2026-12-22. By user decis
 | reg | not run | not run |
 | exit | not run | not run |
 
-### Re-run on the final code (to be filled in)
+### Re-run on the final code (2026-12-22)
 
-| ID | Measured | Result | Date | Run seed |
+Commit 496868d (6.4d and 6.0a-c again on e2f07a7), calculator build 731bab52. 6.4d failed once here: its reference outputs still held the Baton Pass bug (decisions row "6.4d's reference outputs updated for the Baton Pass fix"); with the reference updated it passes. No row relies on the by-name acceptance any more.
+
+| ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
 |---|---|---|---|---|
-| (not run yet) | | | | |
+| 6.0a | {"settings": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7", "workers": 8, "transport": "tcp-loopba... | pass | 2026-12-22 08:30 | 1486569353252888861 |
+| 6.0b | {"run_seed": 1486569353252888861, "seeds": {"6.4d": 1744959235}, "overlap": [], "registers": ["/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8/runs... | pass | 2026-12-22 08:30 | 1486569353252888861 |
+| 6.0c | {"jobs": [], "long_jobs_checked": [], "bad": [], "progress_lines": 77} | pass | 2026-12-22 08:30 | 1486569353252888861 |
+| 6.1a | {"best_fail": true, "best_pass": true, "older_fail": true, "older_pass": true, "draw_half": true, "exact_not_float": true, "odd_result_refused": true} | pass | 2026-12-22 08:18 | 8367436593251474879 |
+| 6.1b | {"games": 1000, "pairs": 500, "swapped": true, "seats_alternate": true, "broken_refused": true} | pass | 2026-12-22 08:18 | 8367436593251474879 |
+| 6.1c | {"selections": {"1": {"got": [], "want": []}, "2": {"got": [0], "want": [0]}, "11": {"got": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "want": [0, 1, 2, 3, 4, 5, 6, 7, ... | pass | 2026-12-22 08:18 | 8367436593251474879 |
+| 6.1d | {"games": 1000, "decisions": 23015, "one_pass_share": 1.0, "seconds": 139.559} | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.2a | {"p50": {"rate": 0.00075, "ok": true, "mark": "promoted in at most 0.2%", "trials": 100000, "games": 1000}, "p55": {"rate": 0.5178, "ok": true, "mark": "prom... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.2b | {"formula": 0.030989751615228076, "simulated_half_width_95": 0.031000000000000028, "mark": 0.031, "ok": true} | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.3 | {"ok": true, "checks": [{"check": 1, "games": 1000, "score": 492.0, "rate": 0.492, "promoted": false, "in_band": true, "seconds": 152.523}, {"check": 2, "gam... | pass | 2026-12-22 08:18 | 8367436593251474879 |
+| 6.4a | {"module": "vespasian.league.versions", "missing": [], "wrong": [], "float32": true, "fields": ["description_sha256", "dictionary_sha256", "model_config", "s... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.4b | {"module": "vespasian.league.versions", "positions": 100, "max_diff": 0.0, "threshold": {"positions": 100, "max_diff": 1e-05}} | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.4c | {"module": "vespasian.league.versions", "schema_version": true, "dictionary_sha256": true, "description_sha256": true, "showdown_commit": true, "model_config... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.4d | {"module": "vespasian.league.golden", "bytes": 911575, "under_1mb": true, "max_diff": 0.0, "reproduces": true, "kind": "full5", "version": 0, "pass": true, "... | pass | 2026-12-22 08:30 | 1486569353252888861 |
+| 6.5a | {"module": "vespasian.league.mix", "past_share": 0.2, "self_share": 0.8, "games": 10000, "threshold": {"past_share": 0.2, "tolerance": 0.02}} | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.5b | {"module": "vespasian.league.mix", "counts_by_learner_win_rate_low_to_high": [966, 627, 307, 73, 27], "most_loaded": 4, "threshold": {"monotone": true, "min_... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.5c | {"module": "vespasian.league.mix", "training_sides": true, "feed": ["y", "z"], "threshold": "learner's seat only", "loop": "the 6.8 loop did not run in this ... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.5d | {"module": "vespasian.league.mix", "learner_changed": true, "frozen_identical": true, "frozen_no_grad_eval": true, "updates": 100, "threshold": "byte-identic... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.5e | {"module": "vespasian.league.mix", "modes": true, "bad_roles_refused": 2, "league_play_refuses_train": true, "threshold": "frozen trimmed, learner full"} | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.6a | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.6b | {"module": "vespasian.league.purity", "refused": {"final": true, "gate": true, "rating": true, "same_vs_same": true, "top_choice": true, "yardstick": true}, ... | pass | 2026-12-22 08:21 | 8367436593251474879 |
+| 6.6c | {"random": {"games": 1000, "decisions": 11657, "one_pass_share": 1.0}, "maxdamage": {"games": 1000, "decisions": 7046, "one_pass_share": 1.0}} | pass | 2026-12-22 08:24 | 8367436593251474879 |
+| 6.7a | {"stops_after_exactly_12": true, "halted_after_stop": true, "promotion_resets": true, "rollback_does_not_reset": true, "count_survives_restart": true} | pass | 2026-12-22 08:24 | 8367436593251474879 |
+| 6.7b | {"ended_by": "plateau", "checks": 13, "files_deleted": [], "summary_missing": [], "stopped_run_refuses_to_play": true, "continued_and_played": {"ended_by": "... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.7c | {"complete_missing": [], "named_when_removed": {"reason": ["reason"], "versions": ["versions_with_ratings"], "yardsticks": ["yardstick_table"], "gate_results... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.8 | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:06 | 8367436593251474879 |
+| 6.9 | | not in this round | | |
+| 6.10 | {"adaptive": {"failed_checks": 11, "updates": 22, "rates_not_from_next_lr_or_entropy_changes": 0, "distinct_rates": 3, "lost_rate_refused_at_restart": true, ... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.11a | {"two_in_a_row": [false, true], "one": [false, false], "not_consecutive": [false, false, false], "exactly_45": [false, false], "both_count_as_failed": 2} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.11b | {"rollbacks": 1, "weights_byte_identical": true, "optimiser_state_identical": true, "best_optimiser_state_on_disk": true, "learning_rate_is_the_bests": true,... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.12 | {"module": "vespasian.league.guard", "loss": {"ok": 5, "trials": 5, "triggers": 5}, "gradient": {"ok": 5, "trials": 5, "triggers": 5}, "bad_write_refused": t... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.13a | {"gap_for_60": 70.43650362227247, "order_recovered": true, "refit_identical": true, "fit": {"0": 0.0, "1": 39.77754057745221, "2": 79.7345938150047, "3": 119... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.13b | {"refresh_equals_independent": true, "stored_references": true, "reference_never_changes": true, "survives_restart": true, "references": [0, 5, 15]} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.13c | {"module": "vespasian.league.purity", "refused": {"final": true, "gate": true, "rating": true, "same_vs_same": true, "top_choice": true, "yardstick": true}, ... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.13d | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.14 | {"written_on_days": [7, 14, 21, 28], "items_present": true, "last": {"week": 4, "run_days": 28.000011574074072, "rating": 87.0, "rating_gained": 21.0, "ratin... | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15a | {"identical": {"gate": 100, "yardstick": 2, "rating": 3, "final": 3}, "of": {"gate": 100, "yardstick": 2, "rating": 3, "final": 3}} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15b | {"checks": 50, "pairs": 25000, "repeated": 0} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15c | {"yardstick_sets": 1, "rating_sets": 1, "restart": "6.15a computes them in a fresh process"} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15d | {"final_schedule_fingerprint": "1a19db7db54feaa35b6e44be2a6fd5e75cf4d4fc496fa48d0c0a03180d324263", "games": 1000} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15e | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 08:25 | 8367436593251474879 |
+| 6.15f | {"training_seeds": 90000, "with_bit_31": 0, "schedule_seeds_all_bit_31": true} | pass | 2026-12-22 08:25 | 8367436593251474879 |
+| reg | | not in this round | | |
+| exit | | not in this round | | |
 
 ## Exit criteria, cleanup and named exceptions
 

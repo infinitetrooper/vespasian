@@ -79,6 +79,27 @@ def _junit(path: Path) -> dict:
     return out
 
 
+def order_only_lock(name: str, a: dict, b: dict) -> bool:
+    """4.15b: whether two views' column `name` differs only by what the turn's visible order decides. Encore, Disable and
+    Taunt last one turn more or less depending on whether their target still acts in the turn they land (Showdown's
+    queue.willMove; obs4/history.js onStart): the same Pokémon under the same locks, exactly one turn apart."""
+    kinds = {f"lock_{k}_turns_left": k for k in ("encore", "disable", "taunt")}
+    if name not in kinds:
+        return False
+    kind, seen = kinds[name], False
+    ma, mb = a["history"]["mons"], b["history"]["mons"]
+    if set(ma) != set(mb):
+        return False
+    for m in ma:
+        la, lb = ma[m]["locks"].get(kind), mb[m]["locks"].get(kind)
+        if la == lb:
+            continue
+        if not la or not lb or la.get("move") != lb.get("move") or abs(la["turnsLeft"] - lb["turnsLeft"]) != 1:
+            return False
+        seen = True
+    return seen
+
+
 class Phase4Checks:
     """Mixin for vespasian.verify.phase4.Phase4 (uses self.out, self.formal, self.processes, self.seed_for,
     self.shared, self.jobs, self.lock, self.progress, self.run_seed)."""
@@ -381,17 +402,22 @@ class Phase4Checks:
                 a = enc.encode(a_side["obs4"], a_side["opts"])
                 b = enc.encode(b_side["obs4"], b_side["opts"])
             diff = [k for k in a if not np.array_equal(a[k], b[k])]
-            outside = []
+            outside, order = [], []
             if observed_only and diff:
                 for f in sch["fields"]:
                     if (f["tensor"], f["column"]) in observed:
                         continue
                     if not np.array_equal(a[f["tensor"]][..., f["column"]], b[f["tensor"]][..., f["column"]]):
-                        outside.append(f"{f['group']}.{f['name']}")
+                        if order_only_lock(f["name"], a_side["obs4"], b_side["obs4"]):
+                            order.append(f"{f['group']}.{f['name']}")
+                        else:
+                            outside.append(f"{f['group']}.{f['name']}")
             with lock:
                 t["pairs"] += 1
                 if diff:
                     t["with_any_difference"] += 1
+                if order:
+                    t["lock_turns_by_order"] = t.get("lock_turns_by_order", 0) + 1
                 bad = outside if observed_only else diff
                 if bad:
                     t["differing_outside_observed" if observed_only else "differing"] += 1
