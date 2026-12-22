@@ -29,11 +29,17 @@
 // - Volatiles: started and ended by the lines that show them; the ones Showdown keeps silently (Protect's stall
 //   counter, a choice lock, a two-turn move's charge, a flinch, Unburden) from the lines that cause them; the ones
 //   that end silently when their duration runs out are counted down at the end of each turn, as Showdown does.
+// - Illusion: read as shown. At its end (|replace|) the shown state moves to the Pokémon really there. Two opposing
+//   Pokémon under one name: the first keeps a record of its own (sd.shadow: {pos, m}) beside the newcomer's; when one
+//   faints or leaves, the one still standing is the Pokémon of that name (state.js, decision 2026-12-22), and one that
+//   fainted so is kept (sd.fallenAs: {k, m, pos}) until the lines show which of the two it was. One that faints after an
+//   attack's hit was the real one (direct_hits.js): the one still standing is then the Illusion user.
 // - willMove: the Pokémon on the field that chose a move this turn and have not acted yet (switches run first, so
 //   it is known once the move part of the turn has begun; the state reader's queueKnown rule for the opponent).
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
 const {Teams} = require('pokemon-showdown/dist/sim/teams');
+const {DirectHits} = require('../direct_hits');
 
 const DEX = Dex.mod('champions');
 const SIDES = ['p1', 'p2'];
@@ -65,7 +71,7 @@ const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
 // move targets that do not go through the per-target hit loop (no 'attacked by' record)
 const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
 // volatiles that end without a line: counted down at each turn's end as Showdown does (the rest end with a line)
-const SILENT_END = new Set(['stall', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
+const SILENT_END = new Set(['stall', 'allyswitch', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
 	'burningbulwark', 'obstruct', 'maxguard', 'endure', 'helpinghand', 'followme', 'ragepowder', 'roost', 'twoturnmove',
 	'mustrecharge', 'focuspunch', 'spotlight', 'powder', 'electrify', 'magiccoat', 'snatch', 'quash', 'instruct', 'grudge',
 	'rage']);
@@ -219,8 +225,9 @@ class ProtocolState {
 		for (const s of SIDES) {
 			this.sides[s] = {id: s, own: s === side, sheet: s === side ? sets : null, preview: [], mons: new Map(),
 				active: [null, null], conditions: new Map(), totalFainted: 0, megaUsed: false, names: new Map(),
-				brought: null};
+				brought: null, shadow: null, fallenAs: null};
 		}
+		this.direct = new DirectHits();
 		this.onMoveAction = null;
 		this.onLine = null; // fn(line, parts): each line, after an action it starts has begun and before it is read
 		this.expected = new Map(); // own slot -> the sheet index the bot chose to switch in there (Illusion shows another)
@@ -255,8 +262,17 @@ class ProtocolState {
 	_mon(ident) {
 		const id = typeof ident === 'string' ? parseIdent(ident) : ident;
 		if (!id) return null;
+		const sh = this.sides[id.side] && this.sides[id.side].shadow;
+		if (sh && id.pos === sh.pos && id.name === sh.m.shownName) return sh.m;
 		const k = this._k(id);
 		return k === null ? null : this.sides[id.side].mons.get(k) || null;
+	}
+
+	/** The Pokémon standing in a slot (null: nobody). */
+	_at(sd, pos) {
+		if (sd.shadow && sd.shadow.pos === pos) return sd.shadow.m;
+		const k = sd.active[pos];
+		return k === null || k === undefined ? null : sd.mons.get(k) || null;
 	}
 
 	/** The sheet index a switch-in's details point at (by species, then base species; own side by name). */
@@ -364,6 +380,8 @@ class ProtocolState {
 		for (const f of ['hp', 'pct', 'mark', 'fainted', 'status', 'boosts', 'volatiles', 'activeTurns', 'activeMoveActions',
 			'timesAttacked', 'attackedBy', 'newlySwitched', 'hurtThisTurn', 'statsRaisedThisTurn', 'statsLoweredThisTurn',
 			'moveThisTurnResult', 'moveLastTurnResult']) m[f] = prev[f];
+		// item changes shown in this stay happened to the Pokémon really there
+		if (prev.itemLine) for (const f of ['item', 'lastItem', 'itemKnockedOff', 'ateBerry', 'itemLine']) m[f] = prev[f];
 		if (sd.own) { m.hp = prev.hp; m.maxhp = m.maxhp || prev.maxhp; }
 		const shownName = prev.shownName;
 		if (prev.preSwitch) Object.assign(prev, snapshotMon(prev.preSwitch));
@@ -394,6 +412,7 @@ class ProtocolState {
 	// ---------------------------------------------------------------------------------------- lines
 	line(line) {
 		if (!line || line[0] !== '|') return;
+		this.direct.line(line);
 		const parts = line.split('|');
 		const cmd = parts[1];
 		if (cmd === 'switch' && this.act) this._endAction(); // a switch is its own action (a drag is part of a move)
@@ -457,10 +476,11 @@ class ProtocolState {
 		for (const s of SIDES) {
 			const sd = this.sides[s];
 			if (this._benchLeft(sd) <= 0) continue;
-			for (const k of sd.active) {
-				const m = k === null ? null : sd.mons.get(k);
+			for (let pos = 0; pos < sd.active.length; pos++) {
+				const m = this._at(sd, pos);
 				if (m && m.fainted) m.status = 'fnt';
 			}
+			if (sd.fallenAs && sd.active[sd.fallenAs.pos] === null) sd.fallenAs.m.status = 'fnt';
 		}
 	}
 
@@ -470,7 +490,7 @@ class ProtocolState {
 		if (sd.own && sd.brought) {
 			return sd.brought.filter(k => { const m = sd.mons.get(k); return m && !m.fainted && !m.onField; }).length;
 		}
-		let seen = 0, left = 0;
+		let seen = (sd.shadow ? 1 : 0) + (sd.fallenAs ? 1 : 0), left = 0; // (two Pokémon shown under one name)
 		for (const m of sd.mons.values()) {
 			if (!m.seen) continue;
 			seen++;
@@ -492,9 +512,8 @@ class ProtocolState {
 		const newTurn = this.turn + 1;
 		for (const s of SIDES) {
 			const sd = this.sides[s];
-			for (const k of sd.active) {
-				if (k === null) continue;
-				const m = sd.mons.get(k);
+			for (let pos = 0; pos < sd.active.length; pos++) {
+				const m = this._at(sd, pos);
 				if (!m) continue;
 				m.newlySwitched = false;
 				m.moveLastTurnResult = m.moveThisTurnResult === true ? 1 : m.moveThisTurnResult === false ? 0 : null;
@@ -516,9 +535,8 @@ class ProtocolState {
 	_residualDurations() {
 		for (const s of SIDES) {
 			const sd = this.sides[s];
-			for (const k of sd.active) {
-				if (k === null) continue;
-				const m = sd.mons.get(k);
+			for (let pos = 0; pos < sd.active.length; pos++) {
+				const m = this._at(sd, pos);
 				if (m && m.onField && !m.fainted) {
 					for (const [id, v] of m.volatiles) {
 						if (!SILENT_END.has(id) || v.duration === null || v.duration === undefined) continue;
@@ -566,8 +584,10 @@ class ProtocolState {
 			const kd = this._sheetIndex(sd, id.name, p[3]);
 			const shownDown = kd === null ? null : sd.mons.get(kd);
 			if (shownDown && shownDown.fainted) this._faintWasIllusion(sd, shownDown);
+			else if (sd.fallenAs && sd.fallenAs.k === kd) this._faintWasIllusion(sd, sd.fallenAs.m);
+			if (sd.fallenAs && sd.fallenAs.k === kd) sd.fallenAs = null;
 		}
-		const old = sd.active[id.pos] === null ? null : sd.mons.get(sd.active[id.pos]);
+		const old = this._at(sd, id.pos);
 		const from = tagsOf(p, 5).from || '';
 		const copy = old && old.onField && /^(Baton Pass|Shed Tail)$/.test(from) ?
 			{boosts: {...old.boosts}, volatiles: new Map([...old.volatiles].filter(([vid]) =>
@@ -576,6 +596,13 @@ class ProtocolState {
 		if (old && old.onField) this._switchOut(sd, old);
 		else if (old && !old.fainted && !old.onField) this._switchOut(sd, old); // revived into its own slot: cleared
 		else if (old && old.fainted) { old.status = ''; old.statsRaisedThisTurn = false; old.statsLoweredThisTurn = false; }
+		// (Showdown clears a fainted one's status when another takes its slot)
+		if (sd.fallenAs && sd.fallenAs.pos === id.pos && sd.active[id.pos] === null) sd.fallenAs.m.status = '';
+		if (sd.shadow) {
+			// one of two under one name leaves: the other is the Pokémon of that name
+			if (sd.shadow.pos !== id.pos && sd.mons.get(sd.shadow.m.k) === old) sd.mons.set(sd.shadow.m.k, sd.shadow.m);
+			if (sd.shadow.pos === id.pos || sd.mons.get(sd.shadow.m.k) === sd.shadow.m) sd.shadow = null;
+		}
 		let k = this._sheetIndex(sd, id.name, p[3]);
 		const slot = id.side + SLOTS[id.pos];
 		let disguised = false;
@@ -590,8 +617,18 @@ class ProtocolState {
 		}
 		if (k === null) { this.trace.notes.push(`unknown switch-in ${p[2]}`); return; }
 		let m = sd.mons.get(k);
+		if (!sd.own && m && m.onField && !m.fainted && m.position !== id.pos) {
+			// the name is standing in the other slot: that one keeps its record, the newcomer starts from what the name was
+			// before that one came in
+			sd.shadow = {pos: m.position, m};
+			const first = m;
+			m = this._newMon(sd, k);
+			Object.assign(m, snapshotMon(first.preSwitch), {name: first.name, shownName: first.shownName});
+			sd.names.set(m.shownName, k);
+		}
 		if (!m) m = this._newMon(sd, k);
 		// what it was before this switch-in, in case the one switching in is an Illusion user in its shape
+		m.itemLine = false;
 		m.preSwitch = snapshotMon(m);
 		if (m.shownName !== id.name) {
 			sd.names.delete(m.shownName);
@@ -662,6 +699,27 @@ class ProtocolState {
 		for (const pos of slots) sd.active[pos] = z.k;
 	}
 
+	/** The one still standing of two under one name is the side's Illusion user (the other, the real one, fainted): what was
+	 * shown there is its own. False when the sheet does not name exactly one Illusion user. */
+	_isTheIllusion(sd, shown, pos) {
+		const users = (sd.sheet || []).map((set, k) => (toID(set.ability) === 'illusion' ? k : null)).filter(k => k !== null);
+		if (users.length !== 1 || users[0] === shown.k) return false;
+		const z = sd.mons.get(users[0]) || this._newMon(sd, users[0]);
+		if (z.fainted) return false;
+		if (!z.seen) z.name = DEX.species.get(sd.sheet[z.k].species).baseSpecies;
+		const sp = species(shown.speciesId);
+		const typed = shown.types.join() !== sp.types.join() ? shown.types.slice() : null;
+		const added = shown.addedType;
+		const name = shown.shownName;
+		this._moveShown(sd, shown, z, pos);
+		if (typed) z.types = typed;
+		z.addedType = added;
+		z.shownName = name; // the lines go on naming it so
+		z.volatiles.delete('choicelock');
+		sd.active[pos] = z.k;
+		return true;
+	}
+
 	/** Showdown's switch-out of a Pokémon with HP (switchIn: clearVolatile and the flags). */
 	_switchOut(sd, m) {
 		this._clearVolatile(m);
@@ -702,22 +760,34 @@ class ProtocolState {
 		const id = parseIdent(p[2]);
 		if (!id || id.pos === null) return;
 		const sd = this.sides[id.side];
-		const prevK = sd.active[id.pos];
-		const prev = prevK === null ? null : sd.mons.get(prevK);
+		const prev = this._at(sd, id.pos);
+		const typed = prev && prev.types.join() !== species(prev.speciesId).types.join() ? prev.types.slice() : null; // (Soak...)
+		const added = prev ? prev.addedType : '';
 		const k = this._sheetIndex(sd, id.name, p[3]);
 		if (k === null) return;
 		let m = sd.mons.get(k);
 		if (!m) m = this._newMon(sd, k);
 		// the shown state moves to the Pokémon really there; the disguise's own Pokémon never came in (it is as it
 		// was before that switch-in)
-		if (prev && prev !== m) this._moveShown(sd, prev, m, id.pos);
+		if (prev && prev !== m) {
+			this._moveShown(sd, prev, m, id.pos);
+			if (sd.shadow) {
+				// of two under one name this one was the Illusion user: the other is the real one
+				if (sd.shadow.m !== prev) sd.mons.set(prev.k, sd.shadow.m);
+				sd.shadow = null;
+			} else if (sd.fallenAs && sd.fallenAs.k === prev.k) {
+				sd.mons.set(prev.k, sd.fallenAs.m); // the one that fainted under that name was the real one
+				sd.fallenAs = null;
+			}
+		}
 		// a Choice lock inferred from the disguise's item and moves: the Illusion user's own lock is shown only after
 		// a move shown as itself (hunt round 1 decision 2026-12-21; state.js illusionShown lockHidden)
 		if (!sd.own) m.volatiles.delete('choicelock');
 		const d = parseDetails(p[3]);
 		const sp = species(d.species);
 		m.speciesId = sp.id;
-		m.types = sp.types.slice();
+		m.types = typed || sp.types.slice(); // (a type change shown under the disguise is its own)
+		m.addedType = added;
 		m.level = d.level;
 		m.gender = d.gender;
 		m.seen = true;
@@ -735,6 +805,10 @@ class ProtocolState {
 		const to = Number(p[3]);
 		const from = id.pos;
 		if (!(to >= 0 && to < 2) || from === null) return;
+		if (from === to) return;
+		const ma = this._at(sd, from), mb = this._at(sd, to);
+		if (sd.shadow) sd.shadow.pos = 1 - sd.shadow.pos;
+		if (sd.fallenAs) sd.fallenAs.pos = 1 - sd.fallenAs.pos;
 		const a = sd.active[from], b = sd.active[to];
 		sd.active[from] = b;
 		sd.active[to] = a;
@@ -743,10 +817,12 @@ class ProtocolState {
 		this.actedThisTurn.delete(sa); this.actedThisTurn.delete(sb);
 		if (ha) this.actedThisTurn.add(sb);
 		if (hb) this.actedThisTurn.add(sa);
-		for (const [kk, pos] of [[a, to], [b, from]]) {
-			const m = kk === null ? null : sd.mons.get(kk);
-			if (m) m.position = pos;
+		for (const [m, pos] of [[ma, to], [mb, from]]) if (m) m.position = pos;
+		// the action being read stays its user's: the partner's own move comes from the slot the user left
+		for (const act of [this.act, ...this.actStack]) {
+			if (act && (act.slot === sa || act.slot === sb)) act.slot = act.slot === sa ? sb : sa;
 		}
+		if (tagsOf(p, 4).from === 'move: Ally Switch' && ma) ma.volatiles.set('allyswitch', vol('allyswitch')); // its counter
 	}
 
 	_detailschange(p) {
@@ -811,6 +887,19 @@ class ProtocolState {
 		m.fainted = true;
 		this._clearVolatile(m);
 		m.onField = false;
+		// two shown under one name: the one still standing is the Pokémon of that name
+		const other = id.pos === null || sd.own || sd.active[1 - id.pos] !== m.k ? null : this._at(sd, 1 - id.pos);
+		if (other && other !== m && other.onField) {
+			if (this.direct.hit(id.side + SLOTS[id.pos]) && this._isTheIllusion(sd, other, 1 - id.pos)) {
+				sd.mons.set(m.k, m);
+				sd.shadow = null;
+				return;
+			}
+			sd.mons.set(m.k, other);
+			sd.shadow = null;
+			sd.active[id.pos] = null;
+			sd.fallenAs = {k: m.k, m, pos: id.pos};
+		}
 	}
 
 	// HP and status ---------------------------------------------------------------------------
@@ -834,7 +923,7 @@ class ProtocolState {
 	}
 
 	_sideOf(m) {
-		for (const s of SIDES) if (this.sides[s].mons.get(m.k) === m) return s;
+		for (const s of SIDES) if (this.sides[s].mons.get(m.k) === m || (this.sides[s].shadow && this.sides[s].shadow.m === m)) return s;
 		return null;
 	}
 
@@ -985,6 +1074,7 @@ class ProtocolState {
 	_x_enditem(p) {
 		const m = this._mon(p[2]);
 		if (!m) return;
+		m.itemLine = true;
 		const tags = tagsOf(p, 4);
 		const item = toID(p[3]);
 		if (tags.from === 'stealeat') {
@@ -1018,6 +1108,7 @@ class ProtocolState {
 		const tags = tagsOf(p, 4);
 		if (tags.from && /^(move: (Trick|Switcheroo|Thief|Covet|Bestow|Recycle)|ability: (Harvest|Pickup|Pickpocket|Magician))$/.test(tags.from)) {
 			m.item = toID(p[3]);
+			m.itemLine = true;
 			if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
 			// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
 			if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
@@ -1105,6 +1196,12 @@ class ProtocolState {
 		m.volatiles.delete(id);
 	}
 
+	_raiseStall(m) {
+		const st = m.volatiles.get('stall');
+		if (st) st.duration = 2;
+		else m.volatiles.set('stall', vol('stall', {duration: 2}));
+	}
+
 	_x_singleturn(p) {
 		const m = this._mon(p[2]);
 		if (!m) return;
@@ -1112,16 +1209,14 @@ class ProtocolState {
 		if (PROTECT_SIDE.has(id)) {
 			const sd = this.sides[parseIdent(p[2]).side];
 			sd.conditions.set(id, {turns: 1, layers: null});
+			// Wide Guard and Quick Guard raise the user's stall counter when they work (onHitSide), as Protect does
+			if (id === 'wideguard' || id === 'quickguard') this._raiseStall(m);
 			return;
 		}
 		if ((id === 'protect' || id === 'endure') && this.act && this.act.move) {
 			const v = protectVolatile(this.act.move) || id;
 			m.volatiles.set(v, vol(v, {duration: 1}));
-			if (this.act.stalling) {
-				const st = m.volatiles.get('stall');
-				if (st) st.duration = 2;
-				else m.volatiles.set('stall', vol('stall', {duration: 2}));
-			}
+			if (this.act.stalling) this._raiseStall(m);
 			return;
 		}
 		if (id === 'helpinghand') {
@@ -1279,6 +1374,10 @@ class ProtocolState {
 		case '-fail': {
 			const eff = String(p[3] || '');
 			if (a.stalling && this._isUser(p[2]) && this._othersPending()) a.mon.volatiles.delete('stall');
+			if (a.move === 'allyswitch' && this._isUser(p[2])) { // nobody to trade with: counted; its chance failed: cleared
+				if (eff === 'move: Ally Switch') a.mon.volatiles.set('allyswitch', vol('allyswitch'));
+				else a.mon.volatiles.delete('allyswitch');
+			}
 			const mv = moveData(a.move);
 			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4))) {
 				a.neutral = true; // the move's own TryMove check (Double Shock: null)
@@ -1370,7 +1469,7 @@ class ProtocolState {
 			const sd = this.sides[s];
 			for (let i = 0; i < sd.active.length; i++) {
 				const k = sd.active[i];
-				const m = k === null ? null : sd.mons.get(k);
+				const m = k === null ? null : this._at(sd, i);
 				const slot = s + SLOTS[i];
 				if (m && m.onField && !m.fainted && !this.actedThisTurn.has(slot) && !(this.act && this.act.slot === slot)) return true;
 			}
@@ -1504,7 +1603,7 @@ class ProtocolState {
 		if (this.actedThisTurn.has(slot)) return; // a move called again (Instruct, Dancer) is not an action
 		this._endAction();
 		const k = this.sides[id.side].active[id.pos];
-		const m = k === null ? null : this.sides[id.side].mons.get(k);
+		const m = this._at(this.sides[id.side], id.pos);
 		if (cmd === 'cant' && p[3] === 'flinch' && m) m.volatiles.set('flinch', vol('flinch')); // added unseen by the hit
 		this.starting = slot; // the queue no longer holds the action being started
 		if (this.onMoveAction) this.onMoveAction({slot, side: id.side, k, turn: this.turn, input: this.input(), line});
@@ -1634,7 +1733,7 @@ class ProtocolState {
 		const sheet = sd.sheet || sd.preview.map(pv => ({name: '', species: pv.species, item: '', ability: '', moves: [], level: pv.level, gender: pv.gender}));
 		const megaUsed = sd.megaUsed;
 		const mons = sheet.map((set, k) => {
-			const m = sd.mons.get(k);
+			const m = sd.shadow && sd.shadow.m.k === k ? sd.shadow.m : sd.mons.get(k); // (two of one name: the first's state)
 			const gender = sd.preview[k] ? sd.preview[k].gender : (m ? m.gender : '');
 			if (m && (own || m.seen)) return this._monOut(m, set, own, view, s);
 			const out = sheetOut(set, gender, {own, megaUsed});
@@ -1653,8 +1752,7 @@ class ProtocolState {
 	/** The Pokémon in this slot still has its move action of this turn to run (Showdown's queue.willMove). */
 	willAct(slot) {
 		const sd = this.sides[slot.slice(0, 2)];
-		const k = sd.active[SLOTS.indexOf(slot[2])];
-		const m = k === null || k === undefined ? null : sd.mons.get(k);
+		const m = this._at(sd, SLOTS.indexOf(slot[2]));
 		return !!(m && this.inTurn && !this.afterUpkeep && m.onField && !m.fainted && !this.actedThisTurn.has(slot) &&
 			!(this.act && this.act.slot === slot) && this.starting !== slot);
 	}
