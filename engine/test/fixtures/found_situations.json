@@ -1,0 +1,925 @@
+{
+ "note": "the situations three regression tests were written for, as the generator dealt them before the handler table gained its TryMove rows (2026-12-22; new rows re-deal every seed)",
+ "hunt2": {
+  "seed": 3312909329,
+  "index": 12871,
+  "setup": {
+   "seed": 2225861285,
+   "p1": [
+    {
+     "name": "",
+     "species": "Maushold",
+     "item": "",
+     "ability": "Levitate",
+     "moves": [
+      "Beat Up",
+      "Stored Power",
+      "Crush Grip",
+      "Reversal"
+     ],
+     "nature": "Rash",
+     "gender": "",
+     "evs": {
+      "hp": 12,
+      "atk": 9,
+      "def": 14,
+      "spa": 9,
+      "spd": 17,
+      "spe": 5
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Pawmot",
+     "item": "Venusaurite",
+     "ability": "Water Bubble",
+     "moves": [
+      "Gigaton Hammer",
+      "Light of Ruin",
+      "Kowtow Cleave",
+      "Hyper Beam"
+     ],
+     "nature": "Naughty",
+     "gender": "",
+     "evs": {
+      "hp": 0,
+      "atk": 32,
+      "def": 2,
+      "spa": 0,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Basculegion",
+     "item": "Kangaskhanite",
+     "ability": "Heatproof",
+     "moves": [
+      "Struggle Bug",
+      "Poison Fang",
+      "Barb Barrage",
+      "Rock Blast"
+     ],
+     "nature": "Naive",
+     "gender": "",
+     "evs": {
+      "hp": 11,
+      "atk": 11,
+      "def": 11,
+      "spa": 6,
+      "spd": 12,
+      "spe": 15
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Drampa",
+     "item": "Wacan Berry",
+     "ability": "Fairy Aura",
+     "moves": [
+      "Eerie Spell",
+      "Storm Throw",
+      "Sky Attack",
+      "Attract"
+     ],
+     "nature": "Lax",
+     "gender": "",
+     "evs": {
+      "hp": 14,
+      "atk": 10,
+      "def": 4,
+      "spa": 11,
+      "spd": 17,
+      "spe": 10
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "p2": [
+    {
+     "name": "",
+     "species": "Ceruledge",
+     "item": "Choice Band",
+     "ability": "Heatproof",
+     "moves": [
+      "Dragon Tail",
+      "Body Press",
+      "Sacred Sword",
+      "Dual Wingbeat"
+     ],
+     "nature": "Jolly",
+     "gender": "",
+     "evs": {
+      "hp": 2,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Umbreon",
+     "item": "Colbur Berry",
+     "ability": "Rock Head",
+     "moves": [
+      "Icicle Crash",
+      "Mud-Slap",
+      "Rising Voltage",
+      "High Jump Kick"
+     ],
+     "nature": "Careful",
+     "gender": "",
+     "evs": {
+      "hp": 12,
+      "atk": 9,
+      "def": 10,
+      "spa": 15,
+      "spd": 9,
+      "spe": 11
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Torkoal",
+     "item": "Choice Specs",
+     "ability": "Libero",
+     "moves": [
+      "Thunderbolt",
+      "Crabhammer",
+      "Trick-or-Treat",
+      "High Horsepower"
+     ],
+     "nature": "Calm",
+     "gender": "",
+     "evs": {
+      "hp": 2,
+      "atk": 32,
+      "def": 32,
+      "spa": 0,
+      "spd": 0,
+      "spe": 0
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Scrafty",
+     "item": "",
+     "ability": "Marvel Scale",
+     "moves": [
+      "Bone Rush",
+      "Raging Fury",
+      "Psyshield Bash",
+      "Darkest Lariat"
+     ],
+     "nature": "Adamant",
+     "gender": "",
+     "evs": {
+      "hp": 32,
+      "atk": 20,
+      "def": 0,
+      "spa": 0,
+      "spd": 14,
+      "spe": 0
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "steps": [
+    {
+     "op": "boosts",
+     "slot": "p1a",
+     "boosts": {
+      "atk": 4,
+      "def": -1,
+      "spa": 6,
+      "spd": -2,
+      "spe": -5
+     }
+    },
+    {
+     "op": "boosts",
+     "slot": "p2a",
+     "boosts": {
+      "atk": 2,
+      "def": 4,
+      "accuracy": 5
+     }
+    },
+    {
+     "op": "ability",
+     "slot": "p2a",
+     "ability": "Berserk"
+    },
+    {
+     "op": "volatile",
+     "slot": "p2a",
+     "id": "substitute"
+    },
+    {
+     "op": "volatile",
+     "slot": "p2b",
+     "id": "focusenergy"
+    },
+    {
+     "op": "side",
+     "side": "p2",
+     "id": "auroraveil"
+    },
+    {
+     "op": "hp",
+     "slot": "p1b",
+     "hp": 5
+    }
+   ]
+  },
+  "attacker": "p1a",
+  "target": "p2a",
+  "move": "beatup",
+  "hit": 4,
+  "viewer": "p1"
+ },
+ "r4": {
+  "seed": 17562698,
+  "index": 153265,
+  "setup": {
+   "seed": 1729623479,
+   "p1": [
+    {
+     "name": "",
+     "species": "Toxicroak",
+     "item": "Colbur Berry",
+     "ability": "Guts",
+     "moves": [
+      "Armor Cannon",
+      "Electrify",
+      "Night Slash",
+      "Fire Spin"
+     ],
+     "nature": "Relaxed",
+     "gender": "",
+     "evs": {
+      "hp": 12,
+      "atk": 9,
+      "def": 9,
+      "spa": 13,
+      "spd": 11,
+      "spe": 12
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Aggron",
+     "item": "Aggronite",
+     "ability": "Sturdy",
+     "moves": [
+      "Double Shock",
+      "Light of Ruin",
+      "Power Trip",
+      "Steel Wing"
+     ],
+     "nature": "Hardy",
+     "gender": "",
+     "evs": {
+      "hp": 14,
+      "atk": 11,
+      "def": 10,
+      "spa": 10,
+      "spd": 8,
+      "spe": 13
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Lucario",
+     "item": "",
+     "ability": "Grass Pelt",
+     "moves": [
+      "Dragon Energy",
+      "Assurance",
+      "Fake Out",
+      "Zap Cannon"
+     ],
+     "nature": "Modest",
+     "gender": "",
+     "evs": {
+      "hp": 0,
+      "atk": 0,
+      "def": 4,
+      "spa": 32,
+      "spd": 0,
+      "spe": 30
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Empoleon",
+     "item": "Twisted Spoon",
+     "ability": "Punk Rock",
+     "moves": [
+      "Rapid Spin",
+      "Shadow Claw",
+      "Heavy Slam",
+      "Fickle Beam"
+     ],
+     "nature": "Timid",
+     "gender": "",
+     "evs": {
+      "hp": 14,
+      "atk": 9,
+      "def": 10,
+      "spa": 13,
+      "spd": 8,
+      "spe": 12
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "p2": [
+    {
+     "name": "",
+     "species": "Kangaskhan",
+     "item": "",
+     "ability": "Volt Absorb",
+     "moves": [
+      "Leech Seed",
+      "Blaze Kick",
+      "Self-Destruct",
+      "Wild Charge"
+     ],
+     "nature": "Adamant",
+     "gender": "",
+     "evs": {
+      "hp": 20,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 14
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Ninetales",
+     "item": "Never-Melt Ice",
+     "ability": "Thick Fat",
+     "moves": [
+      "Attract",
+      "Poison Jab",
+      "Hyper Beam",
+      "Triple Arrows"
+     ],
+     "nature": "Gentle",
+     "gender": "",
+     "evs": {
+      "hp": 10,
+      "atk": 9,
+      "def": 14,
+      "spa": 10,
+      "spd": 11,
+      "spe": 12
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Annihilape",
+     "item": "Kebia Berry",
+     "ability": "Pure Power",
+     "moves": [
+      "Self-Destruct",
+      "Trailblaze",
+      "Liquidation",
+      "Triple Axel"
+     ],
+     "nature": "Timid",
+     "gender": "",
+     "evs": {
+      "hp": 9,
+      "atk": 16,
+      "def": 13,
+      "spa": 12,
+      "spd": 11,
+      "spe": 5
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Malamar",
+     "item": "Silk Scarf",
+     "ability": "Analytic",
+     "moves": [
+      "Shadow Sneak",
+      "Bullet Seed",
+      "Solar Blade",
+      "Bone Rush"
+     ],
+     "nature": "Relaxed",
+     "gender": "",
+     "evs": {
+      "hp": 13,
+      "atk": 3,
+      "def": 15,
+      "spa": 11,
+      "spd": 15,
+      "spe": 9
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "steps": [
+    {
+     "op": "mega",
+     "slot": "p1b"
+    },
+    {
+     "op": "useItem",
+     "slot": "p1b"
+    },
+    {
+     "op": "volatile",
+     "slot": "p2a",
+     "id": "healblock"
+    },
+    {
+     "op": "volatile",
+     "slot": "p2b",
+     "id": "magnetrise"
+    },
+    {
+     "op": "weather",
+     "id": "deltastream"
+    },
+    {
+     "op": "hp",
+     "slot": "p1a",
+     "hp": 119
+    },
+    {
+     "op": "hp",
+     "slot": "p2a",
+     "hp": 106
+    }
+   ]
+  },
+  "attacker": "p1b",
+  "target": "p2a",
+  "move": "doubleshock",
+  "hit": 1,
+  "viewer": "p1"
+ },
+ "r5": {
+  "seed": 554975074,
+  "index": 738252,
+  "setup": {
+   "seed": 3804705000,
+   "p1": [
+    {
+     "name": "",
+     "species": "Absol",
+     "item": "Colbur Berry",
+     "ability": "No Guard",
+     "moves": [
+      "Raging Bull",
+      "Head Smash",
+      "Tickle",
+      "Crush Claw"
+     ],
+     "nature": "Jolly",
+     "gender": "",
+     "evs": {
+      "hp": 32,
+      "atk": 2,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Raichu-Alola",
+     "item": "",
+     "ability": "Slow Start",
+     "moves": [
+      "Pollen Puff",
+      "Dig",
+      "Snarl",
+      "Terrain Pulse"
+     ],
+     "nature": "Calm",
+     "gender": "",
+     "evs": {
+      "hp": 32,
+      "atk": 0,
+      "def": 32,
+      "spa": 0,
+      "spd": 0,
+      "spe": 2
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Meowscarada",
+     "item": "Wide Lens",
+     "ability": "Slow Start",
+     "moves": [
+      "Waterfall",
+      "Electro Shot",
+      "Hurricane",
+      "Shadow Sneak"
+     ],
+     "nature": "Jolly",
+     "gender": "",
+     "evs": {
+      "hp": 6,
+      "atk": 12,
+      "def": 11,
+      "spa": 12,
+      "spd": 13,
+      "spe": 12
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Basculegion-F",
+     "item": "Twisted Spoon",
+     "ability": "Sniper",
+     "moves": [
+      "Aerial Ace",
+      "Stone Edge",
+      "Thunder Punch",
+      "Crabhammer"
+     ],
+     "nature": "Modest",
+     "gender": "",
+     "evs": {
+      "hp": 2,
+      "atk": 0,
+      "def": 0,
+      "spa": 32,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "p2": [
+    {
+     "name": "",
+     "species": "Pawmot",
+     "item": "King's Rock",
+     "ability": "Tangled Feet",
+     "moves": [
+      "Grass Knot",
+      "Leech Seed",
+      "Body Press",
+      "Expanding Force"
+     ],
+     "nature": "Jolly",
+     "gender": "",
+     "evs": {
+      "hp": 2,
+      "atk": 32,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Espathra",
+     "item": "Charizardite X",
+     "ability": "Snow Cloak",
+     "moves": [
+      "Flying Press",
+      "Accelerock",
+      "First Impression",
+      "Sparkling Aria"
+     ],
+     "nature": "Timid",
+     "gender": "",
+     "evs": {
+      "hp": 31,
+      "atk": 0,
+      "def": 8,
+      "spa": 0,
+      "spd": 14,
+      "spe": 13
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Gallade",
+     "item": "Tanga Berry",
+     "ability": "Steadfast",
+     "moves": [
+      "Tail Slap",
+      "Gunk Shot",
+      "Flatter",
+      "Close Combat"
+     ],
+     "nature": "Brave",
+     "gender": "",
+     "evs": {
+      "hp": 0,
+      "atk": 32,
+      "def": 32,
+      "spa": 0,
+      "spd": 2,
+      "spe": 0
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "",
+     "species": "Kangaskhan",
+     "item": "Zoom Lens",
+     "ability": "Aura Guard",
+     "moves": [
+      "Future Sight",
+      "Iron Head",
+      "Solar Blade",
+      "Sludge Wave"
+     ],
+     "nature": "Bold",
+     "gender": "",
+     "evs": {
+      "hp": 32,
+      "atk": 0,
+      "def": 0,
+      "spa": 2,
+      "spd": 0,
+      "spe": 32
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "steps": [
+    {
+     "op": "boosts",
+     "slot": "p1a",
+     "boosts": {
+      "accuracy": 5
+     }
+    },
+    {
+     "op": "status",
+     "slot": "p1a",
+     "status": "psn"
+    },
+    {
+     "op": "volatile",
+     "slot": "p1b",
+     "id": "protect"
+    },
+    {
+     "op": "item",
+     "slot": "p2b",
+     "item": ""
+    },
+    {
+     "op": "volatile",
+     "slot": "p2b",
+     "id": "spikyshield"
+    },
+    {
+     "op": "side",
+     "side": "p1",
+     "id": "tailwind"
+    },
+    {
+     "op": "hp",
+     "slot": "p1a",
+     "hp": 9
+    },
+    {
+     "op": "hp",
+     "slot": "p1b",
+     "hp": 21
+    },
+    {
+     "op": "hp",
+     "slot": "p2b",
+     "hp": 88
+    }
+   ]
+  },
+  "attacker": "p1a",
+  "target": "p2b",
+  "move": "ragingbull",
+  "hit": 1,
+  "viewer": "p2"
+ }
+}

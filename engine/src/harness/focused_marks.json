@@ -1,0 +1,13 @@
+{
+ "note": "The focused re-check's marks beside the hit counts (user decision 2026-12-22; vespasian/calc/focused.py and the two *_check.js harnesses read this file; tests/phase3/test_manifest_focused.py pins it). A cause or a skipped test that is not named here fails the check.",
+ "notComputedAllowed": {
+  "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": "the calculator gives no value while the other side may hold a disguised Pokemon; asked again without the flag when nobody on the field is disguised, so only hits with a real disguise on the field are left"
+ },
+ "maxNotComputedShare": 0.05,
+ "minTruthChecked": {
+  "electroshot": 5000,
+  "charged-legal": 1000,
+  "charged-given": 1000
+ },
+ "skippedAllowed": {}
+}

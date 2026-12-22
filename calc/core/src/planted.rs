@@ -111,10 +111,12 @@ pub static PLANTS: &[(u32, &str)] = &[
     (821, "Glaive Rush's volatile ignored (no 2x damage, no sure hit)"),
     (822, "King's Shield's Attack drop on a contact attacker skipped"),
     (823, "Expanding Force does not spread in Psychic Terrain"),
+    (824, "Electro Shot's own Sp. Atk raise before its hit in rain missing"),
     (825, "Acrobatics doubled even with an item"),
     (826, "Stored Power / Power Trip count raised stats instead of adding the stages"),
     (827, "Eruption / Water Spout / Dragon Energy round the power up"),
     (828, "Spiky Shield's damage to a contact attacker skipped"),
+    (829, "the user of Fly / Dig / Dive / Bounce / Phantom Force still semi-invulnerable when it hits"),
     // the U6-U8 merge (numbered from 901)
     (901, "another target's Flash Fire ignored: a spread Fire move's accuracy is not made true by it"),
     (902, "King's Shield's Attack drop does not set statsLoweredThisTurn (Lash Out not doubled)"),

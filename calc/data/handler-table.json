@@ -6,6 +6,7 @@
  "events": [
   "ModifyType",
   "ModifyMove",
+  "TryMove",
   "PrepareHit",
   "TryHit",
   "TryPrimaryHit",
@@ -53,17 +54,17 @@
    "unassigned": 0
   },
   "ability": {
-   "rows": 125,
+   "rows": 127,
    "ported": 119,
    "not_computed": 0,
-   "not_affecting": 6,
+   "not_affecting": 8,
    "unassigned": 0
   },
   "move": {
-   "rows": 176,
-   "ported": 166,
+   "rows": 181,
+   "ported": 168,
    "not_computed": 3,
-   "not_affecting": 7,
+   "not_affecting": 10,
    "unassigned": 0
   }
  },
@@ -132,12 +133,13 @@
    "kind": "condition",
    "id": "desolateland",
    "events": [
+    "onTryMove",
     "onWeatherModifyDamage"
    ],
    "status": "ported",
    "source": {
     "file": "data/conditions.ts",
-    "handler": "Conditions.desolateland.onWeatherModifyDamage"
+    "handler": "Conditions.desolateland.onWeatherModifyDamage; onTryMove (stops a Water move being used only)"
    },
    "reads": [
     "field.weather",
@@ -219,12 +221,13 @@
    "kind": "condition",
    "id": "primordialsea",
    "events": [
+    "onTryMove",
     "onWeatherModifyDamage"
    ],
    "status": "ported",
    "source": {
     "file": "data/conditions.ts",
-    "handler": "Conditions.primordialsea.onWeatherModifyDamage"
+    "handler": "Conditions.primordialsea.onWeatherModifyDamage; onTryMove (stops a Fire move being used only)"
    },
    "reads": [
     "field.weather",
@@ -911,7 +914,8 @@
    "kind": "item",
    "id": "metronome",
    "events": [
-    "condition.onModifyDamage"
+    "condition.onModifyDamage",
+    "condition.onTryMove"
    ],
    "status": "ported",
    "source": {
@@ -1513,6 +1517,15 @@
   },
   {
    "kind": "ability",
+   "id": "armortail",
+   "events": [
+    "onFoeTryMove"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events is onFoeTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit; for a foe's priority move aimed at the holder's side, and for a priority move whose target is the whole field ('all') when it is Perish Song, Flower Shield or Rototiller, it returns false, which stops the move, and otherwise nothing: it changes no stat, power, type, damage value, the value dealt, accuracy or speed of a move that goes on to hit. Whether a move can be used is the move's choice, not a damage fact (user decision 2026-12-22: the TryMove event)"
+  },
+  {
+   "kind": "ability",
    "id": "auraguard",
    "events": [
     "onSourceModifyDamage"
@@ -1712,7 +1725,8 @@
    "kind": "ability",
    "id": "damp",
    "events": [
-    "onAnyDamage"
+    "onAnyDamage",
+    "onAnyTryMove"
    ],
    "status": "not_affecting",
    "reason": "its only damage-path handler is onAnyDamage, which acts only on Aftermath's damage (effect.name 'Aftermath'); for a move's hit it returns nothing, so it changes no damage value, the value dealt, accuracy, type or speed of a move (its onAnyTryMove stops Explosion-like moves from being used: whether a move can be used is the move's choice, not a damage fact) (U7)"
@@ -2809,6 +2823,15 @@
     "mon.hp",
     "mon.hpPercent"
    ]
+  },
+  {
+   "kind": "ability",
+   "id": "queenlymajesty",
+   "events": [
+    "onFoeTryMove"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events is onFoeTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit; for a foe's priority move aimed at the holder's side, and for a priority move whose target is the whole field ('all') when it is Perish Song, Flower Shield or Rototiller, it returns false, which stops the move, and otherwise nothing: it changes no stat, power, type, damage value, the value dealt, accuracy or speed of a move that goes on to hit. Whether a move can be used is the move's choice, not a damage fact (user decision 2026-12-22: the TryMove event)"
   },
   {
    "kind": "ability",
@@ -4081,12 +4104,13 @@
    "kind": "move",
    "id": "bounce",
    "events": [
-    "condition.onSourceBasePower"
+    "condition.onSourceBasePower",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.bounce.condition.onSourceBasePower (Gust, Twister)"
+    "handler": "Moves.bounce.condition.onSourceBasePower (Gust, Twister); onTryMove (the second turn removes the user's own volatile before the hit)"
    },
    "reads": [
     "mon.volatiles:bounce"
@@ -4121,6 +4145,15 @@
     "handler": "multihit (hit by hit)"
    },
    "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "burnup",
+   "events": [
+    "onTryMove"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: it returns null (the move fails) when the user is not a Fire type, and otherwise returns nothing and changes nothing, so a hit that happens has the same damage, accuracy, type and speed (user decision 2026-12-22: the TryMove event)"
   },
   {
    "kind": "move",
@@ -4299,12 +4332,13 @@
    "kind": "move",
    "id": "dig",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.dig.condition.onSourceModifyDamage (Earthquake, Magnitude)"
+    "handler": "Moves.dig.condition.onSourceModifyDamage (Earthquake, Magnitude); onTryMove (the second turn removes the user's own volatile before the hit)"
    },
    "reads": [
     "mon.volatiles:dig"
@@ -4327,12 +4361,13 @@
    "kind": "move",
    "id": "dive",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.dive.condition.onSourceModifyDamage (Surf, Whirlpool)"
+    "handler": "Moves.dive.condition.onSourceModifyDamage (Surf, Whirlpool); onTryMove (the second turn removes the user's own volatile before the hit)"
    },
    "reads": [
     "mon.volatiles:dive"
@@ -4350,6 +4385,15 @@
     "handler": "multihit (hit by hit)"
    },
    "reads": []
+  },
+  {
+   "kind": "move",
+   "id": "doubleshock",
+   "events": [
+    "onTryMove"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: it returns null (the move fails) when the user is not an Electric type, and otherwise returns nothing and changes nothing, so a hit that happens has the same damage, accuracy, type and speed (user decision 2026-12-22: the TryMove event)"
   },
   {
    "kind": "move",
@@ -4482,6 +4526,26 @@
     "field.weather",
     "field.terrain",
     "field.pseudoWeather:magicroom"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electroshot",
+   "events": [
+    "onTryMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.electroshot.onTryMove (in rain it hits in the same action, after its own Sp. Atk +1: Battle.boost with Contrary and Simple)"
+   },
+   "reads": [
+    "field.weather",
+    "mon.ability",
+    "mon.fainted",
+    "mon.boosts.spa",
+    "mon.volatiles:electroshot",
+    "mon.volatiles:gastroacid"
    ]
   },
   {
@@ -4697,12 +4761,13 @@
    "kind": "move",
    "id": "fly",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.fly.condition.onSourceModifyDamage (Gust, Twister)"
+    "handler": "Moves.fly.condition.onSourceModifyDamage (Gust, Twister); onTryMove (the second turn removes the user's own volatile before the hit)"
    },
    "reads": [
     "mon.volatiles:fly"
@@ -5354,6 +5419,15 @@
   },
   {
    "kind": "move",
+   "id": "meteorbeam",
+   "events": [
+    "onTryMove"
+   ],
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: on the charge turn it raises the user's Sp. Atk by 1 and returns null (no hit in that action), because the only ChargeMove handler that would let it hit at once, Power Herb's, is not in the pinned Champions data; on the second turn it only removes the charging volatile, and the raise is already in the battle's stages the calculator reads. So no hit is made with a stage the input does not hold (user decision 2026-12-22: the TryMove event)"
+  },
+  {
+   "kind": "move",
    "id": "minimize",
    "events": [
     "condition.onAccuracy",
@@ -5478,6 +5552,21 @@
   },
   {
    "kind": "move",
+   "id": "phantomforce",
+   "events": [
+    "onTryMove"
+   ],
+   "status": "ported",
+   "source": {
+    "file": "data/moves.ts",
+    "handler": "Moves.phantomforce.onTryMove (the second turn removes the user's own volatile before the hit)"
+   },
+   "reads": [
+    "mon.volatiles:phantomforce"
+   ]
+  },
+  {
+   "kind": "move",
    "id": "pinmissile",
    "events": [
     "data:multihit"
@@ -5493,12 +5582,13 @@
    "kind": "move",
    "id": "pollenpuff",
    "events": [
-    "onTryHit"
+    "onTryHit",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.pollenpuff.onTryHit (an ally: basePower 0, infiltrates)"
+    "handler": "Moves.pollenpuff.onTryHit (an ally: basePower 0, infiltrates); onTryMove (fails the move only)"
    },
    "reads": [
     "side.active"
@@ -5943,12 +6033,13 @@
    "kind": "move",
    "id": "skyattack",
    "events": [
-    "data:critRatio"
+    "data:critRatio",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "critRatio (the critical-hit chance only)"
+    "handler": "critRatio (the critical-hit chance only); onTryMove (whether it charges or hits now only)"
    },
    "reads": []
   },
@@ -5997,12 +6088,13 @@
    "kind": "move",
    "id": "solarbeam",
    "events": [
-    "onBasePower"
+    "onBasePower",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.solarbeam.onBasePower (pokemon.effectiveWeather())"
+    "handler": "Moves.solarbeam.onBasePower (pokemon.effectiveWeather()); onTryMove (whether it charges or hits now only)"
    },
    "reads": [
     "field.weather",
@@ -6014,12 +6106,13 @@
    "kind": "move",
    "id": "solarblade",
    "events": [
-    "onBasePower"
+    "onBasePower",
+    "onTryMove"
    ],
    "status": "ported",
    "source": {
     "file": "data/moves.ts",
-    "handler": "Moves.solarblade.onBasePower (pokemon.effectiveWeather())"
+    "handler": "Moves.solarblade.onBasePower (pokemon.effectiveWeather()); onTryMove (whether it charges or hits now only)"
    },
    "reads": [
     "field.weather",

@@ -36,6 +36,7 @@
    "kind": "condition",
    "id": "desolateland",
    "events": [
+    "onTryMove",
     "onWeatherModifyDamage"
    ]
   },
@@ -80,6 +81,7 @@
    "kind": "condition",
    "id": "primordialsea",
    "events": [
+    "onTryMove",
     "onWeatherModifyDamage"
    ]
   },
@@ -352,7 +354,8 @@
    "kind": "item",
    "id": "metronome",
    "events": [
-    "condition.onModifyDamage"
+    "condition.onModifyDamage",
+    "condition.onTryMove"
    ]
   },
   {
@@ -575,6 +578,13 @@
   },
   {
    "kind": "ability",
+   "id": "armortail",
+   "events": [
+    "onFoeTryMove"
+   ]
+  },
+  {
+   "kind": "ability",
    "id": "auraguard",
    "events": [
     "onSourceModifyDamage"
@@ -656,7 +666,8 @@
    "kind": "ability",
    "id": "damp",
    "events": [
-    "onAnyDamage"
+    "onAnyDamage",
+    "onAnyTryMove"
    ]
   },
   {
@@ -1075,6 +1086,13 @@
    "events": [
     "onSourceModifyAtk",
     "onSourceModifySpA"
+   ]
+  },
+  {
+   "kind": "ability",
+   "id": "queenlymajesty",
+   "events": [
+    "onFoeTryMove"
    ]
   },
   {
@@ -1588,7 +1606,8 @@
    "kind": "move",
    "id": "bounce",
    "events": [
-    "condition.onSourceBasePower"
+    "condition.onSourceBasePower",
+    "onTryMove"
    ]
   },
   {
@@ -1603,6 +1622,13 @@
    "id": "bulletseed",
    "events": [
     "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "burnup",
+   "events": [
+    "onTryMove"
    ]
   },
   {
@@ -1695,7 +1721,8 @@
    "kind": "move",
    "id": "dig",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ]
   },
   {
@@ -1709,7 +1736,8 @@
    "kind": "move",
    "id": "dive",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ]
   },
   {
@@ -1717,6 +1745,13 @@
    "id": "doublehit",
    "events": [
     "data:multihit"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "doubleshock",
+   "events": [
+    "onTryMove"
    ]
   },
   {
@@ -1775,6 +1810,13 @@
    "id": "electroball",
    "events": [
     "basePowerCallback"
+   ]
+  },
+  {
+   "kind": "move",
+   "id": "electroshot",
+   "events": [
+    "onTryMove"
    ]
   },
   {
@@ -1883,7 +1925,8 @@
    "kind": "move",
    "id": "fly",
    "events": [
-    "condition.onSourceModifyDamage"
+    "condition.onSourceModifyDamage",
+    "onTryMove"
    ]
   },
   {
@@ -2186,6 +2229,13 @@
   },
   {
    "kind": "move",
+   "id": "meteorbeam",
+   "events": [
+    "onTryMove"
+   ]
+  },
+  {
+   "kind": "move",
    "id": "minimize",
    "events": [
     "condition.onAccuracy",
@@ -2243,6 +2293,13 @@
   },
   {
    "kind": "move",
+   "id": "phantomforce",
+   "events": [
+    "onTryMove"
+   ]
+  },
+  {
+   "kind": "move",
    "id": "pinmissile",
    "events": [
     "data:multihit"
@@ -2252,7 +2309,8 @@
    "kind": "move",
    "id": "pollenpuff",
    "events": [
-    "onTryHit"
+    "onTryHit",
+    "onTryMove"
    ]
   },
   {
@@ -2462,7 +2520,8 @@
    "kind": "move",
    "id": "skyattack",
    "events": [
-    "data:critRatio"
+    "data:critRatio",
+    "onTryMove"
    ]
   },
   {
@@ -2490,14 +2549,16 @@
    "kind": "move",
    "id": "solarbeam",
    "events": [
-    "onBasePower"
+    "onBasePower",
+    "onTryMove"
    ]
   },
   {
    "kind": "move",
    "id": "solarblade",
    "events": [
-    "onBasePower"
+    "onBasePower",
+    "onTryMove"
    ]
   },
   {

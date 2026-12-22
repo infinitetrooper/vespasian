@@ -20,7 +20,7 @@ const assert = require('node:assert/strict');
 const {Reference} = require('../src/reference/damage');
 const {compareDamage} = require('../src/calc/compare');
 const {buildSituation} = require('../src/calc/gen/situation');
-const {makeSituation} = require('../src/calc/gen/differential');
+const FOUND = require('./fixtures/found_situations.json');
 const {set, teams} = require('../tools/calc_scenarios');
 
 const calc = () => require('../src/calc/binding').load({mode: 'verify'});
@@ -30,6 +30,10 @@ const calc = () => require('../src/calc/binding').load({mode: 'verify'});
 const setup = withSub => teams(set('Garchomp', ['Beat Up']), set('Snorlax', ['Body Slam']),
 	set('Snorlax', ['Body Slam']), set('Clefable', ['Moonblast']),
 	withSub ? [{op: 'volatile', slot: 'p2a', id: 'substitute'}] : []);
+
+/** The situation found, built from its own setup (fixtures/found_situations.json: a seed's situation changes with the
+ * handler table's rows). */
+const foundSituation = f => ({...f, ...buildSituation(f.setup)});
 
 test('hunt 2: the reference\'s Beat Up into a Substitute, hit k, takes ally k-1 (as without one), every hit', () => {
 	const plain = buildSituation(setup(false)).battle;
@@ -67,7 +71,7 @@ test('hunt 2: the calculator computes Beat Up into a Substitute and equals the r
 });
 
 test('hunt 2 (the situation found): seed 3312909329 situation 12871, Beat Up hit 4 of 4 into a Substitute, no error', () => {
-	const sit = makeSituation({seed: 3312909329, index: 12871});
+	const sit = foundSituation(FOUND.hunt2);
 	assert.equal(sit.move, 'beatup');
 	assert.equal(sit.hit, 4);
 	assert.ok(sit.battle.p2.active[0].volatiles.substitute);

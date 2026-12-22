@@ -83,8 +83,10 @@ const DEX = Dex.mod('champions');
 // the item up. Unnerve's onFoeTryEatItem stops the berry (and its 0.5x); EatItem and AfterUseItem handlers run on
 // the same copy before the Damage step (Cheek Pouch's heal changes the HP cap of the dealt value; Symbiosis hands
 // the ally's item over).
+// TryMove (added after 4.20's first full-size run, user decision 2026-12-22): run by useMoveInner between ModifyMove and
+// the hit. Electro Shot's own onTryMove raises its user's Sp. Atk and, in rain, hits in the same action.
 const DAMAGE_SPEED_EVENTS = [
-	'ModifyType', 'ModifyMove', 'PrepareHit', 'TryHit', 'TryPrimaryHit', 'TryImmunity', 'NegateImmunity',
+	'ModifyType', 'ModifyMove', 'TryMove', 'PrepareHit', 'TryHit', 'TryPrimaryHit', 'TryImmunity', 'NegateImmunity',
 	'ModifyCritRatio', 'CriticalHit', 'BasePower', 'ModifyAtk', 'ModifyDef', 'ModifySpA', 'ModifySpD', 'ModifySpe',
 	'ModifyBoost', 'WeatherModifyDamage', 'ModifySTAB', 'Effectiveness', 'ModifyDamage', 'Damage', 'ModifyAccuracy',
 	'Accuracy', 'ModifyWeight', 'Type', 'ModifyPriority', 'FractionalPriority', 'HitProtect',

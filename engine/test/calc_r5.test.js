@@ -28,7 +28,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const odds = require('../src/calc/odds');
-const {makeSituation} = require('../src/calc/gen/differential');
+const FOUND = require('./fixtures/found_situations.json');
 const {buildSituation} = require('../src/calc/gen/situation');
 const {compareGuesses} = require('../src/harness/calc_guesses');
 const {Reference, slotMon} = require('../src/reference/damage');
@@ -39,7 +39,10 @@ const {set, teams} = require('../tools/calc_scenarios');
 const calc = require('../src/calc/binding').load({mode: 'verify'});
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const found = () => makeSituation({seed: 554975074, index: 738252, mode: 'damage', plain: false, ported: false});
+/** The situation found, built from its own setup (fixtures/found_situations.json: a seed's situation changes with the
+ * handler table's rows). */
+const foundSituation = f => ({...f, ...buildSituation(f.setup)});
+const found = () => foundSituation(FOUND.r5);
 const reqOf = s => ({attacker: s.attacker, target: s.target, move: s.move, hit: s.hit});
 
 const MACHAMP = (o = {}) => set('Machamp', ['Cross Chop', 'Breaking Swipe'], {ability: 'No Guard', nature: 'Adamant', ...o});

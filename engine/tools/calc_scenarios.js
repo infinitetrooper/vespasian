@@ -367,6 +367,21 @@ function terrain() {
 		[{op: 'terrain', id: 'mistyterrain'}], CHOMP(['Dragon Claw']), 'Dragon Claw', set('Corviknight', ['Brave Bird'], {evs: BULKY}));
 	t('terrain_psychic_boost', 'Psychic Terrain: a grounded attacker\'s Psychic move 5325/4096', [{op: 'terrain', id: 'psychicterrain'}],
 		set('Alakazam', ['Psychic'], {evs: SPECIAL, nature: 'Modest'}), 'Psychic', SNORLAX());
+	// the second turn of a two-turn move whose user was semi-invulnerable: its own onTryMove ends that before the hit, so an
+	// Electrified one takes Electric Terrain's boost (user decision 2026-12-22)
+	const second = move => ({op: 'volatile', slot: 'p1a', id: 'twoturnmove', move: toID(move), target: 'p2a'});
+	const ELECTRIFIED = {op: 'volatile', slot: 'p1a', id: 'electrify'};
+	const ELECTRIC = {op: 'terrain', id: 'electricterrain'};
+	for (const [move, species] of [['Fly', 'Golurk'], ['Dig', 'Machamp'], ['Dive', 'Milotic'], ['Bounce', 'Lopunny'], ['Phantom Force', 'Golurk']]) {
+		t(`terrain_electric_electrified_${toID(move)}_second_turn`, `Electric Terrain: ${move} on its second turn, Electrified: the user is no longer semi-invulnerable (boost)`,
+			[ELECTRIC, second(move), ELECTRIFIED], set(species, [move], {ability: 'No Guard'}), move, SNORLAX());
+	}
+	t('terrain_electric_electrified_fly_second_turn_flying', 'Electric Terrain: a Flying-type user of an Electrified Fly on its second turn is not grounded (no boost)',
+		[ELECTRIC, second('Fly'), ELECTRIFIED], set('Corviknight', ['Fly'], {ability: 'No Guard'}), 'Fly', SNORLAX());
+	t('terrain_misty_baneful_bunker_dig_second_turn', 'Misty Terrain: Dig on its second turn into Baneful Bunker: the user is grounded and hittable again, so it is not poisoned (no Guts)',
+		[{op: 'terrain', id: 'mistyterrain'}, second('Dig'), {op: 'volatile', slot: 'p2a', id: 'banefulbunker'}], set('Machamp', ['Dig'], {ability: 'Guts'}), 'Dig', SNORLAX());
+	t('terrain_electric_dig_second_turn', 'Electric Terrain: Dig on its second turn, not Electrified (no boost)',
+		[ELECTRIC, second('Dig')], set('Machamp', ['Dig'], {ability: 'No Guard'}), 'Dig', SNORLAX());
 	t('terrain_psychic_semi_invulnerable_none', 'Psychic Terrain: a non-Psychic move is not changed', [{op: 'terrain', id: 'psychicterrain'}],
 		GENGAR(['Sludge Bomb']), 'Sludge Bomb', SNORLAX());
 	// Gravity, Magic Room and Wonder Room (field effects)
@@ -1409,6 +1424,17 @@ function moveRows() {
 	w('solar_beam_rain', 'Solar Beam in rain: 0.5x', 'raindance', set('Venusaur', ['Solar Beam'], {evs: SPECIAL}), 'Solar Beam', SNORLAX());
 	w('solar_blade_sand', 'Solar Blade in sand: 0.5x', 'sandstorm', RILLA(['Solar Blade']), 'Solar Blade', SNORLAX());
 	w('solar_beam_sun', 'Solar Beam in sun: 1x', 'sunnyday', set('Venusaur', ['Solar Beam'], {evs: SPECIAL}), 'Solar Beam', SNORLAX());
+	const ARCHA = () => set('Archaludon', ['Electro Shot'], {evs: SPECIAL});
+	w('electro_shot_rain', 'Electro Shot in rain: hits in the same action, after its own Sp. Atk +1', 'raindance', ARCHA(), 'Electro Shot', SNORLAX());
+	w('electro_shot_rain_contrary', 'Electro Shot in rain under Contrary: hits after Sp. Atk -1', 'raindance', ARCHA(), 'Electro Shot', SNORLAX(),
+		[{op: 'ability', slot: 'p1a', ability: 'contrary'}]);
+	w('electro_shot_rain_simple_cap', 'Electro Shot in rain under Simple at +5: the cap at +6', 'raindance', ARCHA(), 'Electro Shot', SNORLAX(),
+		[{op: 'ability', slot: 'p1a', ability: 'simple'}, {op: 'boosts', slot: 'p1a', boosts: {spa: 5}}]);
+	const charged = move => ({op: 'volatile', slot: 'p1a', id: 'twoturnmove', move, target: 'p2a'});
+	w('electro_shot_rain_second_turn', 'Electro Shot charged before the rain: the second turn is not raised again', 'raindance', ARCHA(), 'Electro Shot',
+		SNORLAX(), [{op: 'boosts', slot: 'p1a', boosts: {spa: 1}}, charged('electroshot')]);
+	w('sky_attack_second_turn', 'Sky Attack on its second turn', null, set('Pelipper', ['Sky Attack'], {evs: SPECIAL}), 'Sky Attack', SNORLAX(), [charged('skyattack')]);
+	w('electro_shot_plain', 'Electro Shot, no weather: the hit from the stages as they are', null, ARCHA(), 'Electro Shot', SNORLAX());
 	w('thunder_rain', 'Thunder in rain: never misses', 'raindance', set('Raichu', ['Thunder'], {evs: SPECIAL}), 'Thunder', SNORLAX());
 	w('thunder_sun', 'Thunder in sun: 50%', 'sunnyday', set('Raichu', ['Thunder'], {evs: SPECIAL}), 'Thunder', SNORLAX());
 	w('hurricane_rain', 'Hurricane in rain: never misses', 'raindance', set('Pelipper', ['Hurricane'], {evs: SPECIAL}), 'Hurricane', SNORLAX());

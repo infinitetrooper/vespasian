@@ -25,6 +25,8 @@
 //     {op: 'volatile', slot, id}               pokemon.addVolatile
 //       (state?: {key: value} written into the volatile's effect state after it is added, e.g. the Metronome
 //       item's {lastMove, numConsecutive}; added in U6)
+//       (move, target?: given by that move at that slot, as Showdown gives a charging move's 'twoturnmove', which adds
+//       the move's own volatile: a move charged last turn; added 2026-12-22)
 //     {op: 'moveResult', slot, value}          pokemon.moveLastTurnResult (added in U6)
 //     {op: 'weather', id}                      field.setWeather
 //     {op: 'terrain', id}                      field.setTerrain
@@ -122,7 +124,8 @@ function applyStep(battle, step) {
 		return;
 	}
 	case 'volatile': {
-		p.addVolatile(step.id);
+		if (step.move) p.addVolatile(step.id, slotMon(battle, step.target), battle.dex.getActiveMove(step.move));
+		else p.addVolatile(step.id);
 		if (!p.volatiles[toID(step.id)]) throw new SetupError(`${step.slot} has no volatile ${step.id}`);
 		if (step.state) Object.assign(p.volatiles[toID(step.id)], step.state);
 		return;

@@ -194,10 +194,10 @@ pub static PORTED: &[Ported] = &[
         reads: &["mon.item", "mon.baseSpeciesId"] },
     Ported { kind: "move", id: "lashout", events: &["onBasePower"], file: MOVES,
         handler: "Moves.lashout.onBasePower", reads: &["mon.statsLoweredThisTurn"] },
-    Ported { kind: "move", id: "solarbeam", events: &["onBasePower"], file: MOVES,
-        handler: "Moves.solarbeam.onBasePower (pokemon.effectiveWeather())", reads: &["field.weather", "mon.ability", "mon.fainted"] },
-    Ported { kind: "move", id: "solarblade", events: &["onBasePower"], file: MOVES,
-        handler: "Moves.solarblade.onBasePower (pokemon.effectiveWeather())", reads: &["field.weather", "mon.ability", "mon.fainted"] },
+    Ported { kind: "move", id: "solarbeam", events: &["onBasePower", "onTryMove"], file: MOVES,
+        handler: "Moves.solarbeam.onBasePower (pokemon.effectiveWeather()); onTryMove (whether it charges or hits now only)", reads: &["field.weather", "mon.ability", "mon.fainted"] },
+    Ported { kind: "move", id: "solarblade", events: &["onBasePower", "onTryMove"], file: MOVES,
+        handler: "Moves.solarblade.onBasePower (pokemon.effectiveWeather()); onTryMove (whether it charges or hits now only)", reads: &["field.weather", "mon.ability", "mon.fainted"] },
     // ---- the move's own Effectiveness ----
     Ported { kind: "move", id: "flyingpress", events: &["onEffectiveness"], file: MOVES,
         handler: "Moves.flyingpress.onEffectiveness", reads: &["mon.types", "mon.addedType"] },
@@ -230,6 +230,12 @@ pub static PORTED: &[Ported] = &[
         handler: "Moves.curse.onModifyMove (the target of a status move), onTryHit (fails the move only)", reads: &["mon.types"] },
     Ported { kind: "move", id: "growth", events: &["onModifyMove"], file: MOVES,
         handler: "Moves.growth.onModifyMove (its own boosts only)", reads: &[] },
+    // ---- the move's own TryMove (user decision 2026-12-22) ----
+    Ported { kind: "move", id: "electroshot", events: &["onTryMove"], file: MOVES,
+        handler: "Moves.electroshot.onTryMove (in rain it hits in the same action, after its own Sp. Atk +1: Battle.boost with Contrary and Simple)",
+        reads: &["field.weather", "mon.ability", "mon.fainted", "mon.boosts.spa", "mon.volatiles:electroshot", "mon.volatiles:gastroacid"] },
+    Ported { kind: "move", id: "phantomforce", events: &["onTryMove"], file: MOVES,
+        handler: "Moves.phantomforce.onTryMove (the second turn removes the user's own volatile before the hit)", reads: &["mon.volatiles:phantomforce"] },
     // ---- the move's own TryHit / PrepareHit ----
     Ported { kind: "move", id: "brickbreak", events: &["onTryHit"], file: MOVES,
         handler: "Moves.brickbreak.onTryHit (removes the target side's screens)",
@@ -237,8 +243,8 @@ pub static PORTED: &[Ported] = &[
     Ported { kind: "move", id: "psychicfangs", events: &["onTryHit"], file: MOVES,
         handler: "Moves.psychicfangs.onTryHit (removes the target side's screens)",
         reads: &["side.conditions:reflect", "side.conditions:lightscreen", "side.conditions:auroraveil"] },
-    Ported { kind: "move", id: "pollenpuff", events: &["onTryHit"], file: MOVES,
-        handler: "Moves.pollenpuff.onTryHit (an ally: basePower 0, infiltrates)", reads: &["side.active"] },
+    Ported { kind: "move", id: "pollenpuff", events: &["onTryHit", "onTryMove"], file: MOVES,
+        handler: "Moves.pollenpuff.onTryHit (an ally: basePower 0, infiltrates); onTryMove (fails the move only)", reads: &["side.active"] },
     Ported { kind: "move", id: "poltergeist", events: &["onTryHit"], file: MOVES,
         handler: "Moves.poltergeist.onTryHit (message only; its onTry is not part of the damage facts)", reads: &[] },
     Ported { kind: "move", id: "uproar", events: &["onTryHit"], file: MOVES,
@@ -291,14 +297,14 @@ pub static PORTED: &[Ported] = &[
         handler: "Moves.endure.condition.onDamage (Battle.spreadDamage: the target keeps 1 HP); onPrepareHit (StallMove)",
         reads: &["mon.volatiles:endure", "mon.hp"] },
     // ---- move volatiles on the field ----
-    Ported { kind: "move", id: "bounce", events: &["condition.onSourceBasePower"], file: MOVES,
-        handler: "Moves.bounce.condition.onSourceBasePower (Gust, Twister)", reads: &["mon.volatiles:bounce"] },
-    Ported { kind: "move", id: "dig", events: &["condition.onSourceModifyDamage"], file: MOVES,
-        handler: "Moves.dig.condition.onSourceModifyDamage (Earthquake, Magnitude)", reads: &["mon.volatiles:dig"] },
-    Ported { kind: "move", id: "dive", events: &["condition.onSourceModifyDamage"], file: MOVES,
-        handler: "Moves.dive.condition.onSourceModifyDamage (Surf, Whirlpool)", reads: &["mon.volatiles:dive"] },
-    Ported { kind: "move", id: "fly", events: &["condition.onSourceModifyDamage"], file: MOVES,
-        handler: "Moves.fly.condition.onSourceModifyDamage (Gust, Twister)", reads: &["mon.volatiles:fly"] },
+    Ported { kind: "move", id: "bounce", events: &["condition.onSourceBasePower", "onTryMove"], file: MOVES,
+        handler: "Moves.bounce.condition.onSourceBasePower (Gust, Twister); onTryMove (the second turn removes the user's own volatile before the hit)", reads: &["mon.volatiles:bounce"] },
+    Ported { kind: "move", id: "dig", events: &["condition.onSourceModifyDamage", "onTryMove"], file: MOVES,
+        handler: "Moves.dig.condition.onSourceModifyDamage (Earthquake, Magnitude); onTryMove (the second turn removes the user's own volatile before the hit)", reads: &["mon.volatiles:dig"] },
+    Ported { kind: "move", id: "dive", events: &["condition.onSourceModifyDamage", "onTryMove"], file: MOVES,
+        handler: "Moves.dive.condition.onSourceModifyDamage (Surf, Whirlpool); onTryMove (the second turn removes the user's own volatile before the hit)", reads: &["mon.volatiles:dive"] },
+    Ported { kind: "move", id: "fly", events: &["condition.onSourceModifyDamage", "onTryMove"], file: MOVES,
+        handler: "Moves.fly.condition.onSourceModifyDamage (Gust, Twister); onTryMove (the second turn removes the user's own volatile before the hit)", reads: &["mon.volatiles:fly"] },
     Ported { kind: "move", id: "glaiverush", events: &["condition.onAccuracy", "condition.onSourceModifyDamage"], file: MOVES,
         handler: "Moves.glaiverush.condition.onAccuracy, condition.onSourceModifyDamage", reads: &["mon.volatiles:glaiverush"] },
     Ported { kind: "move", id: "minimize", events: &["condition.onAccuracy", "condition.onSourceModifyDamage"], file: MOVES,
@@ -377,7 +383,7 @@ pub static PORTED: &[Ported] = &[
     Ported { kind: "move", id: "nightslash", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
     Ported { kind: "move", id: "psychocut", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
     Ported { kind: "move", id: "shadowclaw", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
-    Ported { kind: "move", id: "skyattack", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
+    Ported { kind: "move", id: "skyattack", events: &["data:critRatio", "onTryMove"], file: MOVES, handler: "critRatio (the critical-hit chance only); onTryMove (whether it charges or hits now only)", reads: &[] },
     Ported { kind: "move", id: "slash", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
     Ported { kind: "move", id: "snipeshot", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
     Ported { kind: "move", id: "stoneedge", events: &["data:critRatio"], file: MOVES, handler: "critRatio (the critical-hit chance only)", reads: &[] },
@@ -714,6 +720,51 @@ pub fn modify_move_event(ctx: &mut Ctx) -> bool {
         return false;
     }
     !(has_volatile(ctx.attacker, ids::HEALBLOCK) && ctx.mv.flags & move_flags::HEAL != 0)
+}
+
+/// The moves whose user is semi-invulnerable between their two turns (Shadow Force is not in the pinned Champions data).
+const SEMI_INVULNERABLE_MOVES: [Sym; 5] = [ids::FLY, ids::DIG, ids::DIVE, ids::BOUNCE, ids::PHANTOMFORCE];
+
+/// The move's own singleEvent TryMove (useMoveInner, after ModifyMove and before trySpreadMoveHit's PrepareHit; user
+/// decision 2026-12-22, found by 4.20): the attacker as the move leaves it when it goes on to hit in this action, or
+/// None when nothing changes. Every charging move starts with `if (attacker.removeVolatile(move.id)) return;`.
+/// Fly, Dig, Dive, Bounce, Phantom Force: on the second turn the user is therefore no longer semi-invulnerable when it
+/// hits, so Electric Terrain boosts the move if Electrify made it Electric (`!attacker.isSemiInvulnerable()`; Electrify
+/// reaches a semi-invulnerable user through No Guard). 'twoturnmove' stays, as in Showdown. On the charge turn
+/// nothing is dealt and the answer stays the hit from the battle as it is.
+/// Electro Shot: the second turn of a charged one hits with the raise already in the battle's stages. Otherwise `this.boost({spa: 1}, attacker, attacker, move)`,
+/// and in rain (the attacker's effective weather) the move goes on to hit. Out of rain this action only charges and
+/// deals nothing: the answer stays the hit from the stages as they are, as for every charging move.
+/// Battle.boost: the ChangeBoost event (Contrary -1, Simple +2; Ripen acts on berries only), the cap at 6 stages, and
+/// a TryBoost event whose handlers all let a Pokemon's own raise or drop through. Power Herb (ChargeMove) and Utility
+/// Umbrella are not in the pinned Champions data (engine/test/calc_electroshot.test.js checks both lists).
+pub fn try_move(ctx: &Ctx) -> Option<Mon> {
+    let a = ctx.attacker;
+    if SEMI_INVULNERABLE_MOVES.contains(&ctx.mv.id) {
+        if !has_volatile(a, ctx.mv.id) || plant(829) {
+            return None;
+        }
+        let mut m = a.clone();
+        m.volatiles.retain(|v| v.id != ctx.mv.id);
+        return Some(m);
+    }
+    if ctx.mv.id != ids::ELECTROSHOT || has_volatile(a, ids::ELECTROSHOT) || plant(824) {
+        return None;
+    }
+    let w = battle::mon_effective_weather(ctx.input, a, Some(a));
+    if w != ids::RAINDANCE && w != ids::PRIMORDIALSEA {
+        return None;
+    }
+    let by = if has_ability(a, ids::CONTRARY) {
+        -1
+    } else if has_ability(a, ids::SIMPLE) {
+        2
+    } else {
+        1
+    };
+    let mut m = a.clone();
+    m.boosts.spa = (m.boosts.spa + by).clamp(-6, 6);
+    Some(m)
 }
 
 // ---------------------------------------------------------------------------------------------------------

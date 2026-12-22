@@ -746,6 +746,10 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request) -> Result<Damage
     };
     let (mv1, st1) = (c1.mv, c1.att_status);
     let att1: &Mon = a1.as_ref().unwrap_or(attacker);
+    //    then the move's own singleEvent TryMove (Electro Shot in rain raises its user's Sp. Atk before it hits; the
+    //    second turn of Fly, Dig, Dive, Bounce and Phantom Force ends its user's semi-invulnerability)
+    let am = moves::try_move(&make_ctx(input, req, att1, target, mv1.clone(), st1));
+    let att1: &Mon = am.as_ref().unwrap_or(att1);
     // 2. the spread flag (getMoveTargets), then the move's own singleEvent PrepareHit (Fling, U8), then
     //    runEvent('PrepareHit') (Protean, Libero, Parental Bond)
     let mut c2 = make_ctx(input, req, att1, target, mv1, st1);

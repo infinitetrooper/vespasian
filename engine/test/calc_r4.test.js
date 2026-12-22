@@ -22,14 +22,18 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const odds = require('../src/calc/odds');
-const {makeSituation} = require('../src/calc/gen/differential');
+const {buildSituation} = require('../src/calc/gen/situation');
+const FOUND = require('./fixtures/found_situations.json');
 const {compareGuesses} = require('../src/harness/calc_guesses');
 const {Reference} = require('../src/reference/damage');
 const {compareDamage} = require('../src/calc/compare');
 const calc = require('../src/calc/binding').load({mode: 'verify'});
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const found = () => makeSituation({seed: 17562698, index: 153265, mode: 'damage', plain: false, ported: false});
+/** The situation found, built from its own setup (fixtures/found_situations.json: a seed's situation changes with the
+ * handler table's rows). */
+const foundSituation = f => ({...f, ...buildSituation(f.setup)});
+const found = () => foundSituation(FOUND.r4);
 const req = s => ({attacker: s.attacker, target: s.target, move: s.move, hit: s.hit});
 
 test('r4: every batched guess of the found situation equals Showdown (was 32 mismatches)', () => {

@@ -45,7 +45,7 @@ const {TeamSource} = require('../teams');
 const {RandomBot} = require('../bots/random');
 const {decide} = require('../decide');
 const {Rng} = require('../rng');
-const {Reference, slotMon, slotOf, snapshotString, prepareMove} = require('../reference/damage');
+const {Reference, slotMon, slotOf, snapshotString, prepareMove, hitsNow} = require('../reference/damage');
 const {ProgressWriter} = require('../calc/progress');
 const {main} = require('./cli');
 
@@ -56,9 +56,10 @@ class OtherDraw extends Error {}
  * besides the roll is answered with its first value (the reference's lists are its first outcome, made with the
  * same answers): random(n) / random(m, n) its lowest integer (so a shuffle keeps its order), randomChance true when
  * it can be true. Once the move is prepared, random(16) answers 15 - i (the roll; getDamage draws nothing else
- * through random(16)). A draw of a fraction throws OtherDraw.
+ * through random(16)). A draw of a fraction throws OtherDraw. `tryMove`: whether the move's own TryMove runs, as the
+ * reference decides it (a move that hits in this action: Electro Shot in rain, a two-turn move's second turn).
  */
-function direct(snapStr, attacker, target, moveId, hit, i, crit) {
+function direct(snapStr, attacker, target, moveId, hit, i, crit, tryMove = hitsNow(snapStr, {attacker, target, move: moveId, hit})) {
 	const copy = Battle.fromJSON(snapStr);
 	copy.send = () => {};
 	copy.retargetLastMove = () => {};
@@ -78,7 +79,7 @@ function direct(snapStr, attacker, target, moveId, hit, i, crit) {
 	copy.randomChance = (n, d) => (n >= d ? true : n > 0);
 	copy.prng.randomChance = copy.randomChance;
 	const att = slotMon(copy, attacker), tgt = slotMon(copy, target);
-	const move = prepareMove(copy, att, tgt, moveId, hit);
+	const move = prepareMove(copy, att, tgt, moveId, hit, {tryMove});
 	if (!move) return null; // the move cannot be used (the reference's kind 'cannot')
 	prepared = true;
 	move.willCrit = crit;
@@ -191,13 +192,14 @@ function run({checks = 10000, seed, perPosition = 6, progressPath = null, progre
 				example({type: 'other random draw', ...q, otherRandom: r.otherRandom, turn: b.turn, handlers: r.handlers});
 			}
 			let agree = true, skipped = false;
+			const tryMove = hitsNow(snap, q);
 			for (const crit of [false, true]) {
 				const list = r.kind === 'immune' ? new Array(16).fill(false) :
 					(r.kind === 'nodamage' || r.kind === 'cannot' ? new Array(16).fill(null) : (crit ? r.critRolls : r.rolls));
 				for (let i = 0; i < 16 && !skipped; i++) {
 					let d;
 					try {
-						d = direct(snap, q.attacker, q.target, q.move, 1, i, crit);
+						d = direct(snap, q.attacker, q.target, q.move, 1, i, crit, tryMove);
 					} catch (e) {
 						if (e instanceof OtherDraw) { skipped = true; break; }
 						throw e;

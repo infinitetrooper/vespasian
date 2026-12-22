@@ -123,7 +123,7 @@ pub static PORTED: &[Ported] = &[
         handler: "Items.lifeorb.onModifyDamage (5324/4096)", reads: &["mon.item", "mon.ability"] },
     Ported { kind: "item", id: "expertbelt", events: &["onModifyDamage"], file: ITEMS,
         handler: "Items.expertbelt.onModifyDamage (4915/4096 when super effective)", reads: &["mon.item", "mon.ability"] },
-    Ported { kind: "item", id: "metronome", events: &["condition.onModifyDamage"], file: ITEMS,
+    Ported { kind: "item", id: "metronome", events: &["condition.onModifyDamage", "condition.onTryMove"], file: ITEMS,
         handler: "Items.metronome.condition.onModifyDamage (the volatile's count; 'not computed' when condition.onTryMove would change it)",
         reads: &["mon.volatiles:metronome", "mon.volatiles.move", "mon.volatiles.count", "mon.volatiles:twoturnmove",
             "mon.moveLastTurnResult", "mon.item", "mon.ability"] },

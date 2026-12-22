@@ -30,6 +30,13 @@
 //     effects that drew. randomDisagree is true when two outcomes gave different outputs: the value is itself
 //     random, so no computed answer can equal Showdown's (compare.js makes a computed answer a mismatch; 3.13c
 //     passes such a check only when the calculator answers 'not computed' with its cause).
+//   - the move's own TryMove (useMoveInner, between ModifyMove and the hit) runs when it lets the move hit in this
+//     action (user decision 2026-12-22, found by 4.20: Electro Shot in rain raises its user's Sp. Atk there and then
+//     hits; the second turn of Fly, Dig, Dive, Bounce and Phantom Force ends its user's semi-invulnerability there). Showdown's own onTryMove decides that, on a separate copy (_hitsNow): when it gives a falsy result (a
+//     charge turn, a move that fails) the move deals nothing in this action, and the values stay those of the hit
+//     from the battle as it is. The other effects' TryMove handlers are not run: they stop the move, or are the
+//     Metronome item's count, which the calculator marks 'not computed' where it matters (decisions.md, "Phase 3 the
+//     Metronome item's count (U6)").
 //   - otherRandom counts the draws that could NOT be walked (a draw of a fraction, random() with no range, or a
 //     draw outside a walk); they go to the copy's own generator and 3.13c requires 0. (Candidate A forced Fickle
 //     Beam's chance both ways.)
@@ -63,6 +70,9 @@
 
 // Fresh copies: copies.js gives the same objects as Battle.fromJSON(snapStr), faster (refspeed; see REFSPEED.md).
 const {freshCopy} = require('./copies');
+const {Dex} = require('pokemon-showdown');
+
+const DEX = Dex.mod('champions');
 
 const SLOT_LETTERS = 'abcdef';
 
@@ -275,9 +285,11 @@ function instrumentedCopy(snapStr, rec) {
  * useMoveInner (ModifyType / ModifyMove), trySpreadMoveHit (spread flag from the real target count,
  * PrepareHit), hitStepTryHitEvent (TryHit), spreadMoveHit's own singleEvent TryHit (Brick Break / Psychic
  * Fangs break screens here) and its tryPrimaryHitEvent (TryPrimaryHit: Gems are used here).
- * `upTo: 'TryHit'` stops after the TryHit event, the step before accuracy in Showdown's order.
+ * `tryMove`: the move's own singleEvent TryMove runs too (only for a move that hits in this action; Reference._hitsNow).
+ * `upTo: 'TryMove'` returns that event's result; `upTo: 'TryHit'` stops after the TryHit event, the step before
+ * accuracy in Showdown's order.
  */
-function prepareMove(copy, att, tgt, moveId, hit, {upTo = null} = {}) {
+function prepareMove(copy, att, tgt, moveId, hit, {upTo = null, tryMove = false} = {}) {
 	let move = copy.dex.getActiveMove(moveId);
 	copy.setActiveMove(move, att, tgt);
 	copy.singleEvent('ModifyType', move, null, att, tgt, move, move);
@@ -287,6 +299,11 @@ function prepareMove(copy, att, tgt, moveId, hit, {upTo = null} = {}) {
 	move = copy.runEvent('ModifyMove', att, tgt, move, move);
 	if (!move || typeof move !== 'object') return null; // e.g. Throat Chop on a sound move
 	const {targets} = att.getMoveTargets(move, tgt);
+	if (tryMove || upTo === 'TryMove') {
+		const goes = copy.singleEvent('TryMove', move, null, att, tgt, move);
+		if (upTo === 'TryMove') return goes;
+		if (!goes) throw new Error(`reference: ${moveId}'s TryMove stopped a move that goes on to hit`);
+	}
 	if (targets.length > 1 && !move.smartTarget) move.spreadHit = true;
 	const first = targets[0] || tgt;
 	copy.singleEvent('PrepareHit', move, {}, first, att, move);
@@ -389,16 +406,44 @@ function walkDraws(rec, fn) {
 		agree: new Set(runs.map(r => key(r.out))).size === 1};
 }
 
+const hasTryMove = moveId => typeof DEX.moves.get(moveId).onTryMove === 'function';
+
+/** Reference._hitsNow's question, on a plain copy of the snapshot (no draw is walked or counted, and a guessed spread
+ * cannot change the answer); also for a caller that prepares the move itself (harness/calc_reference.js direct). */
+function hitsNow(snapStr, {attacker, target, move: moveId, hit}) {
+	if (!hasTryMove(moveId)) return false;
+	const copy = instrumentedCopy(snapStr, null);
+	const att = slotMon(copy, attacker), tgt = slotMon(copy, target);
+	if (!att || !tgt) throw new Error(`reference: slot empty on the copy (${attacker} -> ${target})`);
+	return !!prepareMove(copy, att, tgt, moveId, hit, {upTo: 'TryMove'});
+}
+
 class Reference {
 	/** @param {Battle} battle the live battle; it is read once here (toJSON) and never changed. */
 	constructor(battle) {
 		this.snapStr = snapshotString(battle);
 		this.copies = 0;
+		this.hitsNow = new Map();
 	}
 
 	_copy(rec) {
 		this.copies++;
 		return instrumentedCopy(this.snapStr, rec);
+	}
+
+	/**
+	 * Whether the move's own onTryMove lets it go on to hit in this action (see the header), asked of Showdown on a
+	 * copy of its own: on a charge turn the handler also changes the battle (the raise, the charging volatile), so it
+	 * may not run on the copy a value is computed on. False for a move without the handler (there is nothing to run).
+	 */
+	_hitsNow(q) {
+		if (!hasTryMove(q.move)) return false;
+		const key = `${q.attacker}|${q.target}|${q.move}`;
+		if (!this.hitsNow.has(key)) {
+			this.copies++;
+			this.hitsNow.set(key, hitsNow(this.snapStr, q));
+		}
+		return this.hitsNow.get(key);
 	}
 
 	/**
@@ -410,7 +455,7 @@ class Reference {
 		const att = slotMon(copy, attacker), tgt = slotMon(copy, target);
 		if (!att || !tgt) throw new Error(`reference: slot empty on the copy (${attacker} -> ${target})`);
 		if (targetHp !== undefined) tgt.hp = targetHp;
-		const move = prepareMove(copy, att, tgt, moveId, hit);
+		const move = prepareMove(copy, att, tgt, moveId, hit, {tryMove: this._hitsNow({attacker, target, move: moveId, hit})});
 		if (!move) return {value: undefined, dealt: null, typeMod: null, cannot: true};
 		recordMoveCallbacks(move, rec);
 		move.willCrit = crit;
@@ -466,7 +511,7 @@ class Reference {
 		const att = slotMon(copy, attacker), tgt = slotMon(copy, target);
 		if (!att || !tgt) throw new Error(`reference: slot empty on the copy (${attacker} -> ${target})`);
 		if (targetHp !== undefined) tgt.hp = targetHp;
-		const move = prepareMove(copy, att, tgt, moveId, hit, {upTo: 'TryHit'});
+		const move = prepareMove(copy, att, tgt, moveId, hit, {upTo: 'TryHit', tryMove: this._hitsNow({attacker, target, move: moveId, hit})});
 		if (!move) return false; // the move cannot be used
 		const calls = [];
 		copy.randomChance = (numerator, denominator) => {
@@ -548,4 +593,4 @@ class Reference {
 	}
 }
 
-module.exports = {Reference, slotMon, slotOf, snapshotString, instrumentedCopy, prepareMove, Recorder, kindOf, walkDraws};
+module.exports = {Reference, slotMon, slotOf, snapshotString, instrumentedCopy, prepareMove, hitsNow, Recorder, kindOf, walkDraws};

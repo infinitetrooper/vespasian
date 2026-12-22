@@ -95,6 +95,26 @@
   "move:trick": {
    "status": "not_affecting",
    "reason": "its only handler is onTryImmunity, which Showdown runs only in hitStepTryImmunity (sim/battle-actions.ts) to decide whether the move works on its target. It never runs in getDamage or in the steps before it (prepareMove's ModifyType / ModifyMove, PrepareHit, TryHit, the move's own TryHit, TryPrimaryHit, hitStepAccuracy), and the move is a status move (no damage), so no damage, accuracy or speed value reads it."
+  },
+  "ability:armortail": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events is onFoeTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit; for a foe's priority move aimed at the holder's side, and for a priority move whose target is the whole field ('all') when it is Perish Song, Flower Shield or Rototiller, it returns false, which stops the move, and otherwise nothing: it changes no stat, power, type, damage value, the value dealt, accuracy or speed of a move that goes on to hit. Whether a move can be used is the move's choice, not a damage fact (user decision 2026-12-22: the TryMove event)"
+  },
+  "ability:queenlymajesty": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events is onFoeTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit; for a foe's priority move aimed at the holder's side, and for a priority move whose target is the whole field ('all') when it is Perish Song, Flower Shield or Rototiller, it returns false, which stops the move, and otherwise nothing: it changes no stat, power, type, damage value, the value dealt, accuracy or speed of a move that goes on to hit. Whether a move can be used is the move's choice, not a damage fact (user decision 2026-12-22: the TryMove event)"
+  },
+  "move:burnup": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: it returns null (the move fails) when the user is not a Fire type, and otherwise returns nothing and changes nothing, so a hit that happens has the same damage, accuracy, type and speed (user decision 2026-12-22: the TryMove event)"
+  },
+  "move:doubleshock": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: it returns null (the move fails) when the user is not an Electric type, and otherwise returns nothing and changes nothing, so a hit that happens has the same damage, accuracy, type and speed (user decision 2026-12-22: the TryMove event)"
+  },
+  "move:meteorbeam": {
+   "status": "not_affecting",
+   "reason": "its only handler on these events is its own onTryMove, run by useMoveInner (sim/battle-actions.ts) before the hit: on the charge turn it raises the user's Sp. Atk by 1 and returns null (no hit in that action), because the only ChargeMove handler that would let it hit at once, Power Herb's, is not in the pinned Champions data; on the second turn it only removes the charging volatile, and the raise is already in the battle's stages the calculator reads. So no hit is made with a stage the input does not hold (user decision 2026-12-22: the TryMove event)"
   }
  }
 }

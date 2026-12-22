@@ -66,6 +66,7 @@ test('cause 1 (class): every condition an in-format entry gives has its handlers
 		telekinesis: 'Gravity and Smack Down remove it if present', maxguard: 'Magnetic Flux tests it',
 		gmaxchistrike: 'Psych Up and Costar copy it if present', laserfocus: 'Psych Up and Costar copy it if present',
 		mefirst: 'Sucker Punch, Taunt and Assault Vest test the move id', snatch: 'tested as a sourceEffect id',
+		powder: 'the powder immunity Rage Powder and Overcoat test, not the Powder move\'s volatile',
 	};
 	const named = new Map();
 	const scan = (where, o, depth = 0) => {
