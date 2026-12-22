@@ -195,7 +195,17 @@ def test_the_committed_draft_final_configuration():
     assert cfg["pool"]["name"] == "full" and cfg["opponent_mix"]["past_share"] == 0.2 and cfg["caching"] == "off"
     assert cfg["dev"] is False
     if not w["final"]:
-        assert {"run_seed", "k_updates", "ppo"} <= set(w["unconfirmed"])
+        # the run seed is drawn at the launch; K and the PPO set are either still open or taken from the formal results
+        assert "run_seed" in w["unconfirmed"] and cfg["run_seed"] is None
+        if "k_updates" not in w["unconfirmed"]:
+            assert cfg["k_updates"] == 196 and "5.11" in w["sources"]["k_updates"]      # 98 updates in 5.10's hour x 2
+        else:
+            assert cfg["k_updates"] is None
+        if "ppo" not in w["unconfirmed"]:                       # the one set that passed 5.5 (attempt 3) and 5.10
+            assert {k: cfg["ppo"][k] for k in ("lr", "entropy_coef", "batch_size", "gae_lambda", "lr_schedule",
+                                               "target_kl", "lr_min", "lr_max")} == \
+                {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95, "lr_schedule": "adaptive",
+                 "target_kl": 0.015, "lr_min": 1e-5, "lr_max": 1e-3}
     h = json.loads((root / "config/final-run-config.hash.json").read_text())
     assert h["config_hash"] == launch.wrapper_hash(w, root)
     assert h["final"] == w["final"]
