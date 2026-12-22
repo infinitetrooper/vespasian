@@ -121,3 +121,27 @@ def test_first_hour_of_a_longer_log(tmp_path):
         k_from_log(short, time_key="training_s", clock_start=0.0, window_end=3600.0)
     with pytest.raises(KError):                           # the window may not reach back before the clock started
         k_from_log(p, time_key="training_s", clock_start=0.0, window_end=1800.0)
+
+
+def test_a_run_that_stopped_because_no_further_update_fitted_its_hour(tmp_path):
+    """5.10, 2026-12-22: the trainer stops when another update would end past the hour, so its last update came at
+    3,568.6 s. With run_s the count is the whole hour's when the time left is shorter than any recent update; else the
+    log is refused as before."""
+    from vespasian.selfplay.kfix import KError, k_from_log
+
+    p = _log(tmp_path, [40.0 * i for i in range(1, 90)])            # last at 3,560 s, 40 s left: one more would fit
+    with pytest.raises(KError):
+        k_from_log(p, clock_start=0.0, run_s=3600.0)
+    p = _log(tmp_path, [39.0 * i for i in range(1, 92)])            # last at 3,549 s, 51 s left
+    with pytest.raises(KError):
+        k_from_log(p, clock_start=0.0, run_s=3600.0)
+    p = _log(tmp_path, [38.5 * i for i in range(1, 94)])            # last at 3,580.5 s, 19.5 s left: none fits
+    r = k_from_log(p, clock_start=0.0, run_s=3600.0)
+    assert (r["updates_last_hour"], r["k"], r["window_start"], r["window_end"]) == (93, 186, 0.0, 3600.0)
+    assert r["time_left_s"] == pytest.approx(19.5) and r["shortest_recent_update_s"] == pytest.approx(38.5)
+    with pytest.raises(KError):                                     # without run_s: refused, as before
+        k_from_log(p, clock_start=0.0)
+    with pytest.raises(KError):                                     # one quick recent update could have fitted
+        k_from_log(_log(tmp_path, [38.5 * i for i in range(1, 93)] + [3560.0]), clock_start=0.0, run_s=3600.0)
+    long = _log(tmp_path, [40.0 * i for i in range(1, 91)])         # reaches the hour: run_s changes nothing
+    assert k_from_log(long, clock_start=0.0, run_s=3600.0)["k"] == k_from_log(long, clock_start=0.0)["k"] == 180

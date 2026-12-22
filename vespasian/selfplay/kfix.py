@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 K_PATH = ROOT / "runs" / "phase-5" / "k.json"
 WINDOW_S = 3600.0
 HOURS_PER_GATE = 2
+RECENT = 30                                    # updates looked back over for run_s
 
 
 class KError(ValueError):
@@ -59,13 +60,16 @@ def _rows(path: Path, time_key: str = "t") -> list[dict]:
 
 
 def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, clock_start: float | None = None,
-               window_end: float | None = None) -> dict:
+               window_end: float | None = None, run_s: float | None = None) -> dict:
     """window_s: the final-hour window (3600 s). Only a development run passes a shorter one, to exercise the
     arithmetic on its minutes-long log; such a result says so ("window_s") and record_k refuses it.
     clock_start: where the log's clock started (0.0 for the learner's training clock): the log then covers the hour
     when window_end - clock_start >= window_s, though its first update comes after the clock started (a 1-hour 5.10
     run, user decision 2026-12-21, cut 4). window_end: the end of the hour counted (default the last update's time;
-    5.10 folded into the soak counts the soak's first training hour, window_end = 3600, cut 5)."""
+    5.10 folded into the soak counts the soak's first training hour, window_end = 3600, cut 5). run_s: the run's
+    planned length on the same clock. The trainer stops when another update would end past it, so the last update comes
+    a little before; the hour then ends at run_s, provided the time left is shorter than each of the last RECENT
+    updates took (no further update could have landed in it: the count is the whole hour's). Otherwise refused."""
     window_s = float(window_s)
     if not window_s > 0:
         raise KError(f"the window must be positive, got {window_s}")
@@ -82,6 +86,14 @@ def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, cl
     end = last if window_end is None else float(window_end)
     if end > last:
         raise KError(f"{p}: the log stops at {last:.0f} s, before the window's end {end:.0f} s")
+    left = shortest = None
+    if run_s is not None and window_end is None and last < float(run_s):
+        gaps = [b["t"] - a["t"] for a, b in zip(rows, rows[1:])][-RECENT:]
+        left, shortest = float(run_s) - last, min(gaps, default=0.0)
+        if left >= shortest:
+            raise KError(f"{p}: the log stops at {last:.0f} s of a {float(run_s):.0f} s run and another update could "
+                         f"have fitted in the {left:.1f} s left (shortest recent update {shortest:.1f} s)")
+        end = float(run_s)
     origin = first if clock_start is None else min(float(clock_start), first)
     if end - origin < window_s:
         raise KError(f"{p}: the log covers {end - origin:.0f} s, less than the {window_s:.0f} s K is measured over")
@@ -91,6 +103,7 @@ def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, cl
     k = round_half_up(n * HOURS_PER_GATE)
     return {"k": k, "updates_last_hour": n, "window_start": start, "window_end": last,
             "updates_per_hour": n * 3600.0 / window_s, "window_s": window_s, "updates_total": len(rows), "first_t": first,
+            "time_left_s": left, "shortest_recent_update_s": shortest,
             "time_key": time_key, "log": str(p), "log_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
             "arithmetic": f"{n} updates in ({start:.3f}, {last:.3f}] x {HOURS_PER_GATE} = {n * HOURS_PER_GATE}, "
                           f"rounded (halves up) = {k}"}
