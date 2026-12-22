@@ -226,13 +226,14 @@ def test_a_run_saved_with_the_step_down_is_refused_clearly(tmp_path):
 @pytest.mark.parametrize("which", ["reference", "fast"])
 def test_the_learners_save_and_load_carry_the_rate_and_training_goes_on_identically(tmp_path, which):
     """The learner's own command handler with Phase 5's real trainers: saved after 2 updates, loaded into a fresh
-    trainer (the starting rate), the next updates use the same rates and give the same weights as without a break."""
+    trainer (the starting rate, another shuffle seed), the next updates use the same rates and give the same weights as
+    without a break: nothing is copied by hand. A state whose shuffle generator was dropped gives other weights."""
     import copy
     import types
 
     from tests.phase5.test_adaptive_lr5 import _rollout
     from vespasian.model.net import ThinNet
-    from vespasian.selfplay.learner import _command
+    from vespasian.selfplay.learner import GRAD_SHARE_EVERY, _command
     from vespasian.train.ppo import PPOConfig, PPOTrainer
     from vespasian.train.ppo5 import FastPPOTrainer
 
@@ -241,25 +242,126 @@ def test_the_learners_save_and_load_carry_the_rate_and_training_goes_on_identica
     torch.manual_seed(3)
     m = ThinNet(width=32)
     m2 = copy.deepcopy(m)
-    a, b = T(m, cfg, seed=5), T(m2, cfg, seed=5)
+    m3 = copy.deepcopy(m)
+    a, b, dropped = T(m, cfg, seed=5), T(m2, cfg, seed=6), T(m3, cfg, seed=5)
     ctl = {"version": types.SimpleNamespace(value=0)}
-    rows = [a.update(_rollout(512, 40 + i)) for i in range(2)]
+
+    def up(t, seed):                                                # as learner_main: the share at update 0, 100, ...
+        return t.update(_rollout(1024, seed), measure_share=t.updates % GRAD_SHARE_EVERY == 0)
+
+    rows = [up(a, 40 + i) for i in range(2)]
     assert rows[-1]["lr_next"] != 3e-4
     r = _command({"t": "save", "path": str(tmp_path / "s.pt")}, m, a, tmp_path / "w.pt", ctl, [], 2)
     assert r["ok"] and r["lr"] == a.current_lr()
     assert b.current_lr() == 3e-4
     r = _command({"t": "load", "path": str(tmp_path / "s.pt")}, m2, b, tmp_path / "w2.pt", ctl, [], 0)
     assert r["ok"] and r["lr"] == b.current_lr() == a.current_lr()
-    b.gen.set_state(a.gen.get_state())
+    assert torch.equal(a.gen.get_state(), b.gen.get_state()) and a.updates == b.updates == 2
+    raw = torch.load(tmp_path / "s.pt", weights_only=True)
+    del raw["shuffle"]
+    torch.save(raw, tmp_path / "dropped.pt")
+    assert _command({"t": "load", "path": str(tmp_path / "dropped.pt")}, m3, dropped, tmp_path / "w3.pt", ctl, [], 0)["ok"]
     for i in range(3):
-        x, y = a.update(_rollout(512, 60 + i)), b.update(_rollout(512, 60 + i))
+        x, y, _ = up(a, 60 + i), up(b, 60 + i), up(dropped, 60 + i)
         assert (x["lr"], x["lr_next"], x["lr_change"]) == (y["lr"], y["lr_next"], y["lr_change"])
+        assert {k: v for k, v in x.items()} == {k: v for k, v in y.items()}
     assert all(torch.equal(p, q) for p, q in zip(m.state_dict().values(), m2.state_dict().values()))
+    assert not all(torch.equal(p, q) for p, q in zip(m.state_dict().values(), m3.state_dict().values()))   # the control
     q = _command({"t": "hparams?"}, m2, b, tmp_path / "w2.pt", ctl, [], 3)
     assert q["lr"] == b.current_lr() and set(q["param_group_lrs"]) == {q["lr"]} and q["entropy_coef"] == 0.01
     assert [q[k] for k in KEYS] == ["adaptive", 0.015, 1e-5, 1e-3]
     bad = _command({"t": "hparams", "lr": 1e-3, "entropy_coef": 0.0}, m2, b, tmp_path / "w2.pt", ctl, [], 3)
     assert not bad["ok"] and b.current_lr() == q["lr"] and b.cfg.entropy_coef == 0.01
+
+
+# ------------------------------------------------------------------------------------------------ the shuffle generator
+class _Shuffles(ScriptedTrainer7):
+    """A trainer with a minibatch-shuffle generator of its own, as Phase 5's (it draws once per update)."""
+
+    saves_shuffle = True
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.gen = torch.Generator().manual_seed(77)
+        self.draws_made: list = []
+
+    def train_updates(self, n: int) -> dict:
+        for _ in range(int(n)):
+            super().train_updates(1)
+            self.draws_made.append(int(torch.randint(0, 2**40, (1,), generator=self.gen)))
+        return {"updates": int(n), "games": 3 * int(n)}
+
+    def snapshot(self) -> dict:
+        return dict(super().snapshot(), shuffle={"generator": self.gen.get_state(), "updates": self.updates})
+
+    def load(self, weights, optimizer_state, shuffle=None) -> None:
+        super().load(weights, optimizer_state)
+        if shuffle is not None:
+            self.gen.set_state(shuffle["generator"])
+            self.updates = shuffle["updates"]
+
+
+class _IgnoresTheShuffle(_Shuffles):
+    def load(self, weights, optimizer_state, shuffle=None) -> None:
+        super().load(weights, optimizer_state)
+
+
+@pytest.mark.parametrize("rolling", [True, False])
+def test_a_resume_continues_the_shuffle_generator_and_refuses_a_state_without_it(tmp_path, rolling):
+    from vespasian.league import loop
+    from vespasian.league.loop import LeagueError
+    from vespasian.ops import resume
+
+    def open_(run, trainer, k=3):
+        if rolling:
+            return _league(run, trainer, trainer.clock, k=k)
+        return loop.League(run, loop_config(k_updates=k), trainer, player=ScriptedPlayer(trainer), clock=trainer.clock)
+
+    whole = _Shuffles(seed=1, clock=FakeClock())
+    open_(tmp_path / "whole", whole).run(checks=4)
+    run = tmp_path / "run"
+    a = _Shuffles(seed=1, clock=FakeClock())
+    open_(run, a).run(checks=2)
+    b = _Shuffles(seed=1, clock=FakeClock())
+    lg = open_(run, b)
+    if rolling:
+        r = resume.shuffle_report(lg)
+        assert r["equal"] is True and r["saved"] == r["live"] and r["updates"] == 6
+        b.gen.manual_seed(1)                                        # a planted difference is reported
+        assert resume.shuffle_report(lg)["equal"] is False
+        b.gen.set_state(a.gen.get_state())
+    lg.run(checks=2)
+    assert a.draws_made + b.draws_made == whole.draws_made
+    with pytest.raises(LeagueError, match="shuffle generator"):     # a load that loses it
+        open_(run, _IgnoresTheShuffle(seed=1, clock=FakeClock()))
+    if rolling:
+        _, payload = lg.store.latest()
+        del payload["trainer"]["shuffle"]
+        lg.store.write(payload)
+    else:
+        raw = torch.load(run / "trainer-checkpoint.pt", weights_only=True)
+        del raw["shuffle"]
+        torch.save(raw, run / "trainer-checkpoint.pt")
+    with pytest.raises(LeagueError, match="no shuffle generator.*new run folder"):
+        open_(run, _Shuffles(seed=1, clock=FakeClock()))
+
+
+def test_a_rollback_leaves_the_shuffle_generator_running(tmp_path):
+    tr = _Shuffles(seed=1, clock=FakeClock())
+    lg = _league(tmp_path / "run", tr, tr.clock, script=gate_script(9, promote=(1,), below45=(2, 3)), k=3)
+    lg.run(checks=4)
+    assert lg.checks[2]["actions"] == ["rollback"]
+    g = torch.Generator().manual_seed(77)
+    assert tr.draws_made == [int(torch.randint(0, 2**40, (1,), generator=g)) for _ in range(12)]
+
+
+def test_a_trainer_without_a_shuffle_generator_is_reported_as_such(tmp_path):
+    from vespasian.ops import resume
+
+    tr = ScriptedTrainer7(seed=1, clock=FakeClock())
+    _league(tmp_path / "run", tr, tr.clock, k=3).run(checks=1)
+    tr2 = ScriptedTrainer7(seed=2, clock=FakeClock())
+    assert resume.shuffle_report(_league(tmp_path / "run", tr2, tr2.clock, k=3))["equal"] is None
 
 
 def test_saved_lr_refuses_groups_that_disagree():

@@ -312,6 +312,16 @@ class PPOTrainer:
             raise RuntimeError(f"the optimiser's parameter groups disagree on the learning rate: {sorted(lrs)}")
         return lrs.pop()
 
+    def shuffle_state(self) -> dict:
+        """The minibatch-shuffle generator's state and the updates made (which decide when the prediction share is
+        measured, and that measurement draws from the generator): with the weights and the optimiser state, everything
+        the next update depends on. "generator" is a CPU tensor on every device."""
+        return {"generator": self.gen.get_state().clone(), "updates": int(self.updates)}
+
+    def load_shuffle_state(self, d: dict) -> None:
+        self.gen.set_state(d["generator"])
+        self.updates = int(d["updates"])
+
     def set_lr(self, lr: float) -> None:
         for g in self.opt.param_groups:
             g["lr"] = float(lr)

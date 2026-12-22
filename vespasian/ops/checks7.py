@@ -500,6 +500,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     meta = r.league.resumed_from
     witness = json.loads((rd / "rolling" / f"witness-{meta['seq']:08d}.json").read_text())
     diffs = resume.compare(witness, resume.fields_of(r.league))
+    shuffle = resume.shuffle_report(r.league)
     lost_s = kill_t - float(meta["time"])
     resumed_updates = int((r.league.trainer_state or {}).get("updates", 0))
     rate = resume.rate_report(cfg["ppo"]["lr"], (r.league.trainer_state or {}).get("lr"))
@@ -510,7 +511,8 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     files = sorted(int(f.stem[1:]) for f in (rd / "versions").glob("V*.pt") if not f.name.endswith(".optim.pt"))
     steps = [x["step"] for x in monitor.read_series(rd, "losses")]
     return {"killed_at_updates": hb.get("updates"), "resumed_from_seq": meta["seq"],
-            "resumed_at_updates": resumed_updates, "learning_rate": rate, "field_differences": diffs, "fields": len(T["7.2"]["fields"]),
+            "resumed_at_updates": resumed_updates, "learning_rate": rate, "shuffle_generator": shuffle,
+            "field_differences": diffs, "fields": len(T["7.2"]["fields"]),
             "work_lost_wall_s": round(lost_s, 2), "interval_s": every_s, "exit_after_resume": code,
             "versions": vs, "version_files": files, "version_gaps_or_duplicates": vs != list(range(len(vs)))
             or files != vs, "loss_steps": [steps[0], steps[-1]] if steps else None,

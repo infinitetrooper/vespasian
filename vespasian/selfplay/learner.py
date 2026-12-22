@@ -41,12 +41,15 @@ Additions that change nothing for a run that does not use them:
         included), so the league trains exactly K updates; ctl "updates" and "skipped" count every update and the
         skipped ones (non-finite: the trainer restored the state from before the update and nothing was published)
     LearnerProc.command(cmd) while the learner holds (paused or at its limit), answered in order:
-        {"t": "save", "path"}       writes {"weights", "optimizer", "update", "version"} (CPU tensors; refused, nothing
+        {"t": "save", "path"}       writes {"weights", "optimizer", "shuffle" (PPOTrainer.shuffle_state: the minibatch
+                                    orders' generator), "update", "version"} (CPU tensors; refused, nothing
                                     written, when any value is not finite) -> {"ok", "update", "version", "lr"}
         {"t": "load", "path"}       loads {"weights", "optimizer" (or None: the optimiser state is kept)} into the
                                     model and the trainer, drops the carried-over samples (they were played by the
                                     weights being replaced) and publishes the weights at once (a new version);
                                     the learning rate is part of the optimiser state, so it comes back with it -> "lr"
+                                    "shuffle", when the file has it, continues the minibatch orders where the save left
+                                    them (a resume); without it the generator runs on (a rollback)
         {"t": "hparams?"}           -> {"lr" (the current rate), "entropy_coef", "param_group_lrs", "lr_schedule",
                                     "target_kl", "lr_min", "lr_max"} as the trainer holds them
         No command sets the learning rate or the entropy bonus (user decision 2026-12-22): ppo.next_lr is the only thing
@@ -380,7 +383,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                 ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
             if update in nan_updates:      # checks 6.12 only (see the module docstring)
                 ro.returns[0] = float("nan")
-            st = trainer.update(ro, measure_share=(update % GRAD_SHARE_EVERY == 0))
+            # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
+            st = trainer.update(ro, measure_share=(trainer.updates % GRAD_SHARE_EVERY == 0))
             if not st["skipped"]:
                 save_weights(cpu_state(model), wpath)
                 ctl["version"].value = update + 1 + offset
@@ -429,7 +433,8 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             opt = guard._cpu(trainer.opt.state_dict())
             guard.assert_finite(weights, "learner weights")
             guard.assert_finite(opt, "learner optimiser state")
-            guard.atomic_torch_save({"weights": weights, "optimizer": opt, "update": update,
+            guard.atomic_torch_save({"weights": weights, "optimizer": opt, "shuffle": trainer.shuffle_state(),
+                                     "update": update,
                                      "version": int(ctl["version"].value)}, cmd["path"])
             return {"ok": True, "update": update, "version": int(ctl["version"].value), "lr": trainer.current_lr()}
         if t == "load":
@@ -439,6 +444,8 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             if raw.get("optimizer") is not None:
                 guard.assert_finite(raw["optimizer"], "optimiser state to load")
                 trainer.opt.load_state_dict(raw["optimizer"])
+            if raw.get("shuffle") is not None:
+                trainer.load_shuffle_state(raw["shuffle"])
             dropped = len(carry)
             carry.clear()
             save_weights(cpu_state(model), wpath)

@@ -93,7 +93,14 @@ def test_trainer5_trains_pauses_and_restores(tmp_path):
         tr2 = Trainer5(tmp_path / "again", SEED + 1, model_config=cfg, ppo=ppo, pool="top25", device="cpu",
                        lockstep=True)
         assert tr2.state()["lr"] == 3e-4
-        tr2.load(snap["weights"], snap["optimizer"])
+        fresh = tr2.snapshot()["shuffle"]
+        assert snap["shuffle"]["updates"] == 3 and fresh["updates"] == 0      # skipped updates count: they drew orders
+        tr2.load(snap["weights"], snap["optimizer"])                          # as a rollback: the generator runs on
+        assert torch.equal(tr2.snapshot()["shuffle"]["generator"], fresh["generator"])
+        tr2.load(snap["weights"], snap["optimizer"], snap["shuffle"])         # as a resume
+        back = tr2.snapshot()["shuffle"]
+        assert torch.equal(back["generator"], snap["shuffle"]["generator"]) and back["updates"] == 3
+        assert not torch.equal(back["generator"], fresh["generator"])
         assert tr2.state()["lr"] == st["lr"]                    # the saved rate, not the starting one
         tr2.restore(st)
         assert tr2.state()["lr"] == st["lr"] and tr2.learner_hparams() == hp

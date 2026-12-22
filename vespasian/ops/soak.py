@@ -11,7 +11,8 @@ A sample (one line of soak/samples.jsonl, every `every_s` seconds):
 A kill (one line of soak/kills.jsonl): {"kind": "node_worker" | "trainer", "t", "elapsed_s", "pid",
     "session_before", "session_after", "recovered_t", "recovery_s", "ok", "error"?, "phase_at_kill"}
 A resume record (run/resumes.jsonl, written by the run when it resumes with --witness): {"session",
-    "resumed_from_seq", "checkpoint_time", "time", "updates", "field_differences", "learning_rate" (resume.rate_report)}
+    "resumed_from_seq", "checkpoint_time", "time", "updates", "field_differences", "learning_rate" (resume.rate_report),
+    "shuffle_generator" (resume.shuffle_report; information)}
 
     judge_9_1(sup_events, kills, *, nan_triggers, explanations, ended)
     judge_9_2(samples, kills, *, hour_s, hours, e0)          hourly decisions/s of training time

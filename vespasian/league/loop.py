@@ -27,12 +27,17 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
 The Trainer protocol (league/trainer5.py on Phase 5's real self-play; a stand-in on Phase 2's pieces before the
 integration step):
     paused (bool attribute; every evaluation game asserts it)
-    train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"}
+    train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"[, "shuffle"]}
     pause() / resume()                                load(weights, optimizer_state)
     add_opponent(version, path)   (a promoted version joins the mix)
     state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"; "lr" (the rate the next
         update uses) and "entropy_coef" when the trainer reports them
     learner_hparams()                                  (optional) the live learner's {"param_group_lrs", ...}
+    saves_shuffle = True                               (optional) snapshot() carries "shuffle", the state of the trainer's
+        minibatch-shuffle generator, and load() takes it as a third argument
+The shuffle generator: every checkpoint holds it and a resume restores it, so a resumed run is a literal continuation; a
+checkpoint without it is refused, never re-seeded silently. A rollback restores the weights, the optimiser state and the
+rate, and leaves the generator running: rolled back it would repeat orders already used. So version files do not hold it.
 The learning rate (user decision 2026-12-22): the loop never sets it, nor the entropy bonus. Both come from the trainer's own
 configuration at the start; after that ppo.next_lr alone moves the rate, which is part of the optimiser state: a resume
 continues from the checkpoint's rate and a rollback restores the best version's. After each load the live rate must equal the
@@ -48,7 +53,7 @@ Phase 7 additions (docs/verification/phase-7.md; checks 7.2, 7.9). With store=No
             pause (PauseRun), a continue after a plateau, and during training whenever the run time since the last
             checkpoint plus the last chunk's duration would pass checkpoint_every_s. Payload: {"format",
             "config_hash", "session", "run_time_s", "reason", "league": the league document, "trainer": {"weights",
-            "optimizer", "step", "state"}, "segment": {"check", "target", "done", "updates", "games"}}.
+            "optimizer", "shuffle", "step", "state"}, "segment": {"check", "target", "done", "updates", "games"}}.
             Training runs in chunks of chunk_updates; a resumed segment trains only its remaining updates.
             A folder whose store holds a valid checkpoint resumes from the newest one (.resumed_from = its sidecar;
             None on a fresh start). Its configuration hash is checked through ops.runcfg.History: a different
@@ -277,6 +282,7 @@ class League:
         self.witness = bool(witness)
         self.session = session if session is not None else new_session()
         self.resumed_from = None
+        self.shuffle_saved = None           # the shuffle state of the checkpoint resumed from (ops.resume.shuffle_report)
         self.segment_changed = False
         self._seg = None                    # the training segment in progress {"check", "target", "done", ...}
         self._ckpt_run_time = 0.0           # run time at the last rolling checkpoint
@@ -307,7 +313,8 @@ class League:
         self._t_mark = now
         snap = self.trainer.snapshot()
         guard.save_checkpoint(self.ckpt, _model_from(snap["weights"], self.cfg.model_config),
-                              _OptState(snap["optimizer"]), stamp={**self.state.stamp(), "step": snap["step"]})
+                              _OptState(snap["optimizer"]), stamp={**self.state.stamp(), "step": snap["step"]},
+                              shuffle=snap.get("shuffle"))
         _atomic_json(self.path, _jsonable(self._doc()))
 
     def _open(self) -> None:
@@ -319,7 +326,8 @@ class League:
         if raw.get("format") != guard.CHECKPOINT_FORMAT:
             raise LeagueError(f"{self.ckpt}: not a trainer checkpoint")
         guard.assert_finite(raw["model"], "trainer checkpoint weights")
-        self._load_trainer(raw["model"], raw["optimizer"], f"resume from {self.ckpt}")
+        self._load_trainer(raw["model"], raw["optimizer"], f"resume from {self.ckpt}", resume=True,
+                           shuffle=raw.get("shuffle"))
         if self.trainer_state is not None and hasattr(self.trainer, "restore"):
             self.trainer.restore(self.trainer_state)
         self._check_best_optimizer()
@@ -359,9 +367,16 @@ class League:
             raise LeagueError(f"{what}: its saved learning rate {rate!r} is outside this configuration's lr_min {lo!r} to "
                               f"lr_max {hi!r}; refused (the run would train outside its bounds). Use bounds that hold it")
 
-    def _load_trainer(self, weights, optimizer_state, what: str, recorded=None) -> None:
+    def _load_trainer(self, weights, optimizer_state, what: str, recorded=None, *, resume: bool = False,
+                      shuffle=None) -> None:
         """Loads a saved training state and checks that the live learning rate is the one saved with it (`recorded`: the
-        rate the same checkpoint's trainer state names, which must agree too)."""
+        rate the same checkpoint's trainer state names, which must agree too). resume: the state must hold the trainer's
+        shuffle generator (`shuffle`) if it has one, and the live one must equal it; a rollback leaves it running."""
+        shuffles = resume and getattr(self.trainer, "saves_shuffle", False)
+        if shuffles and shuffle is None:
+            raise LeagueError(f"{what}: the saved trainer state holds no shuffle generator (it was saved by an older "
+                              f"version); refused, since a resume would silently start the minibatch orders again from "
+                              f"the seed. Start a new run folder")
         try:
             saved = saved_lr(optimizer_state)
         except ValueError as e:
@@ -370,7 +385,13 @@ class League:
             raise LeagueError(f"{what}: the checkpoint's trainer state says learning rate {float(recorded)!r}, its "
                               f"optimiser state {saved!r}; refused")
         self._check_bounds(optimizer_state, what)
-        self.trainer.load(weights, optimizer_state)
+        if shuffles:
+            self.trainer.load(weights, optimizer_state, shuffle)
+            live = self.trainer.snapshot()["shuffle"]
+            if live["updates"] != shuffle["updates"] or not torch.equal(live["generator"], shuffle["generator"]):
+                raise LeagueError(f"{what}: the trainer's shuffle generator is not the saved one after loading; refused")
+        else:
+            self.trainer.load(weights, optimizer_state)
         if callable(getattr(self.trainer, "learner_hparams", None)):
             live = sorted({float(x) for x in self.trainer.learner_hparams()["param_group_lrs"]})
         else:
@@ -427,7 +448,8 @@ class League:
         guard.assert_finite(tr["weights"], "rolling checkpoint weights")
         guard.assert_finite(tr["optimizer"], "rolling checkpoint optimiser state")
         self._load_trainer(tr["weights"], tr["optimizer"], f"resume from {meta['path']}",
-                           recorded=(tr["state"] or {}).get("lr"))
+                           recorded=(tr["state"] or {}).get("lr"), resume=True, shuffle=tr.get("shuffle"))
+        self.shuffle_saved = tr.get("shuffle")
         self.trainer_state = tr["state"]
         if self.trainer_state is not None and hasattr(self.trainer, "restore"):
             self.trainer.restore(self.trainer_state)
@@ -474,6 +496,8 @@ class League:
 
             def before(seq):
                 self.store.write_witness(seq, fields)
+        if snap.get("shuffle") is not None:
+            payload["trainer"]["shuffle"] = snap["shuffle"]
         side = self.store.write(payload, before_sidecar=before)
         _atomic_json(self.path, doc)
         self._ckpt_run_time = self.run_time_s

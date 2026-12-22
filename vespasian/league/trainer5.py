@@ -22,7 +22,8 @@ model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What t
     alert, 6.12); 30 skipped in a row stop the run, as do the learner's own health watch;
   - snapshot() and load() go to the learner process as commands while it is held. The learning rate is part of the
     optimiser state, so both carry it; nothing here can set it (ppo.next_lr alone changes it, inside the learner).
-    state()["lr"] is the rate the next update will use, as the learner last reported it.
+    state()["lr"] is the rate the next update will use, as the learner last reported it. snapshot()["shuffle"] is the
+    learner's minibatch-shuffle state: load() with it continues the orders (a resume), without it they run on (a rollback);
 pause() stops issuing games, lets the running ones finish (they are trained on later) and stops the bridge, so the
 league's evaluation games get the workers to themselves; the learner is held. resume() starts a new bridge.
 
@@ -189,6 +190,8 @@ def _program_class():
 
 
 class Trainer5:
+    saves_shuffle = True         # the loop refuses to resume this trainer from a state without its shuffle generator
+
     def __init__(self, run_dir, run_seed: int, model_config: dict | None = None, ppo=None, pool="top25",
                  max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 64, clock=time.time,
@@ -434,17 +437,20 @@ class Trainer5:
         p = self.tdir / "snapshot.pt"
         self.lr = float(self.learner.command({"t": "save", "path": str(p)})["lr"])
         raw = torch.load(p, map_location="cpu", weights_only=True)
-        return {"weights": raw["weights"], "optimizer": raw["optimizer"], "step": self.updates}
+        return {"weights": raw["weights"], "optimizer": raw["optimizer"], "shuffle": raw["shuffle"],
+                "step": self.updates}
 
-    def load(self, weights, optimizer_state) -> None:
+    def load(self, weights, optimizer_state, shuffle=None) -> None:
         """New weights (a rollback or a restart), with the learning rate their optimiser state was saved with. Samples
-        played by the weights being replaced are dropped (the ring's and the learner's carried-over ones)."""
+        played by the weights being replaced are dropped (the ring's and the learner's carried-over ones). shuffle: a
+        restart's saved minibatch-shuffle state; None (a rollback) leaves the learner's generator running."""
         if not self.paused:
             raise RuntimeError("load() while training games run: pause() first")
         self._hold()
         p = self.tdir / "load.pt"
         guard.atomic_torch_save({"weights": guard._cpu(dict(weights)),
-                                 "optimizer": None if optimizer_state is None else guard._cpu(optimizer_state)}, p)
+                                 "optimizer": None if optimizer_state is None else guard._cpu(optimizer_state),
+                                 "shuffle": shuffle}, p)
         self.lr = float(self.learner.command({"t": "load", "path": str(p)})["lr"])
         if self.ring.backlog():
             self.ring.get(self.ring.backlog())
