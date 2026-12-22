@@ -141,9 +141,13 @@ test('cause 3 (real game): seed 2952512504 game cg36 turn 6, Icy Wind into the o
 	replayGame(2952512504, 36, {onAction(battle, action, g) {
 		if (action.choice !== 'move' || !action.move || action.move.id !== 'icywind' || battle.turn !== 6) return;
 		const input = g.factInput('p1', {trueSpreads: true});
-		// the state reader shows the disguise as the Pokémon it imitates, which had fainted in the other slot
+		// an attack had knocked out the real Alakazam while the other one stood beside it, so the player knows the one still
+		// standing is Zoroark-Hisui (state.js, 2026-12-22; before that the input named Alakazam in both slots)
+		const [z, a] = battle.p2.active;
+		assert.ok(z.illusion && !z.fainted && a.fainted, 'Zoroark still under its Illusion, Alakazam fainted beside it');
 		assert.equal(input.sides.p2.illusion, true);
-		assert.equal(input.sides.p2.active[0], input.sides.p2.active[1], 'both slots point at the imitated entry');
+		assert.deepEqual(input.sides.p2.active, [z, a].map(p => battle.p2.team.indexOf(p.set)), 'each slot names who is really there');
+		assert.deepEqual(input.sides.p2.active.map(k => battle.p2.team[k].species), ['Zoroark-Hisui', 'Alakazam']);
 		const out = c.damage(input, {attacker: 'p1b', target: 'p1a', move: 'icywind', hit: 1});
 		assert.match(String(out.notComputed && out.notComputed.cause), /Illusion/);
 		// Showdown, with one foe standing, applies no spread reduction; the disguised input gave the 0.75x
@@ -152,4 +156,22 @@ test('cause 3 (real game): seed 2952512504 game cg36 turn 6, Icy Wind into the o
 		seen++;
 	}});
 	assert.equal(seen, 1);
+});
+
+test('cause 3 (built): while the disguise holds both slots name the imitated Pokémon, and the hit is not computed', () => {
+	const wait = o => ['Protect', 'Celebrate', ...(o || [])];
+	const {game, battle} = buildSituation({seed: 1, steps: [],
+		p1: [set('Snorlax', wait()), set('Milotic', wait(['Icy Wind'])), set('Pikachu', wait()), set('Raichu', wait())],
+		p2: [set('Zoroark-Hisui', wait(), {ability: 'Illusion'}), set('Pikachu', wait()), set('Raichu', wait()), set('Gardevoir', wait())]});
+	// Gardevoir, the one Zoroark imitates, comes in beside it
+	for (const [side, choice] of [['p1', 'move 1, move 1'], ['p2', 'move 1, switch 4']]) {
+		const r = game.choose(side, choice);
+		assert.ok(r.ok, r.message);
+	}
+	assert.equal(battle.p2.active[0].illusion, battle.p2.active[1]);
+	const input = game.factInput('p1', {trueSpreads: true});
+	assert.equal(input.sides.p2.illusion, true);
+	assert.deepEqual(input.sides.p2.active, [3, 3], 'both slots point at the imitated entry');
+	const out = calc().damage(input, {attacker: 'p1b', target: 'p1a', move: 'icywind', hit: 1});
+	assert.match(String(out.notComputed && out.notComputed.cause), /Illusion/);
 });
