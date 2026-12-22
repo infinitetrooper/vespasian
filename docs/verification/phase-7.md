@@ -398,6 +398,58 @@ Before `phase-3 --dev` could start it refused because this worktree had no plant
 - **7.8:** the losses series also carries `approx_kl`, `clip_frac`, `lr`, `lr_next` and `lr_change` for every update; `status` shows the learning rate, the last change ("floor" when it is pinned there), the KL and its target, in place of the step-down level. The rate shown is the one the next update will use; the KL is the last update's. 7.8b fails when either is missing or not finite after updates have happened.
 - **7.5:** a tenth alert kind, `resume_refused` (a stop): a run folder that already holds a run and is refused at start writes it, so an exit 3 with no restart shows in `status`.
 
+## Formal results (as of 2026-12-22)
+
+**Formal call 1, 2026-12-22 05:31–05:34 UTC, run seed 952970408121023989, commit a6a0405 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-7/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
+
+**17 checks pass.** 7.2a–d and 7.8a are judged on the Phase 9 soak (docs/decisions.md, "One soak judges 6.8, 7.2 and 7.8a", "7.2's kill is 9.6's trainer kill") and have not run. **7.3a, 7.3b and 7.3c ended in an error** because the call started before the soak's saved copy exists (`runs/phase-9/soak/saved-before-gate`): nothing was tested. Each is recorded as one attempt until an independent reviewer classifies it (docs/decisions.md, "Phase 6 passed; 7.3a-c wait for the soak too"). **7.3d, 7.7d, 7.8b, 7.8c, `reg` and `exit` are not run**; they follow the soak. 7.11b and 7.11c are not applicable while caching is off (named exception below).
+
+This call ran on the code before the calculator fix of 2026-12-22. By user decision (2026-12-22, "accept Phase 6 and early Phase 7 by name") its passes count after the calculator changes; their fast tests run again on the final code.
+
+> **Phases 6 and 7 will be run again on the final code.** Results of that run go in the table at the end of this section. Until then it is empty; the first-call results above and below stand as they are.
+
+| ID | Measured (formal call 1) | Result (attempt 1, 2026-12-22, seed 952970408121023989) |
+|---|---|---|
+| 7.0a | run configuration's frozen block equals `config.py`; each changed value refused | pass |
+| 7.0b | run seed and 6 derived seeds in no development register; 0 overlaps | pass |
+| 7.0c | jobs timed; progress lines kept | pass |
+| 7.1a | 20 trials, 20 valid after the kill (100%) | pass |
+| 7.1b | newest 3 valid checkpoints kept; numbers never reused; no problems | pass |
+| 7.2a | judged on the soak (not run) | judged on the soak |
+| 7.2b | judged on the soak (not run) | judged on the soak |
+| 7.2c | judged on the soak (not run) | judged on the soak |
+| 7.2d | judged on the soak (not run) | judged on the soak |
+| 7.3a | **error**: no saved copy from the soak yet (`runs/phase-9/soak/saved-before-gate`); nothing was tested | error |
+| 7.3b | **error**: as 7.3a; nothing was tested | error |
+| 7.3c | **error**: as 7.3a; nothing was tested | error |
+| 7.3d | not run (also starts from the soak's saved copy) | not run |
+| 7.4a | waits 5, 10, 20, 40 s really waited; exit 0 and 3 not restarted; 5 starts | pass |
+| 7.4b | exit 5 after the 5th crash; 1 `crash_loop` alert; no child process left | pass |
+| 7.5a | every injected case gives its alert, exit code and `status` line | pass |
+| 7.5b | 0 hits for keep-awake, notification or backup code | pass |
+| 7.6 | alert only for a 40% drop held 16 minutes; none for exactly half, 14 minutes, before the norm or paused minutes | pass |
+| 7.7a | retention after 50 checks and 11 versions as the plan keeps; 1,041 files kept | pass |
+| 7.7b | `disk_cap` alert, exit 3, nothing deleted; refused restart left files unchanged | pass |
+| 7.7c | as 7.7b for `low_disk` | pass |
+| 7.7d | not run | not run |
+| 7.8a | judged on the soak (not run) | judged on the soak |
+| 7.8b | not run | not run |
+| 7.8c | not run | not run |
+| 7.9a | 57 settings, none outside the hash; same hash in a fresh process | pass |
+| 7.9b | a different hash refused naming both; override continues as segment n+1 | pass |
+| 7.10 | launchd plist present and `plutil -lint` OK; contents as specified | pass |
+| 7.11a | caching off said; "on" refused (CachingNotBuilt); 0 cache files or modules loaded | pass |
+| 7.11b | not applicable (caching is off) | n/a |
+| 7.11c | not applicable (caching is off) | n/a |
+| reg | not run | not run |
+| exit | not run | not run |
+
+### Re-run on the final code (to be filled in)
+
+| ID | Measured | Result | Date | Run seed |
+|---|---|---|---|---|
+| (not run yet) | | | | |
+
 ## Exit criteria, cleanup and named exceptions
 
 - **Exit:** every row of "Every check" passes in the formal run (7.8a as its 15-minute proof run), except the rows marked n/a below, the whole fast suite passes, and `verify phase-7 --exit-check` finds `runs/phase-7/` gone, `git status` clean and none of Phase 7's recorded processes alive.

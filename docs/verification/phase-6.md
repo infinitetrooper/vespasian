@@ -360,6 +360,69 @@ The workflow ran the merge step again. Parts A, B and C were already merged (mer
 - `verify phase-1` and `phase-2` have no `--dev` mode, so they were not run. Their `--fast` is a smoke test of the entry point, not a development call, and Phase 1's includes the throughput benchmark (a timed run, whose process name would also make other agents' quiet checks wait). Their fast tests are in the fast suite above.
 
 
+## Formal results (as of 2026-12-22)
+
+**Formal call 1, 2026-12-22 05:19–05:31 UTC, run seed 876807623619660794, commit a6a0405 (clean), calculator build 0b970865, full model, K = 196 (5.11).** Source: `runs/phase-6/verify.json` in the p8 worktree. Every row below is from that call; there is one attempt.
+
+**37 of 37 run checks pass in 13 minutes. 6.6a, 6.8, 6.13d and 6.15e are judged on the Phase 9 soak** (docs/decisions.md, "One soak judges 6.8, 7.2 and 7.8a", "6.8 and its riders on the whole soak") and have not run. **6.9, `reg` and `exit` are not run.**
+
+This call ran on the code before the calculator fix of 2026-12-22. By user decision (2026-12-22, "accept Phase 6 and early Phase 7 by name") its passes count after the calculator changes; they test saving, resuming, rollback and opponent picking, and their fast tests run again on the final code.
+
+> **Phases 6 and 7 will be run again on the final code.** Results of that run go in the table below. Until then it is empty; the first-call results above and below stand as they are.
+
+| ID | Measured (formal call 1) | Result (attempt 1, 2026-12-22, seed 876807623619660794) |
+|---|---|---|
+| 6.0a | settings equal `config.py`, none missing | pass |
+| 6.0b | run seed and every derived seed in no development register (Phases 3–6); 0 overlaps | pass |
+| 6.0c | 6.3 (455 s) had 9 progress lines, none late; 30 progress lines in all; no bad gap | pass |
+| 6.1a | best fail/pass, older fail/pass, draws half, exact arithmetic, odd result refused: all true | pass |
+| 6.1b | 1,000 games = 500 swapped pairs, seats alternate, broken schedule refused | pass |
+| 6.1c | selection exact for league sizes 1, 2, 11, 40 | pass |
+| 6.1d | 1,000 games, 24,518 decisions, one forward pass for 100.0% | pass |
+| 6.2a | promoted 0.077% at 50%, 51.19% at 55%, 99.937% at 60% (100,000 checks each) | pass |
+| 6.2b | formula 3.099%; simulated half-width 3.100% | pass |
+| 6.3 | 5 checks of 1,000 games against itself: 49.7%, 51.6%, 51.6%, 51.4%, 48.8%, all within 45–55%; never promoted | pass |
+| 6.4a | all required fields present, float32 | pass |
+| 6.4b | 100 positions, largest difference 0.0 (limit 1e-5) | pass |
+| 6.4c | every must-match field refused with a clear message | pass |
+| 6.4d | golden fixture 911,575 bytes; reproduces outputs (0.0) and plays a full game | pass |
+| 6.5a | past-version share 0.2 over 10,000 games | pass |
+| 6.5b | counts 961, 622, 314, 72, 31 by learner win rate (monotone, none zero, at most 4 loaded) | pass |
+| 6.5c | only the learner's seat feeds training | pass |
+| 6.5d | learner changed; frozen byte-identical after 100 updates | pass |
+| 6.5e | frozen trimmed, learner full; 2 bad roles refused | pass |
+| 6.6a | judged on the soak (not run) | judged on the soak |
+| 6.6b | all six refusals hold; 0 never-trained games counted | pass |
+| 6.6c | one forward pass for 100% (random 11,852 decisions; max-damage 7,352; 1,000 games each) | pass |
+| 6.7a | stops after exactly 12; halt, reset and restart rules hold | pass |
+| 6.7b | ended by plateau at 13 checks; nothing deleted; resumable | pass |
+| 6.7c | summary complete; every removed part named | pass |
+| 6.8 | judged on the soak (not run) | judged on the soak |
+| 6.9 | not run | not run |
+| 6.10 | 11 failed checks, 22 updates: 0 rates not from the adaptive rule (and 0 for the fixed-rate control); stops at 12 | pass |
+| 6.11a | two in a row rolls back; one, non-consecutive and exactly 45% do not; both count as failed | pass |
+| 6.11b | 1 rollback; weights and optimiser state byte-identical; the best's rate restored | pass |
+| 6.12 | loss 5 of 5, gradient 5 of 5; bad write refused; triggers survive a restart | pass |
+| 6.13a | 60% gives a 70.4-point gap; order recovered; refit identical | pass |
+| 6.13b | refresh equals an independent recomputation; references kept and survive a restart | pass |
+| 6.13c | all six refusals hold; 0 never-trained games counted | pass |
+| 6.13d | judged on the soak (not run) | judged on the soak |
+| 6.14 | reports written on days 7, 14, 21, 28 with every item | pass |
+| 6.15a | gate 100 of 100, yardstick 2 of 2, rating 3 of 3, final 3 of 3 identical | pass |
+| 6.15b | 50 checks, 25,000 pairs, 0 repeated | pass |
+| 6.15c | one yardstick set, one rating set | pass |
+| 6.15d | fingerprint ba686c2a…, 1,000 games | pass |
+| 6.15e | judged on the soak, with the scripted interrupted-check test (not run) | judged on the soak |
+| 6.15f | 90,000 training seeds, 0 with bit 31; schedule seeds all have it | pass |
+| reg | not run | not run |
+| exit | not run | not run |
+
+### Re-run on the final code (to be filled in)
+
+| ID | Measured | Result | Date | Run seed |
+|---|---|---|---|---|
+| (not run yet) | | | | |
+
 ## Exit criteria, cleanup and named exceptions
 
 - **Exit:** every row of "Every check" passes in the formal run (6.3 and 6.8 as proof runs, 6.9 timed), the whole fast suite passes, and `verify phase-6 --exit-check` finds `runs/phase-6/` gone and `git status` clean.
