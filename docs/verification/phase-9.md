@@ -1,6 +1,6 @@
 # Phase 9 verification report: soak test and launch readiness
 
-**Status: the soak has run (2026-12-22, 8 hours); 9.10 is still open.** Design: [phase-9-design.md](phase-9-design.md).
+**Status: the soak has run (2026-12-22, 8 hours) and 9.10 has passed (2026-12-23).** Design: [phase-9-design.md](phase-9-design.md).
 
 ## What this phase is for (in plain English)
 
@@ -105,7 +105,7 @@ and the machine was running the combined bug hunt.
 | 9.7 | pass | 3 checks with full records, V1 and V2 promoted; ratings 0, 725, 785 |
 | 9.8 | pass | 99.3% vs random over 1,000 games, trimmed (mark 70%), from the 8-hour checkpoint |
 | 9.9 | pass | see the projection below |
-| 9.10 | | |
+| 9.10 | pass | runs/ empty, no model left, 7 kept tables match, final configuration committed and its hash matches, launch dry run valid, no process left |
 | 9.11 | pass | no difference from the final configuration; every worker read back |
 | 9.12 | pass | caching off; no cache code loaded |
 | 6.6a | pass | 3 checks, 3 versions, two yardsticks of 1,000 games each |
