@@ -68,7 +68,7 @@
    "opp_pred_weight": 0.1,
    "target_kl": 0.015
   },
-  "run_seed": null,
+  "run_seed": 8695908059507238781,
   "trainer": {
    "amp": false,
    "compile": false,
@@ -78,7 +78,7 @@
    "lockstep": false
   }
  },
- "final": false,
+ "final": true,
  "format": "vespasian-final-run-config/1",
  "sources": {
   "caching": "Phase 3 (3.18): off, not needed",
@@ -87,14 +87,12 @@
   "disk": "A13: 50 GB cap, 10 GB free",
   "frozen": "config.FROZEN: Phase 0 (B5 rule: 8 workers, tcp-loopback, 2 PPO passes; B8 rule: full-load), B1/B2/C15 format id",
   "gate": "A7, A8, C20, C23: 500 pairs vs the best, 500 pairs per yardstick, 500 pairs per rating reference V0/V5/V15",
+  "k_updates": "K 196, measured by check 5.11 over 5.10's training hour (runs/phase-5/k.json)",
   "model": "B6: standard ~5M (4.5-5.5M) on MPS",
   "opponent_mix": "A10: 80% self, 20% past weighted to the hard ones",
   "pool": "B4, C13, C15, C17, C19: full 100-entry pool from the first game, 70/30 teams, names hidden 25% (workflow reading)",
   "ppo.lr_schedule": "user decision 2026-12-22: the adaptive rule (ppo.next_lr) is the only thing that changes the learning rate",
-  "trainer": "Phase 5's formal profile (runcfg.real_trainer); compile off by user decision 2026-12-21 ('Turn it off (Recommended)')",
-  "k_updates": "K 196, measured by check 5.11 over 5.10's training hour (runs/phase-5/k.json)"
+  "trainer": "Phase 5's formal profile (runcfg.real_trainer); compile off by user decision 2026-12-21 ('Turn it off (Recommended)')"
  },
- "unconfirmed": {
-  "run_seed": "drawn fresh at 9.10 by `python -m vespasian.ops.launch --finalize` (never a seed used before)"
- }
+ "unconfirmed": {}
 }

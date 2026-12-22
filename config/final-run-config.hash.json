@@ -1,6 +1,6 @@
 {
- "config_hash": null,
- "final": false,
+ "config_hash": "5c5ec5f6bd501d97d2f1274205fbb286854301539ee3d2f5a1585b191265a02e",
+ "final": true,
  "locks": {
   "calc/Cargo.lock": "4524e1775177650c95d49f5ad14df7680ad29607c8d77bdbe27889a584ad2323",
   "encoder/Cargo.lock": "d4ff586698ef6e0138a1b02df080560fc8564bc08de6c044e162b77a0adf2cd7",
