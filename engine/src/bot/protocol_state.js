@@ -1191,6 +1191,12 @@ class ProtocolState {
 		m.volatiles.delete(id);
 	}
 
+	_raiseStall(m) {
+		const st = m.volatiles.get('stall');
+		if (st) st.duration = 2;
+		else m.volatiles.set('stall', vol('stall', {duration: 2}));
+	}
+
 	_x_singleturn(p) {
 		const m = this._mon(p[2]);
 		if (!m) return;
@@ -1198,16 +1204,14 @@ class ProtocolState {
 		if (PROTECT_SIDE.has(id)) {
 			const sd = this.sides[parseIdent(p[2]).side];
 			sd.conditions.set(id, {turns: 1, layers: null});
+			// Wide Guard and Quick Guard raise the user's stall counter when they work (onHitSide), as Protect does
+			if (id === 'wideguard' || id === 'quickguard') this._raiseStall(m);
 			return;
 		}
 		if ((id === 'protect' || id === 'endure') && this.act && this.act.move) {
 			const v = protectVolatile(this.act.move) || id;
 			m.volatiles.set(v, vol(v, {duration: 1}));
-			if (this.act.stalling) {
-				const st = m.volatiles.get('stall');
-				if (st) st.duration = 2;
-				else m.volatiles.set('stall', vol('stall', {duration: 2}));
-			}
+			if (this.act.stalling) this._raiseStall(m);
 			return;
 		}
 		if (id === 'helpinghand') {

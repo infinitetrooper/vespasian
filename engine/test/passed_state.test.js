@@ -94,6 +94,16 @@ test('history: Baton Pass hands on the Protect streak until the turn ends', () =
 	assert.equal(h.snapshot().mons['opp:garchomp'].protectStreak, 0);
 });
 
+test('the bot\'s reader: Wide Guard raises its user\'s stall counter (8.4c, found at seed 81147)', () => {
+	// (play() compares the bot's input with the training path's at every decision, both sides)
+	const {g} = play({seed: 9103, edits1: [['- Aurora Veil', '- Wide Guard']], choices: [
+		['p1', 'move wideguard, move protect'], ['p2', 'move protect, move protect'],
+		['p1', 'move wideguard, move nightshade 1'], ['p2', 'move dragonclaw 2, move lowkick 2']]});
+	assert.ok(g.battle.p1.active[0].volatiles.stall);
+	const r = require('../src/harness/bot_inputs').compareEngineGames({games: 1, seed: 81147, rules: 'open', teams: 'illusion'});
+	assert.equal(r.identical + r.residue, r.positions);
+});
+
 test('random games with a Baton Pass or Shed Tail user: both observers agree with the simulator (engine/tools/passed_state.js)', () => {
 	const {run} = require('../tools/passed_state');
 	const r = run({games: 16, seed: 20261223});
