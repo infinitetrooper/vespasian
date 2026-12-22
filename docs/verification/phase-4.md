@@ -567,3 +567,68 @@ Every coverage minimum of 4.28a is met. A first 3,000-decision check (seed 9101)
 - **4.28b**: pass (pytest, with 4.15a in all six cases, 4.15b and 4.14a on the Rust arrays; cargo 12 passed). **4.28c**: pass.
 - Other runs: `tests/phase4` all pass; `tests/phase2` all pass with the bridge narrowed to one worker (a local-only pytest plugin, because of the 2-process limit) except `test_runner.py::test_smoke_attempt_writes_every_attempt_check`, which fails the same way on the commit before this change under the same narrowing (one worker gives the smoke attempt too few decisions for a learner update); `engine/test/encoder4.test.js` and `worker_match.test.js` pass; the encoder crate's tests pass. `reg` was not run here: it starts the frozen 8-worker bridge, above the 2-process limit.
 - Smokes (information only): `throughput4` play mode, 1 worker, 60 s: 32.9 decisions/s with facts and arrays, Rust encode 2,008 µs and decode 143 µs per decision, 0 encode errors, 0 deaths. Match-mode self-play (`TrainProgram` selfplay, `Actor(Arrays4())`, a stand-in model, 1 worker): 10 games, 286 decisions, 231 trajectory steps, 204 labelled from the trace's `a`, 0 encode errors, 0 discarded.
+
+## Formal results on the final code (2026-12-22)
+
+Commit 496868d, calculator build 731bab52. 4.27 passed earlier the same day and was left out on purpose: that code is unchanged and it would rewrite the kept exposure table. 4.16 is timed and runs after the soak; `reg` is the whole fast suite, run alone afterwards. 4.15b failed once in this round on a checker gap (Encore's length depends on the visible turn order; commit 2c1a6e6) and passes with the fixed checker. Earlier today 4.20 failed on the old calculator build (Electro Shot in rain) and 4.15b on the Illusion history bug; both causes are fixed.
+
+| ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
+|---|---|---|---|---|
+| 4.0a | {"settings": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7", "workers": 8, "transport": "tcp-loopba... | pass | 2026-12-22 08:50 | 7723871570392947162 |
+| 4.0b | {"run_seed": 7723871570392947162, "seeds": {"pairs:spread-observed": 1492636405}, "overlap": [], "registers": ["/Users/akhilvarma/Developer/vespasian/.cache/... | pass | 2026-12-22 08:50 | 7723871570392947162 |
+| 4.0c | {"long_jobs": [], "failed": [], "progress_file": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8/runs/phase-4/progress.jsonl", "note": "no job of ... | pass | 2026-12-22 08:50 | 7723871570392947162 |
+| 4.1a | {"teams": 100000, "valid": 100000, "invalid": 0, "valid_fraction": 1.0, "examples": [], "regmc_would_reject": 3344, "redraws": {"teams": 102938, "spreadRedra... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.1b | {"generator_format_id": "gen9championsvgc2026regmd", "validator_format_id": "gen9championsvgc2026regmd", "engine_format_id": "gen9championsvgc2026regmd", "fr... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.2 | {"teams": 100000, "outside_pool": 0, "examples": [], "generator_pool_label_mismatch": 0} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3a | {"teams": 100000, "outside_pool": 0, "examples": [], "generator_pool_label_mismatch": 0} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3b | {"usage_spreads": 540123, "listed": 540123, "not_listed": 0, "listed_fraction": 1.0, "examples": [], "row_mismatch": 0, "row_examples": []} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3c | {"teams": 100000, "valid": 100000, "valid_fraction": 1.0} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3d | {"teams": 100000, "random_share": 0.70104, "archetype_share": 0.29896, "standard_error": 0.0014491376746189437, "tolerance_used": 0.01, "pairings": {"rr": 24... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3e | {"sha256": "fb02017f0fdfae5413dee62f56fc2b307b79beb9cbc06562852579d4c15d1ddd", "sha256_file": "fb02017f0fdfae5413dee62f56fc2b307b79beb9cbc06562852579d4c15d1d... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3f | {"eligible_species": 100, "random_slots": 420624, "equal_share": 4206.24, "item_clause": {"rule": "option C with the guard (user decision 2026-12-16)", "rand... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3g | {"unmodified_teams": 10000, "unmodified_holders": {"0": 817, "1": 9183}, "rule": "at most one Mega Stone holder per team", "random_part_teams": 70104, "rando... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.3h | {"pool": 100, "with_random_doubles_set": 100, "in_an_archetype_team": 100, "unreachable": []} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.4a | {"random": {"pokemon": 420624, "unusual": 42112, "share": 0.10011792004260336, "pass": true, "standard_error": 0.00046256655655158024}, "archetype": {"pokemo... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.4b | {"unusual_spreads": 59877, "right_shape": 59877, "wrong_shape": 0, "fraction": 1.0, "examples": [], "all_teams_legal": true} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.5 | {"random_part_teams": 70104, "distinct": 70102, "distinct_fraction": 0.9999714709574347, "teammate_affinity": {"generated": 0.006918113082994208, "regrouped_... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.6 | {"seeds": 1000, "same_in_process_a": 1000, "same_in_process_b": 1000, "same_across_processes": 1000, "different": []} | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.17 | {"ok": true, "node": {"tests": 16, "pass": 15, "fail": 0, "failed": [], "returncode": 0, "seconds": 4.1, "files": ["engine/test/archetypes.test.js"], "patter... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.18 | {"entries": 349, "withRow": 143, "ported": 133, "covered": 133, "notComputed": 0, "notAffecting": 10, "missing": [], "byKind": {"ability": {"entries": 96, "w... | pass | 2026-12-22 08:10 | 5169347436444715930 |
+| 4.19 | {"top25": {"list": "the top 25 of the frozen pool (5.5's reduced pool and 6.8's list)", "teams": 10000, "outside_list": 0, "archetype_teams_that_fit": 7, "us... | pass | 2026-12-22 08:11 | 5169347436444715930 |
+| 4.20 | {"games": 2000, "observations": 98831, "truthRuledOut": 0, "errors": 0, "unusualNotContained": 0, "unusualChecked": 5676, "phase3_passed_all_shards": true, "... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.21 | {"ok": true, "pytest": {"tests": 9, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.8, "args": ["tests/phase4/test_dict... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.22 | {"ok": true, "node": {"tests": 5, "pass": 5, "fail": 0, "failed": [], "returncode": 0, "seconds": 0.4, "files": ["engine/test/dictionary.test.js"], "pattern"... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.23a | {"ok": true, "pytest": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.3, "args": ["tests/phase4/test_desc... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.23b | {"ok": true, "pytest": {"tests": 3, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.3, "args": ["tests/phase4/test_desc... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.23c | {"ok": true, "pytest": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.3, "args": ["tests/phase4/test_desc... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.23d | {"ok": true, "pytest": {"tests": 3, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.5, "args": ["tests/phase4/test_desc... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.23e | {"ok": true, "pytest": {"tests": 5, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.7, "args": ["tests/phase4/test_desc... | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.24a | {"games": 10000, "share": 0.2438, "pure": true, "constant": 0.25} | pass | 2026-12-22 08:27 | 5169347436444715930 |
+| 4.24b | {"decisions_masked": 2000, "bad": 0, "tests": {"ok": true, "pytest": {"tests": 2, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "s... | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.24c | {"games": 10000, "evaluation_hidden": 0, "request_refused": true} | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.7a | {"ok": true, "pytest": {"tests": 6, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.3, "args": ["tests/phase4/test_sche... | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.7b | {"decisions": 104100, "previews": 8000, "turns": 96100, "shape_sets": 1, "bad_shape": 0, "encode_ms_mean": 1.717924197199043} | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.8 | {"ok": true, "pytest": {"tests": 57, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 31.0, "args": ["tests/phase4/test_va... | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.9 | {"games_asked": 4000, "decisions": 104100, "nonfinite": 0, "out_of_range": 0, "bad_category": 0, "unknown_ids": 0, "examples": [], "facts_dropped_illusion": 0} | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.10 | {"pairs": 1000, "differing": 0, "differing_outside_observed": 0, "with_any_difference": 0, "examples": [], "asked": 1000} | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.11a | {"ok": true, "pytest": {"tests": 2, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.2, "args": ["tests/phase4/test_sche... | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.11b | {"ok": true, "pytest": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.2, "args": ["tests/phase4/test_sche... | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.12 | {"decisions": 104100, "marker_unknown": 0, "rules_wrong": 0} | pass | 2026-12-22 08:36 | 5169347436444715930 |
+| 4.13 | {"ok": true, "pytest": {"tests": 19, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 9.1, "args": ["tests/phase4/test_rev... | pass | 2026-12-22 08:37 | 5169347436444715930 |
+| 4.14a | {"decisions": 2200, "unknown_checked": 63612, "unknown_carrying": 0, "rules_wrong": 0} | pass | 2026-12-22 08:37 | 5169347436444715930 |
+| 4.14b | {"item": {"pairs": 500, "differing": 0, "differing_outside_observed": 0, "with_any_difference": 0, "examples": [], "asked": 500}, "move": {"pairs": 500, "dif... | pass | 2026-12-22 08:38 | 5169347436444715930 |
+| 4.14c | {"closed_decisions": 2200, "closed_bad_shape": 0, "open_bad_shape": 0, "shape_sets": [1, 1]} | pass | 2026-12-22 08:38 | 5169347436444715930 |
+| 4.15a | {"by_mode_and_moment": {"open:preview": {"pairs": 100, "differing": 0, "differing_outside_observed": 0, "with_any_difference": 0, "examples": [], "asked": 10... | pass | 2026-12-22 08:39 | 5169347436444715930 |
+| 4.15b | {"pairs": 500, "differing": 0, "differing_outside_observed": 0, "with_any_difference": 467, "examples": [], "asked": 500} | pass | 2026-12-22 08:50 | 7723871570392947162 |
+| 4.16 | | not in this round | | |
+| 4.25a | {"scenarios": 50, "ok": true, "pytest": {"tests": 109, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 73.1, "args": ["te... | pass | 2026-12-22 08:41 | 5169347436444715930 |
+| 4.25b | {"pairs": 200, "differing": 0, "differing_outside_observed": 0, "with_any_difference": 0, "examples": [], "asked": 200} | pass | 2026-12-22 08:41 | 5169347436444715930 |
+| 4.26a | {"games": 10000, "team": ["Hatterene", "Gengar", "Drampa", "Salamence", "Staraptor", "Scizor"], "teamOrders": 720, "moveOrders": [24, 24, 24, 24, 24, 24], "p... | pass | 2026-12-22 08:41 | 5169347436444715930 |
+| 4.26b | {"schema_test": {"ok": true, "pytest": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 0.5, "args": ["tests/... | pass | 2026-12-22 08:41 | 5169347436444715930 |
+| 4.27 | | not in this round | | |
+| 4.28a | {"positions": 100004, "forced": 6422, "variants": 10000, "games": 4096, "open": 50337, "closed": 49667, "hidden": 24920, "preview": 8192, "differing_position... | pass | 2026-12-22 08:47 | 5169347436444715930 |
+| 4.28b | {"ok": true, "pytest": {"tests": 35, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 30.3, "args": ["tests/phase4/test_rs... | pass | 2026-12-22 08:48 | 5169347436444715930 |
+| 4.28c | {"ok": true, "pytest": {"tests": 7, "failures": 0, "errors": 0, "skipped": 0, "failed": [], "returncode": 0, "seconds": 8.8, "args": ["tests/phase4/test_rsen... | pass | 2026-12-22 08:48 | 5169347436444715930 |
+| 4.28d | {"decisions": 20000, "games_started": 921, "games_finished": 863, "games_crashed": 0, "py_vs_bot_games": 184, "open": 9784, "closed": 10216, "training": 1484... | pass | 2026-12-22 08:49 | 5169347436444715930 |
+| reg | | not in this round | | |
+| exit | | not in this round | | |
