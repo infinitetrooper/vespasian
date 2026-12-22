@@ -8,7 +8,7 @@
 //
 //   node engine/src/harness/gen_narrow.js --games N --seed S [--refCheck false|true] [--progressPath P --check C
 //        --runSeed R --progressEveryS 60] [--out file]
-//   run({games, seed, refCheck = false, ...}) -> Phase 3's summary + {teams: the generator's stats, refCheck, verdict}
+//   run({games, seed, refCheck = false, ...}) -> Phase 3's summary + {teams: the generator's stats, build, refCheck, verdict}
 // refCheck (default false, 4.20's setting; user decision 2026-12-20, docs/decisions.md): Phase 3's reference
 // cross-check (copies of the battle re-run through Showdown to check every narrowing step: 3.16a/c, 3.10b/3.16b, the
 // bucket values) is off. The verdict below never reads those tallies and 3.11 proved them formally; with it off a
@@ -52,7 +52,9 @@ function verdict(r) {
 async function run({games, seed, progressPath = null, progressEveryS = 60, refCheck = false, check = '4.20'} = {}) {
 	const r = await narrow.run({games, seed, calculator: 'verify', progressPath, progressEveryS, refCheck, check});
 	const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
-	return {...r, source: 'teamgen', frozen: {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT},
+	// the calculator the run used (the add-on stays loaded in this process, so this is the one that answered)
+	const build = require('../calc/binding').load({mode: 'verify'}).buildHash();
+	return {...r, build, source: 'teamgen', frozen: {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT},
 		refCheck: Boolean(refCheck), phase3_passed: r.passed, passed: verdict(r)};
 }
 

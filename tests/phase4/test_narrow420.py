@@ -14,7 +14,7 @@ from vespasian.verify import phase4, phase4_checks
 from vespasian.verify.thresholds4 import THRESHOLDS as T
 
 
-def _fake_subprocess(calls, live, peak, lock):
+def _fake_subprocess(calls, live, peak, lock, build=lambda i: "c" * 64):
     def run(argv, **kw):
         with lock:
             live[0] += 1
@@ -26,14 +26,16 @@ def _fake_subprocess(calls, live, peak, lock):
         g = int(argv[argv.index("--games") + 1])
         r = {"games": g, "observations": 3 * g, "truthRuledOut": 0, "errors": 0, "unusual": {"notContained": 0},
              "phase3_passed": True, "refMismatch": 0, "rangeChanged": 0, "passed": True, "refCheck": False,
-             "teams": {"byPart": {"random": g, "archetype": g}}, "frozen": None}
+             "teams": {"byPart": {"random": g, "archetype": g}}, "frozen": None,
+             "hitSkipped": {"no HP": 2, "a Substitute took an earlier hit of the move": 1},
+             "build": build(int(argv[argv.index("--check") + 1][5:-1]))}
         return types.SimpleNamespace(returncode=0, stdout=json.dumps(r) + "\n", stderr="")
     return types.SimpleNamespace(run=run)
 
 
-def _call(tmp_path, monkeypatch, formal):
+def _call(tmp_path, monkeypatch, formal, **kw):
     calls, live, peak, lock = [], [0], [0], threading.Lock()
-    monkeypatch.setattr(phase4_checks, "subprocess", _fake_subprocess(calls, live, peak, lock))
+    monkeypatch.setattr(phase4_checks, "subprocess", _fake_subprocess(calls, live, peak, lock, **kw))
     monkeypatch.setattr(phase4, "taken_seeds", lambda: set())
     p = phase4.Phase4(tmp_path / "out", 987_654_321, formal=formal)
     if not formal:
@@ -68,3 +70,24 @@ def test_4_20_shard_seed_is_a_function_of_the_shard_number_only(tmp_path, monkey
     job = seedlib.derive(p.run_seed, "narrow")
     got = {int(a[a.index("--check") + 1][5:-1]): int(a[a.index("--seed") + 1]) for a in calls}
     assert got == {i: seedlib.derive(job, f"shard{i}") for i in range(len(calls))}
+
+
+def test_4_20_names_the_one_calculator_build_it_ran_on(tmp_path, monkeypatch):
+    _, res, _, _ = _call(tmp_path / "one", monkeypatch, formal=True)
+    assert res["measured"]["build_hash"] == "c" * 64 and res["ok"] is True
+    for k, build in enumerate((lambda i: "c" * 64 if i else "d" * 64, lambda i: None)):
+        _, res, _, _ = _call(tmp_path / f"bad{k}", monkeypatch, formal=True, build=build)
+        assert res["measured"]["build_hash"] is None and res["ok"] is False
+
+
+def test_a_formal_attempt_records_the_calculator_build_that_ran_it(tmp_path):
+    p = tmp_path / "attempts.json"
+    phase4.record_attempt("4.20", {"run_seed": 1, "status": "pass", "started": "a", "finished": "b", "build_hash": "c" * 64}, p)
+    assert json.loads(p.read_text())["checks"]["4.20"][0]["build_hash"] == "c" * 64
+
+
+def test_4_20_reports_the_hits_it_did_not_observe(tmp_path, monkeypatch):
+    _, res, calls, _ = _call(tmp_path, monkeypatch, formal=True)
+    n = len(calls)
+    assert res["measured"]["hit_skipped"] == {"no HP": 2 * n, "a Substitute took an earlier hit of the move": n}
+    assert res["ok"] is True  # information only

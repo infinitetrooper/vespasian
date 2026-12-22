@@ -4,7 +4,8 @@ calc/manifest.json ties the verified calculator build to the pinned Showdown: th
 every Showdown source file the calculator was ported from (calc/data/sources.json, the port list), the build hash
 that passed, and the formal run's seed. Production workers load the calculator only when it matches
 (engine/src/calc/binding.js, 'production' mode). It can only be written after the command that runs this phase's
-full suite at the full formal counts has passed on the current build:
+full suite at the full formal counts has passed on the current build (the one exception, approved by the user by name, is
+the focused re-check of 2026-12-22: vespasian/calc/focused.py):
 
     REQUIRED_CHECKS             every id in thresholds3.THRESHOLDS except "3.8" (run after the formal pass) and
                                 "exit"
@@ -61,14 +62,21 @@ def write_manifest(path, verify, build_hash, sources) -> dict:
     reason = refusal(verify, build_hash)
     if reason is not None:
         raise ManifestRefused(reason)
+    return put_manifest(path, build_hash, sources, verify.get("run_seed"))
+
+
+def put_manifest(path, build_hash, sources, run_seed, extra: dict | None = None) -> dict:
+    """The file itself, for a caller whose own rule has already passed: write_manifest above (a full or combined formal
+    pass), or vespasian/calc/focused.py (a focused re-check the user approved by name)."""
     if not sources.get("showdown_commit") or not sources.get("files"):
         raise ManifestRefused("the port list has no Showdown commit or no files")
     manifest = {
         "showdown_commit": sources["showdown_commit"],
         "files": dict(sorted(sources["files"].items())),
         "build_hash": build_hash,
-        "verify_run_seed": verify.get("run_seed"),
+        "verify_run_seed": run_seed,
         "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **(extra or {}),
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

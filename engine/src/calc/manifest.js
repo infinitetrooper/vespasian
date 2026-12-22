@@ -9,7 +9,9 @@
 //                           Showdown to match it.
 //   calc/manifest.json      {showdown_commit, files, build_hash, verify_run_seed, written}: written only by
 //                           `verify phase-3 --write-manifest` after a passing formal run of every check on the
-//                           current build (vespasian/calc/manifest.py refuses otherwise, 3.19c). Production workers
+//                           current build (vespasian/calc/manifest.py refuses otherwise, 3.19c), or by
+//                           `verify.phase3_focused write-manifest` from the focused re-check the user approved on
+//                           2026-12-22 (vespasian/calc/focused.py; it adds focused_recheck). Production workers
 //                           ('production' mode) require it to match the installed Showdown and the addon's build.
 //
 //   showdownState(files, {showdownDir?}) -> {showdown_commit, files: {relPath: sha256 | null}}   of the installed

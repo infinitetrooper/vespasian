@@ -623,13 +623,22 @@ class Phase4Checks:
         tot["phase3_tallies"] = {"rangeChanged": sum(p["rangeChanged"] for p in parts),
                                  "refMismatch": None}
         tot["ref_check"] = False
+        # the calculator build every shard ran on: the approval of a new build reads it (vespasian/calc/focused.py)
+        builds = sorted({str(p.get("build")) for p in parts})
+        tot["build_hash"] = builds[0] if len(builds) == 1 and builds[0] != "None" else None
+        tot["builds"] = builds
         tot["processes"] = procs
+        tot["hit_skipped"] = {}  # hits not observed, by reason (information only)
+        for p in parts:
+            for k, x in (p.get("hitSkipped") or {}).items():
+                tot["hit_skipped"][k] = tot["hit_skipped"].get(k, 0) + x
         tot["teams"] = {"byPart": {}}
         for p in parts:
             for k, v in (p.get("teams", {}).get("byPart") or {}).items():
                 tot["teams"]["byPart"][k] = tot["teams"]["byPart"].get(k, 0) + v
         ok = tot["games"] >= n and tot["observations"] > 0 and tot["truthRuledOut"] == 0 and \
-            tot["unusualNotContained"] == 0 and tot["errors"] == 0 and all(p["passed"] for p in parts)
+            tot["unusualNotContained"] == 0 and tot["errors"] == 0 and all(p["passed"] for p in parts) and \
+            tot["build_hash"] is not None
         return _res(ok, {**tot, "shards": len(parts),
                          "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): "
                                  "refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's "

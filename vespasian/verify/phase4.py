@@ -55,6 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vespasian.calc import seeds as seedlib
+from vespasian.calc.buildhash import build_hash
 from vespasian.calc.progress import ProgressWriter
 from vespasian.calc.progress import read as read_progress
 from vespasian.config import FROZEN, OPERATING_POINT, run_config
@@ -278,7 +279,7 @@ def record_attempt(cid: str, rec: dict, path: Path = ATTEMPTS) -> None:
     att = load_attempts(path)
     att.setdefault("checks", {}).setdefault(cid, []).append(
         {"run_seed": rec.get("run_seed"), "status": rec.get("status"), "started": rec.get("started"),
-         "finished": rec.get("finished"), "classification": None, "reviewer": None})
+         "finished": rec.get("finished"), "build_hash": rec.get("build_hash"), "classification": None, "reviewer": None})
     att["updated"] = _now()
     att["used"] = {c: attempts_used(att, c) for c in att["checks"]}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1022,7 +1023,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
     p4 = Phase4(out, run_seed, formal)
     prev = _load(path)
     v = {"phase": 4, "started": _now(), "finished": None, "formal": formal, "full_call": formal and ids is None,
-         "run_seed": run_seed, "seeds": {}, "git": git_info(), "frozen": dict(FROZEN),
+         "run_seed": run_seed, "build_hash": build_hash(ROOT), "seeds": {}, "git": git_info(), "frozen": dict(FROZEN),
          "operating_point": dict(OPERATING_POINT), "processes": p4.processes,
          "counts": dict(FORMAL if formal else DEV),
          "command": " ".join(["python -m vespasian.verify", *sys.argv[1:]]), "env": {"start": snapshot()},
@@ -1033,7 +1034,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
                 if cid in prev.get("checks", {}):
                     v["checks"][cid] = prev["checks"][cid]
         v["history"] = prev.get("history", []) + [{k: prev.get(k) for k in ("started", "finished", "run_seed", "formal",
-                                                                             "full_call", "command")}]
+                                                                             "full_call", "command", "build_hash")}]
     order = _order(todo)
     run_ids: list[str] = []
     state = {"running": None}
@@ -1054,7 +1055,8 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
         for cid in order:
             state["running"] = cid
             rec = _blank(cid)
-            rec.update(started=_now(), formal=formal, run_seed=run_seed)
+            # the calculator's source hash as the call started (its add-on refuses to load on another source tree)
+            rec.update(started=_now(), formal=formal, run_seed=run_seed, build_hash=v["build_hash"])
             _log(f"{cid} {TITLES[cid]}")
             t0 = time.monotonic()
             log = out / "env" / f"{cid}.jsonl"
