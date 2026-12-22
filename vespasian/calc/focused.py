@@ -42,7 +42,7 @@ APPROVED = {
         "from_build": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
         # the change the approval is for: the commit the independent reviewer confirmed and the calculator source hash
         # (vespasian/calc/buildhash.py) of its tree. While None, nothing can be written.
-        "reviewed_commit": "fc085b78d97da33b788dc7e68ab599a7ec70bdc1",
+        "reviewed_commit": "9a60ccf09907e1d5c26447af66715ae9dd9b00cd",
         "to_build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
         "checks": {
             "electroshot": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",

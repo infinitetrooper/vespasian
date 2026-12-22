@@ -5,12 +5,12 @@
  "basis": "focused re-check, user decision 2026-12-22",
  "previous_build": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
  "reviewed": {
-  "commit": "fc085b78d97da33b788dc7e68ab599a7ec70bdc1",
+  "commit": "9a60ccf09907e1d5c26447af66715ae9dd9b00cd",
   "calc_source_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
  },
  "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
- "created": "2026-12-22T07:55:48+00:00",
- "ledger_sha256": "4196e4a0d4e2842e34491fe5486c837293a97ec41de1e0bb14e6b709aacf4bd1",
+ "created": "2026-12-22T07:59:53+00:00",
+ "ledger_sha256": "7017919c7180d692b95394f4365a1c08e82dc4f14fa6c46f195d6a19858bba3a",
  "checks": {
   "electroshot": {
    "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
@@ -416,8 +416,8 @@
   },
   "4.20": {
    "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
-   "status": "fail",
-   "reason": "formal True, status 'fail'",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -439,6 +439,20 @@
      "evidence": {
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/4.20-1.json",
       "sha256": "64a0bd351b81e821b65180efb0aaf30aa391f5704c641f40d50c9c5d7a5df93f"
+     }
+    },
+    {
+     "n": 2,
+     "seed": 8965644635047064943,
+     "started": "2026-12-22T07:59:53+00:00",
+     "finished": "2026-12-22T07:59:53+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/4.20-2.json",
+      "sha256": "661fcf753814dba54aa5b2075d28b56ad5549916c8fc0a4acd0d41161297a31e"
      }
     }
    ]

@@ -1,0 +1,89 @@
+{
+ "check": "4.20",
+ "attempt_status": "pass",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "pass",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 101525,
+   "truthRuledOut": 0,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5399,
+   "phase3_passed_all_shards": true,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+   "builds": [
+    "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+   ],
+   "processes": 4,
+   "hit_skipped": {},
+   "illusion_hits": {
+    "observations": 288,
+    "leftOut": 288,
+    "shownTruthRuledOut": 0,
+    "identified": 16
+   },
+   "teams": {
+    "byPart": {
+     "random": 2799,
+     "archetype": 1201
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 8965644635047064943,
+   "narrow": 3995323233
+  },
+  "run_seed": 8965644635047064943,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 20,
+    "all_on_ac": true,
+    "on_battery": false,
+    "thermal_states": {
+     "fair": 20
+    },
+    "first": {
+     "at": "2026-12-22T07:50:35.151+00:00",
+     "thermal_state": "fair",
+     "ac": true,
+     "low_power_mode": 0
+    },
+    "last": {
+     "at": "2026-12-22T07:59:36.551+00:00",
+     "thermal_state": "fair",
+     "ac": true,
+     "low_power_mode": 0
+    },
+    "log": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-22T07:50:35+00:00",
+  "finished": "2026-12-22T07:59:36+00:00",
+  "seconds": 541.41,
+  "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+ },
+ "git": {
+  "head": "eff59eaaaca63e1b25b0bad0f5460046565b7fac",
+  "branch": "fix/electro-shot",
+  "dirty": true,
+  "status_lines": 3
+ }
+}
