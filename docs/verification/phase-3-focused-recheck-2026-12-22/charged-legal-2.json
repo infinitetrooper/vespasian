@@ -1,0 +1,139 @@
+{
+ "check": "charged",
+ "arm": "legal",
+ "seed": 1447804290,
+ "games": 2036,
+ "needed": 5000,
+ "neededEach": 300,
+ "moves": [
+  "fly",
+  "dig",
+  "phantomforce"
+ ],
+ "plant": 0,
+ "build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "boosted": {
+  "hits": 5001,
+  "crits": 209,
+  "outside": 0,
+  "stages": {
+   "0": 4948,
+   "-1": 46,
+   "-2": 7
+  },
+  "byMove": {
+   "dig": 2457,
+   "phantomforce": 1235,
+   "fly": 1309
+  },
+  "flagCleared": 141,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 2
+  }
+ },
+ "other": {
+  "hits": 7834,
+  "crits": 318,
+  "outside": 0,
+  "stages": {
+   "0": 7672,
+   "-1": 130,
+   "-2": 26,
+   "-3": 4,
+   "-4": 2
+  },
+  "byMove": {
+   "dig": 4723,
+   "phantomforce": 1362,
+   "fly": 1749
+  },
+  "flagCleared": 197,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 17
+  }
+ },
+ "electrifiedNoBoost": 2466,
+ "firstActionNoDamage": 17143,
+ "secondTurnNoDamage": 2627,
+ "notUsed": 145,
+ "examples": [],
+ "teamsRejected": 0,
+ "narrowing": {
+  "observations": 63647,
+  "hits": 26567,
+  "truthChecked": 58150,
+  "truthRuledOut": 0,
+  "errors": 6,
+  "errorExamples": [
+   {
+    "turn": 22,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "hurricane",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 3, the harness 2 (p1a)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   },
+   {
+    "turn": 24,
+    "request": {
+     "attacker": "p2b",
+     "target": "p1b",
+     "move": "icywind",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 2, the harness 3 (p2b)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   },
+   {
+    "turn": 24,
+    "request": {
+     "attacker": "p1b",
+     "target": "p2b",
+     "move": "lunge",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 2, the harness 3 (p2b)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   },
+   {
+    "turn": 12,
+    "request": {
+     "attacker": "p1a",
+     "target": "p2a",
+     "move": "knockoff",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 3, the harness 5 (p2a)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   },
+   {
+    "turn": 10,
+    "request": {
+     "attacker": "p2b",
+     "target": "p1b",
+     "move": "leafstorm",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 2, the harness 4 (p1b)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   },
+   {
+    "turn": 14,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "psychic",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 2, the harness 5 (p1a)\n    at ChargedWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ChargedWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ChargedWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/"
+   }
+  ]
+ },
+ "examplesNarrowing": {},
+ "problems": [
+  "6 errors"
+ ],
+ "passed": false,
+ "run": {
+  "run_seed": 8387814761829598763,
+  "seconds": 426.7
+ }
+}

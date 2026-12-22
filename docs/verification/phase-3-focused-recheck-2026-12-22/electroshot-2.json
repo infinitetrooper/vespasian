@@ -1,0 +1,142 @@
+{
+ "check": "electroshot",
+ "seed": 1405901950,
+ "games": 825,
+ "needed": 5000,
+ "plant": 0,
+ "build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "fired": {
+  "hits": 5000,
+  "crits": 202,
+  "outside": 0,
+  "stages": {
+   "0": 1535,
+   "1": 1356,
+   "2": 986,
+   "3": 647,
+   "4": 383,
+   "5": 68,
+   "6": 25
+  },
+  "byMove": {
+   "electroshot": 5000
+  },
+  "flagCleared": 132,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 10
+  }
+ },
+ "charged": {
+  "hits": 347,
+  "crits": 21,
+  "outside": 0,
+  "stages": {
+   "1": 42,
+   "2": 65,
+   "3": 60,
+   "4": 54,
+   "5": 35,
+   "6": 91
+  },
+  "byMove": {
+   "electroshot": 347
+  },
+  "flagCleared": 12,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 1
+  }
+ },
+ "firstActionNoDamage": 1063,
+ "secondTurnNoDamage": 95,
+ "notUsed": 141,
+ "examples": [],
+ "teamsRejected": 0,
+ "narrowing": {
+  "observations": 35075,
+  "hits": 19073,
+  "truthChecked": 33741,
+  "truthRuledOut": 0,
+  "errors": 7,
+  "errorExamples": [
+   {
+    "turn": 6,
+    "request": {
+     "attacker": "p1b",
+     "target": "p2a",
+     "move": "zenheadbutt",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 4, the harness 1 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 3,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "hypervoice",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 1 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 3,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1b",
+     "move": "hypervoice",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 1 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 4,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "bittermalice",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 1 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 4,
+    "request": {
+     "attacker": "p1b",
+     "target": "p2a",
+     "move": "hurricane",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 1 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 5,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "uturn",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 1 (p1a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   },
+   {
+    "turn": 8,
+    "request": {
+     "attacker": "p2a",
+     "target": "p1a",
+     "move": "bittermalice",
+     "hit": 1
+    },
+    "error": "Error: hit observation: the narrowing judged team index 5, the harness 3 (p2a)\n    at ShotWatcher._hitObservation (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:657:17)\n    at ShotWatcher._hits (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:625:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/calc_narrow.js:443:9)\n    at ShotWatcher.after (/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/engine/src/harness/"
+   }
+  ]
+ },
+ "examplesNarrowing": {},
+ "problems": [
+  "7 errors"
+ ],
+ "passed": false,
+ "run": {
+  "run_seed": 3428421830865452613,
+  "seconds": 105.6
+ }
+}

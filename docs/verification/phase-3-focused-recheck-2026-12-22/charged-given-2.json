@@ -1,0 +1,72 @@
+{
+ "check": "charged",
+ "arm": "given",
+ "seed": 2120306024,
+ "games": 845,
+ "needed": 2000,
+ "neededEach": 300,
+ "moves": [
+  "dive",
+  "bounce"
+ ],
+ "plant": 0,
+ "build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "boosted": {
+  "hits": 2000,
+  "crits": 73,
+  "outside": 0,
+  "stages": {
+   "0": 1978,
+   "-1": 22
+  },
+  "byMove": {
+   "bounce": 794,
+   "dive": 1206
+  },
+  "flagCleared": 49,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 5
+  }
+ },
+ "other": {
+  "hits": 2844,
+  "crits": 108,
+  "outside": 0,
+  "stages": {
+   "0": 2810,
+   "-1": 31,
+   "-2": 2,
+   "-3": 1
+  },
+  "byMove": {
+   "bounce": 1577,
+   "dive": 1259,
+   "phantomforce": 8
+  },
+  "flagCleared": 76,
+  "notComputed": {
+   "a possibly disguised Pokemon (Illusion) on the opponent's side [C12]": 9
+  }
+ },
+ "electrifiedNoBoost": 1244,
+ "firstActionNoDamage": 6059,
+ "secondTurnNoDamage": 506,
+ "notUsed": 185,
+ "examples": [],
+ "teamsRejected": 0,
+ "narrowing": {
+  "observations": 35243,
+  "hits": 12497,
+  "truthChecked": 32946,
+  "truthRuledOut": 0,
+  "errors": 0,
+  "errorExamples": []
+ },
+ "examplesNarrowing": {},
+ "problems": [],
+ "passed": true,
+ "run": {
+  "run_seed": 4565470255954491731,
+  "seconds": 176.7
+ }
+}
