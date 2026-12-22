@@ -51,9 +51,9 @@ function parseExact(hp) {
 	return m ? Number(m[1]) : null;
 }
 
-/** The lines of one action parsed into HP lines, crit lines and move lines (ingame.js parseAction). */
+/** The lines of one action parsed into HP lines, crit lines, hits a Substitute took and move lines (ingame.js parseAction). */
 function parseAction(lines) {
-	const out = {hp: [], crit: [], moves: []};
+	const out = {hp: [], crit: [], sub: [], moves: []};
 	lines.forEach((line, i) => {
 		const parts = line.split('|');
 		const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
@@ -61,6 +61,9 @@ function parseAction(lines) {
 			out.hp.push({i, slot: slot[1], kind: parts[1], hp: parts[3], from: parts.slice(4).some(x => x.startsWith('[from]'))});
 		} else if (parts[1] === '-crit' && slot) {
 			out.crit.push({i, slot: slot[1]});
+		} else if (slot && (parts[1] === '-end' || (parts[1] === '-activate' && parts[4] === '[damage]')) &&
+			/^(move: )?Substitute$/.test(parts[3] || '')) {
+			out.sub.push({i, slot: slot[1]});
 		} else if (parts[1] === 'move' && slot) {
 			out.moves.push({i, slot: slot[1], move: parts[3], from: parts.slice(4).some(x => x.startsWith('[from]'))});
 		}
@@ -336,6 +339,8 @@ class ProtocolNarrowing {
 			if (multi && damageLines.indexOf(first) !== 0) continue;
 			if (seen.has(tSlot)) continue;
 			seen.add(tSlot);
+			// a Substitute took an earlier hit of this move (ingame.js _hits)
+			if (act.sub.some(x => x.slot === tSlot && x.i < first.i)) continue;
 			const crit = act.crit.some(c => c.slot === tSlot && c.i < first.i);
 			let observation;
 			if (tMine) {
