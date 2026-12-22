@@ -28,6 +28,7 @@ def _fake_subprocess(calls, live, peak, lock, build=lambda i: "c" * 64):
              "phase3_passed": True, "refMismatch": 0, "rangeChanged": 0, "passed": True, "refCheck": False,
              "teams": {"byPart": {"random": g, "archetype": g}}, "frozen": None,
              "hitSkipped": {"no HP": 2, "a Substitute took an earlier hit of the move": 1},
+             "illusionHits": {"observations": 4, "leftOut": 4, "shownTruthRuledOut": 0, "identified": 1},
              "build": build(int(argv[argv.index("--check") + 1][5:-1]))}
         return types.SimpleNamespace(returncode=0, stdout=json.dumps(r) + "\n", stderr="")
     return types.SimpleNamespace(run=run)
@@ -90,4 +91,5 @@ def test_4_20_reports_the_hits_it_did_not_observe(tmp_path, monkeypatch):
     _, res, calls, _ = _call(tmp_path, monkeypatch, formal=True)
     n = len(calls)
     assert res["measured"]["hit_skipped"] == {"no HP": 2 * n, "a Substitute took an earlier hit of the move": n}
+    assert res["measured"]["illusion_hits"] == {"observations": 4 * n, "leftOut": 4 * n, "shownTruthRuledOut": 0, "identified": n}
     assert res["ok"] is True  # information only

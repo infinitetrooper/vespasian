@@ -628,10 +628,12 @@ class Phase4Checks:
         tot["build_hash"] = builds[0] if len(builds) == 1 and builds[0] != "None" else None
         tot["builds"] = builds
         tot["processes"] = procs
-        tot["hit_skipped"] = {}  # hits not observed, by reason (information only)
-        for p in parts:
-            for k, x in (p.get("hitSkipped") or {}).items():
-                tot["hit_skipped"][k] = tot["hit_skipped"].get(k, 0) + x
+        # information only: hits not observed, by reason; hits of a disguised Illusion user, and of one the player identified
+        for name, src in (("hit_skipped", "hitSkipped"), ("illusion_hits", "illusionHits")):
+            tot[name] = {}
+            for p in parts:
+                for k, x in (p.get(src) or {}).items():
+                    tot[name][k] = tot[name].get(k, 0) + x
         tot["teams"] = {"byPart": {}}
         for p in parts:
             for k, v in (p.get("teams", {}).get("byPart") or {}).items():

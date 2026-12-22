@@ -387,15 +387,22 @@ class Watcher {
 		pend.monAt = new Map();
 		// an Illusion user disguised at the action's start: the team index of the Pokémon it is shown as. The player's
 		// input shows that one in the slot (engine/src/calc/state.js; user decision 2026-12-20, "treat the illusion
-		// Pokemon as what Pokemon shown"), so the narrowing judges the disguise's index for a hit it makes or takes
+		// Pokemon as what Pokemon shown"), so the narrowing judges the disguise's index for a hit it makes or takes.
+		// Unless the player has been shown who it is (state.js: the real one of two same-named Pokémon knocked out by an
+		// attack): its input then names the Pokémon that really stands there, and that one is judged like any other. The
+		// input is believed only when it is right; naming a third one leaves the disguise's index, an error below
 		pend.shownAt = new Map();
+		pend.identified = new Set();
 		for (const side of battle.sides) {
 			for (const p of side.active) {
 				if (!p) continue;
 				pend.hp.set(slotOf(p), p.hp);
 				pend.species.set(slotOf(p), {name: p.species.name, id: p.species.id});
 				pend.monAt.set(slotOf(p), p);
-				if (p.illusion) pend.shownAt.set(slotOf(p), p.side.team.indexOf(p.illusion.set));
+				if (!p.illusion) continue;
+				const named = inputs[side.id === 'p1' ? 'p2' : 'p1'].sides[side.id].active[p.position];
+				if (named === p.side.team.indexOf(p.set)) pend.identified.add(slotOf(p));
+				else pend.shownAt.set(slotOf(p), p.side.team.indexOf(p.illusion.set));
 			}
 		}
 		// order: queued move actions of equal order and priority on the other side
@@ -678,6 +685,7 @@ class Watcher {
 			if (this.checks && this.mode === 'calc') this._rangeUnchanged(input, request, pairBefore, ev); // 3.11f reads no truth
 			return;
 		}
+		if (pend.identified.has(hiddenSlot)) this.t.illusionHits.identified++;
 		const truthText = spreadText(H.set);
 		this._truth(v, ev, row, truthText, {type: 'hit', request, observation});
 		this._reset(v, ev);
@@ -915,8 +923,9 @@ class Tally {
 		this.observations = 0; this.hits = 0; this.orders = 0; this.orderSkipped = 0; this.orderExcluded = 0;
 		this.truthChecked = 0; this.truthRuledOut = 0; this.unusualObservations = 0; this.noRow = 0;
 		// hits whose hidden Pokémon was a disguised Illusion user at the action's start: narrowed as the Pokémon shown,
-		// left out of the truth check; shownTruthRuledOut: the shown Pokémon's own true spread ruled out (information)
-		this.illusionHits = {observations: 0, leftOut: 0, shownTruthRuledOut: 0};
+		// left out of the truth check; shownTruthRuledOut: the shown Pokémon's own true spread ruled out (information).
+		// identified: hits of one still under Illusion that the player had identified, judged as itself (not in the others)
+		this.illusionHits = {observations: 0, leftOut: 0, shownTruthRuledOut: 0, identified: 0};
 		this.hitSkipped = {};
 		this.resets = {events: 0, nonFinite: 0, empty: 0, notPrior: 0};
 		this.unusual = {checked: 0, notContained: 0};

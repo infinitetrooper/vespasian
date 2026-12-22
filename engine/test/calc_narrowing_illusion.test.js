@@ -5,7 +5,8 @@
 // that one's spread from a hit Zoroark made or took. The harness (engine/src/harness/calc_narrow.js) must:
 //   - expect the narrowing's index to be the disguise's (the start-of-action state), never count it as an error;
 //   - leave such a hit out of the truth check (the hit says nothing about the imitated Pokémon's true spread), and
-//     count it visibly: tally.illusionHits {observations, leftOut, shownTruthRuledOut};
+//     count it visibly: tally.illusionHits {observations, leftOut, shownTruthRuledOut, identified};
+//   - judge an Illusion user the player has identified (the input names who really stands there) as itself;
 //   - still count an error when the narrowing's index differs with no disguise involved.
 
 const test = require('node:test');
@@ -78,6 +79,63 @@ test('Illusion: a disguise broken earlier in the turn: the next action\'s hit is
 	assert.equal(tally.illusionHits.observations, 1, 'only the Sucker Punch into the disguise');
 	assert.ok(tally.truthChecked >= 1);
 	assert.equal(tally.truthRuledOut, 0);
+});
+
+// Two of one name (state.js, 2026-12-22): Gardevoir comes in beside Zoroark, which is shown as Gardevoir too. An attack that
+// knocks out the real one shows who the other is: from then on the player's input names Zoroark itself, although its
+// Illusion is still on. The harness takes that as identified only because it is who really stands there.
+const STRONG = {...setup(DRAGONITE), steps: [{op: 'boosts', slot: 'p2a', boosts: {atk: 6}}]};
+const BESIDE = {p1: 'move 2, switch 4', p2: 'move 3, move 1'}; // Zoroark protects; Gardevoir comes in at p1b
+const KNOCKED_OUT = [BESIDE, {p1: 'move 3, move 1 1', p2: 'move 2 2, move 1'}, {p1: 'pass, switch 3'}];
+const playTwo = choices => narrow().playScenario({name: 'illusion_two', setup: STRONG, choices}, {mode: 'calc'});
+
+test('Illusion: the real one of two same-named Pokemon is knocked out by an attack: the other is identified, its own truth checked', () => {
+	// Zoroark (still under Illusion) Shadow Balls Dragonite, then takes its Iron Head
+	const {tally, events, game} = playTwo([...KNOCKED_OUT, {p1: 'move 1 1, move 1', p2: 'move 2 1, move 2'}]);
+	const log = game.battle.log;
+	const fell = log.indexOf('|faint|p1b: Gardevoir'), shot = log.findIndex(l => l.startsWith('|move|p1a: Gardevoir|Shadow Ball|p2a: Dragonite'));
+	const broke = log.findIndex(l => l.startsWith('|replace|p1a: Zoroark'));
+	assert.ok(fell > 0 && shot > fell && broke > shot, 'Gardevoir fell, and Zoroark attacked while its Illusion was on');
+	noErrors(tally);
+	assert.equal(p2HitsOn(events, ZOROARK).length, 2, 'the hit it made and the hit it took are judged as Zoroark');
+	assert.equal(tally.illusionHits.identified, 2);
+	assert.equal(tally.illusionHits.leftOut, 0);
+	assert.ok(tally.truthChecked >= 2);
+	assert.equal(tally.truthRuledOut, 0);
+});
+
+test('Illusion: two same-named Pokemon both standing: the disguise holds, judged as shown', () => {
+	const {tally, events} = playTwo([BESIDE, {p1: 'move 1 1, move 2', p2: 'move 4, move 2'}]);
+	noErrors(tally);
+	assert.equal(p2HitsOn(events, GARDEVOIR).length, 1);
+	assert.equal(p2HitsOn(events, ZOROARK).length, 0);
+	assert.deepEqual([tally.illusionHits.identified, tally.illusionHits.leftOut], [0, 1]);
+});
+
+test('Illusion: an input that names neither who stands there nor the disguise is still an error', () => {
+	const {Game} = require('../src/game');
+	const orig = Game.prototype.factInput;
+	for (const choices of [[...KNOCKED_OUT, {p1: 'move 1 1, move 1', p2: 'move 4, move 2'}], [BESIDE, {p1: 'move 1 1, move 2', p2: 'move 4, move 2'}]]) {
+		Game.prototype.factInput = function (side, ...o) {
+			const input = orig.call(this, side, ...o);
+			if (side !== 'p2') return input;
+			// planted: Zoroark's slot names Raichu
+			const copy = JSON.parse(JSON.stringify(input));
+			const k = copy.sides.p1.active[0];
+			copy.sides.p1.mons[2] = {...copy.sides.p1.mons[k], name: 'Raichu', sheetSpecies: 'raichu', speciesId: 'raichu', baseSpeciesId: 'raichu'};
+			copy.sides.p1.active[0] = 2;
+			return copy;
+		};
+		let r;
+		try {
+			r = playTwo(choices);
+		} finally {
+			Game.prototype.factInput = orig;
+		}
+		const wrong = r.tally.errorExamples.filter(e => /judged team index 2, the harness [03]/.test(e.error));
+		assert.equal(wrong.length, 1, JSON.stringify(r.tally.errorExamples).slice(0, 600));
+		assert.equal(r.tally.illusionHits.identified, 0);
+	}
 });
 
 test('a narrowing index that differs with no disguise involved still counts as an error', () => {

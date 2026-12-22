@@ -227,7 +227,7 @@ function run({hits = 2000, seed, maxGames = 5000, plant = 0} = {}) {
 		games++;
 	}
 	const narrowing = {observations: tally.observations, hits: tally.hits, truthChecked: tally.truthChecked,
-		truthRuledOut: tally.truthRuledOut, errors: tally.errors, errorExamples: tally.errorExamples};
+		truthRuledOut: tally.truthRuledOut, illusionHits: tally.illusionHits, errors: tally.errors, errorExamples: tally.errorExamples};
 	const why = problems([out.fired, out.charged], tally, 'electroshot');
 	if (out.fired.hits < hits) why.push(`${out.fired.hits} hits, ${hits} needed`);
 	return {check: 'electroshot', seed, games, needed: hits, plant, build: calc.buildHash(), ...out, teamsRejected: teams.rejected, narrowing, examplesNarrowing: tally.examples,

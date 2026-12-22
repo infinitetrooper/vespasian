@@ -183,7 +183,7 @@ function run({arm = 'legal', hits = 2000, each = 0, seed, maxGames = 20000, plan
 		games++;
 	}
 	const narrowing = {observations: tally.observations, hits: tally.hits, truthChecked: tally.truthChecked,
-		truthRuledOut: tally.truthRuledOut, errors: tally.errors, errorExamples: tally.errorExamples};
+		truthRuledOut: tally.truthRuledOut, illusionHits: tally.illusionHits, errors: tally.errors, errorExamples: tally.errorExamples};
 	const why = problems([out.boosted, out.other], tally, `charged-${arm}`);
 	if (!enough()) why.push(`${out.boosted.hits} boosted hits ${JSON.stringify(out.boosted.byMove)}, ${hits} needed and ${each} of each move`);
 	return {check: 'charged', arm, seed, games, needed: hits, neededEach: each, moves: ARMS[arm].moves, plant, build: calc.buildHash(),
