@@ -138,8 +138,15 @@ def test_a_pass_of_other_code_or_of_unnamed_code_is_refused_by_step_name():
     assert c.end_records(LOG)["lane-B:phase-4"] == {"word": "PASS", "commit": A, "why_not": None}
     probs = c.lane_problems(LOG, running=[], changes=lambda commit: ["calc/core/src/lib.rs"])
     assert len(probs) == 3 and all("calc/core/src/lib.rs" in p for p in probs) and "lane-B:phase-4" in probs[1]
-    # confirming by name does not cover a PASS of other code
-    assert len(c.lane_problems(LOG, running=[], changes=lambda commit: ["x"], confirmed=["lane-B:phase-4"])) == 3
+    # user decision 2026-12-22: a PASS of other code may be accepted, by name only; the other steps stay refused, a
+    # running command always refuses, and the reason (for chain.log) names every file that differs
+    left = c.lane_problems(LOG, running=[], changes=lambda commit: ["x"], confirmed=["lane-B:phase-4"])
+    assert len(left) == 2 and not any("lane-B:phase-4" in p for p in left)
+    assert len(c.lane_problems(LOG, running=["r"], changes=_same, confirmed=["lane-B:phase-4"])) == 1
+    many = [f"engine/src/f{i}.js" for i in range(9)]
+    why = c.lane_doubts(LOG, changes=lambda commit: many)["lane-B:phase-4"]
+    assert A[:12] in why and all(f in why for f in many)
+    assert c.lane_doubts(LOG, changes=_same) == {}
     old = LOG.replace(f"hours=2.0 code_commit={A}", "hours=2.0")
     (p,) = c.lane_problems(old, running=[], changes=_same)
     assert "lane-B:phase-4" in p and "no commit" in p and "--confirm-step" in p

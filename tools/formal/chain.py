@@ -36,9 +36,10 @@ Resuming past the lane (--from 5.10-standalone or later) never runs the lane aga
 a lane command is still running, or while a lane step's last END in chain.log is not a PASS of the code being resumed.
 Every END line names the commit the step started on (code_commit=); a PASS from a commit whose files under vespasian/,
 engine/, calc/, encoder/ or config/ differ from the checkout's now is refused (tests and docs may differ, and so may what
-the chain itself writes into config/final-run-config.json): run that step again. A step the log can't vouch for (no PASS,
-a line without a commit, code that was uncommitted or changed while it ran) is accepted only when the user confirmed it
-by name: --confirm-step lane-B:phase-4 (once per step; it replaces --lane-confirmed).
+the chain itself writes into config/final-run-config.json): run that step again. Such a step, or one the log can't vouch
+for (no PASS, a line without a commit, code that was uncommitted or changed while it ran), is accepted only when the user
+confirmed it by name: --confirm-step lane-B:phase-4 (once per step; it replaces --lane-confirmed; user decision
+2026-12-22). Every exception used is written to chain.log with its reason and every file that differs.
 The Phase 3 re-run step is exempt: it is replaced by the separate Illusion check (branch wip/illusion-check), which
 the user confirms before the resume.
 Then STOP. Manual (never chained): archiving runs/ and emptying it, 9.10 (verify phase-9 --clean-start), the exit
@@ -219,32 +220,35 @@ def end_records(log_text: str) -> dict:
     return out
 
 
-def lane_problems(log_text: str, running: list, confirmed=(), changes=code_changes) -> list:
-    """Why a resume past the lane must not start: a lane command still running (always), a lane step whose last PASS is
-    of other code than the checkout's (always: run it again), or one the log can't vouch for (no PASS, no commit, the
-    commit does not name the code) that is not in `confirmed` by name. The Phase 3 re-run step is exempt
-    (LANE_REPLACED)."""
-    probs = [f"still running: {r}" for r in running]
+def lane_doubts(log_text: str, changes=code_changes) -> dict:
+    """{step: why} of each lane step whose last END in chain.log does not vouch for the checkout's code: no PASS, a PASS
+    of other code (every differing file named), or one that does not name the code it tested. The Phase 3 re-run step is
+    exempt (LANE_REPLACED)."""
+    out = {}
     ends = end_records(log_text)
     for sid in LANE:
         if sid in LANE_REPLACED:
             continue
         e = ends.get(sid) or {"word": "none", "commit": None, "why_not": None}
         if e["word"] != "PASS":
-            why = f"last END in chain.log is {e['word']}, not PASS"
+            out[sid] = f"last END in chain.log is {e['word']}, not PASS"
         elif e["commit"] is None:
-            why = "its PASS in chain.log names no commit, so which code it tested is unknown"
+            out[sid] = "its PASS in chain.log names no commit, so which code it tested is unknown"
         elif e["why_not"]:
-            why = f"its PASS names commit {e['commit'][:12]}, but {e['why_not']}"
+            out[sid] = f"its PASS names commit {e['commit'][:12]}, but {e['why_not']}"
         else:
             diff = changes(e["commit"])
             if diff:
-                probs.append(f"{sid}: its PASS tested commit {e['commit'][:12]}; the code differs now ({_short(diff)}): "
-                             f"run the step again")
-            continue
-        if sid not in confirmed:
-            probs.append(f"{sid}: {why} (only when the user confirmed it: --confirm-step {sid})")
-    return probs
+                out[sid] = f"its PASS tested commit {e['commit'][:12]}; the code differs now ({','.join(diff)})"
+    return out
+
+
+def lane_problems(log_text: str, running: list, confirmed=(), changes=code_changes) -> list:
+    """Why a resume past the lane must not start: a lane command still running (always), or a lane step in doubt
+    (lane_doubts) that the user did not confirm by name."""
+    return [f"still running: {r}" for r in running] + \
+           [f"{sid}: {why} (run it again, or, only when the user confirmed it: --confirm-step {sid})"
+            for sid, why in lane_doubts(log_text, changes).items() if sid not in confirmed]
 
 
 def lane_running(ps_text: str, steps: list) -> list:
@@ -555,8 +559,8 @@ def main(argv=None) -> int:
                          "recorded by the command, then the soak at that K (no provisional K, no fold)")
     ap.add_argument("--confirm-step", action="append", default=[], choices=[x for x in LANE if x not in LANE_REPLACED],
                     help="resuming past the lane: the user confirmed this step by name although chain.log can't vouch for "
-                         "it (no PASS, or no commit on its line); once per step. A PASS of other code is refused all the "
-                         "same, and so is a lane command still running")
+                         "the code being resumed (no PASS, no commit on its line, or a PASS of other code); once per step. "
+                         "A lane command still running is refused all the same")
     ap.add_argument("--settle-s", type=float, default=900.0, help="idle seconds before each timing step")
     ap.add_argument("--log-dir", default=str(MAIN / "runs" / "formal-2026-12-21"))
     ap.add_argument("--dry-run", action="store_true", help="log the commands only; runs nothing")
@@ -599,8 +603,11 @@ def main(argv=None) -> int:
         all_lane = [(sid, args) for sid, args, _ in lane_steps()]
         all_lane += [("lane-B:phase-3-reruns", ["phase-3", "--only", ",".join(P3_LEAK_RERUN)])] \
             if a.skip_phase3_reruns else []
-        probs = lane_problems(c.log_path.read_text() if c.log_path.exists() else "", lane_running(ps, all_lane),
-                              confirmed=a.confirm_step)
+        log_text = c.log_path.read_text() if c.log_path.exists() else ""
+        probs = lane_problems(log_text, lane_running(ps, all_lane), confirmed=a.confirm_step)
+        for sid, why in lane_doubts(log_text).items():
+            if sid in a.confirm_step:
+                c.log(f"EXCEPTION confirmed by the user, {sid}: {why}")
         for sid in LANE:
             c.log(f"STEP {sid} SKIP resume past the lane: not run again"
                   + (f" ({LANE_REPLACED[sid]})" if sid in LANE_REPLACED else ""))
