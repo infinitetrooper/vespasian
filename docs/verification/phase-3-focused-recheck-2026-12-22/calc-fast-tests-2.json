@@ -1,0 +1,49 @@
+{
+ "check": "calc-fast-tests",
+ "build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "build_after": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "suites": [
+  {
+   "name": "node",
+   "command": "node --test --test-concurrency=5 --test-reporter=tap --test-skip-pattern=^3\\.8  engine/test/calc_bench.test.js engine/test/calc_binding.test.js engine/test/calc_bot.test.js engine/test/calc_bot_harness.test.js engine/test/calc_buckets.test.js engine/test/calc_charged.test.js engine/test/calc_copies.test.js engine/test/calc_core.test.js engine/test/calc_coverage.test.js engine/test/calc_differential.test.js engine/test/calc_electroshot.test.js engine/test/calc_facts.test.js engine/test/calc_games.test.js engine/test/calc_gen.test.js engine/test/calc_hidden_leaks.test.js engine/test/calc_hunt2.test.js engine/test/calc_hunt3.test.js engine/test/calc_illusion_copies.test.js engine/test/calc_items.test.js engine/test/calc_merge.test.js engine/test/calc_merge2.test.js engine/test/calc_moves.test.js engine/test/calc_narrowing.test.js engine/test/calc_narrowing_drag.test.js engine/test/calc_narrowing_illusion.test.js engine/test/calc_narrowing_named.test.js engine/test/calc_narrowing_substitute.test.js engine/test/calc_planted.test.js engine/test/calc_purity.test.js engine/test/calc_r2_causes.test.js engine/test/calc_r4.test.js engine/test/calc_r5.test.js engine/test/calc_randomwalk.test.js engine/test/calc_reference.test.js engine/test/calc_rowfocus.test.js engine/test/calc_rustfacts.test.js engine/test/calc_scenarios.test.js engine/test/calc_speed.test.js engine/test/calc_speedwork.test.js engine/test/calc_state.test.js engine/test/calc_tiewalk.test.js engine/test/calc_unapproved_build.test.js engine/test/calc_verify.test.js",
+   "returncode": 1,
+   "pass": 269,
+   "fail": 1,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 160.6,
+   "tail": "9 - 3.15b the turn state the handlers read is set raw by the rebuild and read back the same\n  ---\n  duration_ms: 9.764333\n  type: 'test'\n  ...\n# Subtest: 3.15b named case (found in development, seed 202): a sound move under Throat Chop cannot be used (reference kind \"cannot\")\nok 260 - 3.15b named case (found in development, seed 202): a sound move under Throat Chop cannot be used (reference kind \"cannot\")\n  ---\n  duration_ms: 945.627833\n  type: 'test'\n  ...\n# Subtest: 3.15a / 3.15b named case (found in development, seed 202): Payback in the middle of a turn (Showdown's queue)\nok 261 - 3.15a / 3.15b named case (found in development, seed 202): Payback in the middle of a turn (Showdown's queue)\n  ---\n  duration_ms: 2324.383375\n  type: 'test'\n  ...\n# Subtest: 3.13c tie walk: Reflect and Light Screen tied: both orders run, identical, no other random draw\nok 262 - 3.13c tie walk: Reflect and Light Screen tied: both orders run, identical, no other random draw\n  ---\n  duration_ms: 197.523792\n  type: 'test'\n  ...\n# Subtest: 3.13c tie walk: with no tie, one order and no tie draw\nok 263 - 3.13c tie walk: with no tie, one order and no tie draw\n  ---\n  duration_ms: 46.876042\n  type: 'test'\n  ...\n# Subtest: 3.13c tie walk: a reference whose orders disagree makes a computed answer a mismatch\nok 264 - 3.13c tie walk: a reference whose orders disagree makes a computed answer a mismatch\n  ---\n  duration_ms: 46.383167\n  type: 'test'\n  ...\n# Subtest: a build the manifest does not name: production loading is refused, for the loader and for the bot on its own\nok 265 - a build the manifest does not name: production loading is refused, for the loader and for the bot on its own\n  ---\n  duration_ms: 27.92725\n  type: 'test'\n  ...\n# Subtest: a build the manifest does not name: the harnesses play max-damage games on it\nok 266 - a build the manifest does not name: the harnesses play max-damage games on it\n  ---\n  duration_ms: 13268.408667\n  type: 'test'\n  ...\n# Subtest: a harness given its own calculator (a stub, a planted or a wrapped one) does not hand it to the bot\nok 267 - a harness given its own calculator (a stub, a planted or a wrapped one) does not hand it to the bot\n  ---\n  duration_ms: 10.315333\n  type: 'test'\n  ...\n# Subtest: U13 3.2d named case: Floette-Eternal appears in provisional teams, at the format's level\nok 268 - U13 3.2d named case: Floette-Eternal appears in provisional teams, at the format's level\n  ---\n  duration_ms: 5399.25\n  type: 'test'\n  ...\n# Subtest: U13 runner: unknown job refused; 3.14e value list from the generator's own lists\nok 269 - U13 runner: unknown job refused; 3.14e value list from the generator's own lists\n  ---\n  duration_ms: 579.671667\n  type: 'test'\n  ...\n# Subtest: U13 runner: frozen values reported by every job\nok 270 - U13 runner: frozen values reported by every job\n  ---\n  duration_ms: 2.221583\n  type: 'test'\n  ...\n1..270\n# tests 270\n# suites 0\n# pass 269\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 160561.526542\n"
+  },
+  {
+   "name": "cargo",
+   "command": "cargo test --manifest-path calc/Cargo.toml --release --locked --offline",
+   "returncode": 0,
+   "pass": 18,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 15.3,
+   "tail": null
+  },
+  {
+   "name": "pytest",
+   "command": "python -m pytest -p no:cacheprovider --junitxml=/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/.cache/tmp5n1sh8qc/pytest.xml tests/phase3",
+   "returncode": 0,
+   "pass": 223,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 12.3,
+   "tail": null
+  }
+ ],
+ "left_until_the_manifest": [
+  "3.8 the bot is tagged yardstick v1",
+  "3.8 the frozen bot makes no use of Smogon's calculator",
+  "3.8 the bot's choices match the C3 spec computed from the verified calculator (fixture positions)"
+ ],
+ "run": {
+  "run_seed": 6473970396100646916,
+  "seconds": 188.4
+ }
+}
