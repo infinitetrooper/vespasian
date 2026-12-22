@@ -244,7 +244,7 @@ def test_fixed_seeds_of_the_phase7_fast_tests_are_taken():
 def test_watched_check_reads_only_this_calls_progress_lines(tmp_path):
     """7.0c: progress.jsonl is appended to by every call into the same folder; an earlier call's lines for the same
     job (another run seed, long before) must not count as a gap in this call's watch. Phase 6 fixed this in 6.0c
-    (554d847); 7.0c had been copied before that fix (found when merging wip/phase-6 into wip/phase-7)."""
+    (ea26cb2); 7.0c had been copied before that fix (found when merging wip/phase-6 into wip/phase-7)."""
     from vespasian.verify import phase7
 
     p = phase7.Phase7(tmp_path, run_seed=111, formal=False)

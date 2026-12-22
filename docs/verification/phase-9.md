@@ -1,6 +1,6 @@
 # Phase 9 verification report: soak test and launch readiness
 
-**Status: the soak has run (2026-12-22, 8 hours); 9.5 and 9.10 are still open.** Design: [phase-9-design.md](phase-9-design.md).
+**Status: the soak has run (2026-12-22, 8 hours); 9.10 is still open.** Design: [phase-9-design.md](phase-9-design.md).
 
 ## What this phase is for (in plain English)
 
@@ -90,7 +90,7 @@ and the machine was running the combined bug hunt.
 | Attempt | Run seed | Started | Ended | Result | What failed | Fix |
 |---|---|---|---|---|---|---|
 | (stopped) | | 2026-12-22 | after 0.3 h | not judged | 160 decisions/s: the league trainer waited for its teams | `league/teamsupply.py`; decisions.md "Soak stopped at 0.3 h and started again" |
-| 1 | 3146055648706068208 | 2026-12-22 15:10 IST | 23:10 IST | all pass but 6.8, 6.13d, 7.8a (accepted by the user) and 9.5 (waits for 7.7d) | see the results | none needed |
+| 1 | 3146055648706068208 | 2026-12-22 15:10 IST | 23:10 IST | all pass but 6.8, 6.13d, 7.8a and 9.5 (accepted by the user) | see the results | none needed |
 
 ## Results (filled from runs/phase-9/verify.json)
 
@@ -100,7 +100,7 @@ and the machine was running the combined bug hunt.
 | 9.2 | pass | hour 2: 238.0 decisions/s (mark 214); last hour 241.1 (101% of hour 2, mark 85%); slowest hour 216.6 (mark 75%) |
 | 9.3 | pass | slope -97 MB/h (mark +50); peak 7.01 GB (mark 12); swap growth 481 MB (mark 1 GB); never critical |
 | 9.4 | pass | 480 readings, no gap; states nominal and fair; macOS reports no speed limit |
-| 9.5 | waits for 7.7d | 31.3 MB/h; 30 days 22.7 GB (mark 25) |
+| 9.5 | **fail, accepted by the user** | 30 days 22.7 GB (mark 25): holds. 31.3 MB/h against 7.7d's 1,730 MB/h (mark within 25%): fails; 7.7d's figure counts about 4 GB of test files |
 | 9.6 | pass | Node worker back in 2.2 s, 0 s lost; trainer back in 79.6 s, 533.9 s of work lost (mark 600), resumed at update 355; no version, gate-game or loss-step error |
 | 9.7 | pass | 3 checks with full records, V1 and V2 promoted; ratings 0, 725, 785 |
 | 9.8 | pass | 99.3% vs random over 1,000 games, trimmed (mark 70%), from the 8-hour checkpoint |

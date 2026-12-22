@@ -484,6 +484,45 @@ Commit 3b4b8bd, calculator build 731bab52. Not in this round: 7.3a-d, 7.7d, 7.8b
 | reg | | not in this round | | |
 | exit | | not in this round | | |
 
+### After the soak, on the code the real run uses (2026-12-23)
+
+Commit 68ccc7c, calculator build 731bab52; the whole of Phase 7. 7.3b and 7.3c failed the 60-second mark and were accepted by the user (docs/decisions.md). The run behind 7.7d, 7.8b and 7.8c was stopped by hand (SIGTERM) after 31 minutes: `--max-seconds` is only checked between gate checks, so it would have run into the check's own time limit; it had more than its 15 minutes. 7.7d's rate (1,730 MB/h) joins the soak copy's samples to a project folder about 4 GB larger with this round's test files, so it is not a training growth rate. `reg`: 1,519 Python and 571 Node tests passed, 1 skipped in each; cargo passed.
+
+| ID | Measured (short; full values in verify.json) | Result | Finished (UTC) | Run seed |
+|---|---|---|---|---|
+| 7.0a | {"job": "7.9-config", "template_frozen_equals_config": true, "refused_when_changed": {"format_id": true, "showdown_commit": true, "s0": true, "e0": true, "l0... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.0b | {"run_seed": 152042587073974921, "seeds": {"7.1": 809848906, "7.3": 60570014, "7.5": 543771754, "7.7a": 1125071459, "7.7a:run": 1125071462, "7.7bc": 12379621... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.0c | {"jobs": [{"name": "7.1", "started": 1797961848.974158, "ended": 1797961881.3296561, "seconds": 32.36}, {"name": "7.3", "started": 1797961881.676747, "ended"... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.1a | {"job": "7.1", "trials": 20, "valid_after_kill": 20, "share": 1.0, "rows": [{"begun": 4, "latest": {"seq": 3, "sha256": "2326c85a59399fbe40074c1a7f4246a3c30c... | pass | 2026-12-22 17:51 | 152042587073974921 |
+| 7.1b | {"job": "7.1", "ok": true, "problems": [], "valid": [11, 7, 6], "numbers": [1, 2, 3, 4, 5, 6, 7, 10, 11], "threshold": {"keep": 3}} | pass | 2026-12-22 17:51 | 152042587073974921 |
+| 7.2a | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 17:51 | 152042587073974921 |
+| 7.2b | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 17:51 | 152042587073974921 |
+| 7.2c | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 17:51 | 152042587073974921 |
+| 7.2d | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 17:51 | 152042587073974921 |
+| 7.3a | {"job": "7.3", "trials": [{"ok": true, "recovery_s": 31.175561292096972, "killed_pid": 77996, "session_before": "1797961883.318091-77271", "session_after": "... | pass | 2026-12-22 19:24 | 152042587073974921 |
+| 7.3b | {"job": "7.3", "trials": [{"ok": true, "recovery_s": 72.02220579097047, "killed_pid": 83196, "session_before": "1797963217.711105-83196", "session_after": "1... | fail, accepted by the user | 2026-12-22 19:24 | 152042587073974921 |
+| 7.3c | {"job": "7.3", "trials": [{"ok": true, "recovery_s": 74.84247566619888, "killed_pid": 89332, "session_before": "1797964682.317178-89323", "session_after": "1... | fail, accepted by the user | 2026-12-22 19:24 | 152042587073974921 |
+| 7.3d | {"job": "7.3", "trials": [{"ok": true, "recovery_s": 21.087431750260293, "killed_pid": 95675, "session_before": "1797966191.217169-95675", "session_after": "... | pass | 2026-12-22 19:24 | 152042587073974921 |
+| 7.4a | {"job": "7.4", "restart_waits_s": [5, 10, 20, 40], "expected": [5, 10, 20, 40], "waited_for_real": true, "seconds": 76.38, "exit_code": 5, "crash_loop_alerts... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.4b | {"job": "7.4", "restart_waits_s": [5, 10, 20, 40], "expected": [5, 10, 20, 40], "waited_for_real": true, "seconds": 76.38, "exit_code": 5, "crash_loop_alerts... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.5a | {"job": "7.5a", "cases": {"throughput_drop": {"exit": 0, "want_exit": 0, "alerts": 1, "stop_flag": [false], "in_status": true, "ok": true}, "draw_rate": {"ex... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.5b | {"hits": [], "scope": ["vespasian", "engine/src", "engine/tools", "calc/*/src", "encoder", "tools"], "categories": ["keep_awake", "notification", "backup"]} | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.6 | {"job": "7.6", "alerts": {"drop_40pct_16min": ["throughput_drop"], "exactly_half_20min": [], "drop_14min": [], "before_norm": [], "paused_minutes": []}, "exp... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.7a | {"job": "7.7a", "exit": 0, "checks": 50, "versions": 11, "best": 10, "deleted": ["checks/check-0003.pt", "gamelogs/gate/check-0001/game-0020.log", "gamelogs/... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.7b | {"job": "7.7bc", "exit": 3, "alerts": 1, "paused_at_check": 5, "restart_while_over": 3, "files_unchanged_by_refused_restart": true, "resumed_from_seq": 17, "... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.7c | {"job": "7.7bc", "exit": 3, "alerts": 1, "paused_at_check": 5, "restart_while_over": 3, "files_unchanged_by_refused_restart": true, "resumed_from_seq": 17, "... | pass | 2026-12-22 19:26 | 152042587073974921 |
+| 7.7d | {"job": "7.8", "growth": {"bytes_per_hour": 1729999918.1374357, "days_to_cap": 0.9833142230230966, "start_bytes": 4398325760.0, "end_bytes": 9172795392.0, "t... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.8a | {"pointer": "judged on the Phase 9 8-hour soak in the final configuration: `python -m vespasian.verify phase-9`, runs/phase-9/verify.json and docs/verificati... | judged in phase-9 | 2026-12-22 17:50 | 152042587073974921 |
+| 7.8b | {"job": "7.8", "lines": 12, "widest": 100, "missing": [], "screen": ["Run /Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8/runs/phase-7/jobs/7.8/run... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.8c | {"job": "7.8", "start_record": {"frozen": {"draw_value": 0.5, "e0": 651.6, "f": 800, "format_id": "gen9championsvgc2026regmd", "l0": 651.9, "operating_point"... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.9a | {"config": {"pass": true, "settings": 57, "settings_not_in_hash": [], "locks_not_in_hash": [], "same_in_fresh_process": true, "project_hash": "807c1a555a395b... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.9b | {"config": {"pass": true, "refused_naming_both": true, "segments": [{"config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "n": ... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.10 | {"plist": "/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8/tools/launchd/com.vespasian.supervisor.plist", "lint": "/Users/akhilvarma/Developer/vesp... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.11a | {"caching": "off", "audit": {"caching": "off", "audit": "off", "audited": 0, "differences": 0, "cache_code_files": [], "loaded_cache_modules": []}, "caching_... | pass | 2026-12-22 19:58 | 152042587073974921 |
+| 7.11b | {"reason": "caching is off (Phase 3, check 3.18: not needed), so there are no cached facts to audit"} | not applicable | 2026-12-22 19:58 | 152042587073974921 |
+| 7.11c | {"reason": "caching is off (Phase 3, check 3.18: not needed), so there is no cache difference to plant"} | not applicable | 2026-12-22 19:58 | 152042587073974921 |
+| reg | {"seconds": 1180.16, "target_s": 300, "suites": [{"name": "pytest", "passed": true, "seconds": 1026.53, "summary": "1519 passed, 1 skipped, 1 warning in 1025... | pass | 2026-12-22 20:17 | 152042587073974921 |
+
 ## Exit criteria, cleanup and named exceptions
 
 - **Exit:** every row of "Every check" passes in the formal run (7.8a as its 15-minute proof run), except the rows marked n/a below, the whole fast suite passes, and `verify phase-7 --exit-check` finds `runs/phase-7/` gone, `git status` clean and none of Phase 7's recorded processes alive.

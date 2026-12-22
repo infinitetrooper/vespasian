@@ -1,5 +1,5 @@
 """The answer key for FullNet's speed-ups: the forward code of vespasian/model5/net.py as it was before them (commit
-c020ee4, net.py last changed in 1f25f98), copied verbatim and run on the SAME module instances (same parameters).
+84b4289, net.py last changed in 39b7f47), copied verbatim and run on the SAME module instances (same parameters).
 
     reference_forward(net, batch, predict=True) -> NetOut5     what FullNet.forward computed before the speed-ups
     reference_trunk(net, batch) -> dict                        what FullNet.trunk computed

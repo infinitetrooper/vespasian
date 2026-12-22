@@ -1,8 +1,20 @@
 # Launch readiness
 
-**Status: drafted, nothing ticked yet.** Every box is ticked only from a formal result, with the link to it. Drafted on
-2026-12-21 while Phase 9 was built alongside the combined hunt (user decision 2026-12-21, "draft reports as results
-land"). **The workflow stops here. Launching the final run is the user's step.**
+**Status (2026-12-23): ready for the user to launch, with the exceptions below.** The boxes further down were not ticked
+one by one; the evidence is in each phase report.
+
+| Phase | Result on the final code |
+|---|---|
+| 5 | 5.3a-c passed on the soak; 5.5, 5.10, 5.11 (K = 196) and 5.14 passed |
+| 6 | 37 of 37 passed |
+| 7 | passed, but for 7.3b and 7.3c; the whole fast suite passed |
+| 9 | the 8-hour soak passed, but for 6.8, 6.13d, 7.8a and 9.5 |
+
+**Accepted by the user, not passed:** 6.8 and 6.13d (two promotions, not three), 7.8a (log coverage 36 s short), 7.3b and
+7.3c (recovery 71-79 s, mark 60 s), 9.5 (comparison with Phase 7's disk rate). **Skipped by the user:** 3.7, 4.16, 6.9
+(speed tests), Phase 8's formal call. Reasons: [decisions.md](../decisions.md), rows of 2026-12-22 and 2026-12-23.
+
+**The workflow stops here. Launching the final run is the user's step.**
 
 ## Commands (the final run)
 
@@ -15,8 +27,7 @@ python -m vespasian.ops.supervisor runs/final # resume a stopped run from its ne
 ```
 
 Final configuration: [config/final-run-config.json](../../config/final-run-config.json) and its hash
-[config/final-run-config.hash.json](../../config/final-run-config.hash.json) (draft until 9.10: run seed, K, PPO set,
-encoder build unconfirmed).
+[config/final-run-config.hash.json](../../config/final-run-config.hash.json) (final, K = 196).
 
 ## Checklist
 
