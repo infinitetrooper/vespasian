@@ -1,0 +1,31 @@
+{
+ "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "finished": "2026-12-22T07:59:58+00:00",
+ "listed": [
+  {
+   "file": "engine/test/calc_bot.test.js",
+   "name": "3.8 the bot is tagged yardstick v1"
+  },
+  {
+   "file": "engine/test/calc_bot.test.js",
+   "name": "3.8 the frozen bot makes no use of Smogon's calculator"
+  },
+  {
+   "file": "engine/test/calc_bot.test.js",
+   "name": "3.8 the bot's choices match the C3 spec computed from the verified calculator (fixture positions)"
+  }
+ ],
+ "command": "node --test --test-reporter=tap --test-name-pattern=^3\\.8  engine/test/calc_bot.test.js",
+ "returncode": 0,
+ "tests": 3,
+ "pass": 3,
+ "fail": 0,
+ "passed": [
+  "3.8 the bot is tagged yardstick v1",
+  "3.8 the frozen bot makes no use of Smogon's calculator",
+  "3.8 the bot's choices match the C3 spec computed from the verified calculator (fixture positions)"
+ ],
+ "failed": [],
+ "ok": true,
+ "tail": null
+}

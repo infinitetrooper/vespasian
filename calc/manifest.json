@@ -32,7 +32,341 @@
   "sim/pokemon.ts": "d94a6fdee0990f49f800fdf7320e17ea3aeb5c1cd0fff6133fe10ed3077504aa",
   "sim/side.ts": "56c7a29703644d080e25267a71e75a926dc63259138d9484d99385e9865f3b72"
  },
- "build_hash": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
- "verify_run_seed": 7124179905875002433,
- "written": "2026-12-20T14:32:47+00:00"
+ "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "verify_run_seed": null,
+ "written": "2026-12-22T07:59:54+00:00",
+ "focused_recheck": {
+  "basis": "focused re-check, user decision 2026-12-22",
+  "previous_build": "0b970865ed1f662362bca15063f6ad9be261ffa5317145e17bbf8c70477e3f52",
+  "previous_verify_run_seed": 7124179905875002433,
+  "reviewed": {
+   "commit": "9a60ccf09907e1d5c26447af66715ae9dd9b00cd",
+   "calc_source_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+  },
+  "record": {
+   "path": "docs/verification/phase-3-focused-recheck-2026-12-22/record.json",
+   "sha256": "55566631c2b3fd5cb75eb3a545806d0f03c018e6da2beef4a24addc75305e0f0"
+  },
+  "evidence": [
+   {
+    "check": "electroshot",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-3.json",
+    "sha256": "81405a41ec7cd625bb2e2da9917f4d84af9a8c6ba1318880dcc56a76bc7d3f35"
+   },
+   {
+    "check": "electroshot-control",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-3.json",
+    "sha256": "c264bba9487558575ca324fdf834b19990c6d9469cbdf5704cf7fa699297727c"
+   },
+   {
+    "check": "charged-legal",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-3.json",
+    "sha256": "e31bb619235313c097f8ef47de4dfd449ab6b680e8d1e0f8bf69cf54aa86331c"
+   },
+   {
+    "check": "charged-legal-control",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-3.json",
+    "sha256": "f87d6328ead1aa4fcd4cc24692661b1a32225335cd9a9bd97dccab9b33046b39"
+   },
+   {
+    "check": "charged-given",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-3.json",
+    "sha256": "5fafbfdbc60b905bd0d7fd1d5123d72945263dc80bf706d669139b46ef997fe1"
+   },
+   {
+    "check": "charged-given-control",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-3.json",
+    "sha256": "a3205289470b4bb5834875724de34ad2bcc13a534cb88c20d8465c3cf1a45c00"
+   },
+   {
+    "check": "calc-fast-tests",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-3.json",
+    "sha256": "411118eb1ea913b75826a906f0be75707d4b6deac8c29f5824332c2f0f2244c4"
+   },
+   {
+    "check": "3.1c",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/3.1c-2.json",
+    "sha256": "cb96ea5ef2f5bfc6d86c51676bf7754aa43119b05ba511413eafde84c478751a"
+   },
+   {
+    "check": "4.20",
+    "path": "docs/verification/phase-3-focused-recheck-2026-12-22/4.20-2.json",
+    "sha256": "661fcf753814dba54aa5b2075d28b56ad5549916c8fc0a4acd0d41161297a31e"
+   }
+  ],
+  "earlier_attempts": [
+   {
+    "check": "electroshot",
+    "n": 1,
+    "seed": 757146613,
+    "started": "2026-12-22T05:36:13+00:00",
+    "finished": "2026-12-22T05:37:34+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-1.json",
+     "sha256": "7a2e77d078d4e15d40e405b272bee3d0b7e2eeed0c8bc1fa3d2520fdd56f4d65"
+    }
+   },
+   {
+    "check": "electroshot",
+    "n": 2,
+    "seed": 1405901950,
+    "started": "2026-12-22T07:17:12+00:00",
+    "finished": "2026-12-22T07:18:58+00:00",
+    "classifications": [
+     {
+      "class": "invalid_test",
+      "reason": "Replayed the same seed (1405901950) with 9a60ccf's harness on the same build 731bab52526f: the same 825 games and the same hits, 7 errors before and 0 after, all 7 now judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+      "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+      "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+      "at": "2026-12-22T07:38:13+00:00"
+     }
+    ],
+    "wrong_values": false,
+    "status": "fail",
+    "reason": "the narrowing ruled out the truth 0 times, 7 errors",
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-2.json",
+     "sha256": "001370af3e7f6aabbd26deea5e941e5efabbde7d3268c7a2d029888b1a52732a"
+    }
+   },
+   {
+    "check": "electroshot-control",
+    "n": 1,
+    "seed": 939252830,
+    "started": "2026-12-22T05:36:13+00:00",
+    "finished": "2026-12-22T05:36:21+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-1.json",
+     "sha256": "ad6a9ffdd8f03f4bf867e371195aed5765cc575e639e067904c7bb8f34b714fc"
+    }
+   },
+   {
+    "check": "electroshot-control",
+    "n": 2,
+    "seed": 21394013,
+    "started": "2026-12-22T07:17:12+00:00",
+    "finished": "2026-12-22T07:17:22+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/electroshot-control-2.json",
+     "sha256": "4bb342dbea70c57d39ce10f77978e6ac54942b5ea2af9a7c01798e5ec204b055"
+    }
+   },
+   {
+    "check": "charged-legal",
+    "n": 1,
+    "seed": 1974416463,
+    "started": "2026-12-22T05:36:13+00:00",
+    "finished": "2026-12-22T05:40:26+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-1.json",
+     "sha256": "0040bf789d4e56e36dfce8cc80356a0cc3c4e6bf57d71418536e6bf3da133cf3"
+    }
+   },
+   {
+    "check": "charged-legal",
+    "n": 2,
+    "seed": 1447804290,
+    "started": "2026-12-22T07:17:12+00:00",
+    "finished": "2026-12-22T07:24:19+00:00",
+    "classifications": [
+     {
+      "class": "invalid_test",
+      "reason": "Replayed the same seed (1447804290) with 9a60ccf's harness on the same build 731bab52526f: the same 2,036 games and the same hits, 6 errors before and 0 after, 11 hits judged as the identified Illusion user. No hit was outside the calculator's values and no truth was ruled out in either run. The errors were a disagreement between the harness and the state reader about which Pokemon stood there; the state reader was right.",
+      "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+      "test_fault": "calc_narrow.js took every Pokemon still under Illusion as the one it is shown as, although the player's input rightly names the Illusion user once an attack has knocked out the real one of two same-named Pokemon (fixed in 9a60ccf)",
+      "at": "2026-12-22T07:38:14+00:00"
+     }
+    ],
+    "wrong_values": false,
+    "status": "fail",
+    "reason": "the narrowing ruled out the truth 0 times, 6 errors",
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-2.json",
+     "sha256": "d68c45ef1714094e701c3a4ec174b277e6098f2245bc8614b35c3dcd0655fa2d"
+    }
+   },
+   {
+    "check": "charged-legal-control",
+    "n": 1,
+    "seed": 76244162,
+    "started": "2026-12-22T05:36:21+00:00",
+    "finished": "2026-12-22T05:36:39+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-1.json",
+     "sha256": "66afe1473f83b93ffe3cc3521c3aa859ccf12ae2c7bb9eeaca5eb60e528be47a"
+    }
+   },
+   {
+    "check": "charged-legal-control",
+    "n": 2,
+    "seed": 3937973343,
+    "started": "2026-12-22T07:17:22+00:00",
+    "finished": "2026-12-22T07:17:44+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-legal-control-2.json",
+     "sha256": "e844a967fe6f12f50d748f8657005fe0b7ac43a586fbbb90429993ed418a3ee2"
+    }
+   },
+   {
+    "check": "charged-given",
+    "n": 1,
+    "seed": 4119191114,
+    "started": "2026-12-22T05:36:13+00:00",
+    "finished": "2026-12-22T05:38:14+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-1.json",
+     "sha256": "0a1d52001bc33a9a06ddaaf2d9c261f6f0397ec1af6b9aafea43d256984248be"
+    }
+   },
+   {
+    "check": "charged-given",
+    "n": 2,
+    "seed": 2120306024,
+    "started": "2026-12-22T07:17:12+00:00",
+    "finished": "2026-12-22T07:20:09+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-2.json",
+     "sha256": "280e348607ed4af6ca586f25fe6cc6626f828dfe494ef1fbdddf99d46a969bc1"
+    }
+   },
+   {
+    "check": "charged-given-control",
+    "n": 1,
+    "seed": 3577480585,
+    "started": "2026-12-22T05:36:39+00:00",
+    "finished": "2026-12-22T05:36:59+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-1.json",
+     "sha256": "4cc3f0402661f9e57013fca1a9c98f246b1d97dfcf6aa075e32b8fa53bd42b94"
+    }
+   },
+   {
+    "check": "charged-given-control",
+    "n": 2,
+    "seed": 3606925035,
+    "started": "2026-12-22T07:17:44+00:00",
+    "finished": "2026-12-22T07:18:07+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/charged-given-control-2.json",
+     "sha256": "338b451bea26af04e5fb19b93f1358847a074a9e6458001d9b25469635b0f89e"
+    }
+   },
+   {
+    "check": "calc-fast-tests",
+    "n": 1,
+    "seed": null,
+    "started": "2026-12-22T05:40:43+00:00",
+    "finished": "2026-12-22T05:43:20+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-1.json",
+     "sha256": "f65b0330961e90e34789dfdd5b09e6f92fb6564b331b859d478aff14984556b6"
+    }
+   },
+   {
+    "check": "calc-fast-tests",
+    "n": 2,
+    "seed": null,
+    "started": "2026-12-22T07:42:09+00:00",
+    "finished": "2026-12-22T07:45:17+00:00",
+    "classifications": [
+     {
+      "class": "invalid_test",
+      "reason": "One test failed of 270 Node tests; cargo and pytest passed. calc_r2_causes, 'cause 3 (real game)', seed 2952512504 game cg36, wanted both opponent slots to name Alakazam on turn 6. The player's own log shows otherwise: on turn 5 the Alakazam in p2b was knocked out by its partner's Bitter Malice (an untagged '-damage 0 fnt', then '|faint|', no '|replace|'). An attack's hit always ends Illusion, so p2b was the real one and the Alakazam still standing in p2a is Zoroark-Hisui; the battle itself agrees. state.js is right. eff59ea updates the expectation, checks it against the battle, keeps the test's original point (the hit is not computed under a possible disguise) and adds a built case where the disguise holds and both slots still name the imitated Pokemon. Both tests pass.",
+      "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the reader or the test)",
+      "test_fault": "the test expected the reading from before the user-approved Illusion rule of 2026-12-22 (fixed in eff59ea)",
+      "at": "2026-12-22T07:51:12+00:00"
+     }
+    ],
+    "wrong_values": false,
+    "status": "fail",
+    "reason": "the node tests: exit 1, 269 passed, 1 failed",
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-2.json",
+     "sha256": "24f27333922ae0c608434941c9215cad0b2e15af69b5b30aa2a8c33d17c0ac38"
+    }
+   },
+   {
+    "check": "3.1c",
+    "n": 1,
+    "seed": null,
+    "started": "2026-12-22T05:36:59+00:00",
+    "finished": "2026-12-22T05:37:00+00:00",
+    "classifications": [],
+    "wrong_values": false,
+    "status": "pass",
+    "reason": null,
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/3.1c-1.json",
+     "sha256": "e1e381d00bed9f1ab1ab182265534faa4163a5803dcfddd800ba8b1cef181b7b"
+    }
+   },
+   {
+    "check": "4.20",
+    "n": 1,
+    "seed": 916828096530957724,
+    "started": "2026-12-22T05:51:41+00:00",
+    "finished": "2026-12-22T05:51:41+00:00",
+    "classifications": [
+     {
+      "class": "invalid_test",
+      "reason": "Replayed shard 10 (seed 2918804479) on build 731bab52526f and reproduced the failure: game cn2918804479-36 turn 4, Maushold's Population Bomb into Pyroar behind a Substitute with 36 HP. The first hit was critical (37 to 45) and broke the Substitute; the second, not critical, took 28 HP. The calculator's values for the true spread equal Showdown's own for hits 1 to 4, and all six full hits after the Substitute (28, 25, 28, 25, 30, 25) are in its non-critical list 25 to 30, so the calculator was right. The log reader read the 28 as a critical hit and ruled out the true spread. The product shared this fault: calc/ingame.js (training) and bot/protocol_narrowing.js (the Showdown bot) read the log the same way; commit 95f97c0 fixes it there too. With it the same replay rules out nothing and skips this hit for both players.",
+      "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the harness or the fix)",
+      "test_fault": "calc_narrow.js _hits gave the critical hit that a Substitute absorbed to the next hit of the same multi-hit move, whose HP line is the first one shown (fixed in 95f97c0)",
+      "at": "2026-12-22T06:06:48+00:00"
+     }
+    ],
+    "wrong_values": true,
+    "status": "fail",
+    "reason": "formal True, status 'fail'",
+    "evidence": {
+     "path": "docs/verification/phase-3-focused-recheck-2026-12-22/4.20-1.json",
+     "sha256": "64a0bd351b81e821b65180efb0aaf30aa391f5704c641f40d50c9c5d7a5df93f"
+    }
+   }
+  ]
+ }
 }
