@@ -319,6 +319,14 @@ class History {
 			const key = this.keyOf(p);
 			if (key) this.leave(key, true);
 			if (p && p.pos !== null && this.active[p.side][p.pos] === key) this.active[p.side][p.pos] = null;
+			// Illusion: two Pokémon were shown under this name and one fainted unrevealed; the one still standing (a shadow
+			// record in the other slot) is the live Pokémon of that name. A new stay: timers the fainted one set stay its own
+			const other = p && p.pos !== null ? this.active[p.side][1 - p.pos] : null;
+			if (key && other && other !== key && other.split('#')[0] === key) {
+				const m = this.mon(key);
+				m.stint = (m.stint || 0) + 1;
+				this.rename(other, key, 1 - p.pos, p.side);
+			}
 			return;
 		}
 		case 'move': return this.onMove(parts);

@@ -327,6 +327,85 @@ test('Illusion disguise leaves unrevealed while the teammate it copied is in the
 		'the switch order does not change the snapshot');
 });
 
+// A disguised Pokémon can faint unrevealed: a damaging hit breaks Illusion, but Memento, Curse, burn, recoil and the
+// like do not, and end with "|faint|p2a: <copied name>" and no |replace| (Showdown writes the faint line before it drops the
+// disguise). The user's rule: treat it as what is shown, so the one still standing is the live Pokémon of that name.
+function illusionFaintGame(choices) {
+	const fs = require('node:fs');
+	const path = require('node:path');
+	const {Teams} = require('pokemon-showdown');
+	const {Game} = require('../src/game');
+	const sc = JSON.parse(fs.readFileSync(path.join(__dirname, '../../tests/phase4/positions/history/illusion-opp-revealed.json'), 'utf8'));
+	// p2 leads Zoroark-Hisui (disguised as Sinistcha, its 4th) and Garchomp; Zoroark-Hisui knows Memento
+	const zoroark = sc.teams.p1.replace('- Hyper Voice', '- Memento');
+	const g = new Game({gameId: 'illusion-faint', seed: sc.seed, teams: {p1: Teams.import(sc.teams.p2), p2: Teams.import(zoroark)}});
+	for (const [side, choice] of [['p1', 'team 1234'], ['p2', 'team 1234'], ...choices]) {
+		const r = g.choose(side, choice);
+		assert.ok(r.ok, `${side} ${choice}: ${r.message || r.kind}`);
+	}
+	const lines = g.viewLines('p1', 0);
+	assert.ok(lines.includes('|faint|p2a: Sinistcha'), 'Zoroark-Hisui faints under the name it was shown as');
+	assert.ok(!lines.some(l => l.startsWith('|replace|')), 'and is never revealed');
+	return lines;
+}
+
+test('Illusion disguise faints unrevealed while the teammate it copied is in the other slot: the one standing is live under the name', () => {
+	const {History} = require('../src/obs4/history');
+	const lines = illusionFaintGame([['p1', 'move protect, move protect'], ['p2', 'move protect, switch 4'],
+		['p1', 'move tailwind, move trickroom'], ['p2', 'move memento 2, move nightshade 1'], ['p2', 'switch 3']]);
+	for (const rules of ['open', 'closed']) {
+		const h = new History('p1', {rules});
+		h.update(lines);
+		const s = h.snapshot();
+		assert.equal(s.mons['opp:sinistcha'].active, true, rules);
+		assert.equal(s.mons['opp:sinistcha'].lastMove, 'nightshade');
+		assert.equal(s.mons['opp:sinistcha'].firstTurn, false);
+		assert.equal(s.mons['opp:zoroark'].active, false, 'nothing tells the player it was Zoroark-Hisui');
+		assert.equal(s.mons['opp:zoroark'].lastMove, '');
+		assert.deepEqual([...h.mons.keys()].filter(k => k.includes('#')), [], 'no shadow record left');
+		assert.deepEqual([s.last[0].actions.opp.a.actor, s.last[0].actions.opp.a.move], ['opp:sinistcha', 'memento']);
+		assert.deepEqual([s.last[0].actions.opp.b.actor, s.last[0].actions.opp.b.move], ['opp:sinistcha', 'nightshade']);
+	}
+});
+
+test('Illusion disguise faints unrevealed, then the teammate it copied comes in: it is live under its own name', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(illusionFaintGame([['p1', 'move protect, move trickroom'], ['p2', 'move memento 2, move protect'],
+		['p2', 'switch 4'], ['p1', 'move tailwind, move protect'], ['p2', 'move nightshade 1, move protect']]));
+	const s = h.snapshot();
+	assert.equal(s.mons['opp:sinistcha'].active, true);
+	assert.equal(s.mons['opp:sinistcha'].lastMove, 'nightshade');
+	assert.equal(s.mons['opp:zoroark'].active, false);
+});
+
+// The same shown lines with the roles the other way round (the real Torkoal faints, the disguise stands), then a reveal:
+// the counters go to Zoroark, and the sun the fainted Torkoal set stays its own (Heat Rock, 8 turns).
+test('one of two same-named Pokémon faints, then the other is revealed: its counters move, the fainted one\'s weather does not', () => {
+	const {History} = require('../src/obs4/history');
+	const h = new History('p1');
+	h.update(['|showteam|p2|Torkoal||heatrock|drought|protect||||||50|]Zoroark-Hisui||focussash|illusion|shadowball||||||50|',
+		'|switch|p1a: Mamoswine|Mamoswine, L50, F|217/217', '|switch|p1b: Baxcalibur|Baxcalibur, L50, F|192/192',
+		'|switch|p2a: Torkoal|Torkoal, L50, M|100/100', '|switch|p2b: Pyroar|Pyroar, L50, F|100/100',
+		'|-weather|SunnyDay|[from] ability: Drought|[of] p2a: Torkoal', '|turn|1', '|',
+		'|switch|p2b: Torkoal|Torkoal, L50, M|100/100', '|move|p1a: Mamoswine|Earthquake|p2a: Torkoal',
+		'|-damage|p2a: Torkoal|0 fnt', '|faint|p2a: Torkoal', '|', '|upkeep',
+		'|switch|p2a: Pyroar|Pyroar, L50, F|100/100', '|turn|2', '|', '|move|p2b: Torkoal|Shadow Ball|p1a: Mamoswine',
+		'|-damage|p1a: Mamoswine|100/217']);
+	let s = h.snapshot();
+	assert.equal(s.mons['opp:torkoal'].active, true, 'as shown');
+	assert.equal(s.mons['opp:torkoal'].lastMove, 'shadowball');
+	assert.deepEqual([s.field.weather.known, s.field.weather.turnsLeft], [true, 7]);
+	h.update(['|move|p1b: Baxcalibur|Icicle Crash|p2b: Torkoal', '|-damage|p2b: Torkoal|40/100',
+		'|replace|p2b: Zoroark|Zoroark-Hisui, L50, M', '|-end|p2b: Zoroark|Illusion', '|', '|upkeep', '|turn|3']);
+	s = h.snapshot();
+	assert.equal(s.mons['opp:zoroark'].active, true);
+	assert.equal(s.mons['opp:zoroark'].lastMove, 'shadowball');
+	assert.equal(s.mons['opp:torkoal'].active, false);
+	assert.equal(s.mons['opp:torkoal'].lastMove, '');
+	assert.deepEqual([s.field.weather.known, s.field.weather.turnsLeft], [true, 6]);
+});
+
 test('a choice lock on Transform ends once the Pokémon has transformed', () => {
 	const {History} = require('../src/obs4/history');
 	const h = new History('p1');
