@@ -40,6 +40,7 @@ const {Dex} = require('pokemon-showdown/dist/sim/dex');
 const {Teams} = require('pokemon-showdown/dist/sim/teams');
 
 const {DirectHits} = require('../direct_hits');
+const {holderIn} = require('./revealed');
 
 const DEX = Dex.mod('champions');
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -764,11 +765,12 @@ class History {
 		else this.ctx.A.damage.push({target, pct});
 	}
 
-	/** A [from] item: tag names an item its holder (the [of] Pokémon if given, else the line's) holds. */
+	/** A [from] item: tag names an item its holder (revealed.js holderIn) holds. */
 	itemTag(parts, start) {
 		const tags = tagsOf(parts, start);
 		if (typeof tags.from !== 'string' || !tags.from.startsWith('item: ')) return;
-		const key = tags.of ? this.keyOf(tags.of) : this.keyOf(parts[1]);
+		const who = holderIn(parts[0], {kind: 'item', name: tags.from.slice(6)}, !!tags.of);
+		const key = this.keyOf(who === 'of' ? tags.of : parts[1]);
 		if (key) this.revealItem(this.mon(key), toID(tags.from.slice(6)));
 	}
 

@@ -215,3 +215,17 @@ test('random games with an Illusion user: every reader agrees with the simulator
 	assert.equal(r.unrevealedHits, 0, 'every hit on a disguised Pokémon ended its Illusion');
 	assert.ok(r.reveals >= 10 && r.compared >= 3000, JSON.stringify(r));
 });
+
+test('the 3.15a checker asserts that a Pokémon the lines say is the Illusion user really is', () => {
+	const {g} = play({order: '1234', edits1: [['- Extreme Speed', '- Brave Bird']], edits2: [['- Hyper Voice', '- Nasty Plot']],
+		choices: [['p1', 'move protect, switch 3'], ['p2', 'move protect, switch 4'],
+			['p1', 'move protect, move bravebird 2'], ['p2', 'move nastyplot, move nightshade 1'], ['p2', 'switch 3']]});
+	const input = readState(g.battle, 'p1');
+	const told = () => compareInputToBattle(input, g.battle, 'p1').mismatches.filter(m => /told/.test(m.path)).length;
+	assert.equal(told(), 0);
+	const z = g.battle.p2.active[0];
+	const real = z.set;
+	z.set = g.battle.p2.pokemon.find(p => p.name === 'Garchomp').set; // planted: it is somebody else
+	assert.equal(told(), 1);
+	z.set = real;
+});

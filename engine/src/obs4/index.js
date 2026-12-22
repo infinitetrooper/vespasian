@@ -82,7 +82,7 @@ class Observer4 {
 		this.foe = side === 'p1' ? 'p2' : 'p1';
 		this.rules = rules;
 		this.t = new Tracker(side);
-		this.rev = new Revealed(this.t);
+		this.rev = new Revealed(this.t, {closed: rules === 'closed'});
 		this.history = new History(side, {rules});
 		this.teamSize = {p1: null, p2: null};
 		this.layers = {p1: {}, p2: {}};

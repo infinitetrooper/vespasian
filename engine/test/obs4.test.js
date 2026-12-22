@@ -328,3 +328,37 @@ test('Illusion: the newcomer of two same-named Pokémon leaves again, then its r
 	assert.deepEqual(fainted('|faint|p2b: Pyroar'), ['Pyroar']);
 	assert.deepEqual(fainted('|faint|p2a: Torkoal'), ['Torkoal'], 'as shown');
 });
+
+test('Revealed: whose item or ability a [from] line with [of] shows', () => {
+	const {Observer4} = require('../src/obs4');
+	const sheet = 'Torkoal||heatrock|drought|protect||||||50|]Vaporeon||leftovers|waterabsorb|protect||||||50|';
+	const start = [`|showteam|p2|${sheet}`, '|showteam|p1|Mamoswine||shellbell|thickfat|earthquake||||||50|]Sneasler||lifeorb|poisontouch|protect||||||50|',
+		'|switch|p1a: Mamoswine|Mamoswine, L50, M|100/200', '|switch|p1b: Sneasler|Sneasler, L50, M|150/150',
+		'|switch|p2a: Torkoal|Torkoal, L50, M|100/100', '|switch|p2b: Vaporeon|Vaporeon, L50, M|50/100', '|turn|1'];
+	const shown = line => {
+		const ob = new Observer4('p1', {rules: 'closed'});
+		ob.update([...start, line]);
+		return ['p1', 'p2'].flatMap(s => ob.rev.forSheet(s).flatMap((e, k) => ['item', 'ability'].filter(f => e[f]).map(f => `${s}:${k} ${f}`)));
+	};
+	// the healed one holds it; [of] is the Pokémon it hit
+	assert.deepEqual(shown('|-heal|p1a: Mamoswine|120/200|[from] item: Shell Bell|[of] p2a: Torkoal'), ['p1:0 item']);
+	assert.deepEqual(shown('|-heal|p2b: Vaporeon|75/100|[from] ability: Water Absorb|[of] p1a: Mamoswine'), ['p2:1 ability']);
+	// [of] is the holder
+	assert.deepEqual(shown('|-damage|p1a: Mamoswine|80/200|[from] item: Rocky Helmet|[of] p2a: Torkoal').filter(x => x.startsWith('p1')), []);
+	assert.deepEqual(shown('|-status|p2a: Torkoal|psn|[from] ability: Poison Touch|[of] p1b: Sneasler'), ['p1:1 ability']);
+	assert.deepEqual(shown('|-heal|p1a: Mamoswine|120/200|[from] ability: Hospitality|[of] p1b: Sneasler'), ['p1:1 ability']);
+	// stolen: [of] is the victim, the thief is the subject
+	assert.deepEqual(shown('|-item|p1b: Sneasler|Heat Rock|[from] ability: Pickpocket|[of] p2a: Torkoal'), ['p1:1 item', 'p1:1 ability']);
+});
+
+test('closed sheets: an item seen on a disguised Pokémon is shown as seen until |replace| moves it to the Illusion user', () => {
+	const {Observer4} = require('../src/obs4');
+	const ob = new Observer4('p1', {rules: 'closed'});
+	ob.update(['|showteam|p2|Torkoal||heatrock|drought|protect||||||50|]Zoroark-Hisui||lifeorb|illusion|shadowball||||||50|',
+		'|switch|p2a: Torkoal|Torkoal, L50, M|100/100', '|turn|1', '|', '|move|p2a: Torkoal|Shadow Ball|p1a: X',
+		'|-damage|p2a: Torkoal|91/100|[from] item: Life Orb']);
+	const items = () => ob.observe({side: {pokemon: []}}, {facts: null}).opp.map(m => m.item);
+	assert.deepEqual(items(), ['lifeorb', null]);
+	ob.update(['|move|p1a: X|Surf|p2a: Torkoal', '|-damage|p2a: Torkoal|40/100', '|replace|p2a: Zoroark|Zoroark-Hisui, L50, M']);
+	assert.deepEqual(items(), [null, 'lifeorb']);
+});

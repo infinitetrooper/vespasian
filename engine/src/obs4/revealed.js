@@ -17,6 +17,7 @@
 // What is shown of an Illusion user under another's name counts for that name until the lines show it: at Illusion's end
 // (|replace|), or when a Pokémon shown fainting comes in alive, that stay's reveals leave the name's record (under closed
 // sheets they would show an item the player was never shown) and count for the Pokémon really there.
+// Known: under closed sheets a move the disguised one uses that is not on the shown Pokémon's sheet is left out.
 // Anything this file does not recognise reveals nothing (a missed reveal can only make the record lag; a wrong one
 // could leak an unrevealed detail under closed sheets, check 4.14).
 //
@@ -34,6 +35,19 @@ const DEX = Dex.mod('champions');
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const OWN_MOVE_SOURCES = new Set(['lockedmove', 'sleeptalk', 'instruct']);
 
+/**
+ * Whose item or ability a '[from] item: X' / '[from] ability: X' line shows: 'of' (the '[of]' Pokémon: Rocky Helmet, Rough
+ * Skin, Drizzle, Frisk, Hospitality), 'subject', or null (nobody's). In a '-heal' line '[of]' is the Pokémon that was
+ * hit (Shell Bell) or that attacked (Water Absorb), but for Hospitality, which heals its ally; in a stolen item's lines
+ * (Pickpocket, Magician) it is the victim.
+ */
+function holderIn(cmd, from, hasOf) {
+	if (!hasOf) return 'subject';
+	if (from.kind === 'ability' && /^(Pickpocket|Magician)$/.test(from.name)) return cmd === '-item' ? 'subject' : null;
+	if (cmd === '-heal' && !(from.kind === 'ability' && from.name === 'Hospitality')) return 'subject';
+	return 'of';
+}
+
 function fresh() {
 	return {item: false, ability: false, moves: new Set()};
 }
@@ -45,8 +59,9 @@ function effectOf(s) {
 }
 
 class Revealed {
-	constructor(tracker) {
+	constructor(tracker, {closed = false} = {}) {
 		this.t = tracker;
+		this.closed = closed;
 		this.rec = {p1: [], p2: []}; // by sheet index
 		this.stays = {}; // slot 'p2a' -> what was revealed in the stay there: {k, before, item, ability, moves}
 		this.fell = {}; // 'p2:<name>' -> the stay that ended with that name shown fainting
@@ -141,8 +156,13 @@ class Revealed {
 		const x = this._entryOf(ident);
 		const st = this._stay(ident);
 		if (st) st[kind] = true;
-		// an item named that is not this Pokémon's (an Illusion user's own) does not show this Pokémon's item
-		if (x && kind === 'item' && name && x.mon.item && toID(x.mon.item) !== toID(name)) return;
+		// an item named that is not this Pokémon's (an Illusion user's own) does not show this Pokémon's item. Closed sheets:
+		// the player sees that item on it, so it is shown (an unknown one would give the disguise away) until |replace|
+		if (x && kind === 'item' && name && x.mon.item && toID(x.mon.item) !== toID(name)) {
+			if (!this.closed) return;
+			x.mon.item = DEX.items.get(name).name || name;
+			x.mon.itemLine = true;
+		}
 		if (x) x.e[kind] = true;
 	}
 
@@ -204,8 +224,9 @@ class Revealed {
 			break;
 		}
 		if (from && (from.kind === 'item' || from.kind === 'ability') && cmd !== '-ability') {
-			const owner = tags.of !== undefined && tags.of !== '' ? tags.of : subject;
-			if (parseIdent(owner)) this._reveal(owner, from.kind, from.name);
+			const who = holderIn(cmd, from, tags.of !== undefined && tags.of !== '');
+			const owner = who === 'of' ? tags.of : who && subject;
+			if (owner && parseIdent(owner)) this._reveal(owner, from.kind, from.name);
 		}
 	}
 
@@ -223,4 +244,4 @@ class Revealed {
 	}
 }
 
-module.exports = {Revealed, effectOf};
+module.exports = {Revealed, effectOf, holderIn};

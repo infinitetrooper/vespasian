@@ -385,6 +385,12 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 		});
 		const active = bs.active.map(p => (p ? bs.team.indexOf(p.set) : null));
 		if (!own) {
+			// the lines said "this one is the Illusion user" (shown() above): the battle must agree
+			bs.active.forEach((p, i) => {
+				if (view.told.has(s + 'ab'[i]) && !(p && isIllusion(p.set))) {
+					mismatches.push({path: `sides.${s}.active[${i}] told to be the Illusion user`, input: true, battle: p && p.name});
+				}
+			});
 			// 8.4c decision: an Illusion user the view never named that fainted was shown as the Pokémon it imitated
 			// fainting (a '|faint|' line naming one whose Pokémon has not fainted): checked as a disguise below
 			const disguiseOf = p => (view.told.has(slotOf(p)) && p.isActive ? null : p.illusion || faintedAs.get(p) || null);
