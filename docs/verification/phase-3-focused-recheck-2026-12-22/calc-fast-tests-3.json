@@ -1,0 +1,49 @@
+{
+ "check": "calc-fast-tests",
+ "build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "build_after": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "suites": [
+  {
+   "name": "node",
+   "command": "node --test --test-concurrency=5 --test-reporter=tap --test-skip-pattern=^3\\.8  engine/test/calc_bench.test.js engine/test/calc_binding.test.js engine/test/calc_bot.test.js engine/test/calc_bot_harness.test.js engine/test/calc_buckets.test.js engine/test/calc_charged.test.js engine/test/calc_copies.test.js engine/test/calc_core.test.js engine/test/calc_coverage.test.js engine/test/calc_differential.test.js engine/test/calc_electroshot.test.js engine/test/calc_facts.test.js engine/test/calc_games.test.js engine/test/calc_gen.test.js engine/test/calc_hidden_leaks.test.js engine/test/calc_hunt2.test.js engine/test/calc_hunt3.test.js engine/test/calc_illusion_copies.test.js engine/test/calc_items.test.js engine/test/calc_merge.test.js engine/test/calc_merge2.test.js engine/test/calc_moves.test.js engine/test/calc_narrowing.test.js engine/test/calc_narrowing_drag.test.js engine/test/calc_narrowing_illusion.test.js engine/test/calc_narrowing_named.test.js engine/test/calc_narrowing_substitute.test.js engine/test/calc_planted.test.js engine/test/calc_purity.test.js engine/test/calc_r2_causes.test.js engine/test/calc_r4.test.js engine/test/calc_r5.test.js engine/test/calc_randomwalk.test.js engine/test/calc_reference.test.js engine/test/calc_rowfocus.test.js engine/test/calc_rustfacts.test.js engine/test/calc_scenarios.test.js engine/test/calc_speed.test.js engine/test/calc_speedwork.test.js engine/test/calc_state.test.js engine/test/calc_tiewalk.test.js engine/test/calc_unapproved_build.test.js engine/test/calc_verify.test.js",
+   "returncode": 0,
+   "pass": 271,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 275.4,
+   "tail": null
+  },
+  {
+   "name": "cargo",
+   "command": "cargo test --manifest-path calc/Cargo.toml --release --locked --offline",
+   "returncode": 0,
+   "pass": 18,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 1.1,
+   "tail": null
+  },
+  {
+   "name": "pytest",
+   "command": "python -m pytest -p no:cacheprovider --junitxml=/Users/akhilvarma/Developer/vespasian/.cache/worktrees/p8-electro/.cache/tmp0pwi4sz7/pytest.xml tests/phase3",
+   "returncode": 0,
+   "pass": 223,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 26.4,
+   "tail": null
+  }
+ ],
+ "left_until_the_manifest": [
+  "3.8 the bot is tagged yardstick v1",
+  "3.8 the frozen bot makes no use of Smogon's calculator",
+  "3.8 the bot's choices match the C3 spec computed from the verified calculator (fixture positions)"
+ ],
+ "run": {
+  "run_seed": 2107070805501487612,
+  "seconds": 303.3
+ }
+}

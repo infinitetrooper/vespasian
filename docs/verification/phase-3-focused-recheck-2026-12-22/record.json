@@ -9,8 +9,8 @@
   "calc_source_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
  },
  "build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
- "created": "2026-12-22T07:45:18+00:00",
- "ledger_sha256": "81662d643e908c86037717910a5f63604a0af29e2f3192d499f2d0075faf75ad",
+ "created": "2026-12-22T07:55:48+00:00",
+ "ledger_sha256": "4196e4a0d4e2842e34491fe5486c837293a97ec41de1e0bb14e6b709aacf4bd1",
  "checks": {
   "electroshot": {
    "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
@@ -324,8 +324,8 @@
   },
   "calc-fast-tests": {
    "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3)",
-   "status": "fail",
-   "reason": "the node tests: exit 1, 269 passed, 1 failed",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -346,13 +346,35 @@
      "seed": null,
      "started": "2026-12-22T07:42:09+00:00",
      "finished": "2026-12-22T07:45:17+00:00",
-     "classifications": [],
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "One test failed of 270 Node tests; cargo and pytest passed. calc_r2_causes, 'cause 3 (real game)', seed 2952512504 game cg36, wanted both opponent slots to name Alakazam on turn 6. The player's own log shows otherwise: on turn 5 the Alakazam in p2b was knocked out by its partner's Bitter Malice (an untagged '-damage 0 fnt', then '|faint|', no '|replace|'). An attack's hit always ends Illusion, so p2b was the real one and the Alakazam still standing in p2a is Zoroark-Hisui; the battle itself agrees. state.js is right. eff59ea updates the expectation, checks it against the battle, keeps the test's original point (the hit is not computed under a possible disguise) and adds a built case where the disguise holds and both slots still name the imitated Pokemon. Both tests pass.",
+       "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the reader or the test)",
+       "test_fault": "the test expected the reading from before the user-approved Illusion rule of 2026-12-22 (fixed in eff59ea)",
+       "at": "2026-12-22T07:51:12+00:00"
+      }
+     ],
      "wrong_values": false,
      "status": "fail",
      "reason": "the node tests: exit 1, 269 passed, 1 failed",
      "evidence": {
       "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-2.json",
       "sha256": "24f27333922ae0c608434941c9215cad0b2e15af69b5b30aa2a8c33d17c0ac38"
+     }
+    },
+    {
+     "n": 3,
+     "seed": null,
+     "started": "2026-12-22T07:50:45+00:00",
+     "finished": "2026-12-22T07:55:48+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-focused-recheck-2026-12-22/calc-fast-tests-3.json",
+      "sha256": "411118eb1ea913b75826a906f0be75707d4b6deac8c29f5824332c2f0f2244c4"
      }
     }
    ]
