@@ -71,7 +71,7 @@ const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
 // move targets that do not go through the per-target hit loop (no 'attacked by' record)
 const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
 // volatiles that end without a line: counted down at each turn's end as Showdown does (the rest end with a line)
-const SILENT_END = new Set(['stall', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
+const SILENT_END = new Set(['stall', 'allyswitch', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
 	'burningbulwark', 'obstruct', 'maxguard', 'endure', 'helpinghand', 'followme', 'ragepowder', 'roost', 'twoturnmove',
 	'mustrecharge', 'focuspunch', 'spotlight', 'powder', 'electrify', 'magiccoat', 'snatch', 'quash', 'instruct', 'grudge',
 	'rage']);
@@ -818,6 +818,11 @@ class ProtocolState {
 		if (ha) this.actedThisTurn.add(sb);
 		if (hb) this.actedThisTurn.add(sa);
 		for (const [m, pos] of [[ma, to], [mb, from]]) if (m) m.position = pos;
+		// the action being read stays its user's: the partner's own move comes from the slot the user left
+		for (const act of [this.act, ...this.actStack]) {
+			if (act && (act.slot === sa || act.slot === sb)) act.slot = act.slot === sa ? sb : sa;
+		}
+		if (tagsOf(p, 4).from === 'move: Ally Switch' && ma) ma.volatiles.set('allyswitch', vol('allyswitch')); // its counter
 	}
 
 	_detailschange(p) {
@@ -1369,6 +1374,10 @@ class ProtocolState {
 		case '-fail': {
 			const eff = String(p[3] || '');
 			if (a.stalling && this._isUser(p[2]) && this._othersPending()) a.mon.volatiles.delete('stall');
+			if (a.move === 'allyswitch' && this._isUser(p[2])) { // nobody to trade with: counted; its chance failed: cleared
+				if (eff === 'move: Ally Switch') a.mon.volatiles.set('allyswitch', vol('allyswitch'));
+				else a.mon.volatiles.delete('allyswitch');
+			}
 			const mv = moveData(a.move);
 			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4))) {
 				a.neutral = true; // the move's own TryMove check (Double Shock: null)

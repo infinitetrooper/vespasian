@@ -110,3 +110,12 @@ test('random games with a Baton Pass or Shed Tail user: both observers agree wit
 	assert.deepEqual([r.differ, r.examples], [0, []]);
 	assert.ok(r.passes.batonpass >= 3 && r.passes.shedtail >= 1, JSON.stringify(r.passes));
 });
+
+test('the bot\'s reader: after Ally Switch the partner\'s move in the traded slot is its own action; the move\'s own counter', () => {
+	// (play() compares the bot's input with the training path's at every decision, both sides)
+	const {g} = play({seed: 9104, edits1: [['- Aurora Veil', '- Ally Switch']], choices: [
+		['p1', 'move allyswitch, move nightshade 1'], ['p2', 'move dragonclaw 2, move lowkick 1'],
+		['p1', 'move nightshade 1, move allyswitch'], ['p2', 'move protect, move protect'],
+		['p1', 'move protect, move protect'], ['p2', 'move dragonclaw 1, move protect']]});
+	assert.ok(g.battle.log.filter(l => l.startsWith('|swap|')).length >= 1);
+});
