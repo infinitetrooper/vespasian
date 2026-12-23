@@ -422,3 +422,21 @@ test('chat cannot pass for the server: typed "forfeited." and "rejected open tea
 		assert.equal(game.forfeitBy, 'foe');
 	}
 });
+
+test('a team file may hold Showdown\'s export text or a packed team; both read the same', t => {
+	const {Teams} = require('pokemon-showdown');
+	const {readTeamFile, checkTeam} = require('../src/bot/team');
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p10team-'));
+	t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+	const file = JSON.parse(fs.readFileSync(path.join(__dirname, '../../data/archetype-teams.json'), 'utf8'));
+	const team = Teams.pack(file.teams[0].sets);
+	fs.writeFileSync(path.join(dir, 'packed.txt'), team + '\n');
+	fs.writeFileSync(path.join(dir, 'export.txt'), Teams.export(Teams.unpack(team)));
+	fs.writeFileSync(path.join(dir, 'junk.txt'), '\n');
+	const names = x => Teams.unpack(x).map(p => [p.species || p.name, p.item, p.ability, p.nature, p.moves.map(m => m.toLowerCase().replace(/[^a-z0-9]/g, ''))]);
+	const a = readTeamFile(path.join(dir, 'packed.txt')), b = readTeamFile(path.join(dir, 'export.txt'));
+	assert.equal(a, team);
+	assert.deepEqual(JSON.stringify(names(b)).toLowerCase().replace(/[^a-z0-9[\],"]/g, ''), JSON.stringify(names(a)).toLowerCase().replace(/[^a-z0-9[\],"]/g, ''));
+	assert.deepEqual(checkTeam(b, BO1), checkTeam(a, BO1));
+	assert.ok(checkTeam(readTeamFile(path.join(dir, 'junk.txt')), BO1).length);
+});

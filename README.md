@@ -1,0 +1,87 @@
+# Vespasian
+
+Vespasian is an AI that teaches itself to play Pokémon VGC doubles. It started from random moves and learns only by
+playing against itself and its own past versions, on one MacBook Air. It is given the rules, teams to play with and exact
+damage numbers, but no human games and no strategy.
+
+### ▶ [How Vespasian teaches itself Pokémon](https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs)
+
+**New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
+
+> **Status:** the first release, **Vespasian MD V1**, is not out yet. Results and the download link will be added here.
+
+## What it does
+
+You give it a team. It picks which four Pokémon to bring and which two to lead, then chooses both Pokémon's actions
+every turn. It also says how likely it thinks it is to win.
+
+| | |
+| --- | --- |
+| Format | Pokémon Champions, VGC 2026 Regulation M-D, doubles |
+| Team sheets | Open. It has never trained with hidden ones. |
+| Pokémon it trained with | The 100 most used |
+| Model | A transformer with about 5 million parameters |
+| Training | Self-play with PPO, scored only on winning or losing |
+| Hardware | One Apple M1 MacBook Air with 16 GB of memory |
+| Look-ahead | None. Each decision is one pass through the model. |
+
+## Set it up
+
+You need [uv](https://docs.astral.sh/uv/), Node 22.18 or newer, [pnpm](https://pnpm.io/installation), Rust and git.
+
+```sh
+git clone https://github.com/infinitetrooper/vespasian.git
+cd vespasian
+uv sync
+uv run python -m vespasian.ops.bootstrap --with-page
+```
+
+It has been tried on an M1 Mac and on x86-64 Linux only. [docs/setup.md](docs/setup.md) has versions, checks and fixes for common problems.
+
+## Play against it
+
+Put a model file in `.cache/models/`, then:
+
+```sh
+uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors
+```
+
+It prints an address. Open it, choose a name, build a team and challenge the bot. Everything runs on your own computer.
+[docs/play.md](docs/play.md) also covers playing on the real Showdown server.
+
+## How it learns
+
+1. The first version plays at random.
+2. It plays against itself in the real [Pokémon Showdown](https://github.com/smogon/pokemon-showdown) simulator. One game in five is against a past version.
+3. Moves that raised its chance of winning become more likely.
+4. About every two hours it plays 1,000 test games against its best version. It takes over if it wins about 55% and does not do badly against older versions.
+5. Training ends after 12 tests in a row without a new best version.
+
+The versions inside a training run are called V0, V1, V2 and so on. They are checkpoints, not releases. A release has a longer name, such as Vespasian MD V1.
+
+## What is in this repository
+
+| Folder | What it holds |
+| --- | --- |
+| `vespasian/` | The model, training, self-tests, the bot and the commands (Python) |
+| `engine/` | Running Showdown games, teams, and the bot's Showdown connection (JavaScript) |
+| `calc/` | The damage calculator, checked against Showdown's own (Rust) |
+| `encoder/` | Turns a battle into the model's input (Rust) |
+| `data/` | Usage statistics, teams and tables |
+| `docs/` | Design, decisions and test reports. [Start here.](docs/README.md) |
+
+Showdown is pinned to one version, because the calculator was checked against exactly that one.
+
+## Limits
+
+- It knows one format and one regulation. Anything else is untested.
+- Pokémon outside the 100 it trained with are allowed, but it will probably play them worse.
+- It has never trained against hidden team sheets.
+- Do not use it for advice during tournament games. Showdown's staff [treat that as cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
+
+## Licence and credits
+
+The code is under the [MIT licence](LICENSE). Vespasian would not exist without Pokémon Showdown and Smogon's usage
+statistics. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists everything it builds on.
+
+This is an unofficial fan project. It is not affiliated with or endorsed by Nintendo, Creatures Inc., GAME FREAK inc., Smogon or Pokémon Showdown.

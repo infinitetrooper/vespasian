@@ -212,6 +212,8 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Local mode:** one command starts the pinned Showdown server (this Mac only), its browser client and the bot with the latest promoted version (any version by flag). You open the browser, pick a name, use Showdown's team builder and challenge the bot. Each turn the bot posts "I think I win X%" in the battle chat. Its odds for its own options go only to the game's log.
 - Accepts **any legal team** (Showdown's validator decides). At team preview the bot posts a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed are 'not computed'.
 - **Live mode:** the same client on the real Showdown server with the bot account you register, for the ladder at the end and for each release. It is started only by you, and the password is never stored. The build never connects to the real server.
+- **Rated games [phase 10]:** live mode can also search the ladder, one game or set at a time, for a set number of games with one team. It needs its own confirmation. Results are kept in `ladder.jsonl`.
+- **Model file [phase 10]:** `vespasian/league/export.py` writes a stored version as one safetensors file, which `play` and `live` can use without a training folder.
 
 ## Key architectural decisions
 
