@@ -9,12 +9,14 @@
 // contradicted by the observation (never on its representative alone). When an observation would leave no
 // bucket, the entry resets to the prior (every bucket) and the reset is counted; the set is never empty.
 //
-//   observeHit({input, request, observation}) -> {k, row, before, after, kept, reset, evaluations, ...}
+//   observeHit({input, request, observation, packed?}) -> {k, row, before, after, kept, reset, evaluations, ...}
 //     input: the player's view at the start of the move action (Game.factInput(viewer)); request: {attacker,
 //     target, move, hit: 1}; exactly one of the two is the opponent's Pokémon with the hidden spread.
 //     observation: {kind: 'exact', loss, crit}        the hidden Pokémon hit one of mine: my Pokémon lost `loss` HP
 //                  {kind: 'shown', before: [pct, mark], after: [pct, mark], crit}
 //                                                    mine hit the hidden Pokémon: its shown HP went from / to
+//     packed (optional): () -> pack.packState(input), for a caller that packs an input once for several observations
+//     (called when this one needs it, so that a failure counts as this observation's; what it gives is not changed).
 //     The calculator (calc/core/src/hidden.rs narrow_hit) tries every member at every HP its shown percentage
 //     allows, with Showdown's damage step; a member it cannot compute is kept.
 //   observeOrder({input, hiddenSlot, mySlot, hiddenFirst, keys}) -> {...}
@@ -87,10 +89,11 @@ class Narrowing {
 		return ev;
 	}
 
-	observeHit({input, request, observation}) {
+	observeHit({input, request, observation, packed: shared = null}) {
 		this._rows(input);
 		this.stats.observations++;
-		const packed = pack.packState(input);
+		let packed = shared ? shared() : pack.packState(input);
+		if (shared) packed = {...packed, strings: packed.strings.slice()}; // packRequest may add a move's name to them
 		const req = pack.packRequest(request, packed);
 		const probe = this.calc.hiddenPairPacked(packed, req, {row: null, range: false});
 		if (!probe.hidden) {

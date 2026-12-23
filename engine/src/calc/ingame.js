@@ -186,7 +186,7 @@ class InGameNarrowing {
 		const aSlot = slotOf(A);
 		const inputs = {p1: this.game.factInput('p1'), p2: this.game.factInput('p2')};
 		for (const v of SIDES) this.narrow[v]._rows(inputs[v]);
-		const pend = {action, A, aSlot, move: action.move.id, logStart: battle.log.length, inputs, hp: new Map()};
+		const pend = {action, A, aSlot, move: action.move.id, logStart: battle.log.length, inputs, packed: {}, hp: new Map()};
 		for (const side of battle.sides) for (const p of side.active) if (p) pend.hp.set(slotOf(p), p.hp);
 		// order: queued move actions of equal order and priority on the other side
 		for (const Y of battle.queue.list) {
@@ -253,12 +253,18 @@ class InGameNarrowing {
 		}
 	}
 
+	/** The packed form of what `v` saw at an action's start: made when an observation first needs it, for all of them. */
+	_packed(pend, v) {
+		if (!pend.packed[v]) pend.packed[v] = pack.packState(pend.inputs[v]);
+		return pend.packed[v];
+	}
+
 	_orderObservation(v, o) {
 		const n = this.narrow[v];
 		if (!n.rowOf(o.hiddenIndex)) return;
 		const guess = stats => ({slot: o.hSlot, side: o.hSlot.slice(0, 2), index: o.hiddenIndex, stats});
 		const slots = [o.hSlot, o.mSlot];
-		const packed = pack.packState(o.input);
+		const packed = this._packed(o.first, v); // o.input is o.first's
 		const keys = stats => {
 			const k = this.speedSource.orderKeys(o.input, guess(stats), slots, null, o.moves, packed);
 			if (k.notComputed) return k;
@@ -312,7 +318,7 @@ class InGameNarrowing {
 		if (!this.narrow[v].rowOf(k)) return;
 		const t0 = performance.now();
 		this.narrow[v].observeHit({input: pend.inputs[v], request: {attacker: pend.aSlot, target: tSlot, move: pend.move, hit: 1},
-			observation});
+			observation, packed: () => this._packed(pend, v)});
 		this.ms.hit += performance.now() - t0;
 	}
 }
