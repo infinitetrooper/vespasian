@@ -350,14 +350,20 @@ impl Guesser {
         }
     }
 
-    /// One computation under the current guess: the answer and the stats it read (track.rs).
+    /// One computation under the current guess: the answer and the stats it read (track.rs). The answer keeps its
+    /// `dealt_plan` only when nothing before the damage step read the guessed Pokémon's exact HP: its values before that
+    /// step are then the same for every HP the shown percentage allows, and the plan gives the values after it.
     pub fn eval(&self, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
         let m = mon(&self.input, self.hidden.side, self.hidden.index);
         let guess = m.stats.clone().expect("a guess is set");
         track::begin(&guess);
         let out = damage::damage(&self.input, extra, req);
-        let mask = track::end();
-        Ok((out?, mask))
+        let reads = track::end();
+        let mut out = out?;
+        if reads.exact_hp {
+            out.dealt_plan = None;
+        }
+        Ok((out, reads.mask))
     }
 
     /// Sets stats only (the guaranteed range's corners): the spread is a neutral one with no Stat Points, which
@@ -648,6 +654,13 @@ pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hid
         let mut bandv = Vec::new();
         if with_band && h.role == Role::Target && out.kind == Kind::Damage {
             for hp in band(stats[0] as i64, pct, mark) {
+                if let Some(plan) = &out.dealt_plan {
+                    match plan.dealt(&out.rolls, &out.crit_rolls, hp, Some(stats[0] as i64)) {
+                        Ok((dealt, crit_dealt)) => bandv.push((hp, dealt, crit_dealt)),
+                        Err(c) => return Ok(vec![Err(c)]),
+                    }
+                    continue;
+                }
                 g.set(rep.nature, &rep.sp, &stats, Some((hp, stats[0] as i64)));
                 let o = memo.eval(&g, extra, req).map_err(|e| e.to_string())?.0;
                 if let Some(c) = o.not_computed {
@@ -995,7 +1008,7 @@ pub fn speeds_guesses(input: &Input, extra: &[String], side: usize, index: usize
         mon_mut(&mut state, side, index).stats = Some(st.clone());
         track::begin(&st);
         let r = crate::speed::speeds(&state, extra);
-        let mask = track::end();
+        let mask = track::end().mask;
         let v = r?;
         if mask & track::ALL == 0 {
             let key = masked5(mask, &five);

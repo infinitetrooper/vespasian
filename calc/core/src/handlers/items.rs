@@ -35,7 +35,7 @@
 
 use super::{Ev, Ported};
 use crate::arith::Chain;
-use crate::battle::{self, has_item, has_type, has_volatile};
+use crate::battle::{self, has_hp, has_item, has_type, has_volatile};
 use crate::damage::Ctx;
 use crate::dex::{self, move_flags, PHYSICAL, SPECIAL, STATUS};
 use crate::events::{Key, Ret, SUB_ITEM, SUB_VOLATILE};
@@ -248,14 +248,6 @@ fn berry_of(item: Sym) -> Option<(&'static str, bool)> {
     B.iter().find(|(i, _)| *i == item).map(|(_, t)| (*t, true))
 }
 
-/// Showdown's `!!pokemon.hp` (exact HP when known, else the HP shown, which is 0 exactly when the HP is 0).
-fn has_hp(m: &Mon) -> bool {
-    match m.hp {
-        Some(h) => h > 0,
-        None => m.hp_percent.unwrap_or(0) > 0,
-    }
-}
-
 /// The active Pokémon of side `s` that are not fainted and have HP (`Side.allies()` / `Pokemon.foes()`).
 fn standing(input: &Input, s: usize) -> Vec<(usize, &Mon)> {
     (0..battle::side(input, s).active.len())
@@ -299,19 +291,23 @@ pub const CAUSE_SYMBIOSIS_BERRY: &str = "Symbiosis would hand the ally's Focus S
 /// After a resist berry or Chilan Berry is eaten in the hit (`berry_eaten`), AfterUseItem runs Symbiosis on a
 /// standing ally of the target (onAllyAfterUseItem; the target's own Symbiosis takes from the target, which holds
 /// nothing now, and does nothing). The handed item changes a dealt value only through the Damage step: Focus Band
-/// (always) or Focus Sash (when the target is at full HP, `hp` after Cheek Pouch). Err(cause) then; any other item
-/// changes no value the calculator reports (merge of U6 and U8).
-pub fn symbiosis_after_berry(ctx: &Ctx, hp: i64, maxhp: i64) -> Result<(), String> {
+/// (always) or Focus Sash (when the target is at full HP, after Cheek Pouch); CAUSE_SYMBIOSIS_BERRY then. Any other
+/// item changes no value the calculator reports (merge of U6 and U8). Which of the two an ally would hand over.
+pub fn symbiosis_after_berry(ctx: &Ctx) -> Focus {
     let (s, pos) = ctx.tgt;
+    let mut out = Focus::None;
     for (p, m) in standing(ctx.input, s) {
         if p == pos || !battle::has_ability(m, ids::SYMBIOSIS) {
             continue;
         }
-        if m.item == ids::FOCUSBAND || (m.item == ids::FOCUSSASH && hp >= maxhp) {
-            return Err(CAUSE_SYMBIOSIS_BERRY.to_string());
+        if m.item == ids::FOCUSBAND {
+            return Focus::Band;
+        }
+        if m.item == ids::FOCUSSASH {
+            out = Focus::Sash;
         }
     }
-    Ok(())
+    out
 }
 
 /// The attacker's item as getDamage sees it (BasePower, ModifyAtk / ModifySpA, ModifyDamage): a Normal Gem used in
@@ -585,26 +581,32 @@ pub fn apply(ctx: &Ctx, ev: Ev, i: &I, relay: i64, chain: &mut Chain) -> Ret {
     }
 }
 
-/// Focus Sash in the Damage step (Battle.spreadDamage's runEvent('Damage'), for the unit that computes the dealt
-/// values): `target.hp === target.maxhp && damage >= target.hp && effect.effectType === 'Move'` and
-/// `target.useItem()` (HP, active, holding it; no UseItem handler) gives `target.hp - 1`. `damage` is the value
-/// spreadDamage passes (getDamage's, at least 1). Ok(None) when Focus Sash does not act; Err(cause) when the
-/// holder's HP is not known; Err(CAUSE_FOCUS_BAND) for Focus Band, whose survival is a random draw.
-pub fn damage_step(input: &Input, target: &Mon, damage: i64) -> Result<Option<i64>, String> {
+/// An item that acts on the value in the Damage step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    None,
+    /// leaves 1 HP from full HP (`sash`)
+    Sash,
+    /// CAUSE_FOCUS_BAND: whether it saves the holder is a random draw
+    Band,
+}
+
+/// The target's item in the Damage step (Battle.spreadDamage's runEvent('Damage')).
+pub fn damage_step(input: &Input, target: &Mon) -> Focus {
     if has_item(input, target, ids::FOCUSBAND) {
-        return Err(CAUSE_FOCUS_BAND.to_string());
+        Focus::Band
+    } else if has_item(input, target, ids::FOCUSSASH) {
+        Focus::Sash
+    } else {
+        Focus::None
     }
-    if !has_item(input, target, ids::FOCUSSASH) {
-        return Ok(None);
-    }
-    let (hp, maxhp) = match (target.hp, target.maxhp) {
-        (Some(h), Some(m)) => (h as i64, m as i64),
-        _ => return Err(crate::damage::CAUSE_STATS_UNKNOWN.to_string()),
-    };
-    if hp > 0 && hp == maxhp && damage >= hp {
-        return Ok(Some(hp - 1));
-    }
-    Ok(None)
+}
+
+/// Focus Sash on the value spreadDamage passes (getDamage's, at least 1): `target.hp === target.maxhp && damage >=
+/// target.hp && effect.effectType === 'Move'` and `target.useItem()` (HP, active, holding it; no UseItem handler)
+/// gives `target.hp - 1`.
+pub fn sash(damage: i64, hp: i64, maxhp: i64) -> i64 {
+    if hp > 0 && hp == maxhp && damage >= hp { hp - 1 } else { damage }
 }
 
 /// The speed items' onModifySpe (for the speed unit's getStat('spe')): Choice Scarf `chainModify(1.5)` (not while

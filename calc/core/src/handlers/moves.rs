@@ -48,6 +48,7 @@ use crate::dex::{self, move_flags, PHYSICAL, STATUS};
 use crate::events::{Key, Ret, SUB_VOLATILE};
 use crate::input::{self, ids, Input, Mon, Side, Sym};
 use crate::planted::on as plant;
+use crate::track;
 use crate::Accuracy;
 
 const MOVES: &str = "data/moves.ts";
@@ -520,7 +521,7 @@ fn target_grounded(ctx: &Ctx) -> bool {
 }
 
 fn exact_hp(m: &Mon, cause: &str) -> Result<(i64, i64), String> {
-    match (m.hp, m.maxhp) {
+    match (track::exact_hp(m), track::exact_maxhp(m)) {
         (Some(h), Some(mx)) => Ok((h as i64, mx as i64)),
         _ => Err(cause.to_string()),
     }
@@ -946,13 +947,13 @@ pub fn try_hit_protect(ctx: &Ctx) -> Result<Option<Input>, String> {
                     return Err(CAUSE_PROTECT_REACTS.to_string());
                 }
                 let am = active_mut(&mut inp, ctx.att.0, ctx.att.1).expect("the attacker is active");
-                if let (Some(h), Some(mx)) = (am.hp, am.maxhp) {
+                if let (Some(h), Some(mx)) = (track::exact_hp(am), track::exact_maxhp(am)) {
                     // this.damage(source.baseMaxhp / 8): spreadDamage floors it and raises it to 1; the HP cap
                     if h > 0 && !plant(828) {
                         let d = ((mx as f64 / 8.0).floor() as i32).max(1);
                         am.hp = Some((h - d).max(0));
                     }
-                } else if let (None, Some(p)) = (am.hp, am.hp_percent) {
+                } else if let (None, Some(p)) = (track::exact_hp(am), am.hp_percent) {
                     // The exact HP is not in the input (the opponent's attacker): only the HP shown,
                     // p = floor(100 hp / maxhp), at least 1 while standing. Found by formal run formal-r5 (3.14d with
                     // 3.14a, seed 554975074, situation 738252): the shield's 1/8 never reached the HP shown, so an
@@ -1127,7 +1128,7 @@ pub fn fixed_damage(ctx: &Ctx) -> Result<Option<i64>, String> {
     let id = ctx.mv.id;
     if let Some(e) = ctx.mv.extra {
         if e.ohko > 0 {
-            return t.maxhp.map(|m| Some(m as i64)).ok_or_else(|| CAUSE_TARGET_HP.to_string());
+            return track::exact_maxhp(t).map(|m| Some(m as i64)).ok_or_else(|| CAUSE_TARGET_HP.to_string());
         }
     }
     if id == ids::SUPERFANG {
@@ -1142,7 +1143,7 @@ pub fn fixed_damage(ctx: &Ctx) -> Result<Option<i64>, String> {
         return Ok(Some(th - ah));
     }
     if id == ids::FINALGAMBIT {
-        return a.hp.map(|h| Some(h as i64)).ok_or_else(|| CAUSE_ATTACKER_HP.to_string());
+        return track::exact_hp(a).map(|h| Some(h as i64)).ok_or_else(|| CAUSE_ATTACKER_HP.to_string());
     }
     if id == ids::COUNTER || id == ids::MIRRORCOAT {
         if has_volatile(a, id) {
@@ -1550,11 +1551,8 @@ pub fn apply(ctx: &Ctx, _ev: Ev, m: &M, _relay: i64, chain: &mut Chain) -> Ret {
 // ---------------------------------------------------------------------------------------------------------
 // 6. Battle.spreadDamage
 
-/// The Damage event's move handlers on a value (runEvent('Damage', target, source, move, damage)): Endure's
-/// volatile keeps the target at 1 HP (`effect.effectType === 'Move' && damage >= target.hp` -> `target.hp - 1`).
-pub fn damage_event(ctx: &Ctx, damage: i64, hp: i64) -> Result<i64, String> {
-    if has_volatile(ctx.target, ids::ENDURE) && damage >= hp && !plant(819) {
-        return Ok(hp - 1);
-    }
-    Ok(damage)
+/// The Damage event's move handlers (runEvent('Damage', target, source, move, damage)): whether Endure's volatile keeps
+/// the target at 1 HP (`effect.effectType === 'Move' && damage >= target.hp` -> `target.hp - 1`).
+pub fn damage_event(ctx: &Ctx) -> bool {
+    has_volatile(ctx.target, ids::ENDURE) && !plant(819)
 }

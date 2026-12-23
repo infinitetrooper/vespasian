@@ -21,9 +21,10 @@
 //! 15 - i), without a critical hit (`rolls`) and with one forced (`crit_rolls`).
 
 use crate::arith::{clamp_int_range, modify_f, randomizer, trunc_f, Chain};
-use crate::battle::{self, has_type, types_of};
+use crate::battle::{self, has_hp, has_type, types_of};
 use crate::dex::{self, MoveData, PHYSICAL, STATUS};
 use crate::handlers::abilities::{self, BoostId, StatUser};
+use crate::handlers::items::{self, Focus};
 use crate::handlers::{self, conditions, moves, Ev};
 use crate::input::{Input, InputError, Mon, Sym};
 use crate::planted::on as plant;
@@ -96,15 +97,6 @@ pub const CAUSE_STATS_UNKNOWN: &str = "the attacker's or the target's stats are 
 
 fn tr(x: f64) -> f64 {
     trunc_f(x, 0) as f64
-}
-
-/// Showdown's `!!pokemon.hp` for a Pokémon on the field (exact HP when known, else the HP shown, which is 0
-/// exactly when the HP is 0).
-fn has_hp(m: &Mon) -> bool {
-    match m.hp {
-        Some(h) => h > 0,
-        None => m.hp_percent.unwrap_or(0) > 0,
-    }
 }
 
 /// The blocking rule for one damage computation: rows about speed only are skipped unless the move reads speed.
@@ -625,6 +617,7 @@ fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {
         not_computed: None,
         dealt: Vec::new(),
         crit_dealt: Vec::new(),
+        dealt_plan: None,
     }
 }
 
@@ -930,7 +923,8 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     // one-hit KO, damage callbacks and level damage (U8): one value for every roll, no type multiplier
     if let Some(v) = moves::fixed_damage(ctx)? {
         let rolls = vec![v; 16];
-        let (dealt, crit_dealt) = dealt_lists(ctx, &rolls, &rolls, false)?;
+        let plan = DealtPlan::new(ctx, false);
+        let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &rolls)?;
         return Ok(DamageOut {
             kind: Kind::Damage,
             rolls: rolls.clone(),
@@ -940,6 +934,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
             not_computed: None,
             dealt,
             crit_dealt,
+            dealt_plan: Some(plan),
         });
     }
     // the base power and the base-power callback (U8): 0 gives undefined, false gives false
@@ -992,7 +987,8 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     }
     let _ = Chain::new();
     let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-    let (dealt, crit_dealt) = dealt_lists(ctx, &rolls, &crit_rolls, true)?;
+    let plan = DealtPlan::new(ctx, true);
+    let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &crit_rolls)?;
     if let Some(t0) = t0 {
         cost::add_rolls(t0.elapsed().as_nanos() as u64);
     }
@@ -1005,59 +1001,114 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
         not_computed: None,
         dealt,
         crit_dealt,
+        dealt_plan: Some(plan),
     })
 }
 
 /// The values after Showdown's Battle.spreadDamage (U8, check 3.2c), or empty lists when the target's exact HP is
-/// not in the input: a value other than 0 is raised to 1, the Damage event may lower it, and Pokemon.damage caps it
-/// at the HP left. Joined at the U6-U8 merge:
-/// - before the Damage step, a resist berry or Chilan Berry eaten in modifyDamage (U6, `items::berry_eaten`; only
-///   when modifyDamage ran: `berry_possible`) runs the EatItem event (Cheek Pouch heals a third of the max HP, which
-///   raises the HP the step and the cap see) and the AfterUseItem event (Symbiosis: `items::symbiosis_after_berry`);
+/// not in the input (DealtPlan).
+fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &[i64], crit_rolls: &[i64]) -> Result<(Vec<i64>, Vec<i64>), String> {
+    match ctx.target.hp {
+        Some(hp) => plan.dealt(rolls, crit_rolls, hp as i64, ctx.target.maxhp.map(|m| m as i64)),
+        None => Ok((Vec::new(), Vec::new())),
+    }
+}
+
+/// Showdown's damage step (Battle.spreadDamage) for one computed hit, for any HP of the target: a value other than 0
+/// is raised to 1, the Damage event may lower it, and Pokemon.damage caps it at the HP left. Joined at the U6-U8 merge:
+/// - before the Damage step, a resist berry or Chilan Berry eaten in modifyDamage (U6, `items::berry_eaten`) runs the
+///   EatItem event (Cheek Pouch heals a third of the max HP, which raises the HP the step and the cap see) and the
+///   AfterUseItem event (Symbiosis: `items::symbiosis_after_berry`);
 /// - the Damage event in Showdown's priority order, a falsy result ending it: Disguise (1, U7), Endure (-10, U8),
 ///   Sturdy (-30, U7), Focus Sash (-40, U6; Focus Band's row is 'not computed').
-fn dealt_lists(ctx: &Ctx, rolls: &[i64], crit_rolls: &[i64], berry_possible: bool) -> Result<(Vec<i64>, Vec<i64>), String> {
-    let hp0 = match ctx.target.hp {
-        Some(h) => h as i64,
-        None => return Ok((Vec::new(), Vec::new())),
-    };
-    let maxhp = ctx.target.maxhp.map(|m| m as i64).unwrap_or(hp0);
-    let mut hp = hp0;
-    if berry_possible && handlers::items::berry_eaten(ctx) {
+///
+/// The fields are everything the step reads besides the values, the HP and the max HP, and none of them depends on the
+/// HP. So for a target whose exact HP is hidden, one computation gives the values for every HP its shown percentage
+/// allows (hidden.rs), unless something before the step read the exact HP (track.rs `Reads::exact_hp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DealtPlan {
+    berry_eaten: bool,
+    /// Cheek Pouch heals after the berry (not stopped by Heal Block)
+    cheek_pouch: bool,
+    /// what an ally's Symbiosis hands over after the berry
+    symbiosis: Focus,
+    disguise: bool,
+    endure: bool,
+    sturdy: bool,
+    focus: Focus,
+}
+
+impl DealtPlan {
+    /// `berry_possible`: modifyDamage ran.
+    fn new(ctx: &Ctx, berry_possible: bool) -> Self {
         let t = ctx.target;
-        // EatItem: Cheek Pouch's `this.heal(pokemon.baseMaxhp / 3)` (Battle.heal: at least 1, trunc; the TryHeal
-        // event: Heal Block's volatile stops it, Ripen and Big Root do not act on it; no heal at 0 or full HP)
-        let healblock = battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h));
-        if battle::has_ability(t, crate::input::ids::CHEEKPOUCH) && !healblock && hp > 0 && hp < maxhp && !plant(904) {
-            let third = maxhp as f64 / 3.0;
-            let amount = trunc_f(if third <= 1.0 { 1.0 } else { third }, 0);
-            hp = (hp + amount).min(maxhp);
+        let berry_eaten = berry_possible && items::berry_eaten(ctx);
+        // EatItem: Cheek Pouch's `this.heal(pokemon.baseMaxhp / 3)`; the TryHeal event: Heal Block's volatile stops it,
+        // Ripen and Big Root do not act on it
+        let cheek_pouch = berry_eaten
+            && battle::has_ability(t, crate::input::ids::CHEEKPOUCH)
+            && !battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h))
+            && !plant(904);
+        let (disguise, sturdy) = abilities::damage_event(ctx);
+        DealtPlan {
+            berry_eaten,
+            cheek_pouch,
+            symbiosis: if berry_eaten { items::symbiosis_after_berry(ctx) } else { Focus::None },
+            disguise,
+            endure: moves::damage_event(ctx),
+            sturdy,
+            focus: items::damage_step(ctx.input, t),
         }
-        // AfterUseItem: Symbiosis on a standing ally of the target hands its item over (U6's row)
-        handlers::items::symbiosis_after_berry(ctx, hp, maxhp)?;
     }
-    let one = |v: i64| -> Result<i64, String> {
-        if hp <= 0 {
-            return Ok(0);
-        }
-        let mut d = if v != 0 { v.max(1) } else { 0 };
-        // Disguise (priority 1) gives 0 whatever came before; Endure, then Sturdy
-        d = moves::damage_event(ctx, d, hp)?;
-        d = abilities::damage_event(ctx, d, hp, maxhp);
-        if d != 0 {
-            if let Some(x) = handlers::items::damage_step(ctx.input, ctx.target, d)? {
-                d = x;
+
+    /// The values after the damage step on a target with `hp0` HP (`maxhp0`: None when the input does not have it).
+    pub fn dealt(&self, rolls: &[i64], crit_rolls: &[i64], hp0: i64, maxhp0: Option<i64>) -> Result<(Vec<i64>, Vec<i64>), String> {
+        let maxhp = maxhp0.unwrap_or(hp0);
+        let mut hp = hp0;
+        if self.berry_eaten {
+            // Battle.heal: at least 1, trunc; no heal at 0 or full HP
+            if self.cheek_pouch && hp > 0 && hp < maxhp {
+                let third = maxhp as f64 / 3.0;
+                let amount = trunc_f(if third <= 1.0 { 1.0 } else { third }, 0);
+                hp = (hp + amount).min(maxhp);
+            }
+            // AfterUseItem: Symbiosis on a standing ally of the target hands its item over (U6's row)
+            if self.symbiosis == Focus::Band || (self.symbiosis == Focus::Sash && hp >= maxhp) {
+                return Err(items::CAUSE_SYMBIOSIS_BERRY.to_string());
             }
         }
-        if d != 0 {
-            d = d.max(1);
-        }
-        if d <= 0 {
-            return Ok(0);
-        }
-        Ok(if plant(820) { d } else { d.min(hp) })
-    };
-    let a = rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-    let b = crit_rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-    Ok((a, b))
+        let one = |v: i64| -> Result<i64, String> {
+            if hp <= 0 {
+                return Ok(0);
+            }
+            let mut d = if v != 0 { v.max(1) } else { 0 };
+            // Disguise (priority 1) gives 0 whatever came before; Endure, then Sturdy
+            if self.disguise {
+                return Ok(0);
+            }
+            if self.endure && d >= hp {
+                d = hp - 1;
+            }
+            if self.sturdy && hp == maxhp && d >= hp {
+                d = hp - 1;
+            }
+            if d != 0 {
+                match self.focus {
+                    Focus::None => {}
+                    Focus::Sash => d = items::sash(d, hp0, maxhp0.ok_or_else(|| CAUSE_STATS_UNKNOWN.to_string())?),
+                    Focus::Band => return Err(items::CAUSE_FOCUS_BAND.to_string()),
+                }
+            }
+            if d != 0 {
+                d = d.max(1);
+            }
+            if d <= 0 {
+                return Ok(0);
+            }
+            Ok(if plant(820) { d } else { d.min(hp) })
+        };
+        let a = rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
+        let b = crit_rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
+        Ok((a, b))
+    }
 }

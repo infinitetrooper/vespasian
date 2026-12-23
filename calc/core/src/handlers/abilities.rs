@@ -43,12 +43,13 @@
 
 use super::{Ev, Ported, H};
 use crate::arith::{modify_f, trunc_f, Chain};
-use crate::battle::{self, has_type, has_volatile, types_of};
+use crate::battle::{self, full_hp, has_hp, has_type, has_volatile, types_of};
 use crate::damage::{Ctx, StatId};
 use crate::dex::{self, ability_flags, move_flags, move_traits, PHYSICAL, STATUS};
 use crate::events::{Key, Ret, SUB_ABILITY, SUB_VOLATILE};
 use crate::input::{self, ids, Mon, Sym};
 use crate::planted::on as plant;
+use crate::track;
 
 const AB: &str = "data/abilities.ts";
 const CH: &str = "data/mods/champions/abilities.ts";
@@ -331,14 +332,6 @@ fn flag(ctx: &Ctx, f: u64) -> bool {
     ctx.mv.flags & f != 0
 }
 
-/// Showdown's `!!pokemon.hp` (the exact HP when known, else the HP shown, which is 0 exactly when the HP is 0).
-fn has_hp(m: &Mon) -> bool {
-    match m.hp {
-        Some(h) => h > 0,
-        None => m.hp_percent.unwrap_or(0) > 0,
-    }
-}
-
 /// The Pokémon in a slot as this computation sees it: the attacker and the target as changed by the move's
 /// preparation (Stance Change, Protean, a TryHit heal), the others as in the input.
 fn mon_at<'a>(ctx: &'a Ctx, slot: (usize, usize)) -> Option<&'a Mon> {
@@ -398,7 +391,7 @@ fn holders(ctx: &Ctx, id: Sym) -> Vec<(usize, usize)> {
 /// `pokemon.hp <= pokemon.maxhp / 3` (Blaze and the like) for the attacker; Err when the HP is not known exactly
 /// and the percentage shown does not decide it.
 fn at_most_third(m: &Mon) -> Result<bool, String> {
-    if let (Some(hp), Some(maxhp)) = (m.hp, m.maxhp) {
+    if let (Some(hp), Some(maxhp)) = (track::exact_hp(m), track::exact_maxhp(m)) {
         return Ok(hp as f64 <= maxhp as f64 / 3.0);
     }
     match m.hp_percent {
@@ -406,14 +399,6 @@ fn at_most_third(m: &Mon) -> Result<bool, String> {
         Some(p) if p <= 32 => Ok(true),
         Some(p) if p >= 34 => Ok(false),
         _ => Err("the attacker's HP is not known exactly (a third of its HP)".to_string()),
-    }
-}
-
-/// `target.hp >= target.maxhp` (Multiscale): exactly when the shown percentage is 100 (floor(100 hp / maxhp)).
-fn full_hp(m: &Mon) -> bool {
-    match (m.hp, m.maxhp) {
-        (Some(hp), Some(maxhp)) => hp >= maxhp,
-        _ => m.hp_percent == Some(100),
     }
 }
 
@@ -511,7 +496,7 @@ fn stance_change(ctx: &Ctx) -> Result<Option<Mon>, String> {
     let now = dex::species_data(a.species_id).ok_or_else(|| "Stance Change: the species is not in the pinned data".to_string())?;
     let spread = a.spread.as_ref().ok_or_else(|| crate::damage::CAUSE_STATS_UNKNOWN.to_string())?;
     let stats = a.stats.as_ref().ok_or_else(|| crate::damage::CAUSE_STATS_UNKNOWN.to_string())?;
-    crate::track::note_all(stats); // (U11) the spread is read: every stat (track.rs)
+    track::note_all(stats); // (U11) the spread is read: every stat (track.rs)
     // Dex.natures.get: an unknown name is a nature with no raised or lowered stat
     let (plus, minus) = dex::nature(spread.nature).unwrap_or((-1, -1));
     let evs = [spread.evs.hp, spread.evs.atk, spread.evs.def, spread.evs.spa, spread.evs.spd, spread.evs.spe];
@@ -632,7 +617,7 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         // given by Psychic Noise) returns false for an ability's heal, so nothing is healed (found by the clean
         // formal run formal-r4, check 3.14d: Double Shock into a Volt Absorb Kangaskhan under Heal Block; the
         // same rule as Cheek Pouch's heal in damage.rs dealt_lists)
-        let (hp, maxhp) = (t.hp?, t.maxhp?);
+        let (hp, maxhp) = (track::exact_hp(t)?, track::exact_maxhp(t)?);
         if hp <= 0 || hp >= maxhp {
             return None;
         }
@@ -777,19 +762,12 @@ pub fn mega_sol_weather(ctx: &Ctx, damage: i64) -> Option<i64> {
     Some(chain.apply(damage))
 }
 
-/// The Damage event of a move's hit on the target (Battle.spreadDamage), for the values after Showdown's damage
-/// step (3.2c, U8): Disguise (priority 1) takes the hit (0) while up; Sturdy (priority -30) leaves 1 HP from full
-/// HP. Heatproof's onDamage acts on burn damage only. `hp` / `maxhp`: the target's exact HP.
-pub fn damage_event(ctx: &Ctx, damage: i64, hp: i64, maxhp: i64) -> i64 {
-    let t = ctx.target;
-    let mut d = damage;
-    if tgt_has(ctx, ids::DISGUISE) && is_species(t, &[ids::MIMIKYU, ids::MIMIKYUTOTEM]) {
-        return 0;
-    }
-    if tgt_has(ctx, ids::STURDY) && hp == maxhp && d >= hp {
-        d = hp - 1;
-    }
-    d
+/// What the target's ability does in the Damage event of a move's hit (Battle.spreadDamage), for the values after
+/// Showdown's damage step (3.2c, U8): (Disguise (priority 1) takes the hit: 0, Sturdy (priority -30) leaves 1 HP from
+/// full HP). Heatproof's onDamage acts on burn damage only.
+pub fn damage_event(ctx: &Ctx) -> (bool, bool) {
+    let disguise = tgt_has(ctx, ids::DISGUISE) && is_species(ctx.target, &[ids::MIMIKYU, ids::MIMIKYUTOTEM]);
+    (disguise, tgt_has(ctx, ids::STURDY))
 }
 
 /// Pokemon.getWeight's ModifyWeight event for the holder's ability (U8's weight-based moves): Heavy Metal

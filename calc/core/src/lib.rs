@@ -88,6 +88,9 @@ pub struct DamageOut {
     /// Damage when the target's exact HP is in the input, else empty; `crit_dealt` likewise (check 3.2c).
     pub dealt: Vec<i64>,
     pub crit_dealt: Vec<i64>,
+    /// The damage step of this hit, for kind Damage: gives `dealt` and `crit_dealt` for another HP of the target from
+    /// the same rolls (hidden.rs; not part of the answer the binding gives).
+    pub dealt_plan: Option<damage::DealtPlan>,
 }
 
 impl DamageOut {
@@ -101,6 +104,7 @@ impl DamageOut {
             not_computed: Some(cause.to_string()),
             dealt: Vec::new(),
             crit_dealt: Vec::new(),
+            dealt_plan: None,
         }
     }
 

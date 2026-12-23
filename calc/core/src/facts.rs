@@ -546,7 +546,7 @@ fn speeds_guesses(input: &Input, extra: &[String], s: usize, index: usize, guess
         set_guess_stats(&mut state, s, index, st.clone());
         track::begin(&st);
         let r = speed::slot_speeds(&state, extra);
-        let mask = track::end();
+        let mask = track::end().mask;
         let v = r.map_err(|e| e.to_string())?;
         if mask & track::ALL == 0 {
             let key = masked5(mask, &five);

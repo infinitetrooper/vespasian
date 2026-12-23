@@ -102,6 +102,23 @@ pub fn has_ability(m: &Mon, id: Sym) -> bool {
     id.0 > 0 && m.ability == id && !ignoring_ability(m)
 }
 
+/// Showdown's `!!pokemon.hp` for a Pokémon on the field (the exact HP when known, else the HP shown, which is 0
+/// exactly when the HP is 0).
+pub fn has_hp(m: &Mon) -> bool {
+    match m.hp {
+        Some(h) => h > 0,
+        None => m.hp_percent.unwrap_or(0) > 0,
+    }
+}
+
+/// `target.hp >= target.maxhp` (Multiscale): exactly when the shown percentage is 100 (floor(100 hp / maxhp)).
+pub fn full_hp(m: &Mon) -> bool {
+    match (m.hp, m.maxhp) {
+        (Some(hp), Some(maxhp)) => hp >= maxhp,
+        _ => m.hp_percent == Some(100),
+    }
+}
+
 /// `Pokemon.hasItem(id)`.
 pub fn has_item(input: &Input, m: &Mon, id: Sym) -> bool {
     id.0 > 0 && m.item == id && !ignoring_item(input, m)
