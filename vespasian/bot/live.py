@@ -203,11 +203,12 @@ def login_only(config: LiveConfig, *, password: str, runtime, timeout: float = 6
 
 # ------------------------------------------------------------------------------------------------- the loop
 def run(config: LiveConfig, *, password: str, model="latest", league=None, games_dir, runtime, calc_mode="production",
-        mode="trimmed", seed=0, team=None, log=print) -> int:
+        mode="trimmed", seed=0, team=None, log=print, model_file=None) -> int:
     """The `live` command: checks the server against the pinned copy, then plays challenges until Ctrl-C."""
     from vespasian.bot import brain as brain_mod
     from vespasian.bot import models
 
+    from_file = models.from_file(model_file) if model_file else None      # refused before anything connects
     facts = server_facts(config.server)
     rep = guard(facts, local_facts())
     if not rep["ok"]:
@@ -218,7 +219,7 @@ def run(config: LiveConfig, *, password: str, model="latest", league=None, games
     runtime, games_dir = Path(runtime), Path(games_dir)
     runtime.mkdir(parents=True, exist_ok=True)
     games_dir.mkdir(parents=True, exist_ok=True)
-    mdl, meta = models.load(model, league, seed)
+    mdl, meta = from_file or models.load(model, league, seed)
     brain = brain_mod.Brain(mdl, mode=mode, games_dir=games_dir, chat=config.chat_win_chance, seed=seed)
     bs = brain_mod.serve(brain, HOST, 0)
     args = [NODE, str(ENGINE_TOOLS / "bot_client.js"), *bot_args(config), "--games-dir", str(games_dir),

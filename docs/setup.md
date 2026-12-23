@@ -38,7 +38,8 @@ The second command does these steps in order and skips whatever is already in pl
 5. Fetches Showdown's web client at one fixed commit into `.cache/showdown-client`.
 
 It took about 3 minutes in the Linux container. Add `--with-page` to also build the page you play on. Without it, the
-first `play` builds the page.
+first `play` builds the page. That took under 2 minutes in the container while other work was running. Use `--with-page`
+before you run the tests: one of them gives `play` 60 seconds to start, which is not enough for a first page build.
 
 Showdown's web client is licensed under the AGPLv3. It is downloaded to your computer from its own repository, and
 is not part of this one.
@@ -64,3 +65,22 @@ This changes nothing. It prints what is in place as JSON, lists what is not unde
   checks again before the bot will use it (`docs/verification/phase-3.md`).
 - **`tests/phase3/test_hygiene.py` reports `encoder/target/.rustc_info.json`.** This happens when Rust came from
   rustup: cargo writes the toolchain's name into its own build folder. It is not a fault in your setup.
+
+## Playing a model file
+
+Put a downloaded model file (`.safetensors`) in `.cache/models/`, then:
+
+```sh
+uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors
+```
+
+Don't keep it in `runs/`: clean-up deletes everything there. No training folder is needed. The file is checked before
+it is used, and is refused if it was made for other inputs or another Showdown version, or if it is damaged.
+
+To make a model file from your own training run's best version:
+
+```sh
+uv run python -m vespasian.league.export --league <run folder>
+```
+
+It goes to `.cache/models/vespasian-V<n>.safetensors`. A file that is already there is not overwritten.

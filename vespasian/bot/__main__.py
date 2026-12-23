@@ -24,9 +24,13 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(q, live=False):
-        q.add_argument("--model", default="latest",
-                       help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
-                            "golden fixture) or a stored version number")
+        which = q.add_mutually_exclusive_group()
+        which.add_argument("--model", default="latest",
+                           help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
+                                "golden fixture) or a stored version number")
+        which.add_argument("--model-file", default=None,
+                           help="a model file (.safetensors) to play instead; --league is then not used. Keep it in "
+                                ".cache/models/, not in runs/, which clean-up wipes")
         q.add_argument("--league", default=None,
                        help="the league (training run) folder holding league.json and versions/V<n>.pt "
                             "(default runs/final, the final run's folder)")
@@ -65,7 +69,7 @@ def cmd_play(a) -> int:
 
     s = LocalSession(a.runtime, model=a.model, seed=a.seed, league=a.league, team=a.team, games_dir=a.games_dir,
                      calc_mode=a.calc_mode, page=not a.no_page, chat=not a.no_chat,
-                     mode="top" if a.top else "trimmed")
+                     mode="top" if a.top else "trimmed", model_file=a.model_file)
     stop = {"now": False}
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.__setitem__("now", True))
@@ -146,7 +150,7 @@ def cmd_stop(a) -> int:
 
 
 def cmd_live(a) -> int:
-    from vespasian.bot import live
+    from vespasian.bot import live, models
 
     try:
         password = live.preflight(confirm=a.confirm_live, account=a.account, env=os.environ)
@@ -156,9 +160,13 @@ def cmd_live(a) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     runtime = Path(a.runtime)
-    return live.run(cfg, password=password, model=a.model, league=a.league, games_dir=a.games_dir or runtime / "games",
-                    runtime=runtime, calc_mode=a.calc_mode, mode="top" if a.top else "trimmed", seed=a.seed,
-                    team=a.team)
+    try:
+        return live.run(cfg, password=password, model=a.model, league=a.league,
+                        games_dir=a.games_dir or runtime / "games", runtime=runtime, calc_mode=a.calc_mode,
+                        mode="top" if a.top else "trimmed", seed=a.seed, team=a.team, model_file=a.model_file)
+    except models.ModelSourceError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
 
 
 def main(argv=None) -> int:
