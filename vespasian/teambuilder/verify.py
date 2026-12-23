@@ -15,6 +15,7 @@ import functools
 import gzip
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,19 +27,23 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from vespasian.eval.stats import chisquare_p
 from vespasian.league import model_api, versions
 from vespasian.model5.batch import collate5
 from vespasian.rsenc import wire
 from vespasian.teambuilder import mutate as mu
 from vespasian.teambuilder import search as se
+from vespasian.teambuilder import tournament as to
 from vespasian.teambuilder import universe as un
+from vespasian.teambuilder.calibrate import Shuffled, calibrate
 from vespasian.teambuilder.elo import bt_fit, spearman
 from vespasian.teambuilder.finalists import finalists
+from vespasian.teambuilder.games import play_packed
 from vespasian.teambuilder.generate import Row, accept_all, fill, random_spread, random_team
 from vespasian.teambuilder.judge import GOLDEN, SyntheticJudge, load_judge, synthetic_universe
 from vespasian.teambuilder.matchups import PreviewMatchups, SyntheticMatchups
 from vespasian.teambuilder.nodeproc import NodePool
-from vespasian.teambuilder.report import variety
+from vespasian.teambuilder.report import round_trip, variety
 from vespasian.teambuilder.team import LEVELS, canonical, merge_key, team_id
 from vespasian.teambuilder.thresholds import THRESHOLDS as T
 from vespasian.teambuilder.universe import rng_for
@@ -146,13 +151,6 @@ def c3(fast: bool):
     ok = (len(rows) == valid == size["children"] and min(per_op[op] for op in mu.SHARES) >= size["per_operator"] and
           len(bad) <= t["max_violations"] and keys == 0)
     return ok, m
-
-
-def round_trip(pool: NodePool, rows) -> list[dict]:
-    """Every team that does not survive export, import and the validator unchanged (C4; the report runs it too)."""
-    back = pool.import_texts(pool.export([r.packed for r in rows]))
-    return [{"id": r.id, "problems": b["problems"]} for r, b in zip(rows, back, strict=True)
-            if not (b["ok"] and b["packed"] == r.packed and canonical(b["team"]) == canonical(r.team))]
 
 
 def c4(fast: bool):
@@ -445,6 +443,187 @@ def c11(fast: bool):
     return ok and m["pairs_with_outsiders"] >= t["min_outside_share"] * n, m
 
 
+def packed_schedule(rows, count: int, purpose: str) -> tuple[list[dict], dict]:
+    """`count` games, each between two neighbours of `rows` with the seats taking turns -> (schedule, teams)."""
+    n = len(rows)
+    schedule = [{"team_seed": {"A": k % n, "B": (k + 1 + k // n) % n},
+                 "seat_of": {"A": "p1", "B": "p2"} if k % 2 == 0 else {"A": "p2", "B": "p1"},
+                 "battle_seed": rng_for(SEED, purpose, k).getrandbits(32)} for k in range(count)]
+    return schedule, {k: r.packed for k, r in enumerate(rows)}
+
+
+def c12(fast: bool):
+    t = T["C12"]
+    judge = judges("golden")[0]
+    seen = {}
+
+    def watch(msgs, player):
+        for x in msgs:
+            if x["kind"] == "preview":
+                seen[player.games[str(x["g"])].index, x["s"]] = bytes(x["enc"])
+
+    with NodePool() as pool:
+        schedule, teams = packed_schedule(judge_teams(real_universe(), t["games"], "c12", pool.validate), t["games"], "c12")
+        play_packed(judge.model, judge.model, schedule, teams, watch=watch)
+        pairs = []
+        for g in schedule:
+            seat = {v: teams[g["team_seed"][k]] for k, v in g["seat_of"].items()}
+            pairs.append((seat["p1"], seat["p2"], g["battle_seed"]))
+        ours = [x for chunk in pool.preview(pairs) for x in chunk]
+    same = sum(seen.get((k, side)) == block for k, x in enumerate(ours) for side, block in zip(("p1", "p2"), x))
+    return same == len(seen) == t["blocks"], {"games": len(schedule), "blocks_seen": len(seen), "identical": same}
+
+
+def play_checked(judge, count: int, purpose: str) -> dict:
+    """`count` real games between valid random teams, six newcomers among them, and what C13 asks of them."""
+    with NodePool() as pool:
+        rows = judge_teams(real_universe(), min(count, 200), purpose, pool.validate)
+    with tempfile.TemporaryDirectory() as d:
+        r = play_packed(judge.model, judge.model, *packed_schedule(rows, count, purpose), log_dir=d)
+        said = Counter(re.sub(r"^worker \d+: game \w+: ", "", line) for f in Path(d).iterdir()
+                       for line in f.read_text().splitlines() if " discarded (" not in line)
+    return {"games": len(r["games"]), "reasons": Counter(g["reason"] for g in r["games"]),
+            "teams_ok": sum(g["teams_ok"] is True for g in r["games"]), "tainted": r["tainted"], "discarded": r["discarded"],
+            "one_pass_share": r["one_pass_share"], "seconds": r["seconds"],
+            "games_per_s": round(len(r["games"]) / r["seconds"], 2),
+            "mean_turns": round(sum(g["turns"] or 0 for g in r["games"]) / len(r["games"]), 1), "engine_said": said}
+
+
+def c13(fast: bool):
+    t = T["C13"]
+    m = play_checked(judges("golden")[0], t["games"], "c13")
+    ok = (m["games"] == m["teams_ok"] == t["games"] and set(m["reasons"]) <= {"win", "tie", "turncap"} and
+          m["tainted"] <= t["max_tainted"] and m["discarded"] <= t["max_discarded"] and
+          m["one_pass_share"] >= t["one_pass_share"])
+    m["play_seconds"] = m.pop("seconds")
+    return ok, m
+
+
+def c17(fast: bool):
+    t = T["C17"]
+    judge = judges("fresh:1")[0]
+    m = {"judge": judge.spec, "preview": preview_speed(judge, 10 if fast else t["preview_seconds"]),
+         "games": play_checked(judge, t["games"], "c17-games")}
+    return (m["preview"]["pairs_per_s"] >= t["min_pairs_per_s"] and
+            m["games"]["games_per_s"] >= t["min_games_per_s"]), m
+
+
+def c14(fast: bool):
+    t, size = T["C14"], sizes("C14", fast)
+    u = synthetic_universe(t["judge_seed"])
+    truth, noisy = (SyntheticJudge(u, t["judge_seed"], noise=x) for x in (0.0, t["noise"]))
+    m = {}
+    with tempfile.TemporaryDirectory() as d:
+        for name, provider in (("noisy", SyntheticMatchups(noisy)), ("shuffled", Shuffled(SyntheticMatchups(noisy)))):
+            r = calibrate(truth, provider, u, accept_all, Path(d) / name, **size, strata=("random",), log=quiet)
+            m[name] = r["strata"]["random"]
+        out = Path(d) / "golden"
+        t0 = time.monotonic()
+        subprocess.run([sys.executable, "-m", "vespasian.teambuilder", "calibrate", "--judge", "golden", "--out", str(out),
+                        "--teams", str(size["teams"]), "--games", str(size["games"])], cwd=ROOT, check=True,
+                       stdout=subprocess.DEVNULL)
+        written = json.loads((out / "calibration.json").read_text())["strata"]
+        m["golden"] = {"seconds": round(time.monotonic() - t0, 1), "text": (out / "calibration.md").exists(), **written}
+    for x in (m["noisy"], m["shuffled"], *written.values()):
+        del x["bins"]
+    return (m["noisy"]["verdict"] == "PASS" and m["shuffled"]["verdict"] == "FAIL" and m["golden"]["text"] and
+            set(written) == {"random", "pool"}), m
+
+
+# the first round of each top cut, written by hand from the usual seeding: the seeds of a pair add up to the bracket's
+# size plus one, and seeds 1 and 2 can only meet in the final
+BRACKETS = {5: [(1, None), (4, 5), (2, None), (3, None)],
+            8: [(1, 8), (4, 5), (2, 7), (3, 6)],
+            11: [(1, None), (8, 9), (4, None), (5, None), (2, None), (7, 10), (3, None), (6, 11)],
+            16: [(1, 16), (8, 9), (4, 13), (5, 12), (2, 15), (7, 10), (3, 14), (6, 11)]}
+
+
+def against(teams: int, chances: dict) -> np.ndarray:
+    """A matrix of 0.5 but for {(a, b): a's chance}."""
+    m = np.full((teams, teams), 0.5)
+    for (a, b), p in chances.items():
+        m[a, b], m[b, a] = p, 1 - p
+    return m
+
+
+def round_robin_elo(m: np.ndarray) -> np.ndarray:
+    a, b = np.triu_indices(len(m), 1)
+    return bt_fit(len(m), a, b, m[a, b], np.ones(len(a)))
+
+
+def c15(fast: bool):
+    t = T["C15"]
+    m, ok = {}, {}
+
+    x = t["best_of_three"]
+    chance = to.set_chances(against(2, {(0, 1): x["p"]}))[0, 1]
+    rng = rng_for(SEED, "c15-sets")
+    m["best_of_three"] = sum(rng.random() < chance for _ in range(x["sets"])) / x["sets"]
+    games = [sum(rng.random() < x["p"] for _ in range(3)) >= 2 for _ in range(x["sets"])]      # played out, not by formula
+    m["best_of_three_by_games"] = sum(games) / x["sets"]
+    ok["best_of_three"] = all(abs(m[k] - x["expected"]) <= x["tolerance"] for k in ("best_of_three", "best_of_three_by_games"))
+
+    x = t["fair_field"]
+    n = x["entries"]
+    r = to.simulate(against(n, {}), n=x["tournaments"], field_size=n, seed=SEED)
+    day2 = float(np.mean([y["day2"] for y in r["teams"]]))
+    wins = [round(y["win"] * y["entries"]) for y in r["teams"]]
+    m["fair_field"] = {"day2_share": round(day2, 5), "wins": sum(wins),
+                       "chi_square_p": round(chisquare_p(wins, [x["tournaments"] / n] * n), 5)}
+    ok["fair_field"] = (abs(day2 - x["day2_share"]) <= x["tolerance"] and m["fair_field"]["chi_square_p"] > x["min_p"] and
+                        sum(wins) == x["tournaments"])
+
+    x = t["cycle"]                                  # rock, paper, scissors
+    matrix = against(3, {(0, 2): x["p"], (2, 1): x["p"], (1, 0): x["p"]})
+    elo = round_robin_elo(matrix)
+    cut = [y["cut"] for y in to.simulate(matrix, n=x["tournaments"], copies=x["field"], seed=SEED)["teams"]]
+    m["cycle"] = {"elo_gap": round(float(np.ptp(elo)), 6), "cut_rate_r_p_s": cut}
+    ok["cycle"] = np.ptp(elo) <= x["max_elo_gap"] and cut[1] > cut[2] > cut[0]
+
+    x = t["bad_matchup"]                            # 0 is X, 1 is Y, 2 is Z, the rest are average; X against Y is even
+    teams = 3 + x["average_teams"]
+    average = range(3, teams)
+    matrix = against(teams, {(0, 2): 0.05, (1, 2): 0.58, **{(0, k): 0.62 for k in average}, **{(1, k): 0.58 for k in average}})
+    elo = round_robin_elo(matrix)
+    rates = []
+    for z in x["copies"]:
+        rest = x["field"] - 2 - z
+        copies = [1, 1, z, *(rest // len(average) + (k < rest % len(average)) for k in range(len(average)))]
+        rates.append([y["cut"] for y in to.simulate(matrix, n=x["tournaments"], copies=copies, seed=SEED)["teams"][:2]])
+    m["bad_matchup"] = {"elo_x": round(float(elo[0]), 1), "elo_y": round(float(elo[1]), 1), "cut_rates_x_y": rates}
+    ok["bad_matchup"] = elo[0] > elo[1] and rates[0][0] > rates[1][0] > rates[2][0] and rates[2][1] > rates[2][0]
+
+    x = t["odd_field"]
+    n = x["entries"]
+    s = to.set_chances(against(1, {})).tolist()
+    byes_wrong = champions = 0
+    for k in range(x["tournaments"]):
+        r = to.play_one([0] * n, s, rng_for(SEED, "c15-odd", k))
+        day1 = [e for rnd, e in r["byes"] if rnd < to.DAY1_ROUNDS]
+        byes_wrong += [rnd for rnd, _ in r["byes"]][:to.DAY1_ROUNDS] != list(range(to.DAY1_ROUNDS)) or len(set(day1)) != 8
+        champions += r["champion"] in range(n)
+    m["odd_field"] = {"tournaments": x["tournaments"], "with_wrong_byes": byes_wrong, "champions": champions}
+    ok["odd_field"] = byes_wrong == 0 and champions == x["tournaments"]
+
+    m["brackets_equal"] = {q: to.bracket(q) == BRACKETS[q] for q in t["bracket"]["qualifiers"]}
+    byes = {q: sorted(a for a, b in BRACKETS[q] if b is None) for q in BRACKETS}
+    ok["bracket"] = all(m["brackets_equal"].values()) and all(b == list(range(1, 2 * len(BRACKETS[q]) - q + 1))
+                                                             for q, b in byes.items())
+
+    x = t["speed"]
+    r = np.random.default_rng(SEED)
+    k = x["teams"]
+    matrix = against(k, {(a, b): r.uniform(0.3, 0.7) for a in range(k) for b in range(a + 1, k)})
+    t0 = time.monotonic()
+    first = to.simulate(matrix, n=x["tournaments"], field_size=x["field"], seed=SEED)
+    m["tournaments_per_s"] = round(x["tournaments"] / (time.monotonic() - t0), 1)
+    ok["speed"] = m["tournaments_per_s"] >= x["min_per_s"]
+    ok["same_seed"] = to.simulate(matrix, n=x["tournaments"], field_size=x["field"], seed=SEED) == first
+    m["mean_top_cut"] = first["mean_cut"]
+    m["cases"] = {k: bool(v) for k, v in ok.items()}
+    return all(ok.values()), m
+
+
 TINY = ("--survivors", "10", "--children", "20", "--immigrants", "4", "--opponents", "4", "--panel", "8")
 
 
@@ -483,6 +662,47 @@ def preview_speed(judge, seconds: float) -> dict:
     return {"pairs": pairs, "seconds": round(took, 1), "pairs_per_s": round(pairs / took, 1)}
 
 
+# every file a run leaves behind (3.7, 6); gen-* and teams/ are counted apart
+RUN_FILES = ("config.json", "universe.json", "final/candidates.jsonl", "final/matrix_preview.npy", "final/elo_preview.json",
+             "final/top.jsonl", "games/results.jsonl", "games/matrix_games.npy", "games/counts.npy", "games/elo_games.json",
+             "tournament/summary_games.json", "tournament/summary_preview.json", "calibration.json", "calibration.md",
+             "report.md", "report.json", "teams/all-teams.txt")
+GEN_FILES = ("population.jsonl", "matchups.jsonl.gz", "progress.json", "DONE")
+SECTIONS = ("Verdicts first", "The top teams", "Elo against tournaments", "Variety", "How the search went",
+            "Settings and caveats")
+
+
+def c16(fast: bool):
+    t = T["C16"]
+    survivors, immigrants = t["teams"] // 3, t["teams"] // 15
+    tb = [sys.executable, "-m", "vespasian.teambuilder"]
+    with tempfile.TemporaryDirectory() as d:
+        run = Path(d) / "run"
+        t0 = time.monotonic()
+        subprocess.run([*tb, "calibrate", "--judge", "golden", "--out", str(run), "--teams", "4", "--games", "2"], cwd=ROOT,
+                       check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*tb, "all", "--judge", "golden", "--run", str(run), "--survivors", str(survivors), "--children",
+                        str(t["teams"] - survivors - immigrants), "--immigrants", str(immigrants), "--generations",
+                        str(t["generations"]), "--finalists", str(t["finalists"]), "--top", str(t["top"]),
+                        "--games-per-pair", str(t["games_per_pair"]), "--n", str(t["tournaments"]), "--field-size",
+                        str(t["field"])], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        minutes = (time.monotonic() - t0) / 60
+        missing = [f for f in RUN_FILES if not (run / f).is_file()]
+        missing += [f"gen-{g:04d}/{f}" for g in range(t["generations"] + 1) for f in GEN_FILES
+                    if not (se.folder(run, g) / f).is_file()]
+        report = json.loads((run / "report.json").read_text())
+        text = (run / "report.md").read_text()
+        exported = sorted((run / "teams").glob("rank-*.txt"))
+        with NodePool() as pool:                # the files themselves, not what the report command had in memory
+            back = pool.import_texts([f.read_text() for f in exported])
+        same = sum(b["ok"] and canonical(b["team"]) == canonical(x["team"]) for b, x in zip(back, report["teams"]))
+        m = {"minutes": round(minutes, 2), "missing_files": missing, "teams_exported": len(exported), "round_trips": same,
+             "missing_sections": [s for s in SECTIONS if f"## {s}" not in text],
+             "real_games": report["real_games"]["reasons"], "timings": report["timings"]}
+    return (minutes < t["max_minutes"] and not missing and not m["missing_sections"] and
+            len(exported) == same == t["top"]), m
+
+
 # id, what it proves, the check (None: a later build phase)
 CHECKS = {
     "C1": ("The legal list is complete and stable", c1),
@@ -496,12 +716,12 @@ CHECKS = {
     "C9": ("Merging does what was decided, and variety is reported correctly", c9),
     "C10": ("Runs are reproducible and resumable", c10),
     "C11": ("The preview estimate is wired correctly to the real model", c11),
-    "C12": ("The judge sees at preview exactly what it sees when it plays", None),
-    "C13": ("Real games run on any legal team", None),
-    "C14": ("The calibration verdict means what it says", None),
-    "C15": ("The tournament simulator is right", None),
-    "C16": ("The whole pipeline runs end to end on real model code", None),
-    "C17": ("Speed is as planned", None),
+    "C12": ("The judge sees at preview exactly what it sees when it plays", c12),
+    "C13": ("Real games run on any legal team", c13),
+    "C14": ("The calibration verdict means what it says", c14),
+    "C15": ("The tournament simulator is right", c15),
+    "C16": ("The whole pipeline runs end to end on real model code", c16),
+    "C17": ("Speed is as planned", c17),
     "C18": ("Nothing existing changed", None),
     "C19": ("The untrained-Pokemon flags and the pool filter are right", c19),
     "C20": ("The judge is swappable with no code change", c20),

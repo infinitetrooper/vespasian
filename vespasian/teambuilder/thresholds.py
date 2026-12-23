@@ -44,17 +44,18 @@ THRESHOLDS = _ro({
     "C12": {"games": 20, "blocks": 40},
     "C13": {"games": 200, "max_tainted": 0, "max_discarded": 0, "one_pass_share": 1.0},
     # 4.9: the verdict marks, and the synthetic judge's noise in C14
-    "C14": {"noise": 0.3, "pass": {"min_rank": 0.60, "min_skill": 0.02, "max_gap": 0.08},
+    "C14": {"full": {"teams": 40, "games": 10}, "fast": {"teams": 6, "games": 2}, "judge_seed": 1, "noise": 0.3,
+            "pass": {"min_rank": 0.60, "min_skill": 0.02, "max_gap": 0.08},
             "weak": {"min_rank": 0.30, "min_skill": 0.0}},
     # ---- tournaments (5.6) ----------------------------------------------------------------------------------------
     "C15": {"best_of_three": {"p": 0.6, "sets": 200_000, "expected": 0.648, "tolerance": 0.004},
             "fair_field": {"entries": 128, "tournaments": 2_000, "day2_share": 37 / 256, "tolerance": 0.015,
                            "min_p": 0.001},
             "cycle": {"p": 0.8, "field": (40, 40, 20), "tournaments": 2_000, "max_elo_gap": 1.0},
-            "bad_matchup": {"field": 128, "copies": (0, 10, 30), "average_teams": 17},
-            "odd_field": {"entries": 33},
+            "bad_matchup": {"field": 128, "copies": (0, 10, 30), "average_teams": 17, "tournaments": 2_000},
+            "odd_field": {"entries": 33, "tournaments": 200},
             "bracket": {"qualifiers": (5, 8, 11, 16)},
-            "speed": {"field": 512, "min_per_s": 20}},
+            "speed": {"field": 512, "teams": 100, "tournaments": 200, "min_per_s": 20}},
     # ---- the whole pipeline ---------------------------------------------------------------------------------------
     "C16": {"teams": 60, "generations": 3, "finalists": 20, "top": 10, "games_per_pair": 2, "tournaments": 200,
             "field": 32, "max_minutes": 20},
