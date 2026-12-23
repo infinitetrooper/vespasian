@@ -1,10 +1,9 @@
 """One Bradley-Terry fit on the Elo scale, and Spearman's rank agreement (docs/team-builder-plan.md 4.5). No scipy.
 
-    bt_fit(n, i, j, score, weight, prior=0.1, tol=1e-9, max_sweeps=100_000) -> Elo per team, mean 1500
-        Row k: team i[k] scored score[k] (0..1) per game against team j[k] over weight[k] games. Minorise-maximise
-        (Hunter 2004), as vespasian/league/rating.py, for fractional scores. Each team also has a draw of weight
-        `prior` against one virtual player of strength 1, so a team that won everything stays finite. Same input,
-        same bits.
+    bt_fit(n, i, j, score, weight, prior=0.01, tol=1e-9, max_steps=200) -> Elo per team, mean 1500
+        Row k: team i[k] scored score[k] (0..1) per game against team j[k] over weight[k] games. The most likely
+        strengths, found by Newton's method with step halving. Each team also has a draw of weight `prior` against one
+        virtual player of strength 1, so a team that won everything stays finite. Same input, same bits.
     spearman(a, b) -> rank correlation; ties share their mean rank
 """
 from __future__ import annotations
@@ -15,23 +14,32 @@ SCALE = 400.0
 MEAN = 1500.0
 
 
-def bt_fit(n: int, i, j, score, weight, *, prior: float = 0.1, tol: float = 1e-9, max_sweeps: int = 100_000) -> np.ndarray:
+def bt_fit(n: int, i, j, score, weight, *, prior: float = 0.01, tol: float = 1e-9, max_steps: int = 200) -> np.ndarray:
     i, j = np.asarray(i, dtype=np.int64), np.asarray(j, dtype=np.int64)
     score, weight = np.asarray(score, dtype=np.float64), np.asarray(weight, dtype=np.float64)
-    won = np.bincount(i, score * weight, n) + np.bincount(j, (1 - score) * weight, n) + prior / 2
-    g = np.ones(n)
-    for _ in range(max_sweeps):
-        d = weight / (g[i] + g[j])
-        new = won / (np.bincount(i, d, n) + np.bincount(j, d, n) + prior / (g + 1))
-        # only the virtual player holds the overall level, and it pulls weakly: one Newton step on the level alone
-        s = new / (new + 1)
-        new *= np.exp((0.5 - s).sum() / (s * (1 - s)).sum())
-        step = np.abs(np.log(new / g)).max()
-        g = new
-        if step < tol:
-            elo = SCALE * np.log10(g)
+
+    def likelihood(x):
+        d = x[i] - x[j]
+        return (-(weight * (score * np.logaddexp(0, -d) + (1 - score) * np.logaddexp(0, d))).sum() -
+                prior / 2 * (np.logaddexp(0, -x) + np.logaddexp(0, x)).sum())
+
+    x = np.zeros(n)                     # natural log of each strength
+    best = likelihood(x)
+    for _ in range(max_steps):
+        p, own = 1 / (1 + np.exp(x[j] - x[i])), 1 / (1 + np.exp(-x))
+        left = weight * (score - p)
+        slope = np.bincount(i, left, n) - np.bincount(j, left, n) + prior * (0.5 - own)
+        c = weight * p * (1 - p)
+        curve = -np.bincount(np.concatenate([i * n + j, j * n + i]), np.concatenate([c, c]), n * n).reshape(n, n)
+        curve = curve + np.diag(np.bincount(i, c, n) + np.bincount(j, c, n) + prior * own * (1 - own))
+        step = np.linalg.solve(curve, slope)
+        while (new := likelihood(x + step)) < best - 1e-12 * abs(best):
+            step /= 2
+        x, best = x + step, new
+        if np.abs(step).max() < tol:
+            elo = SCALE / np.log(10) * x
             return elo - elo.mean() + MEAN
-    raise RuntimeError(f"the Elo fit did not converge in {max_sweeps} sweeps")
+    raise RuntimeError(f"the Elo fit did not converge in {max_steps} steps")
 
 
 def _ranks(x) -> np.ndarray:

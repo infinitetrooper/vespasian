@@ -41,6 +41,20 @@ def test_all_wins_stays_finite_and_no_games_stays_at_the_mean():
     assert np.allclose(bt_fit(3, [], [], [], []), 1500)
 
 
+def test_sparse_games_with_perfect_and_hopeless_teams_converge():
+    """The fallback mode's shape: few opponents, 2 games a pairing, and some teams that won or lost everything."""
+    for seed in range(5):
+        r = np.random.default_rng(seed)
+        n, k = 480, 10
+        true = r.normal(1500, 300, n)
+        true[:3], true[3:6] = 9000, -6000
+        i = np.repeat(np.arange(n), k)
+        j = np.concatenate([r.choice(np.delete(np.arange(n), a), k, replace=False) for a in range(n)])
+        e = bt_fit(n, i, j, r.binomial(2, exact(true, i, j)) / 2, np.full(len(i), 2.0))
+        assert np.isfinite(e).all()
+        assert e[:3].min() > np.quantile(e, 0.9) and e[3:6].max() < np.quantile(e, 0.1)
+
+
 def test_more_games_weigh_more():
     many = bt_fit(2, [0, 0], [1, 1], [1.0, 0.0], [9, 1])
     assert many[0] > bt_fit(2, [0, 0], [1, 1], [1.0, 0.0], [6, 4])[0] > 1500
@@ -60,7 +74,7 @@ def test_same_input_same_bits():
 
 def test_no_convergence_is_an_error():
     with pytest.raises(RuntimeError, match="converge"):
-        bt_fit(3, [0, 1], [1, 2], [0.9, 0.9], [1, 1], max_sweeps=2)
+        bt_fit(3, [0, 1], [1, 2], [0.9, 0.9], [1, 1], max_steps=2)
 
 
 def test_spearman():
