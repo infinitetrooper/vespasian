@@ -514,7 +514,7 @@ fn before_roll(ctx: &Ctx, a_stats: &crate::input::Stats, t_stats: &crate::input:
 /// one crit state: the same-type bonus (with the ModifySTAB event), the ModifyDamage event's handlers and the
 /// orders they can run in. Every part is a function of `ctx` only (no roll, no damage value), so working it out
 /// once gives each roll exactly what working it out again would; the rolls then run the handlers on their own
-/// values (`after_roll`). An error here is the error the first roll would give (nothing before the ModifyDamage
+/// values (`after_randomizer`). An error here is the error the first roll would give (nothing before the ModifyDamage
 /// event can fail).
 pub struct RollPlan {
     stab_mod: Option<f64>,
@@ -544,20 +544,42 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
     Ok(RollPlan { stab_mod, modify_damage, orders })
 }
 
-/// modifyDamage from the roll (0-15) on, for one crit state.
-fn after_roll(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, roll: u8, type_mod: i64) -> Result<i64, String> {
+/// modifyDamage's randomizer for each roll (0-15), then the rest of it, for one crit state. Nothing after the
+/// randomizer reads the roll itself (`after_randomizer` does not get it), so rolls next to each other that the
+/// randomizer gives the same value (a small hit) share one result.
+fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i64) -> Result<Vec<i64>, String> {
+    let mut out: Vec<i64> = Vec::with_capacity(16);
+    let mut last = None;
+    for roll in 0..16u8 {
+        let r = randomized(plan, before, roll);
+        let v = match (last, out.last()) {
+            (Some(l), Some(&v)) if l == r => v,
+            _ => after_randomizer(ctx, plan, r, spread, type_mod)?,
+        };
+        last = Some(r);
+        out.push(v);
+    }
+    Ok(out)
+}
+
+/// The value after the randomizer.
+fn randomized(plan: &RollPlan, before: i64, roll: u8) -> i64 {
+    let mut d = before;
+    if plant(10) {
+        if let Some(s) = plan.stab_mod {
+            d = modify_f(d, s, 1.0);
+        }
+    }
+    randomizer(d, if plant(1) && roll < 15 { roll + 1 } else { roll })
+}
+
+/// modifyDamage after the randomizer.
+fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, type_mod: i64) -> Result<i64, String> {
     let attacker = ctx.attacker;
     let crit = ctx.crit;
     let crit_mult = if plant(3) { 2.0 } else { 1.5 };
-    let mut d = before as f64;
+    let mut d = randomized as f64;
     let stab_mod = plan.stab_mod;
-    if plant(10) {
-        if let Some(s) = stab_mod {
-            d = modify_f(d as i64, s, 1.0) as f64;
-        }
-    }
-    let r = if plant(1) && roll < 15 { roll + 1 } else { roll };
-    d = randomizer(d as i64, r) as f64;
     if crit && plant(23) {
         d = tr(d * crit_mult);
     }
@@ -957,8 +979,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     if moves::sub_break_matters(ctx) {
         return Err(moves::CAUSE_SUB_BREAK.to_string());
     }
-    let mut rolls = Vec::with_capacity(16);
-    let mut crit_rolls = Vec::with_capacity(16);
+    let (mut rolls, mut crit_rolls) = (Vec::new(), Vec::new());
     for crit in [false, true] {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
@@ -973,14 +994,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
         };
         let plan = roll_plan(ctx)?;
         let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-        for i in 0..16u8 {
-            let v = after_roll(ctx, &plan, before, spread, i, type_mod)?;
-            if crit {
-                crit_rolls.push(v);
-            } else {
-                rolls.push(v);
-            }
-        }
+        *(if crit { &mut crit_rolls } else { &mut rolls }) = all_rolls(ctx, &plan, before, spread, type_mod)?;
         if let Some(t0) = t0 {
             cost::add_rolls(t0.elapsed().as_nanos() as u64);
         }
