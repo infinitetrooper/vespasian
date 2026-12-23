@@ -1,0 +1,69 @@
+"""Every pass mark and check size of the team builder in one place, copied from docs/team-builder-plan.md (section 2;
+C15 from 5.6). Tests and `verify` read them from here, never from literals. Marks are frozen: a miss is reported,
+not tuned away.
+
+`full` holds the sizes of a formal check, `fast` the smoke-test sizes of `verify --fast` (never a formal result).
+"""
+from __future__ import annotations
+
+from types import MappingProxyType
+
+
+def _ro(d: dict) -> MappingProxyType:
+    return MappingProxyType({k: _ro(v) if isinstance(v, dict) else v for k, v in d.items()})
+
+
+# plan 3.3: legal in Reg M-D, with no set in Showdown's random-doubles generator
+NEWCOMERS = ("grumpig", "flygon", "zangoose", "seviper", "kecleon", "regirock", "regice", "registeel", "latias",
+             "latios", "porygonz", "heatran", "regigigas", "cryogonal", "cobalion", "terrakion", "virizion",
+             "greninjabond", "regieleki", "regidrago", "grafaiai", "flamigo", "dondozo", "tatsugiri")
+
+THRESHOLDS = _ro({
+    # ---- the legal list and teams ---------------------------------------------------------------------------------
+    "C1": {"min_forms": 280, "max_forms": 295, "pool": 100, "newcomers": NEWCOMERS, "items": 178, "stones": 85},
+    "C2": {"full": {"teams": 10_000}, "fast": {"teams": 1_000},
+           "max_redraw_rate": 0.01, "min_form_count": 50, "min_item_count": 1},
+    "C3": {"full": {"children": 10_000, "per_operator": 1_000}, "fast": {"children": 600, "per_operator": 60},
+           "max_violations": 0},
+    "C4": {"full": {"teams": 1_000}, "fast": {"teams": 100}, "max_mismatches": 0},
+    "C5": {"full": {"teams": 2_000}, "fast": {"teams": 200}, "max_failures": 0},
+    # ---- rating and search ----------------------------------------------------------------------------------------
+    "C6": {"teams": 200, "opponents": 16, "games": 8, "full_max_error": 5.0, "sparse_max_error": 10.0,
+           "sampled_min_spearman": 0.90},
+    "C7": {"full": {"seeds": (1, 2, 3), "survivors": 200, "children": 600, "generations": 30},
+           "fast": {"seeds": (1,), "survivors": 40, "children": 120, "generations": 5},
+           "species": 24, "min_gap_share": 0.80},
+    "C8": {"full": {"survivors": 500, "children": 1_500, "generations": 10, "random_teams": 20_000},
+           "fast": {"survivors": 60, "children": 180, "generations": 6, "random_teams": 500},
+           "species": 295, "moves": 60, "noise": 1.0, "progress_generation": 5, "min_progress": 0.60},
+    "C9": {"max_shared_keys": 0},
+    "C10": {"kill_after_generation": 2, "runs": 3},
+    # ---- the judge on the real model ------------------------------------------------------------------------------
+    "C11": {"pairs": 200, "min_outside_share": 0.5, "max_errors": 0, "tolerance": 1e-6},
+    "C12": {"games": 20, "blocks": 40},
+    "C13": {"games": 200, "max_tainted": 0, "max_discarded": 0, "one_pass_share": 1.0},
+    # 4.9: the verdict marks, and the synthetic judge's noise in C14
+    "C14": {"noise": 0.3, "pass": {"min_rank": 0.60, "min_skill": 0.02, "max_gap": 0.08},
+            "weak": {"min_rank": 0.30, "min_skill": 0.0}},
+    # ---- tournaments (5.6) ----------------------------------------------------------------------------------------
+    "C15": {"best_of_three": {"p": 0.6, "sets": 200_000, "expected": 0.648, "tolerance": 0.004},
+            "fair_field": {"entries": 128, "tournaments": 2_000, "day2_share": 37 / 256, "tolerance": 0.015,
+                           "min_p": 0.001},
+            "cycle": {"p": 0.8, "field": (40, 40, 20), "tournaments": 2_000, "max_elo_gap": 1.0},
+            "bad_matchup": {"field": 128, "copies": (0, 10, 30), "average_teams": 17},
+            "odd_field": {"entries": 33},
+            "bracket": {"qualifiers": (5, 8, 11, 16)},
+            "speed": {"field": 512, "min_per_s": 20}},
+    # ---- the whole pipeline ---------------------------------------------------------------------------------------
+    "C16": {"teams": 60, "generations": 3, "finalists": 20, "top": 10, "games_per_pair": 2, "tournaments": 200,
+            "field": 32, "max_minutes": 20},
+    "C17": {"preview_seconds": 180, "games": 200, "min_pairs_per_s": 60, "min_games_per_s": 3},
+    "C18": {"max_changed_files": 0},
+    "C19": {"full": {"teams": 500}, "fast": {"teams": 60}, "max_mismatches": 0},
+    "C20": {"judges": 4},
+    # ---- local, after V1 (2.2) ------------------------------------------------------------------------------------
+    "L3": {"pairs": 200, "shuffles": 8, "max_sd": ((0.02, 1), (0.05, 2), (None, 4))},
+    "L4": {"min_progress": 0.55, "progress_generation": 5},
+    "L5": {"min_spearman": 0.50, "max_optimism": 0.05},
+    "L7": {"min_p1_rate": 0.47, "max_p1_rate": 0.53},
+})
