@@ -28,7 +28,6 @@
 //! has Power Trick or Power Shift, or a sheet holds Power Split, Guard Split or Speed Swap (they change stored
 //! stats in battle, and the input does not record it).
 
-use crate::arith::trunc_f;
 use crate::damage;
 use crate::input::{self, opt_sym, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
@@ -47,13 +46,10 @@ pub fn stat_value(base: i32, sp: i32, i: usize, plus: i8, minus: i8) -> i32 {
     if i == 0 {
         return base + sp + 75;
     }
-    let mut s = (base + sp + 20) as f64;
-    if plus >= 0 && plus as usize == i {
-        s = trunc_f(trunc_f(s * 110.0, 16) as f64 / 100.0, 0) as f64;
-    } else if minus >= 0 && minus as usize == i {
-        s = trunc_f(trunc_f(s * 90.0, 16) as f64 / 100.0, 0) as f64;
-    }
-    s as i32
+    // a base stat and Stat Points are never negative, so whole numbers give what the doubles give
+    let s = (base + sp + 20) as u32;
+    let percent = if plus as usize == i { 110 } else if minus as usize == i { 90 } else { return s as i32 };
+    ((s * percent) % (1 << 16) / 100) as i32
 }
 
 /// Every stat (hp atk def spa spd spe) of a species with a spread; None for an unknown species or nature.

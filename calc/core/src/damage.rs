@@ -20,7 +20,7 @@
 //! The answer's lists: index i is the roll whose multiplier is 85 + i percent (Showdown's `random(16)` answering
 //! 15 - i), without a critical hit (`rolls`) and with one forced (`crit_rolls`).
 
-use crate::arith::{clamp_int_range, modifier_f, modify_by, modify_f, randomizer, trunc, trunc_f, Chain};
+use crate::arith::{clamp_int_range, floor, modifier_f, modify_by, modify_f, randomizer, trunc, trunc_f, Chain};
 use crate::battle::{self, has_hp, has_type, types_of};
 use crate::dex::{self, MoveData, PHYSICAL, STATUS};
 use crate::handlers::abilities::{self, BoostId, StatUser};
@@ -275,13 +275,13 @@ fn calculate_stat(ctx: &Ctx, stats: &crate::input::Stats, stat: StatId, boost: i
         b += 1;
     }
     let value = if b >= 0 {
-        (stored as f64 * TABLE[b as usize]).floor()
+        floor(stored as f64 * TABLE[b as usize])
     } else if plant(16) {
-        (stored as f64 * TABLE[(-b) as usize]).floor()
+        floor(stored as f64 * TABLE[(-b) as usize])
     } else {
-        (stored as f64 / TABLE[(-b) as usize]).floor()
+        floor(stored as f64 / TABLE[(-b) as usize])
     };
-    modify_f(value as i64, 1.0, 1.0)
+    modify_f(value, 1.0, 1.0)
 }
 
 /// `Pokemon.getStat(stat, unboosted, unmodified)` for Atk, Def, Sp. Atk and Sp. Def with `unmodified` (Shell
@@ -513,8 +513,8 @@ pub struct RollPlan {
     stab: Option<i64>,
     modify_damage: Vec<(crate::events::Key, handlers::H)>,
     orders: Vec<Vec<usize>>,
-    /// the ModifyDamage event as modifiers, when every handler only chains them (all do but in a mistake of a later port)
-    chained: Option<Vec<i64>>,
+    /// the ModifyDamage event as modifiers, when every handler only chains them (every one ported so far does)
+    chained: Option<crate::events::Chained>,
     burn: bool,
     bypass_protect: bool,
 }
@@ -539,7 +539,7 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
     let modify_damage = handlers::listeners(ctx, Ev::ModifyDamage)?;
     let orders = if modify_damage.is_empty() { Vec::new() } else { crate::events::handler_orders(&modify_damage)? };
     let chained = if modify_damage.iter().all(|(_, h)| h.only_chains()) {
-        Some(crate::events::chain_modifiers(&modify_damage, &orders, |h, c| {
+        Some(crate::events::Chained::new(&modify_damage, &orders, |h, c| {
             handlers::apply(ctx, Ev::ModifyDamage, h, 0, c);
         }))
     } else {
@@ -611,7 +611,7 @@ fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, t
         d = modify_f(d, 1.5, 1.0);
     }
     d = match &plan.chained {
-        Some(modifiers) => crate::events::apply_chained(modifiers, d)?,
+        Some(chained) => chained.apply(d)?,
         None => crate::events::run_ordered(&plan.modify_damage, &plan.orders, d,
             |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))?,
     };
@@ -1070,6 +1070,11 @@ impl DealtPlan {
         }
     }
 
+    /// Whether the Damage event has a handler here.
+    fn acts(&self) -> bool {
+        self.disguise || self.endure || self.sturdy || self.focus != Focus::None
+    }
+
     /// The values after the damage step on a target with `hp0` HP (`maxhp0`: None when the input does not have it).
     pub fn dealt(&self, rolls: &Rolls, crit_rolls: &Rolls, hp0: i64, maxhp0: Option<i64>) -> Result<(Rolls, Rolls), String> {
         let maxhp = maxhp0.unwrap_or(hp0);
@@ -1085,6 +1090,14 @@ impl DealtPlan {
             if self.symbiosis == Focus::Band || (self.symbiosis == Focus::Sash && hp >= maxhp) {
                 return Err(items::CAUSE_SYMBIOSIS_BERRY.to_string());
             }
+        }
+        // nothing on the target acts on the damage: only the raise to 1 and the cap are left
+        if hp > 0 && !self.acts() && !plant(820) {
+            let mut out = (*rolls, *crit_rolls);
+            for v in out.0.values.iter_mut().chain(out.1.values.iter_mut()) {
+                *v = if *v == 0 { 0 } else { (*v).max(1).min(hp) };
+            }
+            return Ok(out);
         }
         let one = |v: i64| -> Result<i64, String> {
             if hp <= 0 {

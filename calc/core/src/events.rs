@@ -197,34 +197,38 @@ fn run_order<H>(handlers: &[(Key, H)], order: &[usize], relay: i64, apply: &impl
     chain.apply(value)
 }
 
-/// For handlers that only chain modifiers, whatever the value: the event's modifiers once every handler has run, one per
-/// order (equal ones once), so that they can be applied to many values (`apply_chained`).
-pub fn chain_modifiers<H>(handlers: &[(Key, H)], all: &[Vec<usize>], apply: impl Fn(&H, &mut Chain)) -> Vec<i64> {
-    let mut out = Vec::new();
-    if handlers.is_empty() {
-        out.push(Chain::new().modifier_4096());
-    }
-    for order in all {
-        let mut chain = Chain::new();
-        for &i in order {
-            apply(&handlers[i].1, &mut chain);
-        }
-        let m = chain.modifier_4096();
-        if !out.contains(&m) {
-            out.push(m);
-        }
-    }
-    out
+/// One numeric event whose handlers only chain modifiers, whatever the value: the event's modifiers once every handler
+/// has run, so that they can be applied to many values.
+pub struct Chained {
+    /// the modifier in the first order, and those of other orders that differ from it (seldom any)
+    first: i64,
+    others: Vec<i64>,
 }
 
-/// What run_ordered gives for a value (0 or more) and handlers with these `chain_modifiers`.
-#[inline]
-pub fn apply_chained(modifiers: &[i64], value: i64) -> Result<i64, String> {
-    let out = modify_by(value, modifiers[0]);
-    if modifiers[1..].iter().any(|&m| modify_by(value, m) != out) {
-        return Err(CAUSE_TIE.to_string());
+impl Chained {
+    /// `all`: the handlers' `handler_orders` (none for no handlers).
+    pub fn new<H>(handlers: &[(Key, H)], all: &[Vec<usize>], apply: impl Fn(&H, &mut Chain)) -> Self {
+        let modifier = |order: &[usize]| {
+            let mut chain = Chain::new();
+            for &i in order {
+                apply(&handlers[i].1, &mut chain);
+            }
+            chain.modifier_4096()
+        };
+        let first = modifier(all.first().map_or(&[], |o| o));
+        let others = all.iter().skip(1).map(|o| modifier(o)).filter(|&m| m != first).collect();
+        Chained { first, others }
     }
-    Ok(out)
+
+    /// What run_ordered gives for a value (0 or more) and the same handlers.
+    #[inline]
+    pub fn apply(&self, value: i64) -> Result<i64, String> {
+        let out = modify_by(value, self.first);
+        if self.others.iter().any(|&m| modify_by(value, m) != out) {
+            return Err(CAUSE_TIE.to_string());
+        }
+        Ok(out)
+    }
 }
 
 /// run_numeric with the orders already worked out (`handler_orders` of the same handlers; empty handlers need

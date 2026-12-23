@@ -87,6 +87,12 @@ pub fn modify(value: i64, numerator: i64, denominator: i64) -> i64 {
     modify_f(value, numerator as f64, denominator as f64)
 }
 
+/// `Math.floor(x)` as a whole number (without the C library's call for the values that are not negative).
+#[inline]
+pub fn floor(x: f64) -> i64 {
+    if x >= 0.0 { x as i64 } else { x.floor() as i64 }
+}
+
 /// One event's modifier chain (Showdown's `this.event.modifier`, starting at 1, and `chainModify`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chain {

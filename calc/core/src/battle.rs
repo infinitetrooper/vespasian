@@ -180,9 +180,11 @@ pub fn is_grounded(input: &Input, m: &Mon, negate_immunity: bool, suppressing_ab
 /// (Cloud Nine) that it is not ignoring (`abilityState.ending` is only set while an ability is being removed,
 /// never at a point the calculator is asked about).
 pub fn suppressing_weather(input: &Input) -> bool {
-    actives(input).any(|(_, _, m)| {
+    let suppresses = |m: &Mon| {
         dex::ability_bits(m.ability) & ability_flags::SUPPRESS_WEATHER != 0 && !m.fainted && !ignoring_ability(m)
-    })
+    };
+    let on_side = |s: usize| (0..side(input, s).active.len()).any(|pos| active_mon(input, s, pos).is_some_and(suppresses));
+    on_side(0) || on_side(1)
 }
 
 /// `Field.effectiveWeather()`.
