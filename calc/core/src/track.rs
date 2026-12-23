@@ -86,6 +86,9 @@ pub struct Reads {
     pub mask: u8,
     /// its exact HP or max HP was read before the damage step: the answer holds for this HP only
     pub exact_hp: bool,
+    /// some Pokémon's stats were worked out from its spread again (Stance Change): from there on it has stats that are
+    /// not in the input, so they could equal a guess's without the input showing it
+    pub derived: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +160,12 @@ pub fn note_other(stats: &Stats, stat: StatId) {
 /// read of it from here on is not recognised: its HP counts as read.
 pub fn note_all(stats: &Stats) {
     record(stats, STAT_BITS | OTHER | ALL, true);
+    TRACK.with(|t| {
+        if let Some(mut x) = t.get() {
+            x.reads.derived = true;
+            t.set(Some(x));
+        }
+    });
 }
 
 /// The guessed Pokémon is recognised by its stats, as for the stat reads (one without stats is never the guessed one).

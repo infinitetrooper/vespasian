@@ -131,6 +131,118 @@ test('band against one full computation per HP: generated situations', () => {
 	assert.ok(situations >= 30 && entries >= 500, `${situations} situations, ${entries} band entries`);
 });
 
+/** The HP Showdown shows for hp of maxhp: [percentage, colour mark code] (hidden.rs `shown`: 0 none, 1 y, 2 r, 3 g). */
+function shown(hp, maxhp) {
+	if (hp <= 0) return [0, 0];
+	const pct = Math.floor(100 * hp / maxhp) || 1;
+	return [pct, pct === 20 ? (hp * 5 > maxhp ? 1 : 2) : pct === 50 ? (hp * 2 > maxhp ? 3 : 1) : 0];
+}
+
+/** hidden.rs narrow_hit with one full computation per member and HP (nothing shared, nothing reused). */
+function narrowInFull(input, request, hidden, row, obs) {
+	const out = {kept: [], membersChecked: 0, notComputedMembers: 0};
+	const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+	const m0 = input.sides[hidden.side].mons[hidden.index];
+	const before = obs[0] === 1 ? [obs[1], obs[2]] : [m0.hpPercent, {y: 1, r: 2, g: 3}[m0.hpMark] || 0];
+	for (const b of table.rows[row]) {
+		let keep = false;
+		for (const text of [b.rep, ...b.members.filter(x => x !== b.rep)]) {
+			out.membersChecked++;
+			const [nature, rest] = text.split(':');
+			const maxhp = calc.spreadStats(m0.speciesId, nature, rest.split('/').map(Number))[0];
+			let verdict = null;
+			for (let hp = 1; hp <= maxhp && !verdict; hp++) {
+				if (!same(shown(hp, maxhp), before)) continue;
+				const r = calc.damage(withGuess(input, hidden, text, hp), request);
+				if (r.notComputed || (r.kind === 'damage' && !r.dealt)) { verdict = 'not computed'; break; }
+				const crit = obs[obs.length - 1] === 1;
+				const v = (crit ? r.critDealt : r.dealt) || [];
+				if (obs[0] === 0 ? v.includes(obs[1]) : v.some(x => x <= hp && same(shown(hp - x, maxhp), [obs[3], obs[4]]))) verdict = 'consistent';
+			}
+			if (verdict === 'not computed') out.notComputedMembers++;
+			if (verdict) { keep = true; break; }
+		}
+		out.kept.push(keep);
+	}
+	return out;
+}
+
+/** Compares narrow_hit with narrowInFull for observations made from bucket `bucket`'s own values. */
+function checkNarrow(input, request, bucket) {
+	const probe = calc.hiddenPair(input, request, {row: null, range: false});
+	if (!probe.hidden || probe.notComputed) return null;
+	const h = probe.hidden;
+	const m = input.sides[h.side].mons[h.index];
+	const row = odds.rowOf(m.sheetSpecies, table);
+	if (!row || !m.hpPercent) return null;
+	const at = bucket % table.rows[row].length;
+	const b = calc.hiddenPair(input, request, {row, which: [at], range: false, band: true}).buckets[0];
+	const crit = bucket % 3 === 0 ? 1 : 0;
+	let obs;
+	if (h.role === 'attacker') {
+		const list = crit ? b.values.critDealt : b.values.dealt;
+		if (!list) return null;
+		obs = [0, list[bucket % 16], crit];
+	} else {
+		if (!b.band || !b.band.length) return null;
+		const e = b.band[bucket % b.band.length];
+		const list = crit ? e.critDealt : e.dealt;
+		obs = [1, ...shown(e.hp, b.stats[0]), ...shown(e.hp - list[bucket % 16], b.stats[0]), crit];
+	}
+	const {packState, packRequest} = require('../src/calc/pack');
+	const packed = packState(input);
+	const all = table.rows[row].map((x, i) => i);
+	const {kept, membersChecked, notComputedMembers} = calc.narrowHitPacked(packed, packRequest(request, packed), row, all, obs);
+	return {role: h.role, ruledOut: kept.filter(x => !x).length, obs, mine: {kept, membersChecked, notComputedMembers},
+		want: narrowInFull(input, request, h, row, obs)};
+}
+
+test('narrowing against one full computation per member and HP: named cases', () => {
+	let ruledOut = 0, compared = 0;
+	for (const [name, c, shares] of CASES) {
+		for (const share of [shares[0], shares[shares.length - 1]]) {
+			const {input, request} = named({...c, share});
+			const r = checkNarrow(input, request, compared + 1);
+			if (!r) continue;
+			assert.deepEqual(r.mine, r.want, `${name} at ${share}: ${r.obs}`);
+			compared++;
+			ruledOut += r.ruledOut;
+		}
+	}
+	// the hidden Pokémon attacks: its power, or its ability, reads its own exact HP or does not
+	for (const [user, move, ability] of [['Charizard', 'Heat Wave', 'Blaze'], ['Torkoal', 'Eruption', 'Drought'], ['Garchomp', 'Earthquake', 'Rough Skin'],
+		['Annihilape', 'Final Gambit', 'Defiant'], ['Aegislash', 'Shadow Ball', 'Stance Change'], ['Lucario', 'Reversal', 'Justified']]) {
+		for (const share of [1, 0.33]) {
+			const {game, battle} = buildSituation({seed: 5, p1: [set('Snorlax', ['Protect']), set('Blissey', ['Protect']), ...FILL],
+				p2: [set(user, [move], {ability}), set('Blissey', ['Protect']), ...FILL], steps: []});
+			const p = slotMon(battle, 'p2a');
+			p.sethp(Math.max(1, Math.floor(p.maxhp * share)));
+			const request = {attacker: 'p2a', target: 'p1a', move: move.toLowerCase().replace(' ', ''), hit: 1};
+			const r = checkNarrow(game.factInput('p1'), request, compared + 1);
+			if (!r) continue;
+			assert.deepEqual(r.mine, r.want, `${user} ${move} at ${share}: ${r.obs}`);
+			compared++;
+			ruledOut += r.ruledOut;
+		}
+	}
+	assert.ok(compared >= 25 && ruledOut >= 50, `${compared} compared, ${ruledOut} buckets ruled out`);
+});
+
+test('narrowing against one full computation per member and HP: generated situations', () => {
+	const seen = {attacker: 0, target: 0};
+	let ruledOut = 0;
+	for (let index = 0; index < 90; index++) {
+		const sit = diff.makeSituation({seed: 67, index});
+		const request = {attacker: sit.attacker, target: sit.target, move: sit.move, hit: sit.hit};
+		const r = checkNarrow(sit.game.factInput(sit.viewer), request, index);
+		if (!r) continue;
+		assert.deepEqual(r.mine, r.want, `situation ${index} ${JSON.stringify(request)}: ${r.obs}`);
+		seen[r.role]++;
+		ruledOut += r.ruledOut;
+	}
+	assert.ok(seen.attacker >= 5 && seen.target >= 5 && ruledOut >= 20, `${JSON.stringify(seen)}, ${ruledOut} buckets ruled out`);
+});
+
 test('source scan: every read of a Pokémon\'s exact HP or max HP is in a listed place (track.rs HP_READ_SITES)', () => {
 	const src = path.join(ROOT, 'calc/core/src');
 	const track = fs.readFileSync(path.join(src, 'track.rs'), 'utf8');

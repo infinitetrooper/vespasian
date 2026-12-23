@@ -34,6 +34,7 @@ use crate::input::{self, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 // ---------------------------------------------------------------------------------------------------------
@@ -350,10 +351,15 @@ impl Guesser {
         }
     }
 
-    /// One computation under the current guess: the answer and the stats it read (track.rs). The answer keeps its
+    /// One computation under the current guess: the answer and the stats it read (`eval_reads`).
+    pub fn eval(&self, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
+        self.eval_reads(extra, req).map(|(o, reads)| (o, reads.mask))
+    }
+
+    /// One computation under the current guess: the answer and what it read (track.rs). The answer keeps its
     /// `dealt_plan` only when nothing before the damage step read the guessed Pokémon's exact HP: its values before that
     /// step are then the same for every HP the shown percentage allows, and the plan gives the values after it.
-    pub fn eval(&self, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
+    pub fn eval_reads(&self, extra: &[String], req: &Request) -> Result<(DamageOut, track::Reads), InputError> {
         let m = mon(&self.input, self.hidden.side, self.hidden.index);
         let guess = m.stats.clone().expect("a guess is set");
         track::begin(&guess);
@@ -363,7 +369,7 @@ impl Guesser {
         if reads.exact_hp {
             out.dealt_plan = None;
         }
-        Ok((out, reads.mask))
+        Ok((out, reads))
     }
 
     /// Sets stats only (the guaranteed range's corners): the spread is a neutral one with no Stat Points, which
@@ -689,7 +695,7 @@ pub enum Observation {
 pub struct NarrowOut {
     /// per bucket of `remaining`: kept (some member is consistent or not computed)
     pub kept: Vec<bool>,
-    /// computations made (distinct cases after the read-tracking keys)
+    /// distinct cases after the read-tracking keys (some of them one computation: `Shared`)
     pub evaluations: usize,
     pub members_checked: usize,
     /// members kept only because a computation for them was 'not computed'
@@ -703,6 +709,83 @@ fn agrees(obs: Observation, plain: &[i64], crit: &[i64], h: i64, m: i64) -> bool
         Observation::Shown { after, crit: c, .. } => {
             (if c { crit } else { plain }).iter().any(|&v| v >= 0 && v <= h && shown(h - v, m) == after)
         }
+    }
+}
+
+/// One case's values after the damage step (without and with a critical hit), or None when it is 'not computed'. A move
+/// that deals no damage has none: an observed hit contradicts it.
+type Dealt = Option<Rc<(Vec<i64>, Vec<i64>)>>;
+
+/// The computations of one `narrow_hit` that stand for more than one case: the values before the damage step do not
+/// depend on the hidden Pokémon's HP or max HP when nothing before that step read them (`track::Reads::exact_hp`; the
+/// observed percentage is one for every case of the call), so the members that agree on every stat the computation
+/// read share it, and only the damage step runs for each HP.
+///
+/// `find` also gives the read mask a computation of its own would have recorded (narrow_hit's keys, so its count of
+/// `evaluations`, stay the same). The computation takes the same path, so it reads the same stats of the hidden
+/// Pokémon. The mask can only differ through another Pokémon that has the guess's five stats and is taken for it
+/// (track.rs), so nothing is shared to or from a guess whose five stats another Pokémon of the input has, nor from a
+/// computation that gave a Pokémon stats the input does not hold (`track::Reads::derived`).
+struct Shared {
+    role: Role,
+    others: Vec<[i32; 5]>,
+    cases: Vec<(u8, HashMap<[i32; 5], DamageOut>)>,
+}
+
+impl Shared {
+    fn new(input: &Input, h: &Hidden) -> Self {
+        let mut others = Vec::new();
+        for s in 0..2 {
+            for (k, m) in battle::side(input, s).mons.iter().enumerate() {
+                if let (false, Some(st)) = ((s, k) == (h.side, h.index), &m.stats) {
+                    others.push([st.atk, st.def, st.spa, st.spd, st.spe]);
+                }
+            }
+        }
+        Shared { role: h.role, others, cases: Vec::new() }
+    }
+
+    fn put(&mut self, five: &[i32; 5], o: DamageOut, reads: track::Reads) {
+        // a 'not computed' answer may come from the damage step, which reads the HP
+        let whole = reads.mask & track::ALL != 0 || reads.exact_hp || reads.derived;
+        if whole || o.not_computed.is_some() || self.others.contains(five) {
+            return;
+        }
+        let key = masked5(reads.mask, five);
+        match self.cases.iter_mut().find(|(mk, _)| *mk == reads.mask) {
+            Some((_, map)) => {
+                map.insert(key, o);
+            }
+            None => self.cases.push((reads.mask, HashMap::from([(key, o)]))),
+        }
+    }
+
+    /// The values after the damage step for a guess at `hp` of `maxhp`, and the read mask, when a computation already
+    /// made stands for it.
+    fn find(&self, five: &[i32; 5], hp: i64, maxhp: i64) -> Option<(Dealt, u8)> {
+        let (mask, o) = self.cases.iter().find_map(|(mask, map)| map.get(&masked5(*mask, five)).map(|o| (*mask, o)))?;
+        if self.others.contains(five) {
+            return None;
+        }
+        let v = match (self.role, &o.dealt_plan) {
+            // the hidden Pokémon is hit: the damage step at its HP
+            (Role::Target, Some(plan)) => plan.dealt(&o.rolls, &o.crit_rolls, hp, Some(maxhp)).ok().map(Rc::new),
+            // it attacks (the target's HP is the same in every case), or deals no damage
+            _ => dealt_of(o),
+        };
+        Some((v, mask))
+    }
+}
+
+fn dealt_of(o: &DamageOut) -> Dealt {
+    if o.not_computed.is_some() {
+        None
+    } else if o.kind != Kind::Damage {
+        Some(Rc::new((Vec::new(), Vec::new()))) // no damage: contradicted by an observed hit
+    } else if o.dealt.is_empty() {
+        None // no values after the damage step: nothing to compare
+    } else {
+        Some(Rc::new((o.dealt.clone(), o.crit_dealt.clone())))
     }
 }
 
@@ -728,9 +811,10 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
         Observation::Exact { .. } => (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark)),
     };
     let mut g = Guesser::new(input, h);
-    // per read mask: (masked stats, max HP, HP) -> Some((values, crit values)) or None (not computed)
+    // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
-    let mut cache: Vec<(u8, HashMap<Key, Option<(Vec<i64>, Vec<i64>)>>)> = Vec::new();
+    let mut cache: Vec<(u8, HashMap<Key, Dealt>)> = Vec::new();
+    let mut shared = Shared::new(input, &h);
     let mut evaluations = 0;
     let mut members_checked = 0;
     let mut nc_members = 0;
@@ -764,7 +848,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
             let mut consistent = false;
             let mut nc = false;
             for hp in band(maxhp, pct, mark) {
-                let mut values: Option<Option<(Vec<i64>, Vec<i64>)>> = None;
+                let mut values: Option<Dealt> = None;
                 for (mask, map) in &cache {
                     if let Some(v) = map.get(&(masked(*mask), maxhp, hp)) {
                         values = Some(v.clone());
@@ -774,17 +858,16 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                 let values = match values {
                     Some(v) => v,
                     None => {
-                        g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
-                        let (o, mask) = g.eval(extra, req).map_err(|e| e.to_string())?;
                         evaluations += 1;
-                        let v = if o.not_computed.is_some() {
-                            None
-                        } else if o.kind != Kind::Damage {
-                            Some((Vec::new(), Vec::new())) // no damage: contradicted by an observed hit
-                        } else if o.dealt.is_empty() {
-                            None // no values after the damage step: nothing to compare
-                        } else {
-                            Some((o.dealt.clone(), o.crit_dealt.clone()))
+                        let (v, mask) = match shared.find(&five, hp, maxhp) {
+                            Some(x) => x,
+                            None => {
+                                g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
+                                let (o, reads) = g.eval_reads(extra, req).map_err(|e| e.to_string())?;
+                                let v = dealt_of(&o);
+                                shared.put(&five, o, reads);
+                                (v, reads.mask)
+                            }
                         };
                         let key = (masked(mask), maxhp, hp);
                         match cache.iter_mut().find(|(mk, _)| *mk == mask) {
@@ -805,8 +888,8 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                         nc = true;
                         break;
                     }
-                    Some((plain, critv)) => {
-                        if agrees(obs, &plain, &critv, hp, maxhp) {
+                    Some(v) => {
+                        if agrees(obs, &v.0, &v.1, hp, maxhp) {
                             consistent = true;
                             break;
                         }
