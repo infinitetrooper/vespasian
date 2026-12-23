@@ -5,8 +5,24 @@
 //! so results are equal bit for bit, overflow included. Checked against Showdown's own functions on a fixed
 //! grid (calc/core/tests/arith.rs, expected values written by engine/tools/calc_gen.js, never typed by hand).
 
-/// JavaScript ToUint32 of a double (NaN and infinities give 0).
+/// JavaScript ToUint32 of a double (NaN and infinities give 0): `to_uint32_ref` without the floating-point remainder
+/// (a call into the C library) for the sizes the formula gives.
+#[inline]
 pub fn to_uint32(x: f64) -> u32 {
+    // 0 <= x < 2^32: trunc(x) mod 2^32 is trunc(x), and the cast truncates toward zero
+    if x >= 0.0 && x < 4294967296.0 {
+        return x as u32;
+    }
+    // |x| < 2^53: trunc(x) is exact as an i64, so the whole-number remainder is the same
+    if x.abs() < 9007199254740992.0 {
+        return (x as i64).rem_euclid(1 << 32) as u32;
+    }
+    to_uint32_ref(x)
+}
+
+/// ToUint32 as ECMA-262 defines it: the definition `to_uint32`'s fast paths are tested against
+/// (calc/core/tests/arith.rs).
+pub fn to_uint32_ref(x: f64) -> u32 {
     if !x.is_finite() {
         return 0;
     }

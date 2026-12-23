@@ -127,3 +127,38 @@ fn clamp_int_range_matches_showdown() {
         assert_eq!(arith::clamp_int_range(i(&c[0]), lo, hi), i(&c[3]), "clamp({}, {}, {})", c[0], c[1], c[2]);
     }
 }
+
+/// The fast paths of `to_uint32` against its definition (`to_uint32_ref`): the edges of each path, whole and
+/// fractional values around every power of two, and random doubles of every size (fixed xorshift seed).
+#[test]
+fn to_uint32_fast_paths_equal_the_definition() {
+    let check = |x: f64| {
+        assert_eq!(arith::to_uint32(x), arith::to_uint32_ref(x), "to_uint32({x:?}), bits {:#018x}", x.to_bits());
+    };
+    let mut edges = vec![0.0, f64::MIN_POSITIVE, f64::from_bits(1), f64::EPSILON, f64::MAX, f64::INFINITY, f64::NAN];
+    for p in 0..=80 {
+        let v = 2f64.powi(p);
+        for d in [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0] {
+            edges.push(v + d);
+        }
+        edges.push(f64::from_bits(v.to_bits() - 1));
+        edges.push(f64::from_bits(v.to_bits() + 1));
+    }
+    for x in edges {
+        check(x);
+        check(-x);
+    }
+    let mut s: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for _ in 0..2_000_000 {
+        let r = next();
+        check(f64::from_bits(r)); // any double
+        check((r >> 11) as f64 / 4096.0); // the sizes and fractions the formula gives
+        check(-((r >> 20) as f64) / 100.0);
+    }
+}
