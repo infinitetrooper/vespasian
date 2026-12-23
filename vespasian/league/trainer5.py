@@ -255,6 +255,7 @@ class Trainer5:
         self.draws = self.capped = self.discarded = 0
         self._decisions_base = 0
         self.losses: dict = {}
+        self.learner_wait_s = 0.0        # this session: no game was moved on because a full batch waited for the learner
         self.paused = True
         self.srv = self.actor = self.program = None
         self.frozen = mix.FrozenPool(max_loaded=4)
@@ -439,7 +440,9 @@ class Trainer5:
                 self.learner.set_until(tot + (target - self.updates))
                 self._refresh()
                 if self.ring.backlog() >= self.bs:          # back-pressure, as Phase 5's runs
+                    t0 = time.perf_counter()
                     time.sleep(0.002)
+                    self.learner_wait_s += time.perf_counter() - t0
                 else:
                     self.srv.pump(0.005)
         self.learner.set_until(self.learner.updates())

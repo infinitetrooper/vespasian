@@ -200,6 +200,7 @@ class Actor:
                   "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0,
                   # held frames, counted once per pass they wait; past versions' rows let go by count and by time
                   "held": 0, "released_full": 0, "released_late": 0}
+        self.passes: dict[str, list] = {}         # model key -> [forward passes, rows computed]
         self._n = 0
 
     # ---- models
@@ -322,6 +323,9 @@ class Actor:
                 out = model(batch, predict=False)
             self.c["forward_passes"] += 1
             nr = len(rows)
+            done = self.passes.setdefault(key, [0, 0])
+            done[0] += 1
+            done[1] += nr
             logits = out.logits.detach()[:nr, :mask.shape[1]].float().cpu()
             value = out.value.detach()[:nr].float().cpu()
             # 2.7a: every legal option's score and the win chance must be finite
