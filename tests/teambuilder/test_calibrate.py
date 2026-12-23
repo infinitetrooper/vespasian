@@ -6,7 +6,7 @@ import json
 import pytest
 
 from vespasian.teambuilder import calibrate as ca
-from vespasian.teambuilder import search as se
+from vespasian.teambuilder import evolve as se
 from vespasian.teambuilder.finalists import finalists
 from vespasian.teambuilder.generate import accept_all
 from vespasian.teambuilder.judge import SyntheticJudge

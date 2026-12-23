@@ -8,7 +8,7 @@ import pytest
 
 from vespasian.teambuilder import __main__ as cli
 from vespasian.teambuilder import report as rp
-from vespasian.teambuilder import search as se
+from vespasian.teambuilder import evolve as se
 
 TINY = ["--survivors", "20", "--children", "30", "--immigrants", "5", "--opponents", "6", "--panel", "8", "--generations",
         "2", "--finalists", "15", "--top", "8", "--games-per-pair", "4", "--top-up", "4", "--n", "40", "--field-size", "32"]

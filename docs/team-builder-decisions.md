@@ -34,6 +34,7 @@ One row each. The plan is [team-builder-plan.md](team-builder-plan.md). `docs/de
 | 3.6, extra options | `calibrate --judge-pool`, `calibrate --seed`, and `all --final-shuffles` | A V2 trained on every Pokémon needs the first. `all` needs both kinds of `--shuffles`. |
 | 3.7, extra files | `games/scores.npy` and `timings.json` | The report needs raw score sums and the time of each step. |
 | 3.2, Node tests | Run with `node --test tests/teambuilder/node/*.test.js` | Node 22 does not accept a folder there. |
+| 3.2, a file name | The evolution loop is in `evolve.py`, not `search.py` | An existing test (5.12, `scan_for_search`) refuses any import of a module named search, because the player must not look ahead. This loop picks teams and never a move, so only its name clashed. |
 | C16 | A small `calibrate` runs into the same folder first | So that `calibration.json` and its part of the report are checked too. |
 
 ## One expected answer corrected

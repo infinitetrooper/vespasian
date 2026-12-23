@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from vespasian.teambuilder import finalists as fin
-from vespasian.teambuilder import search as se
+from vespasian.teambuilder import evolve as se
 from vespasian.teambuilder.generate import Row, accept_all, random_team
 from vespasian.teambuilder.judge import SyntheticJudge
 from vespasian.teambuilder.matchups import Cache, Matchup, SyntheticMatchups

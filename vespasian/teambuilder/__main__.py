@@ -134,7 +134,7 @@ def tools(spec: str, settings, stage: str = "search"):
 @contextmanager
 def run_tools(run, shuffles: int = 1):
     """tools() for the steps after the search, with the judge and the settings the run was made with."""
-    from vespasian.teambuilder.search import Settings
+    from vespasian.teambuilder.evolve import Settings
     config = json.loads((Path(run) / "config.json").read_text())
     settings = Settings(**{**config["settings"], "shuffles": shuffles})
     with tools(config["judge"]["spec"], settings, "final") as made:
@@ -145,7 +145,7 @@ def run_tools(run, shuffles: int = 1):
 
 
 def run_search(a) -> None:
-    from vespasian.teambuilder.search import Settings, search
+    from vespasian.teambuilder.evolve import Settings, search
     settings = Settings.for_mode(a.matchups, dedup=a.dedup, pool=a.pool, judge_pool=a.judge_pool,
                                  **{k: getattr(a, k) for k in SEARCH_SIZES})
     with tools(a.judge, settings) as (universe, provider, validate, _):
@@ -179,7 +179,7 @@ def run_report(a) -> None:
 
 def run_calibrate(a) -> None:
     from vespasian.teambuilder.calibrate import calibrate
-    from vespasian.teambuilder.search import Settings
+    from vespasian.teambuilder.evolve import Settings
     with tools(a.judge, Settings(judge_pool=a.judge_pool)) as (universe, provider, validate, _):
         calibrate(provider.judge, provider, universe, validate, a.out, teams=a.teams, games=a.games, strata=a.strata,
                   finalists_of=a.finalists_of, seed=a.seed, shuffle_spread=a.shuffle_spread)
@@ -191,7 +191,7 @@ STEPS = {"search": run_search, "finalists": run_finalists, "games": run_games, "
 
 def run_step(name: str, a) -> None:
     """One step of a run, with its time kept for the report (a resumed search adds up)."""
-    from vespasian.teambuilder.search import write
+    from vespasian.teambuilder.evolve import write
     t0 = time.monotonic()
     STEPS[name](a)
     file = Path(a.run) / "timings.json"

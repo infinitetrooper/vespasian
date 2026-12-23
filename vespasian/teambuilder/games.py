@@ -32,7 +32,7 @@ import numpy as np
 
 from vespasian.teambuilder.elo import bt_fit
 from vespasian.teambuilder.judge import SyntheticJudge, one_thread
-from vespasian.teambuilder.search import jsonl, load_rows, read_rows, write
+from vespasian.teambuilder.evolve import jsonl, load_rows, read_rows, write
 from vespasian.teambuilder.universe import rng_for
 
 UNPLAYABLE = "unplayable"

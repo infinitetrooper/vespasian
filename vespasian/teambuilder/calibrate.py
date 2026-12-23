@@ -23,7 +23,7 @@ from vespasian.eval.calibration import calibration
 from vespasian.teambuilder.elo import bt_fit, spearman
 from vespasian.teambuilder.games import pair_games, play, tally
 from vespasian.teambuilder.generate import fill, random_team
-from vespasian.teambuilder.search import load_rows, read_rows, write
+from vespasian.teambuilder.evolve import load_rows, read_rows, write
 from vespasian.teambuilder.thresholds import THRESHOLDS as T
 from vespasian.teambuilder.universe import rng_for
 

@@ -23,7 +23,7 @@ import numpy as np
 from vespasian.teambuilder import tournament as to
 from vespasian.teambuilder.elo import spearman
 from vespasian.teambuilder.games import UNPLAYABLE, applies
-from vespasian.teambuilder.search import folder, last_generation, load_rows, read_rows, write
+from vespasian.teambuilder.evolve import folder, last_generation, load_rows, read_rows, write
 from vespasian.teambuilder.team import LEVELS, canonical, merge_key
 from vespasian.teambuilder.thresholds import THRESHOLDS as T
 

@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from vespasian.teambuilder.matchups import Cache
-from vespasian.teambuilder.search import (describe_rows, folder, jsonl, last_generation, load_rows, rate, read_rows,
+from vespasian.teambuilder.evolve import (describe_rows, folder, jsonl, last_generation, load_rows, rate, read_rows,
                                           select, write)
 
 

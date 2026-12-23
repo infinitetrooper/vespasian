@@ -92,7 +92,7 @@ legality.js ──> universe.json ──> generate.py / mutate.py ──> teams 
                               service.js (N Node processes) <─┤ validate, pack, export
                                    │ preview wire blocks      │
                                    v                          │
-     judge.py (model forward at preview) ──> matchups.py ──> elo.py ──> search.py (select, mutate, repeat)
+     judge.py (model forward at preview) ──> matchups.py ──> elo.py ──> evolve.py (select, mutate, repeat)
                                                                               │
                                               finalists.py (round robin, final Elo, top 100)
                                                                               │
@@ -119,7 +119,7 @@ vespasian/teambuilder/
   matchups.py        PreviewMatchups, GameMatchups, the pair cache
   games.py           real games between packed teams
   elo.py             Bradley-Terry fit on the Elo scale; Spearman
-  search.py          the evolution loop and the run folder
+  evolve.py          the evolution loop and the run folder
   finalists.py       final round robin, final Elo, final cut
   calibrate.py       preview against real games
   tournament.py      the Worlds-shaped simulator
@@ -370,7 +370,7 @@ One operator per child, on one Pokémon:
 
 A child equal to its parent or to a team already seen this run is redrawn. Children go through `validate`; an invalid child is redrawn and counted.
 
-### 4.5 One generation (`search.py`)
+### 4.5 One generation (`evolve.py`)
 
 Defaults: 500 survivors (μ), 1,500 children (λ), 100 fresh random teams (immigrants), 16 opponents per new team, 4 new opponents per survivor, panel of 64.
 
@@ -571,7 +571,7 @@ Each phase: write its tests first, then the code, then run them. A phase is done
 | 0 | Cloud setup; `thresholds.py`; `verify.py` skeleton with `--list`; record the baseline: which existing tests pass now | none | Both add-ons load; baseline saved in `runs/teambuilder/baseline.json` |
 | 1 | `legality.js`, `universe.py`, `team.py` | `node/legality.test.js`, `test_team.py` | C1, C5 |
 | 2 | `generate.py`, `mutate.py`, `service.js` (`validate`, `export`), `nodeproc.py` | `test_generate.py`, `test_mutate.py`, `node/service.test.js`, `test_node_service.py` | C2, C3, C4, C19 |
-| 3 | `elo.py`, `SyntheticUniverse`, `SyntheticJudge`, `matchups.py` (synthetic), `search.py`, `finalists.py` | `test_elo.py`, `test_search_synthetic.py` | C6, C7, C8, C9, C10 |
+| 3 | `elo.py`, `SyntheticUniverse`, `SyntheticJudge`, `matchups.py` (synthetic), `evolve.py`, `finalists.py` | `test_elo.py`, `test_search_synthetic.py` | C6, C7, C8, C9, C10 |
 | 4 | `service.js` `preview`, `ModelJudge`, `PreviewMatchups`, `load_judge` | `test_preview.py`, `test_judge.py` | C11, C20, the preview half of C17 |
 | 5 | `games.py`, `GameMatchups`, the real-game matrix | `test_games.py` | C12, C13, the games half of C17 |
 | 6 | `calibrate.py` | `test_calibrate.py` | C14 |

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from vespasian.teambuilder import games as ga
-from vespasian.teambuilder import search as se
+from vespasian.teambuilder import evolve as se
 from vespasian.teambuilder.finalists import finalists
 from vespasian.teambuilder.generate import Row, accept_all, random_team
 from vespasian.teambuilder.judge import SyntheticJudge
