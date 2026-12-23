@@ -1,7 +1,7 @@
 """The final round robin, the final Elo and the final cut (docs/team-builder-plan.md 4.7).
 
     finalists(run, universe, provider, validate, count=300, top=100, level=None, out=None) -> [the top teams' rows]
-        The best `count` survivors of the last generation, merged at `level` (default: the run's), all play all; one
+        The best `count` teams of the last generation, merged at `level` (default: the run's), all play all; one
         fit; merged again; the best `top` stay. Writes run/final/: candidates.jsonl (every finalist), top.jsonl,
         matrix_preview.npy (row a, column b: a's score against b, over top.jsonl's teams) and elo_preview.json.
 """
@@ -26,8 +26,8 @@ def finalists(run, universe, provider, validate, *, count: int = 300, top: int =
     if last < 0:
         raise ValueError(f"{run} holds no finished generation; run search first")
     level = level or json.loads((run / "config.json").read_text())["settings"]["dedup"]
-    survivors = load_rows([d for d in read_rows(folder(run, last) / "population.jsonl") if d["survivor"]], validate)
-    rows = select(survivors, [-k for k in range(len(survivors))], level, count)      # they are in rank order
+    ranked = load_rows(read_rows(folder(run, last) / "population.jsonl"), validate)
+    rows = select(ranked, [-k for k in range(len(ranked))], level, count)
     provider.roster.clear()
     provider.roster.update({r.id: r for r in rows})
     ids = [r.id for r in rows]
