@@ -88,14 +88,14 @@ pub fn damage(input: Int32Array, strings: Vec<String>, request: Int32Array) -> R
     };
     Ok(DamageResult {
         kind: out.kind_str().to_string(),
-        rolls: if listed { Some(out.rolls) } else { None },
-        crit_rolls: if listed { Some(out.crit_rolls) } else { None },
+        rolls: if listed { Some(out.rolls.to_vec()) } else { None },
+        crit_rolls: if listed { Some(out.crit_rolls.to_vec()) } else { None },
         type_mod: out.type_mod,
         accuracy_kind: accuracy_kind.to_string(),
         accuracy,
         not_computed: out.not_computed,
-        dealt: if listed && !out.dealt.is_empty() { Some(out.dealt) } else { None },
-        crit_dealt: if listed && !out.crit_dealt.is_empty() { Some(out.crit_dealt) } else { None },
+        dealt: if listed && !out.dealt.is_empty() { Some(out.dealt.to_vec()) } else { None },
+        crit_dealt: if listed && !out.crit_dealt.is_empty() { Some(out.crit_dealt.to_vec()) } else { None },
     })
 }
 

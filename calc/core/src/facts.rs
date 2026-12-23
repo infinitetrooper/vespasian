@@ -20,7 +20,7 @@
 use crate::hidden::{self, Memo, Role};
 use crate::input::{ids, FxBuild, Input, InputError, Mon, Side, Sym};
 use crate::whatif::{self, Placed, WhatIf};
-use crate::{damage, speed, track, Accuracy, DamageOut, Kind, Request};
+use crate::{damage, speed, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, RwLock};
@@ -323,10 +323,10 @@ pub enum Faster {
 pub struct Values {
     pub kind: Kind,
     pub range: Option<RangeV>,
-    pub rolls: Option<Vec<i64>>,
-    pub crit_rolls: Option<Vec<i64>>,
-    pub dealt: Option<Vec<i64>>,
-    pub crit_dealt: Option<Vec<i64>>,
+    pub rolls: Option<Rolls>,
+    pub crit_rolls: Option<Rolls>,
+    pub dealt: Option<Rolls>,
+    pub crit_dealt: Option<Rolls>,
     pub certain: bool,
     pub possible: bool,
     pub prob: Prob,
@@ -1136,7 +1136,7 @@ fn nc_json(out: &mut String, cause: &str) {
     out.push('}');
 }
 
-fn list_json(out: &mut String, v: &Option<Vec<i64>>) {
+fn list_json(out: &mut String, v: &Option<Rolls>) {
     match v {
         None => out.push_str("null"),
         Some(v) => {

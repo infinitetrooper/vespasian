@@ -72,22 +72,57 @@ pub enum Accuracy {
     NeverHits,
 }
 
+/// The values of the 16 rolls (or none), kept in place: a decision makes thousands of these lists. Read as a slice.
+#[derive(Clone, Copy)]
+pub struct Rolls {
+    len: usize,
+    values: [i64; 16],
+}
+
+impl Rolls {
+    /// 16 values, by roll.
+    pub fn of(values: [i64; 16]) -> Self {
+        Rolls { len: 16, values }
+    }
+
+    pub const NONE: Rolls = Rolls { len: 0, values: [0; 16] };
+}
+
+impl std::ops::Deref for Rolls {
+    type Target = [i64];
+    fn deref(&self) -> &[i64] {
+        &self.values[..self.len]
+    }
+}
+
+impl PartialEq for Rolls {
+    fn eq(&self, other: &Rolls) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for Rolls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
 /// One damage answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DamageOut {
     pub kind: Kind,
     /// 16 values for kind Damage, else empty
-    pub rolls: Vec<i64>,
+    pub rolls: Rolls,
     /// 16 critical-hit values for kind Damage, else empty
-    pub crit_rolls: Vec<i64>,
+    pub crit_rolls: Rolls,
     pub type_mod: Option<i32>,
     pub accuracy: Option<Accuracy>,
     /// None: exact. Some(cause): 'not computed' [C12]; no values are given.
     pub not_computed: Option<String>,
     /// (U8) The 16 values after Showdown's Battle.spreadDamage (the Damage event, then the target's HP cap) for kind
     /// Damage when the target's exact HP is in the input, else empty; `crit_dealt` likewise (check 3.2c).
-    pub dealt: Vec<i64>,
-    pub crit_dealt: Vec<i64>,
+    pub dealt: Rolls,
+    pub crit_dealt: Rolls,
     /// The damage step of this hit, for kind Damage: gives `dealt` and `crit_dealt` for another HP of the target from
     /// the same rolls (hidden.rs; not part of the answer the binding gives).
     pub dealt_plan: Option<damage::DealtPlan>,
@@ -97,13 +132,13 @@ impl DamageOut {
     pub fn not_computed(cause: &str) -> Self {
         DamageOut {
             kind: Kind::NotComputed,
-            rolls: Vec::new(),
-            crit_rolls: Vec::new(),
+            rolls: Rolls::NONE,
+            crit_rolls: Rolls::NONE,
             type_mod: None,
             accuracy: None,
             not_computed: Some(cause.to_string()),
-            dealt: Vec::new(),
-            crit_dealt: Vec::new(),
+            dealt: Rolls::NONE,
+            crit_dealt: Rolls::NONE,
             dealt_plan: None,
         }
     }

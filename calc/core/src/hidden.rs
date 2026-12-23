@@ -31,7 +31,7 @@
 use crate::arith::trunc_f;
 use crate::damage;
 use crate::input::{self, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
-use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request};
+use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -510,11 +510,11 @@ fn summarize(acc: &Acc, method: String) -> Result<Range, String> {
     let mut r = Range { kind: first.kind, lo: 0, hi: 0, crit_lo: 0, crit_hi: 0, dealt: None, type_mod: first.type_mod,
         accuracy: first.accuracy, method, evaluations: acc.outs.len() };
     if first.kind == Kind::Damage {
-        let all = |f: &dyn Fn(&DamageOut) -> &Vec<i64>| -> (i64, i64) {
+        let all = |f: &dyn Fn(&DamageOut) -> &Rolls| -> (i64, i64) {
             let mut lo = i64::MAX;
             let mut hi = i64::MIN;
             for o in &acc.outs {
-                for &v in f(o) {
+                for &v in f(o).iter() {
                     lo = lo.min(v);
                     hi = hi.max(v);
                 }
@@ -635,7 +635,7 @@ pub struct BucketValues {
     pub out: DamageOut,
     pub stats: [i32; 6],
     /// for a hidden target: (hp, dealt, crit dealt) at every HP its shown percentage allows with this spread
-    pub band: Vec<(i64, Vec<i64>, Vec<i64>)>,
+    pub band: Vec<(i64, Rolls, Rolls)>,
 }
 
 /// Each listed bucket's representative under the batch (or every bucket when `which` is empty).
@@ -727,7 +727,7 @@ fn agrees(obs: Observation, plain: &[i64], crit: &[i64], h: i64, m: i64) -> bool
 
 /// One case's values after the damage step (without and with a critical hit), or None when it is 'not computed'. A move
 /// that deals no damage has none: an observed hit contradicts it.
-type Dealt = Option<Rc<(Vec<i64>, Vec<i64>)>>;
+type Dealt = Option<Rc<(Rolls, Rolls)>>;
 
 /// The computations of one `narrow_hit` that stand for more than one case: the values before the damage step do not
 /// depend on the hidden Pokémon's HP or max HP when nothing before that step read them (`track::Reads::exact_hp`; the
@@ -794,11 +794,11 @@ fn dealt_of(o: &DamageOut) -> Dealt {
     if o.not_computed.is_some() {
         None
     } else if o.kind != Kind::Damage {
-        Some(Rc::new((Vec::new(), Vec::new()))) // no damage: contradicted by an observed hit
+        Some(Rc::new((Rolls::NONE, Rolls::NONE))) // no damage: contradicted by an observed hit
     } else if o.dealt.is_empty() {
         None // no values after the damage step: nothing to compare
     } else {
-        Some(Rc::new((o.dealt.clone(), o.crit_dealt.clone())))
+        Some(Rc::new((o.dealt, o.crit_dealt)))
     }
 }
 
@@ -941,10 +941,10 @@ pub fn out_json(o: &DamageOut) -> Value {
     let lists = o.kind == Kind::Damage;
     json!({
         "kind": o.kind.as_str(),
-        "rolls": if lists { json!(o.rolls) } else { Value::Null },
-        "critRolls": if lists { json!(o.crit_rolls) } else { Value::Null },
-        "dealt": if lists && !o.dealt.is_empty() { json!(o.dealt) } else { Value::Null },
-        "critDealt": if lists && !o.crit_dealt.is_empty() { json!(o.crit_dealt) } else { Value::Null },
+        "rolls": if lists { json!(o.rolls[..]) } else { Value::Null },
+        "critRolls": if lists { json!(o.crit_rolls[..]) } else { Value::Null },
+        "dealt": if lists && !o.dealt.is_empty() { json!(o.dealt[..]) } else { Value::Null },
+        "critDealt": if lists && !o.crit_dealt.is_empty() { json!(o.crit_dealt[..]) } else { Value::Null },
         "typeMod": o.type_mod,
         "accuracy": acc_json(&o.accuracy),
         "notComputed": false,
@@ -996,8 +996,8 @@ pub fn pair_json(input: &Input, extra: &[String], req: &Request, row: Option<&st
                 Ok(bv) => {
                     let mut o = json!({"stats": bv.stats, "values": out_json(&bv.out)});
                     if !bv.band.is_empty() {
-                        o["band"] = Value::Array(bv.band.iter().map(|(hp, d, cd)| json!({"hp": hp, "dealt": d,
-                            "critDealt": cd})).collect());
+                        o["band"] = Value::Array(bv.band.iter().map(|(hp, d, cd)| json!({"hp": hp, "dealt": d[..],
+                            "critDealt": cd[..]})).collect());
                     }
                     o
                 }

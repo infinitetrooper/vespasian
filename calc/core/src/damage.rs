@@ -29,7 +29,7 @@ use crate::handlers::{self, conditions, moves, Ev};
 use crate::input::{Input, InputError, Mon, Sym};
 use crate::planted::on as plant;
 use crate::rows::{self, RowKind};
-use crate::{Accuracy, DamageOut, Kind, Request};
+use crate::{Accuracy, DamageOut, Kind, Request, Rolls};
 
 pub use crate::battle::{active_mon, side};
 
@@ -539,19 +539,19 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
 /// modifyDamage's randomizer for each roll (0-15), then the rest of it, for one crit state. Nothing after the
 /// randomizer reads the roll itself (`after_randomizer` does not get it), so rolls next to each other that the
 /// randomizer gives the same value (a small hit) share one result.
-fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i64) -> Result<Vec<i64>, String> {
-    let mut out: Vec<i64> = Vec::with_capacity(16);
+fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i64) -> Result<Rolls, String> {
+    let mut out = [0; 16];
     let mut last = None;
     for roll in 0..16u8 {
         let r = randomized(plan, before, roll);
-        let v = match (last, out.last()) {
-            (Some(l), Some(&v)) if l == r => v,
+        let v = match last {
+            Some((l, v)) if l == r => v,
             _ => after_randomizer(ctx, plan, r, spread, type_mod)?,
         };
-        last = Some(r);
-        out.push(v);
+        last = Some((r, v));
+        out[roll as usize] = v;
     }
-    Ok(out)
+    Ok(Rolls::of(out))
 }
 
 /// The value after the randomizer.
@@ -624,13 +624,13 @@ fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, t
 fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {
     DamageOut {
         kind,
-        rolls: Vec::new(),
-        crit_rolls: Vec::new(),
+        rolls: Rolls::NONE,
+        crit_rolls: Rolls::NONE,
         type_mod: None,
         accuracy: acc,
         not_computed: None,
-        dealt: Vec::new(),
-        crit_dealt: Vec::new(),
+        dealt: Rolls::NONE,
+        crit_dealt: Rolls::NONE,
         dealt_plan: None,
     }
 }
@@ -936,12 +936,12 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     }
     // one-hit KO, damage callbacks and level damage (U8): one value for every roll, no type multiplier
     if let Some(v) = moves::fixed_damage(ctx)? {
-        let rolls = vec![v; 16];
+        let rolls = Rolls::of([v; 16]);
         let plan = DealtPlan::new(ctx, false);
         let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &rolls)?;
         return Ok(DamageOut {
             kind: Kind::Damage,
-            rolls: rolls.clone(),
+            rolls,
             crit_rolls: rolls,
             type_mod: None,
             accuracy: Some(acc),
@@ -971,7 +971,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     if moves::sub_break_matters(ctx) {
         return Err(moves::CAUSE_SUB_BREAK.to_string());
     }
-    let (mut rolls, mut crit_rolls) = (Vec::new(), Vec::new());
+    let (mut rolls, mut crit_rolls) = (Rolls::NONE, Rolls::NONE);
     for crit in [false, true] {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
@@ -1013,10 +1013,10 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
 
 /// The values after Showdown's Battle.spreadDamage (U8, check 3.2c), or empty lists when the target's exact HP is
 /// not in the input (DealtPlan).
-fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &[i64], crit_rolls: &[i64]) -> Result<(Vec<i64>, Vec<i64>), String> {
+fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &Rolls, crit_rolls: &Rolls) -> Result<(Rolls, Rolls), String> {
     match ctx.target.hp {
         Some(hp) => plan.dealt(rolls, crit_rolls, hp as i64, ctx.target.maxhp.map(|m| m as i64)),
-        None => Ok((Vec::new(), Vec::new())),
+        None => Ok((Rolls::NONE, Rolls::NONE)),
     }
 }
 
@@ -1068,7 +1068,7 @@ impl DealtPlan {
     }
 
     /// The values after the damage step on a target with `hp0` HP (`maxhp0`: None when the input does not have it).
-    pub fn dealt(&self, rolls: &[i64], crit_rolls: &[i64], hp0: i64, maxhp0: Option<i64>) -> Result<(Vec<i64>, Vec<i64>), String> {
+    pub fn dealt(&self, rolls: &Rolls, crit_rolls: &Rolls, hp0: i64, maxhp0: Option<i64>) -> Result<(Rolls, Rolls), String> {
         let maxhp = maxhp0.unwrap_or(hp0);
         let mut hp = hp0;
         if self.berry_eaten {
@@ -1113,8 +1113,13 @@ impl DealtPlan {
             }
             Ok(if plant(820) { d } else { d.min(hp) })
         };
-        let a = rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-        let b = crit_rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-        Ok((a, b))
+        let each = |list: &Rolls| -> Result<Rolls, String> {
+            let mut out = *list;
+            for v in &mut out.values[..out.len] {
+                *v = one(*v)?;
+            }
+            Ok(out)
+        };
+        Ok((each(rolls)?, each(crit_rolls)?))
     }
 }
