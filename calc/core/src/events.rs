@@ -160,19 +160,41 @@ pub fn run_numeric<H>(
     relay: i64,
     apply: impl Fn(&H, i64, &mut Chain) -> Ret,
 ) -> Result<i64, String> {
-    if handlers.is_empty() {
-        return Ok(Chain::new().apply(relay));
+    match handlers {
+        [] => Ok(Chain::new().apply(relay)),
+        // one handler has one order
+        [_] => Ok(run_order(handlers, &[0], relay, &apply)),
+        _ => run_ordered(handlers, &handler_orders(handlers)?, relay, apply),
     }
-    let all = handler_orders(handlers)?;
-    run_ordered(handlers, &all, relay, apply)
 }
 
 /// Every order the handlers can run in (`orders` on their keys), or Err(CAUSE_TIE) when there are too many.
 /// (U12) Split out of run_numeric so a caller that runs the same handlers on many values (the 16 rolls) works the
 /// orders out once.
 pub fn handler_orders<H>(handlers: &[(Key, H)]) -> Result<Vec<Vec<usize>>, String> {
+    if handlers.len() == 1 {
+        return Ok(vec![vec![0]]);
+    }
     let keys: Vec<Key> = handlers.iter().map(|h| h.0).collect();
     orders(&keys).ok_or_else(|| CAUSE_TIE.to_string())
+}
+
+/// The event's value with the handlers in one order.
+fn run_order<H>(handlers: &[(Key, H)], order: &[usize], relay: i64, apply: &impl Fn(&H, i64, &mut Chain) -> Ret) -> i64 {
+    let mut chain = Chain::new();
+    let mut value = relay;
+    for &i in order {
+        match apply(&handlers[i].1, value, &mut chain) {
+            Ret::Same => {}
+            Ret::Value(v) => {
+                value = v;
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    chain.apply(value)
 }
 
 /// For handlers that only chain modifiers, whatever the value: the event's modifiers once every handler has run, one per
@@ -218,20 +240,7 @@ pub fn run_ordered<H>(
     }
     let mut result: Option<i64> = None;
     for order in all {
-        let mut chain = Chain::new();
-        let mut value = relay;
-        for &i in order {
-            match apply(&handlers[i].1, value, &mut chain) {
-                Ret::Same => {}
-                Ret::Value(v) => {
-                    value = v;
-                    if v == 0 {
-                        break;
-                    }
-                }
-            }
-        }
-        let out = chain.apply(value);
+        let out = run_order(handlers, order, relay, &apply);
         match result {
             None => result = Some(out),
             Some(r) if r != out => return Err(CAUSE_TIE.to_string()),
