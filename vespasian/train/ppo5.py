@@ -111,6 +111,9 @@ class FastPPOTrainer(PPOTrainer):
     def _restore(self) -> None:
         with torch.no_grad():
             torch._foreach_copy_([p.data for p in self.params], self._saved_params)
+            clear = getattr(self.model, "clear_tables", None)   # torch does not count a write through .data
+            if clear is not None:
+                clear()
             if self._saved_state is None:
                 self.opt.state.clear()
                 return
