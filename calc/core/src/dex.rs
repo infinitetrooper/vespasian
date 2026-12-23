@@ -32,12 +32,40 @@ pub const STATUS: u8 = 2;
 
 include!(concat!(env!("OUT_DIR"), "/dex_gen.rs"));
 
-/// The move with this id, if the pinned data has it.
-pub fn move_data(id: Sym) -> Option<&'static MoveData> {
+/// The number of codes a table by dictionary code has a place for: every string's, and 0 for ''.
+const CODES: usize = crate::input::DICT.len() + 1;
+
+/// A table by dictionary code from a list of codes: 1 + the place in the list, 0 for a code the list does not have.
+macro_rules! places {
+    ($list:expr, $code:tt) => {{
+        let mut out = [0u16; CODES];
+        let mut i = 0;
+        while i < $list.len() {
+            out[$list[i].$code as usize] = i as u16 + 1;
+            i += 1;
+        }
+        out
+    }};
+}
+
+static MOVE_AT: [u16; CODES] = places!(MOVES, code);
+static SPECIES_AT: [u16; CODES] = places!(SPECIES, code);
+static ABILITY_AT: [u16; CODES] = places!(ABILITIES, 0);
+static NATURE_AT: [u16; CODES] = places!(NATURES, 0);
+static TRAITS_AT: [u16; CODES] = places!(MOVE_TRAITS, 0);
+
+/// The entry of a list for an id (None for '' and for one of the input's extra strings).
+#[inline]
+fn entry<T>(list: &'static [T], at: &[u16; CODES], id: Sym) -> Option<&'static T> {
     if id.0 <= 0 {
         return None;
     }
-    MOVES.binary_search_by_key(&id.0, |m| m.code).ok().map(|i| &MOVES[i])
+    list.get((*at.get(id.0 as usize)? as usize).wrapping_sub(1))
+}
+
+/// The move with this id, if the pinned data has it.
+pub fn move_data(id: Sym) -> Option<&'static MoveData> {
+    entry(&MOVES, &MOVE_AT, id)
 }
 
 /// The type chart index of a type name, if the chart lists it.
@@ -46,6 +74,18 @@ pub fn type_index(name: Sym) -> Option<usize> {
         return None;
     }
     TYPE_CODES.iter().position(|&c| c == name.0)
+}
+
+/// The type chart index of a type's name (`type_idx!`); a name the chart lacks does not build.
+pub const fn chart_index(name: &str) -> i32 {
+    let mut i = 0;
+    while i < TYPE_NAMES.len() {
+        if crate::input::same_text(TYPE_NAMES[i], name) {
+            return i as i32;
+        }
+        i += 1;
+    }
+    panic!("the type is not in the type chart")
 }
 
 /// The dictionary code of a type chart entry's name.
@@ -60,10 +100,7 @@ pub fn target_index(name: &str) -> u8 {
 
 /// The ability flag bits (`ability_flags`) of an ability id; 0 for '' or an id the pinned data does not have (U5).
 pub fn ability_bits(id: Sym) -> u32 {
-    if id.0 <= 0 {
-        return 0;
-    }
-    ABILITIES.binary_search_by_key(&id.0, |a| a.0).ok().map(|i| ABILITIES[i].1).unwrap_or(0)
+    entry(&ABILITIES, &ABILITY_AT, id).map_or(0, |a| a.1)
 }
 
 /// One species' base stats (hp, atk, def, spa, spd, spe), types (a type's dictionary code; 0 = none) and weight in
@@ -78,10 +115,7 @@ pub struct SpeciesData {
 
 /// The pinned data of a species id (U7).
 pub fn species_data(id: Sym) -> Option<&'static SpeciesData> {
-    if id.0 <= 0 {
-        return None;
-    }
-    SPECIES.binary_search_by_key(&id.0, |s| s.code).ok().map(|i| &SPECIES[i])
+    entry(&SPECIES, &SPECIES_AT, id)
 }
 
 /// The base species of a cosmetic forme (its data is the base species'), or None (U11).
@@ -95,16 +129,10 @@ pub fn cosmetic_base(id: Sym) -> Option<Sym> {
 /// A nature by its name's code: (raised stat index, lowered stat index), -1 for none; stat order hp atk def spa
 /// spd spe (U7).
 pub fn nature(name: Sym) -> Option<(i8, i8)> {
-    if name.0 <= 0 {
-        return None;
-    }
-    NATURES.binary_search_by_key(&name.0, |n| n.0).ok().map(|i| (NATURES[i].1, NATURES[i].2))
+    entry(&NATURES, &NATURE_AT, name).map(|n| (n.1, n.2))
 }
 
 /// The `move_traits` bits of a move id (0 for none) (U7).
 pub fn move_traits_of(id: Sym) -> u32 {
-    if id.0 <= 0 {
-        return 0;
-    }
-    MOVE_TRAITS.binary_search_by_key(&id.0, |m| m.0).ok().map(|i| MOVE_TRAITS[i].1).unwrap_or(0)
+    entry(&MOVE_TRAITS, &TRAITS_AT, id).map_or(0, |m| m.1)
 }

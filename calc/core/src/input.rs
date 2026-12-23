@@ -52,6 +52,63 @@ pub fn sym_of(s: &str) -> Option<Sym> {
     index.get(s).map(|&c| Sym(c))
 }
 
+/// `sym_of` for a string known when the calculator is built (`opt_sym!`, `ty!`): the same answer, looked up by the
+/// compiler. Two equal strings are never both in the dictionary (calc/core/tests/input.rs).
+pub const fn dict_sym(s: &str) -> Option<Sym> {
+    let mut i = 0;
+    while i < DICT.len() {
+        if same_text(DICT[i], s) {
+            return Some(Sym(i as i32 + 1));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `a == b` where the compiler can work it out.
+pub const fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `battle::opt_sym` of a string written in the code: None when the pinned data has no such id.
+macro_rules! opt_sym {
+    ($s:literal) => {
+        const { $crate::input::dict_sym($s) }
+    };
+}
+
+/// The code of a type's name written in the code; a name the dictionary lacks does not build.
+macro_rules! ty {
+    ($name:literal) => {
+        const {
+            match $crate::input::dict_sym($name) {
+                Some(x) => x,
+                None => panic!("the type is not in the dictionary"),
+            }
+        }
+    };
+}
+
+/// The type chart index of a type's name written in the code (as `ActiveMove::type_idx` has it).
+macro_rules! type_idx {
+    ($name:literal) => {
+        const { $crate::dex::chart_index($name) }
+    };
+}
+
+pub(crate) use {opt_sym, ty, type_idx};
+
 /// FxHash (rustc's): fast, not keyed; for maps whose order nothing reads and whose keys no player chooses.
 #[derive(Default, Clone, Copy)]
 pub struct FxHasher(u64);

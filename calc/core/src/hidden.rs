@@ -30,7 +30,7 @@
 
 use crate::arith::trunc_f;
 use crate::damage;
-use crate::input::{self, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
+use crate::input::{self, opt_sym, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -64,7 +64,7 @@ pub fn spread_stats(species: Sym, nature: Sym, sp: &[i32; 6]) -> Option<[i32; 6]
     for i in 0..6 {
         out[i] = stat_value(data.base[i], sp[i], i, plus, minus);
     }
-    if Some(species) == battle::opt_sym("shedinja") {
+    if Some(species) == opt_sym!("shedinja") {
         out[0] = 1; // species.maxHP
     }
     Some(out)
@@ -300,8 +300,8 @@ pub fn find_hidden(input: &Input, req: &Request) -> Result<Option<Hidden>, Strin
 }
 
 fn stat_moves_on_sheets(input: &Input) -> bool {
-    let ids: Vec<Sym> = ["powersplit", "guardsplit", "speedswap"].iter().filter_map(|s| battle::opt_sym(s)).collect();
-    [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(x))))
+    let ids = [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")];
+    [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(&Some(*x)))))
 }
 
 /// Why the hidden Pokémon's stats cannot be derived from a spread, if they cannot.
@@ -310,8 +310,8 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
     if m.transformed {
         return Some(CAUSE_TRANSFORMED);
     }
-    for v in ["powertrick", "powershift"] {
-        if battle::opt_sym(v).map_or(false, |id| battle::has_volatile(m, id)) {
+    for v in [opt_sym!("powertrick"), opt_sym!("powershift")] {
+        if v.map_or(false, |id| battle::has_volatile(m, id)) {
             return Some(CAUSE_STAT_SWAP);
         }
     }
@@ -395,7 +395,7 @@ impl Guesser {
     /// Sets stats only (the guaranteed range's corners): the spread is a neutral one with no Stat Points, which
     /// nothing reads unless it reads the spread whole (recorded as ALL, which makes the range 'not computed').
     pub fn set_stats(&mut self, all: &[i32; 6]) {
-        let neutral = input::sym_of("Serious").unwrap_or(Sym::EMPTY);
+        let neutral = opt_sym!("Serious").unwrap_or(Sym::EMPTY);
         self.set(neutral, &[0; 6], all, None);
     }
 }
@@ -604,7 +604,7 @@ pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut M
                 if let Some((_, m)) = hp {
                     s2[0] = *m as i32;
                 }
-                let neutral = input::sym_of("Serious").unwrap_or(Sym::EMPTY);
+                let neutral = opt_sym!("Serious").unwrap_or(Sym::EMPTY);
                 g.set(neutral, &[0; 6], &s2, *hp);
                 let (o, m) = memo.eval(g, extra, req).map_err(|e| e.to_string())?;
                 if hp_pairs.len() == 1 && hp_pairs[0].is_none() && o.not_computed.as_deref() == Some(hp_cause) {

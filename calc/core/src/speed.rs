@@ -30,7 +30,7 @@ use crate::damage::{Ctx, CAUSE_ILLUSION, CAUSE_STATS_UNKNOWN};
 use crate::dex::{self, ability_flags, STATUS};
 use crate::events::{self, Key, Ret, SUB_ABILITY, SUB_ITEM, SUB_SIDE, SUB_STATUS, SUB_VOLATILE};
 use crate::handlers::{abilities, items, Ported};
-use crate::input::{ids, Input, InputError, Mon, Sym};
+use crate::input::{ids, opt_sym, type_idx, Input, InputError, Mon, Sym};
 use serde_json::{json, Map, Value};
 
 const POKEMON: &str = "sim/pokemon.ts";
@@ -282,8 +282,7 @@ pub fn priority(input: &Input, m: &Mon, move_id: Sym) -> Result<(i64, Fractional
     // runEvent('ModifyPriority', pokemon, target, move): the user's ability (no other handler has this event)
     if has_ability(m, ids::PRANKSTER) && mv.category == STATUS {
         p += 1;
-    } else if has_ability(m, ids::GALEWINGS) && dex::TYPE_NAMES.get(mv.type_idx.max(0) as usize) == Some(&"Flying")
-        && mv.type_idx >= 0 && full_hp(m)?
+    } else if has_ability(m, ids::GALEWINGS) && mv.type_idx == type_idx!("Flying") && full_hp(m)?
     {
         p += 1;
     }
@@ -299,7 +298,7 @@ pub fn priority(input: &Input, m: &Mon, move_id: Sym) -> Result<(i64, Fractional
     // Quick Claw: `priority <= 0` (the fractional so far: 0 or -0.1) always holds; Mycelium Might is not in the
     // pinned Champions data
     if battle::has_item(input, m, ids::QUICKCLAW) {
-        let mycelium = battle::opt_sym("myceliummight").map_or(false, |x| has_ability(m, x));
+        let mycelium = opt_sym!("myceliummight").map_or(false, |x| has_ability(m, x));
         if !(mv.category == STATUS && mycelium) {
             frac = Fractional::Random;
         }

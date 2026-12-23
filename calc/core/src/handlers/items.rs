@@ -37,9 +37,9 @@ use super::{Ev, Ported};
 use crate::arith::Chain;
 use crate::battle::{self, has_hp, has_item, has_type, has_volatile};
 use crate::damage::Ctx;
-use crate::dex::{self, move_flags, PHYSICAL, SPECIAL, STATUS};
+use crate::dex::{move_flags, PHYSICAL, SPECIAL, STATUS};
 use crate::events::{Key, Ret, SUB_ITEM, SUB_VOLATILE};
-use crate::input::{self, ids, Input, Mon, Sym};
+use crate::input::{ids, opt_sym, ty, type_idx, Input, Mon, Sym};
 use crate::planted::on as plant;
 
 const ITEMS: &str = "data/items.ts";
@@ -212,38 +212,30 @@ pub enum I {
     IronBall,
 }
 
-fn type_idx(name: &str) -> i32 {
-    dex::TYPE_NAMES.iter().position(|t| *t == name).unwrap_or_else(|| panic!("type {} is in the type chart", name)) as i32
-}
-
-fn ty(name: &str) -> Sym {
-    input::sym_of(name).unwrap_or_else(|| panic!("type {} is in the dictionary", name))
-}
-
 /// The 17 type-boosting items and the type each boosts (data/items.ts; the scenarios check each against the
 /// reference with a move of that type).
-fn type_boost_of(item: Sym) -> Option<&'static str> {
-    const T: &[(Sym, &str)] = &[
-        (ids::BLACKBELT, "Fighting"), (ids::BLACKGLASSES, "Dark"), (ids::CHARCOAL, "Fire"), (ids::DRAGONFANG, "Dragon"),
-        (ids::FAIRYFEATHER, "Fairy"), (ids::HARDSTONE, "Rock"), (ids::MAGNET, "Electric"), (ids::METALCOAT, "Steel"),
-        (ids::MIRACLESEED, "Grass"), (ids::MYSTICWATER, "Water"), (ids::NEVERMELTICE, "Ice"), (ids::POISONBARB, "Poison"),
-        (ids::SHARPBEAK, "Flying"), (ids::SILKSCARF, "Normal"), (ids::SILVERPOWDER, "Bug"), (ids::SOFTSAND, "Ground"),
-        (ids::SPELLTAG, "Ghost"), (ids::TWISTEDSPOON, "Psychic"),
+fn type_boost_of(item: Sym) -> Option<i32> {
+    const T: &[(Sym, i32)] = &[
+        (ids::BLACKBELT, type_idx!("Fighting")), (ids::BLACKGLASSES, type_idx!("Dark")), (ids::CHARCOAL, type_idx!("Fire")), (ids::DRAGONFANG, type_idx!("Dragon")),
+        (ids::FAIRYFEATHER, type_idx!("Fairy")), (ids::HARDSTONE, type_idx!("Rock")), (ids::MAGNET, type_idx!("Electric")), (ids::METALCOAT, type_idx!("Steel")),
+        (ids::MIRACLESEED, type_idx!("Grass")), (ids::MYSTICWATER, type_idx!("Water")), (ids::NEVERMELTICE, type_idx!("Ice")), (ids::POISONBARB, type_idx!("Poison")),
+        (ids::SHARPBEAK, type_idx!("Flying")), (ids::SILKSCARF, type_idx!("Normal")), (ids::SILVERPOWDER, type_idx!("Bug")), (ids::SOFTSAND, type_idx!("Ground")),
+        (ids::SPELLTAG, type_idx!("Ghost")), (ids::TWISTEDSPOON, type_idx!("Psychic")),
     ];
     T.iter().find(|(i, _)| *i == item).map(|(_, t)| *t)
 }
 
 /// The 17 resist berries and Chilan Berry: (type halved, needs a super-effective hit).
-fn berry_of(item: Sym) -> Option<(&'static str, bool)> {
-    const B: &[(Sym, &str)] = &[
-        (ids::BABIRIBERRY, "Steel"), (ids::CHARTIBERRY, "Rock"), (ids::CHOPLEBERRY, "Fighting"), (ids::COBABERRY, "Flying"),
-        (ids::COLBURBERRY, "Dark"), (ids::HABANBERRY, "Dragon"), (ids::KASIBBERRY, "Ghost"), (ids::KEBIABERRY, "Poison"),
-        (ids::OCCABERRY, "Fire"), (ids::PASSHOBERRY, "Water"), (ids::PAYAPABERRY, "Psychic"), (ids::RINDOBERRY, "Grass"),
-        (ids::ROSELIBERRY, "Fairy"), (ids::SHUCABERRY, "Ground"), (ids::TANGABERRY, "Bug"), (ids::WACANBERRY, "Electric"),
-        (ids::YACHEBERRY, "Ice"),
+fn berry_of(item: Sym) -> Option<(i32, bool)> {
+    const B: &[(Sym, i32)] = &[
+        (ids::BABIRIBERRY, type_idx!("Steel")), (ids::CHARTIBERRY, type_idx!("Rock")), (ids::CHOPLEBERRY, type_idx!("Fighting")), (ids::COBABERRY, type_idx!("Flying")),
+        (ids::COLBURBERRY, type_idx!("Dark")), (ids::HABANBERRY, type_idx!("Dragon")), (ids::KASIBBERRY, type_idx!("Ghost")), (ids::KEBIABERRY, type_idx!("Poison")),
+        (ids::OCCABERRY, type_idx!("Fire")), (ids::PASSHOBERRY, type_idx!("Water")), (ids::PAYAPABERRY, type_idx!("Psychic")), (ids::RINDOBERRY, type_idx!("Grass")),
+        (ids::ROSELIBERRY, type_idx!("Fairy")), (ids::SHUCABERRY, type_idx!("Ground")), (ids::TANGABERRY, type_idx!("Bug")), (ids::WACANBERRY, type_idx!("Electric")),
+        (ids::YACHEBERRY, type_idx!("Ice")),
     ];
     if item == ids::CHILANBERRY {
-        return Some(("Normal", false));
+        return Some((type_idx!("Normal"), false));
     }
     B.iter().find(|(i, _)| *i == item).map(|(_, t)| (*t, true))
 }
@@ -264,7 +256,7 @@ pub fn gem_used(ctx: &Ctx) -> bool {
     if !has_item(ctx.input, a, ids::NORMALGEM) || ctx.att == ctx.tgt {
         return false;
     }
-    ctx.mv.category != STATUS && ctx.mv.type_idx >= 0 && dex::TYPE_NAMES[ctx.mv.type_idx as usize] == "Normal"
+    ctx.mv.category != STATUS && ctx.mv.type_idx == type_idx!("Normal")
 }
 
 /// After a used Gem, AfterUseItem runs Symbiosis on a standing ally (its onAllyAfterUseItem; the attacker's own
@@ -321,7 +313,7 @@ pub fn attacker_item(ctx: &Ctx) -> Result<Sym, String> {
 
 /// `pokemon.volatiles['dynamax']` (no Dynamax in Champions; the row is 'not computed' if it ever were present).
 fn dynamaxed(m: &Mon) -> bool {
-    battle::opt_sym("dynamax").map_or(false, |d| has_volatile(m, d))
+    opt_sym!("dynamax").map_or(false, |d| has_volatile(m, d))
 }
 
 /// `pokemon.baseSpecies.baseSpecies === 'Pikachu'`: Pikachu is the only species of that base in the pinned
@@ -372,8 +364,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, super::H)>) -> Result<()
                 out.push((Key::new(14, true, crate::events::SUB_VOLATILE), super::H::Cond(super::conditions::C::Gem)));
             }
             if !item.is_empty() && !battle::ignoring_item(input, a) {
-                if let Some(tn) = type_boost_of(item) {
-                    push(out, item_k(15), I::TypeBoost(type_idx(tn)));
+                if let Some(t) = type_boost_of(item) {
+                    push(out, item_k(15), I::TypeBoost(t));
                 } else if item == ids::MUSCLEBAND {
                     push(out, item_k(16), I::CategoryBoost(PHYSICAL));
                 } else if item == ids::WISEGLASSES {
@@ -413,7 +405,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, super::H)>) -> Result<()
             }
             if !battle::ignoring_item(input, t) {
                 if let Some((tn, se)) = berry_of(t.item) {
-                    push(out, item_k(0), I::Berry(type_idx(tn), se));
+                    push(out, item_k(0), I::Berry(tn, se));
                 }
             }
         }
@@ -470,7 +462,7 @@ pub fn berry_eaten(ctx: &Ctx) -> bool {
         return false;
     }
     match berry_of(t.item) {
-        Some((tn, se)) => berry_triggers(ctx, type_idx(tn), se) && eat_item(ctx),
+        Some((tn, se)) => berry_triggers(ctx, tn, se) && eat_item(ctx),
         None => false,
     }
 }
@@ -571,7 +563,7 @@ pub fn apply(ctx: &Ctx, ev: Ev, i: &I, relay: i64, chain: &mut Chain) -> Ret {
                 if has_volatile(t, ids::INGRAIN) || has_volatile(t, ids::SMACKDOWN) || battle::has_pseudo_weather(ctx.input, ids::GRAVITY) {
                     return Ret::Same;
                 }
-                if ctx.mv.type_idx >= 0 && dex::TYPE_NAMES[ctx.mv.type_idx as usize] == "Ground" && has_type(t, ty("Flying")) {
+                if ctx.mv.type_idx == type_idx!("Ground") && has_type(t, ty!("Flying")) {
                     return Ret::Value(0);
                 }
             }

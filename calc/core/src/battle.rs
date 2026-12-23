@@ -9,7 +9,7 @@
 //! test is skipped exactly when it could never be true.
 
 use crate::dex::{self, ability_flags};
-use crate::input::{self, ids, Input, Mon, Side, Sym};
+use crate::input::{self, ids, opt_sym, ty, Input, Mon, Side, Sym};
 
 /// A dictionary id that may not be in the dictionary (None when the pinned data has no such id).
 pub fn opt_sym(s: &str) -> Option<Sym> {
@@ -84,7 +84,7 @@ pub fn ignoring_ability(m: &Mon) -> bool {
 /// `Pokemon.ignoringItem()` for an active Pokémon (no Fling here). Left out: no item in the pinned Champions data
 /// is a Primal Orb or has `ignoreKlutz`, and Embargo is not in it.
 pub fn ignoring_item(input: &Input, m: &Mon) -> bool {
-    if let Some(e) = opt_sym("embargo") {
+    if let Some(e) = opt_sym!("embargo") {
         if has_volatile(m, e) {
             return true;
         }
@@ -128,10 +128,10 @@ pub fn has_item(input: &Input, m: &Mon, id: Sym) -> bool {
 pub fn types_of(m: &Mon, with_added: bool, plant_ignore_added: bool) -> impl Iterator<Item = Sym> + '_ {
     // Roost's volatile (U8): its onType removes Flying (`types.filter(type => type !== 'Flying')`) before the
     // 'Normal' fallback, so a pure Flying type is Normal while it roosts
-    let gone = if has_volatile(m, ids::ROOST) && !crate::planted::on(801) { input::sym_of("Flying") } else { None };
+    let gone = if has_volatile(m, ids::ROOST) && !crate::planted::on(801) { Some(ty!("Flying")) } else { None };
     let own = m.types.iter().copied().filter(move |x| Some(*x) != gone);
     let none = own.clone().next().is_none();
-    let normal = if none { Some(input::sym_of("Normal").expect("Normal is in the dictionary")) } else { None };
+    let normal = if none { Some(ty!("Normal")) } else { None };
     let added = if with_added && !m.added_type.is_empty() && !plant_ignore_added { Some(m.added_type) } else { None };
     own.chain(normal).chain(added)
 }
@@ -162,8 +162,8 @@ pub fn is_grounded(input: &Input, m: &Mon, negate_immunity: bool, suppressing_ab
     if item == ids::IRONBALL {
         return Some(true);
     }
-    let flying = input::sym_of("Flying").expect("Flying is in the dictionary");
-    let roost_unknown = has_volatile(m, ids::ROOST) && input::sym_of("???").map_or(false, |u| has_type(m, u));
+    let flying = ty!("Flying");
+    let roost_unknown = has_volatile(m, ids::ROOST) && opt_sym!("???").map_or(false, |u| has_type(m, u));
     if !negate_immunity && has_type(m, flying) && !roost_unknown {
         return Some(false);
     }

@@ -26,7 +26,7 @@ use crate::dex::{self, MoveData, PHYSICAL, STATUS};
 use crate::handlers::abilities::{self, BoostId, StatUser};
 use crate::handlers::items::{self, Focus};
 use crate::handlers::{self, conditions, moves, Ev};
-use crate::input::{Input, InputError, Mon, Sym};
+use crate::input::{opt_sym, ty, type_idx, Input, InputError, Mon, Sym};
 use crate::planted::on as plant;
 use crate::rows::{self, RowKind};
 use crate::{Accuracy, DamageOut, Kind, Request, Rolls};
@@ -206,12 +206,12 @@ fn immune(ctx: &Ctx) -> bool {
         return false; // '???': runImmunity returns true
     }
     let target = ctx.target;
-    if dex::TYPE_NAMES[mv.type_idx as usize] == "Ground" {
+    if mv.type_idx == type_idx!("Ground") {
         if plant(18) {
             return false;
         }
         if plant(39) && battle::has_pseudo_weather(ctx.input, crate::input::ids::GRAVITY) {
-            let flying = crate::input::sym_of("Flying").expect("Flying is in the dictionary");
+            let flying = ty!("Flying");
             return has_type(target, flying);
         }
         // notImmune = isGrounded(negateImmunity = false); Levitate's null is falsy
@@ -394,7 +394,7 @@ fn accuracy(ctx: &Ctx) -> Result<Accuracy, String> {
         })
     };
     let toxic = mv.id == crate::input::ids::TOXIC
-        && has_type(ctx.attacker, crate::input::sym_of("Poison").expect("Poison is in the dictionary"));
+        && has_type(ctx.attacker, ty!("Poison"));
     let self_status = dex::TARGETS[mv.target as usize] == "self" && mv.category == STATUS
         && !battle::is_semi_invulnerable(ctx.target);
     if toxic || self_status {
@@ -1056,7 +1056,7 @@ impl DealtPlan {
         // Ripen and Big Root do not act on it
         let cheek_pouch = berry_eaten
             && battle::has_ability(t, crate::input::ids::CHEEKPOUCH)
-            && !battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h))
+            && !opt_sym!("healblock").map_or(false, |h| battle::has_volatile(t, h))
             && !plant(904);
         let (disguise, sturdy) = abilities::damage_event(ctx);
         DealtPlan {
