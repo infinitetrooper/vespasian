@@ -422,8 +422,17 @@ fn is_dmg(k: Kind) -> bool {
     k == Kind::Damage
 }
 
-/// faster / slower of the attacker against the target (index.js speedFact).
+/// faster / slower of the attacker against the target (index.js speedFact), worked out once per pair of slots.
 fn speed_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc: &mut InputCache) -> Result<Option<Faster>, String> {
+    if let Some((_, f)) = sc.faster.iter().find(|(k, _)| *k == (a, t)) {
+        return Ok(f.clone());
+    }
+    let f = pair_speed(ctx, input, a, t, sc)?;
+    sc.faster.push(((a, t), f.clone()));
+    Ok(f)
+}
+
+fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc: &mut InputCache) -> Result<Option<Faster>, String> {
     if ctx.opts.ko_only {
         return Ok(None);
     }
@@ -472,17 +481,18 @@ fn fsum(xs: impl Iterator<Item = f64>) -> f64 {
 }
 
 /// odds.js `probability`.
-fn probability(weights: &[f64], remaining: &[usize], holds: &dyn Fn(usize) -> bool) -> Result<f64, String> {
+fn probability(weights: &[f64], remaining: &[usize], holds: impl Fn(usize) -> bool) -> Result<f64, String> {
     if remaining.is_empty() {
         return Err("probability: no bucket remains (reset to the prior first)".to_string());
     }
-    let w = |b: usize| -> Result<f64, String> { weights.get(b).copied().ok_or_else(|| format!("probability: no bucket {b}")) };
-    let ws: Vec<f64> = remaining.iter().map(|&b| w(b)).collect::<Result<_, _>>()?;
-    let den = fsum(ws.iter().copied());
+    if let Some(b) = remaining.iter().find(|&&b| b >= weights.len()) {
+        return Err(format!("probability: no bucket {b}"));
+    }
+    let den = fsum(remaining.iter().map(|&b| weights[b]));
     if !(den > 0.0) {
         return Err("probability: the remaining buckets weigh 0".to_string());
     }
-    let num = fsum(remaining.iter().zip(ws.iter()).filter(|(b, _)| holds(**b)).map(|(_, x)| *x));
+    let num = fsum(remaining.iter().filter(|b| holds(**b)).map(|&b| weights[b]));
     Ok(num / den)
 }
 
@@ -496,11 +506,13 @@ struct InputCache {
     plain: Option<Vec<speed::SlotSpeed>>,
     many: Vec<((usize, usize, Vec<[i32; 6]>), Vec<Result<Vec<speed::SlotSpeed>, String>>)>,
     guessers: Vec<Guesser>,
+    /// speed_fact's answers: every move of a pair has the same one
+    faster: Vec<(((usize, usize), (usize, usize)), Option<Faster>)>,
 }
 
 impl InputCache {
     fn new() -> Self {
-        InputCache { plain: None, many: Vec::new(), guessers: Vec::new() }
+        InputCache { plain: None, many: Vec::new(), guessers: Vec::new(), faster: Vec::new() }
     }
 
     fn plain(&mut self, input: &Input, extra: &[String]) -> Result<&Vec<speed::SlotSpeed>, String> {
@@ -644,8 +656,8 @@ fn speed_odds(ctx: &Ctx, input: &Input, mine: (usize, usize), theirs: (usize, us
         slower[b] = if tr { my > their } else { my < their };
     }
     let w = ctx.data.weights.get(row).ok_or_else(|| format!("no bucket weights for {row}"))?;
-    let f = probability(w, &rem, &|b| faster[b])?;
-    let s = probability(w, &rem, &|b| slower[b])?;
+    let f = probability(w, &rem, |b| faster[b])?;
+    let s = probability(w, &rem, |b| slower[b])?;
     Ok(Ok((f, s)))
 }
 
@@ -738,8 +750,8 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Re
         hc[b] = st[i].0;
         hp_[b] = st[i].1;
     }
-    let c = probability(w, &rem, &|b| hc[b])?;
-    let p = probability(w, &rem, &|b| hp_[b])?;
+    let c = probability(w, &rem, |b| hc[b])?;
+    let p = probability(w, &rem, |b| hp_[b])?;
     Ok(OddsOut::Odds(PairOdds { range, prob: Ok((c, p)) }))
 }
 
@@ -1067,7 +1079,14 @@ pub const WIRE_VERSION: i32 = 1;
 
 /// A JSON string literal (serde_json's escaping).
 fn jstr(out: &mut String, s: &str) {
-    out.push_str(&serde_json::to_string(s).expect("a string serializes"));
+    // the only characters serde_json escapes; the facts' own texts have none
+    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        out.push_str(&serde_json::to_string(s).expect("a string serializes"));
+        return;
+    }
+    out.push('"');
+    out.push_str(s);
+    out.push('"');
 }
 
 /// A double as JavaScript's Number.prototype.toString writes it (the shortest digits that read back as the same
@@ -1300,7 +1319,8 @@ pub struct Out {
 
 /// The facts as the decide frame carries them (wire.js encodeFacts' output, as JSON text).
 pub fn wire_text(f: &Facts, extra: &[String]) -> Out {
-    let mut out = String::with_capacity(16384);
+    let facts: usize = f.groups.iter().flatten().map(|g| g.len()).sum();
+    let mut out = String::with_capacity(1024 + 384 * facts);
     let mut rows = 0u32;
     let mut nc = 0u32;
     let mut ill = 0u32;
