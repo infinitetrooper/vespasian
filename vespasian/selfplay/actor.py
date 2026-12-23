@@ -128,6 +128,11 @@ def subseed(seed: int, *names) -> int:
 
 
 class Actor:
+    # Switch (default on; decisions.md "Move chooser speed work"): the forward pass runs in torch.inference_mode(), which
+    # skips the bookkeeping torch.no_grad() still does; the same numbers. Nothing after it needs a gradient or writes
+    # into its outputs: they are read into new tensors and Python numbers below.
+    inference = True
+
     def __init__(self, encoder, device, seed: int):
         self.enc = encoder
         self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
@@ -223,7 +228,7 @@ class Actor:
             batch, mask = self._batch([r[4] for r in rows])
             if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
                 batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
-            with torch.no_grad():
+            with torch.inference_mode() if self.inference else torch.no_grad():
                 out = model(batch, predict=False)
             self.c["forward_passes"] += 1
             nr = len(rows)
