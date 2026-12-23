@@ -8,7 +8,17 @@ damage numbers, but no human games and no strategy.
 
 **New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
 
-> **Status:** the first release, **Vespasian MD V1**, is not out yet. Results and the download link will be added here.
+> **Status:** the first release, **Vespasian MD V1**, is not out yet.
+
+## Models
+
+The models are published on Hugging Face, not kept in this repository.
+
+| Model | What it is | Download |
+| --- | --- | --- |
+| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, with open team sheets. | Coming soon |
+
+A model's name says what it plays, then its version: "MD" is Regulation M-D, and "V1" is the first release for it.
 
 ## What it does
 
@@ -40,7 +50,7 @@ It has been tried on an M1 Mac and on x86-64 Linux only. [docs/setup.md](docs/se
 
 ## Play against it
 
-Put a model file in `.cache/models/`, then:
+Download a model from the [table above](#models) into `.cache/models/`, then:
 
 ```sh
 uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors

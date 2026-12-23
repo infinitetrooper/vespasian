@@ -11,7 +11,8 @@ Do this only after the training run has ended. Pulling these changes while it ru
 7. **Play it from the file:** `uv run python -m vespasian.bot play --model-file .cache/models/<file>`
 8. **Copy its results:** its last self-test in `runs/final` already holds 1,000 games each against the random and max-damage bots.
 9. **Try the bot on Showdown with challenges first,** then 1 to 3 rated sets. Watch the first ones. See [play.md](../play.md).
-10. **Play the full rated session,** then fill in the [model card](model-card.md) and the README.
+10. **Play the full rated session,** then fill in the [model card](model-card.md).
+11. **Publish the model on Hugging Face,** with the model card as its page. Then replace "Coming soon" in the README's models table with the link. The model file itself never goes into this repository.
 
 If the bot refuses the real server because its version or rules changed, stop there. That needs a decision, not a workaround.
 

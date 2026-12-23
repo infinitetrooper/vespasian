@@ -49,6 +49,13 @@ def test_every_command_and_flag_exists(page):
         assert not [f for f in flags if f not in says], (page, key, flags)
 
 
+def test_the_readme_has_a_models_table_that_points_to_hugging_face():
+    section = (ROOT / "README.md").read_text().split("## Models\n")[1].split("\n## ")[0]
+    rows = [line for line in section.splitlines() if line.startswith("| **Vespasian ")]
+    assert rows and "Hugging Face" in section
+    assert all("Coming soon" in r or "https://huggingface.co/" in r for r in rows)
+
+
 def test_the_licence_is_mit_and_carries_showdowns_notice():
     text = (ROOT / "LICENSE").read_text()
     assert text.startswith("MIT License")
