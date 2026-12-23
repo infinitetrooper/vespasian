@@ -28,16 +28,17 @@ THRESHOLDS = _ro({
     "C4": {"full": {"teams": 1_000}, "fast": {"teams": 100}, "max_mismatches": 0},
     "C5": {"full": {"teams": 2_000}, "fast": {"teams": 200}, "max_failures": 0},
     # ---- rating and search ----------------------------------------------------------------------------------------
-    "C6": {"teams": 200, "opponents": 16, "games": 8, "full_max_error": 5.0, "sparse_max_error": 10.0,
+    # strength_sd and draws are this build's: the plan leaves the spread of the known strengths open
+    "C6": {"strength_sd": 200, "draws": 5, "teams": 200, "opponents": 16, "games": 8, "full_max_error": 5.0, "sparse_max_error": 10.0,
            "sampled_min_spearman": 0.90},
     "C7": {"full": {"seeds": (1, 2, 3), "survivors": 200, "children": 600, "generations": 30},
            "fast": {"seeds": (1,), "survivors": 40, "children": 120, "generations": 5},
-           "species": 24, "min_gap_share": 0.80},
+           "species": 24, "moves": 12, "learn": 8, "items": 8, "random_teams": 20_000, "min_gap_share": 0.80},
     "C8": {"full": {"survivors": 500, "children": 1_500, "generations": 10, "random_teams": 20_000},
            "fast": {"survivors": 60, "children": 180, "generations": 6, "random_teams": 500},
-           "species": 295, "moves": 60, "noise": 1.0, "progress_generation": 5, "min_progress": 0.60},
+           "judge_seed": 1, "noise": 1.0, "progress_generation": 5, "min_progress": 0.60},
     "C9": {"max_shared_keys": 0},
-    "C10": {"kill_after_generation": 2, "runs": 3},
+    "C10": {"kill_after_generation": 2, "sizes": {"survivors": 60, "children": 180, "immigrants": 20, "generations": 7}},
     # ---- the judge on the real model ------------------------------------------------------------------------------
     "C11": {"pairs": 200, "min_outside_share": 0.5, "max_errors": 0, "tolerance": 1e-6},
     "C12": {"games": 20, "blocks": 40},
