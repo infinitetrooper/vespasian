@@ -17,7 +17,7 @@
 //!     index.js pairFact)
 //!   ko_exact(kind, multi, dealt, crit_dealt, hp) -> (certain, possible)   (index.js koFlags with exact values)
 
-use crate::hidden::{self, Memo, Role};
+use crate::hidden::{self, Guesser, Hidden, Memo, Role};
 use crate::input::{ids, FxBuild, Input, InputError, Mon, Side, Sym};
 use crate::whatif::{self, Placed, WhatIf};
 use crate::{damage, speed, track, Accuracy, DamageOut, Kind, Request, Rolls};
@@ -423,7 +423,7 @@ fn is_dmg(k: Kind) -> bool {
 }
 
 /// faster / slower of the attacker against the target (index.js speedFact).
-fn speed_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc: &mut SpeedCache) -> Result<Option<Faster>, String> {
+fn speed_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc: &mut InputCache) -> Result<Option<Faster>, String> {
     if ctx.opts.ko_only {
         return Ok(None);
     }
@@ -490,15 +490,17 @@ fn prior(n: usize) -> Vec<usize> {
     (0..n).collect()
 }
 
-/// The speed answers of one input inside one call (index.js Ctx.speeds and the speedsMany memo).
-struct SpeedCache {
+/// What the facts of one input share inside one call: its speed answers (index.js Ctx.speeds and the speedsMany memo),
+/// and per hidden Pokémon the copy of the input its guesses are set on (an input's copy costs more than a hit).
+struct InputCache {
     plain: Option<Vec<speed::SlotSpeed>>,
     many: Vec<((usize, usize, Vec<[i32; 6]>), Vec<Result<Vec<speed::SlotSpeed>, String>>)>,
+    guessers: Vec<Guesser>,
 }
 
-impl SpeedCache {
+impl InputCache {
     fn new() -> Self {
-        SpeedCache { plain: None, many: Vec::new() }
+        InputCache { plain: None, many: Vec::new(), guessers: Vec::new() }
     }
 
     fn plain(&mut self, input: &Input, extra: &[String]) -> Result<&Vec<speed::SlotSpeed>, String> {
@@ -506,6 +508,18 @@ impl SpeedCache {
             self.plain = Some(speed::slot_speeds(input, extra).map_err(|e| e.to_string())?);
         }
         Ok(self.plain.as_ref().unwrap())
+    }
+
+    fn guesser(&mut self, input: &Input, h: Hidden) -> &mut Guesser {
+        let i = match self.guessers.iter().position(|g| (g.hidden.side, g.hidden.index) == (h.side, h.index)) {
+            Some(i) => i,
+            None => {
+                self.guessers.push(Guesser::new(input, h));
+                self.guessers.len() - 1
+            }
+        };
+        self.guessers[i].aim(h);
+        &mut self.guessers[i]
     }
 
     /// hidden.rs speeds_guesses, per slot: the answers with sheet entry `index` of side `s` given each guess.
@@ -588,7 +602,7 @@ fn set_guess_stats(state: &mut Input, s: usize, index: usize, st: crate::input::
 /// odds.js `speedOdds`: Ok(Ok((faster, slower))) | Ok(Err(cause)).
 #[allow(clippy::too_many_arguments)]
 fn speed_odds(ctx: &Ctx, input: &Input, mine: (usize, usize), theirs: (usize, usize), k: usize, row: &str,
-    remaining: Option<&Vec<usize>>, species: Sym, sc: &mut SpeedCache) -> Result<Result<(f64, f64), String>, String> {
+    remaining: Option<&Vec<usize>>, species: Sym, sc: &mut InputCache) -> Result<Result<(f64, f64), String>, String> {
     let table = hidden::table()?;
     let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
     // odds.memberStats (calc.bucketMemberStats): every bucket's representative as stats of the species (an error
@@ -648,7 +662,7 @@ enum OddsOut {
     Odds(PairOdds),
 }
 
-fn pair_odds(ctx: &Ctx, input: &Input, req: &Request) -> Result<OddsOut, String> {
+fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Result<OddsOut, String> {
     let h = match hidden::find_hidden(input, req) {
         Ok(Some(h)) => h,
         Ok(None) => return Ok(OddsOut::NoHidden(None)),
@@ -656,13 +670,14 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request) -> Result<OddsOut, String>
     };
     let sheet = &side_of(input, h.side).mons[h.index];
     let mut memo = Memo::new();
+    let g = sc.guesser(input, h);
     let blocker = hidden::guess_blocker(input, &h);
     let row = if h.side == ctx.viewer { None } else { ctx.opts.rows.get(h.index).and_then(|r| r.clone()) };
     let row = match row {
         Some(r) => r,
         None => {
             // no usage row: the guaranteed range only
-            let range = hidden::range_with(input, ctx.extra, req, h, &mut memo);
+            let range = hidden::range_with(g, ctx.extra, req, &mut memo);
             return Ok(OddsOut::Odds(PairOdds { range,
                 prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
         }
@@ -672,8 +687,8 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request) -> Result<OddsOut, String>
         Some(r) if !r.is_empty() => r.clone(),
         _ => prior(w.len()),
     };
-    let range = hidden::range_with(input, ctx.extra, req, h, &mut memo);
-    let buckets = hidden::bucket_values_with(input, ctx.extra, req, h, &row, &rem, true, &mut memo);
+    let range = hidden::range_with(g, ctx.extra, req, &mut memo);
+    let buckets = hidden::bucket_values_with(g, ctx.extra, req, &row, &rem, true, &mut memo);
     if let Some(c) = blocker {
         return Ok(OddsOut::Odds(PairOdds { range, prob: Err(c.to_string()) }));
     }
@@ -729,7 +744,7 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request) -> Result<OddsOut, String>
 }
 
 /// The fact of one pair on `input` (index.js pairFact).
-fn pair_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), mv: Sym, sc: &mut SpeedCache) -> Result<Body, String> {
+fn pair_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), mv: Sym, sc: &mut InputCache) -> Result<Body, String> {
     let am = slot_mon(input, a.0, a.1).ok_or_else(|| format!("pairFact: no Pokémon in {}", slot_str(a.0, a.1)))?;
     let tm = slot_mon(input, t.0, t.1).ok_or_else(|| format!("pairFact: no Pokémon in {}", slot_str(t.0, t.1)))?;
     let mi = ctx.data.move_info(mv);
@@ -787,7 +802,7 @@ fn pair_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), mv:
             multi,
         }));
     }
-    let od = match pair_odds(ctx, input, &req)? {
+    let od = match pair_odds(ctx, input, &req, sc)? {
         OddsOut::NoHidden(c) => return Ok(Body::Marked(c.unwrap_or_else(|| "no hidden Pokémon in the pair".to_string()))),
         OddsOut::Odds(o) => o,
     };
@@ -852,7 +867,7 @@ fn damaging_moves(m: &Mon, data: &FactData) -> Vec<Sym> {
 #[allow(clippy::too_many_arguments)]
 fn pairs_on(ctx: &Ctx, input: &Input, from: &[(usize, usize)], to: &[(usize, usize)], group: &'static str,
     label: &dyn Fn((usize, usize)) -> Label, target_status: Option<&'static str>, what_if: Option<WhatIf>,
-    cause: Option<&str>, mon: &dyn Fn((usize, usize)) -> Option<Mon>, sc: &mut SpeedCache, out: &mut Vec<Fact>) -> Result<(), String> {
+    cause: Option<&str>, mon: &dyn Fn((usize, usize)) -> Option<Mon>, sc: &mut InputCache, out: &mut Vec<Fact>) -> Result<(), String> {
     for &a in from {
         let moves = match mon(a) {
             Some(m) => damaging_moves(&m, ctx.data),
@@ -917,7 +932,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
                 let label = |x: (usize, usize)| if x == my_slot { Label::Sheet(side, i) } else if x == their_slot { Label::Sheet(opp, j) } else { Label::Slot(x.0, x.1) };
                 let mon = |x: (usize, usize)| if x == my_slot { Some(side_of(input, side).mons[i].clone()) }
                     else if x == their_slot { Some(side_of(input, opp).mons[j].clone()) } else { None };
-                let mut sc = SpeedCache::new();
+                let mut sc = InputCache::new();
                 pairs_on(&ctx, on_ref, &[my_slot], &[their_slot], "preview", &label, None, Some(w), cause.as_deref(), &mon, &mut sc, &mut list)?;
                 pairs_on(&ctx, on_ref, &[their_slot], &[my_slot], "preview", &label, None, Some(w), cause.as_deref(), &mon, &mut sc, &mut list)?;
             }
@@ -928,7 +943,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
 
     let mine = standing_slots(input, side);
     let theirs = standing_slots(input, opp);
-    let mut sc0 = SpeedCache::new();
+    let mut sc0 = InputCache::new();
     let mut active = Vec::new();
     pairs_on(&ctx, input, &mine, &theirs, "active", &slot_label, None, None, illusion, &no_mon, &mut sc0, &mut active)?;
     pairs_on(&ctx, input, &theirs, &mine, "active", &slot_label, None, None, illusion, &no_mon, &mut sc0, &mut active)?;
@@ -950,7 +965,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
         let on_ref = on.as_ref().unwrap_or(input);
         let cause = illusion.map(|x| x.to_string()).or(wcause);
         let label = |x: (usize, usize)| if x == slot { Label::Sheet(side, k) } else { Label::Slot(x.0, x.1) };
-        let mut sc = SpeedCache::new();
+        let mut sc = InputCache::new();
         pairs_on(&ctx, on_ref, &from, &[slot], "theirToMyBench", &label, None, Some(w), cause.as_deref(), &no_mon, &mut sc, &mut bench)?;
     }
     groups[1] = Some(bench);
@@ -975,7 +990,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
         let cause = illusion.map(|x| x.to_string()).or(wcause);
         let status = if m.in_play { "seen" } else if all_brought { "brought" } else { "unseen" };
         let label = |x: (usize, usize)| if x == slot { Label::Sheet(opp, k) } else { Label::Slot(x.0, x.1) };
-        let mut sc = SpeedCache::new();
+        let mut sc = InputCache::new();
         pairs_on(&ctx, on_ref, &from, &[slot], "myToTheirNonActive", &label, Some(status), Some(w), cause.as_deref(), &no_mon,
             &mut sc, &mut non_active)?;
     }
@@ -1034,7 +1049,7 @@ fn mega_group(ctx: &Ctx, input: &Input, side: usize, s: usize, group: &'static s
             }
             continue;
         }
-        let mut sc = SpeedCache::new();
+        let mut sc = InputCache::new();
         pairs_on(ctx, on_ref, &[slot], &others, group, &label, None, Some(w), None, &|_| None, &mut sc, &mut list)?;
         pairs_on(ctx, on_ref, &others, &[slot], group, &label, None, Some(w), None, &|_| None, &mut sc, &mut list)?;
     }
@@ -1346,7 +1361,7 @@ pub fn pair_fact_text(input: &Input, extra: &[String], a: (usize, usize), t: (us
         v => return Err(format!("facts: input side {v}")),
     };
     let ctx = Ctx { data: &data, extra, opts, viewer };
-    let mut sc = SpeedCache::new();
+    let mut sc = InputCache::new();
     let body = pair_fact(&ctx, input, a, t, mv, &mut sc)?;
     let mut row = String::from("[");
     values_json(&mut row, &body);

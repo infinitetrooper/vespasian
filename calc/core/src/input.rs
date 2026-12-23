@@ -52,7 +52,7 @@ pub fn sym_of(s: &str) -> Option<Sym> {
     index.get(s).map(|&c| Sym(c))
 }
 
-/// FxHash (rustc's): fast, not keyed; used only for the fixed dictionary map above.
+/// FxHash (rustc's): fast, not keyed; for maps whose order nothing reads and whose keys no player chooses.
 #[derive(Default, Clone, Copy)]
 pub struct FxHasher(u64);
 

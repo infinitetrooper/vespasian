@@ -30,7 +30,7 @@
 
 use crate::arith::trunc_f;
 use crate::damage;
-use crate::input::{self, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
+use crate::input::{self, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -324,7 +324,8 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
     None
 }
 
-/// An input whose hidden Pokémon takes one guessed spread at a time.
+/// An input whose hidden Pokémon takes one guessed spread at a time. `set` writes every field a guess can have, so one
+/// Guesser serves any number of requests on its input (`aim` for each).
 pub struct Guesser {
     pub input: Input,
     pub hidden: Hidden,
@@ -339,6 +340,12 @@ impl Guesser {
     pub fn new(input: &Input, hidden: Hidden) -> Self {
         let species = stats_species(mon(input, hidden.side, hidden.index));
         Guesser { input: input.clone(), hidden, species }
+    }
+
+    /// The next request's hidden Pokémon: the same one, as the attacker or as the target.
+    pub fn aim(&mut self, h: Hidden) {
+        assert_eq!((h.side, h.index), (self.hidden.side, self.hidden.index), "a Guesser is for one Pokemon");
+        self.hidden = h;
     }
 
     /// The stats of a spread on this Pokémon (hp atk def spa spd spe), or None for an unknown nature.
@@ -404,7 +411,7 @@ impl Guesser {
 /// that read the spread whole (Stance Change: `track::ALL`) is never reused. Lives only for one call (one pair of
 /// one decision): nothing is kept from one call or decision to the next.
 pub struct Memo {
-    entries: Vec<(u8, HashMap<MemoKey, (DamageOut, u8)>)>,
+    entries: Vec<(u8, HashMap<MemoKey, Rc<DamageOut>, FxBuild>)>,
     pub computed: usize,
     pub reused: usize,
 }
@@ -427,7 +434,7 @@ impl Memo {
     }
 
     /// g.eval(extra, req) for the guess set on `g`, computed or reused (see above).
-    pub fn eval(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
+    pub fn eval(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(Rc<DamageOut>, u8), InputError> {
         let m = mon(&g.input, g.hidden.side, g.hidden.index);
         let s = m.stats.as_ref().expect("a guess is set");
         let five = [s.atk, s.def, s.spa, s.spd, s.spe];
@@ -435,20 +442,21 @@ impl Memo {
         for (mask, map) in &self.entries {
             if let Some(v) = map.get(&(masked5(*mask, &five), hp, maxhp)) {
                 self.reused += 1;
-                return Ok(v.clone());
+                return Ok((v.clone(), *mask));
             }
         }
         let (o, mask) = g.eval(extra, req)?;
+        let o = Rc::new(o);
         self.computed += 1;
         if mask & track::ALL == 0 {
             let key = (masked5(mask, &five), hp, maxhp);
             match self.entries.iter_mut().find(|(mk, _)| *mk == mask) {
                 Some((_, map)) => {
-                    map.insert(key, (o.clone(), mask));
+                    map.insert(key, o.clone());
                 }
                 None => {
-                    let mut map = HashMap::new();
-                    map.insert(key, (o.clone(), mask));
+                    let mut map = HashMap::default();
+                    map.insert(key, o.clone());
                     self.entries.push((mask, map));
                 }
             }
@@ -490,7 +498,7 @@ fn bits_to_stats(mask: u8) -> Vec<usize> {
 }
 
 struct Acc {
-    outs: Vec<DamageOut>,
+    outs: Vec<Rc<DamageOut>>,
     mask: u8,
 }
 
@@ -536,19 +544,19 @@ fn summarize(acc: &Acc, method: String) -> Result<Range, String> {
 /// the hidden Pokémon's exact HP (a base power from the user's or the target's HP), every legal max HP is tried
 /// with every HP its shown percentage allows, at each corner.
 pub fn range(input: &Input, extra: &[String], req: &Request, h: Hidden) -> Result<Range, String> {
-    range_with(input, extra, req, h, &mut Memo::new())
+    range_with(&mut Guesser::new(input, h), extra, req, &mut Memo::new())
 }
 
-/// `range` with the call's Memo (pair_json shares one between the range and the bucket values).
-pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, memo: &mut Memo) -> Result<Range, String> {
-    if let Some(c) = guess_blocker(input, &h) {
+/// `range` with the call's Guesser and Memo (the range and the bucket values of one pair share them).
+pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut Memo) -> Result<Range, String> {
+    let h = g.hidden;
+    if let Some(c) = guess_blocker(&g.input, &h) {
         return Err(c.to_string());
     }
-    let mut g = Guesser::new(input, h);
     let base = dex::species_data(g.species).ok_or(CAUSE_NO_SPECIES)?.base;
     let ext: Vec<(i32, i32)> = (0..6).map(|i| legal_extremes(base[i], i)).collect();
     let lows: [i32; 6] = [ext[0].0, ext[1].0, ext[2].0, ext[3].0, ext[4].0, ext[5].0];
-    let hm = mon(input, h.side, h.index);
+    let hm = mon(&g.input, h.side, h.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let hp_cause = if h.role == Role::Attacker { crate::handlers::moves::CAUSE_ATTACKER_HP } else { crate::handlers::moves::CAUSE_TARGET_HP };
     let mut hp_pairs: Vec<Option<(i64, i64)>> = vec![None];
@@ -598,7 +606,7 @@ pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, mem
                 }
                 let neutral = input::sym_of("Serious").unwrap_or(Sym::EMPTY);
                 g.set(neutral, &[0; 6], &s2, *hp);
-                let (o, m) = memo.eval(&g, extra, req).map_err(|e| e.to_string())?;
+                let (o, m) = memo.eval(g, extra, req).map_err(|e| e.to_string())?;
                 if hp_pairs.len() == 1 && hp_pairs[0].is_none() && o.not_computed.as_deref() == Some(hp_cause) {
                     // the exact HP is needed: every legal max HP, every HP the shown percentage allows
                     let mut pairs = Vec::new();
@@ -632,7 +640,7 @@ pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, mem
 // Bucket values
 
 pub struct BucketValues {
-    pub out: DamageOut,
+    pub out: Rc<DamageOut>,
     pub stats: [i32; 6],
     /// for a hidden target: (hp, dealt, crit dealt) at every HP its shown percentage allows with this spread
     pub band: Vec<(i64, Rolls, Rolls)>,
@@ -641,23 +649,22 @@ pub struct BucketValues {
 /// Each listed bucket's representative under the batch (or every bucket when `which` is empty).
 pub fn bucket_values(input: &Input, extra: &[String], req: &Request, h: Hidden, row: &str, which: &[usize],
     with_band: bool) -> Result<Vec<Result<BucketValues, String>>, String> {
-    bucket_values_with(input, extra, req, h, row, which, with_band, &mut Memo::new())
+    bucket_values_with(&mut Guesser::new(input, h), extra, req, row, which, with_band, &mut Memo::new())
 }
 
-/// `bucket_values` with the call's Memo.
-#[allow(clippy::too_many_arguments)]
-pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hidden, row: &str, which: &[usize],
-    with_band: bool, memo: &mut Memo) -> Result<Vec<Result<BucketValues, String>>, String> {
-    if let Some(c) = guess_blocker(input, &h) {
+/// `bucket_values` with the call's Guesser and Memo.
+pub fn bucket_values_with(g: &mut Guesser, extra: &[String], req: &Request, row: &str, which: &[usize], with_band: bool,
+    memo: &mut Memo) -> Result<Vec<Result<BucketValues, String>>, String> {
+    let h = g.hidden;
+    if let Some(c) = guess_blocker(&g.input, &h) {
         return Err(c.to_string());
     }
     let t = table()?;
     let buckets = t.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
-    let mut g = Guesser::new(input, h);
     let all: Vec<usize> = if which.is_empty() { (0..buckets.len()).collect() } else { which.to_vec() };
-    let hm = mon(input, h.side, h.index);
+    let hm = mon(&g.input, h.side, h.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
-    let mut res = Vec::new();
+    let mut res = Vec::with_capacity(all.len());
     for b in all {
         let bucket = buckets.get(b).ok_or_else(|| format!("row {row} has no bucket {b}"))?;
         let rep = &bucket.members[bucket.rep];
@@ -669,10 +676,12 @@ pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hid
             }
         };
         g.set(rep.nature, &rep.sp, &stats, None);
-        let out = memo.eval(&g, extra, req).map_err(|e| e.to_string())?.0;
+        let out = memo.eval(g, extra, req).map_err(|e| e.to_string())?.0;
         let mut bandv = Vec::new();
         if with_band && h.role == Role::Target && out.kind == Kind::Damage {
-            for hp in band(stats[0] as i64, pct, mark) {
+            let hps = band(stats[0] as i64, pct, mark);
+            bandv.reserve_exact(hps.clone().count());
+            for hp in hps {
                 if let Some(plan) = &out.dealt_plan {
                     match plan.dealt(&out.rolls, &out.crit_rolls, hp, Some(stats[0] as i64)) {
                         Ok((dealt, crit_dealt)) => bandv.push((hp, dealt, crit_dealt)),
@@ -681,9 +690,9 @@ pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hid
                     continue;
                 }
                 g.set(rep.nature, &rep.sp, &stats, Some((hp, stats[0] as i64)));
-                let o = memo.eval(&g, extra, req).map_err(|e| e.to_string())?.0;
-                if let Some(c) = o.not_computed {
-                    return Ok(vec![Err(c)]);
+                let o = memo.eval(g, extra, req).map_err(|e| e.to_string())?.0;
+                if let Some(c) = &o.not_computed {
+                    return Ok(vec![Err(c.clone())]);
                 }
                 bandv.push((hp, o.dealt, o.crit_dealt));
             }
@@ -742,7 +751,7 @@ type Dealt = Option<Rc<(Rolls, Rolls)>>;
 struct Shared {
     role: Role,
     others: Vec<[i32; 5]>,
-    cases: Vec<(u8, HashMap<[i32; 5], DamageOut>)>,
+    cases: Vec<(u8, HashMap<[i32; 5], DamageOut, FxBuild>)>,
 }
 
 impl Shared {
@@ -769,7 +778,7 @@ impl Shared {
             Some((_, map)) => {
                 map.insert(key, o);
             }
-            None => self.cases.push((reads.mask, HashMap::from([(key, o)]))),
+            None => self.cases.push((reads.mask, HashMap::from_iter([(key, o)]))),
         }
     }
 
@@ -826,7 +835,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
     let mut g = Guesser::new(input, h);
     // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
-    let mut cache: Vec<(u8, HashMap<Key, Dealt>)> = Vec::new();
+    let mut cache: Vec<(u8, HashMap<Key, Dealt, FxBuild>)> = Vec::new();
     let mut shared = Shared::new(input, &h);
     let mut evaluations = 0;
     let mut members_checked = 0;
@@ -888,7 +897,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                                 map.insert(key, v.clone());
                             }
                             None => {
-                                let mut map = HashMap::new();
+                                let mut map = HashMap::default();
                                 map.insert(key, v.clone());
                                 cache.push((mask, map));
                             }
@@ -985,11 +994,12 @@ pub fn pair_json(input: &Input, extra: &[String], req: &Request, row: Option<&st
         out["notComputed"] = json!({"cause": c});
     }
     let mut memo = Memo::new();
+    let mut g = Guesser::new(input, h);
     if with_range {
-        out["range"] = range_json(&range_with(input, extra, req, h, &mut memo));
+        out["range"] = range_json(&range_with(&mut g, extra, req, &mut memo));
     }
     if let Some(row) = row {
-        out["buckets"] = match bucket_values_with(input, extra, req, h, row, which, with_band, &mut memo) {
+        out["buckets"] = match bucket_values_with(&mut g, extra, req, row, which, with_band, &mut memo) {
             Err(c) => json!({"notComputed": {"cause": c}}),
             Ok(v) => Value::Array(v.iter().map(|x| match x {
                 Err(c) => json!({"values": {"notComputed": {"cause": c}}}),
