@@ -155,7 +155,6 @@ pub fn spread_stats(species: String, nature: String, sp: Vec<i32>) -> Option<Vec
 #[napi]
 pub fn speeds_guesses(input: Int32Array, strings: Vec<String>, side: u32, index: u32, stats: Vec<i32>) -> Result<String> {
     vespasian_calc::hidden::speeds_guesses_packed(&input, &strings, side as usize, index as usize, &stats)
-        .map(|v| vespasian_calc::json_text(&v))
         .map_err(|e| Error::from_reason(e.to_string()))
 }
 

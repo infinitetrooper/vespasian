@@ -32,6 +32,7 @@ use crate::events::{self, Key, Ret, SUB_ABILITY, SUB_ITEM, SUB_SIDE, SUB_STATUS,
 use crate::handlers::{abilities, items, Ported};
 use crate::input::{ids, opt_sym, type_idx, Input, InputError, Mon, Sym};
 use serde_json::{json, Map, Value};
+use std::fmt::Write as _;
 
 const POKEMON: &str = "sim/pokemon.ts";
 const BATTLE: &str = "sim/battle.ts";
@@ -282,8 +283,7 @@ pub fn priority(input: &Input, m: &Mon, move_id: Sym) -> Result<(i64, Fractional
     // runEvent('ModifyPriority', pokemon, target, move): the user's ability (no other handler has this event)
     if has_ability(m, ids::PRANKSTER) && mv.category == STATUS {
         p += 1;
-    } else if has_ability(m, ids::GALEWINGS) && mv.type_idx == type_idx!("Flying") && full_hp(m)?
-    {
+    } else if has_ability(m, ids::GALEWINGS) && mv.type_idx == type_idx!("Flying") && full_hp(m)? {
         p += 1;
     }
     // runEvent('FractionalPriority', pokemon, null, move, 0): Stall (priority 0, a constant), Quick Draw (-1),
@@ -453,4 +453,83 @@ pub fn speeds(input: &Input, extra: &[String]) -> Result<Value, InputError> {
         "order": computed.into_iter().map(|x| x.0).collect::<Vec<_>>(),
         "priority": Value::Object(pr),
     }))
+}
+
+/// The JSON text of `speeds`' answer (`json_text(&speeds(input, extra)?)`, byte for byte: serde_json writes an object's
+/// keys in order), appended to `out`: the binding's answers under many guesses (hidden.rs `speeds_guesses`) are written
+/// without building the answer first. `priority` is `priority_text` of the same input: no move priority reads a stat, so
+/// it is one text for every guess.
+pub fn speeds_text(input: &Input, extra: &[String], priority: &str, out: &mut String) -> Result<(), InputError> {
+    let slots = slot_speeds(input, extra)?;
+    let mut order: Vec<(i64, usize)> =
+        slots.iter().enumerate().filter_map(|(i, x)| x.speed.as_ref().ok().map(|(_, a)| (-a, i))).collect();
+    order.sort_unstable();
+    out.push_str("{\"order\":[");
+    for (n, (_, i)) in order.into_iter().enumerate() {
+        comma(out, n);
+        slot_text(out, &slots[i]);
+    }
+    out.push_str("],\"priority\":");
+    out.push_str(priority);
+    out.push_str(",\"speeds\":{");
+    for (n, x) in slots.iter().enumerate() {
+        comma(out, n);
+        slot_text(out, x);
+        match &x.speed {
+            Ok((stat, a)) => {
+                let _ = write!(out, ":{{\"actionSpeed\":{a},\"stat\":{stat}}}");
+            }
+            Err(c) => nc_text(out, c),
+        }
+    }
+    out.push_str("}}");
+    Ok(())
+}
+
+/// The "priority" part of `speeds`' answer as JSON text (see `speeds_text`).
+pub fn priority_text(input: &Input, extra: &[String]) -> Result<String, InputError> {
+    let mut out = String::from("{");
+    for (n, x) in slot_speeds(input, extra)?.iter().enumerate() {
+        comma(&mut out, n);
+        slot_text(&mut out, x);
+        if x.illusion {
+            nc_text(&mut out, CAUSE_ILLUSION);
+            continue;
+        }
+        let m = battle::side(input, x.side).mons.get(x.index).expect("an active slot names a sheet entry");
+        // the first move, in sheet order, whose priority is 'not computed' marks them all
+        let moves = m.moves.iter().filter(|mv| !mv.is_empty());
+        let found: Result<Vec<_>, String> = moves.map(|&mv| Ok((mv.text(extra), priority(input, m, mv)?))).collect();
+        match found {
+            Err(c) => nc_text(&mut out, &c),
+            Ok(mut list) => {
+                list.sort_by(|a, b| a.0.cmp(b.0));
+                list.dedup_by(|a, b| a.0 == b.0);
+                out.push_str(":{");
+                for (i, (name, (p, f))) in list.into_iter().enumerate() {
+                    comma(&mut out, i);
+                    out.push_str(&crate::json_text(&json!(name)));
+                    let _ = write!(out, ":{{\"fractional\":{},\"priority\":{p}}}", crate::json_text(&frac_json(f)));
+                }
+                out.push('}');
+            }
+        }
+    }
+    out.push('}');
+    Ok(out)
+}
+
+fn comma(out: &mut String, n: usize) {
+    if n > 0 {
+        out.push(',');
+    }
+}
+
+fn slot_text(out: &mut String, x: &SlotSpeed) {
+    let _ = write!(out, "\"{}\"", slot_name(x.side, x.pos));
+}
+
+/// `:{"notComputed":{"cause":...}}`
+fn nc_text(out: &mut String, cause: &str) {
+    let _ = write!(out, ":{{\"notComputed\":{{\"cause\":{}}}}}", crate::json_text(&json!(cause)));
 }

@@ -1090,56 +1090,60 @@ pub fn spread_stats_text(species: &str, nature: &str, sp: &[i32]) -> Option<Vec<
 
 /// The speed answer (crate::speed::speeds) of the input with the Pokémon at sheet `index` of side `side` (0 = p1)
 /// given each guess's stats (hp atk def spa spd spe; only atk..spe are set, as engine/src/calc/speedsource.js
-/// withGuess sets them), in order: the same answers as one call per guess on the input with that guess set. The
-/// input is decoded once; a guess that agrees with an earlier one on every stat the earlier computation read
-/// (track.rs's rule; Speed alone for the speed code) reuses its answer within this call. Nothing is kept after it.
-pub fn speeds_guesses(input: &Input, extra: &[String], side: usize, index: usize, guesses: &[[i32; 6]])
-    -> Result<Vec<Value>, InputError> {
-    let mut state = input.clone();
+/// withGuess sets them), in order, as the JSON text of their list: the same answers as one call per guess on the
+/// input with that guess set. The input is decoded once; a guess that agrees with an earlier one on every stat the
+/// earlier computation read (track.rs's rule; Speed alone for the speed code) reuses its answer within this call.
+/// Nothing is kept after it.
+pub fn speeds_guesses(mut state: Input, extra: &[String], side: usize, index: usize, guesses: &[[i32; 6]])
+    -> Result<String, InputError> {
     let n = battle::side(&state, side).mons.len();
     if side > 1 || index >= n {
         return Err(InputError(format!("speeds_guesses: no Pokemon {index} on side {side}")));
     }
-    let mut memo: Vec<(u8, HashMap<[i32; 5], Value>)> = Vec::new();
-    let mut out = Vec::with_capacity(guesses.len());
-    'guess: for g in guesses {
+    let mut out = String::from("[");
+    if guesses.is_empty() {
+        out.push(']');
+        return Ok(out);
+    }
+    let priority = crate::speed::priority_text(&state, extra)?;
+    // per read mask: the masked stats -> where in `out` their answer is
+    let mut memo: Vec<(u8, HashMap<[i32; 5], std::ops::Range<usize>, FxBuild>)> = Vec::new();
+    for (i, g) in guesses.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
         let five = [g[1], g[2], g[3], g[4], g[5]];
-        for (mask, map) in &memo {
-            if let Some(v) = map.get(&masked5(*mask, &five)) {
-                out.push(v.clone());
-                continue 'guess;
-            }
+        if let Some(at) = memo.iter().find_map(|(mask, map)| map.get(&masked5(*mask, &five))) {
+            out.extend_from_within(at.clone());
+            continue;
         }
         let st = stats_of(g);
         mon_mut(&mut state, side, index).stats = Some(st.clone());
+        let start = out.len();
         track::begin(&st);
-        let r = crate::speed::speeds(&state, extra);
+        let r = crate::speed::speeds_text(&state, extra, &priority, &mut out);
         let mask = track::end().mask;
-        let v = r?;
+        r?;
         if mask & track::ALL == 0 {
-            let key = masked5(mask, &five);
+            let entry = (masked5(mask, &five), start..out.len());
             match memo.iter_mut().find(|(mk, _)| *mk == mask) {
                 Some((_, map)) => {
-                    map.insert(key, v.clone());
+                    map.insert(entry.0, entry.1);
                 }
-                None => {
-                    let mut map = HashMap::new();
-                    map.insert(key, v.clone());
-                    memo.push((mask, map));
-                }
+                None => memo.push((mask, HashMap::from_iter([entry]))),
             }
         }
-        out.push(v);
     }
+    out.push(']');
     Ok(out)
 }
 
 pub fn speeds_guesses_packed(input: &[i32], extra: &[String], side: usize, index: usize, flat: &[i32])
-    -> Result<Value, InputError> {
+    -> Result<String, InputError> {
     if flat.len() % 6 != 0 {
         return Err(InputError(format!("speeds_guesses: {} stats, not a multiple of 6", flat.len())));
     }
     let state = input::decode(input, extra)?;
     let guesses: Vec<[i32; 6]> = flat.chunks(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
-    Ok(Value::Array(speeds_guesses(&state, extra, side, index, &guesses)?))
+    speeds_guesses(state, extra, side, index, &guesses)
 }
