@@ -11,7 +11,7 @@ import torch
 from tests.phase5 import tape5
 
 SEEDS = (51601, 51602)
-OLD = {"keep_tables": False, "inference": False}
+OLD = {"keep_tables": False, "inference": False, "vector": False}
 
 
 @pytest.fixture(scope="module", params=SEEDS)
@@ -42,7 +42,7 @@ def test_the_tape_holds_what_the_tests_need(old):
     assert not c["tainted"] and old.actor.c["rows_nonfinite"] == old.actor.c["encode_errors"] == 0
 
 
-@pytest.mark.parametrize("on", ["keep_tables", "inference"])
+@pytest.mark.parametrize("on", ["keep_tables", "inference", "vector"])
 def test_each_switch_alone_changes_nothing(tape, old, on):
     same(tape5.replay(tape, **dict(OLD, **{on: True})), old)
 
@@ -62,3 +62,33 @@ def test_models_can_train_after_acting_in_inference_mode(tape):
     m(batch, predict=False).value.sum().backward()
     torch.optim.SGD(m.parameters(), lr=0.1).step()
     assert not any(p.is_inference() for p in m.parameters())
+
+
+def test_a_bad_row_is_answered_at_random_the_same_way(tape):
+    """2.7a: a row whose scores or win chance are not finite gets a uniform answer from the fallback generator, its game
+    is not trained on, and the good rows of the same batch are read as ever. (Without the tape's game ends: their traces hold the answers of good rows.)"""
+    open_games = tape5.Tape(tape.seed, [e for e in tape.events if e[0] != "end"])
+
+    def broken(**switches):
+        with pytest.MonkeyPatch.context() as mp:
+            real = tape5.models
+
+            def models(seed):
+                ms = real(seed)
+                for k, col in ((tape5.PAST, "logits"), ("learner", "value")):
+                    def forward(b, predict=False, f=ms[k].forward, col=col):
+                        o = f(b, predict=predict)
+                        x = getattr(o, col).clone()
+                        if x.shape[0] % 3 == 2:
+                            x[0] = float("nan")
+                        return o._replace(**{col: x})
+                    ms[k].forward = forward
+                return ms
+
+            mp.setattr(tape5, "models", models)
+            return tape5.replay(open_games, **switches)
+
+    a, b = broken(**OLD), broken()
+    assert a.actor.c["rows_nonfinite"] == b.actor.c["rows_nonfinite"] > 0
+    assert {g: G.tainted for g, G in a.actor.games.items()} == {g: G.tainted for g, G in b.actor.games.items()}
+    same(b, a)

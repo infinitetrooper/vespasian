@@ -132,6 +132,10 @@ class Actor:
     # skips the bookkeeping torch.no_grad() still does; the same numbers. Nothing after it needs a gradient or writes
     # into its outputs: they are read into new tensors and Python numbers below.
     inference = True
+    # Switch (default on): a batch's log-probs, entropies and values are read with one tensor operation each instead of
+    # one row at a time. The sampling before it is untouched. The entropy's sum runs in another order, so its last
+    # float64 bit may differ; the ring holds float32.
+    vector = True
 
     def __init__(self, encoder, device, seed: int):
         self.enc = encoder
@@ -244,12 +248,19 @@ class Actor:
                 idx = [j for j, md in enumerate(modes) if md == mode and bool(ok[j])]
                 if idx:
                     acts[idx] = choose(probs[idx], mode, self.gen)
+            if self.vector:
+                # columns past a row's options hold exactly 0 (full_probs), and xlogy(0, 0) = 0
+                good, act = ok.tolist(), acts.tolist()
+                logps = torch.log(probs.gather(1, acts.unsqueeze(1)).squeeze(1)).tolist()
+                ents, vals = (-torch.xlogy(probs, probs).sum(-1)).tolist(), value.tolist()
             for j, (i, m, G, role, pos) in enumerate(rows):
                 n = n_options(m)
-                if not bool(ok[j]):
+                if not (good[j] if self.vector else bool(ok[j])):
                     self.c["rows_nonfinite"] += 1
                     G.tainted += 1
                     a, lp, v, ent = self.rng.randrange(n), -math.log(n), 0.5, math.log(n)
+                elif self.vector:
+                    a, lp, v, ent = act[j], logps[j], vals[j], ents[j]
                 else:
                     p = probs[j, :n]
                     a = int(acts[j])
