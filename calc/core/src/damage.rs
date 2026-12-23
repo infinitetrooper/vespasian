@@ -135,21 +135,13 @@ fn blocking_row(input: &Input, req: &Request) -> Option<String> {
     if let Some(c) = rows.blocking(RowKind::Move, req.move_id) {
         return Some(c);
     }
-    let mut order: Vec<(usize, usize, &Mon)> = Vec::new();
-    let all = battle::actives(input);
-    for want in [req.attacker, req.target] {
-        if let Some(x) = all.iter().find(|x| (x.0, x.1) == want) {
-            if !order.iter().any(|y| (y.0, y.1) == (x.0, x.1)) {
-                order.push(*x);
-            }
-        }
-    }
-    for x in &all {
-        if !order.iter().any(|y| (y.0, y.1) == (x.0, x.1)) {
-            order.push(*x);
-        }
-    }
-    for (_, _, m) in order {
+    let first = [Some(req.attacker), if req.target == req.attacker { None } else { Some(req.target) }];
+    let others = battle::slots(input).filter(|x| *x != req.attacker && *x != req.target);
+    for (s, pos) in first.into_iter().flatten().chain(others) {
+        let m = match active_mon(input, s, pos) {
+            Some(m) => m,
+            None => continue,
+        };
         if let Some(c) = rows.blocking(RowKind::Ability, m.ability) {
             return Some(c);
         }
@@ -526,7 +518,7 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
     let attacker = ctx.attacker;
     let stab_mod = if ctx.mv.type_idx >= 0 {
         let ty = dex::type_sym(ctx.mv.type_idx as usize);
-        let stab = types_of(attacker, true, plant(22)).contains(&ty);
+        let stab = types_of(attacker, true, plant(22)).any(|t| t == ty);
         let s = if plant(9) {
             1.0
         } else if stab {

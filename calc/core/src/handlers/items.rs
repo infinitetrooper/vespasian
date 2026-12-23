@@ -249,11 +249,10 @@ fn berry_of(item: Sym) -> Option<(&'static str, bool)> {
 }
 
 /// The active Pokémon of side `s` that are not fainted and have HP (`Side.allies()` / `Pokemon.foes()`).
-fn standing(input: &Input, s: usize) -> Vec<(usize, &Mon)> {
+fn standing(input: &Input, s: usize) -> impl Iterator<Item = (usize, &Mon)> {
     (0..battle::side(input, s).active.len())
-        .filter_map(|p| battle::active_mon(input, s, p).map(|m| (p, m)))
+        .filter_map(move |p| battle::active_mon(input, s, p).map(|m| (p, m)))
         .filter(|(_, m)| !m.fainted && has_hp(m))
-        .collect()
 }
 
 /// The Normal Gem is used in the TryPrimaryHit step (onSourceTryPrimaryHit, the attacker's item): `target !==
@@ -456,7 +455,7 @@ fn eat_item(ctx: &Ctx) -> bool {
         return false;
     }
     let foe_side = 1 - ctx.tgt.0;
-    let unnerved = standing(ctx.input, foe_side).iter().any(|(_, m)| battle::has_ability(m, ids::UNNERVE));
+    let unnerved = standing(ctx.input, foe_side).any(|(_, m)| battle::has_ability(m, ids::UNNERVE));
     if unnerved && !plant(604) {
         return false;
     }

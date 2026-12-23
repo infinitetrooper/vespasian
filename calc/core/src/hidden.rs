@@ -114,14 +114,27 @@ pub fn shown(hp: i64, maxhp: i64) -> (i64, u8) {
     (pct, mark)
 }
 
-/// Every HP a Pokémon with this max HP can have while the shown percentage and mark are these.
-pub fn band(maxhp: i64, pct: i64, mark: u8) -> Vec<i64> {
+/// Every HP a Pokémon with this max HP can have while the shown percentage and mark are these (`shown` turned round;
+/// they lie next to each other).
+pub fn band(maxhp: i64, pct: i64, mark: u8) -> std::ops::RangeInclusive<i64> {
+    const NONE: std::ops::RangeInclusive<i64> = 1..=0;
     if pct <= 0 || maxhp <= 0 {
-        return Vec::new();
+        return NONE;
     }
-    let lo = ((pct * maxhp) as f64 / 100.0).floor() as i64 - 1;
-    let hi = (((pct + 1) * maxhp) as f64 / 100.0).ceil() as i64 + 1;
-    (lo.max(1)..=hi.min(maxhp)).filter(|&h| shown(h, maxhp) == (pct, mark)).collect()
+    // floor(100 hp / maxhp) == pct, or 0 shown as 1
+    let first = |p: i64| (p * maxhp + 99) / 100;
+    let mut lo = if pct == 1 { 1 } else { first(pct) };
+    let mut hi = (first(pct + 1) - 1).min(maxhp);
+    match (pct, mark) {
+        (20, 1) => lo = lo.max(maxhp / 5 + 1),
+        (20, 2) => hi = hi.min(maxhp / 5),
+        (50, 3) => lo = lo.max(maxhp / 2 + 1),
+        (50, 1) => hi = hi.min(maxhp / 2),
+        (20 | 50, _) => return NONE,
+        (_, 0) => {}
+        _ => return NONE,
+    }
+    lo..=hi
 }
 
 pub fn mark_code(sym: Sym) -> u8 {

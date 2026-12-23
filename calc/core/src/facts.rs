@@ -393,9 +393,10 @@ fn legal_hp_bounds(target: &Mon, data: &FactData, extra: &[String]) -> Option<(i
     let mut lo = i64::MAX;
     let mut hi = i64::MIN;
     for m in (sp.base_hp + 75)..=(sp.base_hp + 107) {
-        for h in hidden::band(m as i64, pct, mark) {
-            lo = lo.min(h);
-            hi = hi.max(h);
+        let b = hidden::band(m as i64, pct, mark);
+        if !b.is_empty() {
+            lo = lo.min(*b.start());
+            hi = hi.max(*b.end());
         }
     }
     if lo == i64::MAX { None } else { Some((lo, hi)) }

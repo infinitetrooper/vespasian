@@ -345,21 +345,19 @@ fn mon_at<'a>(ctx: &'a Ctx, slot: (usize, usize)) -> Option<&'a Mon> {
 }
 
 /// Every Pokémon on the field, as this computation sees it.
-fn field_mons<'a>(ctx: &'a Ctx) -> Vec<((usize, usize), &'a Mon)> {
-    let mut out = Vec::new();
-    for s in 0..2 {
-        for p in 0..battle::side(ctx.input, s).active.len() {
-            if let Some(m) = mon_at(ctx, (s, p)) {
-                out.push(((s, p), m));
-            }
-        }
-    }
-    out
+fn field_mons<'a>(ctx: &'a Ctx) -> impl Iterator<Item = ((usize, usize), &'a Mon)> {
+    battle::slots(ctx.input).filter_map(move |slot| mon_at(ctx, slot).map(|m| (slot, m)))
 }
 
 /// The holder's ability is `id` and its handlers run (see the module comment: not ignored, and a breakable
 /// ability not suppressed by the move's ignoreAbility unless the holder is the attacker).
+#[inline]
 fn active(ctx: &Ctx, holder: (usize, usize), m: &Mon, id: Sym) -> bool {
+    m.ability == id && active_holder(ctx, holder, m, id)
+}
+
+/// `active` for a Pokémon whose ability is `id` (asked for every handler of every event; few hold it).
+fn active_holder(ctx: &Ctx, holder: (usize, usize), m: &Mon, id: Sym) -> bool {
     if !battle::has_ability(m, id) {
         return false;
     }
@@ -384,8 +382,8 @@ fn tgt_has(ctx: &Ctx, id: Sym) -> bool {
 }
 
 /// The Pokémon on the field with HP holding `id` and running it (onAny / onAlly handlers: Side.allies).
-fn holders(ctx: &Ctx, id: Sym) -> Vec<(usize, usize)> {
-    field_mons(ctx).into_iter().filter(|(slot, m)| has_hp(m) && active(ctx, *slot, m, id)).map(|(s, _)| s).collect()
+fn holders<'a>(ctx: &'a Ctx, id: Sym) -> impl Iterator<Item = (usize, usize)> + 'a {
+    field_mons(ctx).filter(move |(slot, m)| active(ctx, *slot, m, id) && has_hp(m)).map(|(s, _)| s)
 }
 
 /// `pokemon.hp <= pokemon.maxhp / 3` (Blaze and the like) for the attacker; Err when the HP is not known exactly
@@ -553,8 +551,8 @@ pub fn prepare_hit(ctx: &mut Ctx, spread: bool) -> Option<Mon> {
         return None;
     }
     let t = dex::type_sym(ctx.mv.type_idx as usize);
-    let now = types_of(a, true, false);
-    if now.len() == 1 && now[0] == t {
+    let mut now = types_of(a, true, false);
+    if now.next() == Some(t) && now.next().is_none() {
         return None;
     }
     // setType: refused for Arceus / Silvally and a Terastallized Pokémon, none of which is in Champions
@@ -874,7 +872,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 push(out, 21, A::Chain(5325, 4096));
             }
             // Fairy Aura: the first holder to run sets move.auraBooster; the others then do nothing (one 5448)
-            if ctx.att != ctx.tgt && ctx.mv.category != STATUS && move_is(ctx, "Fairy") && !holders(ctx, ids::FAIRYAURA).is_empty() {
+            if ctx.att != ctx.tgt && ctx.mv.category != STATUS && move_is(ctx, "Fairy") && holders(ctx, ids::FAIRYAURA).next().is_some() {
                 push(out, 20, A::Chain(5448, 4096));
             }
             if att_has(ctx, ids::MEGALAUNCHER) && flag(ctx, move_flags::PULSE) {
@@ -938,7 +936,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 }
             } else {
                 if att_has(ctx, ids::MINUS) || att_has(ctx, ids::PLUS) {
-                    let ally = field_mons(ctx).into_iter().any(|(slot, m)| {
+                    let ally = field_mons(ctx).any(|(slot, m)| {
                         slot.0 == ctx.att.0 && slot != ctx.att && has_hp(m) && !m.fainted
                             && (battle::has_ability(m, ids::MINUS) || battle::has_ability(m, ids::PLUS))
                     });

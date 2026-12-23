@@ -589,7 +589,7 @@ pub static DAMAGE_REACTORS: &[&str] = &[
 ];
 
 fn field_has_reactor(input: &Input, list: &[&str]) -> bool {
-    battle::actives(input).iter().any(|(_, _, m)| list.iter().any(|n| is(m.ability, n) || is(m.item, n)))
+    battle::actives(input).any(|(_, _, m)| list.iter().any(|n| is(m.ability, n) || is(m.item, n)))
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1024,7 +1024,7 @@ pub fn after_try_hit(ctx: &mut Ctx, changed: Option<Input>) -> Result<Option<Cha
         }
     } else if id == ids::UPROAR {
         let cur = changed.as_ref().unwrap_or(ctx.input);
-        if battle::actives(cur).iter().any(|(_, _, m)| m.status == ids::SLP) {
+        if battle::actives(cur).any(|(_, _, m)| m.status == ids::SLP) {
             let mut inp = changed.take().unwrap_or_else(|| crate::damage::input_of(ctx));
             for s in 0..2 {
                 for pos in 0..battle::side(&inp, s).active.len() {
@@ -1317,8 +1317,7 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     } else if id == ids::ROUND {
         // `move.sourceEffect === 'round'`: only when Showdown moved this Round up behind another one this turn
         let others = battle::actives(ctx.input)
-            .iter()
-            .any(|&(s, p, m)| (s, p) != ctx.att && m.moves.contains(&ids::ROUND));
+            .any(|(s, p, m)| (s, p) != ctx.att && m.moves.contains(&ids::ROUND));
         if others {
             return Err(CAUSE_ROUND.to_string());
         }
