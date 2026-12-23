@@ -3,7 +3,8 @@
 // code: the view read at an action's start is packed once, when an observation first needs it, and every observation of
 // that action uses it. At every use in real games the shared packed form is what packing the view afresh gives (a name
 // not in the dictionary included), and the view itself is as it was read. A view that cannot be packed fails each
-// observation that needs it, as its own packing did. Fixed seeds.
+// observation that needs it, as its own packing did. And which Pokémon of a hit is the hidden one: odds.js findHidden,
+// which observeHit asks, is the calculator's own answer at every hit. Fixed seeds.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -45,7 +46,7 @@ function sources(seed) {
 }
 
 test('every observation of an action reads the packed form a fresh packing gives, and the view as it was read', () => {
-	const count = {hit: 0, order: 0, shared: 0, strings: 0};
+	const count = {hit: 0, order: 0, shared: 0, strings: 0, attacker: 0, target: 0};
 	let now = null; // {input, request?} of the observation under way
 	const check = packed => {
 		const fresh = pack.packStateChecked(now.input);
@@ -75,6 +76,12 @@ test('every observation of an action reads the packed form a fresh packing gives
 					if (used.has(x.input)) count.shared++;
 					used.add(x.input);
 					now = x;
+					if (kind === 'hit') {
+						const fresh = pack.packStateChecked(x.input);
+						const {hidden} = calc.hiddenPairPacked(fresh, pack.packRequest(x.request, fresh), {row: null, range: false});
+						assert.deepEqual(odds.findHidden(x.input, x.request).hidden, hidden);
+						count[hidden.role]++;
+					}
 					return observe(x);
 				};
 			}
@@ -84,7 +91,7 @@ test('every observation of an action reads the packed form a fresh packing gives
 	const s = sources(4201);
 	play(4201, 12, s.generated, spy, onGame);
 	play(4202, 6, s.illusion, spy, onGame);
-	assert.ok(count.hit > 200 && count.order > 200 && count.shared > 100 && count.strings > 400, JSON.stringify(count));
+	assert.ok(count.hit > 200 && count.order > 200 && count.shared > 100 && count.strings > 400 && count.attacker > 50 && count.target > 50, JSON.stringify(count));
 });
 
 test("a request's own strings never reach the shared packed form", () => {
@@ -105,6 +112,34 @@ test("a request's own strings never reach the shared packed form", () => {
 		};
 	});
 	assert.ok(tried > 5, `${tried} hits`);
+});
+
+test('a pair with no one to narrow is skipped as the calculator says', () => {
+	const gen = new TeamGenerator({seed: 4205});
+	const g = new Game({gameId: 'ns-skipped', seed: 4205, teams: {p1: Teams.pack(gen.next().team), p2: Teams.pack(gen.next().team)}});
+	while (g.battle.turn === 0) g.choose(g.waiting()[0], g.requestAndLegal(g.waiting()[0]).legal.actions[0].choice);
+	const asked = [];
+	const spy = Object.create(calc);
+	spy.hiddenPairPacked = (...a) => { asked.push(a[2]); return calc.hiddenPairPacked(...a); };
+	const observe = (attacker, target, change = () => {}) => {
+		const input = g.factInput('p1');
+		change(input);
+		const n = new Narrowing({calc: spy, viewer: 'p1', input});
+		asked.length = 0;
+		const ev = n.observeHit({input, request: {attacker, target, move: 'protect', hit: 1}, observation: {kind: 'exact', loss: 10, crit: false}});
+		return {ev, asked: asked.length, stats: n.stats};
+	};
+	const none = observe('p1a', 'p1b');
+	assert.deepEqual(none.ev, {skipped: 'no hidden Pokémon in the pair'});
+	assert.deepEqual([none.asked, none.stats.observations, none.stats.notComputedObservations], [1, 1, 1]);
+	const both = observe('p2a', 'p2b');
+	assert.deepEqual(both.ev, {skipped: odds.CAUSE_BOTH_HIDDEN});
+	assert.deepEqual([both.asked, both.stats.notComputedObservations], [1, 1]);
+	const k = g.factInput('p1').sides.p2.active[0];
+	const noRow = observe('p2a', 'p1a', input => { input.sides.p2.mons[k].sheetSpecies = 'pikachu'; });
+	assert.deepEqual(noRow.ev, {k, skipped: 'no usage statistics row'});
+	assert.deepEqual([noRow.asked, noRow.stats.noRow, noRow.stats.notComputedObservations], [1, 1, 0]);
+	assert.equal(observe('p2a', 'p1a').asked, 0);
 });
 
 test('a view that cannot be packed fails every observation that needs it, after the hit was counted', () => {

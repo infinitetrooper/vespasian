@@ -98,12 +98,17 @@ class Narrowing {
 		let packed = shared ? shared() : pack.packState(input);
 		if (shared) packed = {...packed, strings: packed.strings.slice()}; // packRequest may add a move's name to them
 		const req = pack.packRequest(request, packed);
-		const probe = this.calc.hiddenPairPacked(packed, req, {row: null, range: false});
-		if (!probe.hidden) {
-			this.stats.notComputedObservations++;
-			return {skipped: probe.notComputed ? probe.notComputed.cause : 'no hidden Pokémon in the pair'};
+		// the calculator's own rule in JS; the calculator itself is asked only when that finds no one to narrow
+		let {hidden} = odds.findHidden(input, request);
+		if (!hidden || !this.rowOf(hidden.index)) {
+			const probe = this.calc.hiddenPairPacked(packed, req, {row: null, range: false});
+			if (!probe.hidden) {
+				this.stats.notComputedObservations++;
+				return {skipped: probe.notComputed ? probe.notComputed.cause : 'no hidden Pokémon in the pair'};
+			}
+			hidden = probe.hidden;
 		}
-		const k = probe.hidden.index;
+		const k = hidden.index;
 		const s = this.sets.get(k);
 		if (!s || !s.row) {
 			this.stats.noRow++;
@@ -118,7 +123,7 @@ class Narrowing {
 			return {k, skipped: r.notComputed.cause};
 		}
 		this.stats.evaluations += r.evaluations;
-		return this._apply(k, r.kept, {type: 'hit', role: probe.hidden.role, evaluations: r.evaluations,
+		return this._apply(k, r.kept, {type: 'hit', role: hidden.role, evaluations: r.evaluations,
 			notComputedMembers: r.notComputedMembers, blocked: r.blocked || null});
 	}
 
