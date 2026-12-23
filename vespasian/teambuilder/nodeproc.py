@@ -3,6 +3,9 @@
     with NodePool(processes=None) as pool:        # default: one per CPU core
         pool.validate(teams) -> [{"ok", "packed", "problems", "outside_judge_pool"}]
         pool.export(packed) -> [Showdown export text]
+        pool.preview(pairs, seed=0) -> yields lists of (A's block, B's block), in order: the wire blocks both sides see
+            at team preview; pairs are (packed A, packed B, shuffle seed or None). A generator, so the reader can work
+            while the processes do and the blocks of a million pairs are never in memory together
         pool.import_texts(texts) -> [{"ok", "packed", "problems", "team"}]
 
 Work is cut into chunks and shared out; results come back in the order asked. A failed request, or a process that
@@ -15,12 +18,14 @@ import os
 import queue
 import subprocess
 import tempfile
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = ROOT / "engine" / "src" / "teambuilder" / "service.js"
 CHUNK = 64
+AHEAD = 3                   # preview chunks asked for per process before the first is read
 
 
 class NodeError(RuntimeError):
@@ -86,19 +91,38 @@ class NodePool:
         finally:
             self._free.put(i)
 
-    def _map(self, op: str, field: str, items: list, chunk: int = CHUNK) -> list[tuple[dict, bytes]]:
+    def _map(self, op: str, field: str, items: list) -> list[tuple[dict, bytes]]:
         """The items cut into chunks, one request each, replies in order."""
-        requests = []
-        for i in range(0, len(items), chunk):
+        return list(self._threads.map(self._ask, self._requests(op, field, items)))
+
+    def _requests(self, op: str, field: str, items: list, **more):
+        for i in range(0, len(items), CHUNK):
             self._next_id += 1
-            requests.append({"op": op, "id": self._next_id, field: items[i:i + chunk]})
-        return list(self._threads.map(self._ask, requests))
+            yield {"op": op, "id": self._next_id, field: items[i:i + CHUNK], **more}
 
     def _results(self, op: str, field: str, items: list) -> list:
         return [r for reply, _ in self._map(op, field, items) for r in reply["results"]]
 
     def validate(self, teams: list[dict]) -> list[dict]:
         return self._results("validate", "teams", teams)
+
+    def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0):
+        waiting: deque = deque()
+        asked = self._requests("preview", "pairs", [{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed)
+        for request in asked:
+            waiting.append(self._threads.submit(self._ask, request))
+            if len(waiting) >= AHEAD * len(self.processes):
+                yield self._blocks(*waiting.popleft().result())
+        while waiting:
+            yield self._blocks(*waiting.popleft().result())
+
+    @staticmethod
+    def _blocks(header: dict, raw: bytes) -> list[tuple[bytes, bytes]]:
+        blocks, at = [], 0
+        for size in header["blocks"]:
+            blocks.append(raw[at:at + size])
+            at += size
+        return list(zip(blocks[0::2], blocks[1::2], strict=True))
 
     def export(self, packed: list[str]) -> list[str]:
         return self._results("export", "teams", packed)

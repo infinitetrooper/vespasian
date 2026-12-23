@@ -15,6 +15,7 @@ from pathlib import Path
 
 from vespasian.teambuilder.team import LEVELS
 
+JUDGE_HELP = "a version file, golden, fresh:<seed> or synthetic:<seed>"
 SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles")
 
 
@@ -29,7 +30,7 @@ def parser() -> argparse.ArgumentParser:
     u = sub.add_parser("universe", help="write the legal list")
     u.add_argument("--out", default="runs/teambuilder/universe.json")
     s = sub.add_parser("search", help="make, rate and improve teams")
-    s.add_argument("--judge", required=True, help="synthetic:<seed>")
+    s.add_argument("--judge", required=True, help=JUDGE_HELP)
     s.add_argument("--run", required=True, help="the run's folder")
     s.add_argument("--seed", type=int, default=1)
     s.add_argument("--resume", action="store_true", help="go on from the last finished generation")
@@ -49,20 +50,29 @@ def parser() -> argparse.ArgumentParser:
     v.add_argument("--list", action="store_true", help="print the checks and stop")
     v.add_argument("--only", type=ids, default=None, help="comma-separated check ids")
     v.add_argument("--fast", action="store_true", help="small sizes: a smoke test, never a formal result")
+    v.add_argument("--judge", default=None, help="use this judge in C11, C12, C13 and C17: " + JUDGE_HELP)
     return ap
 
 
 @contextmanager
 def tools(spec: str, judge_pool: str, matchups: str, shuffles: int):
     """(universe, matchup provider, validator) for the judge named by `spec`."""
+    import tempfile
+
+    from vespasian.teambuilder import universe as un
     from vespasian.teambuilder.generate import accept_all
     from vespasian.teambuilder.judge import load_judge, synthetic_universe
-    from vespasian.teambuilder.matchups import SyntheticMatchups
+    from vespasian.teambuilder.matchups import PreviewMatchups, SyntheticMatchups
+    from vespasian.teambuilder.nodeproc import NodePool
     if spec.startswith("synthetic:"):
         universe = synthetic_universe(int(spec.split(":", 1)[1]))
         yield universe, SyntheticMatchups(load_judge(spec, universe)), accept_all
         return
-    load_judge(spec)            # phase 4: a NodePool, the real legal list and PreviewMatchups or GameMatchups
+    judge = load_judge(spec)
+    with tempfile.TemporaryDirectory() as d:
+        universe = un.load(un.build(Path(d) / "universe.json"), judge_pool)
+    with NodePool() as pool:
+        yield universe, PreviewMatchups(judge, pool, shuffles=shuffles), pool.validate
 
 
 def run_search(a) -> int:
@@ -108,7 +118,7 @@ def command(a) -> int:
         if a.list:
             print("\n".join(verify.list_checks()))
             return 0
-        return verify.run(a.only, a.fast)[1]
+        return verify.run(a.only, a.fast, judge=a.judge)[1]
     raise ValueError(f"no command {a.cmd}")
 
 

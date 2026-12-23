@@ -1,8 +1,14 @@
 """Who decides which team wins (docs/team-builder-plan.md 3.6, 4.2, 4.8).
 
     load_judge(spec, universe=None) -> Judge       the only place a judge is named
+        a file path        a stored version (vespasian.league.versions.load_version refuses one that does not fit)
+        golden             the Phase 6 fixture: random weights, very small
+        fresh:<seed>       random weights, full size
         synthetic:<seed>   a made-up judge over `universe` with known answers; no Node, no model
     judge.spec; judge.describe() -> dict           goes into config.json
+
+    ModelJudge(spec, model, meta)
+        .values(blocks)   the win chance the model gives each team-preview wire block, rounded to PLACES
 
     SyntheticJudge(universe, seed, temperature=1.0, gamma=0.0, noise=0.0)
         .theta(team)      its true strength: a sum of seeded values for each species, move, item, ability, spread and
@@ -15,15 +21,33 @@
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import math
+from contextlib import contextmanager
+from pathlib import Path
 from typing import NamedTuple, Protocol
 
 from vespasian.teambuilder.generate import random_spread
 from vespasian.teambuilder.team import team_id
-from vespasian.teambuilder.universe import SyntheticUniverse, rng_for
+from vespasian.teambuilder.universe import ROOT, SyntheticUniverse, rng_for
 
+GOLDEN = ROOT / "tests" / "phase6" / "fixtures" / "golden-version.pt"
+PLACES = 6                  # 3.7: model values are rounded before they are stored or used
+PREVIEW_OPTIONS = 90        # four of six, the leads first: the legal choices at team preview
 STYLE_SIZE = 4              # a team with this many Pokemon of one class has that style
+
+
+@contextmanager
+def one_thread():
+    """Torch on one CPU thread, for work beside a pool of Node processes that fills every core."""
+    import torch
+    before = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(before)
 
 
 class Judge(Protocol):
@@ -44,9 +68,46 @@ def synthetic_universe(seed: int) -> SyntheticUniverse:
 
 
 def load_judge(spec: str, universe=None) -> Judge:
-    if spec.startswith("synthetic:"):
-        return SyntheticJudge(universe, int(spec.split(":", 1)[1]))
-    raise ValueError(f"unknown judge {spec!r}")
+    kind, _, seed = spec.partition(":")
+    if kind in ("synthetic", "fresh") and not seed.isdigit():
+        raise ValueError(f"judge {spec!r}: write {kind}:<seed>, for example {kind}:1")
+    if kind == "synthetic":
+        return SyntheticJudge(universe, int(seed))
+    from vespasian.league import model_api, versions
+    if kind == "fresh":
+        return ModelJudge(spec, model_api.build(model_api.standard_config(), int(seed)), {})
+    path = GOLDEN if spec == "golden" else Path(spec)
+    if not path.is_file():
+        raise ValueError(f"no such judge: {spec!r} is not a file, golden, fresh:<seed> or synthetic:<seed>")
+    return ModelJudge(spec, *versions.load_version(path))
+
+
+class ModelJudge:
+    def __init__(self, spec: str, model, meta: dict):
+        from vespasian.league import model_api
+        self.spec, self.meta = spec, meta
+        self.model = model.to(model_api.play_device()).eval()
+
+    @functools.cached_property
+    def weights_sha256(self) -> str:
+        from vespasian.league import model_api
+        return model_api.weights_sha256(self.model)
+
+    def describe(self) -> dict:
+        return {"spec": self.spec, "kind": "model", "weights_sha256": self.weights_sha256, "meta": self.meta}
+
+    def values(self, blocks: list[bytes]) -> list[float]:
+        import torch
+
+        from vespasian.league import model_api
+        from vespasian.model5.batch import collate5
+        from vespasian.rsenc import wire
+        positions = [wire.decode(b) for b in blocks]
+        for p in positions:
+            p.n = PREVIEW_OPTIONS
+        with torch.no_grad():
+            _, value = model_api.forward(self.model, collate5(positions))
+        return [round(v, PLACES) for v in value.float().cpu().tolist()]
 
 
 class SyntheticJudge:

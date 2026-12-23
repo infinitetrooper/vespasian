@@ -68,3 +68,25 @@ test('an unknown op is an error reply, and the process goes on', () => {
 	assert.equal(b.results[0].ok, true);
 	assert.equal(p.status, 0);
 });
+
+test('preview: two wire blocks a pair, A\'s view then B\'s, that do not leak the other spread', () => {
+	const {packed} = one('validate', 'teams', TEAM);
+	const other = structuredClone(TEAM);
+	other.mons[3].nature = 'timid';
+	other.mons[3].sp = [0, 0, 0, 32, 2, 32];
+	const b = one('validate', 'teams', other).packed;
+	const run = (pairs, seed) => {
+		const r = handle({op: 'preview', id: 1, pairs, seed});
+		let at = 0;
+		return {...r, parts: r.blocks.map(n => r.bytes.subarray(at, at += n))};
+	};
+	const x = run([{a: packed, b, shuffle: null}, {a: packed, b: packed, shuffle: null}, {a: packed, b, shuffle: 9}]);
+	assert.deepEqual(x.n, [90, 90, 90, 90, 90, 90]);
+	assert.equal(x.blocks.length, 6);
+	assert.equal(x.bytes.length, x.blocks.reduce((s, n) => s + n, 0));
+	assert.equal(x.not_computed.length, 6);
+	assert.ok(x.parts[0].equals(x.parts[2]), 'A sees the same whatever B\'s spread is');
+	assert.ok(!x.parts[0].equals(x.parts[1]), 'B sees its own spread');
+	assert.ok(!x.parts[0].equals(x.parts[4]), 'a shuffle changes the order A sees');
+	assert.ok(x.bytes.equals(run([{a: packed, b, shuffle: null}, {a: packed, b: packed, shuffle: null}, {a: packed, b, shuffle: 9}], 5).bytes));
+});

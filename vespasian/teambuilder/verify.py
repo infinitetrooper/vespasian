@@ -1,6 +1,8 @@
 """The team builder's cloud checks C1 to C20 (docs/team-builder-plan.md, section 2.1).
 
-    run(only=None, fast=False, out=OUT) -> (rows, exit_code)
+    run(only=None, fast=False, out=OUT, judge=None) -> (rows, exit_code)
+        judge: a judge to use in place of the built-in ones in the JUDGED checks (L1: V1 on the Mac); only those
+        run then, and the result goes to verify-judge.json.
         rows = [{"id", "pass", "measured", "threshold"}], one per check asked for, merged by id into `out`.
         exit_code is 0 only if every one of them passed.
 
@@ -22,15 +24,19 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import torch
 
+from vespasian.league import model_api, versions
+from vespasian.model5.batch import collate5
+from vespasian.rsenc import wire
 from vespasian.teambuilder import mutate as mu
 from vespasian.teambuilder import search as se
 from vespasian.teambuilder import universe as un
 from vespasian.teambuilder.elo import bt_fit, spearman
 from vespasian.teambuilder.finalists import finalists
-from vespasian.teambuilder.generate import accept_all, fill, random_team
-from vespasian.teambuilder.judge import SyntheticJudge, synthetic_universe
-from vespasian.teambuilder.matchups import SyntheticMatchups
+from vespasian.teambuilder.generate import Row, accept_all, fill, random_spread, random_team
+from vespasian.teambuilder.judge import GOLDEN, SyntheticJudge, load_judge, synthetic_universe
+from vespasian.teambuilder.matchups import PreviewMatchups, SyntheticMatchups
 from vespasian.teambuilder.nodeproc import NodePool
 from vespasian.teambuilder.report import variety
 from vespasian.teambuilder.team import LEVELS, canonical, merge_key, team_id
@@ -367,6 +373,116 @@ def c10(fast: bool):
     return m["again_same"] and m["resumed_same"] and interrupted and m["files"] == 2 * (t["sizes"]["generations"] + 1) + 4, m
 
 
+# ---- the judge on the real model ---------------------------------------------------------------------------------
+
+_judge: str | None = None       # verify --judge
+JUDGED = ("C11", "C12", "C13", "C17")
+
+
+def judges(*built_in: str) -> list:
+    return [load_judge(spec) for spec in ([_judge] if _judge else built_in)]
+
+
+def newcomer_team(u, validate):
+    """One valid team of six of the Pokemon Showdown's generator has no set for."""
+    only = un.Universe({**u.data, "species": [s for s in u.data["species"] if s["id"] in T["C1"]["newcomers"]]})
+    return random_teams(only, 1, "newcomers", validate)[0][0]
+
+
+def judge_teams(u, count: int, purpose: str, validate) -> list:
+    """`count` valid random teams for the model checks, the first of them six newcomers."""
+    return [newcomer_team(u, validate), *random_teams(u, count - 1, purpose, validate)[0]]
+
+
+def c11(fast: bool):
+    t = T["C11"]
+    u = real_universe()
+    n = t["pairs"]
+    m = {"pairs": n}
+    ok = True
+    with NodePool() as pool:
+        rows = judge_teams(u, n, "c11", pool.validate)
+        pairs = [(rows[i], rows[(i + 1) % n]) for i in range(n)]
+        m["pairs_with_outsiders"] = sum(u.outside(a.team) + u.outside(b.team) > 0 for a, b in pairs)
+
+        def blocks(pairs, seed=0):
+            return [x for chunk in pool.preview([(a.packed, b.packed, None) for a, b in pairs], seed) for x in chunk]
+
+        def respread(row, i):
+            r = rng_for(SEED, "c11-spread", i)
+            return {"mons": [{**x, "nature": r.choice(u.natures), "sp": random_spread(u, r)} for x in row.team["mons"]]}
+
+        spread = [Row(b.team, {}, reply["packed"], b.id) for (_, b), reply in
+                  zip(pairs, pool.validate([respread(b, i) for i, (_, b) in enumerate(pairs)]), strict=True)]
+        first = blocks(pairs)
+        m["blocks_changed"] = {
+            "a_view_by_b_spread": sum(x[0] != y[0] for x, y in
+                                      zip(first, blocks([(a, s) for (a, _), s in zip(pairs, spread)]), strict=True)),
+            "by_seat": sum(x != y[::-1] for x, y in zip(first, blocks([(b, a) for a, b in pairs]), strict=True)),
+            "by_battle_seed": sum(x != y for x, y in zip(first, blocks(pairs, seed=12345), strict=True))}
+        ok &= not any(m["blocks_changed"].values())
+        for judge in judges("golden", "fresh:1"):
+            provider = PreviewMatchups(judge, pool, {r.id: r for r in rows})
+            there = provider.estimate([(a.id, b.id) for a, b in pairs])
+            back = provider.estimate([(b.id, a.id) for a, b in pairs])
+            direct = []
+            for x in first:
+                positions = [wire.decode(b) for b in x]
+                for p in positions:
+                    p.n = 90
+                with torch.no_grad():
+                    direct.append(model_api.forward(judge.model, collate5(positions))[1].float().cpu().tolist())
+            values = [v for x in there for v in (x.score, x.v_a, x.v_b)]
+            r = {"in_range": all(np.isfinite(v) and 0 <= v <= 1 for v in values),
+                 "worst_sum": max(abs(x.score + y.score - 1) for x, y in zip(there, back, strict=True)),
+                 "worst_against_direct": max(abs(v - w) for x, y in zip(there, direct, strict=True)
+                                             for v, w in zip((x.v_a, x.v_b), y, strict=True)),
+                 "value_range": [min(x.v_a for x in there), max(x.v_a for x in there)],
+                 "self_gap": round(sum(abs(x.v_a + x.v_b - 1) for x in there) / n, 4)}
+            m[judge.spec] = r
+            ok &= r["in_range"] and max(r["worst_sum"], r["worst_against_direct"]) <= t["tolerance"]
+    m["errors"] = 0             # any error of the engine, the encoder or the model has raised by now
+    return ok and m["pairs_with_outsiders"] >= t["min_outside_share"] * n, m
+
+
+TINY = ("--survivors", "10", "--children", "20", "--immigrants", "4", "--opponents", "4", "--panel", "8")
+
+
+def c20(fast: bool):
+    specs = ["golden", "fresh:1", "synthetic:1"]
+    m = {}
+    with tempfile.TemporaryDirectory() as d:
+        stored = Path(d) / "stored-version.pt"
+        model = model_api.build(model_api.golden_config(), 5)
+        meta = versions.save_version(stored, model, version=7, training_step=1)
+        for k, spec in enumerate([*specs, str(stored)]):
+            run = Path(d) / f"run-{k}"
+            subprocess.run([sys.executable, "-m", "vespasian.teambuilder", "search", "--judge", spec, "--run", str(run),
+                            "--generations", "2", *TINY], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+            m["stored version" if k == 3 else spec] = {"generations": se.last_generation(run),
+                                                       **json.loads((run / "config.json").read_text())["judge"]}
+    m["stored version"]["spec_is_the_path"] = m["stored version"]["spec"] == str(stored)
+    m["finished"] = sum(x["generations"] == 2 for x in m.values() if "generations" in x)
+    ok = (m["finished"] == T["C20"]["judges"] and all(m[s]["spec"] == s for s in specs) and
+          m["stored version"]["spec_is_the_path"] and m["stored version"]["weights_sha256"] == meta["weights_sha256"] and
+          m["stored version"]["meta"]["version"] == 7 and m["golden"]["meta"] == versions.read_meta(GOLDEN) and
+          len(m["fresh:1"]["weights_sha256"]) == 64)
+    return ok, m
+
+
+def preview_speed(judge, seconds: float) -> dict:
+    """Pairs a second over at least `seconds`, Node and the model together, as the search asks for them."""
+    u = real_universe()
+    with NodePool() as pool:
+        rows = judge_teams(u, 1_000, "c17", pool.validate)
+        provider = PreviewMatchups(judge, pool, {r.id: r for r in rows})
+        r, pairs, t0 = rng_for(SEED, "c17-pairs"), 0, time.monotonic()
+        while (took := time.monotonic() - t0) < seconds:
+            provider.estimate([tuple(x.id for x in r.sample(rows, 2)) for _ in range(4_000)])
+            pairs += 4_000
+    return {"pairs": pairs, "seconds": round(took, 1), "pairs_per_s": round(pairs / took, 1)}
+
+
 # id, what it proves, the check (None: a later build phase)
 CHECKS = {
     "C1": ("The legal list is complete and stable", c1),
@@ -379,7 +495,7 @@ CHECKS = {
     "C8": ("The search works at real scale and with a noisy judge", c8),
     "C9": ("Merging does what was decided, and variety is reported correctly", c9),
     "C10": ("Runs are reproducible and resumable", c10),
-    "C11": ("The preview estimate is wired correctly to the real model", None),
+    "C11": ("The preview estimate is wired correctly to the real model", c11),
     "C12": ("The judge sees at preview exactly what it sees when it plays", None),
     "C13": ("Real games run on any legal team", None),
     "C14": ("The calibration verdict means what it says", None),
@@ -388,7 +504,7 @@ CHECKS = {
     "C17": ("Speed is as planned", None),
     "C18": ("Nothing existing changed", None),
     "C19": ("The untrained-Pokemon flags and the pool filter are right", c19),
-    "C20": ("The judge is swappable with no code change", None),
+    "C20": ("The judge is swappable with no code change", c20),
 }
 
 
@@ -396,12 +512,16 @@ def list_checks() -> list[str]:
     return [f"{i}  {title}{'' if fn else '  (not built yet)'}" for i, (title, fn) in CHECKS.items()]
 
 
-def run(only=None, fast: bool = False, out=None) -> tuple[list[dict], int]:
-    ids = list(only or CHECKS)
+def run(only=None, fast: bool = False, out=None, judge: str | None = None) -> tuple[list[dict], int]:
+    global _judge
+    ids = list(only or (JUDGED if judge else CHECKS))
     unknown = [i for i in ids if i not in CHECKS]
     if unknown:
         raise ValueError(f"unknown checks: {', '.join(unknown)}")
-    out = Path(out) if out else OUT.with_name("verify-fast.json") if fast else OUT
+    if judge and not set(ids) <= set(JUDGED):
+        raise ValueError(f"--judge is for {', '.join(JUDGED)} only")
+    _judge = judge
+    out = Path(out) if out else OUT.with_name("verify-fast.json" if fast else "verify-judge.json" if judge else OUT.name)
     rows = []
     for i in ids:
         t0 = time.monotonic()
