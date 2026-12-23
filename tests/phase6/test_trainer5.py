@@ -147,3 +147,53 @@ def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
         assert [model_api.weights_sha256(m) for m in frozen.values()] == [meta["weights_sha256"]]
     finally:
         tr.close()
+
+
+def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
+    """actor_device puts the actor and every model it plays there and leaves the learner where it was; with past versions'
+    rows held for larger batches the games still finish, both kinds are trained on, and pause() lets go of every held row
+    at once, so it drains as fast as the games end."""
+    import time
+
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    cfg = model_api.tiny_config()
+    hold = {"hold_rows": 3, "hold_ms": 60.0}
+    tr = Trainer5(tmp_path, SEED + 3, model_config=cfg, pool="top25", max_in_flight=8, device="cpu",
+                  ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=160, gae_lambda=0.95), actor_device="cpu",
+                  actor_options=hold)
+    try:
+        assert "actor" not in str(sorted(tr.state())) and tr.live_settings() is None
+        versions.save_version(tmp_path / "V0.pt", model_api.build(cfg, seed=5), version=0, training_step=0)
+        tr.add_opponent(0, tmp_path / "V0.pt")
+        tr.resume()
+        live = tr.live_settings()["actor"]
+        assert live == {"device": "cpu", "inference": True, "vector": True, "min_rows": 0, "min_ms": 0.0, **hold,
+                        "keep_tables": True}
+        while tr.state()["feed_counts"].get("train_past", 0) < 2:
+            tr.train_updates(1)
+        actor, srv, waiting = tr.actor, tr.srv, 0
+        assert all(p.device.type == "cpu" for m in actor.models.values() for p in m.parameters())
+        assert actor.c["held"] > 0 and actor.c["released_late"] + actor.c["released_full"] > 0
+        until = time.monotonic() + 60
+        while not waiting and time.monotonic() < until:          # pause while a row is held
+            tr._pump()
+            waiting = len(srv._decides)
+        held = actor.c["held"]
+        t0 = time.monotonic()
+        tr.pause()
+        assert waiting and time.monotonic() - t0 < 120 and actor.c["held"] == held
+        st = tr.state()
+        assert not actor.games and not srv._decides and st["discarded"] == 0 and srv.c["deaths"] == 0
+        assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
+    finally:
+        tr.close()
+
+
+def test_trainer5_refuses_actor_options_it_does_not_know(tmp_path):
+    from vespasian.league.trainer5 import Trainer5
+
+    with pytest.raises(ValueError, match="hold_ms"):
+        Trainer5(tmp_path, SEED, model_config=model_api.tiny_config(), device="cpu", actor_options={"hold_rows": 3})
+    assert not (tmp_path / "trainer" / "ring.json").exists()

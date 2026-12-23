@@ -173,15 +173,48 @@ def trainer_options(cfg: dict) -> dict:
     """Trainer5's keyword arguments, every one read from the configuration (so the configuration hash stamped into
     every checkpoint describes the trainer that really ran, 7.9): the model, the PPO settings (a development
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
-    device, half precision, compilation and lockstep."""
+    device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
+    and options ("actor": Actor's holding of rows and its reading switches). A configuration without those two keys
+    gives neither, so its hash and the trainer it describes are what they were."""
     from vespasian.ops import runcfg
 
     opts = _dev_options(cfg)
     tb = cfg.get("trainer") or {}
-    return {"model_config": model_config_of(cfg),
-            "ppo": runcfg.ppo_config(cfg["ppo"], batch_size=opts.get("batch")),
-            "pool": pool_of(cfg), "max_in_flight": max_in_flight_of(cfg), "device": tb.get("device"),
-            "amp": tb.get("amp"), "compile": tb.get("compile"), "lockstep": bool(tb.get("lockstep", False))}
+    out = {"model_config": model_config_of(cfg),
+           "ppo": runcfg.ppo_config(cfg["ppo"], batch_size=opts.get("batch")),
+           "pool": pool_of(cfg), "max_in_flight": max_in_flight_of(cfg), "device": tb.get("device"),
+           "amp": tb.get("amp"), "compile": tb.get("compile"), "lockstep": bool(tb.get("lockstep", False))}
+    if tb.get("actor_device") is not None:
+        out["actor_device"] = tb["actor_device"]
+    if tb.get("actor") is not None:
+        out["actor_options"] = dict(tb["actor"])
+    return out
+
+
+def check_actor_settings(cfg: dict) -> None:
+    """Refused unless the trainer block's optional "actor_device" and "actor" are ones the actor takes. A real
+    configuration may only name what a run without them does: another device for the actor, and holding rows for larger
+    batches, are open decisions of the user's (docs/decisions.md, "Move chooser speed work")."""
+    from vespasian.selfplay.actor import check_options, option_defaults
+
+    tb = cfg.get("trainer") or {}
+    dev, opts = tb.get("actor_device"), tb.get("actor")
+    if dev is not None and dev not in ("cpu", "mps"):
+        raise Refused(f"trainer actor_device must be \"cpu\" or \"mps\", got {dev!r}")
+    if opts is not None and not isinstance(opts, dict):
+        raise Refused(f"trainer actor must be an object of the actor's options, got {opts!r}")
+    try:
+        opts = check_options(opts)
+    except ValueError as e:
+        raise Refused(f"trainer actor: {e}") from None
+    if cfg.get("dev"):
+        return
+    if dev is not None and dev != tb.get("device"):
+        raise Refused(f"trainer actor_device is {dev!r}; a real run's actor uses the learner's device "
+                      f"({tb.get('device')!r}): another one is not decided")
+    changed = {k: v for k, v in opts.items() if v != option_defaults()[k]}
+    if changed:
+        raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults: these are not decided")
 
 
 def check_lr_settings(cfg: dict) -> None:
@@ -207,6 +240,8 @@ def check_settings(cfg: dict, root=ROOT) -> None:
         is refused (the trainer cannot be told);
       - the learning-rate settings must be ones the trainer accepts, named in a real configuration (check_lr_settings);
       - the trainer block must name Phase 5's training system with its fast learner; the model kind model_api.KIND;
+      - its optional actor_device and actor must be ones the actor takes, its defaults in a real one
+        (check_actor_settings);
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
         and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
@@ -232,6 +267,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
         if tb.get(key) != want:
             raise Refused(f"trainer {key} is {tb.get(key)!r}; the run's trainer is Phase 5's training system with its "
                           f"fast learner ({key} {want!r})")
+    check_actor_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:
         raise Refused(f"model kind is {mk!r}, but the model behind the league is {model_api.KIND!r}")

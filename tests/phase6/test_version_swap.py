@@ -39,7 +39,7 @@ def _owner(monkeypatch, n_versions, seed):
 
     monkeypatch.setattr(versions, "load_version", load_version)
     o = SimpleNamespace(actor=FakeActor(), frozen=mix.FrozenPool(max_loaded=MAX), mix=mix.OpponentMix(seed=seed),
-                        paths={v: f"V{v}.pt" for v in range(n_versions)}, device="cpu")
+                        paths={v: f"V{v}.pt" for v in range(n_versions)}, actor_device="cpu")
     for v in range(n_versions):
         o.mix.add_version(v)
     o.key = lambda v: Trainer5._frozen_key(o, v)

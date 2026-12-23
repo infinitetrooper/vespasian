@@ -38,7 +38,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     training decision here and the league plays its evaluation games here), "trainer" is the learner's own process,
     "node_worker" the live training bridge's workers;
   - live_settings() reports the live training bridge's frozen settings, its worker count, the PPO passes and the live
-    learner (pid, device, model, trainer) for 7.8c's start record; None while paused;
+    learner (pid, device, model, trainer) for 7.8c's start record, and the actor's device and options; None while
+    paused;
   - a training game the seeded 1-in-1,000 draw picks (ops.disk.keep_full_log on the run seed and the game number;
     it never looks at the game) keeps its full log, gamelogs/train/game-<n:09d>.log with the worker's replay record
     [A13];
@@ -47,16 +48,21 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     would) is removed when the next session starts on the same run folder; close() removes the ring and the file.
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
-             compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2)
+             compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
+             actor_device=None, actor_options=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
-        device        the actor's and the learner's device (default model_api.play_device()); amp and compile default
-                      to Phase 5's formal profile on the Mac's GPU and off on the CPU
+        device        the learner's device, and the actor's unless actor_device says otherwise (default model_api.play_device()); amp
+                      and compile default to Phase 5's formal profile on the Mac's GPU and off on the CPU
         lockstep      True (development runs and tests): the learner trains only while no game is played, so at most
                       one process is busy at a time; False (the real runs): actor and learner overlap, as in Phase 5
         nan_updates   learner update numbers given a NaN (6.12's checks and tests only)
-    .model           the actor's copy of the learner's latest weights (on `device`)
+        actor_device  where the actor and its models (the learner's copy, the past versions) run; None = `device`. The
+                      learner stays on `device`
+        actor_options selfplay.actor.Actor's options (check_options): its two reading switches and the holding of rows
+                      for larger batches; None = its defaults, no holding
+    .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
 from __future__ import annotations
@@ -196,11 +202,12 @@ class Trainer5:
     def __init__(self, run_dir, run_seed: int, model_config: dict | None = None, ppo=None, pool="top25",
                  max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
-                 nan_updates=(), learner_threads: int = 2) -> None:
+                 nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
+                 actor_options: dict | None = None) -> None:
         import dataclasses
 
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
-        from vespasian.selfplay.actor import subseed
+        from vespasian.selfplay.actor import check_options, subseed
         from vespasian.selfplay.learner import LearnerProc
         from vespasian.selfplay.ring import Ring
         from vespasian.selfplay.run5 import BYTES_PER_DECISION, PROFILES5
@@ -222,6 +229,8 @@ class Trainer5:
         self.pool = pool
         self.max_in_flight = int(max_in_flight)
         self.device = str(device or model_api.play_device())
+        self.actor_device = str(actor_device or self.device)
+        self.actor_options = check_options(actor_options)
         F = PROFILES5["formal"]
         on_gpu = self.device != "cpu"
         self.amp = bool(F["amp"] and on_gpu) if amp is None else bool(amp)
@@ -270,7 +279,7 @@ class Trainer5:
         self.learner.set_until(0)
         try:
             self.learner.start()
-            self.model = model_api.build(self.config, seed=0).to(self.device)
+            self.model = model_api.build(self.config, seed=0).to(self.actor_device)
             self.loaded_version = -1
             self._refresh()
         except BaseException:
@@ -311,7 +320,7 @@ class Trainer5:
                     self.actor.drop_model(k)
             if key not in self.actor.models:
                 m = self.frozen.load(key, self.paths[v], finishing=finishing)
-                self.actor.set_model(key, m.to(self.device))
+                self.actor.set_model(key, m.to(self.actor_device))
         return key
 
     def frozen_models(self) -> dict:
@@ -359,7 +368,8 @@ class Trainer5:
         self._threads = torch.get_num_threads()
         torch.set_num_threads(1)
         self.frozen = mix.FrozenPool(max_loaded=4)
-        self.actor = Actor(model_api.play_encoder(), self.device, subseed(self.run_seed, "actor", self.game_no))
+        self.actor = Actor(model_api.play_encoder(), self.actor_device,
+                           subseed(self.run_seed, "actor", self.game_no), options=self.actor_options)
         self.actor.set_model("learner", self.model)
         self.program = _program_class()(self)
         self.actor.program = self.program
@@ -527,6 +537,8 @@ class Trainer5:
         """The settings the live training bridge and learner run under (7.8c), or None while paused."""
         if self.srv is None:
             return None
+        from vespasian.model5 import net
+        from vespasian.selfplay.actor import option_defaults
         from vespasian.train.ppo import PPO_PASSES
 
         cfg = self.srv.cfg
@@ -537,6 +549,8 @@ class Trainer5:
         out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
                           "params": info.get("params")}
+        out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
+                        "keep_tables": net.KEEP_TABLES}
         out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"
         return out
 
