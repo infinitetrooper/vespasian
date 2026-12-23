@@ -1144,3 +1144,94 @@ pub fn speeds_guesses_packed(input: &[i32], extra: &[String], side: usize, index
     let guesses: Vec<[i32; 6]> = flat.chunks(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
     speeds_guesses(state, extra, side, index, &guesses)
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Narrowing by the order two moves ran in, in one call
+
+/// Two move actions of equal order and priority seen to run one after the other. A slot is (side, position).
+pub struct SeenOrder<'a> {
+    pub hidden_slot: (usize, usize),
+    pub hidden_move: &'a str,
+    /// the hidden Pokémon's sheet index (a member's stats are set there)
+    pub hidden_index: usize,
+    pub my_slot: (usize, usize),
+    pub my_move: &'a str,
+    pub hidden_first: bool,
+}
+
+/// Which remaining buckets keep a member consistent with an observed order: the walk of engine/src/calc/narrow.js
+/// observeOrder with engine/src/calc/speedsource.js orderKeys as its speed source. Buckets in order, each one's members
+/// in order until one is consistent; each distinct Speed is asked once. A member is consistent when the Pokémon that
+/// moved first has an action speed at least the other's, and always when orderKeys' answer is 'not computed': a slot
+/// without a Speed answer, or a queued move without a priority there. `lens`: how many members each bucket of the row
+/// has; `flat`: their stats (hp atk def spa spd spe) one after the other. Returns the number of distinct Speeds asked
+/// and one answer per remaining bucket; the errors are `speeds_guesses`'.
+pub fn narrow_order(mut state: Input, extra: &[String], seen: &SeenOrder, lens: &[u32], flat: &[i32], remaining: &[u32])
+    -> Result<(u32, Vec<bool>), InputError> {
+    if flat.len() % 6 != 0 {
+        return Err(InputError(format!("speeds_guesses: {} stats, not a multiple of 6", flat.len())));
+    }
+    let mut members: Vec<&[i32]> = Vec::with_capacity(lens.len());
+    let mut rest = flat;
+    for &n in lens {
+        let (bucket, after) = rest.split_at_checked(n as usize * 6)
+            .ok_or_else(|| InputError("narrow_order: fewer members than the buckets' lengths".to_string()))?;
+        members.push(bucket);
+        rest = after;
+    }
+    let (side, index) = (seen.hidden_slot.0, seen.hidden_index);
+    if side > 1 || index >= battle::side(&state, side).mons.len() {
+        return Err(InputError(format!("speeds_guesses: no Pokemon {index} on side {side}")));
+    }
+    // no move priority reads a stat (`speed::speeds_text`), so whether there is one is asked once for every guess
+    let known = queued_priority_known(&state, extra, seen.hidden_slot, seen.hidden_move)?
+        && queued_priority_known(&state, extra, seen.my_slot, seen.my_move)?;
+    let mut asked: Vec<(i32, bool)> = Vec::new(); // Speed -> consistent
+    let mut kept = Vec::with_capacity(remaining.len());
+    for &b in remaining {
+        let bucket = members.get(b as usize).ok_or_else(|| InputError(format!("narrow_order: no bucket {b}")))?;
+        let mut keep = false;
+        for g in bucket.chunks_exact(6) {
+            keep = match asked.iter().find(|(spe, _)| *spe == g[5]) {
+                Some(&(_, ok)) => ok,
+                None => {
+                    let st = stats_of(&[g[0], g[1], g[2], g[3], g[4], g[5]]);
+                    mon_mut(&mut state, side, index).stats = Some(st.clone());
+                    track::begin(&st);
+                    let slots = crate::speed::slot_speeds(&state, extra);
+                    track::end();
+                    let slots = slots?;
+                    let action_speed = |slot: (usize, usize)| {
+                        slots.iter().find(|x| (x.side, x.pos) == slot).and_then(|x| x.speed.as_ref().ok()).map(|&(_, a)| a)
+                    };
+                    let ok = match (action_speed(seen.hidden_slot), action_speed(seen.my_slot)) {
+                        (Some(hidden), Some(mine)) if known => if seen.hidden_first { hidden >= mine } else { mine >= hidden },
+                        _ => true, // not computed: never ruled out
+                    };
+                    asked.push((g[5], ok));
+                    ok
+                }
+            };
+            if keep {
+                break;
+            }
+        }
+        kept.push(keep);
+    }
+    Ok((asked.len() as u32, kept))
+}
+
+pub fn narrow_order_packed(input: &[i32], extra: &[String], seen: &SeenOrder, lens: &[u32], flat: &[i32], remaining: &[u32])
+    -> Result<(u32, Vec<bool>), InputError> {
+    narrow_order(input::decode(input, extra)?, extra, seen, lens, flat, remaining)
+}
+
+/// Whether `speed::speeds` gives the slot's queued move a priority: the slot has an active Pokémon that is not possibly
+/// disguised, every move of it has a priority, and the queued one is among them.
+fn queued_priority_known(state: &Input, extra: &[String], slot: (usize, usize), queued: &str) -> Result<bool, InputError> {
+    let slots = crate::speed::slot_speeds(state, extra)?;
+    let Some(x) = slots.iter().find(|x| (x.side, x.pos) == slot && !x.illusion) else { return Ok(false) };
+    let m = mon(state, x.side, x.index);
+    let mut moves = m.moves.iter().filter(|mv| !mv.is_empty());
+    Ok(moves.clone().all(|&mv| crate::speed::priority(state, m, mv).is_ok()) && moves.any(|mv| mv.text(extra) == queued))
+}

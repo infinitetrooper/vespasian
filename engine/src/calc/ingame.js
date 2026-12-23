@@ -15,7 +15,7 @@
 //   - order: two move actions of equal order and priority, one per side, the second's move line seen naming its
 //     queued move; committed at the end of the turn (its residual action) unless the player's log of the turn shows
 //     a move-order effect (After You, Quash, Instruct, Round, the Pledges, Dancer, Quick Claw / Custap Berry / Quick
-//     Draw); the speeds come from the calculator's speed port (CalcSpeedSource). A pair is not observed by a
+//     Draw); the speeds come from the calculator's speed port (calc.narrowOrderPacked). A pair is not observed by a
 //     player who was never shown one of the two queued moves (user decision 2026-12-18 on check 8.4c's leaks,
 //     shownQueued below): the first mover is the opponent's and its action showed no move line of its own naming
 //     its queued move (it could not move: sleep, flinch, ...), or the second mover is the opponent's and was
@@ -34,7 +34,6 @@ const {viewLines} = require('../view');
 const odds = require('./odds');
 const pack = require('./pack');
 const {Narrowing} = require('./narrow');
-const {CalcSpeedSource} = require('./speedsource');
 
 const ORDER_MOVES = new Set(['afteryou', 'quash', 'instruct', 'round', 'firepledge', 'waterpledge', 'grasspledge']);
 const ORDER_EFFECTS = /quickclaw|custapberry|quickdraw|Quick Claw|Custap Berry|Quick Draw|ability: Dancer/;
@@ -114,7 +113,6 @@ class InGameNarrowing {
 		this.table = table;
 		odds.attach(calc, table);
 		this.narrow = {p1: new Narrowing({calc, viewer: 'p1', table}), p2: new Narrowing({calc, viewer: 'p2', table})};
-		this.speedSource = new CalcSpeedSource(calc);
 		this.pendingOrder = [];
 		this.turnSeen = -1;
 		this.turnStart = 0;
@@ -262,15 +260,9 @@ class InGameNarrowing {
 	_orderObservation(v, o) {
 		const n = this.narrow[v];
 		if (!n.rowOf(o.hiddenIndex)) return;
-		const guess = stats => ({slot: o.hSlot, side: o.hSlot.slice(0, 2), index: o.hiddenIndex, stats});
-		const slots = [o.hSlot, o.mSlot];
 		const packed = this._packed(o.first, v); // o.input is o.first's
-		const keys = stats => {
-			const k = this.speedSource.orderKeys(o.input, guess(stats), slots, null, o.moves, packed);
-			if (k.notComputed) return k;
-			return {hidden: k[o.hSlot].speed, mine: k[o.mSlot].speed};
-		};
-		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst, keys});
+		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst,
+			order: {packed, hiddenSlot: o.hSlot, hiddenMove: o.moves[o.hSlot], mySlot: o.mSlot, myMove: o.moves[o.mSlot]}});
 	}
 
 	_hits(v, pend, act) {

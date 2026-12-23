@@ -25,6 +25,7 @@
 //   TABLE_PATH
 //   loadTable(file = TABLE_PATH) -> table (cached by file)
 //   attach(calc, table = loadTable()) -> calc        loads the table into the calculator once per handle
+//   memberStatsFlat(calc, row, species) -> the same members as calc.narrowOrderPacked takes them
 //   memberStats(calc, row, species) -> calc.bucketMemberStats(row, species), read once per calculator handle (fixed
 //       table data; U12)
 //   rowOf(species, table = loadTable()) -> row | null    the pool row of a sheet species (a Mega as its base
@@ -109,6 +110,19 @@ function memberStats(calc, row, species) {
 	if (!v) {
 		v = calc.bucketMemberStats(row, species);
 		m.set(key, v);
+	}
+	return v;
+}
+
+// memberStats' answer -> the same table data in two arrays, built once: {lens: the number of members of each bucket,
+// stats: every member's six stats, one member after the other}
+const flatMembers = new WeakMap();
+function memberStatsFlat(calc, row, species) {
+	const buckets = memberStats(calc, row, species);
+	let v = flatMembers.get(buckets);
+	if (!v) {
+		v = {lens: Uint32Array.from(buckets, b => b.members.length), stats: Int32Array.from(buckets.flatMap(b => b.members.flat()))};
+		flatMembers.set(buckets, v);
 	}
 	return v;
 }
@@ -322,4 +336,4 @@ function speedOdds(speedSource, input, {mine, theirs, row, remaining = null, tab
 }
 
 module.exports = {TABLE_PATH, loadTable, attach, rowOf, prior, weightsOf, probability, koStatements, rangeSays, pairOdds,
-	speedOdds, shown, band, fsum, slotMonOf, sideIdx, memberStats, findHidden, CAUSE_BOTH_HIDDEN};
+	speedOdds, shown, band, fsum, slotMonOf, sideIdx, memberStats, memberStatsFlat, findHidden, CAUSE_BOTH_HIDDEN};

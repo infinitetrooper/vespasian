@@ -19,11 +19,14 @@
 //     (called when this one needs it, so that a failure counts as this observation's; what it gives is not changed).
 //     The calculator (calc/core/src/hidden.rs narrow_hit) tries every member at every HP its shown percentage
 //     allows, with Showdown's damage step; a member it cannot compute is kept.
-//   observeOrder({input, hiddenSlot, mySlot, hiddenFirst, keys}) -> {...}
+//   observeOrder({input, hiddenIndex, hiddenFirst, keys | order}) -> {...}
 //     two move actions of equal order and priority ran one after the other; keys(stats) -> {hidden, mine} gives
 //     the two action speeds with the hidden Pokémon's stats set to `stats` (the speed interface,
 //     engine/src/calc/speedsource.js orderKeys). A member is consistent when the one that moved first has an
 //     action speed at least the other's (an exact tie can go either way: nothing is ruled out on a tie).
+//     order: {packed, hiddenSlot, hiddenMove, mySlot, myMove} in place of keys when the speeds are the calculator's own
+//     (CalcSpeedSource.orderKeys with the two queued moves): the same walk, run inside the calculator in one call
+//     (calc/core/src/hidden.rs narrow_order). The walk below stays for the harnesses and as its reference.
 //   remaining(k) -> [bucket index] (the prior when nothing is known yet); rowOf(k)
 //   snapshot() -> {k: [bucket index]} the current sets (for the view-pair check 3.11e)
 //   stats: {observations, ruledOut, resets, notComputedObservations, evaluations}
@@ -124,7 +127,7 @@ class Narrowing {
 	 * (the speed interface). memberStats: this row's buckets as stats (calc.bucketMemberStats), so each distinct
 	 * Speed is asked once.
 	 */
-	observeOrder({input, hiddenIndex, hiddenFirst, keys}) {
+	observeOrder({input, hiddenIndex, hiddenFirst, keys, order = null}) {
 		this._rows(input);
 		this.stats.observations++;
 		const s = this.sets.get(hiddenIndex);
@@ -133,6 +136,11 @@ class Narrowing {
 			return {k: hiddenIndex, skipped: 'no usage statistics row'};
 		}
 		const species = input.sides[this.opp].mons[hiddenIndex].speciesId;
+		if (order) {
+			const r = this.calc.narrowOrderPacked(order.packed, {...order, hiddenIndex, hiddenFirst},
+				odds.memberStatsFlat(this.calc, s.row, species), s.remaining);
+			return this._apply(hiddenIndex, r.kept, {type: 'order', hiddenFirst, speeds: r.speeds});
+		}
 		const members = odds.memberStats(this.calc, s.row, species);
 		const bySpe = new Map();
 		const consistent = stats => {
