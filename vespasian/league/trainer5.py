@@ -7,7 +7,8 @@ workers' Rust encoder with facts, every training game's frames kept and written 
 records with the opponent-prediction arrays [C9]) and the learner in its own process (vespasian.selfplay.learner,
 model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What the league adds over Phase 5's runs:
   - the opponent mix [A10] comes from league/mix.py (exactly 1 game in 5 against a promoted version, chosen by the
-    struggle weighting, at most 4 loaded; frozen versions sample trimmed, the learner its full distribution [C4]);
+    struggle weighting, at most 4 loaded, beside them only versions finishing their games; frozen versions sample
+    trimmed, the learner its full distribution [C4]);
   - teams come from the team generator by team seed (teamFromSeed, in the run's pool: "top25" for 6.8, None = the
     full pool), and every seed of a training game comes from schedule.training_seed (bit 31 clear), so no schedule
     seed is ever used by a training game (6.15f; counted in state()["schedule_seeds_in_training"], always 0);
@@ -292,17 +293,25 @@ class Trainer5:
         return play.teams_for_seeds(seeds, pool=self.pool)
 
     def _frozen_key(self, v) -> str:
-        """The actor's key of past version v, loading it (frozen, at most 4 at once) when needed."""
+        """The actor's key of past version v, loading it (frozen) when needed. The mix's set (at most 4) fills the
+        pool's places; a version that left the set while its games are still in play stays loaded beside them until
+        those games end (user decision 2026-12-23), and is then let go."""
         key = f"snap:V{v}"
-        if key not in self.actor.models:
+        if key not in self.actor.models or len(self.frozen.keys()) > self.frozen.max_loaded:
             wanted = {f"snap:V{x}" for x in self.mix.loaded} | {key}
             busy = {r.model for G in self.actor.games.values() for r in G.sides.values()}
+            finishing = 0
             for k in self.frozen.keys():
-                if k not in wanted and k not in busy:
+                if k in wanted:
+                    continue
+                if k in busy:
+                    finishing += 1
+                else:
                     self.frozen.drop(k)
                     self.actor.drop_model(k)
-            m = self.frozen.load(key, self.paths[v])
-            self.actor.set_model(key, m.to(self.device))
+            if key not in self.actor.models:
+                m = self.frozen.load(key, self.paths[v], finishing=finishing)
+                self.actor.set_model(key, m.to(self.device))
         return key
 
     def frozen_models(self) -> dict:

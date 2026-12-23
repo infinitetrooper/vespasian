@@ -202,12 +202,13 @@ class FrozenPool:
         self._models: dict = {}
         self.meta: dict = {}
 
-    def load(self, key, path):
+    def load(self, key, path, finishing: int = 0):
+        """finishing: loaded versions that are no longer drawn and only finish their games; they take no place."""
         from vespasian.league import versions
 
         if key in self._models:
             return self._models[key]
-        if len(self._models) >= self.max_loaded:
+        if len(self._models) - int(finishing) >= self.max_loaded:
             raise ValueError(f"{len(self._models)} frozen versions are loaded already (at most {self.max_loaded}); "
                              f"drop one first")
         model, meta = versions.load_version(path)
