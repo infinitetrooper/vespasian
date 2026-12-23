@@ -51,7 +51,9 @@ THRESHOLDS = _ro({
     "C15": {"best_of_three": {"p": 0.6, "sets": 200_000, "expected": 0.648, "tolerance": 0.004},
             "fair_field": {"entries": 128, "tournaments": 2_000, "day2_share": 37 / 256, "tolerance": 0.015,
                            "min_p": 0.001},
-            "cycle": {"p": 0.8, "field": (40, 40, 20), "tournaments": 2_000, "max_elo_gap": 1.0},
+            # rock, paper, scissors: the rates of a very large field, worked out without the simulator
+            "cycle": {"p": 0.8, "field": (40, 40, 20), "tournaments": 2_000, "max_elo_gap": 1.0,
+                      "cut_rates": (0.0105, 0.0150, 0.1126), "tolerance": 0.01},
             "bad_matchup": {"field": 128, "copies": (0, 10, 30), "average_teams": 17, "tournaments": 2_000},
             "odd_field": {"entries": 33, "tournaments": 200},
             "bracket": {"qualifiers": (5, 8, 11, 16)},

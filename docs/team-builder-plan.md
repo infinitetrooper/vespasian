@@ -534,7 +534,7 @@ A separate list names every team whose rank by tournament win rate differs from 
 |---|---|---|
 | Best of three | Two teams at p = 0.6, 200,000 sets | Set-win rate within 0.004 of 0.648 |
 | Fair field | 128 equal entries, 2,000 tournaments | Day-2 share within 1.5 points of 14.45% (37 of 256). Each entry's win count passes a chi-square test of equal chances at p above 0.001 |
-| Cycle | R beats S, S beats P, P beats R, each at 0.8. Field 40 R, 40 P, 20 S, 2,000 tournaments | Elo of the three within 1 point of each other in a one-copy round robin. Per-entry top-cut rate ordered P above S above R |
+| Cycle | R beats S, S beats P, P beats R, each at 0.8. Field 40 R, 40 P, 20 S, 2,000 tournaments | Elo of the three within 1 point of each other in a one-copy round robin. Per-entry top-cut rate ordered S above P above R, each within 1 point of the large-field calculation (corrected during the build: the first version had P above S, see team-builder-decisions.md) |
 | One bad matchup | X scores 0.62 against everyone except Z, 0.05 against Z. Y scores 0.58 against everyone. Z is average. Fields with 0, 10, and 30 copies of Z in 128 | In a one-copy round robin of X, Y, Z, and 17 average teams, Elo of X above Elo of Y. X's top-cut rate falls strictly as Z's copies rise. With 30 copies, Y's top-cut rate is above X's |
 | Byes and odd fields | Field of 33 equal entries | Exactly one bye per round; no entry gets two byes in 8 rounds; every tournament finishes with a champion |
 | Bracket | 5, 8, 11, and 16 qualifiers | Byes go to seeds 1 to (bracket size minus qualifiers); pairings equal the hand-written tables in the test |

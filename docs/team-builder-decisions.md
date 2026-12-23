@@ -36,9 +36,9 @@ One row each. The plan is [team-builder-plan.md](team-builder-plan.md). `docs/de
 | 3.2, Node tests | Run with `node --test tests/teambuilder/node/*.test.js` | Node 22 does not accept a folder there. |
 | C16 | A small `calibrate` runs into the same folder first | So that `calibration.json` and its part of the report are checked too. |
 
-## A mark that contradicts the tournament rules
+## One expected answer corrected
 
-C15's rock-paper-scissors case asks for top-cut rates in the order paper, scissors, rock. The simulator gives scissors, paper, rock (11.7%, 1.6%, and 0.9%). The plan's order is right for round 1 only. After that, paper knocks rock out of the top score groups, and scissors then meet mostly paper there, which they beat. A separate calculation for a very large field, without the simulator, gives the same order and the same rates to within one point (`test_a_cycle_in_the_swiss_matches_the_large_field_calculation`). The mark is left as it was, so C15 reads FAIL.
+C15's rock-paper-scissors case first asked for top-cut rates in the order paper, scissors, rock. That order is right for round 1 only. After that, paper knocks rock out of the top score groups, and scissors then meet mostly paper, which they beat. Two separate calculations for a very large field, neither using the simulator, give scissors 11.3%, paper 1.5%, and rock 1.0%. The simulator gives 11.7%, 1.6%, and 0.9%. So the plan's expected answer was wrong, not the simulator. The check now asks for the calculated order and for each rate within 1 point, which is stricter than an order alone.
 
 ## Engine faults found
 

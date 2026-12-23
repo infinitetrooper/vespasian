@@ -578,7 +578,8 @@ def c15(fast: bool):
     elo = round_robin_elo(matrix)
     cut = [y["cut"] for y in to.simulate(matrix, n=x["tournaments"], copies=x["field"], seed=SEED)["teams"]]
     m["cycle"] = {"elo_gap": round(float(np.ptp(elo)), 6), "cut_rate_r_p_s": cut}
-    ok["cycle"] = np.ptp(elo) <= x["max_elo_gap"] and cut[1] > cut[2] > cut[0]
+    ok["cycle"] = (np.ptp(elo) <= x["max_elo_gap"] and cut[2] > cut[1] > cut[0] and
+                   max(abs(a - b) for a, b in zip(cut, x["cut_rates"])) <= x["tolerance"])
 
     x = t["bad_matchup"]                            # 0 is X, 1 is Y, 2 is Z, the rest are average; X against Y is even
     teams = 3 + x["average_teams"]
