@@ -13,7 +13,7 @@ local games on the CPU, no training). Windows, Intel Macs and Linux on ARM have 
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) | a recent one | The project needs Python 3.15. uv 0.11.32 does not know the final 3.15 release; 0.14.0 does. If `uv sync` cannot find Python 3.15, update uv. |
 | Node | 22.18 or newer | |
-| [pnpm](https://pnpm.io/installation) | tried with 10.28.0 | |
+| [pnpm](https://pnpm.io/installation) | 10.28 or newer | Tried with 10.28.0 and 11.29.1. Older ones may refuse the lock file. |
 | Rust | a recent stable release | `cargo` and `rustc` on your PATH. On a Mac: `brew install rust`. Anywhere else, or if you prefer it: [rustup](https://rustup.rs). |
 | git | any | |
 

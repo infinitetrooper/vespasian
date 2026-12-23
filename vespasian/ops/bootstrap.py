@@ -109,11 +109,23 @@ def check_tools(root) -> list[str]:
     return out
 
 
+def stale_packages(root) -> list[str]:
+    """pnpm keeps a copy of the lock file it installed from. A package in it that pnpm-lock.yaml no longer names is
+    from before an update (the other way round is fine: pnpm may skip packages for other systems)."""
+    names = lambda p: set(re.findall(r"^  '?((?:@[^/\s]+/)?[^@\s']+@[^\s'(]+)[^\n]*:$", p.read_text(), re.M))
+    try:
+        have = names(Path(root) / "node_modules" / ".pnpm" / "lock.yaml")
+    except OSError:
+        return ["the packages of pnpm-lock.yaml have not been installed by pnpm"]
+    old = sorted(have - names(Path(root) / "pnpm-lock.yaml"))
+    return [f"packages from an older pnpm-lock.yaml are installed: {', '.join(old[:5])}"] if old else []
+
+
 def check_node_packages(root) -> list[str]:
     if not (Path(root) / "node_modules" / "pokemon-showdown").is_dir():
         return ["node_modules/pokemon-showdown is missing"]
     got, why = _output(["node", "-e", _PACKAGES_JS, root])
-    return [f"the installed Showdown could not be checked: {why}"] if got is None else json.loads(got)
+    return [f"the installed Showdown could not be checked: {why}"] if got is None else json.loads(got) + stale_packages(root)
 
 
 def check_crates(root) -> list[str]:

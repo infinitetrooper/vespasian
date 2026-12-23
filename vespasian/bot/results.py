@@ -100,7 +100,10 @@ def ladder_summary(games_dir) -> dict:
     lines = [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
     out = {k: {"open": _group(), "closed": _group(), "forfeits": _group(), "unfinished": 0, "first_rating": None,
                "last_rating": None} for k in ("bo1", "bo3")}
-    for line in lines:
+    last = {line["room"]: i for i, line in enumerate(lines)}
+    for i, line in enumerate(lines):
+        if line["ended"] in ("stopped", "dropped", "unknown") and line["room"] and last[line["room"]] > i:
+            continue                    # a later session finished this game: its line counts
         part = out["bo3" if line["set"] else "bo1"]
         if part["first_rating"] is None:
             part["first_rating"] = line["rating_before"]

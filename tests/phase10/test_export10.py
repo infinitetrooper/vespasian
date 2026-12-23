@@ -179,6 +179,8 @@ def _offsets(change):
     _offsets(lambda a, b: ["0", b]), _offsets(lambda a, b: [float(a), b]),
     lambda h, k: h[k].update(shape=[1 << 40]), lambda h, k: h[k].update(shape=[-1, -1]),
     lambda h, k: h[k].update(shape=3),
+    lambda h, k: h.update(empty={"dtype": "F32", "shape": [0, 1 << 70], "data_offsets": [0, 0]}),
+    lambda h, k: h.update(empty={"dtype": "F32", "shape": [0, 1 << 62, 1 << 62], "data_offsets": [0, 0]}),
     lambda h, k: h[k].update(dtype="F99"), lambda h, k: h[k].update(dtype=[]), lambda h, k: h[k].pop("shape"),
     lambda h, k: h.update({k: 5}), lambda h, k: h[k].update(extra=1)])
 def test_bad_offsets_shapes_and_types_are_refused(golden_file, tmp_path, change):
@@ -225,6 +227,15 @@ def test_values_that_are_not_finite_are_refused_even_with_a_matching_checksum(go
 def test_weights_of_another_shape_of_model_are_refused(golden_file, tmp_path):
     refused(edit_meta(golden_file, tmp_path / "bad.safetensors", lambda m: m["model_config"].update(layers=2)),
             "model_config")
+
+
+@pytest.mark.parametrize("size", [{"width": 40_000, "layers": 4}, {"layers": 3000}, {"width": 1, "layers": 10**9}])
+def test_a_model_far_larger_than_the_file_is_refused_before_it_is_built(golden_file, tmp_path, monkeypatch, size):
+    from vespasian.league import model_api
+
+    bad = edit_meta(golden_file, tmp_path / "bad.safetensors", lambda m: m["model_config"].update(size))
+    monkeypatch.setattr(model_api, "build", lambda *a, **k: pytest.fail("built"))
+    refused(bad, "model_config")
 
 
 def test_other_files_are_refused(tmp_path):

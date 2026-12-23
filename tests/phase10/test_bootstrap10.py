@@ -164,6 +164,21 @@ def test_crates_are_checked_by_name_and_checksum(tmp_path):
     assert any("itoa" in p and "checksum" in p for p in bootstrap.check_crates(tmp_path))
 
 
+def test_node_packages_of_an_older_lock_file_are_reported(tmp_path):
+    """A checkout from before a package update: Showdown is the same, the packages under it are not."""
+    from vespasian.ops import bootstrap
+
+    lock = (ROOT / "pnpm-lock.yaml").read_text()
+    (tmp_path / "pnpm-lock.yaml").write_text(lock)
+    had = tmp_path / "node_modules" / ".pnpm" / "lock.yaml"
+    assert any("not been installed" in p for p in bootstrap.stale_packages(tmp_path))
+    had.parent.mkdir(parents=True)
+    had.write_text(lock)
+    assert bootstrap.stale_packages(tmp_path) == []
+    had.write_text(lock.replace("websocket-driver@0.8.3", "websocket-driver@0.7.5"))
+    assert any("websocket-driver@0.7.5" in p for p in bootstrap.stale_packages(tmp_path))
+
+
 def test_the_built_checkout_passes_the_real_checks():
     from vespasian.ops import bootstrap
 

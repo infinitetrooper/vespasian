@@ -8,6 +8,7 @@
 //     ratingWaitMs    how long the rating line may take after a game
 //     settleMs        after the login and after a cancelled search: time for an open game to show itself
 //   .stop()           no more searches; an open game or set is finished
+//   .trouble(reason)  the bot itself failed: like stop(), but it ends with code 1
 //   .force(reason)    ends now; an open game is written down as "stopped"
 //   .dropped()        the connection is gone; no reconnect; an open game is written down as "dropped"
 //   parseRating(line) -> {name, before, after} | null
@@ -118,22 +119,31 @@ class Ladder {
 		}
 	}
 
+	/** The bot could not decide by itself, or misread the server: finish what is open, then no more rated games. */
+	trouble(reason) {
+		if (this.state === 'done' || this.state === 'off') return;
+		this.code = 1;
+		this.error = this.error || reason;
+		const first = !this.stopping;
+		this.stopping = true;
+		if (first && !this.unit) this._cancel();
+	}
+
 	popup(text) {
 		if (this.state !== 'asked' && this.state !== 'searching') return;
 		if (OFFLINE.test(text)) {
 			this.state = 'idle';
 			this._in(this.stopping ? 0 : this.searchDelayMs, () => this._next());
 		} else if (this.state === 'asked' || SEARCH_OVER.test(text)) {
-			this.state = 'searching';      // answered: nothing more is on its way
-			this._halt(`the server refused the search: ${text.replace(/\|\|/g, ' ').trim()}`);
+			this._halt(`the server refused the search: ${text.replace(/\|\|/g, ' ').trim()}`, this.settleMs);
 		}
 	}
 
-	_halt(error) {
+	_halt(error, waitMs) {
 		this.code = 1;
 		if (!this.error) this.error = error;
 		this.stopping = true;
-		this._cancel();
+		this._cancel(waitMs);
 	}
 
 	stop() {
@@ -142,11 +152,12 @@ class Ladder {
 		if (!this.unit) this._cancel();
 	}
 
-	_cancel() {
+	_cancel(waitMs = Math.min(this.replyMs, 10000)) {
 		if (this.state !== 'asked' && this.state !== 'searching') return this._done();
 		this.client.send('|/cancelsearch');
-		// a search the server is still checking cannot be cancelled yet: wait for it to show up (updateSearch)
-		this._in(this.state === 'asked' ? Math.min(this.replyMs, 10000) : this.settleMs, () => this._done());
+		// The server's answer ends the wait (updateSearch). A search it is still checking cannot be cancelled yet, and
+		// a match may have been made just before the cancel arrived: that game is played.
+		this._in(waitMs, () => this._done());
 	}
 
 	force(reason = 'stopped at once') {

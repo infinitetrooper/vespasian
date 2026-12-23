@@ -161,6 +161,7 @@ def _layout(header: dict, data_size: int, name: str) -> list:
         ok = (isinstance(d, dict) and set(d) == {"dtype", "shape", "data_offsets"}
               and isinstance(d["dtype"], str) and d["dtype"] in DTYPES
               and isinstance(d["shape"], list) and all(map(_count, d["shape"]))
+              and math.prod(max(x, 1) for x in d["shape"]) < 1 << 48        # an empty tensor may still claim any size
               and isinstance(d["data_offsets"], list) and len(d["data_offsets"]) == 2
               and all(map(_count, d["data_offsets"])))
         if not ok:
@@ -190,6 +191,17 @@ def _read_tensors(fh, rows: list, name: str) -> dict:
     return out
 
 
+def _check_size(config, weights: dict, name: str) -> None:
+    """The metadata is not trusted: a small file may not ask for a huge model. Every layer has more than one tensor
+    and more than width x width numbers."""
+    try:
+        arch = model_api.arch_of(config)
+    except (TypeError, ValueError) as e:
+        raise ModelFileError(f"{name}: model_config can't be used ({str(e)[:300]})") from None
+    if arch["layers"] > len(weights) or arch["layers"] * arch["width"] ** 2 > sum(t.numel() for t in weights.values()):
+        raise ModelFileError(f"{name}: model_config describes a far larger model than the file holds ({arch})")
+
+
 def load_model_file(path):
     path = Path(path)
     name = path.name
@@ -204,6 +216,7 @@ def load_model_file(path):
     except guard.NonFinite as e:
         raise ModelFileError(f"{name}: {str(e).split(';')[0]}") from None
     _check_sha(weights, meta, name)
+    _check_size(meta["model_config"], weights, name)
     try:
         model = model_api.build(meta["model_config"], seed=0)
         model.load_state_dict(weights)

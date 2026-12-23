@@ -84,3 +84,8 @@ def test_no_key_and_no_download_is_tracked():
         p = ROOT / f
         if p.suffix not in (".gz", ".npy", ".pt"):
             assert not SECRET.search(p.read_text(errors="ignore")), f
+
+
+def test_the_verification_page_has_its_results():
+    text = (ROOT / "docs/verification/phase-10.md").read_text()
+    assert "\nRESULTS\n" not in text and "## Results" in text

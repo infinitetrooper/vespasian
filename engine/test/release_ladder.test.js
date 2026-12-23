@@ -440,3 +440,51 @@ test('a team file may hold Showdown\'s export text or a packed team; both read t
 	assert.deepEqual(checkTeam(b, BO1), checkTeam(a, BO1));
 	assert.ok(checkTeam(readTeamFile(path.join(dir, 'junk.txt')), BO1).length);
 });
+
+test('a brain or a pipeline that fails: the open game is finished, then no more rated games, and it is an error', async t => {
+	const broken = {
+		brain: {brain: async () => ({t: 'error'}), pipelineFactory: () => ({...fakePipeline(), decide: () => ({kind: 'turn',
+			legal: [{choice: 'move 1 1'}, {choice: 'move 2 1'}], n: 2, block: null, facts: null, obs4: {}, opts4: []})})},
+		pipeline: {pipelineFactory: () => ({...fakePipeline(), decide() { throw new Error('broken'); }})},
+		'no legal choice': {pipelineFactory: () => ({...fakePipeline(), decide: () => ({kind: 'turn', legal: [], n: 0})})},
+	};
+	for (const [what, extra] of Object.entries(broken)) {
+		const {c, srv, sent, ends, lines, searches, room} = setup(t, {maxGames: 5}, extra);
+		srv.login();
+		await wait();
+		srv.update([BO1], []);
+		srv.start(room(1));
+		const game = c.games.get(room(1));
+		Object.assign(game, {request: {rqid: 3, active: [{}], side: {id: 'p1', pokemon: []}}, positionSeen: true});
+		c._maybeDecide(game);
+		await wait();
+		assert.ok(sent.some(x => x.startsWith(`${room(1)}|/choose default`)), what);
+		assert.deepEqual(ends, [], `${what}: the open game was left`);
+		srv.win(room(1), 'foe');
+		srv.rating(room(1), 1000, 980);
+		await wait(60);
+		assert.equal(searches().length, 1, what);
+		assert.equal(lines().length, 1);
+		assert.equal(ends.length, 1);
+		assert.equal(ends[0].code, 1);
+		assert.match(ends[0].error, /could not choose a move/);
+	}
+});
+
+test('first stop as a match is made: the bot waits for the server, not for a second, and plays the game', async t => {
+	const {c, srv, ends, lines, room} = setup(t, {replyMs: 500, settleMs: 10});
+	srv.login();
+	await wait(30);
+	srv.update([BO1], []);
+	c.ladder.stop();
+	await wait(100);                   // a slow connection: the server has not answered yet
+	assert.deepEqual(ends, []);
+	srv.start(room(1));
+	await wait(60);
+	assert.deepEqual(ends, [], 'left a game that had just started');
+	srv.win(room(1), 'Vespasian');
+	srv.rating(room(1), 1000, 1020);
+	await wait(40);
+	assert.equal(lines().length, 1);
+	assert.deepEqual(ends, [{code: 0, error: null, games: 1}]);
+});

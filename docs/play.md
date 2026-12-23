@@ -37,6 +37,9 @@ uv run python -m vespasian.bot live --confirm-live --account <bot name> --model-
 - The team file holds one team, as text from Showdown's **Import/Export** button. It is checked before the bot connects.
 - It plays one game or set at a time, and turns down challenges meanwhile.
 - The first Ctrl-C finishes the open game and stops. A second one leaves at once, which can lose the game.
+- If the connection is lost, run the same command again quickly, with the same team: it finishes the open game first. The
+  timer keeps running meanwhile.
+- If the bot itself fails to choose a move, it finishes that game and stops.
 - Showdown matches bots only with other bots and with people who chose to play bots, so finding a game can take long.
 
 The bot refuses to play if the server's version or rules differ from the ones it was built for.

@@ -52,3 +52,11 @@ def test_without_rated_games_the_summary_is_what_it_was(tmp_path):
     before = format_summary(summarize(tmp_path))
     _write(tmp_path, (False, "open", True, "win", 1000, 1040))
     assert format_summary(summarize(tmp_path)) == before
+
+
+def test_a_game_that_was_dropped_and_then_resumed_counts_once(tmp_path):
+    _write(tmp_path, (False, "open", None, "dropped", None, None), (False, "open", True, "win", 1000, 1040))
+    f = tmp_path / "ladder.jsonl"
+    f.write_text(f.read_text().replace("r1", "r0"))
+    s = ladder_summary(tmp_path)["bo1"]
+    assert s["unfinished"] == 0 and s["open"]["won"] == 1 and s["first_rating"] == 1000

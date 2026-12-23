@@ -210,6 +210,10 @@ class BotClient {
 	_error(where, err) {
 		this.stats.errors++;
 		if (this.log) this.log(`error in ${where}: ${err && err.stack || err}`);
+		if (this.ladder && where !== 'warning') {      // a warning is only a chat line
+			this.ladder.trouble(where === 'decide' ? 'the bot could not choose a move by itself (see the log)'
+				: `an error in the bot (${where}): ${err && err.message || err}`);
+		}
 	}
 
 	// ---- messages ---------------------------------------------------------------------------------------------
@@ -533,6 +537,7 @@ class BotClient {
 		let reply = null;
 		if (!out.n) {
 			this.stats.defaults++;
+			if (this.ladder) this.ladder.trouble('the bot could not choose a move by itself: it found no legal choice');
 			choice = 'default';
 		} else if (out.n === 1) {
 			choice = choiceText(out.legal[0]);
