@@ -107,22 +107,6 @@ fn has_hp(m: &Mon) -> bool {
     }
 }
 
-/// Whether the move's own port reads speed (Gyro Ball, Electro Ball and the like read getStat('spe')), so rows
-/// about speed only can change its damage.
-fn move_reads_speed(move_id: Sym) -> bool {
-    use std::collections::HashSet;
-    use std::sync::OnceLock;
-    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    SET.get_or_init(|| {
-        handlers::registry()
-            .iter()
-            .filter(|p| p.kind == "move" && p.reads.iter().any(|r| r.ends_with(".spe") || r.contains("speed")))
-            .map(|p| p.id)
-            .collect()
-    })
-    .contains(move_id.text(&[]))
-}
-
 /// The blocking rule for one damage computation: rows about speed only are skipped unless the move reads speed.
 struct Rows {
     speed_matters: bool,
@@ -130,14 +114,14 @@ struct Rows {
 
 impl Rows {
     fn blocking(&self, kind: RowKind, id: Sym) -> Option<String> {
-        if !self.speed_matters && rows::is_speed_only(kind, id) {
+        if !rows::may_block(kind, id, self.speed_matters) {
             return None;
         }
         rows::blocking_cause(kind, id)
     }
 
     fn condition(&self, id: Sym) -> Option<String> {
-        if id.0 <= 0 {
+        if !rows::may_block_condition(id, self.speed_matters) {
             return None;
         }
         for kind in [RowKind::Condition, RowKind::Move, RowKind::Ability, RowKind::Item] {
@@ -154,7 +138,7 @@ impl Rows {
 /// ability, item, status, volatiles and species condition; then the field (weather, terrain, pseudo-weathers) and
 /// both sides' conditions.
 fn blocking_row(input: &Input, req: &Request) -> Option<String> {
-    let speed_matters = move_reads_speed(req.move_id);
+    let speed_matters = rows::move_reads_speed(req.move_id);
     let rows = Rows { speed_matters };
     if let Some(c) = rows.blocking(RowKind::Move, req.move_id) {
         return Some(c);
