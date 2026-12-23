@@ -488,3 +488,24 @@ test('first stop as a match is made: the bot waits for the server, not for a sec
 	assert.equal(lines().length, 1);
 	assert.deepEqual(ends, [{code: 0, error: null, games: 1}]);
 });
+
+test('rated games only from an account Showdown knows as a bot; anything else never searches', async t => {
+	const login = settings => `|updateuser| Vespasian|1|1|${settings}`;
+	const real = {url: 'wss://sim3.psim.us/showdown/websocket'};         // only a name here: nothing connects
+	for (const settings of ['{"allowLadderBots":false}', '{}', 'not json', '{"allowLadderBots":"yes"}']) {
+		const {c, sent, ends} = setup(t, {}, real);
+		c.handle(login(settings));
+		await wait();
+		assert.deepEqual(sent, [], settings);
+		assert.equal(ends.length, 1);
+		assert.equal(ends[0].code, 1);
+		assert.match(ends[0].error, /not registered as a bot/);
+		c.handle(login('{"allowLadderBots":true}'));
+		await wait();
+		assert.deepEqual(sent, [], 'searched after the refusal');
+	}
+	const {c, searches} = setup(t, {}, real);
+	c.handle(login('{"allowLadderBots":true}'));
+	await wait();
+	assert.equal(searches().length, 1);
+});

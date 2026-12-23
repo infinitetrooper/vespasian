@@ -12,6 +12,8 @@
 //   .force(reason)    ends now; an open game is written down as "stopped"
 //   .dropped()        the connection is gone; no reconnect; an open game is written down as "dropped"
 //   parseRating(line) -> {name, before, after} | null
+// It never searches from an account Showdown does not know as a bot: such an account would meet people who did not
+// choose to play one.
 // When it is over: client.onLadderEnd({code, error, games}), code 0 only for N games played or a clean stop.
 //
 // <gamesDir>/ladder.jsonl: one line per rated game or set, however it ended:
@@ -47,6 +49,18 @@ function notPlayedOut(line) {
 	return TIMEOUT.test(m[1]) ? 'timeout' : FORFEIT.test(m[1]) ? 'forfeit' : null;
 }
 
+/** Showdown turns allowLadderBots on by itself for the accounts in its bot registry (pinned server/users.ts, user type
+ *  10). For everyone else it is off until they type /allowbots, which this client never does. The server then matches
+ *  a registered bot only with other bots and with people who opted in (server/ladders.ts). */
+function isBotAccount(settings) {
+	try { return JSON.parse(settings).allowLadderBots === true; } catch { return false; }
+}
+
+/** A server on this computer has no bot registry, and no strangers. */
+function isLocal(url) {
+	return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+}
+
 class Ladder {
 	constructor(client, {format, maxGames, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000, settleMs = 1000} = {}) {
 		this.format = toID(format);
@@ -68,8 +82,15 @@ class Ladder {
 
 	// ---- between games ----------------------------------------------------------------------------------------
 
-	loggedIn() {
+	/** `settings`: the account's settings, from the server's |updateuser| line. */
+	loggedIn(settings) {
 		if (this.state !== 'off') return;
+		if (!isLocal(this.client.url) && !isBotAccount(settings)) {
+			this.code = 1;
+			this.error = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
+				'choose to play a bot; no game was searched for (docs/play.md says how to register)';
+			return this._done();
+		}
 		this.state = 'idle';
 		this._in(this.settleMs, () => this._next());
 	}

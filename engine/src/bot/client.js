@@ -238,7 +238,7 @@ class BotClient {
 				if (parts[3] === '1' && toID(nm) === toID(this.name)) {
 					this.loggedIn = true;
 					if (this._readyResolve) this._readyResolve();
-					if (this.ladder) this.ladder.loggedIn();
+					if (this.ladder) this.ladder.loggedIn(parts.slice(5).join('|'));
 				}
 				break;
 			}

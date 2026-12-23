@@ -8,7 +8,7 @@ Every check here has its test in `tests/phase10/` or `engine/test/release_ladder
 | A | Both Rust builds have the final configuration's hashes; every existing test is run before any change and each non-pass is explained | the table below |
 | B | One setup command; `--check` names what is missing and changes nothing; a web client at another commit is refused | `test_bootstrap10.py` |
 | C | A version exported to one file gives bit-identical outputs; another schema, dictionary, description table, Showdown commit or model kind is refused; so is a damaged file; pickle is never used | `test_export10.py` |
-| D | Rated games start only with every confirmation; exactly N, never two at once; Bo3 counts sets; a clean stop; only this computer is contacted; the password is in no file; nothing changes without `--ladder` | `release_ladder.test.js`, `test_ladder10.py`, `test_results10.py` |
+| D | Rated games start only with every confirmation, and only from an account Showdown lists as a bot; exactly N, never two at once; Bo3 counts sets; a clean stop; only this computer is contacted; the password is in no file; nothing changes without `--ladder` | `release_ladder.test.js`, `test_ladder10.py`, `test_results10.py` |
 | E | `pnpm audit` 55 to 0; Showdown's installed files byte-identical (sha256 over sim, data, config, server, lib and dist: `f57b27597e2c...` before and after); the calculator's manifest check passes | `test_docs10.py`, by hand |
 | F | Links, commands and flags in the documents exist; the licence and notices are complete; no key is tracked | `test_docs10.py` |
 | G | A fresh clone sets itself up; no test that passed before fails | the table below |
