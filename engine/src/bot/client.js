@@ -6,11 +6,14 @@
 // messages) and a brain (the model), and saves every game.
 //
 //   new BotClient({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
-//                  warn = true, gamesDir = null, formats = [...two ids...], sheetWaitMs = 60000, log = null})
+//                  warn = true, gamesDir = null, formats = [...two ids...], sheetWaitMs = 60000, log = null,
+//                  ladder = null})
 //     brain: async ({head, block}) -> {i, value, chat}          (see tcpBrain below for the real one)
 //     pipelineFactory({team, rules}) -> object with feed(lines), setRules(r), decide(request, {refused}) -> {kind,
 //         legal: [{choice}], n, block, facts, obs4, opts4, ...}, stats        (engine/src/bot/pipeline.js BotPlayer)
 //     teams: a packed team, or a function ({format, opponent}) -> packed team | {team, meta}
+//     ladder: {format, maxGames, searchDelayMs}: rated ladder games instead of challenges (ladder.js); .ladder is
+//         then the Ladder, and .onLadderGame(line) / .onLadderEnd({code, error, games}) are called
 //   .connect() -> Promise (logged in)      .close()     .handle(text) one server message (tests call it directly)
 //   .send(text)      overridable; the real one writes to the websocket
 //   .stats -> {games, errors, invalid, refusedUnavailable, timeouts, chatLines, sheetsDenied, sheetsNoAnswer,
@@ -30,6 +33,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {Ladder} = require('./ladder');
 const {warningLine} = require('./warning');
 const {decisionRecord} = require('./pipeline');
 
@@ -85,6 +89,7 @@ function describeChoice(request, choice) {
 class Game {
 	constructor(room, format, team) {
 		this.room = room;
+		this.id = room;               // its name for the brain and the saved files, kept if the server renames the room
 		this.format = format;
 		this.team = team;
 		this.side = null;
@@ -127,7 +132,8 @@ class Game {
 
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
-		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false}) {
+		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false,
+		ladder = null}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -156,6 +162,7 @@ class BotClient {
 		this._ready = null;
 		this._readyResolve = null;
 		this._readyReject = null;
+		this.ladder = ladder ? new Ladder(this, ladder) : null;
 		if (this.gamesDir) fs.mkdirSync(this.gamesDir, {recursive: true});
 	}
 
@@ -173,6 +180,7 @@ class BotClient {
 	}
 
 	close() {
+		if (this.ladder) this.ladder.close();
 		for (const g of this.games.values()) { clearTimeout(g.redoTimer); clearTimeout(g.sheetTimer); }
 		try { if (this.ws) this.ws.close(); } catch {}
 	}
@@ -225,6 +233,7 @@ class BotClient {
 				if (parts[3] === '1' && toID(nm) === toID(this.name)) {
 					this.loggedIn = true;
 					if (this._readyResolve) this._readyResolve();
+					if (this.ladder) this.ladder.loggedIn();
 				}
 				break;
 			}
@@ -237,6 +246,10 @@ class BotClient {
 				break;
 			case 'popup':
 				if (this.log) this.log(`popup: ${parts.slice(2).join('|')}`);
+				if (this.ladder) this.ladder.popup(parts.slice(2).join('|'));
+				break;
+			case 'updatesearch':
+				if (this.ladder) this.ladder.updateSearch(parts.slice(2).join('|'));
 				break;
 			default:
 			}
@@ -274,21 +287,27 @@ class BotClient {
 		if (toID(receiver) !== toID(this.name) || toID(sender) === toID(this.name)) return;
 		if (!body.startsWith('/challenge ')) return;
 		const format = toID(body.slice('/challenge '.length).split('|')[0]);
-		if (!this.formats.includes(format) || body.includes('@@@')) {
+		if (this.ladder || !this.formats.includes(format) || body.includes('@@@')) {
 			this.stats.rejectedChallenges++;
 			this.send(`|/reject ${sender}`);
 			return;
 		}
-		let team = typeof this.teams === 'function' ? this.teams({format, opponent: sender}) : this.teams;
+		this.uploadTeam(format, sender);
+		this.send(`|/accept ${sender}`);
+	}
+
+	/** Chooses the team of the next battle and gives it to the server. */
+	uploadTeam(format, opponent) {
+		let team = typeof this.teams === 'function' ? this.teams({format, opponent}) : this.teams;
 		let meta = null;
 		if (team && typeof team === 'object') { meta = team.meta || null; team = team.team; }
 		this.lastTeam = team;
 		this.lastTeamMeta = meta;
 		this.send(`|/utm ${team}`);
-		this.send(`|/accept ${sender}`);
 	}
 
 	_otherRoom(room, lines) {
+		if (this.ladder) this.ladder.setRoom(room, lines);
 		for (const line of lines) {
 			const m = line.match(/value="(\/msgroom [^"]*\/confirmready)"/);
 			if (m && !line.includes('disabled')) {
@@ -303,6 +322,16 @@ class BotClient {
 	_battle(room, lines) {
 		let game = this.games.get(room);
 		if (!game) game = this._newGame(room);
+		const renamed = this.ladder && lines[0] && lines[0].match(/^\|noinit\|rename\|([^|]+)/);
+		if (renamed) {      // a player hid the battle: the server goes on with it under a new name
+			this.games.delete(room);
+			game.room = renamed[1];
+			this.games.set(game.room, game);
+			// a choice sent at that moment went to the old name and was lost: send it again (a second copy does nothing)
+			const pc = game.pendingChose;
+			if (pc) this.sendRoom(game.room, `/choose ${pc.choice}|${pc.rqid}`);
+			return;
+		}
 		if (this.gamesDir && game.dir) {
 			try { fs.appendFileSync(path.join(game.dir, 'battle.log'), lines.join('\n') + '\n'); } catch {}
 		}
@@ -340,7 +369,7 @@ class BotClient {
 	}
 
 	_newGame(room) {
-		const format = room.replace(/^battle-/, '').replace(/-\d+$/, '');
+		const format = room.replace(/^battle-/, '').replace(/-\d+(-[a-z0-9]+pw)?$/, '');
 		const team = this.lastTeam || (typeof this.teams === 'function' ? (() => {
 			const t = this.teams({format, opponent: null});
 			return t && typeof t === 'object' ? t.team : t;
@@ -356,12 +385,14 @@ class BotClient {
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
 		}
+		if (this.ladder) this.ladder.battle(game);
 		return game;
 	}
 
 	/** Lines that change what the client itself must do (sides, sheets, end of game). */
 	_observe(game, line, type) {
 		const parts = line.split('|');
+		if (this.ladder) this.ladder.battleLine(game, line);
 		if (/rejected open team sheets/.test(line)) this._sheetsResolved(game, 'closed', 'denied');
 		if (/ forfeited\.$/.test(line)) game.forfeitBy = line.replace(/^\|-message\|/, '').replace(/ forfeited\.$/, '');
 		if (/ lost due to inactivity/.test(line) && toID(line).includes(toID(this.name))) { game.timeouts++; this.stats.timeouts++; }
@@ -375,8 +406,8 @@ class BotClient {
 			} else if (nm) {
 				game.opponentName = nm;
 				game.oppSide = side;
-			} else if (game.opponentName && side === game.oppSide && !game.ended) {
-				game.opponentLeft = true;      // the human gave up the seat
+			} else if (game.opponentName && side === game.oppSide && !game.ended && !this.ladder) {
+				game.opponentLeft = true;      // the human gave up the seat (in a rated game: may still come back)
 			}
 			break;
 		}
@@ -505,7 +536,7 @@ class BotClient {
 			choice = choiceText(out.legal[0]);
 		} else {
 			const rules = game.sheets === 'closed' ? 'closed' : 'open';
-			const head = {t: 'decide', g: game.room, q: game.q, n: out.n, kind: out.kind === 'preview' ? 'preview' : 'turn',
+			const head = {t: 'decide', g: game.id, q: game.q, n: out.n, kind: out.kind === 'preview' ? 'preview' : 'turn',
 				turn: game.turn, rules};
 			reply = await this.brain({head, block: out.block});
 			// anything but a proper answer is an error (counted; the game goes on with Showdown's default choice)
@@ -568,6 +599,7 @@ class BotClient {
 
 	_gameError(game, text) {
 		if (/nothing to choose/i.test(text)) return;
+		if (this.ladder && /too late to/i.test(text)) return;      // the second copy after a rename came after the turn
 		const last = game.lastChoice;
 		if (last && game.pendingChose && game.pendingChose.rqid === last.rqid) game.pendingChose = null;   // refused
 		const unavailable = text.startsWith('[Unavailable choice]');
@@ -619,6 +651,7 @@ class BotClient {
 			}
 		}
 		if (this.onGameEnd) this.onGameEnd(result);
+		if (this.ladder) this.ladder.battleEnded(game);
 		this._settle();
 	}
 

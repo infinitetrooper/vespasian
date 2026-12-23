@@ -1,7 +1,8 @@
 'use strict';
 // node engine/tools/bot_standin.js --port P --bot Vespasian --games N --seed S --teams FILE
 //        [--format gen9championsvgc2026regmd|gen9championsvgc2026regmdbo3] [--deny-sheets] [--forfeit-at TURN]
-//        [--leave-at TURN] [--timer] [--name NAME]
+//        [--leave-at TURN] [--timer] [--name NAME] [--ladder]
+//   --ladder   finds the bot through the local server's rated search instead of challenging it
 // node engine/tools/bot_standin.js validate --port P --teams FILE [--format ID]
 // One JSON line per game, then {"done": true, ...}; for `validate` one JSON line per team {name, accepted, message}.
 // Connects to 127.0.0.1 only.
@@ -24,7 +25,8 @@ async function main() {
 		for (const r of rows) process.stdout.write(JSON.stringify(r) + '\n');
 		return;
 	}
-	const games = await standin.runStandin({port, bot: arg('bot', 'Vespasian'), games: num('games', 1), seed: num('seed', 1), teams,
+	const run = flag('ladder') ? standin.runLadderStandin : standin.runStandin;
+	const games = await run({port, bot: arg('bot', 'Vespasian'), games: num('games', 1), seed: num('seed', 1), teams,
 		format: arg('format', standin.DEFAULT_FORMAT), denySheets: flag('deny-sheets'), forfeitAt: num('forfeit-at'),
 		leaveAt: num('leave-at'), timer: flag('timer'), name: arg('name', 'StandIn'),
 		onGame: g => process.stdout.write(JSON.stringify(g) + '\n')});

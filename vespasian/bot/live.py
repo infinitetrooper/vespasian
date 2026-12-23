@@ -12,7 +12,10 @@ Nothing in this file or in any test connects to the real Showdown server. Every 
     server_facts(ws_url) / local_facts() / guard(facts, expected)        the version and rules guard (8.12)
     LoginStub()        a login server on 127.0.0.1 with a key made for this run; .url .key_id .key_file .close()
     login_only(config, *, password, runtime, timeout) -> {"logged_in", "name"}
-    run(config, ...)   the `live` command's loop
+    ladder_preflight(kind, *, confirm, max_games, team, stop_grace_s=None) -> dict | None
+        what `live --ladder bo1|bo3` needs (LiveRefused otherwise), the team checked with the pinned validator; it
+        connects to nothing. None without --ladder
+    run(config, ...)   the `live` command's loop; with ladder=..., rated games (engine/src/bot/ladder.js)
 """
 from __future__ import annotations
 
@@ -38,6 +41,9 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 DEFAULT_SERVER = "wss://sim3.psim.us/showdown/websocket"
 DEFAULT_LOGIN_SERVER = "https://play.pokemonshowdown.com/action.php"
 FORMAT_IDS = ("gen9championsvgc2026regmd", "gen9championsvgc2026regmdbo3")
+
+LADDER_FORMATS = dict(zip(("bo1", "bo3"), FORMAT_IDS))
+LADDER_GRACE_S = {"bo1": 1200, "bo3": 3600}   # the VGC timer gives each player at most 7 minutes a game
 
 
 class LiveRefused(Exception):
@@ -65,6 +71,34 @@ def preflight(*, confirm: bool, account: str, env, keychain_cmd=None) -> str:
         pass
     raise LiveRefused(f"no password: set {PASSWORD_ENV} or store it in the keychain with "
                       f"`security add-generic-password -s {KEYCHAIN_SERVICE} -a {account} -w`")
+
+
+def ladder_preflight(kind, *, confirm: bool, max_games, team, stop_grace_s=None) -> dict | None:
+    if kind is None:
+        if confirm or max_games is not None or stop_grace_s is not None:
+            raise LiveRefused("--confirm-ladder, --max-games and --stop-grace-s are for --ladder bo1|bo3 only")
+        return None
+    if kind not in LADDER_FORMATS:
+        raise LiveRefused(f"--ladder is bo1 or bo3, not {kind!r}")
+    if not confirm:
+        raise LiveRefused("rated games change the account's rating and need --confirm-ladder; nothing was started")
+    if max_games is None or max_games < 1:
+        raise LiveRefused("--ladder needs --max-games N, 1 or more (Bo3: the number of sets)")
+    if stop_grace_s is not None and not stop_grace_s >= 0:
+        raise LiveRefused("--stop-grace-s is a number of seconds, 0 or more")
+    if not team:
+        raise LiveRefused("--ladder needs --team FILE: every rated game is played with one fixed team")
+    fmt = LADDER_FORMATS[kind]
+    r = subprocess.run([NODE, str(ENGINE_TOOLS / "bot_team.js"), "--team", str(Path(team).resolve()), "--format", fmt],
+                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+    try:
+        rep = json.loads(r.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        raise LiveRefused(f"the team in {team} could not be checked: {r.stderr[-500:]}") from None
+    if not rep["ok"]:
+        raise LiveRefused(f"the team in {team} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
+    return {"kind": kind, "format": fmt, "max_games": int(max_games),
+            "stop_grace_s": LADDER_GRACE_S[kind] if stop_grace_s is None else stop_grace_s}
 
 
 def _host(address: str) -> str:
@@ -202,9 +236,46 @@ def login_only(config: LiveConfig, *, password: str, runtime, timeout: float = 6
 
 
 # ------------------------------------------------------------------------------------------------- the loop
+def _ladder_loop(proc, signals: list, ledger: Path, seen: int, log) -> int:
+    """Waits for the client to end, says each finished game or set, and hands the person's stop signals on: the first
+    lets an open game finish, the second ends at once."""
+    sent, second_at = 0, None
+    while proc.poll() is None:
+        while sent < min(2, len(signals)):
+            sent += 1
+            if sent == 1:
+                log("Stopping: an open game is finished first. Press Ctrl-C again to leave at once.")
+            else:
+                second_at = time.time()
+            # two different signals, so that two quick presses cannot arrive as one
+            proc.send_signal(signal.SIGTERM if sent == 1 else signal.SIGINT)
+        if second_at is not None and time.time() - second_at > 10:
+            return 1
+        seen = _say_games(ledger, seen, log)
+        time.sleep(0.2)
+    _say_games(ledger, seen, log)
+    return 0 if proc.returncode == 0 else 1
+
+
+def _ledger_lines(ledger: Path) -> list[str]:
+    text = ledger.read_text() if ledger.is_file() else ""
+    return text[:text.rfind("\n") + 1].splitlines()
+
+
+def _say_games(ledger: Path, seen: int, log) -> int:
+    lines = _ledger_lines(ledger)
+    for x in lines[seen:]:
+        g = json.loads(x)
+        result = {True: "won", False: "lost", None: "no winner"}[g["won"]]
+        rating = f"rating {g['rating_before']} -> {g['rating_after']}" if g["rating_after"] is not None else "no rating seen"
+        log(f"{g['room']}: {result} ({g['ended']}), {g['sheets']} sheets, {rating}")
+    return len(lines)
+
+
 def run(config: LiveConfig, *, password: str, model="latest", league=None, games_dir, runtime, calc_mode="production",
-        mode="trimmed", seed=0, team=None, log=print, model_file=None) -> int:
-    """The `live` command: checks the server against the pinned copy, then plays challenges until Ctrl-C."""
+        mode="trimmed", seed=0, team=None, ladder=None, log=print, model_file=None) -> int:
+    """The `live` command: checks the server against the pinned copy, then plays challenges until Ctrl-C; with
+    `ladder` (ladder_preflight's result) it plays that many rated games or sets instead, then ends."""
     from vespasian.bot import brain as brain_mod
     from vespasian.bot import models
 
@@ -227,13 +298,23 @@ def run(config: LiveConfig, *, password: str, model="latest", league=None, games
             str(os.getpid())]
     if team:
         args += ["--team", str(team)]
-    stop = threading.Event()
-    prev = {s: signal.signal(s, lambda *_: stop.set()) for s in (signal.SIGINT, signal.SIGTERM)}
+    if ladder:
+        args += ["--ladder", ladder["format"], "--max-games", str(ladder["max_games"]), "--stop-grace-s",
+                 str(ladder["stop_grace_s"])]
+    ledger = games_dir / "ladder.jsonl"
+    seen = len(_ledger_lines(ledger))
+    stop, signals = threading.Event(), []
+    prev = {s: signal.signal(s, lambda *_: (signals.append(1), stop.set())) for s in (signal.SIGINT, signal.SIGTERM)}
     logf = open(runtime / "bot.log", "a")
     proc = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=logf, text=True,
                             env={**os.environ, PASSWORD_ENV: password}, start_new_session=True)
     try:
         _json_lines(proc, lambda o: o.get("event") == "online", 90, log=logf)
+        if ladder:
+            log(f"{config.account} is online on {config.server}, model version {meta.get('version')}: "
+                f"{ladder['max_games']} rated {'sets' if ladder['kind'] == 'bo3' else 'games'} in {ladder['format']}, "
+                f"one at a time. Press Ctrl-C to stop after the open one.")
+            return _ladder_loop(proc, signals, ledger, seen, log)
         log(f"{config.account} is online on {config.server}, model version {meta.get('version')}. "
             f"Challenge it; press Ctrl-C to stop.")
         while not stop.is_set() and proc.poll() is None:
