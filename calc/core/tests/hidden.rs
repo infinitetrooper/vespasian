@@ -1,22 +1,29 @@
-//! hidden.rs: `band` (the HPs one shown percentage and mark allow) against the definition `shown`, for every max HP a
-//! Pokémon can have and more; `stat_value` against the double arithmetic.
+//! hidden.rs: `band` (the HPs one shown percentage and mark allow) against the approved search over `shown`, for every
+//! max HP a Pokémon can have and more; `stat_value` against the double arithmetic.
 
 use vespasian_calc::hidden::{band, shown, stat_value};
 
+/// The approved calculator's search (build 731bab52526f). Its lower end is one below floor(pct * maxhp / 100), so at 1%
+/// of 300 max HP or more it leaves out HP 1, although that HP is shown as 1%.
+fn band_ref(maxhp: i64, pct: i64, mark: u8) -> Vec<i64> {
+    if pct <= 0 || maxhp <= 0 {
+        return Vec::new();
+    }
+    let lo = ((pct * maxhp) as f64 / 100.0).floor() as i64 - 1;
+    let hi = (((pct + 1) * maxhp) as f64 / 100.0).ceil() as i64 + 1;
+    (lo.max(1)..=hi.min(maxhp)).filter(|&h| shown(h, maxhp) == (pct, mark)).collect()
+}
+
 #[test]
-fn band_is_every_hp_shown_as_the_percentage_and_mark() {
-    let mut hps = 0;
+fn band_is_the_approved_search_s() {
     for maxhp in 0..=900i64 {
-        let all: Vec<(i64, (i64, u8))> = (1..=maxhp).map(|h| (h, shown(h, maxhp))).collect();
         for pct in -1..=101 {
             for mark in 0..=4u8 {
-                let want: Vec<i64> = all.iter().filter(|x| x.1 == (pct, mark)).map(|x| x.0).collect();
-                hps += want.len() as i64;
+                let want = band_ref(maxhp, pct, mark);
                 assert_eq!(band(maxhp, pct, mark).collect::<Vec<_>>(), want, "{pct}% (mark {mark}) of {maxhp}");
             }
         }
     }
-    assert_eq!(hps, 900 * 901 / 2, "every HP is in exactly one band");
 }
 
 /// The stat formula in whole numbers against Showdown's own doubles (`tr(tr(stat * 110, 16) / 100)`), for every base stat

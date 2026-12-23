@@ -110,16 +110,17 @@ pub fn shown(hp: i64, maxhp: i64) -> (i64, u8) {
     (pct, mark)
 }
 
-/// Every HP a Pokémon with this max HP can have while the shown percentage and mark are these (`shown` turned round;
+/// The HPs a Pokémon with this max HP can have while the shown percentage and mark are these (`shown` turned round;
 /// they lie next to each other).
 pub fn band(maxhp: i64, pct: i64, mark: u8) -> std::ops::RangeInclusive<i64> {
     const NONE: std::ops::RangeInclusive<i64> = 1..=0;
     if pct <= 0 || maxhp <= 0 {
         return NONE;
     }
-    // floor(100 hp / maxhp) == pct, or 0 shown as 1
+    // floor(100 hp / maxhp) == pct, or 0 shown as 1. From 300 max HP on, 1% leaves out the lowest HPs (HP 1 at 300 to
+    // 399, Regidrago's), as the approved calculator does: its search starts at floor(pct maxhp / 100) - 1.
     let first = |p: i64| (p * maxhp + 99) / 100;
-    let mut lo = if pct == 1 { 1 } else { first(pct) };
+    let mut lo = if pct == 1 { (maxhp / 100 - 1).max(1) } else { first(pct) };
     let mut hi = (first(pct + 1) - 1).min(maxhp);
     match (pct, mark) {
         (20, 1) => lo = lo.max(maxhp / 5 + 1),
