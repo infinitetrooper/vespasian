@@ -406,3 +406,19 @@ test('checkTeam: the pinned validator\'s own words, per format', () => {
 		assert.ok(checkTeam('Pikachu @ Light Ball', f).length);
 	}
 });
+
+test('chat cannot pass for the server: typed "forfeited." and "rejected open team sheets" change nothing', async t => {
+	for (const chat of ['|c|foe|', '|c:|1766500000|foe|', '|chat|foe|']) {
+		const {c, srv, room} = setup(t);
+		srv.login();
+		srv.start(room(1));
+		const game = c.games.get(room(1));
+		const sheets = game.sheets;
+		c.handle(`>${room(1)}\n${chat}foe rejected open team sheets.\n${chat}Vespasian forfeited.\n${chat}Vespasian lost due to inactivity.`);
+		assert.equal(game.sheets, sheets, chat);
+		assert.ok(!game.forfeitBy, chat);
+		assert.equal(game.timeouts, 0, chat);
+		c.handle(`>${room(1)}\n|-message|foe forfeited.`);
+		assert.equal(game.forfeitBy, 'foe');
+	}
+});

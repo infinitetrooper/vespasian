@@ -38,6 +38,7 @@ const {warningLine} = require('./warning');
 const {decisionRecord} = require('./pipeline');
 
 const FORMATS = ['gen9championsvgc2026regmd', 'gen9championsvgc2026regmdbo3'];
+const CHAT = new Set(['c', 'c:', 'chat']);
 const NON_POSITION = new Set(['', 't:', 'j', 'J', 'l', 'L', 'n', 'N', 'c', 'c:', 'raw', 'html', 'uhtml', 'uhtmlchange',
 	'init', 'title', 'player', 'gametype', 'gen', 'tier', 'rule', 'request', 'error', 'sentchoice', 'inactive',
 	'inactiveoff', 'tempnotify', 'tempnotifyoff', 'cantleave', 'allowleave', 'fieldhtml', 'controlshtml', 'bigerror',
@@ -393,6 +394,7 @@ class BotClient {
 	_observe(game, line, type) {
 		const parts = line.split('|');
 		if (this.ladder) this.ladder.battleLine(game, line);
+		if (CHAT.has(type)) return;           // a player can type any of the sentences read below
 		if (/rejected open team sheets/.test(line)) this._sheetsResolved(game, 'closed', 'denied');
 		if (/ forfeited\.$/.test(line)) game.forfeitBy = line.replace(/^\|-message\|/, '').replace(/ forfeited\.$/, '');
 		if (/ lost due to inactivity/.test(line) && toID(line).includes(toID(this.name))) { game.timeouts++; this.stats.timeouts++; }
