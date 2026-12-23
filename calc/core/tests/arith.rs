@@ -162,3 +162,34 @@ fn to_uint32_fast_paths_equal_the_definition() {
         check(-((r >> 20) as f64) / 100.0);
     }
 }
+
+/// `modify_by` and `randomizer` in whole numbers against Showdown's double arithmetic (`*_ref`): every damage value and
+/// modifier size the formula gives, the edges of the exact range, and random values of every size (fixed xorshift seed).
+#[test]
+fn whole_number_paths_equal_the_double_arithmetic() {
+    let edges = [0i64, 1, 2, 99, 100, 101, 2047, 2048, 2049, 4095, 4096, 4097, 65535, 65536, (1 << 21) - 1, 1 << 21,
+        (1 << 31) - 1, 1 << 31, (1 << 32) - 1, 1 << 32, 1 << 40, 1 << 53, -1, -4096];
+    for value in (0..=2000).chain(edges) {
+        for m in (0..=8192).step_by(41).chain([2732, 3072, 4915, 5324, 5325, 6144, 7372]).chain(edges) {
+            assert_eq!(arith::modify_by(value, m), arith::modify_by_ref(value, m), "{value} by {m}/4096");
+        }
+    }
+    for base in (0..=20000).chain(edges) {
+        for roll in 0..16 {
+            assert_eq!(arith::randomizer(base, roll), arith::randomizer_ref(base, roll), "roll {roll} of {base}");
+        }
+    }
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for _ in 0..2_000_000 {
+        let (value, m) = ((next() >> (next() % 54 + 10)) as i64, (next() >> (next() % 40 + 24)) as i64);
+        assert_eq!(arith::modify_by(value, m), arith::modify_by_ref(value, m), "{value} by {m}/4096");
+        let roll = (next() % 16) as u8;
+        assert_eq!(arith::randomizer(value, roll), arith::randomizer_ref(value, roll), "roll {roll} of {value}");
+    }
+}

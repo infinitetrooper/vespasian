@@ -20,7 +20,7 @@
 //! The answer's lists: index i is the roll whose multiplier is 85 + i percent (Showdown's `random(16)` answering
 //! 15 - i), without a critical hit (`rolls`) and with one forced (`crit_rolls`).
 
-use crate::arith::{clamp_int_range, modify_f, randomizer, trunc_f, Chain};
+use crate::arith::{clamp_int_range, modifier_f, modify_by, modify_f, randomizer, trunc, trunc_f, Chain};
 use crate::battle::{self, has_hp, has_type, types_of};
 use crate::dex::{self, MoveData, PHYSICAL, STATUS};
 use crate::handlers::abilities::{self, BoostId, StatUser};
@@ -509,14 +509,19 @@ fn before_roll(ctx: &Ctx, a_stats: &crate::input::Stats, t_stats: &crate::input:
 /// values (`after_randomizer`). An error here is the error the first roll would give (nothing before the ModifyDamage
 /// event can fail).
 pub struct RollPlan {
-    stab_mod: Option<f64>,
+    /// the same-type bonus as `modify_by` takes it (None: the move's type is '???')
+    stab: Option<i64>,
     modify_damage: Vec<(crate::events::Key, handlers::H)>,
     orders: Vec<Vec<usize>>,
+    /// the ModifyDamage event as modifiers, when every handler only chains them (all do but in a mistake of a later port)
+    chained: Option<Vec<i64>>,
+    burn: bool,
+    bypass_protect: bool,
 }
 
 fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
     let attacker = ctx.attacker;
-    let stab_mod = if ctx.mv.type_idx >= 0 {
+    let stab = if ctx.mv.type_idx >= 0 {
         let ty = dex::type_sym(ctx.mv.type_idx as usize);
         let stab = types_of(attacker, true, plant(22)).any(|t| t == ty);
         let s = if plant(9) {
@@ -527,13 +532,20 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
             1.0
         };
         // the ModifySTAB event (Adaptability, U7)
-        Some(abilities::modify_stab(ctx, s))
+        Some(modifier_f(abilities::modify_stab(ctx, s), 1.0))
     } else {
         None
     };
     let modify_damage = handlers::listeners(ctx, Ev::ModifyDamage)?;
     let orders = if modify_damage.is_empty() { Vec::new() } else { crate::events::handler_orders(&modify_damage)? };
-    Ok(RollPlan { stab_mod, modify_damage, orders })
+    let chained = if modify_damage.iter().all(|(_, h)| h.only_chains()) {
+        Some(crate::events::chain_modifiers(&modify_damage, &orders, |h, c| {
+            handlers::apply(ctx, Ev::ModifyDamage, h, 0, c);
+        }))
+    } else {
+        None
+    };
+    Ok(RollPlan { stab, modify_damage, orders, chained, burn: conditions::burn(ctx), bypass_protect: conditions::bypass_protect(ctx) })
 }
 
 /// modifyDamage's randomizer for each roll (0-15), then the rest of it, for one crit state. Nothing after the
@@ -558,8 +570,8 @@ fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i6
 fn randomized(plan: &RollPlan, before: i64, roll: u8) -> i64 {
     let mut d = before;
     if plant(10) {
-        if let Some(s) = plan.stab_mod {
-            d = modify_f(d, s, 1.0);
+        if let Some(s) = plan.stab {
+            d = modify_by(d, s);
         }
     }
     randomizer(d, if plant(1) && roll < 15 { roll + 1 } else { roll })
@@ -567,58 +579,49 @@ fn randomized(plan: &RollPlan, before: i64, roll: u8) -> i64 {
 
 /// modifyDamage after the randomizer.
 fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, type_mod: i64) -> Result<i64, String> {
-    let attacker = ctx.attacker;
-    let crit = ctx.crit;
     let crit_mult = if plant(3) { 2.0 } else { 1.5 };
-    let mut d = randomized as f64;
-    let stab_mod = plan.stab_mod;
-    if crit && plant(23) {
-        d = tr(d * crit_mult);
+    let mut d = randomized;
+    if ctx.crit && plant(23) {
+        d = trunc_f(d as f64 * crit_mult, 0);
     }
     if spread && plant(7) {
-        d = modify_f(d as i64, 0.75, 1.0) as f64;
+        d = modify_f(d, 0.75, 1.0);
     }
     if plant(28) {
-        d = weather_step(ctx, d as i64) as f64;
+        d = weather_step(ctx, d);
     }
-    let apply_type = |mut d: f64| -> f64 {
-        if type_mod > 0 {
-            for _ in 0..type_mod {
-                d *= 2.0;
-            }
-        }
-        if type_mod < 0 {
-            for _ in 0..(-type_mod) {
-                d = tr(d / 2.0);
-            }
-        }
-        d
-    };
+    // each step doubles the value, or halves it and truncates
+    let apply_type = |d: i64| if type_mod >= 0 { d << type_mod } else { trunc(d, 0) >> -type_mod };
     if plant(12) {
         d = apply_type(d);
     }
     if !plant(10) {
-        if let Some(s) = stab_mod {
-            d = modify_f(d as i64, s, 1.0) as f64;
+        if let Some(s) = plan.stab {
+            d = modify_by(d, s);
         }
     }
     if !plant(12) {
         d = apply_type(d);
     }
     // burn, then the ModifyDamage event, then the Champions bypassProtect reduction (conditions::bypass_protect)
-    d = conditions::burn(ctx, d as i64) as f64;
-    if plant(38) && battle::has_volatile(attacker, crate::input::ids::HELPINGHAND) {
-        d = modify_f(d as i64, 1.5, 1.0) as f64;
+    if plan.burn {
+        d = modify_f(d, 0.5, 1.0);
     }
-    d = crate::events::run_ordered(&plan.modify_damage, &plan.orders, d as i64,
-        |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))? as f64;
-    if conditions::bypass_protect(ctx) {
-        d = modify_f(d as i64, 0.25, 1.0) as f64;
+    if plant(38) && battle::has_volatile(ctx.attacker, crate::input::ids::HELPINGHAND) {
+        d = modify_f(d, 1.5, 1.0);
     }
-    if d == 0.0 && !plant(20) {
+    d = match &plan.chained {
+        Some(modifiers) => crate::events::apply_chained(modifiers, d)?,
+        None => crate::events::run_ordered(&plan.modify_damage, &plan.orders, d,
+            |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))?,
+    };
+    if plan.bypass_protect {
+        d = modify_f(d, 0.25, 1.0);
+    }
+    if d == 0 && !plant(20) {
         return Ok(1);
     }
-    Ok(trunc_f(d, 16))
+    Ok(trunc(d, 16))
 }
 
 fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {

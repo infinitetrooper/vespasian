@@ -496,15 +496,11 @@ pub fn try_hit_stopped_before(ctx: &Ctx, priority: i64) -> bool {
 }
 
 /// Burn in modifyDamage: `pokemon.status === 'brn' && move.category === 'Physical' && !pokemon.hasAbility('guts')`
-/// halves the damage, except Facade (gen >= 6).
-pub fn burn(ctx: &Ctx, damage: i64) -> i64 {
+/// halves the damage, except Facade (gen >= 6): whether it does.
+pub fn burn(ctx: &Ctx) -> bool {
     let physical = ctx.mv.category == PHYSICAL || plant(26);
-    if ctx.att_status == ids::BRN && physical && !battle::has_ability(ctx.attacker, ids::GUTS) && !plant(25) {
-        if ctx.mv.id != ids::FACADE {
-            return modify_f(damage, 0.5, 1.0);
-        }
-    }
-    damage
+    ctx.att_status == ids::BRN && physical && !battle::has_ability(ctx.attacker, ids::GUTS) && !plant(25)
+        && ctx.mv.id != ids::FACADE
 }
 
 /// Wonder Room in `calculateStat` / `getStat`: the stored Def and Sp. Def are swapped before anything else.

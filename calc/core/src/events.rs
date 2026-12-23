@@ -18,7 +18,7 @@
 //! value it is exact, and otherwise the fact is 'not computed' with the cause [C12] (Showdown's own result
 //! depends on a random draw or on a value the calculator does not have).
 
-use crate::arith::Chain;
+use crate::arith::{modify_by, Chain};
 
 /// What a handler returns (Showdown: undefined, or a value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +173,36 @@ pub fn run_numeric<H>(
 pub fn handler_orders<H>(handlers: &[(Key, H)]) -> Result<Vec<Vec<usize>>, String> {
     let keys: Vec<Key> = handlers.iter().map(|h| h.0).collect();
     orders(&keys).ok_or_else(|| CAUSE_TIE.to_string())
+}
+
+/// For handlers that only chain modifiers, whatever the value: the event's modifiers once every handler has run, one per
+/// order (equal ones once), so that they can be applied to many values (`apply_chained`).
+pub fn chain_modifiers<H>(handlers: &[(Key, H)], all: &[Vec<usize>], apply: impl Fn(&H, &mut Chain)) -> Vec<i64> {
+    let mut out = Vec::new();
+    if handlers.is_empty() {
+        out.push(Chain::new().modifier_4096());
+    }
+    for order in all {
+        let mut chain = Chain::new();
+        for &i in order {
+            apply(&handlers[i].1, &mut chain);
+        }
+        let m = chain.modifier_4096();
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// What run_ordered gives for a value (0 or more) and handlers with these `chain_modifiers`.
+#[inline]
+pub fn apply_chained(modifiers: &[i64], value: i64) -> Result<i64, String> {
+    let out = modify_by(value, modifiers[0]);
+    if modifiers[1..].iter().any(|&m| modify_by(value, m) != out) {
+        return Err(CAUSE_TIE.to_string());
+    }
+    Ok(out)
 }
 
 /// run_numeric with the orders already worked out (`handler_orders` of the same handlers; empty handlers need
