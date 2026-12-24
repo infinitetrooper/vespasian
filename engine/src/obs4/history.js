@@ -98,6 +98,12 @@ function tagsOf(parts, start) {
 	return tags;
 }
 
+/** The length of an effect that depends on whether its target still acts after it (plain data, so that an observer's
+ * state can be written as JSON: Observer4.snapshot). */
+function lengthOf(pending, acts) {
+	return acts ? pending.acts : pending.not;
+}
+
 function blankAction() {
 	return {kind: 'none', move: '', target: null, mega: false, damage: [], actor: null};
 }
@@ -468,7 +474,7 @@ class History {
 			for (const k of ['encore', 'disable', 'taunt']) {
 				const e = m[k];
 				if (e && e.pending) {
-					e.dur = e.pending(e.actedAfter);
+					e.dur = lengthOf(e.pending, e.actedAfter);
 					e.pending = null;
 				}
 			}
@@ -805,18 +811,18 @@ class History {
 		if (id === 'encore') {
 			// 3 turns, one more if its target does not act again this turn (Champions' Encore, queue.willMove)
 			m.encore = {move: m.lastMove, elapsed: 0, dur: 4, actedAfter: false,
-				pending: willAct => (willAct ? 3 : 4)};
+				pending: {acts: 3, not: 4}};
 		} else if (id === 'disable') {
 			// 5 turns, one fewer if its target still acts this turn or is the Pokémon moving now (Cursed Body)
 			const moving = this.ctx && this.ctx.key === key;
 			const mv = DEX.moves.get(parts[3] || '');
 			m.disable = {move: parts[3] ? (mv.exists ? mv.id : toID(parts[3])) : '', elapsed: 0, dur: moving ? 4 : 5,
-				actedAfter: false, pending: moving ? null : willAct => (willAct ? 4 : 5)};
+				actedAfter: false, pending: moving ? null : {acts: 4, not: 5}};
 		} else if (id === 'taunt') {
 			// 3 turns, one more if its target was on the field before this turn and does not act again this turn
 			const old = m.activeTurns > 0;
 			m.taunt = {elapsed: 0, dur: old ? 4 : 3, actedAfter: false,
-				pending: willAct => (old && !willAct ? 4 : 3)};
+				pending: {acts: 3, not: old ? 4 : 3}};
 		} else if (id === 'confusion' && tags.fatigue) {
 			m.rampage = null;
 		}
@@ -920,7 +926,7 @@ class History {
 			// of the turn that is whether it acted after the effect started; in a decision in the middle of the turn
 			// (after U-turn, say) a target on the field since the turn began that has not acted yet still will
 			const willAct = e.actedAfter || (!!this.turn && !m.actedThisTurn && m.activeTurns > 0);
-			const dur = e.pending ? e.pending(willAct) : e.dur;
+			const dur = e.pending ? lengthOf(e.pending, willAct) : e.dur;
 			return Math.max(0, dur - e.elapsed);
 		};
 		const item = this.itemNow(m);
