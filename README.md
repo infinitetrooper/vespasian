@@ -94,4 +94,9 @@ Showdown is pinned to one version, because the calculator was checked against ex
 The code is under the [MIT licence](LICENSE). Vespasian would not exist without Pokémon Showdown and Smogon's usage
 statistics. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists everything it builds on.
 
-This is an unofficial fan project. It is not affiliated with or endorsed by Nintendo, Creatures Inc., GAME FREAK inc., Smogon or Pokémon Showdown.
+### Pokémon trademarks
+
+Pokémon, Pokémon character names and related marks belong to Nintendo, Creatures Inc. and GAME FREAK inc. This is an
+unofficial, non-commercial fan project for research and learning. It is not affiliated with or endorsed by them, The Pokémon
+Company, Smogon or Pokémon Showdown. This repository contains no Pokémon artwork, music or game files, and the MIT licence
+covers only this project's own code.
