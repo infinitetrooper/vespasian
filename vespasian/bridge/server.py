@@ -19,7 +19,7 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
     batch_policy(msgs) -> list of indices, one per decide frame; called once per loop pass with every
         decide frame that has arrived (many games share one call). An answer of None holds its frame: it is not
         answered or counted now and is offered again on the next pass, before the frames that arrive meanwhile
-        (self.held counts these; a frame whose worker is gone is dropped)
+        (self.held counts these; a frame whose worker is gone or whose game has ended is dropped)
     scheduler.next_game(worker) -> game spec or None; spec {g, seed, teams: {p1, p2} (packed), players:
         {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; each worker
         keeps up to G games in flight; None means "nothing to start now" (asked again on the next pass)
@@ -565,6 +565,8 @@ class BridgeServer:
                 slot.games_finished += 1
             if self.mode == "match":
                 slot.issued.discard(str(m["g"]))
+                # a frame of this game that is still held has no game to answer
+                self._decides = [(c, d) for c, d in self._decides if c is not conn or d["g"] != m["g"]]
                 self.scheduler.on_end(m)
         elif t == "stats":
             slot.last_stats = m

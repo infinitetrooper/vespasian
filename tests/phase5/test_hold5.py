@@ -263,6 +263,23 @@ def test_the_bridge_drops_a_held_frame_whose_worker_is_gone():
     assert p.seen[1] == [1] and _sent(c) == [(1, 3)] and not gone.out
 
 
+def test_the_bridge_drops_a_held_frame_whose_game_has_ended():
+    """A game can end while one player's row is held: the engine fails on the other player's answer, or the worker gives
+    the game up as lost. The actor has forgotten that game, so its frame must not be offered again."""
+    p = _Policy()
+    s, c = _bridge(p), _conn()
+    ended = []
+    s.scheduler.on_end = lambda m: ended.append(m["g"])
+    c.slot = s.slots[0]
+    s._decides = [(c, {"w": 0, "g": g, "s": "p1", "q": q}) for q, g in ((1, "a"), (2, "b"))]
+    p.script = [[None, None], [3]]
+    s._answer_batch()
+    s._handle(c, {"t": "end", "w": 0, "g": "a", "reason": "crash", "result": None})
+    assert ended == ["a"] and [m["g"] for _, m in s._decides] == ["b"]
+    s._answer_batch()
+    assert p.seen[1] == [2] and _sent(c) == [(2, 3)]
+
+
 @pytest.mark.parametrize("options", [{"hold_rows": 6, "hold_ms": 80.0}, {"min_rows": 12, "min_ms": 30.0}])
 def test_real_games_finish_with_holding_on_and_a_killed_worker(options):
     """Real self-play: every decision answered exactly once (the trajectory builder and the engine refuse anything else),
