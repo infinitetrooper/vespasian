@@ -31,7 +31,7 @@ use crate::battle::{self, has_pseudo_weather, has_side_condition, has_type, has_
 use crate::damage::Ctx;
 use crate::dex::{self, move_flags, PHYSICAL, SPECIAL, STATUS};
 use crate::events::{Key, Ret, SUB_FIELD, SUB_SIDE, SUB_VOLATILE};
-use crate::input::{self, ids, Mon, Sym};
+use crate::input::{self, ids, opt_sym, ty, type_idx, Mon, Sym};
 use crate::planted::on as plant;
 
 const MOVES: &str = "data/moves.ts";
@@ -127,13 +127,9 @@ pub enum C {
     DeltaStream,
 }
 
-fn ty(name: &str) -> Sym {
-    input::sym_of(name).unwrap_or_else(|| panic!("type {} is in the dictionary", name))
-}
-
-/// The ActiveMove's type is `name`.
-fn move_is(ctx: &Ctx, name: &str) -> bool {
-    ctx.mv.type_idx >= 0 && dex::TYPE_NAMES[ctx.mv.type_idx as usize] == name
+/// The ActiveMove's type is the one with this type chart index (`type_idx!`).
+fn move_is(ctx: &Ctx, type_idx: i32) -> bool {
+    ctx.mv.type_idx == type_idx
 }
 
 /// `pokemon.isGrounded()` for the attacker (no Mold Breaker for itself) or another Pokémon (the move's
@@ -257,51 +253,51 @@ pub fn apply(ctx: &Ctx, ev: Ev, c: &C, relay: i64, chain: &mut Chain) -> Ret {
             Ret::Same
         }
         C::Charge => {
-            if move_is(ctx, "Electric") {
+            if move_is(ctx, type_idx!("Electric")) {
                 chain.chain_f(2.0, 1.0);
             }
             Ret::Same
         }
         C::ElectricTerrain => {
-            if move_is(ctx, "Electric") && grounded(ctx, a, true) && !is_semi_invulnerable(a) {
+            if move_is(ctx, type_idx!("Electric")) && grounded(ctx, a, true) && !is_semi_invulnerable(a) {
                 terrain_boost(chain);
             }
             Ret::Same
         }
         C::GrassyTerrain => {
             let weakened = [ids::EARTHQUAKE, ids::BULLDOZE].contains(&ctx.mv.id)
-                || battle::opt_sym("magnitude").map_or(false, |m| m == ctx.mv.id);
+                || opt_sym!("magnitude").map_or(false, |m| m == ctx.mv.id);
             if weakened && grounded(ctx, t, false) && !is_semi_invulnerable(t) && !plant(35) {
                 chain.chain_f(0.5, 1.0);
                 return Ret::Same;
             }
-            if move_is(ctx, "Grass") && grounded(ctx, a, true) {
+            if move_is(ctx, type_idx!("Grass")) && grounded(ctx, a, true) {
                 terrain_boost(chain);
             }
             Ret::Same
         }
         C::MistyTerrain => {
-            if move_is(ctx, "Dragon") && grounded(ctx, t, false) && !is_semi_invulnerable(t) && !plant(36) {
+            if move_is(ctx, type_idx!("Dragon")) && grounded(ctx, t, false) && !is_semi_invulnerable(t) && !plant(36) {
                 chain.chain_f(0.5, 1.0);
             }
             Ret::Same
         }
         C::PsychicTerrain => {
-            if move_is(ctx, "Psychic") && grounded(ctx, a, true) && !is_semi_invulnerable(a) {
+            if move_is(ctx, type_idx!("Psychic")) && grounded(ctx, a, true) && !is_semi_invulnerable(a) {
                 terrain_boost(chain);
             }
             Ret::Same
         }
         C::Sandstorm => {
             // onModifySpD(spd, pokemon): the event's target (the defender)
-            let rock = ty("Rock");
+            let rock = ty!("Rock");
             if has_type(t, rock) && battle::mon_effective_weather(ctx.input, t, Some(a)) == ids::SANDSTORM {
                 return Ret::Value(modify_f(relay, 1.5, 1.0));
             }
             Ret::Same
         }
         C::Snowscape => {
-            let ice = ty("Ice");
+            let ice = ty!("Ice");
             let holder = if plant(30) { a } else { t };
             if has_type(holder, ice) && battle::mon_effective_weather(ctx.input, holder, Some(a)) == ids::SNOWSCAPE {
                 return Ret::Value(modify_f(relay, 1.5, 1.0));
@@ -340,7 +336,7 @@ pub fn apply(ctx: &Ctx, ev: Ev, c: &C, relay: i64, chain: &mut Chain) -> Ret {
         }
         C::DeltaStream => {
             if let Ev::Effectiveness(type_name) = ev {
-                if ctx.mv.category != STATUS && type_name == ty("Flying") && relay > 0 {
+                if ctx.mv.category != STATUS && type_name == ty!("Flying") && relay > 0 {
                     return Ret::Value(0);
                 }
             }
@@ -370,29 +366,29 @@ pub fn weather_modify_damage(ctx: &Ctx, damage: i64) -> i64 {
     let (boost, weaken) = if plant(27) { (0.5, 1.5) } else { (1.5, 0.5) };
     if w == ids::RAINDANCE {
         if def_weather() == ids::RAINDANCE {
-            if move_is(ctx, "Water") {
+            if move_is(ctx, type_idx!("Water")) {
                 chain.chain_f(boost, 1.0);
-            } else if move_is(ctx, "Fire") {
+            } else if move_is(ctx, type_idx!("Fire")) {
                 chain.chain_f(weaken, 1.0);
             }
         }
     } else if w == ids::SUNNYDAY {
-        let hydrosteam = battle::opt_sym("hydrosteam").map_or(false, |h| h == ctx.mv.id);
+        let hydrosteam = opt_sym!("hydrosteam").map_or(false, |h| h == ctx.mv.id);
         if hydrosteam && battle::mon_effective_weather(ctx.input, a, Some(a)) == ids::SUNNYDAY {
             chain.chain_f(1.5, 1.0);
         } else if def_weather() == ids::SUNNYDAY {
-            if move_is(ctx, "Fire") {
+            if move_is(ctx, type_idx!("Fire")) {
                 chain.chain_f(boost, 1.0);
-            } else if move_is(ctx, "Water") {
+            } else if move_is(ctx, type_idx!("Water")) {
                 chain.chain_f(weaken, 1.0);
             }
         }
     } else if w == ids::PRIMORDIALSEA {
-        if def_weather() == ids::PRIMORDIALSEA && move_is(ctx, "Water") {
+        if def_weather() == ids::PRIMORDIALSEA && move_is(ctx, type_idx!("Water")) {
             chain.chain_f(1.5, 1.0);
         }
     } else if w == ids::DESOLATELAND {
-        if def_weather() == ids::DESOLATELAND && move_is(ctx, "Fire") {
+        if def_weather() == ids::DESOLATELAND && move_is(ctx, type_idx!("Fire")) {
             chain.chain_f(1.5, 1.0);
         }
     }
@@ -496,15 +492,11 @@ pub fn try_hit_stopped_before(ctx: &Ctx, priority: i64) -> bool {
 }
 
 /// Burn in modifyDamage: `pokemon.status === 'brn' && move.category === 'Physical' && !pokemon.hasAbility('guts')`
-/// halves the damage, except Facade (gen >= 6).
-pub fn burn(ctx: &Ctx, damage: i64) -> i64 {
+/// halves the damage, except Facade (gen >= 6): whether it does.
+pub fn burn(ctx: &Ctx) -> bool {
     let physical = ctx.mv.category == PHYSICAL || plant(26);
-    if ctx.att_status == ids::BRN && physical && !battle::has_ability(ctx.attacker, ids::GUTS) && !plant(25) {
-        if ctx.mv.id != ids::FACADE {
-            return modify_f(damage, 0.5, 1.0);
-        }
-    }
-    damage
+    ctx.att_status == ids::BRN && physical && !battle::has_ability(ctx.attacker, ids::GUTS) && !plant(25)
+        && ctx.mv.id != ids::FACADE
 }
 
 /// Wonder Room in `calculateStat` / `getStat`: the stored Def and Sp. Def are swapped before anything else.

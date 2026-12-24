@@ -55,6 +55,14 @@ For training games the opponent-prediction arrays are added afterwards from the 
 the same round (Encoder.opp_part), and full frames are dropped once their round is over, so memory stays
 small. Every model output is checked for NaN or infinity (2.7a); a bad row is answered uniformly at random,
 counted, and its game is not trained on.
+
+Holding rows for larger batches (off by default; decisions.md "Move chooser speed work"): Actor(..., options={...}) may
+name hold_rows / hold_ms (a past version's rows wait until that version has hold_rows of them or its oldest has waited
+hold_ms) and min_rows / min_ms (every row waits until min_rows are there or the oldest has waited min_ms). The answer to a
+held frame is None: the bridge offers the same frame again on its next pass, before newer ones. Only rows of training
+games of a program that still issues games ever wait; evaluation and hold-out games and a program that is draining
+(pause()) never do. Nothing of a forward pass is kept for a held row, only its decoded position: it is computed, sampled
+and recorded once, by the weights loaded when it is answered.
 """
 from __future__ import annotations
 
@@ -76,6 +84,7 @@ from vespasian.selfplay.trajectory import FINISH_REASONS, TrajectoryBuilder, rew
 SAMPLING_TAGS = ("learner_train", "snapshot", "eval", "top_choice")
 _SLIM = ("t", "g", "s", "q", "rq", "kind", "actions", "n")
 PAD_ROWS = 32
+_HELD = "_held"          # on a held frame: (its decoded position, when it first came)
 
 
 @dataclasses.dataclass
@@ -127,8 +136,57 @@ def subseed(seed: int, *names) -> int:
     return int.from_bytes(h[:4], "little")
 
 
+_COUNTS, _TIMES = ("hold_rows", "min_rows"), ("hold_ms", "min_ms")
+
+
+def check_options(options: dict | None) -> dict:
+    """Actor's options, checked: {"inference", "vector": bool, "hold_rows", "min_rows": int, "hold_ms", "min_ms":
+    milliseconds}. A count needs its time limit and the other way round: a row must never wait for ever."""
+    out = dict(options or {})
+    unknown = sorted(set(out) - set(option_defaults()))
+    if unknown:
+        raise ValueError(f"unknown actor options {unknown} (known: {sorted(option_defaults())})")
+    for k, v in out.items():
+        if k in _COUNTS + _TIMES:
+            whole = isinstance(v, int) or (k in _TIMES and isinstance(v, float))
+            if isinstance(v, bool) or not whole or not 0 <= v < math.inf:
+                raise ValueError(f"actor option {k} must be a {'whole ' if k in _COUNTS else ''}number of 0 or more, "
+                                 f"got {v!r}")
+        elif not isinstance(v, bool):
+            raise ValueError(f"actor option {k} must be true or false, got {v!r}")
+    for count, ms in zip(_COUNTS, _TIMES):
+        if bool(out.get(count)) != bool(out.get(ms)):
+            raise ValueError(f"actor options {count} and {ms} go together (0 and 0 = off), got {out.get(count, 0)!r} "
+                             f"and {out.get(ms, 0)!r}")
+    if out.get("hold_rows") and out.get("min_rows"):
+        raise ValueError("actor options hold_rows and min_rows are two ways to batch: use one (a past version's row held "
+                         "past min_ms would let every row go at once)")
+    return out
+
+
+def option_defaults() -> dict:
+    return {k: getattr(Actor, k) for k in ("inference", "vector") + _COUNTS + _TIMES}
+
+
 class Actor:
-    def __init__(self, encoder, device, seed: int):
+    # Switch (default on; decisions.md "Move chooser speed work"): the forward pass runs in torch.inference_mode(), which
+    # skips the bookkeeping torch.no_grad() still does; the same numbers. Nothing after it needs a gradient or writes
+    # into its outputs: they are read into new tensors and Python numbers below.
+    inference = True
+    # Switch (default on): a batch's log-probs, entropies and values are read with one tensor operation each instead of
+    # one row at a time. The sampling before it is untouched. The entropy's sum runs in another order, so its last
+    # float64 bit may differ; the ring holds float32.
+    vector = True
+    # Holding rows (see the module docstring); 0 = never, the default.
+    hold_rows = 0
+    hold_ms = 0.0
+    min_rows = 0
+    min_ms = 0.0
+    clock = staticmethod(time.monotonic)
+
+    def __init__(self, encoder, device, seed: int, options: dict | None = None):
+        for k, v in check_options(options).items():
+            setattr(self, k, v)
         self.enc = encoder
         self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
         self.device = torch.device(device)
@@ -139,7 +197,10 @@ class Actor:
         self.program = None
         self.sampling = {t: set() for t in SAMPLING_TAGS}
         self.c = {"decisions": 0, "forward_passes": 0, "rows_nonfinite": 0, "encode_errors": 0,
-                  "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0}
+                  "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0,
+                  # held frames, counted once per pass they wait; past versions' rows let go by count and by time
+                  "held": 0, "released_full": 0, "released_late": 0}
+        self.passes: dict[str, list] = {}         # model key -> [forward passes, rows computed]
         self._n = 0
 
     # ---- models
@@ -196,8 +257,38 @@ class Actor:
         G.program.on_end(G, msg)
 
     # ---- batch policy
+    @staticmethod
+    def _may_wait(G: _Game) -> bool:
+        """Only a training game's rows may wait, and only while its program issues games (never while it drains)."""
+        return G.meta.get("purpose") == "train" and bool(getattr(G.program, "active", False))
+
+    def _hold(self, groups: dict) -> dict:
+        """Holding on: the rows to compute now, by model; the others wait (their position and the time they first came
+        stay on the frame)."""
+        now = self.clock()
+        waited = {}
+        for key, rows in groups.items():
+            waited[key] = 1000.0 * (now - min(r[1].setdefault(_HELD, (r[4], now))[1] for r in rows))
+        wait = set()
+        if (self.min_rows and sum(map(len, groups.values())) < self.min_rows and max(waited.values()) < self.min_ms
+                and all(self._may_wait(r[2]) for rows in groups.values() for r in rows)):
+            wait = set(groups)
+        elif self.hold_rows:
+            for key, rows in groups.items():
+                if not all(r[3].tag == "snapshot" and self._may_wait(r[2]) for r in rows):
+                    continue
+                if len(rows) >= self.hold_rows:
+                    self.c["released_full"] += len(rows)
+                elif waited[key] >= self.hold_ms:
+                    self.c["released_late"] += len(rows)
+                else:
+                    wait.add(key)
+        self.c["held"] += sum(len(groups[k]) for k in wait)
+        return {k: rows for k, rows in groups.items() if k not in wait}
+
     def __call__(self, msgs):
-        answers = [0] * len(msgs)
+        """The index to answer for every decide frame, or None for a frame that is held (holding on only)."""
+        answers = [None] * len(msgs)
         groups: dict[str, list] = defaultdict(list)
         t0 = time.perf_counter()
         for i, m in enumerate(msgs):
@@ -206,6 +297,9 @@ class Actor:
             if ("enc" in m) != self.arrays:
                 raise RuntimeError(f"game {m['g']}: a {'Rust-encoded' if 'enc' in m else 'observation'} decide frame "
                                    f"reached an actor whose encoder reads {'arrays' if self.arrays else 'observations'}")
+            if _HELD in m:                       # offered again: decoded when it first came
+                groups[role.model].append((i, m, G, role, m[_HELD][0]))
+                continue
             n = n_options(m)
             try:
                 pos = self.enc.position(m) if self.arrays else self.enc.encode(m["obs"], m["opts"], None)
@@ -218,15 +312,20 @@ class Actor:
             groups[role.model].append((i, m, G, role, pos))
         self.c["encode_s"] += time.perf_counter() - t0
         t1 = time.perf_counter()
+        if groups and (self.hold_rows or self.min_rows):
+            groups = self._hold(groups)
         for key, rows in groups.items():
             model = self.models[key]
             batch, mask = self._batch([r[4] for r in rows])
             if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
                 batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
-            with torch.no_grad():
+            with torch.inference_mode() if self.inference else torch.no_grad():
                 out = model(batch, predict=False)
             self.c["forward_passes"] += 1
             nr = len(rows)
+            done = self.passes.setdefault(key, [0, 0])
+            done[0] += 1
+            done[1] += nr
             logits = out.logits.detach()[:nr, :mask.shape[1]].float().cpu()
             value = out.value.detach()[:nr].float().cpu()
             # 2.7a: every legal option's score and the win chance must be finite
@@ -239,12 +338,19 @@ class Actor:
                 idx = [j for j, md in enumerate(modes) if md == mode and bool(ok[j])]
                 if idx:
                     acts[idx] = choose(probs[idx], mode, self.gen)
+            if self.vector:
+                # columns past a row's options hold exactly 0 (full_probs), and xlogy(0, 0) = 0
+                good, act = ok.tolist(), acts.tolist()
+                logps = torch.log(probs.gather(1, acts.unsqueeze(1)).squeeze(1)).tolist()
+                ents, vals = (-torch.xlogy(probs, probs).sum(-1)).tolist(), value.tolist()
             for j, (i, m, G, role, pos) in enumerate(rows):
                 n = n_options(m)
-                if not bool(ok[j]):
+                if not (good[j] if self.vector else bool(ok[j])):
                     self.c["rows_nonfinite"] += 1
                     G.tainted += 1
                     a, lp, v, ent = self.rng.randrange(n), -math.log(n), 0.5, math.log(n)
+                elif self.vector:
+                    a, lp, v, ent = act[j], logps[j], vals[j], ents[j]
                 else:
                     p = probs[j, :n]
                     a = int(acts[j])
@@ -255,7 +361,7 @@ class Actor:
                 answers[i] = a
                 self._record(G, m, role, pos, a, lp, v, ent)
         self.c["infer_s"] += time.perf_counter() - t1
-        self.c["decisions"] += len(msgs)
+        self.c["decisions"] += sum(a is not None for a in answers)
         return answers
 
     def _batch(self, positions):

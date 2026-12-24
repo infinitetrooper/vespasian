@@ -75,7 +75,8 @@ def _code(rd: Path) -> str | None:
         return str(e)
     if rec is None:
         return None
-    return f"pinned copy of commit {rec['commit'][:12]}" + ("" if (rd / pin.CODE).is_dir() else "; the copy is missing")
+    moved = f", moved from {rec['earlier'][-1]['commit'][:12]}" if rec["earlier"] else ""
+    return f"pinned copy of commit {rec['commit'][:12]}{moved}" + ("" if (rd / pin.CODE).is_dir() else "; the copy is missing")
 
 
 def status(run_dir, now=time.time) -> dict:

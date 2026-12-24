@@ -17,7 +17,9 @@ worktree: it needs no branch, and it is deleted with the run folder.
     check(run_dir, code, want) asks the copy itself whether it can run this run's configuration
     update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix), or pins one that
                                was launched without a pin; refused when it would change the run's configuration hash
-                               (settings and lock files)
+                               (settings and lock files). The record keeps naming the folder the run was launched from.
+                               ops.switch moves a run whose calculator build changes, which this refuses; its undo still
+                               works after an update
     commit(root), project_root(root)    of the code at root: the pin's when root is a copy, else git's and root
 
     python -m vespasian.ops.pin update RUN_DIR
@@ -35,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -45,11 +48,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "vespasian-pin/1"
+SWITCHING = "vespasian-switch/1"        # pin.json while ops.switch moves the run: nothing starts, in any version of this file
 CODE = "code"
 RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
 ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
+FINDER = ".DS_Store"                    # the Finder writes one into any folder someone opens in it: never part of the code
 RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run")
 
 _LOAD_ADDONS_JS = """
@@ -73,6 +78,8 @@ def record(run_dir) -> dict | None:
         return None
     except (OSError, ValueError) as e:
         raise PinError(f"{p}: unreadable ({e})") from None
+    if isinstance(rec, dict) and rec.get("format") == SWITCHING:
+        raise PinError(rec["why"])
     if not isinstance(rec, dict) or rec.get("format") != FORMAT:
         raise PinError(f"{p}: not a pin of this format ({FORMAT})")
     return rec
@@ -114,6 +121,8 @@ def _tree_sha256(code: Path) -> str:
     for d, dirs, files in os.walk(code):
         dirs[:] = [x for x in dirs if x not in NOT_CODE]
         for name in files:
+            if name == FINDER:
+                continue
             p = Path(d) / name
             data = os.readlink(p).encode() if p.is_symlink() else p.read_bytes()
             lines.append(f"{p.relative_to(code).as_posix()}\t{hashlib.sha256(data).hexdigest()}\n")
@@ -123,6 +132,23 @@ def _tree_sha256(code: Path) -> str:
 def changed(run_dir) -> bool:
     """Whether the copy's code or add-ons differ from what was launched."""
     return _tree_sha256(Path(run_dir) / CODE) != record(run_dir)["tree_sha256"]
+
+
+def finder_note(run_dir) -> str:
+    """"" or what to do about the Finder's files in the copy, when the copy's own version of this file takes them for a change
+    of the code (it did until 2026-12-24) and so will not start the run."""
+    code = Path(run_dir).resolve() / CODE
+    try:
+        if "DS_Store" in (code / "vespasian/ops/pin.py").read_text():
+            return ""
+    except OSError:
+        return ""
+    n = 0
+    for _, dirs, files in os.walk(code):
+        dirs[:] = [x for x in dirs if x not in NOT_CODE]
+        n += FINDER in files
+    return "" if not n else (f"the Finder left {n} {FINDER} file(s) in the run's code. They change nothing, but the run's own older code takes "
+                             f"them for a change and refuses to start; remove them:  find {shlex.quote(str(code))} -name {FINDER} -delete")
 
 
 # ---------------------------------------------------------------------------------------------- running from the copy
@@ -220,8 +246,11 @@ def _own_python(root: Path, code: Path) -> None:
                            for x in cfg.read_text().splitlines(keepends=True)))
 
 
-def _build(root: Path, code: Path) -> dict:
-    """The copy at `code`, and its record (not written)."""
+def _build(root: Path, code: Path, old: dict | None = None) -> dict:
+    """The copy at `code`, and its record (not written). `old`: the pin it follows. The run stays the project folder's it
+    was launched from: its records may name files relative to that one, and the disk limits measure it. A run that ops.switch
+    moved keeps the way back ("switch" names the snapshot): an update cannot change a setting, so the calculator is still the
+    one it was switched to, and `undo` compares the settings, the snapshot and the newest save itself before it moves anything."""
     why = problems(root)
     if why:
         raise PinError("; ".join(why))
@@ -236,8 +265,10 @@ def _build(root: Path, code: Path) -> dict:
         _copy(root / rel, code / rel)
     _own_links(root, code)
     _own_python(root, code)
-    return {"format": FORMAT, "commit": head, "project_root": str(root), "created": time.time(),
-            "tree_sha256": _tree_sha256(code), "earlier": []}
+    return {"format": FORMAT, "commit": head, "project_root": old["project_root"] if old else str(root),
+            "created": time.time(), "tree_sha256": _tree_sha256(code),
+            "earlier": [*old["earlier"], {k: old[k] for k in ("commit", "created")}] if old else [],
+            **({"switch": old["switch"]} if old and old.get("switch") else {})}
 
 
 def _write_record(run_dir: Path, rec: dict) -> None:
@@ -327,13 +358,11 @@ def update(run_dir, root=ROOT) -> dict:
     for d in (new, gone):
         shutil.rmtree(d, ignore_errors=True)
     try:
-        rec = _build(Path(root).resolve(), new)
+        rec = _build(Path(root).resolve(), new, old)
         check(run_dir, new, _run_hash(run_dir))
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    if old:
-        rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
     if code.exists():
         code.rename(gone)
     new.rename(code)

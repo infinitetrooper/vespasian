@@ -88,14 +88,14 @@ pub fn damage(input: Int32Array, strings: Vec<String>, request: Int32Array) -> R
     };
     Ok(DamageResult {
         kind: out.kind_str().to_string(),
-        rolls: if listed { Some(out.rolls) } else { None },
-        crit_rolls: if listed { Some(out.crit_rolls) } else { None },
+        rolls: if listed { Some(out.rolls.to_vec()) } else { None },
+        crit_rolls: if listed { Some(out.crit_rolls.to_vec()) } else { None },
         type_mod: out.type_mod,
         accuracy_kind: accuracy_kind.to_string(),
         accuracy,
         not_computed: out.not_computed,
-        dealt: if listed && !out.dealt.is_empty() { Some(out.dealt) } else { None },
-        crit_dealt: if listed && !out.crit_dealt.is_empty() { Some(out.crit_dealt) } else { None },
+        dealt: if listed && !out.dealt.is_empty() { Some(out.dealt.to_vec()) } else { None },
+        crit_dealt: if listed && !out.crit_dealt.is_empty() { Some(out.crit_dealt.to_vec()) } else { None },
     })
 }
 
@@ -155,8 +155,29 @@ pub fn spread_stats(species: String, nature: String, sp: Vec<i32>) -> Option<Vec
 #[napi]
 pub fn speeds_guesses(input: Int32Array, strings: Vec<String>, side: u32, index: u32, stats: Vec<i32>) -> Result<String> {
     vespasian_calc::hidden::speeds_guesses_packed(&input, &strings, side as usize, index as usize, &stats)
-        .map(|v| vespasian_calc::json_text(&v))
         .map_err(|e| Error::from_reason(e.to_string()))
+}
+
+/// Which remaining buckets keep a member consistent with one observed move order
+/// (vespasian_calc::hidden::narrow_order_packed): [the number of distinct Speeds asked, then 1 or 0 per remaining bucket].
+/// slots = [hidden side, hidden position, my side, my position] (side 0 = p1), hiddenIndex = the hidden Pokémon's sheet
+/// index, lens = the number of members of each bucket of its row, stats = 6 numbers per member.
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn narrow_order(input: Int32Array, strings: Vec<String>, slots: Vec<u32>, hidden_index: u32, hidden_move: String,
+    my_move: String, hidden_first: bool, lens: Uint32Array, stats: Int32Array, remaining: Vec<u32>) -> Result<Vec<u32>> {
+    let &[hs, hp, ms, mp] = slots.as_slice() else { return Err(Error::from_reason("narrow_order: slots needs 4 numbers")) };
+    let seen = vespasian_calc::hidden::SeenOrder {
+        hidden_slot: (hs as usize, hp as usize),
+        hidden_move: &hidden_move,
+        hidden_index: hidden_index as usize,
+        my_slot: (ms as usize, mp as usize),
+        my_move: &my_move,
+        hidden_first,
+    };
+    let (speeds, kept) = vespasian_calc::hidden::narrow_order_packed(&input, &strings, &seen, &lens, &stats, &remaining)
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+    Ok(std::iter::once(speeds).chain(kept.into_iter().map(u32::from)).collect())
 }
 
 /// (U12, check 3.7) Switches the cost counters on or off (they only read the clock; values never change).

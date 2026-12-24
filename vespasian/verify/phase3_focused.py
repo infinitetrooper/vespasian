@@ -1,10 +1,14 @@
-"""The focused re-check of the calculator build with the two fixes of 2026-12-22, and the manifest written from it (user
-decision, decisions.md "Four approvals after the overnight run"; the rule and the marks: vespasian/calc/focused.py).
+"""The focused re-checks of a new calculator build, and the manifest written from one (the rules and the marks:
+vespasian/calc/focused.py). --basis names which; it goes before the command:
+    fixes   the two fixes of 2026-12-22 (user decision, decisions.md "Four approvals after the overnight run"); used up
+    speed   the faster calculator of 2026-12-23, waiting for the user's approval
 
-    python -m vespasian.verify.phase3_focused run [--only id,id]
+    python -m vespasian.verify.phase3_focused --basis B run [--only id,id] [--old-addon FILE] [--jobs N]
         runs the approved checks but 4.20 on the current build (both addons built, neither stale). Every run is a new
         attempt in DIR/attempts.json, entered before it starts with its seed; its evidence is DIR/<id>-<n>.json. Fresh seeds,
         registered before use, refused if any register or attempt holds them.
+        speed: --old-addon (or VESPASIAN_OLD_ADDON) is the add-on of the build it replaces, for this machine; that build's
+        tree is exported fresh from git. --jobs: how many processes at once (2)
     python -m vespasian.verify.phase3_focused take-4.20 [--from runs/phase-4]
         enters every formal 4.20 attempt of `python -m vespasian.verify phase-4 --only 4.20` run in this checkout
         (attempts.json, and a call that never finished) and the last one's full row, each under the build Phase 4 recorded
@@ -15,9 +19,11 @@ decision, decisions.md "Four approvals after the overnight run"; the rule and th
     python -m vespasian.verify.phase3_focused write-manifest  writes calc/manifest.json from DIR/record.json, or refuses (exit 2)
     python -m vespasian.verify.phase3_focused bot-tests       right after it: the 3.8 bot tests, which need the manifest to
         name this build -> DIR/bot-tests.json
-    python -m vespasian.verify.phase3_focused pins [--write]  the live pins of the old build -> the manifest's build; refused
-        until bot-tests passed on it
-    DIR: docs/verification/phase-3-focused-recheck-2026-12-22 (committed: the manifest names these files)
+    python -m vespasian.verify.phase3_focused pins [--write]  the live pins of the old build -> the manifest's build, and
+        config/final-run-config.hash.json made again (the configuration names the build, so its hash changes); refused until
+        bot-tests passed on it
+    DIR: docs/verification/phase-3-focused-recheck-2026-12-22 (fixes), phase-3-speed-recheck-2026-12-24 (speed); committed: the
+        manifest names these files
 
 LIVE_PINS are the places that must name the approved build now. Left alone on purpose, as records of past results: the
 rows of docs/decisions.md, docs/verification/phase-3*, vespasian/verify/phase3_combine.py (formal-r6's build).
@@ -30,11 +36,14 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from vespasian.calc import focused
@@ -46,6 +55,8 @@ from vespasian.verify import phase3 as p3
 
 ROOT = p3.ROOT
 DIR = ROOT / "docs" / "verification" / "phase-3-focused-recheck-2026-12-22"
+BASES = {"fixes": (focused.BASIS, DIR),
+         "speed": (focused.SPEED_BASIS, ROOT / "docs" / "verification" / "phase-3-speed-recheck-2026-12-24")}
 SHOT, CHARGED = "engine/src/harness/electroshot_check.js", "engine/src/harness/charged_check.js"
 # (script, arguments); a control stops at 300 hits of the fixed case, which the planted error gets wrong
 GAMES = {
@@ -56,6 +67,42 @@ GAMES = {
     "charged-given": (CHARGED, ["--arm", "given", "--hits", "2000", "--each", str(focused.EACH_MOVE)]),
     "charged-given-control": (CHARGED, ["--arm", "given", "--hits", "300", "--plant", "829"]),
 }
+# the speed re-check's checks: name -> (script, arguments); every part gets a seed made from the check's by its name
+SPEED, SPEED_GAMES = "engine/src/harness/speed_recheck.js", "engine/src/harness/speed_games.js"
+
+
+def _sit(topic: str, n: int, *more) -> tuple:
+    return SPEED, ["--part", "situations", "--topic", topic, "--n", str(n), *more]
+
+
+def _play(source: str, games: int, *more) -> tuple:
+    return SPEED_GAMES, ["--source", source, "--games", str(games), *more]
+
+
+PREFER = ("--bots", "prefer")
+OLDNEW = {
+    "oldnew-legal": {
+        "sweepSpecies": _sit("sweepSpecies", 3312), "sweepAbilities": _sit("sweepAbilities", 2280),
+        "sweepItems": _sit("sweepItems", 1068), "sweepMoves": _sit("sweepMoves", 1560),
+        "hpreads": _sit("hpreads", 6000), "damagestep": _sit("damagestep", 6000), "modifiers": _sit("modifiers", 4000),
+        "mirror": _sit("mirror", 4000), "speed": _sit("speed", 4000)},
+    "oldnew-diff": {
+        **{f"damage-{i}": (SPEED, ["--part", "damage", "--n", "10000", "--guesses", "1000"]) for i in range(4)},
+        **{f"speed-{i}": (SPEED, ["--part", "speed", "--n", "10000", "--guesses", "1000"]) for i in range(2)}},
+    "oldnew-games": {
+        "gen-0": _play("gen", 300), "gen-1": _play("gen", 300), "gen-nick": _play("gen", 150, "--names", "nick"),
+        "gen-strip": _play("gen", 100, "--names", "strip"), "illusion-0": _play("illusion", 200),
+        "illusion-1": _play("illusion", 200), "illusion-nick": _play("illusion", 100, "--names", "nick"),
+        "stress-0": _play("stress", 200, *PREFER), "stress-1": _play("stress", 200, *PREFER),
+        "stress-nick": _play("stress", 50, *PREFER, "--names", "nick"), "phase3": _play("phase3", 100),
+        "norow": _play("norow", 100)},
+    # planted error 14: the base damage's division by 50 rounds up; kept, skip: speed_games.js
+    "oldnew-control": {
+        "calc-clean": _sit("damagestep", 100, "--plant", "0"), "calc-planted": _sit("damagestep", 100, "--plant", "14"),
+        "games-clean": _play("gen", 20), "games-buckets": _play("gen", 20, "--plant", "kept"),
+        "games-order": _play("gen", 20, "--plant", "skip")},
+}
+FINAL_CONFIG, FINAL_HASH = "config/final-run-config.json", "config/final-run-config.hash.json"
 # path -> how many times the calculator's build hash stands in it
 LIVE_PINS = {
     "vespasian/verify/thresholds9.py": 1,
@@ -84,6 +131,56 @@ def _games(cid: str, seed: int) -> dict:
     if not p.stdout.strip():
         raise RuntimeError(f"{cid}: no result (exit {p.returncode}): {p.stderr[-2000:]}")
     return json.loads(p.stdout)
+
+
+def old_side(basis: str, addon) -> dict:
+    """The build this one replaces, ready to run: its tree exported from git into .cache (made new every time) and its add-on
+    beside it, which the harnesses load. {"tree", "addon"}"""
+    a = focused.APPROVED[basis]
+    if not addon or not Path(addon).is_file():
+        raise Refused("the old build's add-on for this machine is needed: --old-addon FILE or VESPASIAN_OLD_ADDON")
+    tree = ROOT / ".cache" / "speed-recheck" / f"old-{a['old_commit'][:7]}"
+    if tree.exists():
+        shutil.rmtree(tree)
+    tree.mkdir(parents=True)
+    with tempfile.TemporaryFile() as f:
+        if subprocess.run(["git", "archive", a["old_commit"]], cwd=ROOT, stdout=f).returncode != 0:
+            raise Refused(f"commit {a['old_commit']} is not in this repository")
+        f.seek(0)
+        with tarfile.open(fileobj=f) as t:
+            t.extractall(tree, filter="data")
+    (tree / "node_modules").symlink_to((ROOT / "node_modules").resolve())
+    here = tree / "calc" / "target" / "release" / "vespasian_calc.node"
+    here.parent.mkdir(parents=True)
+    shutil.copyfile(addon, here)
+    p = subprocess.run(["node", "-e", "process.stdout.write(require(process.argv[1]).buildHash())", str(here)],
+                       capture_output=True, text=True)
+    if p.stdout != a["from_build"]:
+        raise Refused(f"{addon} is not an add-on of build {a['from_build']}: {p.stdout or p.stderr[-300:]}")
+    return {"tree": tree, "addon": here}
+
+
+def _one_part(name: str, script: str, args: list, seed: int | None, old: dict) -> dict:
+    where = old["tree"] if script == SPEED_GAMES else old["addon"]
+    argv = ["node", "--max-old-space-size=4096", script, "--old", str(where), *args, *([] if seed is None else ["--seed", str(seed)])]
+    p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeError(f"part {name}: no result (exit {p.returncode}): {p.stderr[-2000:]}")
+    r = {"name": name, **json.loads(p.stdout)}
+    if "--plant" in args and script == SPEED:
+        r["plant_build"] = True  # the planted-errors add-on
+    return r
+
+
+def _oldnew(cid: str, bh: str, seed: int, old: dict, basis: str, jobs: int) -> dict:
+    with ThreadPoolExecutor(jobs) as ex:
+        futures = [ex.submit(_one_part, n, script, args, seedlib.derive(seed, n), old) for n, (script, args) in OLDNEW[cid].items()]
+        parts = [f.result() for f in futures]
+    out = {"check": cid, "build": bh, "old_build": focused.APPROVED[basis]["from_build"],
+           "old_commit": focused.APPROVED[basis]["old_commit"], "seed": seed, "jobs": jobs, "parts": parts}
+    if cid == "oldnew-legal":
+        out["legal"] = _one_part("legal", SPEED, ["--part", "legal"], None, old)["legal"]
+    return out
 
 
 def _suite(name: str, argv: list[str], read) -> dict:
@@ -205,7 +302,7 @@ def finish(directory: Path, a: dict, evidence: dict | None, error: str | None = 
 
 
 def classify(directory: Path, check: str, n: int, cls: str, reason: str, reviewer: str, test_fault: str | None = None,
-             root: Path = ROOT) -> None:
+             root: Path = ROOT, basis: str = focused.BASIS) -> None:
     with _locked(directory):
         ledger = focused.load_ledger(directory)
         hit = [a for a in ledger if a["check"] == check and a["n"] == n]
@@ -217,7 +314,7 @@ def classify(directory: Path, check: str, n: int, cls: str, reason: str, reviewe
         if any(c["class"] == "real" for c in a["classifications"]):
             raise Refused(f"attempt {n} of {check} is classified real: that is final")
         c = {"class": cls, "reason": reason, "reviewer": reviewer, "test_fault": test_fault, "at": p3._now()}
-        why = focused.class_problem(focused.attempt_row(a, Path(directory), focused.BASIS, root), c)
+        why = focused.class_problem(focused.attempt_row(a, Path(directory), basis, root), c)
         if why:
             raise Refused(f"attempt {n} of {check} not classified: {why}")
         a["classifications"].append(c)
@@ -243,7 +340,7 @@ def used_seeds(directory: Path) -> set[int]:
 def claim_seeds(directory: Path, run_seed: int, ids) -> dict:
     """The seeds of a call, refused if any was used before, registered before anything runs (phase 4's own seed check reads
     the same register)."""
-    seeds = {c: seedlib.derive(run_seed, f"focused:{c}") for c in ids if c in GAMES}
+    seeds = {c: seedlib.derive(run_seed, f"focused:{c}") for c in ids if c in GAMES or c in OLDNEW}
     reused = {run_seed, *seeds.values()} & used_seeds(directory)
     if reused:
         raise Refused(f"seeds used before: {sorted(reused)}")
@@ -252,35 +349,39 @@ def claim_seeds(directory: Path, run_seed: int, ids) -> dict:
     return seeds
 
 
-def write_record(bh: str) -> dict:
-    with _locked(DIR):
-        rec = focused.make_record(DIR, bh, focused.BASIS, ROOT)
-        _put(DIR / "record.json", rec)
+def write_record(bh: str, basis: str = focused.BASIS, directory: Path = DIR) -> dict:
+    with _locked(directory):
+        rec = focused.make_record(directory, bh, basis, ROOT)
+        _put(directory / "record.json", rec)
     return rec
 
 
-def run(only=None) -> dict:
-    ids = [c for c in focused.APPROVED[focused.BASIS]["checks"] if c != "4.20"]
+def run(only=None, basis: str = focused.BASIS, directory: Path = DIR, old_addon=None, jobs: int = 2) -> dict:
+    ids = [c for c in focused.APPROVED[basis]["checks"] if c != "4.20"]
     if only and set(only) - set(ids):
         raise Refused(f"not a check of this command: {sorted(set(only) - set(ids))} (4.20: verify phase-4, then take-4.20)")
     todo = [c for c in ids if not only or c in only]
     bh = current_build()
+    if bh != focused.APPROVED[basis]["to_build"]:
+        raise Refused(f"this tree's calculator is build {bh}; {basis!r} is about build {focused.APPROVED[basis]['to_build']}")
+    old = old_side(basis, old_addon) if set(todo) & set(OLDNEW) else None
     rs = seedlib.fresh_run_seed()
-    seeds = claim_seeds(DIR, rs, todo)
+    seeds = claim_seeds(directory, rs, todo)
     for cid in todo:
-        a, t0 = enter(DIR, cid, bh, seeds.get(cid)), time.monotonic()
+        a, t0 = enter(directory, cid, bh, seeds.get(cid)), time.monotonic()
         try:
-            ev = _games(cid, seeds[cid]) if cid in GAMES else _fast_tests(bh) if cid == "calc-fast-tests" else _review(bh)
+            ev = (_games(cid, seeds[cid]) if cid in GAMES else _oldnew(cid, bh, seeds[cid], old, basis, jobs) if cid in OLDNEW
+                  else _fast_tests(bh) if cid == "calc-fast-tests" else _review(bh))
             ev["run"] = {"run_seed": rs, "seconds": round(time.monotonic() - t0, 1)}
             if current_build() != bh:
                 raise RuntimeError("the calculator changed while it ran")
         except Exception as e:  # noqa: BLE001  an attempt that broke is kept as one; Ctrl-C leaves it "started" (interrupted)
-            finish(DIR, a, None, f"{type(e).__name__}: {e}"[:2000])
+            finish(directory, a, None, f"{type(e).__name__}: {e}"[:2000])
         else:
-            finish(DIR, a, ev)
-        row = write_record(bh)["checks"][cid]
+            finish(directory, a, ev)
+        row = write_record(bh, basis, directory)["checks"][cid]
         print(f"{cid:24} {row['status']} ({time.monotonic() - t0:.0f} s)" + (f": {row['reason']}" if row["reason"] else ""), flush=True)
-    return write_record(bh)
+    return write_record(bh, basis, directory)
 
 
 def take_420(directory: Path, source: Path) -> dict:
@@ -316,31 +417,38 @@ def take_420(directory: Path, source: Path) -> dict:
     return {"entered": len(new), "no_build": no_build}
 
 
-def write_manifest() -> dict:
+def write_manifest(basis: str = focused.BASIS, directory: Path = DIR) -> dict:
     bh = current_build()
-    commit = focused.APPROVED[focused.BASIS]["reviewed_commit"]
+    commit = focused.APPROVED[basis]["reviewed_commit"]
     if commit:
         # the calculator's sources, the check scripts, the marks and the reference are byte for byte the reviewed commit's
-        files = [*(p.relative_to(ROOT).as_posix() for p in hashed_files(ROOT)), *focused.REVIEWED_FILES]
+        files = [*(p.relative_to(ROOT).as_posix() for p in hashed_files(ROOT)), *focused.reviewed_files(basis)]
         p = subprocess.run(["git", "diff", "--quiet", commit, "--", *files], cwd=ROOT, capture_output=True, text=True)
         if p.returncode != 0:
             raise Refused(f"the calculator's sources or the check's scripts are not those of the reviewed commit {commit} {p.stderr.strip()}")
     if not p3.showdown_matches_port_list()[0]:
         raise Refused("the installed Showdown does not match the port list calc/data/sources.json")
     try:
-        return focused.write_focused_manifest(p3.MANIFEST, DIR / "record.json", bh, json.loads(p3.SOURCES.read_text()), ROOT)
+        return focused.write_focused_manifest(p3.MANIFEST, directory / "record.json", bh, json.loads(p3.SOURCES.read_text()), ROOT)
     except ManifestRefused as e:
         raise Refused(f"manifest not written: {e}") from None
 
 
-def bot_tests() -> dict:
+def _manifest_of(basis: str) -> dict:
+    """The current manifest, refused unless it was written from this re-check."""
+    m = json.loads(p3.MANIFEST.read_text())
+    if (m.get("focused_recheck") or {}).get("basis") != basis:
+        raise Refused(f"calc/manifest.json was not written from {basis!r} yet")
+    return m
+
+
+def bot_tests(basis: str = focused.BASIS, directory: Path = DIR) -> dict:
     """The fast tests of check 3.8, which load the bot's calculator in production mode: run once the manifest names this build."""
     bh = current_build()
-    m = json.loads(p3.MANIFEST.read_text())
-    if not m.get("focused_recheck") or m["build_hash"] != bh:
+    if _manifest_of(basis)["build_hash"] != bh:
         raise Refused(f"calc/manifest.json was not written for build {bh} yet")
     r = {"build_hash": bh, "finished": p3._now(), **p3.run_bot_tests()}
-    _put(DIR / "bot-tests.json", r)
+    _put(directory / "bot-tests.json", r)
     return r
 
 
@@ -364,11 +472,50 @@ def update_pins(root, old: str, new: str, write: bool) -> dict:
     return dict(LIVE_PINS)
 
 
+def update_config_hash(root, before: str) -> dict:
+    """config/final-run-config.hash.json for the configuration as it is now (ops/launch.py's own hash; the locks, the note and
+    `final` kept). before: the hash the file must still hold."""
+    from vespasian.ops import launch
+
+    root = Path(root)
+    p = root / FINAL_HASH
+    old = json.loads(p.read_text())
+    if old["config_hash"] != before:
+        raise Refused(f"{FINAL_HASH} holds {old['config_hash']}, not {before}")
+    new = {**old, "config_hash": launch.wrapper_hash(json.loads((root / FINAL_CONFIG).read_text()), root)}
+    p.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
+    return {"from": before, "to": new["config_hash"]}
+
+
+def move_pins(root, old: str, new: str, write: bool) -> dict:
+    """The pins and the configuration's hash, both or neither: made on a copy first. Refused when the configuration or a lock
+    file is not what the present hash was made with: then more than the calculator's build changed."""
+    from vespasian.ops import launch, runcfg
+
+    with tempfile.TemporaryDirectory() as td:
+        for rel in {*LIVE_PINS, FINAL_CONFIG, FINAL_HASH, *runcfg.LOCK_FILES}:
+            (Path(td) / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(root) / rel, Path(td) / rel)
+        h = json.loads((Path(td) / FINAL_HASH).read_text())
+        now = launch.wrapper_hash(json.loads((Path(td) / FINAL_CONFIG).read_text()), Path(td))
+        if h["config_hash"] != now or h["locks"] != runcfg.lock_hashes(td):
+            raise Refused(f"{FINAL_HASH} says {h['config_hash']}, the configuration and the lock files give {now}: nothing changed")
+        pins = update_pins(td, old, new, write=True)
+        config = update_config_hash(td, now)
+        if write:
+            for rel in [*LIVE_PINS, FINAL_HASH]:
+                shutil.copyfile(Path(td) / rel, Path(root) / rel)
+    return {"pins": pins, "config_hash": config}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m vespasian.verify.phase3_focused")
+    ap.add_argument("--basis", choices=sorted(BASES), required=True)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--only", default=None)
+    r.add_argument("--old-addon", default=os.environ.get("VESPASIAN_OLD_ADDON"))
+    r.add_argument("--jobs", type=int, default=2)
     t = sub.add_parser("take-4.20")
     t.add_argument("--from", dest="source", default=str(ROOT / "runs" / "phase-4"))
     c = sub.add_parser("classify")
@@ -382,29 +529,31 @@ def main(argv=None) -> int:
     sub.add_parser("bot-tests")
     sub.add_parser("pins").add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
+    basis, directory = BASES[a.basis]
     try:
         if a.cmd in ("run", "record", "take-4.20", "classify"):
             if a.cmd == "take-4.20":
-                print(json.dumps(take_420(DIR, Path(a.source))))
+                print(json.dumps(take_420(directory, Path(a.source))))
             if a.cmd == "classify":
-                classify(DIR, a.check, a.n, a.cls, a.reason, a.reviewer, a.test_fault)
-            rec = run(a.only.split(",") if a.only else None) if a.cmd == "run" else write_record(current_build())
+                classify(directory, a.check, a.n, a.cls, a.reason, a.reviewer, a.test_fault, basis=basis)
+            if a.cmd == "run":
+                rec = run(a.only.split(",") if a.only else None, basis, directory, a.old_addon, a.jobs)
+            else:
+                rec = write_record(current_build(), basis, directory)
             left = {c: x["status"] for c, x in rec["checks"].items() if x["status"] != "pass"}
             print(json.dumps({"build_hash": rec["build_hash"], "not_passed": left}, indent=1))
             return 1 if left else 0
         if a.cmd == "write-manifest":
-            print(json.dumps(write_manifest(), indent=1))
+            print(json.dumps(write_manifest(basis, directory), indent=1))
             return 0
         if a.cmd == "bot-tests":
-            r = bot_tests()
+            r = bot_tests(basis, directory)
             print(json.dumps({k: r.get(k) for k in ("build_hash", "ok", "pass", "fail", "failed")}, indent=1))
             return 0 if r["ok"] else 1
-        m = json.loads(p3.MANIFEST.read_text())
-        if not m.get("focused_recheck"):
-            raise Refused("calc/manifest.json was not written from the focused re-check yet")
-        require_bot_tests(DIR, m["build_hash"])
-        got = update_pins(ROOT, m["focused_recheck"]["previous_build"], m["build_hash"], a.write)
-        print(json.dumps({"written": a.write, "new_build": m["build_hash"], "pins": got}, indent=1))
+        m = _manifest_of(basis)
+        require_bot_tests(directory, m["build_hash"])
+        got = move_pins(ROOT, m["focused_recheck"]["previous_build"], m["build_hash"], a.write)
+        print(json.dumps({"written": a.write, "new_build": m["build_hash"], **got}, indent=1))
         return 0
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)

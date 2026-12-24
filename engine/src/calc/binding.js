@@ -32,6 +32,9 @@
 //   (U11) calc.loadBuckets(json), calc.hiddenPair(input, request, {row, which, range, band}),
 //     calc.hiddenPairPacked(packed, requestInts, opts), calc.narrowHitPacked(packed, requestInts, row, remaining,
 //     observation), calc.bucketMemberStats(row, species), calc.spreadStats(species, nature, sp): see odds.js
+//   calc.narrowOrderPacked(packed, {hiddenSlot, hiddenMove, hiddenIndex, mySlot, myMove, hiddenFirst}, {lens, stats},
+//     remaining) -> {speeds, kept}: the order observation's walk in one call (narrow.js observeOrder); {lens, stats}:
+//     odds.memberStatsFlat; speeds: how many distinct Speeds were asked; kept: true or false per remaining bucket
 //   (U12) calc.loadFactData(json, names, offsets, weights), calc.factsPacked(packed, opts) -> {text, rows, notComputed,
 //     illusion}, calc.factPairPacked(packed, requestInts, opts), calc.whatIfInputPacked(packed, whatIfInts),
 //     calc.koExact(damaging, multi, dealt, critDealt, hp): see engine/src/calc/index.js
@@ -178,6 +181,12 @@ function handle(addon, {mode, addonPath, planted}) {
 		},
 		narrowHitPacked(packed, requestInts, row, remaining, observation) {
 			return JSON.parse(addon.narrowHit(packed.ints, packed.strings, requestInts, row, remaining, observation));
+		},
+		narrowOrderPacked(packed, {hiddenSlot, hiddenMove, hiddenIndex, mySlot, myMove, hiddenFirst}, {lens, stats}, remaining) {
+			const slots = [hiddenSlot, mySlot].flatMap(s => [s.charCodeAt(1) - 49, s.charCodeAt(2) - 97]); // 'p2a' -> 1, 0
+			const [speeds, ...kept] = addon.narrowOrder(packed.ints, packed.strings, slots, hiddenIndex, hiddenMove, myMove,
+				hiddenFirst, lens, stats, remaining);
+			return {speeds, kept: kept.map(x => x === 1)};
 		},
 		bucketMemberStats: (row, species) => JSON.parse(addon.bucketMemberStats(row, species)),
 		// (U12, check 3.7) the whole fact assembly of one decision (calc/core/src/facts.rs; engine/src/calc/index.js)

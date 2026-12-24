@@ -30,15 +30,17 @@ machine later with the command below.
     identity_fp32(model="full5", updates=10, batch_size=1024, seed=0, threads=2, ...) -> dict
         5.14 at full precision (user decision 2026-12-22, docs/decisions.md "5.14 is judged on the CPU"): the real
         run's settings (fp32, eager, REAL_MENU with the adaptive learning rate, both passes, fixed shapes on, the
-        grouped Adam the fast trainer picks on the GPU) on the CPU, tolerance 0. Four trainings on the same data:
-        reference, reference again (control: must also be exactly 0), fast, and planted (the fast trainer with its
-        learning rate off by one part in a million: must be caught). passed needs all three comparisons to come out
-        right, no skipped update and weights that moved. Keys as identity, plus control, planted, fixed_shapes,
+        grouped Adam the fast trainer picks on the GPU) on the CPU, tolerance 0. Five trainings on the same data:
+        reference, reference again (control: must also be exactly 0), fast, flat_adam (the fast trainer with
+        ppo5.FLAT_ADAM's optimiser: must be exactly 0 whether or not the switch is on), and planted (the fast trainer with
+        its learning rate off by one part in a million: must be caught). passed needs all four comparisons to come out
+        right, no skipped update and weights that moved. Keys as identity, plus control, planted, flat_adam, fixed_shapes,
         foreach_adam, menu, threads, time_s, rule.
     identity_half(model="full5", updates=5, batch_size=1024, seed=0, threads=None, ...) -> dict
         5.14 at half precision, the orchestrator's second decision of 2026-12-18 (option (a)): fp16 autocast with the
         float16 format (the GPU's), full model, fast vs reference on the CPU, where numbers repeat exactly; every
-        statistic, weight and output must be exactly equal (tolerance 0). Same keys as identity, plus threads, time_s.
+        statistic, weight and output must be exactly equal (tolerance 0), and the same for the fast trainer with
+        ppo5.FLAT_ADAM's optimiser. Same keys as identity, plus flat_adam, threads, time_s.
         Why the CPU: the Mac GPU is not repeatable (PyTorch's embedding backward there has no deterministic version)
         and training amplifies it, so any GPU mark is a coin flip.
     gpu_info(seeds=(0, 1), amp=False, model="full5", updates=20, batch_size=8192, device="mps", ...) -> dict
@@ -76,14 +78,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 # ---------------------------------------------------------------------------------------------- data
-def real_pool(n: int, seed: int, rules: str = "open") -> list:
-    """n raw samples (block, n, opp, action, logp, value, adv, ret, opp_label, entropy) from real positions."""
+def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) -> list:
+    """n raw samples (block, n, opp, action, logp, value, adv, ret, opp_label, entropy) from real positions. facts "verify":
+    with a calculator build that is not approved yet (a speed trial's data; None or "production" = the approved one)."""
     import base64
     import subprocess
 
     from vespasian.model5.opp import opp_arrays, token_keys
     from vespasian.rsenc import client, wire
 
+    if facts not in (None, "production", "verify"):
+        raise ValueError(f"facts is verify, production or None, not {facts!r}")
     rng = random.Random(f"learner5-pool:{seed}")
     rows = []
     games = max(2, n // 40 + 1)
@@ -91,8 +96,8 @@ def real_pool(n: int, seed: int, rules: str = "open") -> list:
     usable = lambda r: "rs" in r and len(r["opts"]) > 1   # noqa: E731
     while sum(map(usable, rows)) < n:
         p = subprocess.run(["node", str(ROOT / "engine" / "tools" / "positions4.js"), "sample", "--games", str(games),
-                            "--seed", str(rng.getrandbits(31)), "--rules", rules], cwd=ROOT, capture_output=True,
-                           text=True, timeout=7200)
+                            "--seed", str(rng.getrandbits(31)), "--rules", rules, *(["--facts", facts] if facts == "verify" else [])],
+                           cwd=ROOT, capture_output=True, text=True, timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"positions4.js sample failed: {p.stderr[-2000:]}")
         got = client.filter_rows([json.loads(x) for x in p.stdout.splitlines() if x.strip()])
@@ -155,9 +160,9 @@ def _pick(pool: list, batch_size: int, seed: int) -> list:
 class _Data:
     """The rollouts of a benchmark or identity run: rollout(k) is the same for every trainer."""
 
-    def __init__(self, model: str, batch_size: int, seed: int, positions: int):
+    def __init__(self, model: str, batch_size: int, seed: int, positions: int, facts: str | None = None):
         self.model, self.bs, self.seed = model, int(batch_size), int(seed)
-        self.pool = real_pool(int(positions), seed) if model == "full5" else None
+        self.pool = real_pool(int(positions), seed, facts=facts) if model == "full5" else None
         self._thin = {}
 
     def raw(self, k: int):
@@ -188,11 +193,14 @@ def _make(model: str, width: int, seed: int, arch, device):
 
 
 def _trainer(name: str, model, cfg, device, amp, compile, seed):
+    from vespasian.train.flatadam import FlatAdam
     from vespasian.train.ppo import PPOTrainer
     from vespasian.train.ppo5 import FastPPOTrainer
 
-    cls = {"fast": FastPPOTrainer, "planted": FastPPOTrainer, "reference": PPOTrainer}[name]
-    t = cls(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
+    t = (PPOTrainer if name == "reference" else FastPPOTrainer)(model, cfg, device=device, amp=amp, compile=compile,
+                                                                seed=seed)
+    if name == "flat_adam":
+        t.opt = FlatAdam(t.params, lr=t.current_lr())
     if name == "planted":   # identity_fp32's planted difference
         t.set_lr(t.current_lr() * (1 + PLANT))
     return t
@@ -332,11 +340,12 @@ def _train(name: str, base, cfg, data, updates: int, n_outputs: int, device, amp
     with grouped Adam on this device too (what FastPPOTrainer picks on the Mac's GPU)."""
     net = copy.deepcopy(base).to(device)
     tr = _trainer(name, net, cfg, device, amp, compile, seed)
-    if foreach_adam and name != "reference":
+    if foreach_adam and name not in ("reference", "flat_adam"):
         lr = tr.current_lr()
         tr.opt = torch.optim.Adam(tr.params, lr=lr, foreach=True)
     stats = [tr.update(data.rollout(k), measure_share=k == 0) for k in range(int(updates))]
     weights = _cpu_weights(net)
+    optimiser = {"kind": type(tr.opt).__name__, "fallbacks": dict(getattr(tr.opt, "fallbacks", {}))}
     del tr
     for p in net.parameters():
         p.grad = None
@@ -345,7 +354,7 @@ def _train(name: str, base, cfg, data, updates: int, n_outputs: int, device, amp
     with torch.no_grad():
         o = net(eb)
     outs = {k: getattr(o, k).detach().float().cpu() for k in OUTPUTS if getattr(o, k, None) is not None}
-    return {"stats": stats, "weights": weights, "outputs": outs, "outputs_on": int(len(eb))}
+    return {"stats": stats, "weights": weights, "outputs": outs, "outputs_on": int(len(eb)), "optimiser": optimiser}
 
 
 def _compare(a: dict, b: dict) -> dict:
@@ -369,6 +378,28 @@ def _compare(a: dict, b: dict) -> dict:
             "max_output_diff": od, "worst": {"stat": worst, "weight": wname, "output": oname}, "per_update": per}
 
 
+def cpu_rounds_ends_alike() -> bool:
+    """Whether this processor rounds a tensor's last numbers as it rounds the ones before them. An M1's does not, so on it the
+    flat Adam (other tensor ends) cannot equal the grouped one to the last bit; its GPU and x86 processors do."""
+    g = torch.Generator().manual_seed(1)
+    v, d = torch.rand(400, 35, generator=g), torch.randn(400, 35, generator=g)
+    alone = [x.clone().addcmul_(y, y, value=0.001) for x, y in zip(v, d)]
+    inside = [torch.cat([x, x]).addcmul_(torch.cat([y, y]), torch.cat([y, y]), value=0.001)[:35] for x, y in zip(v, d)]
+    return all(torch.equal(x, y) for x, y in zip(alone, inside))
+
+
+def _flat_arm(ref: dict, flat: dict, tol: float) -> dict:
+    """The flat_adam arm's comparison with the reference; "exact" also needs every step to have been a flat one. "judged": it
+    counts for the proof (not where the processor makes exact equality impossible while the switch is off)."""
+    from vespasian.train import ppo5
+
+    c = _compare(ref, flat)
+    del c["per_update"]
+    return {**c, "optimiser": flat["optimiser"],
+            "judged": bool(ppo5.FLAT_ADAM or cpu_rounds_ends_alike()),
+            "exact": bool(_within(c, tol) and flat["optimiser"] == {"kind": "FlatAdam", "fallbacks": {}})}
+
+
 def _within(c: dict, tol: float) -> bool:
     return bool(c["structure_ok"] and max(c["max_stat_diff"], c["max_weight_diff"], c["max_output_diff"]) <= tol)
 
@@ -382,18 +413,22 @@ def _config(batch_size: int, menu=None):
 def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size: int = 8192, device: str = "cpu",
              amp: bool = False, compile: bool = False, seed: int = 0, arch=None, positions: int = 2000,
              n_outputs: int = 1000, data=None, noise_floor: bool = False, _pair=("reference", "fast"),
-             menu=None) -> dict:
+             menu=None, flat_adam: bool = False) -> dict:
     tol = tolerance_for(device, amp)
     data = data or _Data(model, batch_size, seed, positions)
     base = _make(model, width, seed, arch, "cpu")
     args = (base, _config(batch_size, menu), data, updates, n_outputs, device, amp, compile, seed)
     a = _train(_pair[0], *args)
     c = _compare(a, _train(_pair[1], *args))
+    ok = None if tol is None else _within(c, tol)
+    if flat_adam:
+        c["flat_adam"] = _flat_arm(a, _train("flat_adam", *args), tol or 0.0)
+        ok = ok and (c["flat_adam"]["exact"] or not c["flat_adam"]["judged"])
     floor = None
     if noise_floor:   # information: the reference against itself on the same data (the GPU is not bit-repeatable)
         f = _compare(a, _train("reference", *args))
         floor = {k: f[k] for k in ("max_stat_diff", "max_weight_diff", "max_output_diff", "worst")}
-    return {"passed": None if tol is None else _within(c, tol), "noise_floor": floor, "updates": int(updates),
+    return {"passed": ok, "noise_floor": floor, "updates": int(updates),
             "tolerance": tol, **c, "device": str(device), "amp": bool(amp), "compile": bool(compile), "model": model,
             "seed": int(seed), "positions": (len(data.pool) if data.pool is not None else None),
             "outputs_on": a["outputs_on"], "batch_size": int(batch_size),
@@ -467,6 +502,7 @@ def identity_fp32(model: str = FP32_MODEL, width: int = 32, updates: int = FP32_
         ref = _train("reference", *args)
         moved = _weights_diff(_cpu_weights(base), ref["weights"])[0]
         got = {n: _compare(ref, _train(n, *args, foreach_adam=True)) for n in ("reference", "fast", "planted")}
+        flat = _flat_arm(ref, _train("flat_adam", *args), FP32_TOLERANCE)
     main, control, planted = got["fast"], got["reference"], got["planted"]
     for c in (control, planted):
         del c["per_update"]
@@ -475,9 +511,10 @@ def identity_fp32(model: str = FP32_MODEL, width: int = 32, updates: int = FP32_
                              and planted["max_output_diff"] > 0.0)
     planted["what"] = f"the fast trainer with its learning rate x (1 + {PLANT:g})"
     skipped = sum(bool(s["skipped"]) for s in ref["stats"])
-    ok = (_within(main, FP32_TOLERANCE) and control["exact"] and planted["caught"] and fixed and skipped == 0
-          and 0.0 < moved < float("inf"))
+    ok = (_within(main, FP32_TOLERANCE) and control["exact"] and (flat["exact"] or not flat["judged"]) and planted["caught"] and fixed
+          and skipped == 0 and 0.0 < moved < float("inf"))
     return {"passed": bool(ok), "tolerance": FP32_TOLERANCE, **main, "control": control, "planted": planted,
+            "flat_adam": flat,
             "updates": int(updates), "batch_size": int(batch_size),
             "minibatches": sum(s["minibatches"] for s in ref["stats"]), "passes": ref["stats"][0]["passes"],
             "device": FP32_DEVICE, "amp": False, "compile": False, "model": model, "seed": int(seed),
@@ -486,7 +523,8 @@ def identity_fp32(model: str = FP32_MODEL, width: int = 32, updates: int = FP32_
             "menu": dict(REAL_MENU), "learning_rates": [s["lr"] for s in ref["stats"]], "threads": int(used),
             "time_s": time.perf_counter() - t0,
             "rule": "fp32 on the CPU, the real run's settings: fast vs reference exactly equal (tolerance 0), the "
-                    "reference against itself exactly equal, the planted difference caught"}
+                    "reference against itself exactly equal, the fast trainer with the flat Adam too, the planted "
+                    "difference caught"}
 
 
 def identity_half(model: str = HALF_MODEL, width: int = 32, updates: int = HALF_UPDATES,
@@ -496,10 +534,11 @@ def identity_half(model: str = HALF_MODEL, width: int = 32, updates: int = HALF_
     t0 = time.perf_counter()
     with _cpu_settings(threads, pad=False) as used:
         r = identity(model=model, width=width, updates=updates, batch_size=batch_size, device=HALF_DEVICE, amp=True,
-                     compile=compile, seed=seed, arch=arch, positions=positions, n_outputs=n_outputs, data=data)
+                     compile=compile, seed=seed, arch=arch, positions=positions, n_outputs=n_outputs, data=data,
+                     flat_adam=True)
     r["threads"] = int(used)
     r["time_s"] = time.perf_counter() - t0
-    r["rule"] = "fp16 autocast (float16) on the CPU: fast vs reference exactly equal (tolerance 0)"
+    r["rule"] = "fp16 autocast (float16) on the CPU: fast vs reference exactly equal (tolerance 0), the flat Adam too"
     return r
 
 

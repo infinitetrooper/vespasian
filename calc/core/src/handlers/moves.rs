@@ -46,8 +46,9 @@ use crate::battle::{
 use crate::damage::{Ctx, StatId};
 use crate::dex::{self, move_flags, PHYSICAL, STATUS};
 use crate::events::{Key, Ret, SUB_VOLATILE};
-use crate::input::{self, ids, Input, Mon, Side, Sym};
+use crate::input::{ids, opt_sym, ty, type_idx, Input, Mon, Side, Sym};
 use crate::planted::on as plant;
+use crate::track;
 use crate::Accuracy;
 
 const MOVES: &str = "data/moves.ts";
@@ -470,24 +471,13 @@ pub fn boost_of(m: &Mon, stat: StatId) -> i32 {
     }
 }
 
-fn ty(name: &str) -> Sym {
-    input::sym_of(name).unwrap_or_else(|| panic!("type {} is in the dictionary", name))
-}
-
-fn type_idx(name: &str) -> i32 {
-    dex::TYPE_NAMES.iter().position(|n| *n == name).unwrap_or_else(|| panic!("type {} is in the chart", name)) as i32
-}
-
-fn is(id: Sym, name: &str) -> bool {
-    opt_sym(name).map_or(false, |s| s.0 > 0 && s == id)
-}
-
-fn move_is(ctx: &Ctx, name: &str) -> bool {
-    is(ctx.mv.id, name)
+/// The id is this one (`opt_sym!`: None when the pinned data has no such id).
+fn is(id: Sym, name: Option<Sym>) -> bool {
+    name == Some(id)
 }
 
 fn side_sym(s: usize) -> Sym {
-    input::sym_of(if s == 0 { "p1" } else { "p2" }).expect("p1 / p2 are in the dictionary")
+    if s == 0 { ids::P1 } else { ids::P2 }
 }
 
 fn side_mut(input: &mut Input, s: usize) -> &mut Side {
@@ -520,7 +510,7 @@ fn target_grounded(ctx: &Ctx) -> bool {
 }
 
 fn exact_hp(m: &Mon, cause: &str) -> Result<(i64, i64), String> {
-    match (m.hp, m.maxhp) {
+    match (track::exact_hp(m), track::exact_maxhp(m)) {
         (Some(h), Some(mx)) => Ok((h as i64, mx as i64)),
         _ => Err(cause.to_string()),
     }
@@ -552,7 +542,7 @@ pub fn takeable(item: Sym, holder: &Mon) -> bool {
         return true;
     }
     let base = holder.base_species_id;
-    if MEGA_RULE_B.iter().any(|n| is(item, n)) {
+    if MEGA_RULE_B.iter().any(|n| is(item, opt_sym(n))) {
         // `!item.megaStone[source.baseSpecies.name] && !Object.values(item.megaStone).includes(source.baseSpecies.name)`
         return !pairs.iter().any(|&(k, v)| k == base.0 || v == base.0);
     }
@@ -588,7 +578,7 @@ pub static DAMAGE_REACTORS: &[&str] = &[
 ];
 
 fn field_has_reactor(input: &Input, list: &[&str]) -> bool {
-    battle::actives(input).iter().any(|(_, _, m)| list.iter().any(|n| is(m.ability, n) || is(m.item, n)))
+    battle::actives(input).any(|(_, _, m)| list.iter().any(|n| is(m.ability, opt_sym(n)) || is(m.item, opt_sym(n))))
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -600,39 +590,39 @@ pub fn modify_type_and_move(ctx: &mut Ctx) -> Result<(), String> {
     let a = ctx.attacker;
     // ---- onModifyType ----
     if id == ids::AURAWHEEL {
-        let hangry = is(a.species_id, "morpekohangry");
-        ctx.mv.type_idx = type_idx(if hangry { "Dark" } else { "Electric" });
+        let hangry = is(a.species_id, opt_sym!("morpekohangry"));
+        ctx.mv.type_idx = if hangry { type_idx!("Dark") } else { type_idx!("Electric") };
     } else if id == ids::RAGINGBULL {
-        if is(a.species_id, "taurospaldeacombat") {
-            ctx.mv.type_idx = type_idx("Fighting");
-        } else if is(a.species_id, "taurospaldeablaze") {
-            ctx.mv.type_idx = type_idx("Fire");
-        } else if is(a.species_id, "taurospaldeaaqua") {
-            ctx.mv.type_idx = type_idx("Water");
+        if is(a.species_id, opt_sym!("taurospaldeacombat")) {
+            ctx.mv.type_idx = type_idx!("Fighting");
+        } else if is(a.species_id, opt_sym!("taurospaldeablaze")) {
+            ctx.mv.type_idx = type_idx!("Fire");
+        } else if is(a.species_id, opt_sym!("taurospaldeaaqua")) {
+            ctx.mv.type_idx = type_idx!("Water");
         }
     } else if id == ids::TERRAINPULSE {
         if attacker_grounded(ctx) {
             let t = ctx.input.field.terrain;
             if t == ids::ELECTRICTERRAIN {
-                ctx.mv.type_idx = type_idx("Electric");
+                ctx.mv.type_idx = type_idx!("Electric");
             } else if t == ids::GRASSYTERRAIN {
-                ctx.mv.type_idx = type_idx("Grass");
+                ctx.mv.type_idx = type_idx!("Grass");
             } else if t == ids::MISTYTERRAIN {
-                ctx.mv.type_idx = type_idx("Fairy");
+                ctx.mv.type_idx = type_idx!("Fairy");
             } else if t == ids::PSYCHICTERRAIN {
-                ctx.mv.type_idx = type_idx("Psychic");
+                ctx.mv.type_idx = type_idx!("Psychic");
             }
         }
     } else if id == ids::WEATHERBALL {
         let w = battle::mon_effective_weather(ctx.input, a, Some(a));
         if w == ids::SUNNYDAY || w == ids::DESOLATELAND {
-            ctx.mv.type_idx = type_idx("Fire");
+            ctx.mv.type_idx = type_idx!("Fire");
         } else if w == ids::RAINDANCE || w == ids::PRIMORDIALSEA {
-            ctx.mv.type_idx = type_idx("Water");
+            ctx.mv.type_idx = type_idx!("Water");
         } else if w == ids::SANDSTORM {
-            ctx.mv.type_idx = type_idx("Rock");
-        } else if is(w, "hail") || w == ids::SNOWSCAPE {
-            ctx.mv.type_idx = type_idx("Ice");
+            ctx.mv.type_idx = type_idx!("Rock");
+        } else if is(w, opt_sym!("hail")) || w == ids::SNOWSCAPE {
+            ctx.mv.type_idx = type_idx!("Ice");
         }
     }
     // ---- onModifyMove ----
@@ -640,7 +630,7 @@ pub fn modify_type_and_move(ctx: &mut Ctx) -> Result<(), String> {
         let w = battle::mon_effective_weather(ctx.input, a, Some(a));
         let any = [ids::SUNNYDAY, ids::DESOLATELAND, ids::RAINDANCE, ids::PRIMORDIALSEA, ids::SANDSTORM, ids::SNOWSCAPE]
             .contains(&w)
-            || is(w, "hail");
+            || is(w, opt_sym!("hail"));
         if any && !plant(813) {
             ctx.mv.base_power *= 2;
         }
@@ -650,7 +640,7 @@ pub fn modify_type_and_move(ctx: &mut Ctx) -> Result<(), String> {
         }
     } else if id == ids::BLIZZARD {
         let w = battle::field_effective_weather(ctx.input);
-        if is(w, "hail") || w == ids::SNOWSCAPE {
+        if is(w, opt_sym!("hail")) || w == ids::SNOWSCAPE {
             ctx.mv.accuracy = -1;
         }
     } else if id == ids::THUNDER || id == ids::HURRICANE {
@@ -671,7 +661,7 @@ pub fn modify_type_and_move(ctx: &mut Ctx) -> Result<(), String> {
         ctx.mv.type_idx = -1; // '???'
     } else if id == ids::CURSE {
         // `move.target = 'self'` for a non-Ghost user, 'randomNormal' into an ally: the target of a status move
-        let ghost = has_type(a, ty("Ghost"));
+        let ghost = has_type(a, ty!("Ghost"));
         if !ghost {
             ctx.mv.target = dex::target_index("self");
         } else if ctx.att != ctx.tgt && battle::same_side(ctx.att.0, ctx.tgt.0) {
@@ -707,7 +697,7 @@ fn shell_side_arm(ctx: &mut Ctx) -> Result<(), String> {
 /// The ModifyType event's move handlers: Electrify's volatile on the attacker (`move.id !== 'struggle'`).
 pub fn modify_type_event(ctx: &mut Ctx) {
     if has_volatile(ctx.attacker, ids::ELECTRIFY) && ctx.mv.id != ids::STRUGGLE {
-        ctx.mv.type_idx = type_idx("Electric");
+        ctx.mv.type_idx = type_idx!("Electric");
     }
 }
 
@@ -784,10 +774,10 @@ pub fn ohko_accuracy(ctx: &Ctx) -> Option<Option<i32>> {
         return Some(Some(ctx.mv.accuracy));
     }
     let mut acc = 30;
-    if e.ohko == 2 && !has_type(a, ty("Ice")) {
+    if e.ohko == 2 && !has_type(a, ty!("Ice")) {
         acc = 20;
     }
-    if a.level >= t.level && (e.ohko == 1 || !has_type(t, ty("Ice"))) {
+    if a.level >= t.level && (e.ohko == 1 || !has_type(t, ty!("Ice"))) {
         if !plant(812) {
             acc += a.level - t.level;
         }
@@ -946,13 +936,13 @@ pub fn try_hit_protect(ctx: &Ctx) -> Result<Option<Input>, String> {
                     return Err(CAUSE_PROTECT_REACTS.to_string());
                 }
                 let am = active_mut(&mut inp, ctx.att.0, ctx.att.1).expect("the attacker is active");
-                if let (Some(h), Some(mx)) = (am.hp, am.maxhp) {
+                if let (Some(h), Some(mx)) = (track::exact_hp(am), track::exact_maxhp(am)) {
                     // this.damage(source.baseMaxhp / 8): spreadDamage floors it and raises it to 1; the HP cap
                     if h > 0 && !plant(828) {
                         let d = ((mx as f64 / 8.0).floor() as i32).max(1);
                         am.hp = Some((h - d).max(0));
                     }
-                } else if let (None, Some(p)) = (am.hp, am.hp_percent) {
+                } else if let (None, Some(p)) = (track::exact_hp(am), am.hp_percent) {
                     // The exact HP is not in the input (the opponent's attacker): only the HP shown,
                     // p = floor(100 hp / maxhp), at least 1 while standing. Found by formal run formal-r5 (3.14d with
                     // 3.14a, seed 554975074, situation 738252): the shield's 1/8 never reached the HP shown, so an
@@ -984,7 +974,7 @@ pub fn try_hit_protect(ctx: &Ctx) -> Result<Option<Input>, String> {
                         return Err(CAUSE_PROTECT_REACTS.to_string());
                     }
                     let a = ctx.attacker;
-                    let immune_type = !holder_corrosion && (has_type(a, ty("Poison")) || has_type(a, ty("Steel")));
+                    let immune_type = !holder_corrosion && (has_type(a, ty!("Poison")) || has_type(a, ty!("Steel")));
                     let misty = ctx.input.field.terrain == ids::MISTYTERRAIN
                         && is_grounded(ctx.input, a, false, false) == Some(true)
                         && !is_semi_invulnerable(a);
@@ -1023,7 +1013,7 @@ pub fn after_try_hit(ctx: &mut Ctx, changed: Option<Input>) -> Result<Option<Cha
         }
     } else if id == ids::UPROAR {
         let cur = changed.as_ref().unwrap_or(ctx.input);
-        if battle::actives(cur).iter().any(|(_, _, m)| m.status == ids::SLP) {
+        if battle::actives(cur).any(|(_, _, m)| m.status == ids::SLP) {
             let mut inp = changed.take().unwrap_or_else(|| crate::damage::input_of(ctx));
             for s in 0..2 {
                 for pos in 0..battle::side(&inp, s).active.len() {
@@ -1105,7 +1095,7 @@ fn immune_to_move(ctx: &Ctx) -> bool {
 fn fling(ctx: &mut Ctx) {
     let a = ctx.attacker;
     // `ignoringItem(true)`: as ignoringItem, except that Klutz counts even for an item marked ignoreKlutz
-    let klutz = opt_sym("klutz").map_or(false, |k| has_ability(a, k));
+    let klutz = opt_sym!("klutz").map_or(false, |k| has_ability(a, k));
     if battle::ignoring_item(ctx.input, a) || klutz {
         return;
     }
@@ -1127,7 +1117,7 @@ pub fn fixed_damage(ctx: &Ctx) -> Result<Option<i64>, String> {
     let id = ctx.mv.id;
     if let Some(e) = ctx.mv.extra {
         if e.ohko > 0 {
-            return t.maxhp.map(|m| Some(m as i64)).ok_or_else(|| CAUSE_TARGET_HP.to_string());
+            return track::exact_maxhp(t).map(|m| Some(m as i64)).ok_or_else(|| CAUSE_TARGET_HP.to_string());
         }
     }
     if id == ids::SUPERFANG {
@@ -1142,7 +1132,7 @@ pub fn fixed_damage(ctx: &Ctx) -> Result<Option<i64>, String> {
         return Ok(Some(th - ah));
     }
     if id == ids::FINALGAMBIT {
-        return a.hp.map(|h| Some(h as i64)).ok_or_else(|| CAUSE_ATTACKER_HP.to_string());
+        return track::exact_hp(a).map(|h| Some(h as i64)).ok_or_else(|| CAUSE_ATTACKER_HP.to_string());
     }
     if id == ids::COUNTER || id == ids::MIRRORCOAT {
         if has_volatile(a, id) {
@@ -1286,7 +1276,7 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
             40
         }) as f64
     } else if id == ids::HEX || id == ids::INFERNALPARADE {
-        let comatose = opt_sym("comatose").map_or(false, |c| has_ability(t, c));
+        let comatose = opt_sym!("comatose").map_or(false, |c| has_ability(t, c));
         if (!t.status.is_empty() || comatose) && !plant(815) { base * 2.0 } else { base }
     } else if id == ids::LASTRESPECTS {
         (50 + 50 * battle::side(ctx.input, ctx.att.0).total_fainted) as f64
@@ -1316,8 +1306,7 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     } else if id == ids::ROUND {
         // `move.sourceEffect === 'round'`: only when Showdown moved this Round up behind another one this turn
         let others = battle::actives(ctx.input)
-            .iter()
-            .any(|&(s, p, m)| (s, p) != ctx.att && m.moves.contains(&ids::ROUND));
+            .any(|(s, p, m)| (s, p) != ctx.att && m.moves.contains(&ids::ROUND));
         if others {
             return Err(CAUSE_ROUND.to_string());
         }
@@ -1332,7 +1321,7 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     } else if id == ids::TRIPLEAXEL {
         (20 * if plant(803) { 1 } else { ctx.hit }) as f64
     } else if id == ids::WATERSHURIKEN {
-        let ash = is(a.species_id, "greninjaash") && has_ability(a, ids::BATTLEBOND) && !a.transformed;
+        let ash = is(a.species_id, opt_sym!("greninjaash")) && has_ability(a, ids::BATTLEBOND) && !a.transformed;
         if ash { base + 5.0 } else { base }
     } else {
         base
@@ -1391,7 +1380,7 @@ fn beat_up(ctx: &Ctx) -> Result<i64, String> {
 pub fn effectiveness_single(ctx: &Ctx, t: Sym, type_mod: i64) -> i64 {
     let id = ctx.mv.id;
     if id == ids::FLYINGPRESS && !plant(817) {
-        let fly = type_idx("Flying") as usize;
+        let fly = type_idx!("Flying") as usize;
         let add = match dex::type_index(t) {
             Some(d) => match dex::DAMAGE_TAKEN[d][fly] {
                 1 => 1,
@@ -1402,7 +1391,7 @@ pub fn effectiveness_single(ctx: &Ctx, t: Sym, type_mod: i64) -> i64 {
         };
         return type_mod + add;
     }
-    if id == ids::FREEZEDRY && t == ty("Water") && !plant(818) {
+    if id == ids::FREEZEDRY && t == ty!("Water") && !plant(818) {
         return 1;
     }
     type_mod
@@ -1469,7 +1458,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
 }
 
 fn gust_or_twister(ctx: &Ctx) -> bool {
-    move_is(ctx, "gust") || move_is(ctx, "twister")
+    is(ctx.mv.id, opt_sym!("gust")) || is(ctx.mv.id, opt_sym!("twister"))
 }
 
 pub fn apply(ctx: &Ctx, _ev: Ev, m: &M, _relay: i64, chain: &mut Chain) -> Ret {
@@ -1509,7 +1498,7 @@ pub fn apply(ctx: &Ctx, _ev: Ev, m: &M, _relay: i64, chain: &mut Chain) -> Ret {
                 }
             } else if id == ids::SOLARBEAM || id == ids::SOLARBLADE {
                 let w = battle::mon_effective_weather(ctx.input, a, Some(a));
-                let weak = [ids::RAINDANCE, ids::PRIMORDIALSEA, ids::SANDSTORM, ids::SNOWSCAPE].contains(&w) || is(w, "hail");
+                let weak = [ids::RAINDANCE, ids::PRIMORDIALSEA, ids::SANDSTORM, ids::SNOWSCAPE].contains(&w) || is(w, opt_sym!("hail"));
                 if weak {
                     chain.chain_f(0.5, 1.0);
                 }
@@ -1523,13 +1512,13 @@ pub fn apply(ctx: &Ctx, _ev: Ev, m: &M, _relay: i64, chain: &mut Chain) -> Ret {
             Ret::Same
         }
         M::Dig => {
-            if ctx.mv.id == ids::EARTHQUAKE || move_is(ctx, "magnitude") {
+            if ctx.mv.id == ids::EARTHQUAKE || is(ctx.mv.id, opt_sym!("magnitude")) {
                 chain.chain_f(2.0, 1.0);
             }
             Ret::Same
         }
         M::Dive => {
-            if ctx.mv.id == ids::SURF || move_is(ctx, "whirlpool") {
+            if ctx.mv.id == ids::SURF || is(ctx.mv.id, opt_sym!("whirlpool")) {
                 chain.chain_f(2.0, 1.0);
             }
             Ret::Same
@@ -1550,11 +1539,8 @@ pub fn apply(ctx: &Ctx, _ev: Ev, m: &M, _relay: i64, chain: &mut Chain) -> Ret {
 // ---------------------------------------------------------------------------------------------------------
 // 6. Battle.spreadDamage
 
-/// The Damage event's move handlers on a value (runEvent('Damage', target, source, move, damage)): Endure's
-/// volatile keeps the target at 1 HP (`effect.effectType === 'Move' && damage >= target.hp` -> `target.hp - 1`).
-pub fn damage_event(ctx: &Ctx, damage: i64, hp: i64) -> Result<i64, String> {
-    if has_volatile(ctx.target, ids::ENDURE) && damage >= hp && !plant(819) {
-        return Ok(hp - 1);
-    }
-    Ok(damage)
+/// The Damage event's move handlers (runEvent('Damage', target, source, move, damage)): whether Endure's volatile keeps
+/// the target at 1 HP (`effect.effectType === 'Move' && damage >= target.hp` -> `target.hp - 1`).
+pub fn damage_event(ctx: &Ctx) -> bool {
+    has_volatile(ctx.target, ids::ENDURE) && !plant(819)
 }

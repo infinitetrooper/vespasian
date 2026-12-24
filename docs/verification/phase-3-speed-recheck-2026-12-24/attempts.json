@@ -1,0 +1,217 @@
+{
+ "attempts": [
+  {
+   "check": "oldnew-legal",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 482889754,
+   "started": "2026-12-24T11:45:03+00:00",
+   "finished": "2026-12-24T12:03:26+00:00",
+   "status": "finished",
+   "pid": 9578,
+   "error": null,
+   "evidence": "oldnew-legal-1.json",
+   "classifications": []
+  },
+  {
+   "check": "oldnew-games",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2820505695,
+   "started": "2026-12-24T12:03:26+00:00",
+   "finished": "2026-12-24T12:21:49+00:00",
+   "status": "finished",
+   "pid": 9578,
+   "error": null,
+   "evidence": "oldnew-games-1.json",
+   "classifications": []
+  },
+  {
+   "check": "oldnew-control",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2476841810,
+   "started": "2026-12-24T12:21:49+00:00",
+   "finished": "2026-12-24T12:22:19+00:00",
+   "status": "finished",
+   "pid": 9578,
+   "error": null,
+   "evidence": "oldnew-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "4.20",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 1434649058655309060,
+   "started": "2026-12-24T12:40:24+00:00",
+   "finished": "2026-12-24T12:40:24+00:00",
+   "status": "finished",
+   "pid": null,
+   "error": null,
+   "evidence": "4.20-1.json",
+   "classifications": [
+    {
+     "class": "flaky",
+     "reason": "The run was cut by the machine, not by a result. Evidence 4.20-1.json: status error, no numbers, 'gen_narrow.js shard 2 failed (exit -9)' with empty stderr. The kernel log of this boot holds exactly one out-of-memory kill: at 3886.73 s after boot (boot 11:20:29 UTC, so 12:25:16 UTC, inside the run 12:22:20-12:40:23) the container's memory group stood at its limit (14,002,172 kB) and the kernel ended the largest process, a node of 1.47 GB (pid 21414); 38 processes held 13.1 GB, of them the four 4.20 shards 5.7 GB and about 16 node and several Python processes of other tests the rest. Shard 2's log ends 'exit -9' at 12:25 and its last progress line (12:24:29) says 26 of 100 games, 0 mismatches, 0 errors; the other 19 shards ended with exit 0, 0 mismatches, 0 errors. Checked by me that the memory is not the new calculator's: the same shard (seed 1198701624) for 26 games peaks at 1,172 MB on build 609b198a and 1,185 MB on the old build 731bab52, with the same 1,354 observations; and the whole shard, 100 games, run again alone on 609b198a passes (5,067 observations, truth ruled out 0, unusual not contained 0 of 251, errors 0, peak 1.73 GB). Attempt 2, with a fresh seed, passed 2,000 games.",
+     "reviewer": "independent reviewer (Fable)",
+     "test_fault": null,
+     "at": "2026-12-24T14:09:27+00:00"
+    }
+   ],
+   "phase4_started": "2026-12-24T12:22:20+00:00"
+  },
+  {
+   "check": "electroshot",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2935246433,
+   "started": "2026-12-24T12:40:24+00:00",
+   "finished": "2026-12-24T12:41:44+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "electroshot-1.json",
+   "classifications": []
+  },
+  {
+   "check": "electroshot-control",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 1448704934,
+   "started": "2026-12-24T12:41:44+00:00",
+   "finished": "2026-12-24T12:41:53+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "electroshot-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2953139312,
+   "started": "2026-12-24T12:41:53+00:00",
+   "finished": "2026-12-24T12:48:15+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "charged-legal-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-legal-control",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 1441626299,
+   "started": "2026-12-24T12:48:15+00:00",
+   "finished": "2026-12-24T12:48:44+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "charged-legal-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-given",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2946981603,
+   "started": "2026-12-24T12:48:44+00:00",
+   "finished": "2026-12-24T12:51:24+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "charged-given-1.json",
+   "classifications": []
+  },
+  {
+   "check": "charged-given-control",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 1800268170,
+   "started": "2026-12-24T12:51:24+00:00",
+   "finished": "2026-12-24T12:51:48+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "charged-given-control-1.json",
+   "classifications": []
+  },
+  {
+   "check": "3.1c",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": null,
+   "started": "2026-12-24T12:51:48+00:00",
+   "finished": "2026-12-24T12:51:49+00:00",
+   "status": "finished",
+   "pid": 5272,
+   "error": null,
+   "evidence": "3.1c-1.json",
+   "classifications": []
+  },
+  {
+   "check": "oldnew-diff",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 2554643849,
+   "started": "2026-12-24T12:51:50+00:00",
+   "finished": "2026-12-24T13:15:24+00:00",
+   "status": "finished",
+   "pid": 17126,
+   "error": null,
+   "evidence": "oldnew-diff-1.json",
+   "classifications": []
+  },
+  {
+   "check": "4.20",
+   "n": 2,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 8766844700055889386,
+   "started": "2026-12-24T13:35:26+00:00",
+   "finished": "2026-12-24T13:35:26+00:00",
+   "status": "finished",
+   "pid": null,
+   "error": null,
+   "evidence": "4.20-2.json",
+   "classifications": [],
+   "phase4_started": "2026-12-24T13:15:29+00:00"
+  },
+  {
+   "check": "calc-fast-tests",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": null,
+   "started": "2026-12-24T13:35:27+00:00",
+   "finished": "2026-12-24T13:45:04+00:00",
+   "status": "finished",
+   "pid": 20109,
+   "error": null,
+   "evidence": "calc-fast-tests-1.json",
+   "classifications": [
+    {
+     "class": "invalid_test",
+     "reason": "The one failure is a test of where this machine's Rust is installed, not of the calculator: evidence calc-fast-tests-1.json, pytest 262 passed and 1 failed, the failure 'assert v[\"rustc_path\"].startswith(\"/opt/homebrew/\")' with rustc at /root/.cargo/bin/rustc. The node tests (309 passed, 0 failed, 0 skipped) and cargo test (30 passed) are clean, and the build was 609b198a before and after. The test is right on the Mac and cannot pass on Linux, so this attempt says nothing about the build. The check itself stays failed until an attempt passes, which needs the Mac. Noted with it: this machine's rustc is 1.97.0, not the recorded 1.100.1 (Homebrew), so every evidence file of this re-check comes from an add-on built by another compiler than the Mac's.",
+     "reviewer": "independent reviewer (Fable)",
+     "test_fault": "tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version asserts that rustc lies under /opt/homebrew (check 3.20d, the user's Mac); this attempt ran on Linux, where it is /root/.cargo/bin/rustc",
+     "at": "2026-12-24T14:09:27+00:00"
+    }
+   ]
+  },
+  {
+   "check": "calc-fast-tests",
+   "n": 2,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": null,
+   "started": "2026-12-24T18:37:58+00:00",
+   "finished": "2026-12-24T18:44:19+00:00",
+   "status": "finished",
+   "pid": 18573,
+   "error": null,
+   "evidence": "calc-fast-tests-2.json",
+   "classifications": []
+  }
+ ]
+}

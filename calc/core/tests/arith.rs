@@ -127,3 +127,69 @@ fn clamp_int_range_matches_showdown() {
         assert_eq!(arith::clamp_int_range(i(&c[0]), lo, hi), i(&c[3]), "clamp({}, {}, {})", c[0], c[1], c[2]);
     }
 }
+
+/// The fast paths of `to_uint32` against its definition (`to_uint32_ref`): the edges of each path, whole and
+/// fractional values around every power of two, and random doubles of every size (fixed xorshift seed).
+#[test]
+fn to_uint32_fast_paths_equal_the_definition() {
+    let check = |x: f64| {
+        assert_eq!(arith::to_uint32(x), arith::to_uint32_ref(x), "to_uint32({x:?}), bits {:#018x}", x.to_bits());
+    };
+    let mut edges = vec![0.0, f64::MIN_POSITIVE, f64::from_bits(1), f64::EPSILON, f64::MAX, f64::INFINITY, f64::NAN];
+    for p in 0..=80 {
+        let v = 2f64.powi(p);
+        for d in [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0] {
+            edges.push(v + d);
+        }
+        edges.push(f64::from_bits(v.to_bits() - 1));
+        edges.push(f64::from_bits(v.to_bits() + 1));
+    }
+    for x in edges {
+        check(x);
+        check(-x);
+    }
+    let mut s: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for _ in 0..2_000_000 {
+        let r = next();
+        check(f64::from_bits(r)); // any double
+        check((r >> 11) as f64 / 4096.0); // the sizes and fractions the formula gives
+        check(-((r >> 20) as f64) / 100.0);
+    }
+}
+
+/// `modify_by` and `randomizer` in whole numbers against Showdown's double arithmetic (`*_ref`): every damage value and
+/// modifier size the formula gives, the edges of the exact range, and random values of every size (fixed xorshift seed).
+#[test]
+fn whole_number_paths_equal_the_double_arithmetic() {
+    let edges = [0i64, 1, 2, 99, 100, 101, 2047, 2048, 2049, 4095, 4096, 4097, 65535, 65536, (1 << 21) - 1, 1 << 21,
+        (1 << 31) - 1, 1 << 31, (1 << 32) - 1, 1 << 32, 1 << 40, 1 << 53, -1, -4096];
+    for value in (0..=2000).chain(edges) {
+        for m in (0..=8192).step_by(41).chain([2732, 3072, 4915, 5324, 5325, 6144, 7372]).chain(edges) {
+            assert_eq!(arith::modify_by(value, m), arith::modify_by_ref(value, m), "{value} by {m}/4096");
+        }
+    }
+    for base in (0..=20000).chain(edges) {
+        for roll in 0..16 {
+            assert_eq!(arith::randomizer(base, roll), arith::randomizer_ref(base, roll), "roll {roll} of {base}");
+        }
+    }
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for _ in 0..2_000_000 {
+        let (value, m) = ((next() >> (next() % 54 + 10)) as i64, (next() >> (next() % 40 + 24)) as i64);
+        assert_eq!(arith::modify_by(value, m), arith::modify_by_ref(value, m), "{value} by {m}/4096");
+        let roll = (next() % 16) as u8;
+        assert_eq!(arith::randomizer(value, roll), arith::randomizer_ref(value, roll), "roll {roll} of {value}");
+    }
+}

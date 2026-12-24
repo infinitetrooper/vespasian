@@ -13,6 +13,8 @@
                                   acting batch) or the head was dropped. Nothing reads it, so it never picks a move.
     .pair_parts(batch) -> (s1, s2, inter)   each Float[B, N]; logits of legal options = s1 + s2 + inter
     .token_layout() -> {"mons": 12, "field": 1, "facts": 7}
+    .clear_tables()     forgets the tables kept between forward passes (KEEP_TABLES); needed only after a write that
+                        goes through a weight's .data in place
     .blocks, .desc_table (buffer), .desc_squeeze, .shared_parameters(), .drop_prediction_head(), .param_count()
 
 The model, in plain words:
@@ -51,7 +53,8 @@ scored once and joint options pick their parts by index. Only the rows that matt
 the packed index lists are padded to a few fixed sizes (FIXED_SHAPES; padding rows are never read, so the maths is
 unchanged) and may be found ahead of time on the CPU (plan_rows; the batch keys ROW_KEYS). Bounded scores (Phase 2's fix): every scorer's output
 step (LayerNorm, score and interaction projections, the pair selection, the interaction product) runs in fp32 under
-fp16 autocast, and each part is soft-capped at 30.
+fp16 autocast, and each part is soft-capped at 30. A model that only plays keeps the four tables it makes from its
+weights alone between forward passes (KEEP_TABLES).
 """
 from __future__ import annotations
 
@@ -208,9 +211,34 @@ def _rows(x: torch.Tensor, idx: torch.Tensor, ok: torch.Tensor) -> torch.Tensor:
     return torch.where(ok.unsqueeze(-1), g, torch.zeros((), dtype=g.dtype, device=g.device))
 
 
+_CONSTS: dict = {}
+
+
+def _const(name, device: torch.device, make) -> torch.Tensor:
+    """make(device), made once per device and kept (nothing writes into it): for the few small tensors that never change.
+    Never for a size that depends on the batch: they are kept for good."""
+    if torch.compiler.is_compiling():
+        return make(device)
+    key = name, str(device)
+    if key not in _CONSTS:
+        with torch.inference_mode(False):       # a plain tensor, also when a playing model asks first
+            _CONSTS[key] = make(device)
+    return _CONSTS[key]
+
+
+def _arange(n: int, device: torch.device) -> torch.Tensor:
+    return _const(int(n), device, lambda d: torch.arange(int(n), device=d))
+
+
+def _action_places(device: torch.device) -> torch.Tensor:
+    """Bool[1, 2, 4, 6]: each history action's turn (2) and field position (4) as one-hot inputs."""
+    turn = torch.eye(2, dtype=torch.bool, device=device).view(1, 2, 1, 2).expand(1, 2, 4, 2)
+    return torch.cat([turn, torch.eye(4, dtype=torch.bool, device=device).view(1, 1, 4, 4).expand(1, 2, 4, 4)], dim=-1)
+
+
 def _onehot(idx: torch.Tensor, n: int, dtype) -> torch.Tensor:
     """Long[...] -> [..., n]: one-hot rows (an all-zero row for an index outside 0..n-1)."""
-    return (idx.unsqueeze(-1) == torch.arange(n, device=idx.device)).to(dtype)
+    return (idx.unsqueeze(-1) == _arange(n, idx.device)).to(dtype)
 
 
 class MLP(nn.Module):
@@ -279,7 +307,7 @@ class MultiHot(nn.Module):
         parts = []
         dt = self.lin.weight.dtype
         for c, n in zip(self.cols, self.sizes):
-            parts.append((cat[..., c].unsqueeze(-1) == torch.arange(n, device=cat.device)).to(dt))
+            parts.append(_onehot(cat[..., c], n, dt))
         if num is not None:
             parts.append(num.to(dt) * self.scale)
         if extra:
@@ -298,15 +326,20 @@ def match_moves(actor, move, mvec, mv_id, mv_vec, mv_mask) -> torch.Tensor:
             & (actor > 0).unsqueeze(-1) & (move > 0).unsqueeze(-1))
 
 
-def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """(first, inv) on the CPU for the move rows of a batch (move_cat [..., 5], move_num [..., K], flattened to R
-    rows): first Long[U] = the index of each distinct row's first copy (in order of first appearance), inv Long[R] =
-    which distinct row each row is. Rows are the same only when every value is bit-for-bit the same."""
+def _row_keys(move_cat: torch.Tensor, move_num: torch.Tensor) -> list:
+    """One bytes object per move row (flattened): equal exactly when every value of the two rows is bit-for-bit the same."""
     c = move_cat.detach().reshape(-1, move_cat.shape[-1]).cpu().numpy().astype(np.int64)
     n = np.ascontiguousarray(move_num.detach().reshape(-1, move_num.shape[-1]).cpu().numpy())
     key = np.ascontiguousarray(np.concatenate([c.view(np.uint8).reshape(len(c), -1),
                                                n.view(np.uint8).reshape(len(n), -1)], axis=1))
-    rows = key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
+    return key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
+
+
+def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(first, inv) on the CPU for the move rows of a batch (move_cat [..., 5], move_num [..., K], flattened to R
+    rows): first Long[U] = the index of each distinct row's first copy (in order of first appearance), inv Long[R] =
+    which distinct row each row is. Rows are the same only when every value is bit-for-bit the same."""
+    rows = _row_keys(move_cat, move_num)
     seen: dict = {}
     first: list = []
     inv = np.empty(len(rows), dtype=np.int64)
@@ -317,6 +350,27 @@ def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[to
             first.append(i)
         inv[i] = j
     return torch.tensor(first, dtype=torch.long), torch.from_numpy(inv)
+
+
+def move_row_ids(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[np.ndarray, int]:
+    """(ids int64[B, rows per position], how many distinct ids) for a whole rollout's move rows: two rows have the same id
+    exactly when unique_move_rows calls them the same. first_inv then finds any minibatch's distinct rows from its ids."""
+    rows = _row_keys(move_cat, move_num)
+    seen: dict = {}
+    ids = np.fromiter((seen.setdefault(r, len(seen)) for r in rows), dtype=np.int64, count=len(rows))
+    return ids.reshape(move_cat.shape[0], -1), len(seen)
+
+
+def first_inv(ids: np.ndarray, count: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """unique_move_rows' (first, inv) for rows given by their ids (int64[R], each below count; move_row_ids)."""
+    R = ids.shape[0]
+    first_at = np.full(count, R, dtype=np.int64)
+    first_at[ids[::-1]] = np.arange(R - 1, -1, -1)      # numpy keeps the last value written: each id's smallest index
+    there = np.flatnonzero(first_at < R)
+    there = there[np.argsort(first_at[there])]          # the distinct ids in order of first appearance
+    rank = np.empty(count, dtype=np.int64)
+    rank[there] = np.arange(there.shape[0])
+    return torch.from_numpy(first_at[there]), torch.from_numpy(rank[ids])
 
 
 MOVE_FIRST, MOVE_INV = "_move_first", "_move_inv"   # optional batch keys: unique_move_rows of the batch, precomputed
@@ -358,6 +412,62 @@ PACK_SMALL_GPU = False
 FIXED_SHAPES = True
 PAD_ON_CPU = False
 PAD_GRID = 64
+
+
+# Kept tables (switch, default on; decisions.md "Move chooser speed work"). Four tables of the trunk are made from the
+# weights alone, whatever the position: the squeezed description table, the gain-scaled name table and the fact rows'
+# two projected tables. A model that only plays (eval mode, gradients off, no autocast) makes them once and reads them
+# until a weight they come from changes; training makes them on every pass, as before. They are no saved facts about
+# positions: the same weights give the same tables, bit for bit. Every source tensor is compared at every pass (the
+# object, its version counter, its storage's address, device and type; and torch's thread count, which may change a
+# product's last bits), so a weight load, an optimiser step, a move or a new Parameter is seen. The one write torch
+# does not count is an in-place write through .data: whoever does that calls clear_tables() (ppo5._restore does).
+KEEP_TABLES = True
+VERIFY_TABLES = False                                    # tests: make them again at every use and compare
+TABLE_COUNTS = {"kept": 0, "made": 0, "not_kept": 0}     # forward passes that read them, made them to keep, made their own
+_KEPT = "_kept_tables"
+
+
+class KeptTablesError(RuntimeError):
+    """VERIFY_TABLES: a kept table is not what the weights give."""
+
+
+# The matched move row alone (switch, default on; decisions.md "Learner speed work"). An option's move is matched in its
+# actor's list of four; the four rows used to be read, the unmatched ones set to zero, and summed. When every option matches
+# at most one move, reading that one row is the same sum to the last bit, gradients too. Two moves can match (the same id and
+# description row twice), so it is checked: on the CPU here; on a GPU, where checking would stop it, only a batch that says so
+# (PROPS_ONE: the trainer checks the whole rollout on the CPU, props_one) takes the short way.
+PROPS_SINGLE = True
+PROPS_ONE = "_props_one"      # optional batch key (a plain True): props_one held for these rows
+
+# Joint rows read their options' parts by index (switch, default off): the same outputs to the last bit, but the backward
+# pass adds a gradient's terms in another order, so its last bits differ on batches of 448 joint rows and more (seen on
+# x86). Off until a trial on the M1 says whether it is worth that.
+JOINT_GATHER = False
+
+
+def props_one(b) -> bool:
+    """Whether every slot option of the batch (both heads) matches at most one of its actor's moves (match_moves)."""
+    c, v = _cols("sopt_cat"), _cols("move_cat")
+    vc = b["move_cat"]
+    for k in ("sopt_cat", "o_sopt_cat"):
+        if k in b:
+            cat = b[k].reshape(b[k].shape[0], -1, b[k].shape[-1])
+            m = match_moves(cat[..., c["actor"]], cat[..., c["move"]], cat[..., c["move_vec"]], vc[..., v["move"]],
+                            vc[..., v["move_vec"]], b["move_mask"])
+            if bool((m.sum(-1) > 1).any()):
+                return False
+    return True
+
+
+def _checks_itself(device: torch.device) -> bool:
+    return device.type == "cpu" and not torch.compiler.is_compiling()
+
+
+def _matched_row(mv: torch.Tensor, base: torch.Tensor, m_ok: torch.Tensor) -> torch.Tensor:
+    """mv [R, D], base Long[P] (each option's first of four rows), m_ok Bool[P, 4] with at most one set -> [P, D]: that row,
+    zeros where none is set."""
+    return _rows(mv, base + m_ok.to(torch.int32).argmax(1), m_ok.any(1))
 
 
 def packs(device: torch.device, rows: int) -> bool:
@@ -411,9 +521,11 @@ ROW_KEYS = (ROWS_OPT, ROWS_O_OPT, ROWS_FACT, ROWS_PRE)
 
 
 def option_used(ix: torch.Tensor, S: int) -> torch.Tensor:
-    """Bool[B, 2, S]: the slot options some joint row names (ix Long[B, N, 2]); the rows the option scorer embeds."""
-    ar = torch.arange(S, device=ix.device)
-    return torch.stack([(ix[..., 0].unsqueeze(-1) == ar).any(1), (ix[..., 1].unsqueeze(-1) == ar).any(1)], dim=1)
+    """Bool[B, 2, S]: the slot options some joint row names (ix Long[B, N, 2]); the rows the option scorer embeds. An
+    index outside 0..S-1 names none."""
+    to = torch.where((ix >= 0) & (ix < S), ix, torch.full_like(ix, S)).transpose(1, 2)       # [B, 2, N]: S = none
+    mark = torch.zeros(ix.shape[0], 2, S + 1, dtype=torch.uint8, device=ix.device).scatter_(2, to, 1)
+    return mark[..., :S] > 0
 
 
 _FACT_CONSTS = None
@@ -547,11 +659,17 @@ class OptionScorer(nn.Module):
                  + _rows(self.switch(h).reshape(B * T, D), tok + switch_in - 1, (switch_in >= 1) & (switch_in <= T)))
         # (props has no bias, so props(sum of the matched move rows) = the sum of their props rows)
         m_ok = match & a_ok.unsqueeze(-1)
-        base = ((tok + actor - 1) * 4).unsqueeze(-1) + torch.arange(4, device=fp.device)
+        base = (tok + actor - 1) * 4
+        one = PROPS_SINGLE and (p["props_one"] or (_checks_itself(fp.device) and not bool((m_ok.sum(1) > 1).any())))
         # props in fp32 whatever the autocast setting (fix 2026-12-21: a sum of up to 4 move rows, projected, is the
         # largest value the scorer forms)
         with torch.autocast(device_type=fp.device.type, enabled=False):
-            e_tok = e_tok + self.props(_rows(mv.reshape(B * T * 4, D), base, m_ok).sum(1).float())
+            mrows = mv.reshape(B * T * 4, D)
+            if one:
+                mrow = _matched_row(mrows, base, m_ok)
+            else:
+                mrow = _rows(mrows, base.unsqueeze(-1) + _arange(4, fp.device), m_ok).sum(1)
+            e_tok = e_tok + self.props(mrow.float())
         # the linked fact rows (fact_link1/2: 0 none, r + 1 = row r; a row named twice counts once)
         rows, row_map, Fr = p["rows_p"], p["row_map"], p["Fr"]
         if Fr:
@@ -581,12 +699,8 @@ class OptionScorer(nn.Module):
         M = 2 * S
         n = B * M
         dev = cat.device
-        ar = torch.arange(S, device=dev)
-        hot_a = ix[..., 0].unsqueeze(-1) == ar                     # [B, N, S] (no row for an index outside 0..S-1)
-        hot_b = ix[..., 1].unsqueeze(-1) == ar
         if pidx is None:
-            used = torch.stack([hot_a.any(1), hot_b.any(1)], dim=1)   # [B, 2, S] (= option_used(ix, S))
-            pidx = _which(used, p["pack"])                         # the options to embed
+            pidx = _which(option_used(ix, S), p["pack"])           # the options to embed
         g = pidx.clamp(max=n - 1)                                  # padding reads a real row (its result is dropped)
         b_of = torch.div(g, M, rounding_mode="floor")
         slot_b = (g % M) >= S
@@ -599,11 +713,21 @@ class OptionScorer(nn.Module):
             # (row n of the table takes the padding entries and is cut off)
             tab = e.new_zeros(n + 1, suv.shape[-1]).index_copy(0, pidx, suv)[:n].reshape(B, 2, S, -1)
             a, b = tab[:, 0], tab[:, 1]                            # [B, S, 1 + r]
-            ha, hb = hot_a.to(e.dtype), hot_b.to(e.dtype)
-            s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)             # [B, N]: row i's slot-a option's score
-            s2 = torch.bmm(hb, b[..., :1]).squeeze(-1)
             q = torch.bmm(a[..., 1:], b[..., 1:].transpose(1, 2))  # [B, S, S]: u(slot-a option) . v(slot-b option)
-            inter = (torch.bmm(ha, q) * hb).sum(-1) / self.rank ** 0.5
+            # row i's parts [B, N]: its slot-a option's score, its slot-b option's, their q (0 for an index outside 0..S-1)
+            if JOINT_GATHER:
+                ia, ib = ix.unbind(-1)
+                oka, okb = (ia >= 0) & (ia < S), (ib >= 0) & (ib < S)
+                ia, ib = ia.clamp(0, S - 1), ib.clamp(0, S - 1)
+                s1 = a[..., 0].gather(1, ia).masked_fill(~oka, 0.0)
+                s2 = b[..., 0].gather(1, ib).masked_fill(~okb, 0.0)
+                inter = q.reshape(B, S * S).gather(1, ia * S + ib).masked_fill(~(oka & okb), 0.0)
+            else:
+                ha, hb = _onehot(ix[..., 0], S, e.dtype), _onehot(ix[..., 1], S, e.dtype)            # [B, N, S]
+                s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)
+                s2 = torch.bmm(hb, b[..., :1]).squeeze(-1)
+                inter = (torch.bmm(ha, q) * hb).sum(-1)
+            inter = inter / self.rank ** 0.5
             return soft_cap(s1), soft_cap(s2), soft_cap(inter)
 
 
@@ -740,7 +864,9 @@ class FullNet(nn.Module):
     # ---- trunk ----
     def trunk(self, b) -> dict:
         """The position: token states h [B, 12, D], move embeddings, fact row embeddings, position summary ctx."""
-        desc = self.desc_squeeze(self.desc_table)                  # [R + 1, k] (row 0: the bias, "none")
+        kept = self._tables()
+        # (made here and below, each where it was always made: the order fixes the order gradients are summed in)
+        desc = self.desc_squeeze(self.desc_table) if kept is None else kept[0]   # [R + 1, k] (row 0: the bias, "none")
         mc = b["mon_cat"]
         B = mc.shape[0]
         dev = mc.device
@@ -748,7 +874,7 @@ class FullNet(nn.Module):
         # Pokémon: its names and types, the Mega form's, and its history's moves [C7] (one lookup), the description
         # vectors of its item, ability and Mega ability (one lookup), the small columns and the numbers
         both = torch.cat([mc, b["hist_mon_cat"]], dim=-1)
-        names = self._name_table()
+        names = self._name_table() if kept is None else kept[1]
         x = (self._names(both, "mon", names)
              + torch.einsum("btck,ckd->btd", F.embedding(mc[..., self.mon_desc_cols], desc), self.mon_desc)
              + self.mon_small(mc, b["mon_num"]) + self.hmon_num(None, b["hist_mon_num"]))
@@ -776,13 +902,11 @@ class FullNet(nn.Module):
         # the last two turns' actions: to the acting Pokémon's token and to the field token
         ac, ca = b["hist_act_cat"], self._c["hist_act_cat"]            # [B, 2, 4, 4]
         turn = self.turn_small(b["hist_turn_cat"], b["hist_turn_num"])  # [B, 2, D]
-        tr = torch.arange(2, device=dev).view(1, 2, 1, 1) == torch.arange(2, device=dev).view(1, 1, 1, 2)
-        rr = torch.arange(4, device=dev).view(1, 1, 4, 1) == torch.arange(4, device=dev).view(1, 1, 1, 4)
-        where = torch.cat([tr.expand(B, 2, 4, 2), rr.expand(B, 2, 4, 4)], dim=-1)
+        where = _const("action places", dev, _action_places).expand(B, 2, 4, 6)
         act = self.act_small(ac, b["hist_act_num"], [where]) + self._names(ac, "act", names) + turn.unsqueeze(2)
         act = act.reshape(B, 8, -1)
         actor = ac[..., ca["act_actor"]].reshape(B, 8)
-        a_hot = ((actor.unsqueeze(1) - 1) == torch.arange(N_TOKENS, device=dev).view(1, -1, 1))
+        a_hot = ((actor.unsqueeze(1) - 1) == _arange(N_TOKENS, dev).view(1, -1, 1))
         x = x + self.act_to_mon(torch.bmm(a_hot.to(act.dtype), act))   # [B, 12, D]
         x = self.mon_ln(x)
         # field token
@@ -814,8 +938,8 @@ class FullNet(nn.Module):
         who = torch.cat([self.fact_att(x), self.fact_tgt(x)], dim=1).reshape(B * 2 * T, -1)   # [B * 24, Df]
         fnum = b["fact_num"]
         rows = (self.fact_small(fcp, fnum.reshape(nf, fnum.shape[-1]).index_select(0, fg))
-                + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()))
-                + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc))
+                + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()) if kept is None else kept[2])
+                + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc) if kept is None else kept[3])
                 + (_rows(who, fb * 2 * T + att - 1, (att >= 1) & (att <= T))
                    + _rows(who, fb * 2 * T + T + tgt - 1, (tgt >= 1) & (tgt <= T))))
         rows = self.fact_mlp(self.fact_ln(rows))                         # [Pf, Df]
@@ -838,7 +962,66 @@ class FullNet(nn.Module):
                                        z[:, N_TOKENS + 1:].mean(1)], dim=-1))
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
                 "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
-                "move_table": self._move_table()}
+                "props_one": bool(b.get(PROPS_ONE, False)), "move_table": self._move_table()}
+
+    # ---- the tables made from the weights alone (KEEP_TABLES) ----
+    def _make_tables(self) -> tuple:
+        """(desc [R + 1, k] (row 0: the bias, "none"), names (_name_table), the fact rows' move table [moves, Df], their
+        description table [R + 1, Df])."""
+        desc = self.desc_squeeze(self.desc_table)
+        return desc, self._name_table(), self.fact_move(self._move_table()), self.fact_desc(desc)
+
+    def _table_sources(self) -> tuple:
+        return (self.desc_table, self.desc_squeeze.weight, self.desc_squeeze.bias, self.names.weight, self.gain,
+                self.fact_move.weight, self.fact_desc.weight)
+
+    def _tables(self) -> Optional[tuple]:
+        """_make_tables' result, kept from an earlier pass while its sources are unchanged; None when this pass must make
+        its own: training, gradients on, autocast on, compiling, or a source whose changes cannot be followed."""
+        if (not KEEP_TABLES or self.training or torch.is_grad_enabled() or torch.compiler.is_compiling()
+                or torch.is_autocast_enabled(self.desc_table.device.type)):
+            TABLE_COUNTS["not_kept"] += 1
+            return None
+        src = self._table_sources()
+        try:
+            key = (torch.get_num_threads(), tuple((t._version, t.data_ptr(), t.device, t.dtype) for t in src))
+        except RuntimeError:                              # e.g. a weight made in inference mode has no version counter
+            self.clear_tables()
+            TABLE_COUNTS["not_kept"] += 1
+            return None
+        got = self.__dict__.get(_KEPT)
+        if got is not None and got[0] == key and all(a is b for a, b in zip(got[1], src)):
+            TABLE_COUNTS["kept"] += 1
+            if VERIFY_TABLES and not all(torch.equal(a, b) for a, b in zip(got[3], self._make_tables())):
+                raise KeptTablesError("a kept table differs from the one the weights give now: a weight was written "
+                                      "in place through .data without clear_tables()")
+            return got[3]
+        # plain tensors even when the pass runs in inference mode, so any later pass may read them
+        with torch.inference_mode(False), torch.no_grad():
+            # the sources and their storages are held, so neither an object's identity nor an address can come back
+            # as another tensor's while they are compared against
+            entry = (key, src, tuple(t.detach() for t in src), self._make_tables())
+        self.__dict__[_KEPT] = entry                      # a plain attribute: in no state_dict, parameter or buffer list
+        TABLE_COUNTS["made"] += 1
+        return entry[3]
+
+    def clear_tables(self) -> None:
+        self.__dict__.pop(_KEPT, None)
+
+    def __getstate__(self) -> dict:                       # copies and pickles carry no kept table
+        return {k: v for k, v in self.__dict__.items() if k != _KEPT}
+
+    def load_state_dict(self, *args, **kw):
+        self.clear_tables()
+        return super().load_state_dict(*args, **kw)
+
+    def _apply(self, *args, **kw):
+        self.clear_tables()
+        return super()._apply(*args, **kw)
+
+    def train(self, mode: bool = True):
+        self.clear_tables()
+        return super().train(mode)
 
     def _name_table(self) -> torch.Tensor:
         """[G * V, D]: row g * V + i = name embedding i x gain g (every gain times every name row), fp32."""
