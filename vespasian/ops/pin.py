@@ -15,8 +15,9 @@ worktree: it needs no branch, and it is deleted with the run folder.
     create(root, run_dir)      makes the copy and the record; PinError (nothing left behind) when tracked files have
                                uncommitted changes, or the packages or an add-on are missing
     check(run_dir, code, want) asks the copy itself whether it can run this run's configuration
-    update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix); refused when it
-                               would change the run's configuration hash (settings and lock files)
+    update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix), or pins one that
+                               was launched without a pin; refused when it would change the run's configuration hash
+                               (settings and lock files)
     commit(root), project_root(root)    of the code at root: the pin's when root is a copy, else git's and root
 
     python -m vespasian.ops.pin update RUN_DIR
@@ -129,7 +130,8 @@ def command(code, module: str, argv) -> list:
 
 
 def environment(code) -> dict:
-    return {**os.environ, "PYTHONPATH": str(code)}
+    # PYTHONSAFEPATH: the same as -P for every Python the command starts
+    return {**os.environ, "PYTHONPATH": str(code), "PYTHONSAFEPATH": "1"}
 
 
 def _exec(code: Path, module: str, argv) -> None:
@@ -280,15 +282,22 @@ def check(run_dir, code, want: str | None = None) -> None:
         raise PinError(f"the configuration hash is {want}, but with the pinned copy's lock files it is {got}")
 
 
+def _names(word: str, whole: Path) -> bool:
+    parts = Path(word).parts
+    return Path(word) == whole if os.path.isabs(word) else \
+        len(parts) > 1 and ".." not in parts and whole.parts[-len(parts):] == parts
+
+
 def running(run_dir) -> list:
-    """The pids of the supervisor, run and bot processes of this run (a pinned run's always name its whole path)."""
-    whole = str(Path(run_dir).resolve())
+    """The pids of the supervisor, run and bot processes of this run. A pinned run's always name its whole path; one
+    started by hand without a pin may name it as `runs/final`, so the end of the path is enough."""
+    whole = Path(run_dir).resolve()
     out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=60).stdout
     pids = []
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(" ")
         words = cmd.split()
-        if any(m in words for m in RUNNERS) and f"{cmd} ".find(f" {whole} ") >= 0 and int(pid) != os.getpid():
+        if any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words) and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 
@@ -305,8 +314,8 @@ def _run_hash(run_dir) -> str:
 def update(run_dir, root=ROOT) -> dict:
     run_dir = Path(run_dir).resolve()
     old = record(run_dir)
-    if old is None:
-        raise PinError(f"{run_dir} is not pinned")
+    if not run_dir.is_dir():
+        raise PinError(f"{run_dir} does not exist")
     pids = running(run_dir)
     if pids:
         raise PinError(f"{run_dir} is still running (pids {pids}); stop it first")
@@ -321,7 +330,8 @@ def update(run_dir, root=ROOT) -> dict:
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
+    if old:
+        rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
     if code.exists():
         code.rename(gone)
     new.rename(code)

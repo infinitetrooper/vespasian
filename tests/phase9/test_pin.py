@@ -8,7 +8,8 @@ history, .venv and node_modules):
     restarted after a crash, or restarted by hand with the usual command from the project folder;
   - a missing or edited copy is refused, never replaced by the project folder's code;
   - status and the other readers work from the project folder, and a run without a pin behaves as before;
-  - `update` moves a stopped run to the project folder's commit, and refuses a running one or changed settings.
+  - `update` moves a stopped run to the project folder's commit, and refuses a running one or changed settings; it
+    also pins a run that was launched before pins existed, whose saved records may name files relative to the project.
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ def main(argv=None):
     n = len(seen.read_text().splitlines()) if seen.exists() else 0
     with open(seen, "a") as fh:
         fh.write(json.dumps({"mark": MARK, "file": __file__, "python": sys.executable, "prefix": sys.prefix,
-                             "project": str(pin.project_root(pin.ROOT)), "commit": pin.commit(pin.ROOT)}) + "\\n")
+                             "project": str(pin.project_root(pin.ROOT)), "commit": pin.commit(pin.ROOT),
+                             "relative": Path("runs").is_dir()}) + "\\n")
     return 1 if n == 0 else 0
 if __name__ == "__main__":
     sys.exit(main())
@@ -275,8 +277,37 @@ def test_a_failed_update_leaves_the_run_as_it_was(project, monkeypatch):
         pin.update(rd, project)
     assert (rd / "pin.json").read_text() == before and sorted(p.name for p in rd.iterdir()) == ["code", "pin.json"]
     assert pin.changed(rd) is False
-    with pytest.raises(pin.PinError, match="not pinned"):
-        pin.update(project / "runs", project)
+
+
+def test_update_pins_a_run_that_was_launched_without_one(project, monkeypatch):
+    from vespasian.ops import pin
+
+    rd = project / "runs/final"
+    rd.mkdir()
+    (rd / "league.json").write_text("{}")
+    monkeypatch.setattr(pin, "check", lambda run_dir, code, want=None: None)
+    monkeypatch.setattr(pin, "_run_hash", lambda run_dir: "h")
+    # it was started by hand with the usual command, which names the folder relative to the project
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "vespasian.ops.supervisor", "runs/final"],
+                             cwd=project)
+    try:
+        with pytest.raises(pin.PinError, match="running"):
+            pin.update(rd, project)
+    finally:
+        child.kill()
+        child.wait()
+    assert sorted(p.name for p in rd.iterdir()) == ["league.json"]
+    rec = pin.update(rd, project)
+    assert rec["earlier"] == [] and rec["commit"] == _git(project, "rev-parse", "HEAD")
+    _break_the_project(project)
+    p = _python(project, "-m", "vespasian.ops.supervisor", "runs/final")
+    assert p.returncode == 0, p.stderr
+    assert {(s["mark"], s["relative"]) for s in _seen(rd)} == {("launched", True)}    # "runs/..." still finds its files
+    # undone by removing the copy and its record: the project folder's code again
+    shutil.rmtree(rd / "code")
+    (rd / "pin.json").unlink()
+    assert _python(project, "-m", "vespasian.ops.supervisor", "runs/final").returncode == 0
+    assert _seen(rd)[-1]["mark"] == "merged later"
 
 
 # ---- the launch

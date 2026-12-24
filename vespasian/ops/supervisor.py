@@ -178,7 +178,7 @@ def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Superv
     project folder, in the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a).
     run_args: verify's run limits (--witness, --save-before-gate DIR, ...), passed to every run it starts (the Phase 9
     soak); the final run passes none."""
-    from vespasian.ops import alerts
+    from vespasian.ops import alerts, pin
 
     rd = Path(run_dir)
 
@@ -186,7 +186,10 @@ def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Superv
         return alerts.write_alert(rd / "alerts", kind, message, **data)
 
     def launch(argv, env=None):
-        return subprocess.Popen(list(argv), env=env, cwd=str(ROOT), start_new_session=True)
+        # a pinned run still works in the project folder: its records may name files relative to it (`runs/final/...`)
+        if pin.project_root(ROOT) != ROOT:
+            env = pin.environment(ROOT)
+        return subprocess.Popen(list(argv), env=env, cwd=str(pin.project_root(ROOT)), start_new_session=True)
 
     kw.setdefault("launch", launch)
     return Supervisor([python, "-m", "vespasian.ops.run", str(rd), *[str(x) for x in run_args]], rd, alert=alert, **kw)
