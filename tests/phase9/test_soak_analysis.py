@@ -309,7 +309,7 @@ def _cfg():
     from vespasian.config import FROZEN
 
     return {"frozen": dict(FROZEN), "opponent_mix": {"past_share": 0.2}, "caching": "off", "run_seed": 5,
-            "calculator_build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+            "calculator_build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
             "encoder_build_hash": "e" * 64, "trainer": {"compile": False}, "k_updates": 400}
 
 
@@ -322,7 +322,7 @@ def _record():
 
 def _readback(n=8, **over):
     w = {"format_id": "gen9championsvgc2026regmd",
-         "calculator_build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+         "calculator_build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
          "manifest_ok": True, "other_fact_calls": 0, "caching": "off", "games": 10}
     w.update(over)
     return [dict(w, worker=i) for i in range(n)]

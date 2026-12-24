@@ -2,14 +2,14 @@
  "format": "vespasian-focused-recheck/2",
  "name": "phase-3-speed-recheck-2026-12-24",
  "directory": "docs/verification/phase-3-speed-recheck-2026-12-24",
- "basis": "speed re-check, waiting for the user's approval",
+ "basis": "speed re-check, user decision 2026-12-24",
  "previous_build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
  "reviewed": {
-  "commit": null,
+  "commit": "815fab76bcbf7ed73c62ae82aa07069e605f8988",
   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
- "created": "2026-12-24T18:44:19+00:00",
+ "created": "2026-12-24T18:47:20+00:00",
  "ledger_sha256": "42862d647767e7367d5b8df7c4adebf067292721fb160eb0dffa5725a8568083",
  "checks": {
   "oldnew-legal": {
