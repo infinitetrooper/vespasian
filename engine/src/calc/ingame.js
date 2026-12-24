@@ -20,6 +20,9 @@
 //     shownQueued below): the first mover is the opponent's and its action showed no move line of its own naming
 //     its queued move (it could not move: sleep, flinch, ...), or the second mover is the opponent's and was
 //     encored before it moved (Champions' Encore re-queues its action: the move it had queued is never shown).
+//   - neither when one of the two Pokémon is transformed at the action's start: it has the stats of the one it copied, not
+//     those of its own spread, and a copy of an opponent has stats its player is not shown. The bot's own reader follows
+//     the same rule (engine/src/bot/protocol_narrowing.js _copied).
 // It only reads the battle (its log, its queue and the state reader's view); it never changes the battle, copies it
 // or calls Showdown's damage code. An error inside it is counted (`errors`, with the last message) and the
 // observation skipped, so a fault rules nothing out (narrowing only ever keeps more buckets) and never stops the
@@ -100,6 +103,12 @@ function shownQueued(pendingOrder, v, pend, lines, act, name) {
 		if (o.seen === undefined && encored.has(o.ySlot)) o.encored = true;
 	}
 }
+
+/** One of these slots holds a transformed Pokémon in this input (see the header). */
+const copied = (input, slots) => slots.some(slot => {
+	const m = odds.slotMonOf(input, slot);
+	return !!m && m.transformed;
+});
 
 /** The pair uses a queued move its viewer was never shown: the opponent's first mover's, or the opponent's second
  * mover's from before an Encore re-queued it. */
@@ -266,7 +275,7 @@ class InGameNarrowing {
 
 	_orderObservation(v, o) {
 		const n = this.narrow[v];
-		if (!n.rowOf(o.hiddenIndex)) return;
+		if (!n.rowOf(o.hiddenIndex) || copied(o.input, [o.hSlot, o.mSlot])) return;
 		const packed = this._packed(o.first, v); // o.input is o.first's
 		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst,
 			order: {packed, hiddenSlot: o.hSlot, hiddenMove: o.moves[o.hSlot], mySlot: o.mSlot, myMove: o.moves[o.mSlot]}});
@@ -314,7 +323,7 @@ class InGameNarrowing {
 		const H = side.active[SLOTS.indexOf(hiddenSlot[2])] || null;
 		if (!H) return;
 		const k = H.side.team.indexOf(H.set);
-		if (!this.narrow[v].rowOf(k)) return;
+		if (!this.narrow[v].rowOf(k) || copied(pend.inputs[v], [pend.aSlot, tSlot])) return;
 		const t0 = performance.now();
 		this.narrow[v].observeHit({input: pend.inputs[v], request: {attacker: pend.aSlot, target: tSlot, move: pend.move, hit: 1},
 			observation, packed: () => this._packed(pend, v)});
