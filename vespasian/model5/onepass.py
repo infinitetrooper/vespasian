@@ -35,8 +35,8 @@ module in our code (docs/verification/phase-5.md, reading 8). The wrapper is reu
                            harness, engine/src/reference, engine/src/calc/gen, engine/tools) copy battles on purpose to
                            check the calculator; they are outside the worker's require graph, which the scan proves
                            each time by building the graph.
-        Default roots: vespasian/, engine/src, engine/tools, calc/, encoder/ (Python, JavaScript and Rust files;
-        never node_modules, target, tests, docs or data). With roots given, every file under them is treated as
+        Default roots: vespasian/, engine/src, engine/tools, showdown-live/, calc/, encoder/ (Python, JavaScript
+        and Rust files; never node_modules, target, tests, docs or data). With roots given, every file under them is treated as
         decision path (the planted negative control uses this). `extra`: more (name, regex) search patterns.
         The look-ahead (docs/think-ahead-plan.md) is a setting, not hidden: its own folders (LOOKAHEAD_DIRS) copy and step
         simulated battles and are named in the report instead of scanned. Everything else is scanned as before, with the
@@ -57,7 +57,7 @@ from pathlib import Path
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ROOTS = ("vespasian", "engine/src", "engine/tools", "calc", "encoder")
+DEFAULT_ROOTS = ("vespasian", "engine/src", "engine/tools", "showdown-live", "calc", "encoder")
 WORKER = "engine/src/worker.js"
 EXTS = {".py", ".js", ".rs", ".mjs", ".cjs"}
 SKIP_DIRS = {"node_modules", "target", "tests", "test", "docs", "data", "__pycache__", ".venv", "fixtures",

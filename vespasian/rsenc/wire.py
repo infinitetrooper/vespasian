@@ -62,6 +62,8 @@ def _plan():
     c = sch["constants"]
     return {"schema_id": hashlib.sha256(body).digest()[:8], "schema_sha256": hashlib.sha256(body).hexdigest(),
             "schema_version": int(sch["schema_version"]), "order": order, "masks": masks,
+            # how many numbers one row of a tensor holds (a slot-padded one's rows are the options, not the slots)
+            "width": {name: int(np.prod(shape[2 if name in SLOT_PADDED else 1:])) for name, _, shape in order},
             "limits": {"tokens": c["tokens"], "moves": c["moves"], "facts": c["facts"], "slot": c["slot_options"],
                        "joint": c["joint_options"], "preview": c["preview_options"]}}
 
@@ -117,7 +119,7 @@ def decode(block) -> Arrays:
                     raise WireError("block shorter than its counts")
                 arr[...] = np.frombuffer(buf, code, k, off).reshape(shape)
             else:
-                w = int(np.prod(shape[1:]))
+                w = p["width"][name]
                 k = rows * w
                 if off + k * size > len(buf):
                     raise WireError("block shorter than its counts")

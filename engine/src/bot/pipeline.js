@@ -4,7 +4,13 @@
 //
 //   const {BotPlayer, NON_VIEW} = require('./pipeline');
 //   const p = new BotPlayer({side = null, team (packed, the bot's own, sheet order), rules = 'open', calc, encoder,
-//                            factPath, table});
+//                            factPath, table, beliefs: {odds}});
+//                          beliefs (docs/v2-plan.md 2.5; odds: belief/index.js loadSetOdds): with closed sheets, the
+//                            opponent's hidden items, abilities and moves are filled in with the likeliest ones before
+//                            the calculator reads them, and obs4.opp[k].belief holds the guesses with their chances
+//                            {item, itemP, ability, abilityP, moves: [{id, p}]}; a detail obs4 itself shows is left out
+//                            (item or ability null with chance 0, moves without the shown ones). No |showteam| line is
+//                            read then, whoever's it is
 //   p.feed(lines)            the battle room's lines in arrival order (room prefix removed). Non-view lines are ignored
 //                            (NON_VIEW); the opponent's |showteam| line has its nature removed before anything reads
 //                            it [B2]; a |player| line is kept.
@@ -37,6 +43,7 @@ const {legalActions} = require('../actions');
 const {Observer4, options4} = require('../obs4');
 const {ProtocolState} = require('./protocol_state');
 const {ProtocolNarrowing} = require('./protocol_narrowing');
+const {Beliefs, believeInput} = require('../belief');
 
 const NON_VIEW = ['|t:|', '|j|', '|J|', '|l|', '|L|', '|n|', '|N|', '|c|', '|c:|', '|chat|', '|raw|', '|html|', '|uhtml|',
 	'|uhtmlchange|', '|inactive|', '|inactiveoff|', '|error|', '|request|', '|title|', '|init|', '|deinit|', '|notify|',
@@ -67,7 +74,8 @@ function viewLine(line) {
 }
 
 class BotPlayer {
-	constructor({side = null, team, rules = 'open', calc = null, encoder = null, factPath = null, table = null} = {}) {
+	constructor({side = null, team, rules = 'open', calc = null, encoder = null, factPath = null, table = null,
+		beliefs = null} = {}) {
 		if (!team) throw new Error('BotPlayer: the bot\'s own packed team is required');
 		if (!['open', 'closed'].includes(rules)) throw new Error(`BotPlayer: rules must be 'open' or 'closed', not ${rules}`);
 		if (calc && !factPath) throw new Error('BotPlayer: a calculator needs its factPath (factsText and Narrowing)');
@@ -77,6 +85,9 @@ class BotPlayer {
 		this.encoder = encoder;
 		this.factPath = factPath;
 		this.table = table;
+		if (beliefs && !beliefs.odds) throw new Error('BotPlayer: beliefs need the set odds ({odds})');
+		this.setOdds = beliefs ? beliefs.odds : null;
+		this.beliefs = null;
 		this.side = side;
 		this.pending = []; // view lines before the side is known
 		this.viewNew = []; // view lines since the last model decision (Observer4 reads them then)
@@ -93,9 +104,12 @@ class BotPlayer {
 		if (!['p1', 'p2'].includes(side)) throw new Error(`BotPlayer: unknown side ${side}`);
 		this.side = side;
 		this.obs = new Observer4(side, {rules: this.rules});
-		this.state = new ProtocolState(side, {team: this.team, rules: this.rules});
+		const believed = !!this.setOdds && this.rules === 'closed';
+		this.state = new ProtocolState(side, {team: this.team, rules: this.rules, hidden: believed});
+		this.beliefs = believed ? new Beliefs({odds: this.setOdds, state: this.state}) : null;
+		this.sheetsMade = false;
 		this.narrowing = this.calc ? new ProtocolNarrowing({viewer: side, calc: this.calc, factPath: this.factPath,
-			table: this.table, state: this.state}) : null;
+			table: this.table, state: this.state, beliefs: this.beliefs}) : null;
 		const queued = this.pending;
 		this.pending = [];
 		for (const l of queued) this._view(l);
@@ -129,6 +143,7 @@ class BotPlayer {
 
 	_view(line) {
 		let l = line;
+		if (this.beliefs && l.startsWith('|showteam|')) return;
 		if (l.startsWith(`|showteam|${OPP[this.side]}|`)) {
 			l = filterOpponentNature(l, this.side);
 			this.sheetSeen = true;
@@ -142,7 +157,7 @@ class BotPlayer {
 		this.state.line(l);
 		// every line: an ability or item can be shown by a tag naming the opponent's Pokémon only in its '[of]' part
 		// ('|-fieldstart|move: Grassy Terrain|[from] ability: Grassy Surge|[of] p2a: Rillaboom')
-		if (this.rules === 'closed') this._reveal(l);
+		if (this.rules === 'closed' && !this.beliefs) this._reveal(l);
 	}
 
 	/** Closed sheets: an opponent's move line adds that move to what is known of its sheet entry. */
@@ -226,6 +241,55 @@ class BotPlayer {
 		}
 	}
 
+	/**
+	 * Closed sheets with beliefs: the observer's sheet of the opponent is what the reader of the lines (this.state) has been
+	 * shown, so the two agree. Called before the observer reads new lines and after.
+	 */
+	_shownSheets(read) {
+		const opp = OPP[this.side];
+		if (!this.sheetsMade) {
+			const at = this.viewNew.findIndex(l => l.startsWith('|teampreview'));
+			if (at < 0) return;
+			const sets = this.state.sides[opp].sheet.map(s => ({name: '', species: s.species, item: '', ability: '', moves: [], nature: '',
+				evs: {}, gender: s.gender, ivs: {}, level: s.level}));
+			// (a blank ability: an empty one is read as the species' first)
+			const packed = Teams.pack(sets).split(']').map(set => set.split('|').map((x, i) => (i === 3 ? ' ' : x)).join('|')).join(']');
+			const lines = {[this.side]: `|showteam|${this.side}|${this.team}`, [opp]: `|showteam|${opp}|${packed}`};
+			this.viewNew.splice(at + 1, 0, lines.p1, lines.p2);
+			this.sheetsMade = true;
+			if (!read) return;
+		}
+		const DEX = Dex.mod('champions');
+		const side = this.obs.t.sides[opp];
+		side.sheet.forEach((set, k) => {
+			const is = this.state.shown(k);
+			set.species = this.state.sides[opp].sheet[k].species;
+			set.moves = is.moves;
+			set.item = is.item || '';
+			set.ability = is.ability || '';
+			if (!read) return;
+			const now = this.state.now(k);
+			for (const tm of side.mons.values()) {
+				if (tm.sheet !== set) continue;
+				if (now.item && !tm.item) tm.item = DEX.items.get(now.item).name;
+				if (now.ability && !tm.ability) tm.ability = DEX.abilities.get(now.ability).name;
+			}
+		});
+	}
+
+	/** obs4's `belief` of each opposing Pokémon: only what obs4 does not show itself. */
+	_beliefsInto(obs) {
+		for (const m of obs.opp) {
+			const b = this.beliefs.forObserver(m.sheet);
+			// a swap between two opponents names no abilities, and the observer keeps both; this.state knows what is known
+			if (m.ability !== null) m.ability = this.state.now(m.sheet).ability;
+			const has = new Set(m.moves.map(x => x.id));
+			m.belief = {item: m.item === null ? b.item : null, itemP: m.item === null ? b.itemP : 0,
+				ability: m.ability === null ? b.ability : null, abilityP: m.ability === null ? b.abilityP : 0,
+				moves: b.moves.filter(x => !has.has(x.id))};
+		}
+	}
+
 	get stats() {
 		const s = {...this._stats};
 		if (this.narrowing) s.narrowingErrors = this.narrowing.errors;
@@ -248,6 +312,7 @@ class BotPlayer {
 		let notComputed = null;
 		if (this.calc) {
 			let input = this.state.input();
+			if (this.beliefs) input = believeInput(input, this.side, this.beliefs.now());
 			if (this.plant) input = this.plant(input);
 			this.lastInput = input;
 			const out = this.factPath.factsText(this.calc, input, {narrowing: this.narrowing.narrowing, table: this.table});
@@ -255,11 +320,14 @@ class BotPlayer {
 			notComputed = out.notComputed;
 			this._stats.notComputedFacts += out.notComputed;
 		}
-		this._closedSheets();
+		if (this.beliefs) this._shownSheets(false);
+		else this._closedSheets();
 		this.obs.update(this.viewNew);
 		this.viewNew = [];
-		if (this.sheetsMade) this._closedSheets();
+		if (this.beliefs) this._shownSheets(true);
+		else if (this.sheetsMade) this._closedSheets();
 		const obsObj = this.obs.observe(request, {facts: null});
+		if (this.beliefs) this._beliefsInto(obsObj);
 		const obs4 = JSON.stringify(obsObj);
 		const opts4 = JSON.stringify(options4(legal));
 		const block = this.encoder ? this.encoder.encodeText(obs4, opts4, facts, false) : null;

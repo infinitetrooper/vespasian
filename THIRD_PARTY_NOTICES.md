@@ -10,11 +10,6 @@ Vespasian's own code is under the [MIT licence](LICENSE). It builds on the work 
 | [Smogon usage statistics](https://www.smogon.com/stats/), September to November 2026 | `data/stats-table.json.gz`, `data/bucket-table.json.gz` | Compiled by Smogon from games on Pokémon Showdown. We found no licence statement for them, and use them with credit. |
 | [Qwen3-Embedding-8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B) | `data/desc-vectors.npy` is this model's output for Showdown's text descriptions. The model itself is not included. | Apache 2.0 |
 
-## Downloaded at setup, not part of this repository
-
-[Pokémon Showdown's web client](https://github.com/smogon/pokemon-showdown-client) is under the **AGPLv3**. Setup downloads
-it to your computer for local play. If you publish a changed copy, or let others use one over a network, its licence asks you to share your source.
-
 Pokémon and all related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan
 project. It is not affiliated with or endorsed by them, Smogon or Pokémon Showdown.
 

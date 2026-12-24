@@ -2,14 +2,20 @@
 // Check 4.28a: the Rust encoder equals the Python encoder, byte for byte, on real games (docs/verification/phase-4.md,
 // "Rust encoder"). Test machinery; never part of the decision path.
 //
-//   node engine/tools/encoder_identity.js --positions N --seed S [--rules both|open|closed] [--reshuffleEvery K]
-//        [--python PATH] [--progressPath P --check C --progressEveryS 60] [--maxDiffs 20]
+//   node engine/tools/encoder_identity.js --positions N --seed S [--rules both|open|closed|believed] [--reshuffleEvery K]
+//        [--odds DIR] [--player MODULE] [--python PATH] [--progressPath P --check C --progressEveryS 60] [--maxDiffs 20]
 //
 // Plays random-bot games exactly as the worker sets them up and, at every decision of both seats, encodes the
 // deciding player's position with BOTH encoders and compares the arrays Python would receive:
 //   - teams from the Phase 4 generator (engine/src/teamgen), shuffled per game from the game seed with the worker's
 //     own shuffle (engine/src/shuffle.js gameShuffle: team order and every set's move order);
 //   - rules: 'both' (default) alternates open and closed sheets game by game;
+//   - rules 'believed' (MD V2, docs/v2-plan.md 2.5 and 2.6): closed games whose observations carry beliefs. Each seat is
+//     a player that sees its own lines (without a team sheet) and requests only; it gives the observation, the options and
+//     the facts of the believed sheet. By default the player is the BotPlayer with its own beliefs; --player names a
+//     module with player({side, team, odds, calc, factPath, table}) and loadOdds(file) instead (tests/v2/believed_play.js).
+//     --odds: the folder of the pack and its two odds files (default: the tests' tiny pack). Teams come from the Phase 4
+//     generator and from the pack in turn. An observation without a belief is an error, not a position;
 //   - names hidden for the whole game when the encoder's per-game draw says so (hidesNames(gameSeed, 'training'),
 //     the same draw as vespasian/encoder/names.py), so about 25% of games are encoded with names hidden;
 //   - the Rust side gets what the worker gives it: obs4 (engine/src/obs4) and options4 as JSON text, and the facts
@@ -29,7 +35,8 @@
 // counted in `forced` and never compared. The header of every block is compared too: the names-hidden flag and the
 // dropped-Illusion count (vespasian.rsenc.client.compare_block).
 //
-// One JSON summary line on stdout: {positions, forced, variants, games, open, closed, hidden, preview,
+// One JSON summary line on stdout: {positions, forced, variants, games, open, closed, believed, guesses: {item, ability,
+//   move: details the observations held as guesses}, hidden, preview,
 //   differing_positions, differing_bytes, header_mismatches, dropped_illusion, refusal_mismatches, both_refused,
 //   first_diffs, rust_us_per_decision, python_us_per_decision, encoder: info, seed, frozen: {format_id,
 //   showdown_commit}, passed}.
@@ -151,11 +158,38 @@ function defaultPython() {
 	return fs.existsSync(venv) ? venv : 'python3';
 }
 
-async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python = defaultPython(),
+/** What the seats of a believed game need, loaded once: see the header. */
+function believedPlayers(dir, module) {
+	const {factPath, loadCalc} = require('../src/bot/factpath');
+	const fp = factPath();
+	const table = fp.odds.loadTable(path.join(dir, 'buckets.json.gz'));
+	const calc = loadCalc(require('../src/calc/mode').calcMode());
+	const sets = path.join(dir, 'sets.json.gz');
+	if (module) {
+		const m = require(path.resolve(module));
+		const odds = m.loadOdds(sets);
+		return (side, team) => m.player({side, team, odds, calc, factPath: fp, table});
+	}
+	const {BotPlayer} = require('../src/bot/pipeline');
+	const odds = require('../src/belief').loadSetOdds(sets);
+	return (side, team) => {
+		const bot = new BotPlayer({side, team, rules: 'closed', calc, factPath: fp, table, beliefs: {odds}});
+		return {
+			feed: lines => bot.feed(lines),
+			decide(request, refused) {
+				const d = bot.decide(request, {refused});
+				return d.n <= 1 ? {n: d.n} : {n: d.n, obs4: JSON.stringify(d.obs4), opts: JSON.stringify(d.opts4), facts: d.facts};
+			},
+			chose: (choice, request) => bot.chose(choice, request),
+		};
+	};
+}
+
+async function run({positions, seed, rules = 'both', odds = path.join(ROOT, 'tests/v2/fixtures/tiny-pack'), player = null, reshuffleEvery = 10, python = defaultPython(),
 	progressPath = null, check = '4.28a', progressEveryS = 60, maxDiffs = 20}) {
 	if (!Number.isInteger(positions) || positions < 1) throw new Error('--positions must be a positive integer');
 	if (!Number.isInteger(seed)) throw new Error('--seed must be an integer');
-	if (!['both', 'open', 'closed'].includes(rules)) throw new Error('--rules must be both, open or closed');
+	if (!['both', 'open', 'closed', 'believed'].includes(rules)) throw new Error('--rules must be both, open, closed or believed');
 	let enc;
 	try {
 		enc = require('../src/encoder4').load();
@@ -170,12 +204,15 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 	const {gameShuffle} = require('../src/shuffle');
 	const {FORMAT_ID} = require('../src/config');
 	const {installedShowdownCommit} = require('../src/format');
-	const facts = factSession();
+	const believed = rules === 'believed';
+	const facts = believed ? null : factSession();
+	const makePlayer = believed ? believedPlayers(path.resolve(odds), player) : null;
 	const prog = progressPath ? new (require('../src/calc/progress').ProgressWriter)(progressPath,
 		{check, runSeed: seed, target: positions, buildHash: enc.info.buildHash, everyS: progressEveryS}) : null;
 
 	const peer = new Peer(python);
-	const r = {positions: 0, forced: 0, variants: 0, games: 0, open: 0, closed: 0, hidden: 0, preview: 0,
+	const r = {positions: 0, forced: 0, variants: 0, games: 0, open: 0, closed: 0, believed: 0,
+		guesses: {item: 0, ability: 0, move: 0}, hidden: 0, preview: 0,
 		differing_positions: 0, differing_bytes: 0, header_mismatches: 0, dropped_illusion: 0, refusal_mismatches: 0,
 		both_refused: 0, first_diffs: [],
 		rust_ns: 0, python_ns: 0, facts_calls: 0};
@@ -216,7 +253,18 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 	};
 
 	const rng = new Rng(seed >>> 0);
-	const nextTeam = teamSource(rng.u32());
+	const drawTeam = teamSource(rng.u32());
+	let packTeam = null;
+	if (believed) {
+		const {TeamGenerator} = require('../src/teamgen');
+		const {loadSource} = require('../src/teamgen/pack');
+		const g = new TeamGenerator({seed: rng.u32(), source: loadSource(`pack:${path.resolve(odds, 'pack.json.gz')}`)});
+		packTeam = () => {
+			const t = g.next().team;
+			return typeof t === 'string' ? t : Teams.pack(t);
+		};
+	}
+	const nextTeam = () => (packTeam && k % 2 ? packTeam() : drawTeam());
 	let k = 0;
 	let decisionsSeen = 0;
 	while (r.positions < positions) {
@@ -225,8 +273,9 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 		const hidden = enc.hidesNames(String(gameSeed), 'training');
 		const teams = gameShuffle({p1: nextTeam(), p2: nextTeam()}, gameSeed);
 		const g = new Game({gameId: `id${k}`, seed: gameSeed, teams});
-		facts.startGame(g);
-		const ob = {p1: new Observer4('p1', {rules: sheet}), p2: new Observer4('p2', {rules: sheet})};
+		if (facts) facts.startGame(g);
+		const seats = believed ? {p1: makePlayer('p1', teams.p1), p2: makePlayer('p2', teams.p2)} : null;
+		const ob = seats ? null : {p1: new Observer4('p1', {rules: sheet}), p2: new Observer4('p2', {rules: sheet})};
 		const from = {p1: 0, p2: 0};
 		const bots = {p1: new RandomBot({seed: rng.u32()}), p2: new RandomBot({seed: rng.u32()})};
 		r.games++;
@@ -234,23 +283,44 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 		while (!g.ended && n < 5000 && r.positions < positions) {
 			for (const side of g.waiting()) {
 				const {request, legal} = g.requestAndLegal(side);
+				let seen = null;
+				if (seats) {
+					const shown = g.viewLines(side, from[side]);
+					from[side] += shown.length;
+					seats[side].feed(shown.filter(l => !l.startsWith('|showteam|')));
+					seen = seats[side].decide(request, g._refused ? g._refused[side] : []);
+					if (seen.n !== legal.actions.length) throw new Error(`game ${gameSeed}: the player sees ${seen.n} options, not ${legal.actions.length}`);
+				}
 				if (legal.actions.length === 1) {
 					// as the worker: the only option is sent at once; nothing is observed, computed or encoded
 					g.choose(side, legal.actions[0].choice);
+					if (seats) seats[side].chose(legal.actions[0].choice, request);
 					r.forced++;
 					n++;
 					break; // the battle may have moved on: look again (as the worker does)
 				}
-				const factsText = facts.decide(g, side).text;
+				const factsText = seats ? seen.facts : facts.decide(g, side).text;
 				r.facts_calls++;
-				const lines = g.viewLines(side, from[side]);
-				from[side] += lines.length;
-				ob[side].update(lines);
-				const obs4 = ob[side].observe(request, {facts: null});
-				const opts = options4(legal);
+				let obs4;
+				if (seats) {
+					obs4 = JSON.parse(seen.obs4);
+					if (!obs4.opp.some(m => m.belief)) throw new Error(`game ${gameSeed}: an observation without a belief`);
+					for (const m of obs4.opp) {
+						if (!m.belief) continue;
+						if (m.item === null) r.guesses.item++;
+						if (m.ability === null) r.guesses.ability++;
+						r.guesses.move += m.belief.moves.length;
+					}
+				} else {
+					const lines = g.viewLines(side, from[side]);
+					from[side] += lines.length;
+					ob[side].update(lines);
+					obs4 = ob[side].observe(request, {facts: null});
+				}
+
 				const ctx = {game: k, gameSeed, side, turn: obs4.turn, preview: !!obs4.preview, rules: sheet, hidden, n};
 				const obsText = JSON.stringify(obs4);
-				const optsText = JSON.stringify(opts);
+				const optsText = seats ? seen.opts : JSON.stringify(options4(legal));
 				compare(ctx, hidden, obsText, optsText, factsText);
 				r.positions++;
 				r[sheet]++;
@@ -266,11 +336,12 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 				}
 				while (pending.size >= OUTSTANDING) await Promise.race(pending);
 				if (prog) prog.update(r.positions, {mismatches: r.differing_positions});
-				decide(g, side, bots[side]);
+				const d = decide(g, side, bots[side]);
+				if (seats) seats[side].chose(d.choice, request);
 				n++;
 			}
 		}
-		facts.endGame(g);
+		if (facts) facts.endGame(g);
 		k++;
 	}
 	await Promise.all(pending);
@@ -298,7 +369,7 @@ if (require.main === module) {
 		process.stderr.write(`${e.message}\n`);
 		process.exit(2);
 	}
-	run({positions: a.positions, seed: a.seed, rules: a.rules || 'both',
+	run({positions: a.positions, seed: a.seed, rules: a.rules || 'both', ...(a.odds ? {odds: a.odds} : {}), player: a.player || null,
 		reshuffleEvery: a.reshuffleEvery === undefined ? 10 : a.reshuffleEvery, python: a.python || defaultPython(),
 		progressPath: a.progressPath || null, check: a.check || '4.28a', progressEveryS: a.progressEveryS || 60,
 		maxDiffs: a.maxDiffs || 20})

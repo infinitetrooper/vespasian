@@ -49,7 +49,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
              compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
-             actor_device=None, actor_options=None)
+             actor_device=None, actor_options=None, learner_options=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -62,6 +62,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       learner stays on `device`
         actor_options selfplay.actor.Actor's options (check_options): its two reading switches and the holding of rows
                       for larger batches; None = its defaults, no holding
+        learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
+                      None = the code's defaults. None of them changes what is learned
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -203,12 +205,12 @@ class Trainer5:
                  max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
-                 actor_options: dict | None = None) -> None:
+                 actor_options: dict | None = None, learner_options: dict | None = None) -> None:
         import dataclasses
 
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
         from vespasian.selfplay.actor import check_options, subseed
-        from vespasian.selfplay.learner import LearnerProc
+        from vespasian.selfplay.learner import LearnerProc, check_learner_options
         from vespasian.selfplay.ring import Ring
         from vespasian.selfplay.run5 import BYTES_PER_DECISION, PROFILES5
         from vespasian.train.ppo import PPOConfig
@@ -231,6 +233,7 @@ class Trainer5:
         self.device = str(device or model_api.play_device())
         self.actor_device = str(actor_device or self.device)
         self.actor_options = check_options(actor_options)
+        self.learner_options = check_learner_options(learner_options)
         F = PROFILES5["formal"]
         on_gpu = self.device != "cpu"
         self.amp = bool(F["amp"] and on_gpu) if amp is None else bool(amp)
@@ -274,7 +277,8 @@ class Trainer5:
                 "ppo": dataclasses.asdict(self.ppo_cfg), "batch_size": self.bs, "device": self.device,
                 "amp": self.amp, "compile": self.compile, "weights_path": str(self.wpath),
                 "metrics_path": str(self.tdir / "metrics.jsonl"), "threads": int(learner_threads),
-                "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates]}
+                "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates],
+                "learner_options": self.learner_options}
         self.learner = LearnerProc(spec, self.ring, self.ctx)
         self.learner.ctl["pause"].set()          # held until train_updates
         self.learner.set_until(0)
@@ -551,7 +555,7 @@ class Trainer5:
         info = self.learner.info
         out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
-                          "params": info.get("params")}
+                          "params": info.get("params"), "options": info.get("options")}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
                         "keep_tables": net.KEEP_TABLES}
         out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"

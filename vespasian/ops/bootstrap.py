@@ -1,8 +1,8 @@
 """One setup path: from a fresh clone to a checkout that can play and be tested (docs/setup.md).
 
-    python -m vespasian.ops.bootstrap [--with-page]          does what is missing, in the order of STEPS
-    python -m vespasian.ops.bootstrap --check [--with-page]  changes nothing, prints JSON {"ok", "missing", "items"},
-                                                             exits 0 only when everything needed is in place
+    python -m vespasian.ops.bootstrap          does what is missing, in the order of STEPS
+    python -m vespasian.ops.bootstrap --check  changes nothing, prints JSON {"ok", "missing", "items"}, exits 0 only
+                                               when everything is in place
 
     tools           (checked only, never installed) Python 3.15 with its packages, node, pnpm, cargo, rustc and git
     node_packages   pnpm install --frozen-lockfile; the installed Showdown is the pinned commit and its files match
@@ -10,17 +10,12 @@
     crates          cargo fetch --locked for calc/ and encoder/, into .cache/cargo (the encoder's build is offline)
     calculator      vespasian.calc.build; the add-on loads and its build hash is the source tree's and the manifest's
     encoder         vespasian.rsenc.build; the add-on loads and its build hash is the source tree's
-    web_client      Showdown's web client at vespasian.bot.webclient.CLIENT_COMMIT, in .cache/showdown-client. It is
-                    AGPLv3 and is never committed here
-    page            only with --with-page: the page built from it (`play` builds it on first use otherwise)
 
     CHECKS          {item: check(root) -> [problem, ...]}   an empty list means in place; a check writes nothing
     STEPS           {item: step(root, run)}                 SetupError when a command fails
-    check(root=ROOT, with_page=False) -> the --check report
-    setup(root=ROOT, with_page=False, run=run_command, log=print) -> exit code. An item in place is left alone; after
-                    its step an item is checked again
-    fetch_client(url=CLIENT_URL, run=run_command)   made beside its place and moved there once its commit is verified;
-                    a folder that is already there is never changed or deleted
+    check(root=ROOT) -> the --check report
+    setup(root=ROOT, run=run_command, log=print) -> exit code. An item in place is left alone; after its step an item
+                    is checked again
 """
 from __future__ import annotations
 
@@ -35,15 +30,12 @@ import sys
 import tomllib
 from pathlib import Path
 
-from vespasian.bot import webclient
 from vespasian.calc.build import ADDON as CALC_ADDON
 from vespasian.calc.buildhash import build_hash
 from vespasian.calc.hygiene import build_env
 from vespasian.rsenc.build import ADDON as ENCODER_ADDON
 
 ROOT = Path(__file__).resolve().parents[2]
-CLIENT_URL = "https://github.com/smogon/pokemon-showdown-client.git"
-CLIENT_SINCE = "2026-11-26"        # just before the pinned commit: the fallback when a commit can't be asked for by id
 MIN_NODE = (22, 18)
 MIN_PYTHON = (3, 15)
 TOOLS = ("node", "pnpm", "cargo", "rustc", "git")
@@ -176,34 +168,6 @@ def check_encoder(root) -> list[str]:
     return _check_addon(root / ENCODER_ADDON, want, why)
 
 
-def _client_problems(folder: Path) -> list[str]:
-    if not (folder / ".git").exists():
-        return [f"{folder} is not a git checkout"]
-    head, why = _output(["git", "-C", folder, "rev-parse", "HEAD"])
-    if head != webclient.CLIENT_COMMIT:
-        return [f"{folder} is at {head or f'no commit ({why})'}, not at {webclient.CLIENT_COMMIT}"]
-    # --no-optional-locks: reading the status does not rewrite the checkout's index
-    changed, why = _output(["git", "--no-optional-locks", "-C", folder, "status", "--porcelain"])
-    if changed is None:
-        return [f"{folder} could not be read: {why}"]
-    return [f"{folder} has changed files: {', '.join(changed.splitlines()[:5])}"] if changed else []
-
-
-def check_web_client(root) -> list[str]:
-    if not webclient.SOURCE.exists():
-        return [f"{webclient.SOURCE} is missing"]
-    return _client_problems(webclient.SOURCE)
-
-
-def check_page(root) -> list[str]:
-    out = Path(root) / "runs" / "bot-client" / webclient.CLIENT_COMMIT
-    try:
-        current = json.loads((out / "BUILD.json").read_text()).get("builder") == webclient._builder_hash()
-    except (OSError, ValueError):
-        current = False
-    return [] if current and (out / "site" / "index.html").is_file() else ["the page is not built, or is out of date"]
-
-
 # ------------------------------------------------------------------------------------------------------- the steps
 def install_node_packages(root, run) -> None:
     _do(run, ["pnpm", "install", "--frozen-lockfile"], root)
@@ -223,58 +187,27 @@ def build_encoder(root, run) -> None:
     _do(run, [sys.executable, "-m", "vespasian.rsenc.build"], root, build_env(root))
 
 
-def fetch_client(url: str = CLIENT_URL, run=run_command) -> None:
-    dest, commit = webclient.SOURCE, webclient.CLIENT_COMMIT
-    if dest.exists():
-        problems = _client_problems(dest)
-        if problems:
-            raise SetupError(f"{'; '.join(problems)}. It was left as it is: move it away and run this again")
-        return
-    tmp = dest.with_name(dest.name + ".fetching")
-    shutil.rmtree(tmp, ignore_errors=True)            # what an interrupted fetch of this function left
-    tmp.mkdir(parents=True)
-    try:
-        _do(run, ["git", "init", "-q"], tmp)
-        _do(run, ["git", "remote", "add", "origin", url], tmp)
-        if run(["git", "fetch", "--no-tags", "--depth", "1", "origin", commit], tmp) != 0:
-            _do(run, ["git", "fetch", "--no-tags", f"--shallow-since={CLIENT_SINCE}", "origin", "master"], tmp)
-        _do(run, ["git", "checkout", "-q", "--detach", commit], tmp)
-        problems = _client_problems(tmp)
-        if problems:
-            raise SetupError(f"the fetched web client is refused: {'; '.join(problems)}")
-        tmp.rename(dest)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def build_page(root, run) -> None:
-    _do(run, [sys.executable, "-c", "from vespasian.bot import webclient; webclient.build()"], root)
-
-
 CHECKS = {"tools": check_tools, "node_packages": check_node_packages, "crates": check_crates,
-          "calculator": check_calculator, "encoder": check_encoder, "web_client": check_web_client,
-          "page": check_page}
+          "calculator": check_calculator, "encoder": check_encoder}
 STEPS = {"node_packages": install_node_packages, "crates": fetch_crates, "calculator": build_calculator,
-         "encoder": build_encoder, "web_client": lambda root, run: fetch_client(run=run), "page": build_page}
+         "encoder": build_encoder}
 
 
-def check(root=ROOT, with_page: bool = False) -> dict:
+def check(root=ROOT) -> dict:
     items = {}
     for name, fn in CHECKS.items():
         problems = fn(root)
-        items[name] = {"ok": not problems, "needed": name != "page" or with_page, "problems": problems}
-    missing = [name for name, it in items.items() if it["needed"] and not it["ok"]]
+        items[name] = {"ok": not problems, "problems": problems}
+    missing = [name for name, it in items.items() if not it["ok"]]
     return {"ok": not missing, "missing": missing, "items": items}
 
 
-def setup(root=ROOT, with_page: bool = False, run=run_command, log=print) -> int:
+def setup(root=ROOT, run=run_command, log=print) -> int:
     problems = CHECKS["tools"](root)
     if problems:
         log("Setup needs these first; nothing was changed:\n  - " + "\n  - ".join(problems))
         return 1
     for name, step in STEPS.items():
-        if name == "page" and not with_page:
-            continue
         if not CHECKS[name](root):
             log(f"{name}: already in place")
             continue
@@ -296,13 +229,12 @@ def setup(root=ROOT, with_page: bool = False, run=run_command, log=print) -> int
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m vespasian.ops.bootstrap", description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="change nothing; print what is in place as JSON")
-    ap.add_argument("--with-page", action="store_true", help="also build Showdown's page (or, with --check, need it)")
     a = ap.parse_args(argv)
     if a.check:
-        rep = check(ROOT, a.with_page)
+        rep = check(ROOT)
         print(json.dumps(rep, indent=1))
         return 0 if rep["ok"] else 1
-    return setup(ROOT, a.with_page, log=lambda s: print(s, flush=True))
+    return setup(ROOT, log=lambda s: print(s, flush=True))
 
 
 if __name__ == "__main__":

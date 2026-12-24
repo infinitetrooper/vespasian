@@ -1,9 +1,9 @@
 """One setup path (written before the code; phase 10, part B).
 
-    python -m vespasian.ops.bootstrap [--with-page]     does what is missing, in order; what is in place is left alone
-    python -m vespasian.ops.bootstrap --check           changes nothing, prints JSON, exits 0 only when all is in place
+    python -m vespasian.ops.bootstrap           does what is missing, in order; what is in place is left alone
+    python -m vespasian.ops.bootstrap --check   changes nothing, prints JSON, exits 0 only when all is in place
 
-Nothing here uses the network: the commands go to a fake runner, and the web client comes from a local repository.
+Nothing here uses the network: the commands go to a fake runner.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-ORDER = ["node_packages", "crates", "calculator", "encoder", "web_client"]
+ORDER = ["node_packages", "crates", "calculator", "encoder"]
 
 
 class Machine:
@@ -30,8 +30,7 @@ class Machine:
                                 lambda root, name=name: [] if name in self.have else [f"{name} is not there"])
         for name in bootstrap.STEPS:
             def step(root, run, name=name, real=bootstrap.STEPS[name]):
-                if name != "web_client":            # its commands are tested on a real local repository below
-                    real(root, run)
+                real(root, run)
                 self.calls.append(name)
                 if name not in broken:
                     self.have.add(name)
@@ -53,8 +52,6 @@ def test_steps_run_in_order_and_only_when_needed(monkeypatch):
     m.calls.clear()
     assert bootstrap.setup(ROOT, run=m.run, log=lambda *_: None) == 0
     assert m.calls == []                                     # a second run changes nothing
-    assert bootstrap.setup(ROOT, with_page=True, run=m.run, log=lambda *_: None) == 0
-    assert m.calls == ["page"]
 
 
 def test_the_commands_of_the_steps(monkeypatch):
@@ -118,31 +115,18 @@ def test_check_names_each_missing_item(monkeypatch, capsys, missing):
     assert bootstrap.main(["--check"]) == 1
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and out["missing"] == [missing]
-    assert out["items"][missing] == {"ok": False, "needed": True, "problems": [f"{missing} is not there"]}
+    assert out["items"][missing] == {"ok": False, "problems": [f"{missing} is not there"]}
     assert m.calls == [] and m.commands == []
 
 
-def test_check_the_page_counts_only_when_asked_for(monkeypatch, capsys):
-    from vespasian.ops import bootstrap
-
-    Machine(monkeypatch, have={"tools", *ORDER})
-    assert bootstrap.main(["--check"]) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert out["ok"] is True and out["missing"] == [] and out["items"]["page"]["needed"] is False
-    assert bootstrap.main(["--check", "--with-page"]) == 1
-    assert json.loads(capsys.readouterr().out)["missing"] == ["page"]
-
-
-def test_an_empty_folder_has_nothing_and_stays_empty(tmp_path, monkeypatch):
+def test_an_empty_folder_has_nothing_and_stays_empty(tmp_path):
     """The real checks on a bare folder: every item is reported, no check raises, and nothing is written."""
-    from vespasian.bot import webclient
     from vespasian.ops import bootstrap
 
     root = tmp_path / "bare"
     root.mkdir()
-    monkeypatch.setattr(webclient, "SOURCE", root / ".cache" / "showdown-client")
-    rep = bootstrap.check(root, with_page=True)
-    assert set(rep["missing"]) - {"tools"} == {*ORDER, "page"}
+    rep = bootstrap.check(root)
+    assert set(rep["missing"]) - {"tools"} == set(ORDER)
     assert all(rep["items"][n]["problems"] for n in rep["missing"])
     assert list(root.iterdir()) == []
 
@@ -186,80 +170,9 @@ def test_the_built_checkout_passes_the_real_checks():
         assert bootstrap.CHECKS[name](ROOT) == [], name
 
 
-# ------------------------------------------------------------------------------------------------- the web client
-@pytest.fixture
-def client(client_repo, tmp_path, monkeypatch):
-    from vespasian.bot import webclient
-
-    monkeypatch.setattr(webclient, "SOURCE", tmp_path / "project" / ".cache" / "showdown-client")
-    monkeypatch.setattr(webclient, "CLIENT_COMMIT", client_repo["commit"])
-    return dict(client_repo, dest=webclient.SOURCE)
-
-
-def test_client_is_fetched_at_its_commit(client):
-    from vespasian.bot import webclient
-    from vespasian.ops import bootstrap
-
-    assert any("missing" in p for p in bootstrap.check_web_client(ROOT))
-    bootstrap.fetch_client(url=client["url"])
-    assert webclient.source_head() == client["commit"]
-    assert (client["dest"] / "index.html").read_text() == "pinned"
-    assert bootstrap.check_web_client(ROOT) == []
-    assert [p.name for p in client["dest"].parent.iterdir()] == ["showdown-client"]     # no half-made folder left
-
-
-def test_client_fetch_falls_back_to_recent_history(client):
-    from vespasian.bot import webclient
-    from vespasian.ops import bootstrap
-
-    cmds = []
-
-    def run(cmd, cwd, env=None):
-        cmds.append(cmd)
-        return 128 if "--depth" in cmd else bootstrap.run_command(cmd, cwd, env)
-
-    bootstrap.fetch_client(url=client["url"], run=run)
-    assert any("--shallow-since=2026-11-26" in c for c in cmds)
-    assert webclient.source_head() == client["commit"]
-
-
-def test_a_wrong_client_commit_is_refused_and_left_alone(client):
-    from vespasian.ops import bootstrap
-
-    subprocess.run(["git", "clone", "-q", client["url"], str(client["dest"])], check=True)
-    problems = " ".join(bootstrap.check_web_client(ROOT))
-    assert client["other"] in problems and client["commit"] in problems
-    with pytest.raises(bootstrap.SetupError, match=client["other"]):
-        bootstrap.fetch_client(url=client["url"])
-    assert (client["dest"] / "index.html").read_text() == "later"
-
-
-def test_a_fetch_that_gives_another_commit_is_refused(client):
-    from vespasian.ops import bootstrap
-
-    def run(cmd, cwd, env=None):                   # a checkout that lands somewhere else
-        if "checkout" in cmd:
-            cmd = [*cmd[:-1], "FETCH_HEAD"]
-        if "--depth" in cmd:
-            cmd = [*cmd[:-1], "master"]
-        return bootstrap.run_command(cmd, cwd, env)
-
-    with pytest.raises(bootstrap.SetupError, match=client["other"]):
-        bootstrap.fetch_client(url=client["url"], run=run)
-    assert not client["dest"].exists()
-
-
-def test_a_changed_client_file_is_reported(client):
-    from vespasian.ops import bootstrap
-
-    bootstrap.fetch_client(url=client["url"])
-    (client["dest"] / "index.html").write_text("edited")
-    assert any("index.html" in p for p in bootstrap.check_web_client(ROOT))
-
-
 # ------------------------------------------------------------------------------------------------------ the rules
 def test_cache_is_ignored_by_git():
-    for rel in (".cache/showdown-client/index.html", ".cache/models/model.safetensors", ".cache/cargo/x"):
+    for rel in (".cache/models/model.safetensors", ".cache/cargo/x"):
         assert subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", rel]).returncode == 0, rel
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", ".cache"], capture_output=True, text=True).stdout
     assert tracked == ""

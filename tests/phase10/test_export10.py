@@ -1,27 +1,24 @@
 """One model file (written before the code; phase 10, part C).
 
     python -m vespasian.league.export [--model latest|golden|N] [--league DIR] [--version-file V<n>.pt] [--out PATH]
-    python -m vespasian.bot play|live --model-file PATH
 
 The file is safetensors (8-byte little-endian header length, a JSON header, the raw tensor bytes), written and read by
-hand: no new dependency, and no pickle when it is read. Every refusal happens before a model is handed back.
+hand: no new dependency, and no pickle when it is read. Every refusal happens before a model is handed back. The bot
+plays it with `python showdown-live start --model-file PATH` (showdown-live/tests/test_model_file.py).
 """
 from __future__ import annotations
 
 import json
 import pickle
 import struct
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 import torch
 
-from tests.phase10.conftest import SEED_LOCAL_GAME, SEED_MODEL_FILE
+from tests.phase10.conftest import SEED_MODEL_FILE
 
 ROOT = Path(__file__).resolve().parents[2]
-TEAMS = ROOT / "engine" / "test" / "fixtures" / "bot-teams" / "legal.txt"
 
 
 def split(path) -> tuple[dict, bytearray]:
@@ -98,21 +95,21 @@ def test_the_official_library_reads_the_same_tensors_and_we_read_its_files(golde
 
 
 def test_pickle_is_never_used(golden_file, monkeypatch):
-    from vespasian.bot import models
+    from vespasian.league import sources
 
     def no(*a, **k):
         raise AssertionError("pickle was used")
 
     for where, name in ((torch, "load"), (pickle, "load"), (pickle, "loads"), (pickle, "Unpickler")):
         monkeypatch.setattr(where, name, no)
-    models.from_file(golden_file)
+    sources.from_file(golden_file)
 
 
 # ------------------------------------------------------------------------------------------------------- refusals
 @pytest.mark.parametrize("field", ["schema_version", "dictionary_sha256", "description_sha256", "showdown_commit",
                                    "model_config.kind"])
 def test_each_must_match_field_is_refused_before_the_weights_are_read(golden_file, tmp_path, monkeypatch, field):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.league import export, versions
 
     def change(meta):
@@ -125,19 +122,19 @@ def test_each_must_match_field_is_refused_before_the_weights_are_read(golden_fil
     monkeypatch.setattr(export, "_read_tensors", lambda *a: pytest.fail("the weights were read first"))
     with pytest.raises(versions.VersionMismatch, match=field):
         export.load_model_file(bad)
-    with pytest.raises(models.ModelSourceError, match=field):
-        models.from_file(bad)
+    with pytest.raises(sources.ModelSourceError, match=field):
+        sources.from_file(bad)
 
 
 def refused(path, match):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.league import export
 
     with pytest.raises(export.ModelFileError, match=match) as e:
         export.load_model_file(path)
     assert Path(path).name in str(e.value)                    # every refusal names the file
-    with pytest.raises(models.ModelSourceError, match=match):
-        models.from_file(path)
+    with pytest.raises(sources.ModelSourceError, match=match):
+        sources.from_file(path)
 
 
 @pytest.mark.parametrize("keep", [0, 7, 8, 500, -1])
@@ -239,18 +236,21 @@ def test_a_model_far_larger_than_the_file_is_refused_before_it_is_built(golden_f
 
 
 def test_other_files_are_refused(tmp_path):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.league import golden
 
     refused(golden.GOLDEN, "vespasian.league.export")         # a stored version (.pt): says how to turn it into one
-    with pytest.raises(models.ModelSourceError, match="no such"):
-        models.from_file(tmp_path / "nothing.safetensors")
-    with pytest.raises(models.ModelSourceError, match="no such"):
-        models.from_file(tmp_path)
+    with pytest.raises(sources.ModelSourceError, match="no such"):
+        sources.from_file(tmp_path / "nothing.safetensors")
+    with pytest.raises(sources.ModelSourceError, match="no such"):
+        sources.from_file(tmp_path)
 
 
 # ------------------------------------------------------------------------------------------------------ exporting
 def _league(tmp_path) -> Path:
+    """A run folder as ops/launch leaves it: its versions and the settings they were trained with."""
+    from tests.v2.test_benchmark import v2_settings
+    from vespasian import models as settings
     from vespasian.league import model_api, versions
 
     d = tmp_path / "league"
@@ -258,23 +258,24 @@ def _league(tmp_path) -> Path:
         model = model_api.build(model_api.tiny_config(), seed=SEED_MODEL_FILE + n)
         versions.save_version(d / "versions" / f"V{n}.pt", model, version=n, training_step=n)
     (d / "league.json").write_text(json.dumps({"best": 1}))
+    (d / "settings.json").write_text(settings.dumps(v2_settings()))
     return d
 
 
 def test_the_command_exports_the_best_version_of_a_league(tmp_path, capsys):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.league import export
 
     d, out = _league(tmp_path), tmp_path / "new" / "model.safetensors"
     assert export.main(["--league", str(d), "--out", str(out)]) == 0
     assert json.loads(capsys.readouterr().out)["version"] == 1
-    model, meta = models.from_file(out)
-    want, _ = models.version(d, 1)
+    model, meta = sources.from_file(out)
+    want, _ = sources.version(d, 1)
     assert meta["version"] == 1 and all(torch.equal(a, b) for a, b in zip(model.state_dict().values(),
                                                                           want.state_dict().values()))
     assert [p.name for p in out.parent.iterdir()] == ["model.safetensors"]
     assert export.main(["--league", str(d), "--model", "2", "--out", str(tmp_path / "two.safetensors")]) == 0
-    assert models.from_file(tmp_path / "two.safetensors")[1]["version"] == 2
+    assert sources.from_file(tmp_path / "two.safetensors")[1]["version"] == 2
     assert export.main(["--version-file", str(d / "versions" / "V2.pt"), "--out", str(tmp_path / "f.safetensors")]) == 0
 
 
@@ -305,87 +306,3 @@ def test_the_default_place_is_not_one_that_clean_up_wipes():
     from vespasian.league import export
 
     assert export.default_out(4) == ROOT / ".cache" / "models" / "vespasian-V4.safetensors"
-
-
-# -------------------------------------------------------------------------------------------------- play and live
-def test_from_file_is_ready_to_play(golden_file):
-    from vespasian.bot import models
-
-    model, meta = models.from_file(golden_file)
-    assert meta["file"] == str(golden_file) and meta["source"] == "file" and not model.training
-    assert all(p.device.type == "cpu" and not p.requires_grad for p in model.parameters())
-
-
-def test_the_flag_is_on_play_and_live_and_excludes_model():
-    from vespasian.bot import __main__ as cli
-
-    for cmd in ("play", "live"):
-        assert cli.parser().parse_args([cmd]).model_file is None
-        assert cli.parser().parse_args([cmd, "--model-file", "a.safetensors"]).model_file == "a.safetensors"
-        with pytest.raises(SystemExit):
-            cli.parser().parse_args([cmd, "--model-file", "a", "--model", "v0"])
-
-
-def test_play_refuses_a_bad_file_in_words(tmp_path):
-    r = subprocess.run([sys.executable, "-m", "vespasian.bot", "play", "--no-page", "--runtime", str(tmp_path / "rt"),
-                        "--model-file", str(tmp_path / "none.safetensors")], cwd=ROOT, capture_output=True, text=True,
-                       timeout=120)
-    assert r.returncode == 1 and "none.safetensors" in r.stderr and "Traceback" not in r.stderr
-
-
-def test_live_refuses_a_bad_file_before_it_connects(tmp_path, monkeypatch, capsys):
-    from vespasian.bot import __main__ as cli
-    from vespasian.bot import live
-
-    monkeypatch.setenv(live.PASSWORD_ENV, "test-only")
-    monkeypatch.setattr(live, "server_facts", lambda *a, **k: pytest.fail("it connected first"))
-    args = ["live", "--confirm-live", "--account", "vbot", "--server", "ws://127.0.0.1:9/showdown/websocket",
-            "--login-server", "http://127.0.0.1:9/action.php", "--runtime", str(tmp_path / "rt")]
-    assert cli.main([*args, "--model-file", str(tmp_path / "none.safetensors")]) == 2
-    err = capsys.readouterr().err
-    assert "none.safetensors" in err and "test-only" not in err
-
-
-def test_live_plays_the_model_in_the_file(golden_file, tmp_path, monkeypatch):
-    """live.run up to the bot's start (the brain's server is where this test stops it; nothing connects)."""
-    from vespasian.bot import brain, live
-
-    seen = {}
-
-    class Stop(Exception):
-        pass
-
-    def fake_brain(model, **k):
-        seen["model"] = model
-        raise Stop
-
-    monkeypatch.setattr(live, "server_facts", lambda *a, **k: {})
-    monkeypatch.setattr(live, "local_facts", lambda: {})
-    monkeypatch.setattr(brain, "Brain", fake_brain)
-    cfg = live.LiveConfig("ws://127.0.0.1:9/showdown/websocket", "http://127.0.0.1:9/action.php", "vbot")
-    with pytest.raises(Stop):
-        live.run(cfg, password="test-only", model_file=golden_file, league=tmp_path / "none",
-                 games_dir=tmp_path / "games", runtime=tmp_path / "rt")
-    from vespasian.league import golden, model_api, versions
-
-    assert model_api.weights_sha256(seen["model"]) == versions.read_meta(golden.GOLDEN)["weights_sha256"]
-
-
-def test_one_local_game_plays_to_its_end_from_the_file(golden_file, tmp_path):
-    """No training folder: the league given does not exist."""
-    from vespasian.bot.session import LocalSession
-
-    s = LocalSession(tmp_path / "rt", model_file=golden_file, league=tmp_path / "no-league", seed=SEED_LOCAL_GAME,
-                     page=False)
-    try:
-        info = s.start(timeout=60)
-        assert info["model"]["file"] == str(golden_file) and info["model"]["source"] == "file"
-        r = subprocess.run(["node", "engine/tools/bot_standin.js", "--port", str(info["server_port"]), "--bot",
-                            "Vespasian", "--games", "1", "--seed", str(SEED_LOCAL_GAME), "--teams", str(TEAMS)],
-                           cwd=ROOT, capture_output=True, text=True, timeout=600)
-        assert r.returncode == 0, r.stderr[-3000:]
-        game, done = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
-        assert done["done"] is True and game["ended"] in ("win", "tie")
-        assert game["errors"] == 0 and game["invalid"] == 0
-    finally:
-        assert s.stop()["left"] == []

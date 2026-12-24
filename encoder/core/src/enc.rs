@@ -204,6 +204,99 @@ fn opp_known(obs4: &Value, m: &Value) -> R<(bool, bool)> {
     Ok((item, ability))
 }
 
+/// markers.Details: an opponent entry's item and ability, shown or guessed (None: unknown), with their confidences, and
+/// the moves guessed besides the shown ones, the surest first.
+struct Details<'a> {
+    item: Option<&'a Value>,
+    item_p: f64,
+    ability: Option<&'a Value>,
+    ability_p: f64,
+    guesses: Vec<(&'a str, f64)>,
+}
+
+fn has_belief(m: &Value) -> R<bool> {
+    Ok(py::getn(m, "belief")?.is_some())
+}
+
+fn probability(v: Option<&Value>) -> R<f64> {
+    match v {
+        Some(x @ (Value::Int(_) | Value::Float(_))) => {
+            let p = py::to_f(py::num(x)?);
+            if (0.0..=1.0).contains(&p) {
+                Ok(p)
+            } else {
+                Err(format!("a belief's probability must be a number from 0 to 1, not {}", p))
+            }
+        }
+        other => Err(format!("a belief's probability must be a number from 0 to 1, not {:?}", other)),
+    }
+}
+
+fn guess<'a>(b: &'a Value, name: &str, p: &str) -> R<(Option<&'a Value>, f64)> {
+    match py::getn(b, name)? {
+        None => Ok((None, 0.0)),
+        Some(v @ Value::Str(_)) => {
+            let p = probability(py::get(b, p)?)?;
+            Ok(if p > 0.0 { (Some(v), p) } else { (None, 0.0) })
+        }
+        Some(v) => Err(format!("a belief names {:?}", v)),
+    }
+}
+
+/// markers.details
+fn details<'a>(obs4: &Value, m: &'a Value) -> R<Details<'a>> {
+    let (item, ability) = opp_known(obs4, m)?;
+    let mut d = Details {
+        item: py::getn(m, "item")?,
+        item_p: item as u8 as f64,
+        ability: py::getn(m, "ability")?,
+        ability_p: ability as u8 as f64,
+        guesses: Vec::new(),
+    };
+    let b = match py::getn(m, "belief")? {
+        None => return Ok(d),
+        Some(b) => b,
+    };
+    if rules(obs4)? != "closed" {
+        return Err("open sheets but the observation carries a belief".into());
+    }
+    if !matches!(b, Value::Object(_)) {
+        return Err(format!("a belief that is a {}", py::type_name(b)));
+    }
+    if !item {
+        (d.item, d.item_p) = guess(b, "item", "itemP")?;
+    }
+    if !ability {
+        (d.ability, d.ability_p) = guess(b, "ability", "abilityP")?;
+    }
+    let shown = py::iter_items(py::or_list(py::get(m, "moves")?))?;
+    let moves: &[Value] = match py::getn(b, "moves")? {
+        None => &[],
+        Some(Value::List(xs)) => xs,
+        Some(_) => return Err("a belief's moves are not a list".into()),
+    };
+    for g in moves {
+        let mid = match py::get(g, "id")? {
+            Some(Value::Str(s)) if !s.is_empty() => s.as_str(),
+            other => return Err(format!("a belief's move has the id {:?}", other)),
+        };
+        let mut known = false;
+        for mv in shown.iter() {
+            known |= py::eq_str(py::idx(mv, "id")?, mid);
+        }
+        if known {
+            continue;
+        }
+        if d.guesses.iter().any(|(x, _)| *x == mid) {
+            return Err(format!("a belief names the move {} twice", mid));
+        }
+        d.guesses.push((mid, probability(py::get(g, "p")?)?));
+    }
+    d.guesses.retain(|(_, p)| *p > 0.0);
+    d.guesses.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    Ok(d)
+}
+
 // ------------------------------------------------------------------------------------------------ tokens
 struct Tok<'a> {
     names: Vec<String>, // "own:<name>", "" for none
@@ -326,7 +419,7 @@ fn stat_range(base: &Value) -> R<([N; 6], [N; 6])> {
     Ok((lo, hi))
 }
 
-fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
+fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok, opp: &[Option<Details>]) -> R<()> {
     use L::{MON_CAT as MCOL, MON_NUM as MNUM, MOVE_CAT as VCOL, MOVE_NUM as VNUM};
     let preview = py::opt_truthy(py::get(obs4, "preview")?);
     let closed = rules(obs4)? == "closed";
@@ -338,10 +431,18 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
             None => continue,
         };
         let own = k < 6;
-        let (known_item, known_ability, rev): (bool, bool, &Value) = if own {
-            (true, true, py::or_obj(py::get(m, "revealed")?))
+        let own_details;
+        let (d, rev): (&Details, &Value) = if own {
+            own_details = Details {
+                item: py::getn(m, "item")?,
+                item_p: 1.0,
+                ability: py::getn(m, "ability")?,
+                ability_p: 1.0,
+                guesses: Vec::new(),
+            };
+            (&own_details, py::or_obj(py::get(m, "revealed")?))
         } else {
-            let (ki, ka) = opp_known(obs4, m)?;
+            let d = opp[k - 6].as_ref().unwrap();
             let n = py::py_len(revealed_opp)?;
             let rev = if k - 6 < n {
                 match revealed_opp {
@@ -354,18 +455,16 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
             if matches!(rev, Value::Null) {
                 return Err("no revealed-so-far record for an opponent Pokémon".into());
             }
-            (ki, ka, rev)
+            (d, rev)
         };
         let cb = k * MC;
         let nb = k * MN;
         // names and their description rows
         out.mon_cat[cb + c!(MCOL, "species")] = t.did("species", Some(py::idx(m, "species")?))?;
-        let item = if known_item { py::getn(m, "item")? } else { None };
-        let ability = if known_ability { py::getn(m, "ability")? } else { None };
-        out.mon_cat[cb + c!(MCOL, "item")] = t.did("items", item)?;
-        out.mon_cat[cb + c!(MCOL, "item_vec")] = t.desc_of("items", item)?;
-        out.mon_cat[cb + c!(MCOL, "ability")] = t.did("abilities", ability)?;
-        out.mon_cat[cb + c!(MCOL, "ability_vec")] = t.desc_of("abilities", ability)?;
+        out.mon_cat[cb + c!(MCOL, "item")] = t.did("items", d.item)?;
+        out.mon_cat[cb + c!(MCOL, "item_vec")] = t.desc_of("items", d.item)?;
+        out.mon_cat[cb + c!(MCOL, "ability")] = t.did("abilities", d.ability)?;
+        out.mon_cat[cb + c!(MCOL, "ability_vec")] = t.desc_of("abilities", d.ability)?;
         let (t1, t2) = types(t, py::get(m, "types")?)?;
         out.mon_cat[cb + c!(MCOL, "type1")] = t1;
         out.mon_cat[cb + c!(MCOL, "type2")] = t2;
@@ -384,7 +483,20 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
             Some(p) => t.loc_str("active_pos", py::ab(p)?)?,
         };
         out.mon_cat[cb + c!(MCOL, "side")] = t.loc_str("side", if own { "own" } else { "opp" })?;
-        let mf = py::get(m, "megaForm")?;
+        let known_item = d.item_p > 0.0;
+        // a guessed item: the observer gave no Mega form for it, the dictionary does
+        let guessed = !own && known_item && py::getn(m, "item")?.is_none();
+        let made = match d.item {
+            Some(Value::Str(s)) if guessed => t.stones.get(s.as_str()),
+            _ => None,
+        };
+        let made_form = match made {
+            Some(forms) if !py::opt_truthy(py::get(m, "isMega")?) => {
+                forms.get(&t.did("species", Some(py::idx(m, "species")?))?)
+            }
+            _ => None,
+        };
+        let mf = if guessed { None } else { py::get(m, "megaForm")? };
         let mf_truthy = py::opt_truthy(mf);
         if !known_item {
             out.mon_cat[cb + c!(MCOL, "mega_species")] = 1;
@@ -392,6 +504,12 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
             out.mon_cat[cb + c!(MCOL, "mega_type1")] = 1;
             out.mon_cat[cb + c!(MCOL, "mega_type2")] = 1;
             out.mon_cat[cb + c!(MCOL, "mega_ability_vec")] = 0;
+        } else if let Some(f) = made_form {
+            out.mon_cat[cb + c!(MCOL, "mega_species")] = f.species;
+            out.mon_cat[cb + c!(MCOL, "mega_type1")] = f.types.0;
+            out.mon_cat[cb + c!(MCOL, "mega_type2")] = f.types.1;
+            out.mon_cat[cb + c!(MCOL, "mega_ability")] = f.ability;
+            out.mon_cat[cb + c!(MCOL, "mega_ability_vec")] = f.ability_vec;
         } else if mf_truthy {
             let mf = mf.unwrap();
             out.mon_cat[cb + c!(MCOL, "mega_species")] = t.did_str("species", &py::toid(Some(py::idx(mf, "species")?))?)?;
@@ -454,25 +572,29 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
             }
         }
         out.mon_num[nb + c!(MNUM, "species_known")] = 1.0;
-        out.mon_num[nb + c!(MNUM, "item_known")] = b2f(known_item);
-        out.mon_num[nb + c!(MNUM, "ability_known")] = b2f(known_ability);
+        out.mon_num[nb + c!(MNUM, "item_known")] = f32of(d.item_p);
+        out.mon_num[nb + c!(MNUM, "ability_known")] = f32of(d.ability_p);
         out.mon_num[nb + c!(MNUM, "item_revealed")] = b2f(py::opt_truthy(py::get(rev, "item")?));
         out.mon_num[nb + c!(MNUM, "ability_revealed")] = b2f(py::opt_truthy(py::get(rev, "ability")?));
         out.mon_num[nb + c!(MNUM, "is_mega")] = b2f(py::opt_truthy(py::get(m, "isMega")?));
         if known_item {
-            let stone = py::opt_truthy(py::get(m, "megaStone")?);
+            let stone = if guessed { made.is_some() } else { py::opt_truthy(py::get(m, "megaStone")?) };
             out.mon_num[nb + c!(MNUM, "mega_stone")] = b2f(stone);
             let can = if own {
                 py::opt_truthy(py::get(m, "canMega")?)
             } else {
                 stone
-                    && mf_truthy
+                    && (mf_truthy || made_form.is_some())
                     && !py::opt_truthy(py::get(m, "isMega")?)
                     && !py::opt_truthy(py::get(m, "fainted")?)
                     && !py::opt_truthy(py::get(mega_used, "opp")?)
             };
             out.mon_num[nb + c!(MNUM, "can_mega")] = b2f(can);
-            if mf_truthy {
+            if let Some(f) = made_form {
+                for (i, b) in f.base.iter().enumerate() {
+                    out.mon_num[nb + c!(MNUM, "mega_base_hp") + i] = f32of(b / BASE_SCALE);
+                }
+            } else if mf_truthy {
                 let mb = py::idx(mf.unwrap(), "baseStats")?;
                 for (i, s) in STATS6.iter().enumerate() {
                     out.mon_num[nb + c!(MNUM, "mega_base_hp") + i] = f32of(py::div(py::num(py::idx(mb, s)?)?, N::F(BASE_SCALE))?);
@@ -491,25 +613,33 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
         }
         // moves
         let mlist = py::iter_items(py::or_list(py::get(m, "moves")?))?;
-        if mlist.len() > L::N_MOVES {
+        if mlist.len() + d.guesses.len() > L::N_MOVES {
             return Err("more than 4 moves".into());
         }
-        let mut slots: Vec<(Option<&Value>, Option<&Value>)> = Vec::with_capacity(L::N_MOVES);
+        // (id, the own move's entry, confidence)
+        let mut slots: Vec<(Option<&str>, Option<&Value>, f64)> = Vec::with_capacity(L::N_MOVES);
         for mv in mlist.iter() {
-            slots.push((Some(py::idx(mv, "id")?), Some(mv)));
+            let id = match py::idx(mv, "id")? {
+                Value::Null => None,
+                Value::Str(s) => Some(s.as_str()),
+                v @ (Value::List(_) | Value::Object(_)) => return Err(format!("unhashable type: '{}'", py::type_name(v))),
+                v => return Err(format!("move {:?} is not in the dictionary", v)),
+            };
+            slots.push((id, Some(mv), 1.0));
         }
+        slots.extend(d.guesses.iter().map(|(id, p)| (Some(*id), None, *p)));
         if !own && closed {
             while slots.len() < L::N_MOVES {
-                slots.push((None, None));
+                slots.push((None, None, 0.0));
             }
         }
         let rmoves: &Value = if py::truthy(rev) { py::or_obj(py::get(rev, "moves")?) } else { &py::EMPTY_OBJ };
         out.moves_per_token[k] = slots.len() as u8;
-        for (j, (mid, mv)) in slots.iter().enumerate() {
+        for (j, (mid, mv, p)) in slots.iter().enumerate() {
             out.move_mask[k * L::N_MOVES + j] = true;
             let vb = (k * L::N_MOVES + j) * VC;
             let xb = (k * L::N_MOVES + j) * VN;
-            let mid = match py::nn(*mid) {
+            let mid = match *mid {
                 None => {
                     out.move_cat[vb + c!(VCOL, "move")] = 1;
                     out.move_cat[vb + c!(VCOL, "type")] = 0;
@@ -518,9 +648,7 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
                     out.move_cat[vb + c!(VCOL, "move_vec")] = 0;
                     continue;
                 }
-                Some(Value::Str(s)) => s.as_str(),
-                Some(v @ (Value::List(_) | Value::Object(_))) => return Err(format!("unhashable type: '{}'", py::type_name(v))),
-                Some(v) => return Err(format!("move {:?} is not in the dictionary", v)),
+                Some(s) => s,
             };
             let mc = match t.moves.get(mid) {
                 None => return Err(format!("move {:?} is not in the dictionary", mid)),
@@ -549,7 +677,7 @@ fn mons(t: &Tables, obs4: &Value, out: &mut Pos, tok: &Tok) -> R<()> {
                 out.move_num[xb + c!(VNUM, "disabled")] = b2f(py::opt_truthy(py::get(mv, "disabled")?));
             }
             out.move_num[xb + c!(VNUM, "revealed")] = b2f(py::opt_truthy(py::get(rmoves, mid)?));
-            out.move_num[xb + c!(VNUM, "move_known")] = 1.0;
+            out.move_num[xb + c!(VNUM, "move_known")] = f32of(*p);
         }
     }
     Ok(())
@@ -649,7 +777,8 @@ struct Row<'a> {
     whatif: &'static str,
     whatif_pos: &'static str,
     f: Pairs<'a>,
-    known: bool,
+    known: f64,
+    move_known: f64,
     key: String,
 }
 
@@ -697,7 +826,7 @@ fn group_index(g: &str) -> Option<usize> {
 }
 
 /// facts.rows: the kept rows in canonical order, and the Illusion count.
-fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usize>)> {
+fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>, opp: &[Option<Details>]) -> R<(Vec<Row<'a>>, Option<usize>)> {
     let facts = match py::get(obs4, "facts")? {
         Some(f) if py::truthy(f) => f,
         _ => return Ok((Vec::new(), None)),
@@ -716,6 +845,26 @@ fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usiz
                     if let Value::Str(s) = py::idx(mv, "id")? {
                         revealed_moves[k].push(s.as_str());
                     }
+                }
+            }
+        }
+    }
+    // with beliefs: the confidence of each opponent's item and ability, and the lowest of those on the field
+    let mut guessing = false;
+    let mut on_field = 1.0f64;
+    if closed {
+        for m in tok.mons[6..].iter().flatten() {
+            guessing |= has_belief(m)?;
+        }
+    }
+    let lowest = |k: usize| -> f64 {
+        opp[k - 6].as_ref().map_or(1.0, |d| d.item_p.min(d.ability_p))
+    };
+    if guessing {
+        for k in 6..L::N_TOKENS {
+            if let Some(m) = tok.mons[k] {
+                if py::getn(m, "position")?.is_some() {
+                    on_field = on_field.min(lowest(k));
                 }
             }
         }
@@ -806,20 +955,23 @@ fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usiz
                 "place"
             };
             let wpos = if !wi_t { "" } else { py::ab(py::idx(wi.unwrap(), "pos")?)? };
+            let mut placed = None;
             if closed {
-                if att >= 6 && !revealed_moves[att].iter().any(|x| *x == mv) {
+                let shown = att < 6 || revealed_moves[att].iter().any(|x| *x == mv);
+                if !guessing && !shown {
                     continue;
                 }
                 if wi_t {
                     let w = wi.unwrap();
                     if py::opt_truthy(py::get(w, "mega")?) && !matches!(py::get(w, "side")?, Some(s) if py::eq_str(s, side)) {
                         let ix = py::idx(w, "index")?;
-                        let placed = match ix {
+                        placed = match ix {
                             Value::Int(_) | Value::Bool(_) | Value::Float(_) => tok.opp_sheet.get(&py::nkey(py::num(ix)?)).copied(),
                             Value::List(_) | Value::Object(_) => return Err("unhashable whatIf index".into()),
                             _ => None,
                         };
                         match placed {
+                            _ if guessing => {}
                             None => continue,
                             Some(p) => {
                                 if py::getn(tok.mons[p].unwrap(), "item")?.is_none() {
@@ -830,8 +982,18 @@ fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usiz
                     }
                 }
             }
-            let mut known = true;
-            if closed {
+            let mut known = 1.0f64;
+            let mut move_known = 1.0f64;
+            if guessing {
+                if att >= 6 && !revealed_moves[att].iter().any(|x| *x == mv) {
+                    let g = opp[att - 6].as_ref().and_then(|d| d.guesses.iter().find(|(id, _)| *id == mv));
+                    move_known = g.map_or(0.0, |(_, p)| *p);
+                }
+                known = move_known.min(on_field);
+                for x in [Some(att), Some(tgt), placed].into_iter().flatten().filter(|x| *x >= 6) {
+                    known = known.min(lowest(x));
+                }
+            } else if closed {
                 let mut inv = false;
                 for x in [att, tgt] {
                     if x >= 6 && opp_unrevealed(tok.mons[x].unwrap())? {
@@ -839,7 +1001,7 @@ fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usiz
                     }
                 }
                 if field_unrevealed || inv {
-                    known = false;
+                    known = 0.0;
                 }
             }
             // the sort key's last part: json.dumps(the row without attacker, target, whatIf, sort_keys=True)
@@ -858,6 +1020,7 @@ fn fact_rows<'a>(obs4: &'a Value, tok: &Tok<'a>) -> R<(Vec<Row<'a>>, Option<usiz
                 whatif_pos: wpos,
                 f,
                 known,
+                move_known,
                 key,
             });
         }
@@ -909,14 +1072,18 @@ fn fact_fill(t: &Tables, rows: &[Row], tok: &Tok, out: &mut Pos) -> R<()> {
         out.fact_cat[cb + c!(FCOL, "group")] = t.loc_str("fact_group", r.group)?;
         out.fact_cat[cb + c!(FCOL, "attacker")] = r.att as i64 + 1;
         out.fact_cat[cb + c!(FCOL, "target")] = r.tgt as i64 + 1;
-        out.fact_cat[cb + c!(FCOL, "move")] = t.did_str("moves", &r.mv)?;
-        out.fact_cat[cb + c!(FCOL, "move_vec")] = t.desc_str("moves", &r.mv)?;
+        if r.move_known > 0.0 {
+            out.fact_cat[cb + c!(FCOL, "move")] = t.did_str("moves", &r.mv)?;
+            out.fact_cat[cb + c!(FCOL, "move_vec")] = t.desc_str("moves", &r.mv)?;
+        } else {
+            out.fact_cat[cb + c!(FCOL, "move")] = t.did("moves", None)?;
+        }
         out.fact_cat[cb + c!(FCOL, "target_status")] = t.loc("target_status", Some(r.target_status))?;
         out.fact_cat[cb + c!(FCOL, "whatif")] = t.loc_str("whatif", r.whatif)?;
         out.fact_cat[cb + c!(FCOL, "whatif_pos")] = t.loc_str("active_pos", r.whatif_pos)?;
-        out.fact_num[nb + c!(FNUM, "move_known")] = 1.0;
-        out.fact_num[nb + c!(FNUM, "known")] = b2f(r.known);
-        if !r.known {
+        out.fact_num[nb + c!(FNUM, "move_known")] = f32of(r.move_known);
+        out.fact_num[nb + c!(FNUM, "known")] = f32of(r.known);
+        if r.known <= 0.0 {
             continue;
         }
         let f = &r.f;
@@ -1398,9 +1565,16 @@ pub fn encode_value(t: &Tables, obs4: &Value, opts: &Value, hide_names: bool) ->
     }
     let mut out = Pos::blank();
     let tok = tokens(obs4)?;
-    mons(t, obs4, &mut out, &tok)?;
+    let mut opp = Vec::with_capacity(6);
+    for m in &tok.mons[6..] {
+        opp.push(match m {
+            Some(m) => Some(details(obs4, m)?),
+            None => None,
+        });
+    }
+    mons(t, obs4, &mut out, &tok, &opp)?;
     field(t, obs4, &mut out)?;
-    let (rows, dropped) = fact_rows(obs4, &tok)?;
+    let (rows, dropped) = fact_rows(obs4, &tok, &opp)?;
     out.dropped_illusion = dropped.unwrap_or(0);
     fact_fill(t, &rows, &tok, &mut out)?;
     options(t, obs4, opts, &tok, &rows, &mut out)?;

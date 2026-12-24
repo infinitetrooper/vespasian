@@ -197,3 +197,38 @@ def test_trainer5_refuses_actor_options_it_does_not_know(tmp_path):
     with pytest.raises(ValueError, match="hold_ms"):
         Trainer5(tmp_path, SEED, model_config=model_api.tiny_config(), device="cpu", actor_options={"hold_rows": 3})
     assert not (tmp_path / "trainer" / "ring.json").exists()
+
+
+def test_trainer5_hands_the_learner_its_speed_switches(tmp_path):
+    """learner_options holds in the learner's own process, whose start message says so, and nowhere else; its flat Adam's
+    state is saved by the league and goes on in a trainer without the switch."""
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.selfplay.learner import learner_options
+    from vespasian.train.ppo import PPOConfig
+
+    here = learner_options()
+    opts = {"flat_adam": True, "joint_gather": True, "plan_ahead": False}
+    kw = dict(model_config=model_api.tiny_config(), pool="top25", max_in_flight=4, device="cpu",
+              ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=96, gae_lambda=0.95))
+    with pytest.raises(ValueError, match="flat_adan"):
+        Trainer5(tmp_path / "no", SEED, learner_options={"flat_adan": True}, **kw)
+    assert not (tmp_path / "no" / "trainer" / "ring.json").exists()
+    tr = Trainer5(tmp_path / "a", SEED + 4, learner_options=opts, **kw)
+    try:
+        tr.resume()
+        assert tr.live_settings()["learner"]["options"] == {**here, **opts} and learner_options() == here
+        assert tr.train_updates(1)["updates"] == 1
+        tr.pause()
+        st = tr.snapshot()
+    finally:
+        tr.close()
+    assert {len(s) for s in st["optimizer"]["state"].values()} == {3}
+    tr = Trainer5(tmp_path / "b", SEED + 5, **kw)
+    try:
+        assert tr.learner.info["options"] == here
+        tr.load(st["weights"], st["optimizer"])
+        tr.resume()
+        assert tr.train_updates(1)["updates"] == 1 and tr.state()["skipped"] == 0
+        tr.pause()
+    finally:
+        tr.close()

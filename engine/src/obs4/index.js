@@ -29,7 +29,9 @@
 //   Nothing about its spread (no nature, Stat Points, IVs, exact stats or max HP) [B2, C11].
 //   Closed sheets: an item, ability or move not yet revealed is not in obs4 at all: item / ability null, moves only
 //   the revealed ones, and everything computed from the item (megaStone, megaForm) null until the item is revealed.
-// species: the current species' ID as the dictionary has it (a cosmetic form is its base species).
+// species: the current species' ID as the dictionary has it (a cosmetic form is its base species), with its types and base
+//   stats: the form it is in now (Aegislash-Blade, Morpeko-Hangry, ...). A Pokémon that used Transform stays its own species.
+//   stats: the request's, which are the current form's own, never those copied or swapped from another Pokémon.
 // key: base species id (unique within a team, Species Clause); name: the species as the sheet writes it (the
 //   encoder's token names); sheet: the index in that side's open sheet (the fact calculator's 'p1:3' names).
 // field: {weather, terrain, pseudo: [ids], conditions: {own: {id: layers}, opp: {id: layers}}}
@@ -169,7 +171,7 @@ class Observer4 {
 		this.side = side;
 		this.foe = side === 'p1' ? 'p2' : 'p1';
 		this.rules = rules;
-		this.t = new Tracker(side);
+		this.t = new Tracker(side, {open: rules === 'open'});
 		this.rev = new Revealed(this.t, {closed: rules === 'closed'});
 		this.history = new History(side, {rules});
 		this.teamSize = {p1: null, p2: null};
@@ -357,6 +359,15 @@ class Observer4 {
 			const L = this.layers[id.side];
 			if (cmd === '-sideend') delete L[eff];
 			else L[eff] = LAYERED.has(eff) ? (L[eff] || 0) + 1 : 1;
+		} else if (cmd === '-swapsideconditions') { // Court Change: which conditions stand where is the Tracker's
+			const {p1, p2} = this.layers;
+			for (const c of LAYERED) {
+				const [x, y] = [p1[c], p2[c]];
+				delete p1[c];
+				delete p2[c];
+				if (y) p1[c] = y;
+				if (x) p2[c] = x;
+			}
 		}
 	}
 
@@ -462,6 +473,9 @@ class Observer4 {
 			// by slot on the field: an Illusion user's lines name the Pokémon it is shown as
 			const slotMon = onField ? this.shadows[this.side][i] || this.t.sides[this.side].active[i] : null;
 			const tm = slotMon && !fainted ? slotMon : this.t.sides[this.side].mons.get(name);
+			// the form it is in now: the request names a form only when the change lasts (Mega Evolution, not Stance Change)
+			const inForm = onField && !fainted && tm && speciesInfo(tm.species).key === sp.key;
+			const form = inForm ? speciesInfo(tm.species) : sp;
 			const itemId = toID(p.item);
 			const act = !preview && p.active && i < active.length ? active[i] : null;
 			let known = this.pp.get(p.ident);
@@ -483,9 +497,9 @@ class Observer4 {
 				key: sp.key,
 				name: set ? set.species : speciesName,
 				sheet: k,
-				species: dictSpecies(sp, speciesName),
-				types: tm && tm.types ? tm.types.slice() : sp.types.slice(),
-				baseStats: {...sp.baseStats},
+				species: dictSpecies(form, inForm ? tm.species : speciesName),
+				types: tm && tm.types ? tm.types.slice() : form.types.slice(),
+				baseStats: {...form.baseStats},
 				hp: fainted ? 0 : cond.now,
 				maxhp,
 				hpFrac: fainted || !cond.max ? 0 : cond.now / cond.max,

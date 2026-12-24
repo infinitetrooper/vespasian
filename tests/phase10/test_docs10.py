@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PRESENTATION = "https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs"
 PAGES = ("README.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "docs/README.md", "docs/setup.md", "docs/play.md",
-         "docs/release/mac-checklist.md")
+         "docs/release/mac-checklist.md", "showdown-live/README.md")
 SECRET = re.compile(r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{20,}|sk-[A-Za-z0-9-]{20,}|"
                     r"\bhf_[A-Za-z0-9]{25,}|xox[bap]-\w{10,}|BEGIN [A-Z ]*PRIVATE KEY")
 
@@ -33,17 +33,19 @@ def test_every_relative_link_exists(page):
             assert ((ROOT / page).parent / target).exists(), f"{page}: {target}"
 
 
-@pytest.mark.parametrize("page", ("README.md", "docs/setup.md", "docs/play.md", "docs/release/mac-checklist.md"))
+@pytest.mark.parametrize("page", ("README.md", "docs/setup.md", "docs/play.md", "docs/release/mac-checklist.md",
+                                  "docs/release/model-card.md", "showdown-live/README.md"))
 def test_every_command_and_flag_exists(page):
     text = (ROOT / page).read_text().replace("\\\n", " ")
     seen = {}
-    for cmd in re.findall(r"python -m (vespasian[^\n`]*)", text):
+    assert "vespasian.bot" not in text
+    for cmd in re.findall(r"python (-m vespasian[^\n`]*|showdown-live[^\n`]*)", text):
         words = cmd.split()
-        key = (words[0], words[1]) if words[0] == "vespasian.bot" else (words[0],)
+        key = tuple(words[:2])              # `-m MODULE`, or `showdown-live COMMAND`
         seen.setdefault(key, set()).update(w for w in words if w.startswith("--"))
     assert seen
     for key, flags in seen.items():
-        r = subprocess.run([sys.executable, "-m", *key, "--help"], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, *key, "--help"], cwd=ROOT, capture_output=True, text=True)
         says = r.stdout + r.stderr          # ops.status prints its usage and exits 2
         assert "usage:" in says and "No module" not in says, (page, key, says[-500:])
         assert not [f for f in flags if f not in says], (page, key, flags)

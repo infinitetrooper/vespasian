@@ -35,16 +35,11 @@ The second command does these steps in order and skips whatever is already in pl
 2. Downloads the Rust packages in both `Cargo.lock` files into `.cache/cargo`.
 3. Builds the damage calculator.
 4. Builds the encoder.
-5. Fetches Showdown's web client at one fixed commit into `.cache/showdown-client`.
 
-It took about 3 minutes in the Linux container. Add `--with-page` to also build the page you play on. Without it, the
-first `play` builds the page. That took under 2 minutes in the container while other work was running. Use `--with-page`
-before you run the tests: one of them gives `play` 60 seconds to start, which is not enough for a first page build.
+It took about 3 minutes in the Linux container.
 
-Showdown's web client is licensed under the AGPLv3. It is downloaded to your computer from its own repository, and
-is not part of this one.
-
-If a training run is using this checkout, don't run setup in it. Use a second clone.
+A training run that is pinned to its own copy of the code is not changed by running setup here, only slowed down while it builds. If
+a run without a pin is using this checkout, use a second clone.
 
 ## Check
 
@@ -53,13 +48,11 @@ uv run python -m vespasian.ops.bootstrap --check
 ```
 
 This changes nothing. It prints what is in place as JSON, lists what is not under `missing`, says why under
-`problems`, and exits with 0 only when everything is there. The page counts only if you add `--with-page`.
+`problems`, and exits with 0 only when everything is there.
 
 ## If something goes wrong
 
 - **A step fails.** Fix what the message names and run the same command again. It continues from that step.
-- **The web client is at another commit, or has changed files.** Setup does not touch a folder it finds there. Move
-  `.cache/showdown-client` away and run setup again.
 - **The calculator or encoder is another build than the source.** Its source changed after it was built. Run setup
   again. If the problem names `calc/manifest.json`, the calculator's own source was changed, and it has to pass its
   checks again before the bot will use it (`docs/verification/phase-3.md`).
@@ -71,8 +64,10 @@ This changes nothing. It prints what is in place as JSON, lists what is not unde
 Put a downloaded model file (`.safetensors`) in `.cache/models/`, then:
 
 ```sh
-uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors
+uv run python showdown-live start --model-file .cache/models/<name>.safetensors
 ```
+
+This puts the bot on Pokémon Showdown. It needs an account and a team first: see [play.md](play.md).
 
 Don't keep it in `runs/`: clean-up deletes everything there. No training folder is needed. The file is checked before
 it is used, and is refused if it was made for other inputs or another Showdown version, or if it is damaged.

@@ -56,8 +56,11 @@ fn refused(dir: &Path, what: &str) {
 
 #[test]
 fn refuses_another_schema_version() {
-    let d = copy_root("version", "vespasian/encoder/schema.json", |s| s.replace("\"schema_version\": 1", "\"schema_version\": 2"));
-    refused(&d, "schema_version 2");
+    let d = copy_root("version", "vespasian/encoder/schema.json", |s| {
+        assert!(s.contains("\"schema_version\": 2"));
+        s.replace("\"schema_version\": 2", "\"schema_version\": 1")
+    });
+    refused(&d, "schema_version 1");
 }
 
 #[test]

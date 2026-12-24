@@ -73,19 +73,19 @@ def test_options_exist():
 
 
 def test_formal_call_refused_while_the_model_source_is_the_standin(tmp_path, monkeypatch):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.verify import phase8
 
-    monkeypatch.setattr(models, "SOURCE", "standin")
+    monkeypatch.setattr(sources, "SOURCE", "standin")
     with pytest.raises(phase8.Refused, match="stand-in"):
         phase8.run(only=["8.6b"], out_dir=tmp_path / "out", dev=False, run_seed=None)
 
 
 def test_formal_call_refused_without_phase3_manifest(tmp_path, monkeypatch):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.verify import phase8
 
-    monkeypatch.setattr(models, "SOURCE", "league")
+    monkeypatch.setattr(sources, "SOURCE", "league")
     monkeypatch.setattr(phase8, "MANIFEST", tmp_path / "no-manifest.json")
     with pytest.raises(phase8.Refused, match="manifest"):
         phase8.run(only=["8.6b"], out_dir=tmp_path / "out", dev=False, run_seed=None)

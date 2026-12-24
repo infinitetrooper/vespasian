@@ -17,7 +17,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# Fast suite (Phase 1 on): Python tests live in tests/, the Python package in vespasian/.
-testpaths = ["tests"]
-pythonpath = ["."]
+# Fast suite (Phase 1 on): Python tests live in tests/ (the bot's in showdown-live/tests/), the package in vespasian/.
+testpaths = ["tests", "showdown-live/tests"]
+pythonpath = [".", "showdown-live"]
 addopts = "-q"

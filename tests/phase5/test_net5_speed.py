@@ -276,18 +276,22 @@ def test_mps_fp16_autocast_information(model, tbatch):
     assert r["out"] < float("inf") and r["loss"] < float("inf")
 
 
-def test_fast_trainer_on_the_full_model_matches_the_reference(model, tbatch, monkeypatch):
-    """FastPPOTrainer (which hands the model each minibatch's distinct move rows, found on the CPU) and the reference
-    PPOTrainer, same FullNet weights and rollout, CPU fp32: the same statistics and weights after two updates. The
-    minibatch is shrunk for the test so each pass has several minibatches."""
+@pytest.mark.parametrize("ahead", [True, False])
+def test_fast_trainer_on_the_full_model_matches_the_reference(model, tbatch, monkeypatch, ahead):
+    """FastPPOTrainer (which hands the model each minibatch's distinct move rows, found on the CPU: for the whole update
+    ahead of time, or one minibatch at a time) and the reference PPOTrainer, same FullNet weights and rollout, CPU fp32:
+    the same statistics and weights after two updates. The minibatch is shrunk for the test so each pass has several
+    minibatches."""
     from vespasian.train import ppo, ppo5
     from vespasian.train.ppo import PPOConfig, PPOTrainer, Rollout
 
     monkeypatch.setattr(ppo, "MINIBATCH", 48)
     monkeypatch.setattr(ppo5, "MINIBATCH", 48)
+    monkeypatch.setattr(ppo5, "PLAN_AHEAD", ahead)
     calls = []
-    real = ppo5.unique_move_rows
-    monkeypatch.setattr(ppo5, "unique_move_rows", lambda *a: calls.append(1) or real(*a))
+    where, name = (ppo5._net, "first_inv") if ahead else (ppo5, "unique_move_rows")
+    real = getattr(where, name)
+    monkeypatch.setattr(where, name, lambda *a: calls.append(1) or real(*a))
     cfg = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=len(tbatch), gae_lambda=0.95)
     ma, mb = copy.deepcopy(model), copy.deepcopy(model)
     ref, fast = PPOTrainer(ma, cfg, seed=SEED_SPEED_DATA), ppo5.FastPPOTrainer(mb, cfg, seed=SEED_SPEED_DATA)

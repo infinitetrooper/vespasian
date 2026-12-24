@@ -28,7 +28,7 @@ It teaches itself by playing. There's no human game data and no hand-written str
 ## What success looks like
 
 - **During training:** each new version clears the gate, and win rates against two fixed yardsticks (a random bot and a max-damage bot) keep rising. The first run ends when it plateaus.
-- **For you:** you can save your own team, play against a random team controlled by the model, and feel it play sensibly. One command starts a local Pokémon Showdown with the model as a bot you challenge from your browser; later the same bot plays the real Showdown ladder, at the end and for each release (decided 2026-12-15).
+- **For you:** you can save your own team, play against a random team controlled by the model, and feel it play sensibly. One command puts the model on Pokémon Showdown as a bot: you challenge it there, and it plays rated games, one game at a time (decided 2026-12-24; before that a local Showdown was planned, 2026-12-15).
 - **Later:** a tool you use during real matches. This is deliberately deferred and not part of the first training run.
 
 ## Scope of the first training run

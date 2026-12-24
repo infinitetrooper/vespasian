@@ -2,6 +2,9 @@
 vocabulary, side, version and the closed-sheet bookkeeping (checks 4.11, 4.14, 4.15b, 4.24, 4.26b).
 
     SCHEMA_VERSION                 bumped whenever a field is added, removed or changes meaning
+                                   1 the first; 2 (MD V2) item_known, ability_known, move_known and a fact's known are
+                                   confidences: 1 shown or certain, between 0 and 1 a guess, 0 unknown
+    OPEN_COMPATIBLE                stamps of older versions that still read open sheets rightly
     build() -> dict                the schema the code uses (history fields from schema_history.py, track E2)
     load() -> dict                 vespasian/encoder/schema.json (committed); equal to build()
     python -m vespasian.encoder.schema --write    writes schema.json from build()
@@ -20,7 +23,8 @@ field  = {"name", "group", "tensor", "column", "kind", "vocab" | "range", "side"
   side         own | opp | both | none   whose Pokémon or side the column describes (a column of the 12 Pokémon
                tokens that only own tokens fill is "own"; it reads 0 on opponent tokens)
   opp_detail   the column carries something from the opponent's team sheet or computed from it (for opponent
-               tokens): it names its known/unknown flag in "marker" [4.11a]
+               tokens): it names its known/unknown marker in "marker" [4.11a]: a flag, or one of the five confidences
+               (_conf), where the column holds a guess when the marker is between 0 and 1
   name_id      a learned name ID (species, move, item, ability) that name hiding replaces by 2 [4.24]
   observed     a value the player observed (shown HP, narrowed odds, fact values): the only columns 4.15b allows to
                differ between two hidden spreads that produced different observations
@@ -38,7 +42,10 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# Stamps of stored versions (model_api.schema_stamp) whose open-sheet inputs are this version's, byte for byte (the V1
+# fixture proves it, tests/v2/test_open_identity.py). Such a model never saw a guess, so it plays open sheets only.
+OPEN_COMPATIBLE = frozenset({"phase4-schema1:83a519130095:wire1"})
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.json"
 
 N_TOKENS = 12  # 0-5 own, 6-11 opponent
@@ -85,11 +92,11 @@ INDEX_VOCABS = {"token": N_TOKENS + 1, "fact_row": N_FACTS + 1, "sopt_index": N_
 
 
 def _f(name, kind, *, vocab=None, rng=None, side="both", opp_detail=False, marker=None, name_id=False,
-       observed=False, unknown=None, about=None):
+       observed=False, unknown=None, about=None, version=1):
     if kind == "flag":
         rng = (0, 1)
     f = {"name": name, "kind": kind, "side": side, "opp_detail": opp_detail, "marker": marker, "name_id": name_id,
-         "observed": observed, "version": 1}
+         "observed": observed, "version": version}
     if kind == "cat":
         f["vocab"] = vocab
         f["unknown_value"] = unknown if unknown is not None else (1 if vocab in DICT_VOCABS else 0)
@@ -99,6 +106,11 @@ def _f(name, kind, *, vocab=None, rng=None, side="both", opp_detail=False, marke
     if about:
         f["about"] = about
     return f
+
+
+def _conf(name, about):
+    """A known/unknown marker that holds the confidence of the guess in a closed game with beliefs (version 2)."""
+    return _f(name, "num", rng=(0, 1), version=2, about=about)
 
 
 def _opp(name, kind, marker, **kw):
@@ -137,7 +149,9 @@ MON_NUM = (
     + [_f(f"range_hi_{s}", "num", rng=(0, 1), about="highest value over every legal spread / 400") for s in STATS6]
     + [_f(f"own_stat_{s}", "num", rng=(0, 1), side="own", about="own exact stat (hp: max HP) / 400; 0 on opponent "
                                                                  "tokens") for s in STATS6]
-    + [_f("species_known", "flag"), _f("item_known", "flag"), _f("ability_known", "flag"),
+    + [_f("species_known", "flag"),
+       _conf("item_known", "1: shown or certain; between: the item is a guess with this probability; 0: unknown"),
+       _conf("ability_known", "as item_known, for the ability"),
        _f("item_revealed", "flag", about="the revealed-so-far record: shown to the other player"),
        _f("ability_revealed", "flag"),
        _f("is_mega", "flag"),
@@ -175,7 +189,7 @@ MOVE_NUM = (
     + [_f("pp_frac", "num", rng=(0, 1), side="own", about="own: PP left / max as last shown; 1 when not yet shown"),
        _f("disabled", "flag", side="own"),
        _f("revealed", "flag", about="used in front of the other player (the revealed-so-far record)"),
-       _f("move_known", "flag")]
+       _conf("move_known", "as item_known, for the move")]
 )
 
 FIELD_CAT = [
@@ -217,9 +231,9 @@ def _fv(name, kind="num", rng=(0, SAT), about=None):
 
 
 FACT_NUM = [
-    _f("move_known", "flag"),
-    _f("known", "flag", about="closed sheets: 0 when the fact depends on an unrevealed opponent detail (its values "
-                              "then read neutral)"),
+    _conf("move_known", "the confidence of an opponent attacker's move; 1 for an own move"),
+    _conf("known", "the lowest confidence of the move and of the item and ability of every opponent Pokémon in the row "
+                   "or on the field; 0: the values read neutral"),
     _fv("not_computed", "flag", about="the calculator's 'not computed' marker [C12]"),
     _fv("dmg_lo", about="guaranteed range, lowest damage / the target's max HP (opponent target: / the highest max "
                         "HP over legal spreads); saturates at 4"),

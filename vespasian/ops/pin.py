@@ -9,18 +9,22 @@ worktree: it needs no branch, and it is deleted with the run folder.
     RUN_DIR/pin.json   {"format", "commit", "project_root", "created", "tree_sha256", "earlier": [the pins before it]}
 
     hand_over(run_dir, module, argv, verify=False) -> Path(run_dir)
-        the first step of the commands that take a run folder (supervisor, run, status, the bot). In a run without a
+        the first step of the commands that take a run folder (supervisor, run, status). In a run without a
         pin, or already inside the copy, it returns. Otherwise this process becomes the same command started from the
         copy (exec: same pid, same output files). PinError when the copy is missing or, with verify, was changed
     create(root, run_dir)      makes the copy and the record; PinError (nothing left behind) when tracked files have
                                uncommitted changes, or the packages or an add-on are missing
     check(run_dir, code, want) asks the copy itself whether it can run this run's configuration
-    update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix); refused when it
-                               would change the run's configuration hash (settings and lock files)
+    update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix), or pins one that
+                               was launched without a pin; refused when it would change the run's configuration hash
+                               (settings and lock files)
     commit(root), project_root(root)    of the code at root: the pin's when root is a copy, else git's and root
 
     python -m vespasian.ops.pin update RUN_DIR
     python -m vespasian.ops.pin exec RUN_DIR MODULE [ARGS...]     any command, run with the run's own code
+
+The Showdown bot (showdown-live) is not one of these commands: it plays a run's versions with the project folder's code,
+and the version store refuses a version made for other model inputs.
 
 Not pinned: the Python and Node programs themselves (the copy names the exact Python file, but does not hold it), so
 neither is to be removed while a run is going. This module imports only the standard library: it must start even when
@@ -46,7 +50,7 @@ RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
 ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
-RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
+RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run")
 
 _LOAD_ADDONS_JS = """
 const root = process.argv[1];
@@ -129,7 +133,8 @@ def command(code, module: str, argv) -> list:
 
 
 def environment(code) -> dict:
-    return {**os.environ, "PYTHONPATH": str(code)}
+    # PYTHONSAFEPATH: the same as -P for every Python the command starts
+    return {**os.environ, "PYTHONPATH": str(code), "PYTHONSAFEPATH": "1"}
 
 
 def _exec(code: Path, module: str, argv) -> None:
@@ -280,15 +285,22 @@ def check(run_dir, code, want: str | None = None) -> None:
         raise PinError(f"the configuration hash is {want}, but with the pinned copy's lock files it is {got}")
 
 
+def _names(word: str, whole: Path) -> bool:
+    parts = Path(word).parts
+    return Path(word) == whole if os.path.isabs(word) else \
+        len(parts) > 1 and ".." not in parts and whole.parts[-len(parts):] == parts
+
+
 def running(run_dir) -> list:
-    """The pids of the supervisor, run and bot processes of this run (a pinned run's always name its whole path)."""
-    whole = str(Path(run_dir).resolve())
+    """The pids of the supervisor, run and bot processes of this run. A pinned run's always name its whole path; one
+    started by hand without a pin may name it as `runs/final`, so the end of the path is enough."""
+    whole = Path(run_dir).resolve()
     out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=60).stdout
     pids = []
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(" ")
         words = cmd.split()
-        if any(m in words for m in RUNNERS) and f"{cmd} ".find(f" {whole} ") >= 0 and int(pid) != os.getpid():
+        if any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words) and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 
@@ -305,8 +317,8 @@ def _run_hash(run_dir) -> str:
 def update(run_dir, root=ROOT) -> dict:
     run_dir = Path(run_dir).resolve()
     old = record(run_dir)
-    if old is None:
-        raise PinError(f"{run_dir} is not pinned")
+    if not run_dir.is_dir():
+        raise PinError(f"{run_dir} does not exist")
     pids = running(run_dir)
     if pids:
         raise PinError(f"{run_dir} is still running (pids {pids}); stop it first")
@@ -321,7 +333,8 @@ def update(run_dir, root=ROOT) -> dict:
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
+    if old:
+        rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
     if code.exists():
         code.rename(gone)
     new.rename(code)

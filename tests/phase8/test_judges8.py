@@ -39,7 +39,7 @@ def _game(brain, rows, room, games: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory, bot_rows, tiny_model):
-    from vespasian.bot.brain import Brain
+    from showdown_live.brain import Brain
 
     games = tmp_path_factory.mktemp("games")
     b = Brain(tiny_model, games_dir=games, seed=11)
@@ -75,7 +75,7 @@ def test_one_pass_judge(saved):
 
 
 def test_win_chance_judge(saved):
-    from vespasian.bot.chat import is_win_chance
+    from showdown_live.chat import is_win_chance
     from vespasian.verify.phase8 import chat_lines, expected_win_lines, read_game
 
     g = read_game(saved)
@@ -87,7 +87,7 @@ def test_win_chance_judge(saved):
 
 
 def test_leak_judge_on_a_saved_game(saved):
-    from vespasian.bot import leaks
+    from showdown_live import leaks
     from vespasian.verify.phase8 import read_game
 
     g = read_game(saved)
