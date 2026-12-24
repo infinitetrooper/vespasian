@@ -18,7 +18,9 @@
 // - sides[s].mons is the open team sheet in sheet order (battle[s].team), all six, for both sides.
 // - Own side: everything is known. A sheet entry with a Pokémon in the battle (all six at team preview, the
 //   four brought afterwards) is read from that Pokémon (inPlay true); one left behind keeps its sheet values,
-//   with no HP (inPlay false).
+//   with no HP (inPlay false). Its stats are null while they are made from an opponent's hidden ones (Transform,
+//   Power Split, Guard Split, Speed Swap: statSources): the player is never shown them, and what needs them is then
+//   'not computed'.
 // - Opponent: only what the player has been shown. An entry is read from its Pokémon once that Pokémon has been
 //   on the field (previouslySwitchedIn > 0 or active; inPlay true). Before that it has its sheet values only
 //   (full HP shown as 100, no status, no boosts, the sheet's item and ability, its species' types and weight),
@@ -50,7 +52,8 @@
 //   disguised again, are read from the battle.
 // - Volatiles: every volatile's id with the parts of its state the handlers read so far (layers, the boosted
 //   stat of Protosynthesis / Quark Drive, the move of a lock, the Metronome item's last move and count, and
-//   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096).
+//   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096). Not an opponent's Counter or Mirror Coat at a decision
+//   (hideChosen).
 //   Per-Pokémon turn state the damage handlers read (turnState below) and the within-turn state of a decision
 //   in the middle of a turn: Showdown's queue and who hit whom (withinTurn below). Side conditions, pseudo-weathers, weather and
 //   terrain with their turns left (Showdown's duration; null when it has none).
@@ -63,6 +66,7 @@ const SIDES = ['p1', 'p2'];
 const BOOSTS = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
 const STATS5 = ['atk', 'def', 'spa', 'spd', 'spe'];
 const STATS6 = ['hp', ...STATS5];
+const slotOf = p => p.side.id + 'abcdef'[p.position];
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 // ---------------------------------------------------------------------------------------------------------
@@ -264,6 +268,20 @@ function multiplier4096(id, m) {
 		throw new Error(`state reader: volatile ${id} has multiplier ${m}, not a whole number of 1/4096ths`);
 	}
 	return x;
+}
+
+/**
+ * Counter and Mirror Coat put their volatile on the user before the turn's first action (beforeTurnCallback) and no line
+ * shows it: at a decision in the middle of the turn it would tell the opponent which move is still to come. Left out of
+ * an opponent's entry while a decision is asked for (battle.requestState); the reads at the start of an action, which
+ * only the narrowing makes and which it uses together with the move then shown, keep it.
+ */
+const CHOSEN_UNSHOWN = new Set(['counter', 'mirrorcoat']);
+function hideChosen(battle, mons) {
+	if (!battle.requestState) return;
+	for (const m of mons) {
+		if (m.volatiles.some(v => CHOSEN_UNSHOWN.has(v.id))) m.volatiles = m.volatiles.filter(v => !CHOSEN_UNSHOWN.has(v.id));
+	}
 }
 
 function volatilesOf(p) {
@@ -508,6 +526,57 @@ function illusionShown(battle, side) {
 	return out;
 }
 
+/**
+ * Whose stats a Pokémon's stored stats were made from. Transform copies the target's, Power Split, Guard Split and Speed
+ * Swap mix or swap those of two Pokémon. Showdown tells nobody the numbers: the player's request goes on showing the
+ * Pokémon's own ones (baseStoredStats, getSwitchRequestData), so stats made from an opponent's are as hidden as the
+ * opponent's. Read from the battle log's lines, slot by slot; a switch-in, a faint and a change of form give a Pokémon its
+ * own stats again (setSpecies). The log is read on from where the last call stopped: Showdown changes no line that is
+ * read here once it is written (previewGenders above).
+ *   statSources(battle) -> {p1a: Set of the sides whose stats are in it, ...}
+ */
+const SOURCE_LINE = /^\|(?:switch|drag|faint|detailschange|-formechange|-transform|swap|-activate)\|(p[12])([a-f]): /;
+const MIXES_STATS = /^move: (?:Power Split|Guard Split|Speed Swap)$/;
+const sourcesKept = new WeakMap(); // battle -> {log, read, slots}
+function statSources(battle) {
+	const log = battle.log;
+	let kept = sourcesKept.get(battle);
+	if (!kept || kept.log !== log || kept.read > log.length) {
+		kept = {log, read: 0, slots: {}};
+		sourcesKept.set(battle, kept);
+	}
+	const {slots} = kept;
+	const at = slot => slots[slot] || new Set([slot.slice(0, 2)]);
+	for (; kept.read < log.length; kept.read++) {
+		const line = log[kept.read];
+		const m = SOURCE_LINE.exec(line);
+		if (!m) continue;
+		const parts = line.split('|');
+		const slot = m[1] + m[2];
+		if (parts[1] === '-transform') {
+			slots[slot] = at(parts[3].slice(0, 3));
+		} else if (parts[1] === 'swap') { // Ally Switch
+			const to = m[1] + 'abcdef'[Number(parts[3])];
+			[slots[slot], slots[to]] = [at(to), at(slot)];
+		} else if (parts[1] === '-activate') {
+			const of = parts.slice(4).find(t => t.startsWith('[of] '));
+			if (!of || !MIXES_STATS.test(parts[3])) continue;
+			const other = of.slice(5, 8);
+			slots[slot] = slots[other] = new Set([...at(slot), ...at(other)]);
+		} else {
+			delete slots[slot];
+		}
+	}
+	return slots;
+}
+
+/** Whether the stored stats of the viewer's own Pokémon were made from an opponent's, which it cannot know. */
+function statsHidden(battle, p) {
+	if (!p.isActive || p.fainted) return false;
+	const from = statSources(battle)[slotOf(p)];
+	return !!from && [...from].some(s => s !== p.side.id);
+}
+
 /** A sheet entry with its sheet values only (not yet seen, or left behind). */
 function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
 	const {sp, item, ability, moves, mega} = sheetOf(battle, set);
@@ -555,7 +624,7 @@ function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, vie
 		canMega: toID(p.canMegaEvo || ''), transformed: !!p.transformed, weighthg: p.weighthg,
 		...turnState(shown),
 		...withinTurn(battle, shown, {own, exact: !!trueSpreads, movePhase, viewer, faintedAs, known}),
-		stats: exact ? {...p.storedStats} : null,
+		stats: exact && (trueSpreads || !statsHidden(battle, p)) ? {...p.storedStats} : null,
 		spread: exact ? spreadOf(set) : null,
 	};
 }
@@ -644,6 +713,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 			}
 		});
 	}
+	if (!own && !trueSpreads) hideChosen(battle, mons);
 	// on while an Illusion user is not known to have fainted: the player saw it faint as itself, or saw the Pokémon it
 	// was shown as fainting come back alive (one that fainted disguised was shown as the Pokémon it imitated fainting)
 	const illusion = !own && team.some((set, k) => {
