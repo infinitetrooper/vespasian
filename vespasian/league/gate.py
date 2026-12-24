@@ -13,6 +13,10 @@ older versions are the others. Up to 10 are all played; with more, the 5 newest 
 One check (reading 3 and 4): training is paused before the first game and resumed after the last (also when a game
 fails); both sides sample trimmed [C4]; the check's one gate schedule is played against the best and, only if that
 passes, against every selected older version (all of them, even after one has failed, so the record is complete).
+
+MD V2 (docs/v2-plan.md 2.7): with run_check(..., rules_of, slice_floor) the games against the best with open and with closed
+sheets must also each score at least their floor (judge_slices). A failed slice fails the check ("slice:closed") and the
+older versions are not played. Without a floor nothing changes.
 """
 from __future__ import annotations
 
@@ -140,6 +144,23 @@ def validate_pairs(schedule: Sequence[dict], pairs: int = PAIRS) -> None:
                                     f"got {seat}")
 
 
+# ---- the open and the closed games of a check ---------------------------------------------------------------------------
+def judge_slices(results: Sequence[dict], floor: dict) -> dict:
+    """results: [{"rules": "open" | "closed", "score"}] -> {"open": {"games", "score", "rate", "pass"}, "closed": ...}.
+    A slice passes at or above its floor, compared exactly; one without games shows nothing and does not pass."""
+    by: dict = {"open": [], "closed": []}
+    for r in results:
+        if r["rules"] not in by:
+            raise ValueError(f"a game's sheets are open or closed, got {r['rules']!r}")
+        by[r["rules"]].append(r["score"])
+    out = {}
+    for name, scores in by.items():
+        s, n = score(scores), len(scores)
+        out[name] = {"games": n, "score": s, "rate": rate(s, n) if n else None,
+                     "pass": n > 0 and not below(s, n, floor[name])}
+    return out
+
+
 # ---- one check ---------------------------------------------------------------------------------------------------------
 def _vs(opponent, scores: Sequence, expected_games: int, passed_fn: Callable) -> dict:
     scores = list(scores)
@@ -151,13 +172,15 @@ def _vs(opponent, scores: Sequence, expected_games: int, passed_fn: Callable) ->
 
 
 def run_check(check: int, best, league: Sequence[int], schedule: Sequence[dict], play: Callable,
-              pause: Callable, resume: Callable, *, pairs: int = PAIRS) -> dict:
+              pause: Callable, resume: Callable, *, pairs: int = PAIRS, rules_of: Callable | None = None,
+              slice_floor: dict | None = None) -> dict:
     """One gate check of the challenger.
 
     play(opponent, schedule, sampling) plays the schedule against `opponent` and returns the challenger's per-game
     scores (1 / 0.5 / 0). pause() is called before the first game and resume() after the last, also on error.
     `pairs` is the plan's 500 in every formal check; only a development run passes a smaller count (its schedule is
     the first `pairs` pairs of the same gate schedule, vespasian/league/schedule.py).
+    slice_floor {"open", "closed"} (MD V2) also asks for each kind of sheets; rules_of(game) says which a game has.
     """
     validate_pairs(schedule, pairs=pairs)
     kind, index = schedule[0]["kind"], schedule[0]["index"]
@@ -168,9 +191,15 @@ def run_check(check: int, best, league: Sequence[int], schedule: Sequence[dict],
 
     pause()
     try:
-        vs_best = _vs(best, play(best, schedule, SAMPLING), games, passes_best)
+        scores = list(play(best, schedule, SAMPLING))
+        vs_best = _vs(best, scores, games, passes_best)
+        failed_slices = []
+        if slice_floor is not None:
+            vs_best["slices"] = judge_slices([{"rules": rules_of(g), "score": s} for g, s in zip(schedule, scores)],
+                                             slice_floor)
+            failed_slices = [k for k, v in vs_best["slices"].items() if not v["pass"]]
         vs_older = []
-        if vs_best["passed"]:
+        if vs_best["passed"] and not failed_slices:
             for v in older_selected:
                 vs_older.append(_vs(v, play(v, schedule, SAMPLING), games, passes_older))
     finally:
@@ -179,6 +208,8 @@ def run_check(check: int, best, league: Sequence[int], schedule: Sequence[dict],
     failed_older = [o["opponent"] for o in vs_older if not o["passed"]]
     if not vs_best["passed"]:
         failed_rule = "best"
+    elif failed_slices:
+        failed_rule = "slice:" + ",".join(failed_slices)
     elif failed_older:
         failed_rule = "older:" + ",".join(str(v) for v in failed_older)
     else:

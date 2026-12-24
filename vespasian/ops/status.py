@@ -78,6 +78,22 @@ def _code(rd: Path) -> str | None:
     return f"pinned copy of commit {rec['commit'][:12]}" + ("" if (rd / pin.CODE).is_dir() else "; the copy is missing")
 
 
+def _sheets(cfg, league: dict, last_check: dict | None) -> dict | None:
+    """MD V2: the model, the share of closed sheets, the training games of each kind, and the newest gate check's rates by
+    kind against the best and against max-damage. None for a run without a settings block."""
+    s = cfg.get("settings") if isinstance(cfg, dict) else None
+    if not isinstance(s, dict):
+        return None
+    from vespasian.league import mix_rules
+
+    c = last_check or {}
+    rates = {"vs best": (c.get("vs_best") or {}).get("slices"),
+             "vs max-damage": ((c.get("yardstick_detail") or {}).get("maxdamage") or {}).get("slices")}
+    return {"model": s.get("name"), "closed_share": (s.get("sheets") or {}).get("closed_share"),
+            "training_games": (league.get("trainer") or {}).get("games_by_sheets"),
+            "rates": {k: mix_rules.rates(v) for k, v in rates.items() if v}}
+
+
 def status(run_dir, now=time.time) -> dict:
     rd = Path(run_dir)
     t_now = _now(now)
@@ -106,6 +122,7 @@ def status(run_dir, now=time.time) -> dict:
     if isinstance(hb, dict) and "time" in hb:
         hb = dict(hb, age_s=t_now - float(hb["time"]))
     return {"run_dir": str(rd), "version": best, "rating": rating, "last_gate": last,
+            "sheets": _sheets(cfg, league, checks[-1] if checks else None),
             "plateau_count": state.get("consecutive_failures") if state else None,
             "learning_rate": _learning_rate(rd, cfg, league, hb),
             "rollbacks": state.get("rollbacks") if state else None,
@@ -144,6 +161,13 @@ def render(d: dict) -> str:
                      f"{'promoted' if g['promoted'] else 'not promoted'}")
     else:
         lines.append("Last gate: none yet")
+    sh = d.get("sheets")
+    if sh:
+        n = sh.get("training_games") or {}
+        lines.append(f"Model: {sh['model']}, {100 * (sh['closed_share'] or 0):g}% of the games with closed sheets"
+                     + (f"; training so far {n.get('open', 0):,} open, {n.get('closed', 0):,} closed" if n else ""))
+        for what, r in sh["rates"].items():
+            lines.append(f"  Sheets, last gate {what}: " + ", ".join(f"{k} {_fmt(v, '.3f')}" for k, v in r.items()))
     lines.append(f"Plateau count (failed checks in a row): {_fmt(d.get('plateau_count'))}    "
                  f"rollbacks: {_fmt(d.get('rollbacks'))}")
     lr = d.get("learning_rate")
