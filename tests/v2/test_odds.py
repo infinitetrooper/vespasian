@@ -311,6 +311,20 @@ def test_only_the_heaviest_sets_are_kept_and_the_others_count_as_not_listed(univ
     assert math.isclose(s["outside"], (lost + 5 + 3 / mean) / (75 + 3 / mean))
 
 
+def test_two_masses_that_give_one_number_are_written_in_the_order_the_check_wants(universe):
+    """Masses that differ in their last digit alone can come out equal after the division (found with the capped weights)."""
+    legal = universe.species["garchomp"]
+    items = sorted(universe.items)[:12]
+    for step in range(1, 60):
+        mass, found = step / 7, []
+        for item in items:                               # by name, each a hair heavier than the one before
+            found.append(odds.Set("garchomp", item, legal["abilities"][0], tuple(legal["moves"][:4]), "", mass))
+            mass = math.nextafter(mass, 9)
+        s = sets.build(found, universe, {"aliases": {}}, "0", MIX, 5.0, {})["species"]["garchomp"]
+        assert s["items"] == sorted(s["items"], key=lambda x: (-x[1], x[0]))
+        assert s["sets"] == sorted(s["sets"], key=sets.in_order)
+
+
 def test_other_forms_lead_to_a_listed_one(known, universe):
     a = known["aliases"]
     assert set(a.values()) <= set(universe.species) and not set(a) & set(universe.species)
@@ -455,7 +469,7 @@ def draws_from_weights(pack, table, universe, n, seed):
         t = of[s][pick(cum[s])]
         for form, text in zip(t["forms"], t["packed"].split("]"), strict=True):
             u = r.random()
-            if u < SHARES["own"]:
+            if u < SHARES["own"] and s != "legal":            # a random team has no habit: its share goes to the row
                 f = text.split("|")
                 yield s, form, "own", f"{f[5]}:" + "/".join(x or "0" for x in f[6].split(","))
             elif u < SHARES["own"] + SHARES["species"]:
@@ -466,13 +480,14 @@ def draws_from_weights(pack, table, universe, n, seed):
 
 
 def gaps(draws, table, universe, expected=None):
-    """The 30 most drawn forms: {form: the widest gap between a bucket's share of the draws and its weight}. The random
-    teams' own spreads are left out: the plan builds the odds from the sections top and mutant only (2.3)."""
+    """The 30 most drawn forms: {form: the widest gap between a bucket's share of the draws and its weight}. Every team
+    drawn counts, random ones too: their spreads come from the row (W12a). Only the unusual ones have no bucket."""
     drawn, hits, n = Counter(), defaultdict(Counter), Counter()
     where = {name: {m: k for k, b in enumerate(row) for m in b["members"]} for name, row in table["rows"].items()}
     for section, form, kind, text in draws:
         drawn[form] += 1
-        if kind == "unusual" or (kind == "own" and section == "legal"):
+        assert (section, kind) != ("legal", "own")
+        if kind == "unusual":
             continue
         n[form] += 1
         hits[form][where[universe.species[form]["name"]][text]] += 1        # KeyError: a spread the row does not have

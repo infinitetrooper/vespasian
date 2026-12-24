@@ -22,9 +22,29 @@ NEWCOMERS = ("grumpig", "flygon", "zangoose", "seviper", "kecleon", "regirock", 
 PACK = _ro({
     "min_train_top": 2,             # every form is in at least this many train `top` teams ...
     "min_heldout": 1,               # ... and in this many held-out teams of any section
+    "six_cap": {"train": 0.02, "heldout": 0.04},    # no six has more of a split's `top` weight than this
     "elo_doubles": 100,             # this much more Elo doubles a global best team's weight
     "elo_half": 0.5,                # the share of the mass that goes by Elo; the rest is even over the forms
     "weight_error": 1e-9,           # how far a sum or a weight may be from its value
+})
+
+GROUPS = ("top train", "top heldout", "mutant train", "legal train", "legal heldout")
+# How narrow a pack may be (docs/verification/v2/w12a.md has the measurements). "effective" teams or sixes: 1 / the sum of
+# the squared weights. The marks lie between the pack that a review found too narrow (first number) and one of the search
+# that was mended for it (second), both with the synthetic judge at full size:
+#   effective teams    top train 1,669 and 871: this mark only stops a search that kept next to nothing.
+#                      top heldout 40 and 189: the 100 keep the chance of meeting the same held-out team twice below 1%.
+#                      mutant and legal: every team weighs the same, so this counts teams; about a third of what is asked for.
+#   effective sixes    top train 7.8 and 257, mutant 9.6 and 324, top heldout 32 and 63: at the marks the two teams of a
+#                      training game share all six Pokemon in at most 1% of games, those of a held-out one in 2.5%.
+#   forms              all of them everywhere, but only 90% where random teams are drawn for them (`legal` held out).
+#   max_elo_gap        268 and 90. 100 Elo is the step that doubles a team's weight; two teams that far apart score 64 to 36.
+# A test pack has a hundredth of the teams, so its marks only say that no group is empty or a single team.
+PACK_FLOORS = _ro({
+    "real": {"effective": dict(zip(GROUPS, (300, 100, 5000, 3000, 300))), "sixes": dict(zip(GROUPS, (100, 40, 100, 3000, 300))),
+             "forms": dict(zip(GROUPS, (1.0, 1.0, 1.0, 1.0, 0.9))), "max_elo_gap": 100},
+    "test": {"effective": dict(zip(GROUPS, (20, 5, 20, 10, 1))), "sixes": dict(zip(GROUPS, (10, 3, 5, 5, 1))),
+             "forms": dict(zip(GROUPS, (1.0, 0.0, 0.0, 0.0, 0.0))), "max_elo_gap": None},
 })
 
 THRESHOLDS = _ro({

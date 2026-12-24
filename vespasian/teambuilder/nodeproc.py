@@ -3,9 +3,10 @@
     with NodePool(processes=None) as pool:        # default: one per CPU core
         pool.validate(teams) -> [{"ok", "packed", "problems", "outside_judge_pool"}]
         pool.export(packed) -> [Showdown export text]
-        pool.preview(pairs, seed=0) -> yields lists of (A's block, B's block), in order: the wire blocks both sides see
+        pool.preview(pairs, seed=0, inputs=None) -> yields lists of (A's block, B's block), in order: the wire blocks both sides see
             at team preview; pairs are (packed A, packed B, shuffle seed or None). A generator, so the reader can work
-            while the processes do and the blocks of a million pairs are never in memory together
+            while the processes do and the blocks of a million pairs are never in memory together. inputs: the judge's own
+            (judge.inputs_of); None: V1's, open sheets
         pool.import_texts(texts) -> [{"ok", "packed", "problems", "team"}]
 
 Work is cut into chunks and shared out; results come back in the order asked. A failed request, or a process that
@@ -106,9 +107,10 @@ class NodePool:
     def validate(self, teams: list[dict]) -> list[dict]:
         return self._results("validate", "teams", teams)
 
-    def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0):
+    def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0, inputs: dict | None = None):
         waiting: deque = deque()
-        asked = self._requests("preview", "pairs", [{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed)
+        asked = self._requests("preview", "pairs", [{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed,
+                               **({"inputs": inputs} if inputs else {}))
         for request in asked:
             waiting.append(self._threads.submit(self._ask, request))
             if len(waiting) >= AHEAD * len(self.processes):

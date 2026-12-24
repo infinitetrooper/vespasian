@@ -19,12 +19,13 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from vespasian.models import SHARES
 from vespasian.teambuilder import pack as packs
 from vespasian.teambuilder import universe as universes
 from vespasian.teambuilder.evolve import write as write_file
 
 BUCKETS, SETS = "buckets.json.gz", "sets.json.gz"
-MIX = {"top": 0.7, "mutant": 0.2, "legal": 0.1}         # models/md-v2.json teams.mix; the test compares them
+MIX = SHARES["mix"]                     # the shares the generator uses when nothing else is said
 COUNTED = ("top", "mutant")
 
 

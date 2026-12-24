@@ -1,7 +1,7 @@
 """python -m vespasian.odds <command>
 
     build  --pack P --out DIR [--settings MODEL.json] [--smoothing X]    writes buckets.json.gz and sets.json.gz
-           --settings: take the section shares (teams.mix) from a model's settings file; without it, V2's 0.7, 0.2, 0.1
+           --settings: take the section shares (teams.mix) from a model's settings file; without it, the generator's own
            --smoothing: made-up teams of unknown sets added to every form (sets.py)
     check  --pack P --dir DIR                                            exit code 1 and the problems if there are any
     report --dir DIR --stats data/stats-table.json.gz --out FILE.md      how far the odds are from Showdown usage

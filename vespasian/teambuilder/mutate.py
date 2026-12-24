@@ -1,11 +1,13 @@
 """Small random changes to a team (docs/team-builder-plan.md 4.4).
 
-    mutate(team, universe, rng, donors, op=None, pool="all", lock=None) -> (child, {"op", "slot", "donor"})
+    mutate(team, universe, rng, donors, op=None, pool="all", lock=None, own=False) -> (child, {"op", "slot", "donor"})
         One operator on one Pokemon. op=None draws it by SHARES. `slot` is the Pokemon's place in the canonical parent,
         `donor` the index in `donors` of the team an import came from (else None). A Pokemon with nothing to change to
         (one ability, one move) gives the parent back; the caller redraws, as it does for any repeated team.
         lock: a species of the team that no operator may replace. Its set may change, also for a donor's set of the
-        same species.
+        same species. own: change the locked Pokemon's own set, by OWN_SHARES.
+    graft(team, mon, universe, rng) -> (child, {"op": "graft", "slot"})    `mon` with its set as it is, in the place of one
+        Pokemon of `team`: the one of the same base species or with the same item if there is one
     violations(parent, child, how, donors) -> [what changed that this operator may not change]   (check C3)
 """
 from __future__ import annotations
@@ -15,6 +17,7 @@ from vespasian.teambuilder.team import FIELDS, canonical
 
 SHARES = {"stats": 0.30, "move": 0.20, "item": 0.15, "ability": 0.05, "species": 0.10, "import": 0.20}
 NATURE_SHARE = 0.2          # of the stats operator: 1 time in 5 a new nature
+OWN_SHARES = {"stats": 0.25, "move": 0.45, "item": 0.22, "ability": 0.08}
 MAX_POINTS_MOVED = 8
 REPLACES = ("species", "import")            # the operators that put another Pokemon in a place
 MAY_CHANGE = {"stats": {"nature", "sp"}, "move": {"moves"}, "item": {"item"}, "ability": {"ability"}}
@@ -27,14 +30,19 @@ def _other(rng, options, current):
 
 
 def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = None, pool: str = "all",
-           lock: str | None = None) -> tuple[dict, dict]:
+           lock: str | None = None, own: bool = False) -> tuple[dict, dict]:
     team = canonical(team)
     mons = team["mons"]
     if lock is not None and lock not in {m["species"] for m in mons}:
         raise ValueError(f"the team does not hold {lock}, so it cannot be locked")
-    op = op or rng.choices(list(SHARES), list(SHARES.values()))[0]
+    if own and lock is None:
+        raise ValueError("own needs a locked species")
+    shares = OWN_SHARES if own else SHARES
+    op = op or rng.choices(list(shares), list(shares.values()))[0]
     slot = rng.randrange(len(mons))
-    if lock is not None and op in REPLACES:
+    if own:
+        slot = next(i for i, m in enumerate(mons) if m["species"] == lock)
+    elif lock is not None and op in REPLACES:
         slot = rng.choice([i for i, m in enumerate(mons) if m["species"] != lock])
     donor = None
     if op == "import":
@@ -78,6 +86,19 @@ def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = No
     else:
         raise ValueError(f"unknown operator {op!r}")
     return canonical(team), {"op": op, "slot": slot, "donor": donor}
+
+
+def graft(team: dict, mon: dict, universe, rng) -> tuple[dict, dict]:
+    mons = canonical(team)["mons"]
+    same = [i for i, m in enumerate(mons) if _base(universe, m) == _base(universe, mon)]
+    clash = [i for i, m in enumerate(mons) if m["item"] == mon["item"]]
+    slot = (same or clash or [rng.randrange(len(mons))])[0]
+    held = {m["item"] for i, m in enumerate(mons) if i != slot} | {mon["item"]}
+    for i in clash:             # the newcomer keeps its item, so the teammate takes another one
+        if i != slot:
+            mons[i]["item"] = rng.choice([x for x in universe.items if x not in held])
+    mons[slot] = {**mon}
+    return canonical({"mons": mons}), {"op": "graft", "slot": slot}
 
 
 def _base(universe, mon: dict) -> str:

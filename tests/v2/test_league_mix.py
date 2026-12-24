@@ -343,10 +343,7 @@ def test_other_shares_reach_the_generator():
 
 
 def test_the_default_shares_are_the_generators():
-    js = (ROOT / "engine/src/teamgen/pack.js").read_text()
-    for name in ("MIX", "SPREADS"):
-        text = re.search(rf"const {name} = Object.freeze\((\{{.*?\}})\)", js)[1]
-        assert play.PACK_SHARES[{"MIX": "mix", "SPREADS": "spreads"}[name]] == json.loads(re.sub(r"(\w+):", r'"\1":', text))
+    assert play.PACK_SHARES == models.SHARES                # engine/src/teamgen/shares.json, which the generator reads
 
 
 # ----------------------------------------------------------------------------------------------------- the run's options

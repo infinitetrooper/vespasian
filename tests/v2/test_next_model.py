@@ -2,12 +2,12 @@
 check, odds, stamp, the real render, a small training run and a benchmark against a stand-in md-v2, as commands."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 
 import pytest
 
+from tests.v2 import packs
 from tests.v2.test_benchmark import v2_settings
 from vespasian import models
 from vespasian.league import model_api
@@ -26,12 +26,11 @@ def command(*args, code=0) -> str:
 
 @pytest.fixture(scope="module")
 def v3(tmp_path_factory):
-    """What the runbook says to change, and nothing else: name, release, paths, a share, the judge, the opponent."""
+    """What the runbook says to change, and nothing else: name, release, paths, a share, the judge, the opponent. The pack has
+    the tiny pack's teams; a real run refuses that one, which a made-up judge rated."""
     d = tmp_path_factory.mktemp("md-v3")
     pack = d / "pack"
     pack.mkdir()
-    for f in ("universe.json", "pack.json.gz", "pack.json.gz.sha256"):
-        shutil.copy(TINY / f, pack / f)
     v2 = v2_settings()
     (d / "md-v2.json").write_text(models.dumps(v2))
     standin.make(d / "v2-best.pt", 21)
@@ -41,7 +40,8 @@ def v3(tmp_path_factory):
     s["pool"]["universe"] = str(pack / "universe.json")
     s["teams"].update(pack=str(pack / "pack.json.gz"), mix={"top": 0.5, "mutant": 0.3, "legal": 0.2})
     s["odds"].update(buckets=str(pack / "buckets.json.gz"), sets=str(pack / "sets.json.gz"))
-    s["builder"]["judge"] = "md-v2"
+    s["builder"].update(judge="md-v2", judge_pool="all")
+    packs.as_if_real(TINY / "pack.json.gz", pack, s["builder"])
     s["benchmark"].update(opponent="md-v2", teams=models.team_source(v2))
     (d / "md-v3.json").write_text(models.dumps(s))
     command("vespasian.odds", "build", "--pack", pack / "pack.json.gz", "--out", pack, "--settings", d / "md-v3.json")

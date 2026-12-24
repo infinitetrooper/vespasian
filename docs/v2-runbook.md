@@ -75,6 +75,12 @@ JUDGE=runs/final/versions/VN.pt
 .venv/bin/python -m vespasian.league.export --version-file $JUDGE --out .cache/models/md-v1.safetensors
 ```
 
+Write its fingerprint into the settings. From here on, a search, a pack or a run with another judge is refused:
+
+```sh
+.venv/bin/python -m vespasian.models stamp models/md-v2.json --judge $JUDGE
+```
+
 - **"schema_version", "dictionary" or "description" in an error:** the file was not made with V1's inputs. Check the path. Do not go on with another file.
 - The model file does not belong in the repository. Git ignores `.cache/`.
 
@@ -84,7 +90,7 @@ JUDGE=runs/final/versions/VN.pt
 
 ```sh
 .venv/bin/python -m vespasian.teambuilder verify --only C11,C12,C13,C17 --judge $JUDGE
-.venv/bin/python -m vespasian.teambuilder calibrate --judge $JUDGE --out runs/teambuilder/v2-pack --shuffle-spread
+.venv/bin/python -m vespasian.teambuilder calibrate --settings models/md-v2.json --judge $JUDGE --out runs/teambuilder/v2-pack --shuffle-spread
 ```
 
 The first command prints PASS or FAIL for each check, and how many pairs and games the Mac does in a second. All four must pass. The second plays
@@ -93,24 +99,32 @@ about 15,600 real games and prints a verdict for two groups. Only `random` count
 | `random` | Then |
 | --- | --- |
 | PASS or WEAK | go on as written |
-| FAIL | add `--matchups games` to both `search` commands in step 4 |
+| FAIL | rate the teams by real games: change the settings as below |
 
-If the report also advises `--shuffles` with a number, add that to both `search` commands too.
+**The settings file decides, not the command line.** `search` and `pack` read the `builder` part of `models/md-v2.json`, and a pack made with other values is
+refused in step 6. So a change goes into that file, before step 4:
+
+- The report advises `--shuffles` with a number: add `"shuffles": NUMBER` to `builder`.
+- FAIL: add `"matchups": "games"`, and set `niche_keep` 4, `niche_children` 4, `niche_screen` 0, `niche_pass` 0, `pack.top` 150 and `pack.coverage` 4. Real games are far
+  slower than guesses, so this search is smaller: about 30,000 games in each generation. Divide that by the games a second of the first command before you start.
 
 ## 4. Search for teams
 
 **Decides:** the teams V2 learns with. First a short trial, then the real search.
 
 ```sh
-.venv/bin/python -m vespasian.teambuilder search --judge $JUDGE --run runs/teambuilder/v2-trial --generations 5 --niche-keep 3 --niche-children 2
-.venv/bin/python -m vespasian.teambuilder search --judge $JUDGE --run runs/teambuilder/v2-pack --generations 40 --niche-keep 3 --niche-children 2
+.venv/bin/python -m vespasian.teambuilder search --settings models/md-v2.json --judge $JUDGE --run runs/teambuilder/v2-trial --generations 5
+.venv/bin/python -m vespasian.teambuilder search --settings models/md-v2.json --judge $JUDGE --run runs/teambuilder/v2-pack
 ```
 
-In the trial's last line `new_against_old` should be above 0.55, and `niches` should say that the form with the fewest teams has 3. `seconds` is the
-time of one generation: 40 of them are the real search. The number of generations, the seed and the two niche numbers must be the ones in the
-`builder` part of `models/md-v2.json`. That part is a record; the commands do not read it.
+In the trial's last line `new_against_old` should be above 0.55, and `niches` should say that the form with the fewest teams has 8. `asked` is how many pairs of teams the
+judge rated in that generation, about 80,000. The real search asks for about 3.1 million. Divide that by the pairs a second that step 3 printed: that is its time
+in seconds, plus about 40 minutes for everything else.
+
+A flag such as `--generations 5` goes before the settings file. Use flags for trials only.
 
 - **It stopped:** the same command with `--resume` at the end. A finished generation is never lost.
+- **"judge_weights_sha256" in an error:** `$JUDGE` is not the file of step 2.
 - **`new_against_old` stays near 0.5 in the trial:** the judge sees no difference between teams. Do not start the real search. Look at step 3's report first.
 
 ## 5. Make the pack and the odds
@@ -118,13 +132,29 @@ time of one generation: 40 of them are the real search. The number of generation
 **Decides:** nothing new. It freezes the teams into one checked file, and counts how often each spread, item, ability and move appears in them.
 
 ```sh
-.venv/bin/python -m vespasian.teambuilder pack --run runs/teambuilder/v2-pack --out data/packs/md-v2
+.venv/bin/python -m vespasian.teambuilder pack --settings models/md-v2.json --run runs/teambuilder/v2-pack --out data/packs/md-v2
 .venv/bin/python -m vespasian.odds build --pack data/packs/md-v2/pack.json.gz --out data/packs/md-v2 --settings models/md-v2.json
 .venv/bin/python -m vespasian.odds check --pack data/packs/md-v2/pack.json.gz --dir data/packs/md-v2
 .venv/bin/python -m vespasian.odds report --dir data/packs/md-v2 --stats data/stats-table.json.gz --out runs/teambuilder/v2-pack/odds-report.md
 ```
 
-On the cloud machine a pack of this size took 2 min 20 s and 3.8 MB. `check` must say `no problems`.
+On the cloud machine a pack of this size took 1 minute and 3.4 MB. `check` must say `no problems`.
+
+`pack` prints one line for each group of teams. **Effective teams** is the number to read: how many teams there would be if all were drawn equally often. With the synthetic
+judge of the cloud tests, which is not V1, the lines were:
+
+| Group | Teams | Effective teams | Effective sixes | Forms | Mean Elo | Floors: teams, sixes, forms |
+| --- | --- | --- | --- | --- | --- | --- |
+| top, train | 2,065 | 871 | 257 | 289 | 1,639 | 300, 100, all |
+| top, held out | 420 | 189 | 63 | 289 | 1,549 | 100, 40, all; at most 100 Elo from train |
+| mutant, train | 16,000 | 16,000 | 324 | 289 | | 5,000, 100, all |
+| legal, train | 7,206 | 7,206 | 7,206 | 289 | | 3,000, 3,000, all |
+| legal, held out | 794 | 794 | 794 | 289 | | 300, 300, 90% |
+
+**Read `top_form` too.** It is the share of the teams that hold the most common Pokémon, and nothing refuses a high one. The synthetic judge simply has a best Pokémon, and there
+it was 0.99. If V1 gives something like that, nearly every training game would have that Pokémon on both sides: stop and look at the teams first.
+
+It refuses a pack whose groups are too narrow, and names the group, the number and the floor. The floors are in `vespasian/teambuilder/thresholds.py`, with the reason for each.
 
 **Look at the teams before you go on.** This writes 20 of them, spread evenly over the best section, as text you can paste into Showdown:
 
@@ -135,13 +165,15 @@ node -e "const {Teams} = require('pokemon-showdown'), fs = require('fs'); const 
 Read `sample-teams.txt` and `odds-report.md`. The report shows how far V2's idea of a likely set is from what people use on Showdown. It is
 information, not a test.
 
-- **`pack` stops and names forms:** too few distinct teams hold them. Go on with the search for more generations: `--resume --generations 50`, and write
-  50 into the settings file.
+- **`pack` stops and names forms or a floor:** the search kept too few different teams. Write 50 for `builder.generations` in the settings file, and go on with the search:
+  the same command as in step 4 with `--resume`. Do not use `--test`: a pack made with it is refused by step 6 and by every real run.
+- **`pack` warns that a value differs from the settings:** the search was made with other values. Search again with `--settings`, or correct the settings file.
 - **The teams look wrong** (one idea everywhere, or sets that make no sense): stop. Training for weeks on bad teams cannot be repaired later.
 
 ## 6. Stamp the settings and commit
 
-**Decides:** which exact files V2 is made from. From here on, a changed file is refused everywhere.
+**Decides:** which exact files V2 is made from. From here on, a changed file is refused everywhere. `stamp` also compares the pack with the `builder` part (judge, seed, every search
+and pack value) and both odds files with the pack and `teams.mix`. It names the first value that differs and writes nothing.
 
 ```sh
 .venv/bin/python -m vespasian.models stamp models/md-v2.json
@@ -283,7 +315,7 @@ small training run and a benchmark against a stand-in V2.
 | File | What |
 | --- | --- |
 | `models/md-v3.json` | a copy of `models/md-v2.json` with the changes below |
-| `data/packs/md-v3/` | the new pack and its odds, made by steps 4 and 5 with V2's best version as `$JUDGE` |
+| `data/packs/md-v3/` | the new pack and its odds, made by steps 2 to 5 with V2's best version as `$JUDGE` |
 | `config/md-v3-run-config.json` and its hash file | written by `launch --finalize` |
 | `docs/release/md-v3-benchmark-seed.txt` | the new seed |
 
@@ -293,12 +325,16 @@ small training run and a benchmark against a stand-in V2.
 | --- | --- |
 | `name`, `release` | `md-v3`, `Vespasian MD V3` |
 | `pool.universe`, `teams.pack`, `odds.buckets`, `odds.sets` | the same file names under `data/packs/md-v3`. Set every `..._sha256` to `null`; `stamp` fills them |
-| `builder.judge` | `md-v2` |
+| `builder.judge` | `md-v2`. The search then shows the judge V2's own inputs, with V2's spread odds, which it reads from `models/md-v2.json` |
+| `builder.judge_weights_sha256` | `null`; step 2's `stamp --judge` fills it |
+| `builder.judge_pool` | `all`, because V2 knows every Pokémon |
+| `builder.judge_sheets` | `open` as for V2, or `closed` to rate teams as they are played with hidden sheets |
 | `benchmark.opponent`, `benchmark.teams` | `md-v2`, `pack:data/packs/md-v2/pack.json.gz` (the opponent's own teams) |
 | `start_from` | `null` for random weights, or V2's best version file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
-Then use this page with `md-v3` for `md-v2`, and `md-v2` for `md-v1`. The team builder's two judging commands also need `--judge-pool all`, because V2 knows every Pokémon.
+Then use this page with `md-v3` for `md-v2`, and `md-v2` for `md-v1`. In step 3 the `verify` command also needs
+`--judge-settings models/md-v2.json`, because it does not read V3's settings. A V2 file that is used as the judge without its settings is refused.
 
 ```sh
 .venv/bin/python -m vespasian.models check models/md-v2.json

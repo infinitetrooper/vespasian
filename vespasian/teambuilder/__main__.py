@@ -10,6 +10,10 @@
     all        search, finalists, games, tournament and report, in this order
     pack       the last generation, mutations of it and random teams as one checked file -> OUT/pack.json.gz
     verify     the cloud checks -> runs/teambuilder/verify.json; exit 0 only if all pass
+
+search, all, pack and calibrate take --settings models/<name>.json: the values of its `builder` block, and the judge's own
+inputs from the settings of the model that `builder.judge` names. A flag beside it wins, for a trial; a pack made that way
+is not the one the settings describe, and a real run refuses it.
 """
 from __future__ import annotations
 
@@ -24,21 +28,34 @@ from vespasian.teambuilder.team import LEVELS
 
 JUDGE_HELP = "a version file, golden, fresh:<seed> or synthetic:<seed>"
 SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles",
-                "niche_keep", "niche_children")
+                "niche_keep", "niche_children", "niche_screen", "niche_pass", "six_keep")
+PACK_SIZES = ("top", "coverage", "mutants", "legal", "heldout_share")
+PACK_DEFAULTS = {"mutants": 16000, "legal": 8000, "heldout_share": 0.1}        # top and coverage: what the search kept
 
 SIZE_HELP = {"niche_keep": "each form's best teams that stay beside the global best (default 0: no niches)",
-             "niche_children": "children a generation for each form, made from those teams (default 0)"}
+             "niche_children": "children a generation for each form, made from those teams (default 0)",
+             "niche_screen": "opponents a form's children meet before the best are chosen (default 0: no choice)",
+             "niche_pass": "how many of a form's children are rated after that",
+             "six_keep": "at most this many of the global best with the same six Pokemon (default 0: no limit)"}
 
 
 def ids(text: str) -> list[str]:
     return [x for x in text.split(",") if x]
 
 
+def judge_options(p, required: bool = True) -> None:
+    p.add_argument("--judge", required=required, default=None, help=JUDGE_HELP)
+    p.add_argument("--judge-settings", metavar="FILE", default=None,
+                   help="the judge model's own settings file, for its inputs (default: the one --settings names; else V1's inputs)")
+    p.add_argument("--judge-sheets", choices=("open", "closed"), default=None, help="the sheets it judges with (default open)")
+
+
 def search_options(p) -> None:
-    p.add_argument("--judge", required=True, help=JUDGE_HELP)
-    p.add_argument("--seed", type=int, default=1)
+    judge_options(p)
+    p.add_argument("--settings", metavar="FILE", default=None, help="a model's settings file: take the values of its builder block")
+    p.add_argument("--seed", type=int, default=None, help="default 1")
     p.add_argument("--resume", action="store_true", help="go on from the last finished generation")
-    p.add_argument("--matchups", choices=("preview", "games"), default="preview",
+    p.add_argument("--matchups", choices=("preview", "games"), default=None,
                    help="rate teams by the preview estimate, or by real games when that fails its calibration")
     p.add_argument("--dedup", choices=LEVELS, default=None, help="what counts as the same team (default stats)")
     p.add_argument("--pool", choices=("all", "judge"), default=None, help="which Pokemon to use (default all)")
@@ -95,34 +112,38 @@ def parser() -> argparse.ArgumentParser:
 
     k = of_run("pack", "the team pack for training")
     k.add_argument("--out", required=True, help="the pack's folder; its name is the pack's name")
-    k.add_argument("--top", type=int, default=2000, help="how many of the best teams, beside each form's best")
-    k.add_argument("--coverage", type=int, default=8, help="each form's best teams (never fewer than 2)")
-    k.add_argument("--mutants", type=int, default=16000)
-    k.add_argument("--legal", type=int, default=8000, help="random legal teams")
-    k.add_argument("--heldout-share", type=float, default=0.1, help="one in a whole number")
-    k.add_argument("--seed", type=int, default=1)
+    k.add_argument("--settings", metavar="FILE", default=None, help="a model's settings file: take its builder.pack and seed")
+    k.add_argument("--top", type=int, default=None, help="how many of the global best (default: all the search kept)")
+    k.add_argument("--coverage", type=int, default=None, help="each form's best teams (default: the search's niche_keep)")
+    k.add_argument("--mutants", type=int, default=None, help="default 16000")
+    k.add_argument("--legal", type=int, default=None, help="random legal teams (default 8000)")
+    k.add_argument("--heldout-share", type=float, default=None, help="one in a whole number (default 0.1)")
+    k.add_argument("--seed", type=int, default=None, help="default 1")
+    k.add_argument("--test", action="store_true", help="a small pack for tests: lower floors, and refused by a real run")
 
     c = sub.add_parser("calibrate", help="measure the preview estimate against real games")
-    c.add_argument("--judge", required=True, help=JUDGE_HELP)
+    judge_options(c)
+    c.add_argument("--settings", metavar="FILE", default=None, help="a model's settings file: its judge's inputs and pool")
     c.add_argument("--out", required=True, help="a folder; use the run's folder, so that its report can read it")
     c.add_argument("--teams", type=int, default=40)
     c.add_argument("--games", type=int, default=10, help="real games per pair of teams")
     c.add_argument("--strata", type=ids, default=["random", "pool"], help="random, pool or both")
     c.add_argument("--finalists-of", default=None, help="also measure on the top teams of this run")
     c.add_argument("--shuffle-spread", action="store_true", help="also measure how much the order of a team matters")
-    c.add_argument("--judge-pool", default="default", help="which Pokemon the judge trained on: default, all or a file")
+    c.add_argument("--judge-pool", default=None, help="which Pokemon the judge trained on: default, all or a file")
     c.add_argument("--seed", type=int, default=1)
     v = sub.add_parser("verify", help="run the checks")
     v.add_argument("--list", action="store_true", help="print the checks and stop")
     v.add_argument("--only", type=ids, default=None, help="comma-separated check ids")
     v.add_argument("--fast", action="store_true", help="small sizes: a smoke test, never a formal result")
-    v.add_argument("--judge", default=None, help="use this judge in C11, C12, C13 and C17: " + JUDGE_HELP)
+    judge_options(v, required=False)        # used in C11, C12, C13 and C17
     return ap
 
 
 @contextmanager
-def tools(spec: str, settings, stage: str = "search"):
-    """(universe, matchup provider, validator, NodePool or None) for the judge named by `spec` and a search's Settings."""
+def tools(spec: str, settings, stage: str = "search", judge=None):
+    """(universe, matchup provider, validator, NodePool or None) for the judge named by `spec` and a search's Settings.
+    judge: it, when it is loaded already."""
     import tempfile
 
     from vespasian.teambuilder import universe as un
@@ -136,7 +157,7 @@ def tools(spec: str, settings, stage: str = "search"):
         yield universe, (GameMatchups(judge, games_per_pair=settings.games_per_pair, stage=stage)
                          if settings.matchups == "games" else SyntheticMatchups(judge)), accept_all, None
         return
-    judge = load_judge(spec)
+    judge = judge or load_judge(spec)
     with tempfile.TemporaryDirectory() as d:
         universe = un.load(un.build(Path(d) / "universe.json"), settings.judge_pool)
     with NodePool() as pool:
@@ -151,19 +172,68 @@ def run_tools(run, shuffles: int = 1):
     from vespasian.teambuilder.evolve import Settings
     config = json.loads((Path(run) / "config.json").read_text())
     settings = Settings(**{**config["settings"], "shuffles": shuffles})
-    with tools(config["judge"]["spec"], settings, "final") as made:
+    judge = told_judge(config["judge"]["spec"], config["judge"].get("name"), config["judge"].get("inputs"))
+    with tools(config["judge"]["spec"], settings, "final", judge) as made:
         now, then = (d.get("weights_sha256") for d in (made[1].judge.describe(), config["judge"]))
         if now != then:
             raise ValueError(f"{config['judge']['spec']} is not the file this run was made with: weights {now}, not {then}")
         yield settings, *made
 
 
+def told_judge(spec: str, name: str | None, inputs: dict | None):
+    """The judge with its name and inputs; None for a made-up one, which tools() makes with its universe."""
+    from vespasian.teambuilder.judge import load_judge
+    return None if spec.startswith("synthetic:") else load_judge(spec, name=name, inputs=inputs)
+
+
+def asked_judge(a, builder: dict):
+    """The judge of the command line and the settings, refused when it is another model than they name."""
+    from vespasian import models
+    from vespasian.league.export import schema_number
+    from vespasian.teambuilder.judge import fits, inputs_of
+    sheets = a.judge_sheets or builder.get("judge_sheets") or "open"
+    file = a.judge_settings or (models.sibling(a.settings, builder["judge"]) if builder else None)
+    if file is None:
+        judge = told_judge(a.judge, None, None)
+        real = judge is not None and (judge.meta.get("training_step") or 0) > 0
+        if sheets == "closed" or (real and schema_number(judge.meta) != 1):
+            raise ValueError(f"{a.judge} does not read V1's inputs, or is to judge closed sheets: name its settings file with "
+                             "--judge-settings, or use --settings")
+        return judge
+    judge = told_judge(a.judge, models.load(file)["name"], inputs_of(file, sheets))
+    if judge is None:
+        return None
+    fits(judge, file)
+    want = builder.get("judge_weights_sha256")
+    if want and judge.weights_sha256 != want:
+        raise ValueError(f"{a.judge} has weights {judge.weights_sha256}, but {a.settings} says builder.judge_weights_sha256 {want}")
+    return judge
+
+
+def builder_of(file) -> dict:
+    """The builder block of a settings file ({} without one)."""
+    from vespasian import models
+    if file is None:
+        return {}
+    block = models.load(file)["builder"]
+    if block is None:
+        raise ValueError(f"{file}: builder is null, so it does not say how to make teams")
+    return block
+
+
 def run_search(a) -> None:
+    from vespasian import models
     from vespasian.teambuilder.evolve import Settings, search
-    settings = Settings.for_mode(a.matchups, dedup=a.dedup, pool=a.pool, judge_pool=a.judge_pool,
-                                 **{k: getattr(a, k) for k in SEARCH_SIZES})
-    with tools(a.judge, settings) as (universe, provider, validate, _):
-        search(a.run, universe, provider, settings, a.seed, validate, resume=a.resume)
+    builder = builder_of(a.settings)
+    flags = {k: getattr(a, k) for k in ("dedup", "pool", "judge_pool", *SEARCH_SIZES)}
+    if builder:
+        base = models.search_settings(builder, a.matchups)
+        settings = type(base)(**{**vars(base), **{k: v for k, v in flags.items() if v is not None}})
+    else:
+        settings = Settings.for_mode(a.matchups or "preview", **flags)
+    seed = a.seed if a.seed is not None else builder.get("seed", 1)
+    with tools(a.judge, settings, judge=asked_judge(a, builder)) as (universe, provider, validate, _):
+        search(a.run, universe, provider, settings, seed, validate, resume=a.resume)
 
 
 def run_finalists(a) -> None:
@@ -194,7 +264,9 @@ def run_report(a) -> None:
 def run_calibrate(a) -> None:
     from vespasian.teambuilder.calibrate import calibrate
     from vespasian.teambuilder.evolve import Settings
-    with tools(a.judge, Settings(judge_pool=a.judge_pool)) as (universe, provider, validate, _):
+    builder = builder_of(a.settings)
+    settings = Settings(judge_pool=a.judge_pool or builder.get("judge_pool", "default"))
+    with tools(a.judge, settings, judge=asked_judge(a, builder)) as (universe, provider, validate, _):
         calibrate(provider.judge, provider, universe, validate, a.out, teams=a.teams, games=a.games, strata=a.strata,
                   finalists_of=a.finalists_of, seed=a.seed, shuffle_spread=a.shuffle_spread)
     print((Path(a.out) / "calibration.md").read_text())
@@ -203,18 +275,28 @@ def run_calibrate(a) -> None:
 def run_pack(a) -> int:
     import tempfile
 
+    from vespasian import models
     from vespasian.teambuilder import pack as pk
     from vespasian.teambuilder import universe as un
     from vespasian.teambuilder.nodeproc import NodePool
     file = Path(a.run) / "universe.json"
     universe = un.load(file)
+    builder = builder_of(a.settings)
+    kept = json.loads((Path(a.run) / "config.json").read_text())["settings"]
+    sizes = {"top": kept["survivors"], "coverage": kept.get("niche_keep", 0), **PACK_DEFAULTS, **builder.get("pack", {}),
+             **{k: getattr(a, k) for k in PACK_SIZES if getattr(a, k) is not None}}
+    seed = a.seed if a.seed is not None else builder.get("seed", 1)
     with tempfile.TemporaryDirectory() as d:
         now = un.load(un.build(Path(d) / "universe.json")).sha256
     if universe.sha256 != now:
         raise ValueError(f"{file} is not today's legal list ({now}): made-up, or from another Showdown")
     with NodePool() as pool:
-        made = pk.build(a.run, universe, pool.validate, top=a.top, coverage=a.coverage, mutants=a.mutants, legal=a.legal,
-                        heldout_share=a.heldout_share, seed=a.seed, name=Path(a.out).resolve().name)
+        made = pk.build(a.run, universe, pool.validate, **sizes, seed=seed, name=Path(a.out).resolve().name, test=a.test)
+        for line in pk.summary(made):
+            print(json.dumps(line))
+        if builder:
+            for key, why in models.pack_differences(builder, made):
+                print(f"pack: a real run with {a.settings} will refuse this pack: {key}: {why}", file=sys.stderr)
         problems = pk.check(made, universe, pool.import_texts)
     if problems:
         print("\n".join(problems), file=sys.stderr)
@@ -269,7 +351,8 @@ def command(a) -> int:
         if a.list:
             print("\n".join(verify.list_checks()))
         else:
-            return verify.run(a.only, a.fast, judge=a.judge)[1]
+            return verify.run(a.only, a.fast, judge=a.judge, judge_settings=a.judge_settings,
+                              judge_sheets=a.judge_sheets or "open")[1]
     return 0
 
 

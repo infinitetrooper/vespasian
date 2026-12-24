@@ -111,7 +111,7 @@ test('a seed with bit 31 set never gives a train team: 20,000 seeds', () => {
 test('50,000 train seeds: never a held-out team; section shares, team frequencies and spread kinds', () => {
 	const n = 50000;
 	const sections = {top: 0, mutant: 0, legal: 0};
-	const kinds = {own: 0, species: 0, unusual: 0};
+	const kinds = {own: 0, species: 0, unusual: 0}, legal = {own: 0, species: 0, unusual: 0};
 	const teams = new Map();
 	for (let i = 0; i < n; i++) {
 		const t = teamFromPack(trainSeed(i), source);
@@ -120,14 +120,40 @@ test('50,000 train seeds: never a held-out team; section shares, team frequencie
 		assert.deepEqual([t.draws.teams, t.draws.spreadRedraws, t.draws.teamRedraws], [1, 0, 0]);
 		sections[t.source]++;
 		teams.set(t.packId, (teams.get(t.packId) || 0) + 1);
-		for (const m of t.mons) kinds[m.spread]++;
+		for (const m of t.mons) (t.source === 'legal' ? legal : kinds)[m.spread]++;
 	}
 	for (const s of Object.keys(MIX)) assert.ok(Math.abs(sections[s] / n - MIX[s]) < 0.01, `${s} ${sections[s] / n}`);
-	for (const k of Object.keys(SPREADS)) assert.ok(Math.abs(kinds[k] / n / 6 - SPREADS[k]) < 0.01, `${k} ${kinds[k] / n / 6}`);
+	const share = (of, k) => of[k] / Object.values(of).reduce((a, b) => a + b);
+	for (const k of Object.keys(SPREADS)) assert.ok(Math.abs(share(kinds, k) - SPREADS[k]) < 0.01, `${k} ${share(kinds, k)}`);
+	// a random legal team has no own habit: that share goes to the row of the odds, the unusual share stays
+	assert.equal(legal.own, 0);
+	assert.ok(Math.abs(share(legal, 'unusual') - SPREADS.unusual) < 0.01, `unusual ${share(legal, 'unusual')}`);
 	for (const t of pack.teams) {
 		const p = t.split === 'train' ? MIX[t.section] * t.weight : 0;
 		const seen = (teams.get(t.id) || 0) / n;
 		assert.ok(Math.abs(seen - p) <= 5 * Math.sqrt(p * (1 - p) / n), `${t.id}: drawn ${seen}, weight ${p}`);
+	}
+});
+
+test('the row of the odds holds the true spread as often for rare forms as for common ones', () => {
+	const {rows} = gunzip(BUCKETS);
+	const members = new Map(Object.entries(rows).map(([k, r]) => [k, new Set(r.flatMap(b => b.members))]));
+	const weight = new Map();
+	for (const t of inGroup('top', 'train')) for (const f of t.forms) weight.set(f, (weight.get(f) || 0) + t.weight);
+	const order = [...weight.keys()].sort((a, b) => weight.get(a) - weight.get(b));
+	const quarter = new Map(order.map((f, i) => [f, Math.floor(4 * i / order.length)]));
+	for (const seedOf of [trainSeed, heldoutSeed]) {
+		const drawn = [0, 0, 0, 0], inRow = [0, 0, 0, 0];
+		for (let i = 0; i < 20000; i++) {
+			const t = teamFromPack(seedOf(i), source);
+			if (t.split === 'heldout' && t.source !== 'legal') continue;  // its own spreads are in no row on purpose
+			t.mons.forEach((m, k) => {
+				const q = quarter.get(byId.get(t.packId).forms[k]);
+				drawn[q]++;
+				inRow[q] += members.get(m.row).has(m.spreadText);
+			});
+		}
+		for (let q = 0; q < 4; q++) assert.ok(inRow[q] / drawn[q] >= 0.85, `quarter ${q}: ${inRow[q] / drawn[q]}`);
 	}
 });
 

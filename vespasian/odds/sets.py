@@ -39,6 +39,11 @@ def options(universe, form: str) -> dict[str, list[str]]:
     return {"items": [*universe.items, *s["stones"]], "abilities": s["abilities"], "moves": s["moves"]}
 
 
+def in_order(x):
+    """The heaviest set first, then by name."""
+    return -x["w"], x["item"], x["ability"], x["moves"]
+
+
 def build(sets, universe, dex: dict, pack_sha256: str, mix: dict, smoothing: float, random: dict) -> dict:
     """random: {form: mass of the random legal teams that hold it}"""
     if not smoothing > 0:
@@ -71,10 +76,11 @@ def _form(found, legal: dict, mean: float, smoothing: float, random: float) -> d
         n = len(legal[kind])
         if n <= SLOTS[kind]:
             return [[k, 1.0] for k in sorted(legal[kind])]
-        return [[k, (m + unlisted * SLOTS[kind] / n) / everything] for k, m in heaviest(keys_of)]
+        # in the order of the written numbers: two masses that differ in the last digit alone can give one number
+        return sorted(([k, (m + unlisted * SLOTS[kind] / n) / everything] for k, m in heaviest(keys_of)), key=lambda x: (-x[1], x[0]))
 
-    kept = [{"item": i, "ability": a, "moves": list(m), "w": x / everything}
-            for (i, a, m), x in heaviest(lambda s: [(s.item, s.ability, s.moves)])[:KEPT]]
+    kept = sorted(({"item": i, "ability": a, "moves": list(m), "w": x / everything}
+                   for (i, a, m), x in heaviest(lambda s: [(s.item, s.ability, s.moves)])[:KEPT]), key=in_order)
     return {"total": total, "random": random,
             "items": smoothed("items", lambda s: [s.item]),
             "abilities": smoothed("abilities", lambda s: [s.ability]),
@@ -106,7 +112,7 @@ def check(odds: dict, universe, dex: dict, pack_sha256: str) -> list[str]:
             if rows != sorted(rows, key=lambda x: (-x[1], x[0])):
                 out.append(f"{form}: {kind} are not in order")
         sets = s["sets"]
-        if not 1 <= len(sets) <= KEPT or sets != sorted(sets, key=lambda x: (-x["w"], x["item"], x["ability"], x["moves"])):
+        if not 1 <= len(sets) <= KEPT or sets != sorted(sets, key=in_order):
             out.append(f"{form}: sets are not the {KEPT} heaviest in order")
         if any(not x["w"] > 0 for x in sets) or not 0 < s["outside"] < 1 or \
                 abs(math.fsum(x["w"] for x in sets) + s["outside"] - 1) > 1e-9:
