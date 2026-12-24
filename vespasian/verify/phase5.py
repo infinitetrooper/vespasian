@@ -200,10 +200,11 @@ def git_info() -> dict:
 
 # ------------------------------------------------------------------------------------------------- seeds
 def fixed_test_seeds() -> set[int]:
-    """Every fixed seed the fast tests use, read from their sources (5.0b): tests/**/*.py, engine/test/**/*.js and
-    engine/src/harness/*.js (Phase 4's patterns, plus SEED_<NAME> = N constants)."""
+    """Every fixed seed the fast tests use, read from their sources (5.0b): tests/**/*.py, engine/test/**/*.js,
+    showdown-live/tests/ and engine/src/harness/*.js (Phase 4's patterns, plus SEED_<NAME> = N constants)."""
     import re
-    files = [*ROOT.glob("tests/**/*.py"), *ROOT.glob("engine/test/**/*.js"), *ROOT.glob("engine/src/harness/*.js")]
+    files = [*ROOT.glob("tests/**/*.py"), *ROOT.glob("engine/test/**/*.js"), *ROOT.glob("engine/src/harness/*.js"),
+             *ROOT.glob("showdown-live/tests/*.py"), *ROOT.glob("showdown-live/tests/*.js")]
     out: set[int] = set()
     for f in files:
         text = f.read_text(errors="replace")

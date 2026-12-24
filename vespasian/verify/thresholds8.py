@@ -11,13 +11,13 @@ from vespasian.config import FROZEN
 
 _T = {
     # 8.0 (added): pinned and frozen, fresh seeds, refusals
-    "8.0a": {"showdown_commit": FROZEN["showdown_commit"], "client_commit": "568a884b42d6bda8da7952180afdf560aa51e162",
+    "8.0a": {"showdown_commit": FROZEN["showdown_commit"],
              "bo1_format": FROZEN["format_id"], "bo3_format": FROZEN["format_id"] + "bo3", "model_device": "cpu"},
     "8.0b": {"max_reused_seeds": 0},
     "8.0c": {"refusals": ("standin", "manifest", "seed", "quiet"), "exit_code": 2},
     # 8.1 one command up, one command down
     "8.1a": {"starts": 5, "online_within_s": 60, "required": 5},
-    "8.1b": {"stops_ctrl_c": 5, "stops_command": 5, "max_processes_left": 0},
+    "8.1b": {"stops_sigint": 5, "stops_sigterm": 5, "max_processes_left": 0},
     "8.1c": {"sources": ("latest", "v0", "golden"), "default": "latest", "games_each": 1},
     # 8.2 full games through Showdown
     "8.2a": {"games": 20, "max_errors": 0, "max_invalid": 0},
@@ -55,7 +55,7 @@ _T = {
     "8.11a": {"allowed_listen": ("127.0.0.1", "::1"), "max_other": 0},
     "8.11b": {"refused": True},
     "8.11c": {"max_outside_connections": 0, "sample_every_s": 1.0},
-    "8.11d": {"cases": 3, "password_sources": ("environment", "keychain")},
+    "8.11d": {"cases": 3, "password_sources": (".env",)},
     "8.11e": {"max_hits": 0},
     # 8.12 server version guard
     "8.12a": {"stubs": 1, "must_refuse": True},

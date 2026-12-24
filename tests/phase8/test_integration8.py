@@ -1,7 +1,7 @@
 """Integration step 3 (written before the code; docs/verification/phase-8.md, "Integration step 3"): Phase 8 on top
 of Phases 5, 6 and 7. The bot's model now comes from Phase 6's version store, and the checks that read it name it.
 
-    - vespasian/bot/models.py reads Phase 6's store (SOURCE "league"); the stand-in writer save_standin is gone.
+    - vespasian/league/sources.py reads Phase 6's store (SOURCE "league"); the stand-in writer save_standin is gone.
     - verify phase-8 --dev builds its development league with Phase 6's own writer (versions.save_version), so its
       "latest" goes through the same load as a real run's, and 8.1c's development count covers latest, V0 and the
       golden fixture (the note "latest and golden at the after steps" is done).
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_dev_league_is_written_by_phase6s_store(tmp_path):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.league import versions
     from vespasian.verify import phase8
 
@@ -28,18 +28,18 @@ def test_dev_league_is_written_by_phase6s_store(tmp_path):
     f = d / "versions" / "V1.pt"
     model, meta = versions.load_version(f)           # Phase 6's own loader (its schema/dictionary/commit checks)
     assert meta["version"] == 1
-    m2, meta2 = models.latest(d)
+    m2, meta2 = sources.latest(d)
     assert meta2["version"] == 1 and meta2["source"] == "league"
     assert all(torch.equal(a, b) for a, b in zip(model.state_dict().values(), m2.state_dict().values()))
     assert p8._league() == d                         # built once per call
 
 
 def test_formal_league_is_the_default_one(tmp_path):
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.verify import phase8
 
     p8 = phase8.Phase8(tmp_path / "out", 123457, formal=True)
-    assert p8._league() == Path(models.DEFAULT_LEAGUE)
+    assert p8._league() == Path(sources.DEFAULT_LEAGUE)
 
 
 def test_8_1c_development_count_covers_every_source():
@@ -54,7 +54,7 @@ def test_8_1c_names_the_league_store(tmp_path, monkeypatch):
     sessions are replaced by a stub that reports the model the session would load)."""
     from contextlib import contextmanager
 
-    from vespasian.bot import models
+    from vespasian.league import sources
     from vespasian.verify import phase8
 
     p8 = phase8.Phase8(tmp_path / "out", 123458, formal=False)
@@ -64,8 +64,8 @@ def test_8_1c_names_the_league_store(tmp_path, monkeypatch):
             self.info = info
 
     @contextmanager
-    def session(name, *, model=None, page=False, top=False):
-        _, meta = models.load(model, p8._league(), 1)
+    def session(name, *, model=None, top=False):
+        _, meta = sources.load(model, p8._league(), 1)
         yield S({"model": {k: meta.get(k) for k in ("version", "source", "file")}})
 
     monkeypatch.setattr(p8, "session", session)
@@ -95,4 +95,4 @@ def test_plateau_summary_names_the_play_command(tmp_path):
     from vespasian.league import loop
 
     text = Path(loop.__file__).read_text()
-    assert "python -m vespasian.bot play --league" in text
+    assert "python showdown-live start --league" in text

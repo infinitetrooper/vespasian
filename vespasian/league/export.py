@@ -4,7 +4,7 @@
         writes the file and prints JSON {"file", "version", "bytes", "tensors", "weights_sha256"}; by default the
         league's latest promoted version, to .cache/models/vespasian-V<n>.safetensors (git-ignored, and not in runs/,
         which clean-up wipes). A file that is already there is never overwritten.
-    python -m vespasian.bot play --model-file PATH          plays it; no training folder is needed
+    python showdown-live start --model-file PATH          plays it on Showdown; no training folder is needed
 
 The file is written and read here by hand (the project has no safetensors package, and a new one would change the
 run's fingerprint), in the published format: 8 bytes, the header's length (little-endian); the JSON header
@@ -229,7 +229,7 @@ def load_model_file(path):
 
 
 def main(argv=None) -> int:
-    from vespasian.bot import models
+    from vespasian.league import sources
 
     ap = argparse.ArgumentParser(prog="python -m vespasian.league.export", description=__doc__.split("\n\n")[0])
     ap.add_argument("--model", default="latest", help="latest (default: the latest promoted version), golden or a "
@@ -240,7 +240,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=None, help="the file to write (default .cache/models/vespasian-V<n>.safetensors)")
     a = ap.parse_args(argv)
     try:
-        src = a.version_file or models.load(a.model, a.league)[1]["file"]
+        src = a.version_file or sources.load(a.model, a.league)[1]["file"]
         if src is None:
             raise ModelFileError(f"{a.model} is not a stored version: there is no file to export")
         out = export_version(src, a.out or default_out(versions.read_meta(src)["version"]))

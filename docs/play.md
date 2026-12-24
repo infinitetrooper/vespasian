@@ -1,53 +1,96 @@
 # Playing against Vespasian
 
-## On your own computer
+You play it on Pokémon Showdown: the bot goes online there with its own account, and you or anyone else challenges it.
+
+## Before the first time
+
+The project has to be set up on this computer first: [setup.md](setup.md).
+
+1. **Register the bot with Showdown.** Showdown requires every bot to be registered with its staff, and running an unregistered
+   one [can get you banned](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/). Type `/ht` in Showdown's
+   chat, then choose *Something else* and *I want to register my bot*.
+2. **Give it the account.** Make the account file, which only you can read:
+
+   ```sh
+   cp showdown-live/.env.example showdown-live/.env
+   chmod 600 showdown-live/.env
+   ```
+
+   Then open `showdown-live/.env` and fill in the bot's name and password. Everything after `=` is the value, so do not write a
+   comment behind it.
+3. **Give it a team.** Paste one team, as text from Showdown's **Import/Export** button, into `showdown-live/team.txt`. It must be
+   legal in both formats the bot plays, best of one and best of three.
+
+Git ignores both files. The password is read from `.env` and from nowhere else, and it is never printed or saved.
+
+## Start it
+
+Double-click `showdown-live/start.command` in Finder, or run it in a terminal:
 
 ```sh
-uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors
+showdown-live/start.command
 ```
 
-Open the address it prints, choose any name, build a team and challenge the bot. Press Ctrl-C to stop. The server only
-accepts connections from your own computer. **Do not put it on the internet:** it runs with login checks turned off.
+It opens a window that shows what the bot does. It passes options on, such as `showdown-live/start.command --challenges-only`.
 
-From a training run, use `--league <run folder>` instead of `--model-file` to play its best version.
+This plays the best version of the training run in `runs/final`. Use `--league <run folder>` for another run, `--model 6` for its
+version 6, or `--model-file .cache/models/<name>.safetensors` for a downloaded model. The model is chosen once, at the
+start: to play a newer version, stop the bot and start it again.
 
-## On the real Showdown server
+Before it connects, it checks the account file, the team and the model, and says what is wrong if something is. It also
+refuses to play when the server's version or rules differ from the ones it was built for.
 
-Showdown requires every bot to be registered with its staff, and running an unregistered one [can get you
-banned](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/). Type `/ht` in Showdown's chat, then
-choose *Something else* and *I want to register my bot*.
+It then does two things, one game or set at a time:
 
-Give the password in the environment variable `VESPASIAN_BOT_PASSWORD`, or on a Mac in the keychain under the service name
-`vespasian-showdown`. It is never saved or printed.
+- **It plays rated games**, best of one. `--format bo3` makes them best of three. The bot never plays unsuspecting people:
+  Showdown matches a registered bot only with other bots and with people who chose to play bots. If Showdown does not list
+  the account as a bot, it says so and plays challenges only.
+- **It accepts challenges** in both formats. In Showdown's list they are **[Gen 9 Champions] VGC 2026 Reg M-D** and
+  **[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)**. A challenge that comes during the search is played first. During a game, every
+  challenge is turned down.
 
-**Accept challenges** until you press Ctrl-C:
+Useful options:
+
+| Option | What it does |
+|---|---|
+| `--challenges-only` | No rated games |
+| `--max-games 10` | Stops after 10 finished games or sets, rated or not |
+| `--chat-win-chance` | Says "I think I win X%" in the battle chat, and names anything in your team that it rarely saw in training |
+| `--top` | Always plays the move it likes best, instead of sometimes choosing another good one |
+
+It was trained with open team sheets only. In best of one an opponent can keep theirs closed: the bot then plays on what
+it sees, and those games are reported apart. In best of three the sheets are always open.
+
+## Stop it
+
+- Double-click `showdown-live/stop.command`. The bot finishes the open game or set and stops, and the window says when it has.
+  Doing it twice changes nothing. `showdown-live/stop.command --now` leaves at once, which can lose the game.
+- In the bot's own window, the first Ctrl-C finishes the open game or set and stops. It waits at most 20 minutes, or an hour for a set.
+- A second Ctrl-C leaves at once, which can lose the game.
+- Closing the terminal window works like the first Ctrl-C: the bot finishes the open game without a window and stops.
+
+If the connection is lost, the bot connects again by itself, after 5 seconds at first and at most about 6 minutes between
+tries, and finishes the game that was open. The game's timer keeps running meanwhile. It also notices a connection that has
+gone silent, after about 90 seconds, or 30 seconds in a game. If the bot itself fails to choose a move, it finishes that game and stops.
+
+**A Mac that sleeps takes the bot offline**, and an open game can be lost on time. When the Mac wakes up, the bot connects
+again.
+
+## Results
 
 ```sh
-uv run python -m vespasian.bot live --confirm-live --account <bot name> --model-file .cache/models/<name>.safetensors
+uv run python showdown-live results
 ```
 
-**Play rated games.** The bot never plays unsuspecting people: Showdown matches a registered bot only with other bots and with
-people who chose to play bots, and the bot refuses to search if Showdown does not list its account as a bot. This changes the account's rating, so it needs its own confirmation, a number of games and a team:
+This shows, for each model that played, its rated games with the rating before and after, and its challenges apart. A game
+that one model began and another finished counts for the first, and the line says so. It reads
+the saved games in `showdown-live/games/` and connects to nothing. Showdown shows the present rating at
+`https://pokemonshowdown.com/users/<bot name>`. That rating is one among bots and people who chose to play them, not a
+rank on the normal ladder.
 
-```sh
-uv run python -m vespasian.bot live --confirm-live --account <bot name> --model-file .cache/models/<name>.safetensors \
-    --ladder bo3 --confirm-ladder --max-games 10 --team <team file>
-```
+## Next to a training run
 
-- `bo3` is best of three, and counts sets. Its team sheets are always open, as in training. In `bo1` an opponent can hide theirs.
-- The team file holds one team, as text from Showdown's **Import/Export** button. It is checked before the bot connects.
-- It plays one game or set at a time, and turns down challenges meanwhile.
-- The first Ctrl-C finishes the open game and stops. A second one leaves at once, which can lose the game.
-- If the connection is lost, run the same command again quickly, with the same team: it finishes the open game first. The
-  timer keeps running meanwhile.
-- If the bot itself fails to choose a move, it finishes that game and stops.
-- Few opponents are available, so finding a game can take long. The rating is one among bots and people who chose to play
-  them, not a rank on the normal ladder.
-
-The bot refuses to play if the server's version or rules differ from the ones it was built for.
-
-See the results so far, with best of one and best of three apart, and open and closed team sheets apart:
-
-```sh
-uv run python -m vespasian.bot results
-```
+The bot can run on the computer that is training. It runs at low priority, so training goes first, but it still takes some
+of the processor and memory, so training is a little slower while it plays. In a Linux container its two processes used
+about 0.6 GB together; this was not measured on a Mac. The bot only reads the training run's folder. It runs the code in
+this folder, also for a run that trains from its own copy: a version made with other model inputs is refused with the reason.
