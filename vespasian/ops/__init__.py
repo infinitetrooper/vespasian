@@ -6,6 +6,7 @@ The pieces that keep a multi-week training run alive and visible, built around P
     ckpt.py        7.1   crash-safe rolling checkpoints: one file + a checksum sidecar, the 3 newest valid kept
     resume.py      7.2   every field a resume must restore, read from live objects, and their comparison
     runcfg.py      7.9   the one run configuration file, its hash (lock files included) and the run history
+    pin.py         -     a run's own copy of the code at the commit it was launched from
     supervisor.py  7.4   restarts the run with back-off; stops with an alert after 5 crashes in 10 minutes
     procs.py       7.3   heartbeat file, process roles, "is this process one we started?" before any kill
     killmatrix.py  7.3   the kill matrix: kill -9 each role in turn, measure the recovery, check the gate games
@@ -17,6 +18,7 @@ The pieces that keep a multi-week training run alive and visible, built around P
     status.py      7.5, 7.8  the one-screen `status` command
     monitor.py     7.8   the metrics series and the per-minute sampler (memory, heat)
     launchd.py     7.10  the reboot helper file and its one-line install command (never installed)
+    ctl.py               ./start.sh, ./stop.sh and ./status.sh: resume or launch a run, stop it, show how it is doing
     run.py         (after the parts) the production run command that wires everything together
 
 File formats shared between the parts (each part reads the others' files only in these formats; no part imports
@@ -26,6 +28,7 @@ another part's module; docs/verification/phase-7.md, "Contracts between the part
       "seq", "sha256", "bytes", "time", "run_time_s", "config_hash"}; valid only if size and sha256 match the file
   run_dir/league.json        (Phase 6's loop; Phase 7 adds "session" to check records and games.jsonl lines)
   run_dir/run-config.json    (runcfg.py)  the run's configuration; "caching": "off" | "on"
+  run_dir/code/, run_dir/pin.json   (pin.py)  the launched commit's code and which commit it is
   run_dir/run-history.json   (runcfg.py)  {"segments": [{"n", "config_hash", "started", "reason", ...}]}
   run_dir/heartbeat.json     (procs.py)   {"pid", "session", "time", "phase", "updates", "eval_done", ...}
   run_dir/roles.json         (procs.py)   {"node_worker": [pid...], "inference": [pid], "trainer": [pid],
