@@ -520,7 +520,7 @@ class Trial:
     def _clean(self, rd: Path) -> None:
         """Whatever still runs from this copy of the run (its own folder names it)."""
         for pid, _, cmd in chooser_trial._processes():
-            if str(rd) in cmd and pid != os.getpid():      # (macOS shows a Python by its framework's path, not the copy's)
+            if str(rd) in cmd and re.search(r"python|node", cmd, re.I) and pid != os.getpid():      # (macOS shows a Python by its framework's path, not the copy's)
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
