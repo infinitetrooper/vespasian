@@ -214,6 +214,38 @@ def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_r
                 run.check_settings(with_(cfg, **kw), ROOT)
 
 
+def test_the_learners_speed_switches_reach_the_trainer_and_only_the_defaults_are_a_real_runs(monkeypatch):
+    """trainer.learner_options (docs/decisions.md, "Learner speed work"): optional. Without it the configuration, its hash and
+    the trainer's arguments are what they were; a real run is refused any value but the code's default."""
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
+    from vespasian.ops import run, runcfg
+    from vespasian.selfplay.learner import LEARNER_OPTIONS, learner_options
+
+    real = runcfg.template(run_seed=5, k_updates=10)
+    assert "learner_options" not in real["trainer"] and "learner_options" not in run.trainer_options(real)
+    final = json.loads((ROOT / "config" / "final-run-config.json").read_text())["config"]
+    hashed = json.loads((ROOT / "config" / "final-run-config.hash.json").read_text())["config_hash"]
+    assert runcfg.config_hash(final, ROOT) == hashed and "learner_options" not in run.trainer_options(final)
+
+    def with_(cfg, opts):
+        return dict(cfg, trainer=dict(cfg["trainer"], learner_options=opts))
+
+    dev = with_(run.dev_config(5), {"flat_adam": True, "plan_ahead": False})
+    run.check_settings(dev, ROOT)
+    assert run.trainer_options(dev)["learner_options"] == {"flat_adam": True, "plan_ahead": False}
+    assert runcfg.config_hash(dev, ROOT) != runcfg.config_hash(run.dev_config(5), ROOT)
+    now = learner_options()
+    assert set(now) == set(LEARNER_OPTIONS)
+    run.check_learner_settings(with_(real, now))                   # the defaults, spelled out
+    for k, v in now.items():
+        with pytest.raises(run.Refused, match=k):
+            run.check_settings(with_(real, {k: not v}), ROOT)
+    for opts, match in (({"flat": True}, "unknown"), ({"flat_adam": 1}, "true or false"), ([1], "object")):
+        for cfg in (real, run.dev_config(5)):
+            with pytest.raises(run.Refused, match=match):
+                run.check_settings(with_(cfg, opts), ROOT)
+
+
 def test_engine_configurations_stamp_the_live_builds(monkeypatch):
     monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
     from vespasian.ops import checks7, run, runcfg
