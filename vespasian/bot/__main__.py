@@ -161,8 +161,31 @@ def cmd_live(a) -> int:
                     team=a.team)
 
 
+def _own_code(a, argv) -> None:
+    """A version of a pinned run (ops/pin.py) is played with the run's own code: the project folder's may have moved on
+    to other model inputs. Folders are named whole, so games are saved where they always were."""
+    from vespasian.bot.models import DEFAULT_LEAGUE
+    from vespasian.ops import pin
+
+    if a.cmd not in ("play", "live") or getattr(a, "model_file", None) \
+            or str(a.model).strip().lower() in ("v0", "0", "golden"):
+        return
+    league = Path(a.league or DEFAULT_LEAGUE).resolve()
+    whole = {"--league": league, "--runtime": a.runtime, "--games-dir": a.games_dir, "--team": a.team}
+    pin.hand_over(league, "vespasian.bot",
+                  [*argv, *(x for k, v in whole.items() if v for x in (k, str(Path(v).resolve())))])
+
+
 def main(argv=None) -> int:
+    from vespasian.ops import pin
+
+    argv = sys.argv[1:] if argv is None else list(argv)
     a = parser().parse_args(argv)
+    try:
+        _own_code(a, argv)
+    except pin.PinError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     return {"play": cmd_play, "stop": cmd_stop, "live": cmd_live, "results": cmd_results}[a.cmd](a)
 
 

@@ -67,7 +67,7 @@ import traceback
 from fractions import Fraction
 from pathlib import Path
 
-from vespasian.ops import procs
+from vespasian.ops import pin, procs
 
 ROOT = Path(__file__).resolve().parents[2]
 EXIT_OK, EXIT_STOP, EXIT_CRASH = procs.EXIT_OK, procs.EXIT_STOP, 1
@@ -427,7 +427,7 @@ class Run:
         self.write_roles()
         # ---- the disk guard (7.7b, 7.7c): refused while over a limit
         dl = self.cfg["disk"]
-        droot = self.rd if self.opts.get("disk_root") == "run_dir" else self.root
+        droot = self.rd if self.opts.get("disk_root") == "run_dir" else pin.project_root(self.root)
         self._disk = disk
         self.guard = disk.DiskGuard(droot, cap_bytes=dl["cap_bytes"], min_free_bytes=dl["min_free_bytes"],
                                     measure=self._measure, free=self._free, every_s=T["7.7"]["measure_every_s"],
@@ -948,7 +948,11 @@ def main(argv=None) -> int:
                     help="(verify) copy the run folder to DIR right after the first gate check's begin checkpoint "
                          "(7.3d and 7.8a start from it)")
     a = ap.parse_args(argv)
-    rd = Path(a.run_dir)
+    try:
+        rd = pin.hand_over(a.run_dir, "vespasian.ops.run", sys.argv[1:] if argv is None else argv)
+    except pin.PinError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_STOP
     limits = {"max_checks": a.max_checks, "max_seconds": a.max_seconds, "witness": a.witness,
               "save_before_gate": a.save_before_gate}
     if _dev_crash(rd):
