@@ -467,7 +467,7 @@ def both_sheets(tmp_path):
 
 def test_the_pack_match_gives_open_and_closed_and_common_and_rare_apart(bench, both_sheets):
     p = Player(wins=4 + 8)
-    r = bench(p, pairs=8, also="pack", seed=3, **both_sheets)       # a seed that draws both kinds of teams from the tiny pack
+    r = bench(p, pairs=8, also="pack", seed=4, **both_sheets)       # a seed that draws both kinds of teams from the tiny pack
     assert r["games"] == 16 and r["score"] == 12                                   # the main match alone
     k = r["pack"]
     assert (k["games"], k["score"], k["problems"]) == (16, 0, [])

@@ -214,6 +214,15 @@ def test_a_long_file_has_a_limit_of_its_own_and_starts_first(monkeypatch, tmp_pa
     assert list(r["failed"]) == [f"{quick} [part timed out]"] and "no end after 2 s" in r["failed"][f"{quick} [part timed out]"]
 
 
+def test_a_regression_in_the_background_gives_its_tests_the_usual_signals():
+    """`nohup ... &` starts it with SIGHUP and SIGINT ignored, and a program under test then never hears that its terminal closed."""
+    show = "import signal, subprocess, sys\nimport regress\nregress.usual_signals()\n" \
+           "subprocess.run([sys.executable, '-c', 'import signal; print(signal.getsignal(1).name, signal.getsignal(2).__name__)'])"
+    start = "import os, signal, sys\nfor s in (1, 2): signal.signal(s, signal.SIG_IGN)\nos.execv(sys.executable, [sys.executable, '-c', sys.argv[1]])"
+    r = subprocess.run([sys.executable, "-c", start, show], cwd=ROOT / "tools" / "v2", capture_output=True, text=True)
+    assert r.stdout.split() == ["SIG_DFL", "default_int_handler"], r.stderr
+
+
 def test_the_bot_has_its_place_in_the_regression():
     """The tests under showdown-live/ run with the others, and no name in the serial list has gone stale."""
     regress = _regress()

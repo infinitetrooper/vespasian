@@ -178,6 +178,14 @@ def run_all(parts: list[str], out: Path, jobs: int) -> list[dict]:
     return results
 
 
+def usual_signals() -> None:
+    """Started with `nohup ... &`, this process ignores SIGHUP and SIGINT, and every program it starts would too. A signal that
+    is caught here, to no effect, has its default again in them."""
+    for s in (signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(s) == signal.SIG_IGN:
+            signal.signal(s, lambda *_: None)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="tools/v2/regress.sh")
     ap.add_argument("--jobs", type=int, default=3)
@@ -188,6 +196,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error("--jobs must be at least 1")
+    usual_signals()
     parts = parts_of(a.paths)
     out = a.out.resolve() if a.out else Path(tempfile.mkdtemp(prefix="vespasian-regress-"))
     out.mkdir(parents=True, exist_ok=True)
