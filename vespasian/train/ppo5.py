@@ -34,6 +34,9 @@ What is faster (none of it changes a number the reference computes, except where
     (tests/phase5/test_plan_ahead5.py).
   - DEFER_STATS (on): a minibatch's statistics stay on the device as one row; the rows are read once, with the finite
     check of the weights, and added up on the CPU: the same float32 sums in the same order.
+  - FLAT_ADAM (off, waiting for a trial on the M1): the clip's scaling and Adam's step run on flat tensors, one GPU kernel
+    per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on the CPU;
+    there is nothing to gain there.
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -48,26 +51,46 @@ import torch
 from vespasian.model5 import net as _net
 from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
+from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
                                  VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout)
 
 
+def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """torch.nn.utils.clip_grad_norm_'s total norm and factor, from the same per-parameter 2-norms (grouped kernels): the
+    2-norm of their stack, and max_norm / (total + 1e-6) clamped at 1."""
+    norms = torch._foreach_norm(grads, 2.0)
+    total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
+    return total, torch.clamp(max_norm / (total + 1e-6), max=1.0)
+
+
 def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
-    """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same per-parameter 2-norms, the same
-    total (the 2-norm of their stack), the same coefficient max_norm / (total + 1e-6) clamped at 1."""
+    """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same norms, total and factor."""
     grads = [p.grad for p in params if p.grad is not None]
     if not grads:
         return torch.tensor(0.0)
-    norms = torch._foreach_norm(grads, 2.0)
-    total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
-    coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
+    total, coef = _clip_scale(grads, max_norm)
     torch._foreach_mul_(grads, coef.to(grads[0].device))
     return total
 
 
-# Switch (module level, as every one here: the trainer takes no setting the reference does not take)
+def _clip_and_step(params, opt, max_norm: float) -> torch.Tensor:
+    """The gradient clip and the optimiser's step -> the total norm. A FlatAdam gets the scaled gradients as one tensor and
+    the parameters' own .grad stay as backward left them (nothing reads them after this)."""
+    grad = opt.flat_grad() if isinstance(opt, FlatAdam) else None
+    if grad is None:
+        total = _clip_grad_norm(params, max_norm)
+        opt.step()
+        return total
+    total, coef = _clip_scale([p.grad for p in params], max_norm)
+    opt.step_flat(grad.mul_(coef))
+    return total
+
+
+# Switches (module level: the trainer takes no setting the reference does not take). See the module docstring.
 PLAN_AHEAD = True
 DEFER_STATS = True
+FLAT_ADAM = False
 
 
 def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
@@ -114,7 +137,9 @@ class FastPPOTrainer(PPOTrainer):
     def __init__(self, model, cfg: PPOConfig, device="cpu", amp: bool = False, compile: bool = False,
                  seed: int | None = None):
         super().__init__(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
-        if self.device.type == "mps":
+        if FLAT_ADAM:
+            self.opt = FlatAdam(self.params, lr=cfg.lr)
+        elif self.device.type == "mps":
             self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
         self._saved_params = None   # the guard's buffers, allocated at the first update
         self._saved_state = None
@@ -224,8 +249,7 @@ class FastPPOTrainer(PPOTrainer):
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
                 total.backward()
-                gnorm = _clip_grad_norm(self.params, MAX_GRAD_NORM)
-                self.opt.step()
+                gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts
                 stats = [pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab, kl, clip,
                          gnorm.detach().float()]
