@@ -19,11 +19,14 @@ Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
         Writes one line per decision to <games_dir>/<g>/odds.jsonl: {"q", "n", "kind", "turn", "probs" (the policy's
         probabilities over the legal options), "value", "mode", "i", "passes"}. The odds go nowhere else: the reply
         carries only the index, the value and the chat text; nothing else is written.
+        .profile   the model's input profile (model.input_profile, set by vespasian/bot/models.py) with absolute paths,
+                   or None; the bot client asks for it and loads that model's odds. A closed-sheet game is on inputs
+                   the model never trained on ("off_training" in odds.jsonl) unless its profile plays closed sheets
         .counter (the PassCounter), .played ([{"key", "n", "action", "mode"}], for one_pass_report), .model
     serve(brain, host="127.0.0.1", port=0) -> BrainServer (.host, .port, .close())
         answers each VESB frame (bridge protocol) with a VESP reply, over TCP on the loopback address only (any other
         host is refused). A frame that cannot be answered gets {"t": "error", "g", "q", "error"}. {"t": "ping"} gets
-        {"t": "pong"}.
+        {"t": "pong"}; {"t": "profile"} gets {"t": "profile", "profile": Brain.profile}.
 
 The bot's process imports no trainer, ring, actor, run or training store (8.8b): this module uses only the model,
 the batch, the wire decoder, the counter and the sampler.
@@ -46,10 +49,15 @@ from vespasian.model5.batch import collate5
 from vespasian.model5.onepass import PassCounter
 from vespasian.rsenc import wire
 
+ROOT = Path(__file__).resolve().parents[2]
 BOT_SIDE = "bot"
 PLAY_MODES = ("trimmed", "top")        # the bot never plays with the training distribution [C4]
 LOOPBACK = ("127.0.0.1", "::1")
 _ROOM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,199}$")
+
+
+def _located(profile: dict | None) -> dict | None:
+    return profile and {**profile, **{k: profile[k] and str(ROOT / profile[k]) for k in ("buckets", "sets")}}
 
 
 class BrainError(RuntimeError):
@@ -62,6 +70,7 @@ class Brain:
             raise ValueError(f"unknown play mode {mode!r} (expected one of {PLAY_MODES})")
         assert mode in MODES
         self.model = model
+        self.profile = _located(getattr(model, "input_profile", None))
         self.counter = PassCounter(model).eval()
         self.mode = mode
         self.choose = choose
@@ -116,9 +125,9 @@ class Brain:
     def _decide(self, head: dict, block) -> dict:
         g, q, n, kind, turn, rules = self._head(head)
         key = (g, BOT_SIDE, q)
-        # a closed-sheet game is played on inputs the model never trained on (user decision 2026-12-18): its odds
-        # lines say so, as its other records do
-        tag = {"rules": rules, "off_training": rules == "closed"}
+        # a closed-sheet game is played on inputs V1 never trained on (user decision 2026-12-18): its odds lines say
+        # so, as its other records do. A model that plays closed sheets by its guesses trained on them.
+        tag = {"rules": rules, "off_training": rules == "closed" and (self.profile or {}).get("closed") != "believed"}
         if n == 1:   # forced: no model call
             self.played.append({"key": key, "n": 1, "action": 0, "mode": self.mode})
             self._write(g, {"q": q, "n": 1, "kind": kind, "turn": turn, "probs": [1.0], "value": None,
@@ -188,6 +197,8 @@ class BrainServer:
             return {"t": "error", "error": "not an object"}
         if m.get("t") == "ping":
             return {"t": "pong"}
+        if m.get("t") == "profile":
+            return {"t": "profile", "profile": getattr(self.brain, "profile", None)}
         if m.get("t") != "decide" or "enc" not in m:
             return {"t": "error", "g": m.get("g"), "q": m.get("q"), "error": "expected a decide frame with a block"}
         head = {k: v for k, v in m.items() if k != "enc"}
