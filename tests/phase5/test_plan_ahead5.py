@@ -109,6 +109,7 @@ def test_plans_ahead_are_the_per_step_plans(tbatch, monkeypatch, pad):
         got, want = ppo5.plans_ahead(b, perms, torch.device("cpu")), list(_per_step(b, perms))
         assert len(got) == len(want) == 2 * -(-len(b) // 48), name
         for x, y in zip(got, want):
+            x.pop(net.PROPS_ONE, None)                              # (no list: tests/phase5/test_model_switches5.py)
             assert list(x) == list(y) and all(torch.equal(x[k], y[k]) and x[k].dtype == y[k].dtype for k in y), name
             # each list is a tensor of its own, not a window on the packed copy
             assert all(v.storage_offset() == 0 and v.untyped_storage().nbytes() == 8 * v.numel() for v in x.values())

@@ -94,8 +94,8 @@ FLAT_ADAM = False
 
 
 def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
-    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each,
-    the same lists as unique_move_rows, pad_index and plan_from_masks give one minibatch at a time. batch: the rollout's
+    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each
+    (and net.PROPS_ONE when it holds for the whole rollout), the same lists as unique_move_rows, pad_index and plan_from_masks give one minibatch at a time. batch: the rollout's
     on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move rows get their ids once (one pass over them in
     Python instead of one per minibatch); all lists go to dev in one copy and are cut there."""
     ids, count = _net.move_row_ids(batch["move_cat"], batch["move_num"])
@@ -109,7 +109,8 @@ def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
                           **_net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev)})
     lists = [v for p in plans for v in p.values()]
     cut = iter(torch.cat(lists).to(dev).split([v.shape[0] for v in lists]))
-    return [{k: next(cut).clone() for k in p} for p in plans]
+    says = {_net.PROPS_ONE: True} if _net.PROPS_SINGLE and _net.props_one(batch) else {}
+    return [{**{k: next(cut).clone() for k in p}, **says} for p in plans]
 
 
 def _add_up(rows: torch.Tensor) -> tuple[list, float, list]:
