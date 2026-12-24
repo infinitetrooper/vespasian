@@ -1,5 +1,5 @@
 """The tables a playing model keeps between forward passes (vespasian/model5/net.py KEEP_TABLES): same outputs to the
-last bit, made again after every kind of weight change, never used in training, and in no saved file or copy.
+last bit (on the GPU, which does not repeat itself: the same tables to the last bit), made again after every kind of weight change, never used in training, and in no saved file or copy.
 
 Four tables are made from the weights alone; a model in eval mode with gradients off makes them once. Every test counts
 with net.TABLE_COUNTS, so "kept" is seen to have been used and "made" to have happened when it must.
@@ -54,6 +54,14 @@ def same(a, b):
     return all(torch.equal(x, y) for x, y in zip(a, b))
 
 
+GPU_ROOM = 1e-5      # the Mac's GPU does not repeat itself: up to 1.4e-6 between two passes that keep nothing (docs/decisions.md)
+
+
+def like(a, b, device):
+    """Bit for bit on the processor; within GPU_ROOM on the GPU, where infinities must still be the same ones."""
+    return same(a, b) if device == "cpu" else all(torch.allclose(x.cpu(), y.cpu(), rtol=0, atol=GPU_ROOM) for x, y in zip(a, b))
+
+
 def own(m, b, monkeypatch):
     """The outputs of a model that keeps nothing."""
     with monkeypatch.context() as c:
@@ -64,7 +72,8 @@ def own(m, b, monkeypatch):
 # ------------------------------------------------------------------------------------------------ the same outputs
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("config", ["tiny", "standard"])
-def test_outputs_are_bit_identical_from_1_to_128_rows(batches, config, device, monkeypatch):
+def test_outputs_are_bit_identical_from_1_to_128_rows(      # on the GPU: the tables bit for bit, the outputs by like()
+        batches, config, device, monkeypatch):
     m = model_api.build(getattr(model_api, f"{config}_config")(), seed=3).to(device)
     want = {n: own(m, b, monkeypatch) for n, b in batches.items()}
     made = []
@@ -75,8 +84,10 @@ def test_outputs_are_bit_identical_from_1_to_128_rows(batches, config, device, m
     h = m.desc_squeeze.register_forward_hook(lambda *a: squeezed.append(1))
     for grad_off in (torch.no_grad, torch.inference_mode, torch.no_grad):
         for n, b in batches.items():
-            assert same(play(m, b, grad_off), want[n]), (n, grad_off)
+            assert like(play(m, b, grad_off), want[n], device), (n, grad_off)
     h.remove()
+    with torch.no_grad():
+        assert same(m.__dict__[net._KEPT][3], real(m))       # what was read is what the weights give, to the last bit
     # one making, then every pass only reads
     assert len(made) == len(squeezed) == 1
     assert net.TABLE_COUNTS == {"kept": 3 * len(batches) - 1, "made": 1, "not_kept": 0}
