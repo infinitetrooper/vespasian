@@ -301,15 +301,20 @@ def match_moves(actor, move, mvec, mv_id, mv_vec, mv_mask) -> torch.Tensor:
             & (actor > 0).unsqueeze(-1) & (move > 0).unsqueeze(-1))
 
 
-def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """(first, inv) on the CPU for the move rows of a batch (move_cat [..., 5], move_num [..., K], flattened to R
-    rows): first Long[U] = the index of each distinct row's first copy (in order of first appearance), inv Long[R] =
-    which distinct row each row is. Rows are the same only when every value is bit-for-bit the same."""
+def _row_keys(move_cat: torch.Tensor, move_num: torch.Tensor) -> list:
+    """One bytes object per move row (flattened): equal exactly when every value of the two rows is bit-for-bit the same."""
     c = move_cat.detach().reshape(-1, move_cat.shape[-1]).cpu().numpy().astype(np.int64)
     n = np.ascontiguousarray(move_num.detach().reshape(-1, move_num.shape[-1]).cpu().numpy())
     key = np.ascontiguousarray(np.concatenate([c.view(np.uint8).reshape(len(c), -1),
                                                n.view(np.uint8).reshape(len(n), -1)], axis=1))
-    rows = key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
+    return key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
+
+
+def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(first, inv) on the CPU for the move rows of a batch (move_cat [..., 5], move_num [..., K], flattened to R
+    rows): first Long[U] = the index of each distinct row's first copy (in order of first appearance), inv Long[R] =
+    which distinct row each row is. Rows are the same only when every value is bit-for-bit the same."""
+    rows = _row_keys(move_cat, move_num)
     seen: dict = {}
     first: list = []
     inv = np.empty(len(rows), dtype=np.int64)
@@ -320,6 +325,27 @@ def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[to
             first.append(i)
         inv[i] = j
     return torch.tensor(first, dtype=torch.long), torch.from_numpy(inv)
+
+
+def move_row_ids(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[np.ndarray, int]:
+    """(ids int64[B, rows per position], how many distinct ids) for a whole rollout's move rows: two rows have the same id
+    exactly when unique_move_rows calls them the same. first_inv then finds any minibatch's distinct rows from its ids."""
+    rows = _row_keys(move_cat, move_num)
+    seen: dict = {}
+    ids = np.fromiter((seen.setdefault(r, len(seen)) for r in rows), dtype=np.int64, count=len(rows))
+    return ids.reshape(move_cat.shape[0], -1), len(seen)
+
+
+def first_inv(ids: np.ndarray, count: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """unique_move_rows' (first, inv) for rows given by their ids (int64[R], each below count; move_row_ids)."""
+    R = ids.shape[0]
+    first_at = np.full(count, R, dtype=np.int64)
+    first_at[ids[::-1]] = np.arange(R - 1, -1, -1)      # numpy keeps the last value written: each id's smallest index
+    there = np.flatnonzero(first_at < R)
+    there = there[np.argsort(first_at[there])]          # the distinct ids in order of first appearance
+    rank = np.empty(count, dtype=np.int64)
+    rank[there] = np.arange(there.shape[0])
+    return torch.from_numpy(first_at[there]), torch.from_numpy(rank[ids])
 
 
 MOVE_FIRST, MOVE_INV = "_move_first", "_move_inv"   # optional batch keys: unique_move_rows of the batch, precomputed
@@ -432,9 +458,11 @@ ROW_KEYS = (ROWS_OPT, ROWS_O_OPT, ROWS_FACT, ROWS_PRE)
 
 
 def option_used(ix: torch.Tensor, S: int) -> torch.Tensor:
-    """Bool[B, 2, S]: the slot options some joint row names (ix Long[B, N, 2]); the rows the option scorer embeds."""
-    ar = torch.arange(S, device=ix.device)
-    return torch.stack([(ix[..., 0].unsqueeze(-1) == ar).any(1), (ix[..., 1].unsqueeze(-1) == ar).any(1)], dim=1)
+    """Bool[B, 2, S]: the slot options some joint row names (ix Long[B, N, 2]); the rows the option scorer embeds. An
+    index outside 0..S-1 names none."""
+    to = torch.where((ix >= 0) & (ix < S), ix, torch.full_like(ix, S)).transpose(1, 2)       # [B, 2, N]: S = none
+    mark = torch.zeros(ix.shape[0], 2, S + 1, dtype=torch.uint8, device=ix.device).scatter_(2, to, 1)
+    return mark[..., :S] > 0
 
 
 _FACT_CONSTS = None

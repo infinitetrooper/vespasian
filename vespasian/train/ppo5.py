@@ -29,6 +29,9 @@ What is faster (none of it changes a number the reference computes, except where
     them (the model embeds each distinct move row once; same numbers). So are its packed index lists (the options,
     fact rows and preview rows the model computes: net.row_masks once per update, net.plan_from_masks per minibatch),
     padded to the fixed-shape grid (net.FIXED_SHAPES; same numbers, tests/phase5/test_fixed_shapes5.py).
+  - PLAN_AHEAD (on): all of an update's minibatches get these lists before the first step (plans_ahead) and they reach the
+    device in one copy, so no copy makes the CPU wait for the GPU between two steps. The same lists
+    (tests/phase5/test_plan_ahead5.py).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -58,6 +61,29 @@ def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
     coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
     torch._foreach_mul_(grads, coef.to(grads[0].device))
     return total
+
+
+# Switch (module level, as every one here: the trainer takes no setting the reference does not take)
+PLAN_AHEAD = True
+
+
+def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
+    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each,
+    the same lists as unique_move_rows, pad_index and plan_from_masks give one minibatch at a time. batch: the rollout's
+    on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move rows get their ids once (one pass over them in
+    Python instead of one per minibatch); all lists go to dev in one copy and are cut there."""
+    ids, count = _net.move_row_ids(batch["move_cat"], batch["move_num"])
+    masks = _net.row_masks(batch)
+    pad = _net.pads(dev)
+    plans = []
+    for perm in perms:
+        for ic in perm.split(MINIBATCH):
+            first, inv = _net.first_inv(ids[ic.numpy()].reshape(-1), count)
+            plans.append({MOVE_FIRST: _net.pad_index(first, inv.shape[0], pad), MOVE_INV: inv,
+                          **_net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev)})
+    lists = [v for p in plans for v in p.values()]
+    cut = iter(torch.cat(lists).to(dev).split([v.shape[0] for v in lists]))
+    return [{k: next(cut).clone() for k in p} for p in plans]
 
 
 def _cpu_move_rows(batch):
@@ -152,9 +178,10 @@ class FastPPOTrainer(PPOTrainer):
         perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
-        # the packed index lists' masks for the whole rollout, on the CPU, once (net.row_masks); each minibatch's
-        # lists (padded to the fixed-shape grid) are its rows of them, so the model never stops the GPU to find them
-        masks = _net.row_masks(rollout.batch) if moves is not None else None
+        # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
+        # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
+        plans = plans_ahead(rollout.batch, perms_cpu, dev) if PLAN_AHEAD and moves is not None else None
+        masks = _net.row_masks(rollout.batch) if moves is not None and plans is None else None
 
         self._snapshot()
         self.model.train()
@@ -167,7 +194,9 @@ class FastPPOTrainer(PPOTrainer):
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH]
                 mb = batch.index(idx)
-                if moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
+                if plans is not None:
+                    mb.update(plans[minibatches])
+                elif moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
                     ic = perms_cpu[pass_no, start:start + MINIBATCH]
                     mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
                     mv_first = _net.pad_index(mv_first, mv_inv.shape[0], _net.pads(dev))
