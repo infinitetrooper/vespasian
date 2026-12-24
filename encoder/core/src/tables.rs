@@ -32,6 +32,9 @@ pub struct Tables {
     pub(crate) desc: HashMap<&'static str, HashMap<String, i64>>,
     /// every move entry's columns (or the error the Python encoder would raise when encoding it)
     pub(crate) moves: HashMap<String, Result<MoveCols, String>>,
+    /// every Mega Stone's key -> what it makes of each species (dictionary ID) that is not Mega (board.Ctx.is_stone,
+    /// mega_form): the Mega columns of a guessed item
+    pub(crate) stones: HashMap<String, HashMap<i64, MegaCols>>,
     /// local vocabularies: value -> index
     pub(crate) vocab_index: HashMap<&'static str, HashMap<&'static str, i64>>,
     /// (tensor, column) pairs whose column is a name ID (name hiding)
@@ -48,6 +51,16 @@ pub struct MoveCols {
     pub target: i64,
     /// (column of move_num, value) in board.py's order of assignment
     pub nums: Vec<(usize, f64)>,
+}
+
+/// The columns board.py's `mons` derives from a Mega form.
+#[derive(Clone, Debug)]
+pub struct MegaCols {
+    pub species: i64,
+    pub types: (i64, i64),
+    pub ability: i64,
+    pub ability_vec: i64,
+    pub base: [f64; 6],
 }
 
 fn hex(b: &[u8]) -> String {
@@ -334,6 +347,50 @@ impl Tables {
         self.vocab_index[vocab].get(s).copied().ok_or_else(|| format!("{:?} is not in the {} vocabulary", s, vocab))
     }
 
+    fn mega_cols(&self, f: &Value) -> R<MegaCols> {
+        let mut types = [0i64; 2];
+        for (i, x) in py::iter_items(py::idx(f, "types")?)?.iter().take(2).enumerate() {
+            types[i] = self.did_str("types", &py::toid(Some(x))?)?;
+        }
+        let ability = py::toid(Some(py::idx(f, "ability")?))?;
+        let mut base = [0.0; 6];
+        for (b, s) in base.iter_mut().zip(["hp", "atk", "def", "spa", "spd", "spe"]) {
+            *b = py::float_of(py::idx(py::idx(f, "baseStats")?, s)?)?;
+        }
+        Ok(MegaCols {
+            species: self.did_str("species", &py::toid(Some(py::idx(f, "species")?))?)?,
+            types: (types[0], types[1]),
+            ability: self.did_str("abilities", &ability)?,
+            ability_vec: self.desc_str("abilities", &ability)?,
+            base,
+        })
+    }
+
+    /// board.Ctx.mega_form for every stone and species: the form listed for the species' name, else for its base's.
+    fn stone_table(&self, cats: &Value) -> R<HashMap<String, HashMap<i64, MegaCols>>> {
+        let mut out = HashMap::new();
+        for item in py::iter_items(py::idx(py::idx(cats, "items")?, "entries")?)?.iter() {
+            if !py::opt_truthy(py::get(item, "megaStone")?) {
+                continue;
+            }
+            let mut forms = HashMap::new();
+            for f in py::iter_items(py::or_list(py::get(item, "mega_forms")?))?.iter() {
+                let from = s_of(py::idx(f, "from")?).ok_or("dictionary: a Mega form from no species")?;
+                forms.insert(from.to_string(), self.mega_cols(f)?);
+            }
+            let mut by_species = HashMap::new();
+            for s in py::iter_items(py::idx(py::idx(cats, "species")?, "entries")?)?.iter() {
+                let name = |k: &str| -> R<Option<&MegaCols>> { Ok(s_of(py::idx(s, k)?).and_then(|n| forms.get(n))) };
+                if let Some(f) = name("name")?.or(name("baseSpecies")?) {
+                    by_species.insert(i_of(py::idx(s, "n")?).ok_or("dictionary: an id that is not an int")?, f.clone());
+                }
+            }
+            let key = s_of(py::idx(item, "key")?).ok_or("dictionary: a key that is not a str")?;
+            out.insert(key.to_string(), by_species);
+        }
+        Ok(out)
+    }
+
     fn move_cols(&self, key: &str, e: &Value) -> R<MoveCols> {
         use crate::layout::{col, MOVE_NUM as MN};
         let id = self.did_str("moves", key)?;
@@ -523,6 +580,7 @@ impl Tables {
             ids,
             desc,
             moves: HashMap::new(),
+            stones: HashMap::new(),
             vocab_index,
             name_id_cols,
         };
@@ -541,6 +599,7 @@ impl Tables {
             moves.insert(key.clone(), tables.move_cols(key, e));
         }
         tables.moves = moves;
+        tables.stones = tables.stone_table(cats)?;
         Ok(tables)
     }
 }

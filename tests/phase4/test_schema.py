@@ -30,6 +30,8 @@ import pytest
 
 GROUPS = {"mon", "move", "field", "fact", "history", "option", "preview"}
 KINDS = {"cat", "num", "flag"}
+CONFIDENCES = {("mon", "item_known"), ("mon", "ability_known"), ("move", "move_known"), ("fact", "move_known"),
+               ("fact", "known")}
 SIDES = {"own", "opp", "both", "none"}
 # 4.11b: names that could carry the opponent's spread (nature, Stat Points, IVs, exact stats, max HP)
 SPREAD_NAME = re.compile(r"(nature|stat_?points?|(^|_)evs?($|_)|(^|_)ivs?($|_)|spread|(^|_)stat_(hp|atk|def|spa|spd|spe)|maxhp|max_hp)")
@@ -124,7 +126,9 @@ def test_every_opponent_detail_has_a_marker(sch):
             continue
         m = f.get("marker")
         mf = by_name.get((f["group"], m)) if m else None
-        if not mf or mf["kind"] != "flag" or mf["opp_detail"]:
+        # schema version 2: item, ability, move and fact markers are confidences from 0 (unknown) to 1 (known)
+        conf = mf and mf["kind"] == "num" and mf["range"] == [0, 1] and (f["group"], m) in CONFIDENCES
+        if not mf or not (mf["kind"] == "flag" or conf) or mf["opp_detail"]:
             missing.append(f"{f['group']}.{f['name']}")
     assert missing == [], f"opponent details without a known/unknown marker: {missing}"
 

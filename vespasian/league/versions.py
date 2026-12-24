@@ -14,7 +14,9 @@
     read_meta(path) -> meta
     load_version(path) -> (model, meta)   VersionMismatch (a ValueError) naming the file, the field, the stored value
         and this build's value when a MUST_MATCH field differs, before any weight is used; the model comes back on
-        the CPU in eval mode
+        the CPU in eval mode. model.open_only is True when the version carries an older schema version's stamp that is
+        in encoder.schema.OPEN_COMPATIBLE (V1's: open-sheet inputs are the same bytes, closed ones are not): it may
+        play open-sheet games only. Saved again, such a model keeps its stamp. False for this build's own stamp
     load_optimizer_state(path) -> dict | None
     optim_path(path) -> Path of the optimiser state beside a version file
 """
@@ -64,6 +66,19 @@ def _expected() -> dict:
             "model_config.kind": model_api.KIND}
 
 
+def _open_only(stamp) -> bool:
+    from vespasian.encoder.schema import OPEN_COMPATIBLE
+
+    return isinstance(stamp, str) and stamp != model_api.schema_stamp()["schema_version"] and stamp in OPEN_COMPATIBLE
+
+
+def mark(model, meta: dict):
+    """Sets model.open_only from the stamp its file carries (load_version and export.load_model_file)."""
+    model.open_only = _open_only(meta["schema_version"])
+    model._open_stamp = meta["schema_version"] if model.open_only else None
+    return model
+
+
 def _stored(meta: dict, field: str):
     if field == "model_config.kind":
         cfg = meta.get("model_config")
@@ -85,7 +100,7 @@ def save_version(path, model, *, version: int, training_step: int, optimizer_sta
     stamp = model_api.schema_stamp()
     meta = {
         "version": int(version),
-        "schema_version": stamp["schema_version"],
+        "schema_version": getattr(model, "_open_stamp", None) or stamp["schema_version"],
         "dictionary_sha256": stamp["dictionary_sha256"],
         "description_sha256": stamp["description_sha256"],
         "model_config": model_api.config_of(model),
@@ -122,7 +137,7 @@ def check_meta(meta: dict, name: str) -> None:
     exp = _expected()
     for field in MUST_MATCH:
         got = _stored(meta, field)
-        if got != exp[field]:
+        if got != exp[field] and not (field == "schema_version" and _open_only(got)):
             raise VersionMismatch(
                 f"{name}: stored version's {field} is {got!r} but this build expects {exp[field]!r}; it was made "
                 f"for other inputs, another simulator or another model and is refused rather than played wrongly")
@@ -136,6 +151,7 @@ def load_version(path):
     guard.assert_finite(raw["weights"], f"version {path.name} weights")
     model = model_api.build(meta["model_config"], seed=0)
     model.load_state_dict(raw["weights"])
+    mark(model, meta)
     model.eval()
     return model, meta
 
@@ -149,7 +165,7 @@ def load_optimizer_state(path):
 
 
 __all__ = ["FORMAT", "META_FIELDS", "MUST_MATCH", "VersionMismatch", "save_version", "read_meta", "load_version",
-           "load_optimizer_state", "optim_path", "check_meta"]
+           "load_optimizer_state", "optim_path", "check_meta", "mark"]
 
 
 # ---------------------------------------------------------------------------------------------- verify jobs (6.4a-c)
