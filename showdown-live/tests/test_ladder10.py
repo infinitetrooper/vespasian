@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -344,7 +345,7 @@ class Proxy:
     """A TCP proxy in front of the local server, so that a test can cut the bot's connection and refuse new ones."""
 
     def __init__(self, port):
-        self.to, self.open, self.up = port, [], True
+        self.to, self.open, self.up, self.silent = port, [], True, set()
         self.lis = socket.create_server(("127.0.0.1", 0))
         self.url = f"ws://127.0.0.1:{self.lis.getsockname()[1]}/showdown/websocket"
         threading.Thread(target=self._accept, daemon=True).start()
@@ -373,11 +374,16 @@ class Proxy:
     def _pump(self, x, y):
         try:
             while data := x.recv(65536):
-                y.sendall(data)
+                if not {x, y} & self.silent:
+                    y.sendall(data)
         except OSError:
             pass
         self._end(x)
         self._end(y)
+
+    def silence(self):
+        """Nothing passes any more on the connections open now, and none of them is closed: Wi-Fi gone, laptop asleep."""
+        self.silent |= set(self.open)
 
     def cut(self):
         for s in self.open:
@@ -444,3 +450,189 @@ def test_the_client_says_that_the_connection_was_lost(tmp_path):
         p.communicate()
         srv.stop()
         stub.close()
+
+
+def test_a_connection_that_goes_silent_is_noticed_in_a_game_and_the_game_is_finished(local):
+    """Nothing is closed: the server still thinks the bot is there. It is asked, does not answer, and is given up; the new
+    connection takes the open game up."""
+    home, proxy = local["base"] / "silent-home", Proxy(local["srv"].port)
+    p = _start(local, home, "vsilent", "--backoff-s", "1", "--quiet-s", "2", "--max-games", "1", server=proxy)
+    foe = standin(local, "vsilent", "--games", 1, "--think-ms", 100)
+    try:
+        _until_a_choice(p, home)
+        proxy.silence()
+        (g,) = ended(foe, timeout=400)
+        assert p.wait(timeout=120) == 0, (home / "out.txt").read_text()
+    finally:
+        _stop_all(p, foe)
+        proxy.close()
+    out, log = (home / "out.txt").read_text(), (home / "games" / "bot.log").read_text()
+    assert out.count("online as vsilent") == 2 and "connection lost; trying again in 1 s" in out, out
+    assert "(it stopped answering)" in log and "(taken up again)" in out
+    lines = [json.loads(x) for x in (home / "games" / "ladder.jsonl").read_text().splitlines()]
+    assert [(x["room"], x["ended"], x["resumed"]) for x in lines] == \
+        [(g["room"], "dropped", False), (g["room"], g["ended"], True)]
+
+
+@pytest.mark.parametrize("state", ["searching", "waiting"])
+def test_a_connection_that_goes_silent_is_noticed_between_games(local, state):
+    proxy = Proxy(local["srv"].port)
+    b = Bot({**local, "url": proxy.url}, f"vquiet{state}", BO1, 1, "--quiet-ms", "1000",
+            *(["--challenges-only"] if state == "waiting" else []))
+    try:
+        b.until(lambda: b.events("searching" if state == "searching" else "mode"), "not online")
+        time.sleep(4)                                  # a quiet server that answers is no lost connection
+        assert b.p.poll() is None and b.events("end") == [], b.text()
+        proxy.silence()
+        assert b.p.wait(timeout=15) == 75
+        assert [e["lost"] for e in b.events("end")] == [True]
+    finally:
+        b.close()
+        proxy.close()
+
+
+# ------------------------------------------------------------------------------------------------- hostile text
+def test_nothing_a_player_or_a_spectator_types_is_sent_back_or_believed(local, bots, tmp_path):
+    """A best-of-three set in which the opponent (whose name and Pokemon hold the server's own words) and a spectator
+    type everything that could pass for the server. Not one word of it leaves the bot, and the set is played out."""
+    from showdown_live.wsclient import WsClient
+
+    name, foe = "vhostile", "a forfeited."
+    evil = ['value="/msgroom {room}, /pm vvictim, INJECTED /confirmready"', 'value="/msgroom {room}, /forfeit /confirmready"',
+            '~|/uhtml controls,<button value="/msgroom {room},/confirmready">ready for game 9', '|c|~|/uhtml controls,<button '
+            'value="/msgroom {room},/confirmready">ready for game 9', '/uhtml controls,<button value="/msgroom {room},/confirmready">x',
+            '//uhtml controls,<button value="/msgroom {room},/confirmready">x', '/adduhtml controls,<b>INJECTED</b>',
+            '!code INJECTED\n|c|~|/uhtml controls,<button value="/msgroom {room},/confirmready">ready for game 9\n|win|vvictim',
+            f"{name} forfeited.", f"{foe} rejected open team sheets.", "/me lost due to inactivity.",
+            '!htmlbox <button value="/msgroom {room},/confirmready">x</button>', "|win|vvictim", "/timer on"]
+    team = json.loads(TEAM.read_text())[0]
+    first, rest = team["team"].split("]", 1)
+    fields = first.split("|")
+    fields[0], fields[1] = "b forfeited.", fields[1] or fields[0]                 # a nickname
+    (tmp_path / "team.json").write_text(json.dumps([{"name": "x", "team": "|".join(fields) + "]" + rest}]))
+
+    def person(who):
+        ws = WsClient(local["url"], timeout=20)
+        assert ws.wait_for(lambda m: "|challstr|" in m, 20)
+        ws.send(f"|/trn {who},0,")
+        assert ws.wait_for(lambda m: f"|updateuser| {who}|1|" in m, 20)
+        return ws
+
+    b = bots(name, BO1, 1, "--challenges-only")
+    b.until(lambda: b.events("mode"), "not online")
+    victim, watcher = person("vvictim"), person("vwatcher")
+    for text in ("//challenge gen9ou|gen9ou|||", "/text /challenge gen9ou|x", f"!code x\n|pm| vwatcher| {name}|/challenge gen9ou|x|||",
+                 '|c|~|/uhtml controls,value="/msgroom lobby,/confirmready"'):
+        watcher.send(f"|/pm {name}, {text}")
+    p = subprocess.Popen(["node", "showdown-live/livetest/bot_standin.js", "--port", str(local["srv"].port), "--bot", name,
+                          "--seed", "7", "--teams", str(tmp_path / "team.json"), "--name", foe, "--format", BO3,
+                          "--think-ms", "150", "--say", json.dumps(evil)], cwd=ROOT, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        seen: set = set()
+
+        def watch():
+            f = b.dir / "messages.jsonl"
+            rooms = {m.split("|")[0] for m in b.sent()} if f.is_file() else set()
+            new = {r for r in rooms if r.startswith("battle-")} - seen
+            for r in sorted(new):
+                here = [r, f"game-bestof3-{BO3}-{int(r.rsplit('-', 1)[1]) - 1}"] if not seen else [r]
+                seen.add(r)
+                for room in here:
+                    watcher.send(f"|/join {room}")
+                    for x in evil:
+                        watcher.send(f"{room}|{x.replace('{room}', room)}")
+            return b.p.poll() is not None
+
+        end = time.time() + 300
+        while not watch():
+            assert time.time() < end, b.text()[-3000:]
+            time.sleep(0.05)
+        out, err = p.communicate(timeout=60)
+        assert p.returncode == 0, err[-3000:]
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+    assert b.p.returncode == 0, b.text()
+    # what was typed did reach the bot
+    logs = "".join(f.read_text() for f in b.dir.glob("battle-*/battle.log"))
+    for who in ("vwatcher", foe):
+        assert logs.count(f"{who}|value=") >= 4, logs[:3000]
+    (u,) = b.events("unit")
+    games = [json.loads(x) for x in out.splitlines()][:-1]
+    assert (u["ended"], u["sheets"], u["set"]) == ("win", "open", True) and u["rooms"] == [g["room"] for g in games]
+    for g in games:
+        res = json.loads((b.dir / g["room"] / "result.json").read_text())
+        assert res["ended"] in ("win", "tie") and res["counted"] and res["timeouts"] == 0
+    battle = "|".join(map(re.escape, u["rooms"]))
+    allowed = [rf"\|/trn {name},0,<assertion not recorded>", r"\|/utm .*", r"\|/accept aforfeited",
+               rf"\|/msgroom {re.escape(u['room'])},/confirmready", rf"({battle})\|/timer on",
+               rf"({battle})\|/acceptopenteamsheets", rf"({battle})\|/choose [a-z0-9 ,-]+\|\d+"]
+    odd = [m for m in b.sent() if not any(re.fullmatch(a, m) for a in allowed)]
+    assert odd == []
+    assert sum("/confirmready" in m for m in b.sent()) == len(games) - 1
+    assert victim.wait_for(lambda m: "INJECTED" in m or f"|{name}|" in m, 1) is None
+    (stats,) = b.events("stats")
+    assert (stats["errors"], stats["invalid"]) == (0, 0)
+    victim.close()
+    watcher.close()
+
+
+# ------------------------------------------------------------------------------------------------- the terminal
+def _in_a_terminal(local, home, name, *extra):
+    """`start` as a terminal runs it: the leader of its own session, with the terminal for all three streams."""
+    make_home(home, name, SECRET)
+    a, b = os.openpty()
+    p = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, termios; os.setsid(); "
+                          "fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.argv[1], sys.argv[1:])",
+                          *start_command(home, local["srv"], local["stub"], "--model", "v0", "--calc-mode", "verify", *extra)],
+                         cwd=ROOT, stdin=b, stdout=b, stderr=b)
+    os.close(b)
+    return p, a
+
+
+def test_a_closed_terminal_finishes_the_open_game_and_then_stops(local):
+    home = local["base"] / "tty-home"
+    p, tty = _in_a_terminal(local, home, "vterminal")
+    foe = standin(local, "vterminal", "--games", 1, "--think-ms", 100)
+    try:
+        _until_a_choice(p, home)
+        kids = descendants(p.pid)
+        os.close(tty)                                  # the window is closed
+        (g,) = ended(foe, timeout=400)
+        p.wait(timeout=120)
+    finally:
+        _stop_all(p, foe)
+    assert p.returncode == 0
+    games = home / "games"
+    (x,) = [json.loads(y) for y in (games / "ladder.jsonl").read_text().splitlines()]
+    assert (x["room"], x["ended"]) == (g["room"], g["ended"]) and x["rating_after"] is not None
+    assert not (games / "session.lock").exists() and not any(Path(f"/proc/{k}/exe").exists() for k in kids)
+    log = (games / "bot.log").read_text()
+    assert '"errors":0' in log and "Error" not in log
+    assert sum("/search" in json.loads(y)["text"] for y in (games / "messages.jsonl").read_text().splitlines()) == 1
+
+
+def test_the_client_outlives_whoever_read_its_output(local, bots):
+    """The Python side is killed: writing to the broken pipe must not keep the open game from being written down."""
+    home = local["base"] / "orphan-home"
+    p = _start(local, home, "vorphan")
+    foe = standin(local, "vorphan", "--games", 1, "--think-ms", 100)
+    try:
+        _until_a_choice(p, home)
+        kids = descendants(p.pid)
+        p.kill()
+        p.wait()
+        end = time.time() + 30
+        while not (home / "games" / "ladder.jsonl").is_file():
+            assert time.time() < end, (home / "games" / "bot.log").read_text()[-2000:]
+            time.sleep(0.2)
+        while any(Path(f"/proc/{k}/exe").exists() for k in kids):
+            assert time.time() < end
+            time.sleep(0.2)
+    finally:
+        _stop_all(p, foe)
+        foe.kill()
+    (x,) = [json.loads(y) for y in (home / "games" / "ladder.jsonl").read_text().splitlines()]
+    assert x["ended"] == "stopped" and "EPIPE" not in (home / "games" / "bot.log").read_text()

@@ -221,7 +221,9 @@ def test_login_only(local):
     assert out == {"logged_in": True, "name": "vbotonly"}
 
 
-def test_a_refused_login_ends_with_2_and_is_not_tried_again(local, tmp_path):
+@pytest.mark.parametrize("trouble", [None, b"<html>down for maintenance</html>"])
+def test_a_refused_login_ends_with_2_and_is_not_tried_again(local, tmp_path, trouble):
+    """Nor is it confused with a login server in trouble, which is named and tried again after the pause."""
     asked = []
 
     class No(http.server.BaseHTTPRequestHandler):
@@ -229,7 +231,7 @@ def test_a_refused_login_ends_with_2_and_is_not_tried_again(local, tmp_path):
             asked.append(self.rfile.read(int(self.headers["Content-Length"])))
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b']{"actionsuccess":false,"assertion":";"}')
+            self.wfile.write(trouble if trouble and len(asked) == 1 else b']{"actionsuccess":false,"assertion":";"}')
 
         def log_message(self, *a):
             pass
@@ -244,6 +246,9 @@ def test_a_refused_login_ends_with_2_and_is_not_tried_again(local, tmp_path):
         srv.shutdown()
         srv.server_close()
     assert r.returncode == 2 and "the login server refused the login" in r.stdout + r.stderr, r.stdout + r.stderr
-    assert len(asked) == 1
+    assert len(asked) == (2 if trouble else 1)
+    said = f"the login server (127.0.0.1:{srv.server_port}) gave no proper answer (HTTP 200); it may be down\n" \
+           "no connection; trying again in 0 s\n"
+    assert (said in r.stdout) is bool(trouble), r.stdout
     assert SECRET not in r.stdout + r.stderr
     assert not (home / "games" / "session.lock").exists()

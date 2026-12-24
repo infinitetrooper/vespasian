@@ -114,6 +114,20 @@ def test_a_game_dropped_under_one_model_and_finished_under_another_counts_once(t
     assert m["V6 (V6abcdef0123)"]["rated"]["bo1"]["closed"]["won"] == 1
 
 
+def test_a_game_finished_by_another_model_is_marked_where_it_counts(tmp_path):
+    from showdown_live.results import format_by_model
+
+    by = {"resumed_by": {"model": "V6", "model_sha": "x"}}
+    _lines(tmp_path / "ladder.jsonl", _rated("a", "V5", None, ended="dropped", before=None, after=None),
+           {**_rated("a", "V5", None, ended="dropped", resumed=True, before=None, after=None), **by},
+           {**_rated("a", "V5", True, resumed=True), **by}, _rated("b", "V5", True))
+    _lines(tmp_path / "results.jsonl", {**_played("a", "V5", True, rated=True), **by}, {**_played("c", "V5", True), **by})
+    text = "\n".join(format_by_model(tmp_path))
+    assert "V6" not in text and "Rated bo1: 2 games, 2 won" in text
+    assert "rating 1000 -> 1010; finished by another model 1\n" in text
+    assert "Challenges: 1 game, 1 won, 0 lost (100%); open sheets 1; finished by another model 1\n" in text
+
+
 def test_a_game_in_a_second_folder_is_not_called_uncounted(tmp_path):
     for d in ("a", "a-r2"):
         (tmp_path / d).mkdir()
