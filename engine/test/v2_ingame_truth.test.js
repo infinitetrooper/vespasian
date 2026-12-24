@@ -9,6 +9,7 @@ const {Game} = require('../src/game');
 const {Rng} = require('../src/rng');
 const odds = require('../src/calc/odds');
 const {InGameNarrowing} = require('../src/calc/ingame');
+const {Watcher, Tally, TRANSFORMED} = require('../src/harness/calc_narrow');
 const P = require('../src/harness/closed_play');
 
 const kit = P.setup(), table = kit.table;
@@ -57,4 +58,28 @@ test('no observation of a transformed Pokemon, and none that rules the true spre
 	assert.ok(r.turnsTransformed > 200 && r.observations > 3000, JSON.stringify(r));
 	assert.deepEqual(r.ruledOut, []);
 	assert.equal(r.transformed, 0);
+});
+
+test("the narrowing harness (Phase 3's check 3.11) follows the same rule: the same buckets, no true spread ruled out", () => {
+	const teams = P.packTeams(), withCopies = teams.filter(t => t.some(copies)), rng = new Rng(8703);
+	const pick = list => list[rng.int(list.length)];
+	const t = new Tally();
+	let compared = 0;
+	for (let g = 0; g < 60; g++) {
+		const game = new Game({gameId: `w${g}`, seed: rng.u32(), teams: {p1: pick(withCopies), p2: pick(teams)}});
+		const w = new Watcher(game, {calc: kit.calc, table, checks: false, refCheck: false, tally: t});
+		const ing = new InGameNarrowing(game, {calc: kit.calc, table});
+		while (!game.ended) {
+			const side = game.waiting()[0], list = game.legal(side).actions;
+			game.choose(side, list[rng.int(list.length)].choice);
+			for (const v of ['p1', 'p2']) for (const k of ing.narrow[v].sets.keys()) {
+				assert.deepEqual(w.narrow[v].remaining(k), ing.narrow[v].remaining(k), `game ${g} turn ${game.battle.turn} ${v} ${k}`);
+				compared++;
+			}
+		}
+	}
+	assert.equal(t.errors, 0, JSON.stringify(t.errorExamples));
+	assert.equal(t.truthRuledOut, 0, JSON.stringify(t.examples.truthRuledOut));
+	assert.ok(compared > 2000 && t.truthChecked > 1000, `${compared} ${t.truthChecked}`);
+	assert.ok(t.hitSkipped[TRANSFORMED] > 50 && t.orderSkippedCopied > 20, JSON.stringify([t.hitSkipped, t.orderSkippedCopied]));
 });

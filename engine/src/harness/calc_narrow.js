@@ -22,6 +22,8 @@
 //         Encore re-queues its action). The speeds come from the speed
 //         interface (engine/src/calc/speedsource.js CalcSpeedSource: the speed unit's port, U9, from the viewer's
 //         own view); the reference (ReferenceSpeedSource, Showdown's own queue keys on a copy) only checks it.
+// Neither is made when one of the two Pokémon is transformed at the action's start (MD V2; the rule of calc/ingame.js):
+// it has the stats of the one it copied, not those of its own spread. Counted: hitSkipped[TRANSFORMED], orderSkippedCopied.
 // Checks, at every observation (both seats):
 //   3.11a truthRuledOut   the true spread is a listed spread of the row and its bucket was ruled out
 //   3.11b unusual         the true spread is not listed (C17): the guaranteed range contains Showdown's values
@@ -117,6 +119,12 @@ function parseShown(hp) {
 
 /** hitSkipped's name for a hit whose HP line may not be the first hit's (_hits) */
 const SUBSTITUTE_FIRST = 'a Substitute took an earlier hit of the move';
+/** hitSkipped's name for a hit by or on a transformed Pokémon */
+const TRANSFORMED = 'one of the two was transformed';
+const copied = (input, slots) => slots.some(slot => {
+	const m = odds.slotMonOf(input, slot);
+	return !!m && m.transformed;
+});
 
 function parseExact(hp) {
 	if (/^0( |$)/.test(hp)) return 0;
@@ -506,6 +514,7 @@ class Watcher {
 		const truthText = spreadText(o.H.set);
 		const row = n.rowOf(o.hiddenIndex);
 		if (!row) return;
+		if (copied(o.input, [o.hSlot, o.mSlot])) { this.t.orderSkippedCopied++; return; }
 		const guess = stats => ({slot: o.hSlot, side: o.H.side.id, index: o.hiddenIndex, stats});
 		const slots = [o.hSlot, o.mSlot];
 		// the reference's keys (Showdown's own queue keys on a copy with the guess set; TEST ONLY)
@@ -648,6 +657,10 @@ class Watcher {
 		const row = n.rowOf(k);
 		const before = n.remaining(k);
 		if (!row) { this.t.noRow++; return; }
+		if (copied(input, [pend.aSlot, tSlot])) {
+			this.t.hitSkipped[TRANSFORMED] = (this.t.hitSkipped[TRANSFORMED] || 0) + 1;
+			return;
+		}
 		// the pair's odds with the remaining set before the observation (3.10b, 3.16a, 3.11f)
 		let pairBefore = null;
 		if (this.checks && this.mode === 'calc') pairBefore = odds.pairOdds(this.calc, input, request, {table: this.table, remaining: before});
@@ -921,6 +934,7 @@ class Watcher {
 class Tally {
 	constructor() {
 		this.observations = 0; this.hits = 0; this.orders = 0; this.orderSkipped = 0; this.orderExcluded = 0;
+		this.orderSkippedCopied = 0;
 		this.truthChecked = 0; this.truthRuledOut = 0; this.unusualObservations = 0; this.noRow = 0;
 		// hits whose hidden Pokémon was a disguised Illusion user at the action's start: narrowed as the Pokémon shown,
 		// left out of the truth check; shownTruthRuledOut: the shown Pokémon's own true spread ruled out (information).
@@ -967,7 +981,7 @@ function summarize(t, games, extra = {}) {
 	const turns = Object.fromEntries(Object.entries(t.turns).map(([k, v]) => [k, v.sum / v.n]));
 	const out = {
 		games, observations: t.observations, hits: t.hits, orders: t.orders,
-		orderSkipped: t.orderSkipped, orderExcluded: t.orderExcluded, hitSkipped: t.hitSkipped, noRow: t.noRow,
+		orderSkipped: t.orderSkipped, orderSkippedCopied: t.orderSkippedCopied, orderExcluded: t.orderExcluded, hitSkipped: t.hitSkipped, noRow: t.noRow,
 		truthChecked: t.truthChecked, truthRuledOut: t.truthRuledOut, unusualObservations: t.unusualObservations,
 		illusionHits: t.illusionHits,
 		unusual: t.unusual, resets: t.resets,
@@ -1239,7 +1253,7 @@ function viewPairs({pairs, seed, calculator = 'verify', maxTurns = 12, plant = n
 }
 
 module.exports = {TOPICS, run, runNamed, viewPairs, makeNarrowingScenario, playScenario, scenarioPath, referenceKept,
-	RefCases, parseAction, Watcher, Tally};
+	RefCases, parseAction, Watcher, Tally, TRANSFORMED};
 
 if (require.main === module) {
 	const args = Object.fromEntries(process.argv.slice(2).reduce((acc, x, i, all) => {

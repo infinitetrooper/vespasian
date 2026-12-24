@@ -604,6 +604,12 @@ class ProtocolState {
 		return {species: toID(set.species), item: m.shItem, ability: m.shAbility, moves: m.shMoves.slice(), ruledOut: m.ruledOut.slice()};
 	}
 
+	/** Entry k's Pokémon is `m` from here on (of two under one name): what the lines have shown of the entry is what they showed of it. */
+	_stands(sd, k, m) {
+		sd.mons.set(k, m);
+		this.shownVersion++;
+	}
+
 	/** What is known of the opponent's entry k as it is now: {item, ability}, null while hidden. */
 	now(k) {
 		const m = this.sides[this.foe].mons.get(k);
@@ -953,7 +959,7 @@ class ProtocolState {
 		if (sd.fallenAs && sd.fallenAs.pos === id.pos && sd.active[id.pos] === null) sd.fallenAs.m.status = '';
 		if (sd.shadow) {
 			// one of two under one name leaves: the other is the Pokémon of that name
-			if (sd.shadow.pos !== id.pos && sd.mons.get(sd.shadow.m.k) === old) sd.mons.set(sd.shadow.m.k, sd.shadow.m);
+			if (sd.shadow.pos !== id.pos && sd.mons.get(sd.shadow.m.k) === old) this._stands(sd, sd.shadow.m.k, sd.shadow.m);
 			if (sd.shadow.pos === id.pos || sd.mons.get(sd.shadow.m.k) === sd.shadow.m) sd.shadow = null;
 		}
 		let k = this._sheetIndex(sd, id.name, p[3]);
@@ -982,6 +988,7 @@ class ProtocolState {
 			const first = m;
 			m = this._newMon(sd, k);
 			Object.assign(m, snapshotMon(first.preSwitch), {name: first.name, shownName: first.shownName});
+			this.shownVersion++; // (the newcomer has another record than the first)
 			sd.names.set(m.shownName, k);
 		}
 		if (!m) m = this._newMon(sd, k);
@@ -1164,10 +1171,10 @@ class ProtocolState {
 			this._moveShown(sd, prev, m, id.pos);
 			if (sd.shadow) {
 				// of two under one name this one was the Illusion user: the other is the real one
-				if (sd.shadow.m !== prev) sd.mons.set(prev.k, sd.shadow.m);
+				if (sd.shadow.m !== prev) this._stands(sd, prev.k, sd.shadow.m);
 				sd.shadow = null;
 			} else if (sd.fallenAs && sd.fallenAs.k === prev.k) {
-				sd.mons.set(prev.k, sd.fallenAs.m); // the one that fainted under that name was the real one
+				this._stands(sd, prev.k, sd.fallenAs.m); // the one that fainted under that name was the real one
 				sd.fallenAs = null;
 			}
 		}
@@ -1286,11 +1293,11 @@ class ProtocolState {
 		const other = id.pos === null || sd.own || sd.active[1 - id.pos] !== m.k ? null : this._at(sd, 1 - id.pos);
 		if (other && other !== m && other.onField) {
 			if (this.direct.hit(id.side + SLOTS[id.pos]) && this._isTheIllusion(sd, other, 1 - id.pos)) {
-				sd.mons.set(m.k, m);
+				this._stands(sd, m.k, m);
 				sd.shadow = null;
 				return;
 			}
-			sd.mons.set(m.k, other);
+			this._stands(sd, m.k, other);
 			sd.shadow = null;
 			sd.active[id.pos] = null;
 			sd.fallenAs = {k: m.k, m, pos: id.pos};

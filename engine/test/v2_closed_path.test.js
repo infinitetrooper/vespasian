@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const {Dex} = require('pokemon-showdown');
 const {Game} = require('../src/game');
 const {Rng} = require('../src/rng');
+const {BotPlayer} = require('../src/bot/pipeline');
+const {believeTeam} = require('../src/belief');
 const P = require('../src/harness/closed_play');
 const L = require('../src/harness/legal_teams');
 const H = require('../src/harness/bot_inputs');
@@ -149,6 +151,60 @@ test('what the lines have shown is true, the observation agrees with it, and obs
 		});
 	}
 	assert.ok(seen > 1000);
+});
+
+/** Every belief must hold what the lines have shown by now, and no Pokémon more than its 4 moves. */
+function holdsWhatIsShown(seat, d) {
+	const {state, beliefs, setOdds} = seat.bot;
+	const entries = state.sides[state.foe].sheet.map((_, k) => state.shown(k));
+	assert.deepEqual(beliefs.now(), believeTeam(setOdds, entries), 'the beliefs are those of the lines read so far');
+	if (d.n <= 1) return;
+	for (const m of d.obs4.opp) assert.ok(m.moves.length + m.belief.moves.length <= 4, `${m.name}: ${JSON.stringify([m.moves, m.belief.moves])}`);
+}
+
+test('a disguised Zoroark beside the Pokémon it copies: the beliefs follow when one of the two leaves', () => {
+	const {seed, teams, choices} = require('./fixtures/v2-illusion-twins.json');
+	const game = new Game({gameId: 'twins', seed, teams});
+	const seats = {p1: new P.Seat(kit, game, 'p1'), p2: new P.Seat(kit, game, 'p2')};
+	for (const [side, choice] of choices) {
+		holdsWhatIsShown(seats[side], seats[side].look());
+		assert.ok(seats[side].choose(choice).ok);
+	}
+	const d = seats.p1.look();
+	holdsWhatIsShown(seats.p1, d);
+	assert.ok(d.block && d.obs4.opp.some(m => m.name === 'Heatran' && m.moves.length === 1));
+});
+
+test('many games against an Illusion user: the beliefs are never behind the lines', () => {
+	const rng = new Rng(31), teams = P.packTeams();
+	const users = teams.filter(t => t.some(s => id(s.ability) === 'illusion'));
+	assert.ok(users.length > 10);
+	for (let g = 0; g < 60; g++) {
+		const game = new Game({gameId: 'illusion', seed: rng.u32(), teams: {p1: teams[rng.int(teams.length)], p2: users[rng.int(users.length)]}});
+		const seat = new P.Seat(kit, game, 'p1');
+		while (!game.ended) {
+			const side = game.waiting()[0];
+			if (side === 'p1') {
+				const d = seat.look();
+				holdsWhatIsShown(seat, d);
+				seat.choose(d.legal[rng.int(d.legal.length)]);
+				continue;
+			}
+			const legal = game.legal(side).actions;
+			game.choose(side, legal[rng.int(legal.length)].choice);
+		}
+	}
+});
+
+test('guessed moves fill only the slots that the shown ones leave free', () => {
+	const moves = n => Array.from({length: n}, (_, i) => ({id: `shown${i}`}));
+	for (let shown = 0; shown <= 4; shown++) {
+		const bot = Object.assign(Object.create(BotPlayer.prototype), {state: {now: () => ({ability: null})},
+			beliefs: {forObserver: () => ({item: 'x', itemP: 0.5, ability: 'y', abilityP: 0.5, moves: ['a', 'b', 'c', 'd'].map(m => ({id: m, p: 0.5}))})}});
+		const obs = {opp: [{sheet: 0, item: null, ability: null, moves: moves(shown)}]};
+		bot._beliefsInto(obs);
+		assert.deepEqual(obs.opp[0].belief.moves.map(m => m.id), ['a', 'b', 'c', 'd'].slice(0, 4 - shown));
+	}
 });
 
 test('the same lines give the same blocks', () => {

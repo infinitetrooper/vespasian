@@ -363,10 +363,14 @@ def test_a_v1_version_loads_for_open_sheets_only(tmp_path):
     model, meta = versions.load_version(_stored(tmp_path))
     assert model.open_only is False and meta["schema_version"] == now
     assert model_api.build(model_api.tiny_config(), 0).open_only is False
+    from tests.v2.test_benchmark import v2_settings
     from vespasian.league import export
 
-    for schema, only in (("v1", True), (None, False)):                  # a published model file the same
-        export.export_version(tmp_path / f"{schema}.pt", tmp_path / f"{schema}.safetensors")
+    with pytest.raises(export.ModelFileError, match="no input_profile"):   # schema 2 without its settings
+        export.export_version(tmp_path / "None.pt", tmp_path / "None.safetensors")
+    # a published model file the same (V1's needs no settings; any other model's says which odds it reads)
+    for schema, only, settings in (("v1", True, None), (None, False, v2_settings())):
+        export.export_version(tmp_path / f"{schema}.pt", tmp_path / f"{schema}.safetensors", settings)
         assert export.load_model_file(tmp_path / f"{schema}.safetensors")[0].open_only is only
     versions.save_version(tmp_path / "again.pt", versions.load_version(tmp_path / "v1.pt")[0], version=1, training_step=1)
     model, meta = versions.load_version(tmp_path / "again.pt")          # saved again, it does not lose the mark
