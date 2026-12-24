@@ -920,6 +920,7 @@ class League:
             ],
         }
         if self.cfg.sheets is not None:
+            info["next_steps"].pop()                           # it advises a closed-sheet run
             info["sheets"] = [{"version": r["version"], **{b: mix_rules.rates(y["slices"])
                                                           for b, y in r["yardstick_detail"].items()}} for r in self.records]
         return summary.write(self.run_dir, info)

@@ -3,7 +3,8 @@
     run(games, seed, rules="open", team_source="legal", *, processes=2, chunk=CHUNK, log=None) -> report
         Two models with random weights play every game, each game with two new teams. team_source: "legal" (the team
         builder's random legal teams, checked by Showdown's validator) or "pack:PATH" (a team pack, docs/v2-plan.md 2.2).
-        rules: "open" or "closed" sheets.
+        rules: "open" or "closed" sheets. With a pack that has its odds beside it both models get MD V2's inputs (closed
+        games: the believed sets); otherwise V1's.
         report = {"games", "finished", "unplayable", "discarded", "tainted", "other_teams", "reasons", "causes",
                   "failures", "decisions", "mean_turns", "seconds", ...}
           unplayable  games the engine crashed in every time they were tried
@@ -79,6 +80,17 @@ def pack_teams(count: int, seed: int, chunk: int, source: str) -> list[str]:
     return [teams[s] for s in seeds]
 
 
+def profile_of(source: str) -> dict | None:
+    """The inputs an MD V2 model has with this pack: the odds beside it, believed sets in closed games. None (V1's inputs)
+    for legal teams, or a pack whose odds are not built yet."""
+    if source == "legal":
+        return None
+    files = {k: str((ROOT / source[5:]).with_name(f"{k}.json.gz")) for k in ("buckets", "sets")}
+    if not all(Path(f).is_file() for f in files.values()):
+        return None
+    return {"name": "pack", **files, "buckets_sha256": None, "sets_sha256": None, "closed": "believed"}
+
+
 def causes_of(lines) -> tuple[dict, dict]:
     """({the bridge's game id: [what was said of it]}, {game id: its last record}) from the workers' stderr."""
     said, records = {}, {}
@@ -103,7 +115,7 @@ def play_chunk(job: dict) -> dict:
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
     from vespasian.league import model_api
-    from vespasian.league.play import ForwardCounter
+    from vespasian.league.play import ForwardCounter, bridge_profiles
     from vespasian.teambuilder.judge import one_thread
 
     seed, chunk, count, rules, source = (job[k] for k in ("seed", "chunk", "count", "rules", "source"))
@@ -130,6 +142,7 @@ def play_chunk(job: dict) -> dict:
                     model_api.play_encoder(), ForwardCounter(), record=True)
     options = model_api.bridge_options()
     options["encoder"]["rules"] = rules
+    options.update(bridge_profiles(profile_of(source)))
     cfg = run_config(seed=seed)
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory() as logs:
@@ -186,7 +199,9 @@ def run(games: int, seed: int, rules: str = "open", team_source: str = "legal", 
                 log(json.dumps({"games": total["games"], "of": games, "reasons": dict(reasons),
                                 "games_with_a_cause": len(failures), "seconds": round(time.monotonic() - t0)}))
     finished = sum(n for k, n in reasons.items() if k in FINISHED)
-    return {"games": games, "seed": seed, "rules": rules, "team_source": team_source, "finished": finished,
+    return {"games": games, "seed": seed, "rules": rules, "team_source": team_source,
+            "inputs": "V1's" if profile_of(team_source) is None else "the pack's odds, believed sets in closed games",
+            "finished": finished,
             "unplayable": reasons[UNPLAYABLE], "discarded": total["discarded"], "tainted": total["tainted"],
             "other_teams": total["other_teams"], "reasons": dict(reasons),
             "causes": dict(Counter(x for f in failures for x in f["causes"]).most_common()),

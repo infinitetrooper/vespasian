@@ -42,6 +42,10 @@ signal), which the supervisor restarts with back-off.
         checkpoint, ops/saved.py; 7.3d's trials and 7.8a start from that copy)
     main(argv) -> exit code
 
+The "settings" block (a run made from models/<name>.json with layout "v2"; docs/v2-plan.md 2.1 and 2.7) gives the team pack
+with its shares, the share of closed sheets, the input profile, the slice floors and start_from. The pack and the odds are
+checked against their sha256 at every start; start_from only before a fresh one. Without the block nothing is different.
+
 The "dev_run" block (only with "dev": true; DEV_RUN_KEYS): trainer ("phase5" | "scripted"), player ("engine" |
 "scripted"), gate_script {check: rate} and older_rate (scripted player), max_checks, max_seconds, max_in_flight,
 chunk_updates, batch (a development PPO batch), sample_every_s, witness (ops.resume witness files), disk_root ("run_dir":

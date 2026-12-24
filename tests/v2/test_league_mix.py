@@ -515,6 +515,21 @@ def test_the_run_checks_start_from(tmp_path):
         run.check_start_from(cfg)
 
 
+def test_a_pinned_run_finds_start_from_in_the_project_folder(tmp_path):
+    """A run's own copy of the code holds committed files only, and runs/ is not one of them."""
+    from vespasian.ops import pin
+
+    code, project = tmp_path / "run" / "code", tmp_path / "project"
+    for d in (code, project / "runs"):
+        d.mkdir(parents=True)
+    (project / "runs" / "V9.pt").write_text("x")
+    (tmp_path / "run" / pin.RECORD).write_text(json.dumps({"format": pin.FORMAT, "project_root": str(project)}))
+    assert run._file("runs/V9.pt", code) == project / "runs" / "V9.pt"
+    (code / "runs").mkdir()
+    (code / "runs" / "V9.pt").write_text("y")
+    assert run._file("runs/V9.pt", code) == code / "runs" / "V9.pt"
+
+
 # ---- what people read
 def test_status_and_summary_show_the_sheets(tmp_path):
     from vespasian.league import summary
@@ -530,7 +545,8 @@ def test_status_and_summary_show_the_sheets(tmp_path):
     assert max(map(len, text.splitlines())) <= status.MAX_WIDTH
     lg._write_summary()
     doc = json.loads((rd / summary.JSON_NAME).read_text())
-    assert doc["sheets"][1]["maxdamage"] == {"open": 1.0, "closed": 0.0} and "closed sheets" in (rd / summary.MD_NAME).read_text()
+    assert doc["sheets"][1]["maxdamage"] == {"open": 1.0, "closed": 0.0} and "| Closed sheets |" in (rd / summary.MD_NAME).read_text()
+    assert not any("closed-sheet run" in x for x in doc["next_steps"])                    # it plays them already
     assert summary.missing(doc) == []
 
 
@@ -553,10 +569,11 @@ def verify_mode(monkeypatch):
     monkeypatch.setenv("VESPASIAN_CALC_VERIFY", "1")
 
 
-def test_a_small_soak_on_the_pack(verify_mode, monkeypatch, tmp_path):
+@pytest.mark.parametrize("rules", ["open", "closed"])
+def test_a_small_soak_on_the_pack(verify_mode, monkeypatch, tmp_path, rules):
     monkeypatch.chdir(tmp_path)                                           # the path is the project's, whatever the folder
-    r = soak.run(6, 3, "open", PACK, processes=1)
-    assert soak.passed(r), r
+    r = soak.run(10, 3, rules, PACK, processes=1)
+    assert soak.passed(r) and "believed" in r["inputs"], r
 
 
 def test_real_league_games_on_the_pack(verify_mode):
@@ -603,3 +620,16 @@ def test_a_run_of_two_updates_on_the_pack(verify_mode, tmp_path):
         assert r.trainer.state()["games_by_sheets"] == st["games_by_sheets"] and r.trainer.game_no == st["game_no"]
     finally:
         r.close()
+
+
+def test_a_benchmark_draws_the_pack_match_with_the_models_own_shares(verify_mode, tmp_path):
+    """The benchmark compares the teams played with its own draw by A's settings, so a lost share would be a problem named."""
+    from vespasian.league import benchmark
+
+    standin.make(tmp_path / "a.pt", 1)
+    standin.make(tmp_path / "b.pt", 2)
+    s = v2_settings(mix={"top": 0.0, "mutant": 0.0, "legal": 1.0})
+    s["benchmark"]["opponent"] = "md-v2"
+    r = benchmark.run(tmp_path / "a.pt", tmp_path / "b.pt", s, s, seed=3, out=tmp_path / "out", pairs=4, also="pack",
+                      in_flight=4, say=lambda _: None)
+    assert r["pack"]["problems"] == [] and r["pack"]["by_sheets"]["closed"]["games"] == 4 and r["pack"]["tainted"] == 0
