@@ -604,7 +604,7 @@ class Trial:
         a = self.a
         pick = f"not ({ON_GPU}) and (bit_identical or learning_rate)" if a.small else ON_GPU
         text = self.run([*_python(ROOT), "-m", "pytest", "-x", "-rs", "-p", "no:cacheprovider", "--basetemp", d / "tmp", "-k", pick,
-                         *(NO_APPROVAL if a.not_approved and not a.small else TESTS)], d / "log.txt", tree=ROOT, cap_s=self.t["tests_cap_s"])
+                         *(NO_APPROVAL if a.not_approved else TESTS)], d / "log.txt", tree=ROOT, cap_s=self.t["tests_cap_s"])
         shutil.rmtree(d / "tmp", ignore_errors=True)
         said = text.strip().splitlines()[-1].strip("= ")
         if " passed" not in said or "skipped" in said:
