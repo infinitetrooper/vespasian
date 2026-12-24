@@ -18,6 +18,10 @@ format, model kind, input schema, dictionary, description table or Showdown comm
     load(spec, league_dir=None, seed=0)    spec "latest" | "v0" | "golden" | a version number (the `--model` flag)
     from_file(path) -> (model, meta)       one model file (`--model-file`; vespasian/league/export.py), which needs no
                                            league folder; meta["source"] is "file"
+    model.input_profile (and meta["input_profile"]): which spread odds and set odds the model reads and how it plays
+        closed sheets (vespasian.models.profile), its files checked: from the model file, or from the settings.json of the
+        run folder; md-v1's for V1's versions, which have neither. None when it cannot be known (a version of a newer
+        input schema outside a run folder: development only): the bot then plays with V1's odds, as it always did
     Every model comes back on the CPU, in eval mode, with requires_grad off; meta is the stored meta plus "file" and
     "source" ("league"). Anything the store refuses comes back as ModelSourceError naming the file and the field.
 """
@@ -40,11 +44,22 @@ class ModelSourceError(ValueError):
     """A model could not be loaded: missing, refused by the version store, or not available from this source."""
 
 
-def _ready(model):
+def _ready(model, profile: dict):
     model = model.to("cpu").eval()
+    model.input_profile = profile             # the brain hands it to the bot client
     for p in model.parameters():
         p.requires_grad_(False)
     return model
+
+
+def _profile(path, meta: dict) -> dict | None:
+    from vespasian import models
+    from vespasian.league import export
+
+    settings = export.run_settings(path) if path is not None else None
+    if settings is not None:
+        return export.checked_profile(models.profile(settings))
+    return export.profile_of(meta, "V1") if export.schema_number(meta) == 1 else None
 
 
 def _load_file(path) -> tuple:
@@ -60,7 +75,11 @@ def _load_file(path) -> tuple:
     except Exception as e:  # noqa: BLE001 - an unreadable or ill-formed file is refused the same way, named
         raise ModelSourceError(f"{path.name}: not a loadable version file ({type(e).__name__}: {str(e)[:300]})") \
             from None
-    return _ready(model), dict(meta, file=str(path), source=SOURCE)
+    try:
+        profile = _profile(path, meta)
+    except ValueError as e:                        # the run's settings or an odds file: names it
+        raise ModelSourceError(f"{path.name}: {e}") from None
+    return _ready(model, profile), dict(meta, file=str(path), source=SOURCE, input_profile=profile)
 
 
 def _versions(league_dir) -> dict[int, Path]:
@@ -104,7 +123,8 @@ def v0(seed: int = 0):
     meta = {"version": 0, "training_step": 0, "showdown_commit": FROZEN["showdown_commit"], "model_config": cfg,
             **model_api.schema_stamp(), "seed": int(seed), "source": SOURCE, "file": None,
             "note": "V0: random weights from the seed"}
-    return _ready(model), meta
+    meta["input_profile"] = _profile(None, meta)
+    return _ready(model, meta["input_profile"]), meta
 
 
 def golden():
@@ -122,9 +142,10 @@ def from_file(path):
         raise ModelSourceError(f"{path.name}: no such model file ({path})")
     try:
         model, meta = export.load_model_file(path)
+        profile = export.profile_of(meta, path.name)
     except (export.ModelFileError, versions.VersionMismatch, OSError) as e:      # each names the file
         raise ModelSourceError(str(e)) from None
-    return _ready(model), dict(meta, file=str(path), source="file")
+    return _ready(model, profile), dict(meta, file=str(path), source="file", input_profile=profile)
 
 
 def load(spec="latest", league_dir=None, seed: int = 0):

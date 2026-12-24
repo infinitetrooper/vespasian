@@ -251,6 +251,9 @@ def test_other_files_are_refused(tmp_path):
 
 # ------------------------------------------------------------------------------------------------------ exporting
 def _league(tmp_path) -> Path:
+    """A run folder as ops/launch leaves it: its versions and the settings they were trained with."""
+    from tests.v2.test_benchmark import v2_settings
+    from vespasian import models as settings
     from vespasian.league import model_api, versions
 
     d = tmp_path / "league"
@@ -258,6 +261,7 @@ def _league(tmp_path) -> Path:
         model = model_api.build(model_api.tiny_config(), seed=SEED_MODEL_FILE + n)
         versions.save_version(d / "versions" / f"V{n}.pt", model, version=n, training_step=n)
     (d / "league.json").write_text(json.dumps({"best": 1}))
+    (d / "settings.json").write_text(settings.dumps(v2_settings()))
     return d
 
 
@@ -387,5 +391,31 @@ def test_one_local_game_plays_to_its_end_from_the_file(golden_file, tmp_path):
         game, done = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
         assert done["done"] is True and game["ended"] in ("win", "tie")
         assert game["errors"] == 0 and game["invalid"] == 0
+    finally:
+        assert s.stop()["left"] == []
+
+
+def test_one_local_game_with_the_odds_the_model_file_names(tmp_path):
+    """MD V2, W10: the brain names the model's inputs and the bot plays with that model's odds. (Closed sheets by guesses
+    are engine/test/v2_bot_profile.test.js.)"""
+    from tests.v2.test_benchmark import TINY, v2_settings
+    from vespasian.bot.session import LocalSession
+    from vespasian.league import export
+    from vespasian.v2 import standin
+
+    settings = v2_settings(sets=None)
+    settings["sheets"]["closed_facts"] = "neutral"
+    standin.make(tmp_path / "V0.pt", SEED_MODEL_FILE)
+    export.export_version(tmp_path / "V0.pt", tmp_path / "v2.safetensors", settings=settings)
+    s = LocalSession(tmp_path / "rt", model_file=tmp_path / "v2.safetensors", seed=SEED_LOCAL_GAME, page=False)
+    try:
+        info = s.start(timeout=60)
+        assert info["model"]["input_profile"]["buckets"] == f"{TINY}/buckets.json.gz"
+        r = subprocess.run(["node", "engine/tools/bot_standin.js", "--port", str(info["server_port"]), "--bot",
+                            "Vespasian", "--games", "1", "--seed", str(SEED_LOCAL_GAME), "--teams", str(TEAMS)],
+                           cwd=ROOT, capture_output=True, text=True, timeout=600)
+        assert r.returncode == 0, r.stderr[-3000:]
+        game, done = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
+        assert done["done"] is True and game["ended"] in ("win", "tie") and game["errors"] == 0
     finally:
         assert s.stop()["left"] == []

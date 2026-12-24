@@ -9,6 +9,7 @@
 //                  warn = true, gamesDir = null, formats = [...two ids...], sheetWaitMs = 60000, log = null,
 //                  ladder = null})
 //     brain: async ({head, block}) -> {i, value, chat}          (see tcpBrain below for the real one)
+//         brain.profile, if any, is the model's input profile: every pipeline then plays with that model's odds (withProfile)
 //     pipelineFactory({team, rules}) -> object with feed(lines), setRules(r), decide(request, {refused}) -> {kind,
 //         legal: [{choice}], n, block, facts, obs4, opts4, ...}, stats        (engine/src/bot/pipeline.js BotPlayer)
 //     teams: a packed team, or a function ({format, opponent}) -> packed team | {team, meta}
@@ -20,7 +21,10 @@
 //              decisions, defaults}
 //   .idle() -> Promise that settles when no decision is in flight and no game is open
 //   parseMessage(text) -> {room, lines}
-//   tcpBrain({host, port}) -> Promise<brain function with .close()>   VESB frames out, VESP replies in
+//   tcpBrain({host, port}) -> Promise<brain function with .close() and .profile>   VESB frames out, VESP replies in
+//   withProfile(factory, profile, loadSetOdds?) -> factory   the same BotPlayers with the model's spread odds and, for a
+//       model that plays closed sheets by its guesses ('believed'), the set odds as BotPlayer's `beliefs` (it uses them
+//       in closed games only). The files are loaded at once, so a missing one stops the bot before its first game.
 //
 // Message order on a real server (observed): for every position the room's log lines arrive first and the request
 // right after them. The client accepts either order: a request is answered once log lines that belong to the
@@ -35,7 +39,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {Ladder} = require('./ladder');
 const {warningLine} = require('./warning');
-const {decisionRecord} = require('./pipeline');
+const {BotPlayer, decisionRecord} = require('./pipeline');
 
 const FORMATS = ['gen9championsvgc2026regmd', 'gen9championsvgc2026regmdbo3'];
 const CHAT = new Set(['c', 'c:', 'chat']);
@@ -85,6 +89,18 @@ function describeChoice(request, choice) {
 		}
 	}
 	return out;
+}
+
+function withProfile(factory, profile, loadSetOdds = file => require('../belief').loadSetOdds(file)) {
+	if (!profile || !factory) return factory;
+	const {loadTable} = require('../calc/odds');
+	const table = loadTable(profile.buckets);
+	const beliefs = profile.closed === 'believed' ? {odds: loadSetOdds(profile.sets)} : null;
+	return options => {
+		const p = factory(options);
+		if (!p.factPath) return p;               // a stand-in without the calculator has no odds
+		return new BotPlayer({...options, calc: p.calc, encoder: p.encoder, factPath: p.factPath, table, ...(beliefs && {beliefs})});
+	};
 }
 
 class Game {
@@ -140,7 +156,8 @@ class BotClient {
 		this.password = password;
 		this.loginServer = loginServer;
 		this.brain = brain;
-		this.pipelineFactory = pipelineFactory;
+		this.pipelineFactory = withProfile(pipelineFactory, brain && brain.profile);
+		this.trainedClosed = !!(brain && brain.profile && brain.profile.closed === 'believed');
 		this.teams = teams;
 		this.chat = chat;
 		this.warn = warn;
@@ -573,7 +590,7 @@ class BotClient {
 			const rec = {q, side: game.side, ...decisionRecord(out), turn: game.turn,
 				request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
 				rqid: request.rqid, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
-				rules: closed ? 'closed' : 'open', off_training: closed,
+				rules: closed ? 'closed' : 'open', off_training: closed && !this.trainedClosed,
 				nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				not_computed: out.notComputed === undefined ? null : out.notComputed,
@@ -640,10 +657,11 @@ class BotClient {
 		const ended = game.ended;
 		const counted = ended === 'win' || ended === 'tie';
 		const closed = game.sheets === 'closed';
-		// a closed-sheet game is played from what preview and the battle showed: inputs the model never trained on
-		// (user decision 2026-12-18), so it is flagged off-training everywhere and reported apart
+		// a closed-sheet game is played from what preview and the battle showed: inputs V1 never trained on (user
+		// decision 2026-12-18), so it is flagged off-training everywhere and reported apart; not for a model that
+		// trained on closed sheets
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
-			ended, sheets: closed ? 'closed' : 'open', off_training: closed, sheets_reason: game.sheetsReason,
+			ended, sheets: closed ? 'closed' : 'open', off_training: closed && !this.trainedClosed, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
 			opponent: game.opponentName, team: game.team ? String(game.team) : null};
 		game.result = result;
@@ -654,7 +672,7 @@ class BotClient {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
 					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
-						off_training: closed, t: Date.now()}) + '\n');
+						off_training: closed && !this.trainedClosed, t: Date.now()}) + '\n');
 			}
 		}
 		if (this.onGameEnd) this.onGameEnd(result);
@@ -710,7 +728,16 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 		sock.write(block ? protocol.encodeWithBlock(head, block) : protocol.encode(head));
 	});
 	fn.close = () => sock.destroy();
+	const said = await new Promise((resolve, reject) => {
+		pending.set('undefined|undefined', {resolve, reject});      // the one frame that belongs to no game
+		sock.write(protocol.encode({t: 'profile'}));
+	});
+	if (said.t !== 'profile') {
+		sock.destroy();
+		throw new Error(`the brain did not say what the model reads: ${JSON.stringify(said).slice(0, 300)}`);
+	}
+	fn.profile = said.profile;
 	return fn;
 }
 
-module.exports = {BotClient, parseMessage, tcpBrain, describeChoice, FORMATS, toID};
+module.exports = {BotClient, parseMessage, tcpBrain, withProfile, describeChoice, FORMATS, toID};
