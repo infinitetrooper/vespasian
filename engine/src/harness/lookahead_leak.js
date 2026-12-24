@@ -21,7 +21,20 @@
 //   shadow({decisions, seed})       the opponent-seat observer against that player's own observer at the same decision
 //   restores({games, seed})         Observer4.restore(o.snapshot()) goes on like o; the same for Shadow
 //   PLANTS                          the leaks put in on purpose; each must be reported
+// With the engine (LA3; engine/src/lookahead/index.js, a fake model that answers from a hash of each block):
+//   runCompare({calc, encoder, seed, plantSeed = false}) -> {name: 'run', of, stats}      the complete result of la.run as
+//     a comparison for `twins` and `inPlace`; settings by runCfg (about a third of the decisions at depth 2 or 3).
+//     plantSeed: TEST ONLY, the run's seed is the battle's own (with the plant 'prng', which puts it into the text)
+//   inPlace({decisions, seed, plant, compare})    LA2.5's stronger form: at every turn decision the battle's hidden parts
+//     are changed in place (HIDDEN), the text is written again and `compare` run while they are changed; the result must
+//     be that of the unchanged battle, and the battle's own JSON must be the same before and after every run
+//   leaves({decisions, seed})       the world built with the truth and played with the choices really made: the block the
+//     engine makes there against the real next decision's
+//   fakeModel(seed, {jitter = 0}) -> {evaluate, rows}, runCfg(text, over), jsonCopy(battle)
+//   reference(text, cfg, {calc, encoder, evaluate}) -> {worlds, rows, steps}      la.run written as a plain loop: one cell
+//     after the other, one row at a time, battles copied through Showdown's JSON, observers through their snapshots
 
+const crypto = require('node:crypto');
 const {Teams, Dex} = require('pokemon-showdown');
 const {PRNG} = require('pokemon-showdown/dist/sim/prng');
 const {Battle} = require('pokemon-showdown/dist/sim/battle');
@@ -37,6 +50,9 @@ const {respread} = require('./botpairs');
 const {fromGame, newShadow} = require('../lookahead_seam');
 const {fromPlayer} = require('../lookahead/root');
 const {Shadow} = require('../lookahead/shadow');
+const {legalActions} = require('../actions');
+const {viewLines} = require('../view');
+const {readState} = require('../calc/state');
 
 const MARKS = Object.freeze({producers: 10000, twins: 2000, shadow: 10000, shadowEqual: 0.99, restores: 200, untouched: 1000});
 const DEX = Dex.mod('champions');
@@ -64,6 +80,16 @@ const PLANTS = {
 	pending: {root: (r, g, side) => { r.request.foe = g.battle[OPP[side]].choice.actions.map(a => a.moveid || a.choice); }},
 	counters: {root: (r, g) => { // how long a sleep or a confusion will last, either side: shown to nobody
 		r.timers.left = g.battle.sides.map(s => s.active.map(p => p && [p.statusState.time || 0, p.volatiles.confusion ? p.volatiles.confusion.time : 0]));
+	}},
+	trueBucket: {root: (r, g, side) => { // the remaining spreads cut down to the true ones: only the engine's worlds show it
+		const table = require('../calc/odds').loadTable(), {rowOf} = require('../calc/odds');
+		g.battle[OPP[side]].team.forEach((set, k) => {
+			const row = rowOf(set.species, table);
+			if (!row) return;
+			const text = `${set.nature}:${['hp', 'atk', 'def', 'spa', 'spd', 'spe'].map(s => set.evs[s]).join('/')}`;
+			const i = table.rows[row].findIndex(b => b.members.includes(text));
+			r.remaining[k] = [i >= 0 ? i : set.evs.hp % table.rows[row].length];
+		});
 	}},
 	shadowTruth: {shadowTruth: true}, // the opponent-seat observer fed the opponent's own lines (its exact HP)
 };
@@ -222,13 +248,13 @@ function shownAs(hp, max) {
 
 // ------------------------------------------------------------------------------------------------ LA2.2, LA2.5
 function producers({decisions = MARKS.producers, seed = 1, plant = null, scramble = true, untouched = MARKS.untouched, maxGames = Infinity,
-	calc = loadCalc(), onText = null, onDifferent = null} = {}) {
+	calc = loadCalc(), onText = null, onDifferent = null, stop = () => false} = {}) {
 	const t0 = Date.now();
 	const r = {decisions: 0, different: 0, games: 0, illusionGames: 0, byPath: {}, examples: [],
 		scrambled: 0, scrambledDifferent: 0, scrambledBy: {}, scrambledThings: {}, untouched: 0, touched: 0, battleJson: 0,
 		narrowingErrors: 0, narrowedDecisions: 0, refusedDecisions: 0, turns: {}, bytes: {sum: 0, max: 0}, ms: {fromGame: 0, fromPlayer: 0}, plant, seed};
 	const {toJSON} = Battle.prototype;
-	for (let gi = 0; r.decisions < decisions && r.games < maxGames; gi++) {
+	for (let gi = 0; r.decisions < decisions && r.games < maxGames && !stop(); gi++) {
 		const teams = gameTeams(seed, gi, 'generator');
 		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) {
 			r.illusionGames++;
@@ -688,4 +714,280 @@ function restores({games = MARKS.restores, seed = 1, illusion = 0.2} = {}) {
 	return r;
 }
 
-module.exports = {producers, twins, shadow, restores, PLANTS, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion};
+// ------------------------------------------------------------------------------------------------ LA3: the engine in the checks
+const sha = (...parts) => {
+	const h = crypto.createHash('sha256');
+	for (const p of parts) h.update(p);
+	return h.digest();
+};
+
+/** A model that is a seeded hash of the block: values anywhere in (0, 1), a policy with a clear favourite. */
+function fakeModel(seed, {jitter = 0} = {}) {
+	const rows = [];
+	const evaluate = async asked => {
+		rows.push(...asked);
+		const out = asked.map(({want, block, n, m, opp}) => {
+			const h = sha(`${seed}|`, block, ...(opp ? [opp.block] : []));
+			const rng = new Rng(h.readUInt32BE(0));
+			const v = rng.float();
+			if (want === 'value') return {v};
+			const w = Array.from({length: opp ? opp.n : n}, () => -Math.log(1 - rng.float()) * 3);
+			const sum = Math.log(w.reduce((a, x) => a + Math.exp(x), 0));
+			const top = w.map((x, i) => [i, x - sum]).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, m);
+			return want === 'both' ? {v, top} : {top};
+		});
+		if (jitter) await new Promise(ok => setTimeout(ok, sha(`${rows.length}`)[0] % jitter)); // answers in another order
+		return out;
+	};
+	return {evaluate, rows};
+}
+
+/** Settings for a run, made from what the text shows of the decision. */
+function runCfg(text, over = {}, {plantSeed = false} = {}) {
+	const root = JSON.parse(text);
+	const n = legalActions(root.request, {exclude: root.refused}).actions.length;
+	const h = sha(JSON.stringify(root.request), `${root.input.turn}`);
+	const rng = new Rng(h.readUInt32BE(0));
+	const cand = shuffled(Array.from({length: n}, (_, i) => i), rng).slice(0, 6);
+	const depth = [1, 1, 1, 1, 1, 1, 2, 2, 2, 3][rng.int(10)];
+	return {depth, cand, value: rng.float(), opp_width: 3, worlds: 1, opp_model: 'seat', max_leaves: 150, budget_ms: 0,
+		seed: plantSeed ? root.timers.seed : h.toString('hex', 4, 12), ...over};
+}
+
+function runCompare({calc = loadCalc(), encoder = loadEncoder(), seed = 1, plantSeed = false, over = {}} = {}) {
+	const la = require('../lookahead').open({calc, encoder, evaluate: fakeModel(seed).evaluate});
+	const stats = {runs: 0, byDepth: {}, skipped: {}, cells: 0, rows: 0};
+	return {name: 'run', stats, of: async text => {
+		const cfg = runCfg(text, over, {plantSeed});
+		const r = await la.run(text, cfg);
+		stats.runs++;
+		stats.byDepth[cfg.depth] = (stats.byDepth[cfg.depth] || 0) + 1;
+		if (r.skipped) stats.skipped[r.skipped] = (stats.skipped[r.skipped] || 0) + 1;
+		stats.rows += r.rows;
+		stats.cells += r.worlds.reduce((a, w) => a + w.table.flat().filter(v => v !== null).length, 0);
+		return JSON.stringify({...r, ms: 0});
+	}};
+}
+
+async function inPlace({decisions = 1000, seed = 1, plant = null, compare, calc = loadCalc()} = {}) {
+	const t0 = Date.now();
+	const r = {decisions: 0, different: 0, touched: 0, differentBy: {}, changed: {}, games: 0, turns: 0, examples: [], plant, seed};
+	const state = g => JSON.stringify(g.battle.toJSON());
+	for (let gi = 0; r.decisions < decisions; gi++) {
+		const teams = gameTeams(seed, gi, 'generator');
+		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) continue;
+		const g = new Game({gameId: `la3-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams});
+		const rng = new Rng(derive(seed, 200000 + gi)), rngHidden = new Rng(derive(seed, 300000 + gi));
+		const seats = new Seats(g, calc, {plant});
+		r.games++;
+		while (!g.ended && r.decisions < decisions) {
+			const waiting = g.waiting();
+			const side = waiting[rng.int(waiting.length)];
+			const {request, legal} = g.requestAndLegal(side);
+			if (legal.actions.length > 1) seats.observe(side, request);
+			if (legal.actions.length > 1 && legal.kind === 'move') {
+				r.decisions++;
+				if (g.battle.turn > 1) r.turns++;
+				const results = [];
+				const undo = [];
+				for (const changed of [false, true]) {
+					if (changed) {
+						for (const [name, f] of Object.entries(HIDDEN)) {
+							const u = f(g, side, rngHidden);
+							if (u.n) r.changed[name] = (r.changed[name] || 0) + 1;
+							undo.push(u);
+						}
+					}
+					try {
+						const before = changed ? null : state(g); // (a changed battle is not one Showdown could write)
+						const seedBefore = g.battle.prng.getSeed(), logBefore = g.battle.log.length;
+						const text = seats.text(side);
+						const got = [];
+						for (const c of compare) got.push(await c.of(text));
+						results.push(got);
+						if ((before !== null && state(g) !== before) || g.battle.prng.getSeed() !== seedBefore || g.battle.log.length !== logBefore) r.touched++;
+					} finally {
+						if (changed) undoAll(undo)();
+					}
+				}
+				const bad = compare.filter((c, i) => results[0][i] !== results[1][i]);
+				for (const c of bad) r.differentBy[c.name] = (r.differentBy[c.name] || 0) + 1;
+				if (bad.length) {
+					r.different++;
+					const i = compare.indexOf(bad[0]);
+					if (r.examples.length < 5) r.examples.push({game: gi, side, turn: g.battle.turn, compared: bad[0].name, ...firstDifference(results[0][i], results[1][i])});
+				}
+			}
+			g.choose(side, pick(legal, rng));
+		}
+		seats.session.endGame(g);
+	}
+	r.seconds = (Date.now() - t0) / 1000;
+	return r;
+}
+
+/** A battle through Showdown's own JSON form, with the sheet of six that form loses put back. */
+function jsonCopy(battle) {
+	const out = Battle.fromJSON(JSON.stringify(battle.toJSON()));
+	delete out.formatid; // (a field only the written form has)
+	battle.sides.forEach((side, n) => {
+		out.sides[n].team = side.team.map(set => {
+			const i = side.pokemon.findIndex(p => p.set === set);
+			return i >= 0 ? out.sides[n].pokemon[i].set : JSON.parse(JSON.stringify(set));
+		});
+	});
+	return out;
+}
+
+/** The model's block for a side of a battle, made as the worker makes a decision's. */
+function blockOf(battle, side, observer, remaining, {calc, encoder}) {
+	const {factsText} = require('../calc/index');
+	const request = JSON.parse(JSON.stringify(battle[side].activeRequest));
+	const legal = legalActions(request);
+	const narrowing = remaining && {remaining: k => (remaining[k] ? remaining[k].slice() : null)};
+	const facts = factsText(calc, readState(battle, side), {narrowing, table: require('../calc/odds').loadTable()}).text;
+	const obs = observer.observe(request, {facts: null});
+	return {block: encoder.encodeText(JSON.stringify(obs), JSON.stringify(options4(legal)), facts, false), n: legal.actions.length, legal};
+}
+
+async function reference(text, cfg, {calc, encoder, evaluate}) {
+	const {buildWorld} = require('../lookahead/build');
+	const {sampleHidden} = require('../lookahead/world');
+	const {seats} = require('../lookahead/expand');
+	const out = {worlds: [], rows: 0, steps: 0};
+	const ask = async (side, want, pos, m) => {
+		out.rows++;
+		return (await evaluate([{want, block: pos.block, n: pos.n, m}]))[0];
+	};
+	const root = JSON.parse(text);
+	const me = root.side, opp = OPP[me];
+	const mine = legalActions(root.request, {exclude: root.refused}).actions;
+	for (let w = 1; w <= cfg.worlds; w++) {
+		const h = sha(`vespasian/la|${cfg.seed}|${w}`);
+		const hidden = sampleHidden(root, new Rng(h.readUInt32BE(16)), {world: w});
+		const {battle} = buildWorld(root, hidden, `sodium,${h.toString('hex').slice(0, 32)}`);
+		const obs = seats(root, battle, hidden, new Rng(h.readUInt32BE(24)), require('../calc/odds').loadTable());
+		const seat = blockOf(battle, opp, obs.theirs, null, {calc, encoder});
+		const top = seat.n > 1 ? (await ask(opp, 'policy', seat, Math.min(cfg.opp_width, seat.n))).top : [[0, 0]];
+		const odds = top.map(([, lp]) => Math.exp(lp - top[0][1]));
+		const world = {opp: top.map(([i]) => seat.legal.actions[i].choice), sigma: odds.map(x => x / odds.reduce((a, b) => a + b, 0)), table: []};
+		out.worlds.push(world);
+		for (const i of cfg.cand) {
+			const row = [];
+			world.table.push(row);
+			for (const theirs of world.opp) {
+				const b = jsonCopy(battle);
+				const rng = new Rng(h.readUInt32BE(20));
+				const ob = {[me]: Observer4.restore(obs.mine.snapshot()), [opp]: Observer4.restore(obs.theirs.snapshot())};
+				let next = {[me]: mine[i].choice, [opp]: theirs}, value = null, known = cfg.value;
+				for (let turn = 1; value === null; turn++) {
+					const from = b.log.length;
+					out.steps++;
+					let ok = b.choose('p1', next.p1) && b.choose('p2', next.p2);
+					while (ok && !b.ended && b.requestState === 'switch') {
+						const s = b.sides.find(x => !x.isChoiceDone());
+						const list = legalActions(JSON.parse(JSON.stringify(s.activeRequest))).actions;
+						ok = b.choose(s.id, list[rng.int(list.length)].choice);
+					}
+					if (!ok) value = known;
+					else if (b.ended) value = b.winner ? Number(b.winner === (me === 'p1' ? 'P1' : 'P2')) : 0.5;
+					else if (b.turn > 150) value = 0.5;
+					else {
+						for (const s of SIDES) ob[s].update(viewLines(b.log.slice(from), s));
+						const a = blockOf(b, me, ob[me], root.remaining, {calc, encoder});
+						if (turn === cfg.depth) value = (await ask(me, 'value', a, 0)).v;
+						else {
+							const o = blockOf(b, opp, ob[opp], null, {calc, encoder});
+							const pa = await ask(me, 'both', a, Math.min(20, a.n));
+							const po = o.n > 1 ? await ask(opp, 'policy', o, Math.min(20, o.n)) : {top: [[0, 0]]};
+							known = pa.v;
+							const sample = (pos, {top: list}) => {
+								const kept = list.filter(([, lp]) => Math.exp(lp - list[0][1]) * 20 >= 1);
+								let u = pos.n > 1 || pos === a ? rng.float() * kept.reduce((s, [, lp]) => s + Math.exp(lp - list[0][1]), 0) : 0;
+								for (const [k, lp] of kept) {
+									u -= Math.exp(lp - list[0][1]);
+									if (u < 0) return pos.legal.actions[k].choice;
+								}
+								return pos.legal.actions[kept[kept.length - 1][0]].choice;
+							};
+							next = {[me]: sample(a, pa)};
+							next[opp] = sample(o, po);
+						}
+					}
+				}
+				row.push(value);
+			}
+		}
+	}
+	return out;
+}
+
+/** Turns without a replacement (the engine draws those itself): the engine's leaf in the true world against the real block. */
+function leaves({decisions = 200, seed = 1, calc = loadCalc(), encoder = loadEncoder()} = {}) {
+	const {buildWorld} = require('../lookahead/build');
+	const {factsText} = require('../calc/index');
+	const expand = require('../lookahead/expand');
+	const {truthHidden} = require('./lookahead_fidelity');
+	const table = require('../calc/odds').loadTable();
+	const env = {calc, encoder, table, hideNames: false, clock: (_, f) => f()};
+	const r = {checked: 0, different: 0, replaced: 0, unsupported: 0, examples: []};
+	for (let gi = 0; r.checked < decisions; gi++) {
+		const teams = gameTeams(seed, gi, 'generator');
+		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) continue;
+		const g = new Game({gameId: `la3l-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams});
+		const rng = new Rng(derive(seed, 200000 + gi));
+		const seats = new Seats(g, calc);
+		let open = null; // {side: {block, battle, observer, remaining}} the worlds of the turn being played
+		while (!g.ended && r.checked < decisions) {
+			const waiting = g.waiting();
+			const q = Object.fromEntries(waiting.map(s => [s, g.requestAndLegal(s)]));
+			const turn = waiting.length === 2 && q.p1.legal.kind === 'move';
+			for (const s of waiting) {
+				const obs = seats.observe(s, q[s].request);
+				if (!turn || !open || !open[s]) continue;
+				const {battle, observer, remaining} = open[s];
+				const got = expand.position(env, battle, s, observer, remaining);
+				const facts = factsText(calc, g.factInput(s), {narrowing: {remaining: k => remaining[k]}, table}).text;
+				const want = encoder.encodeText(JSON.stringify(obs), JSON.stringify(options4(q[s].legal)), facts, false);
+				r.checked++;
+				if (!got.block.equals(want)) {
+					r.different++;
+					if (r.examples.length < 5) r.examples.push({game: gi, side: s, turn: g.battle.turn});
+				}
+			}
+			open = null;
+			if (!turn) {
+				for (const s of waiting) if (g.waiting().includes(s)) g.choose(s, pick(g.legal(s), rng));
+				continue;
+			}
+			const worlds = {};
+			for (const s of SIDES) {
+				if (q[s].legal.actions.length < 2) continue;
+				const root = JSON.parse(seats.text(s));
+				const w = buildWorld(root, truthHidden(g.battle, s), g.battle.prng.getSeed());
+				if (w.battle) worlds[s] = {battle: expand.clone(w.battle), observer: Observer4.restore(root.observer), remaining: root.remaining};
+				else r.unsupported++;
+			}
+			const choices = {};
+			for (const s of SIDES) {
+				do choices[s] = pick(g.legal(s), rng); while (!g.choose(s, choices[s]).ok);
+			}
+			if (g.ended || g.battle.requestState !== 'move') {
+				r.replaced++;
+				continue;
+			}
+			for (const [s, w] of Object.entries(worlds)) {
+				const from = w.battle.log.length;
+				const end = expand.playTurn(w.battle, choices, new Rng(1));
+				if (end !== 'move') throw new Error(`leaves: game ${gi}, turn ${g.battle.turn}: the world's turn was ${end}`);
+				w.observer.update(viewLines(w.battle.log.slice(from), s));
+			}
+			open = worlds;
+		}
+		seats.session.endGame(g);
+	}
+	return r;
+}
+
+module.exports = {producers, twins, shadow, restores, PLANTS, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
+	fakeModel, runCfg, runCompare, inPlace, jsonCopy, reference, leaves};

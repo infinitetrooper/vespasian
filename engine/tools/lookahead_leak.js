@@ -1,7 +1,8 @@
 'use strict';
 // The look-ahead's leak checks (engine/src/harness/lookahead_leak.js; docs/think-ahead-plan.md, LA2). One JSON line.
-//   node engine/tools/lookahead_leak.js --check producers|twins|shadow|restores|plants [--decisions N] [--games N]
-//        [--seed S] [--plant NAME] [--rules open|closed]
+//   node engine/tools/lookahead_leak.js --check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves
+//        [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
+// The run- checks compare the complete result of the look-ahead engine (LA3) with a fake model, depths 1 to 3.
 // `plants` runs producers and twins with every planted leak (each must be reported). Needs VESPASIAN_CALC_VERIFY=1 only
 // where the calculator build is not the approved one. Exit code 1 when a check does not hold.
 
@@ -34,7 +35,28 @@ async function run(a) {
 				twinsOf: t.decisions, twinsKind: t.differentKind};
 			if (!p.different || !(t.different || p.scrambledDifferent)) ok = false;
 		}
-	} else throw new Error('--check producers|twins|shadow|restores|plants');
+	} else if (a.check === 'run-twins') {
+		const run = leak.runCompare();
+		r = {...await leak.twins({...o, compare: [run]}), runs: run.stats};
+		ok = !r.different;
+	} else if (a.check === 'run-inplace') {
+		const run = leak.runCompare();
+		r = {...await leak.inPlace({...o, compare: [run]}), runs: run.stats};
+		ok = !r.different && !r.touched;
+	} else if (a.check === 'run-plants') { // what the engine reads: the remaining spreads, the opponent-seat observer, the seed
+		r = {};
+		ok = true;
+		for (const plant of ['trueBucket', 'shadowTruth', 'prng']) {
+			const compare = () => [leak.runCompare({plantSeed: plant === 'prng'})];
+			const t = await leak.twins({decisions: 120, ...o, plant, compare: compare()});
+			const p = plant === 'shadowTruth' ? null : await leak.inPlace({decisions: 60, ...o, plant, compare: compare()}); // (in the lines, not the battle)
+			r[plant] = {twins: t.different, twinsOf: t.decisions, twinsKind: t.differentKind, inPlace: p && p.different, inPlaceOf: p && p.decisions};
+			if (!t.different || (p && !p.different)) ok = false;
+		}
+	} else if (a.check === 'leaves') {
+		r = leak.leaves(o);
+		ok = !r.different;
+	} else throw new Error('--check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves');
 	if (!ok) process.exitCode = 1;
 	return {check: a.check, ok, ...r};
 }
