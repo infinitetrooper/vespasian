@@ -178,9 +178,9 @@ SPEC = _object({
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},
                     {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False)}),
-    "benchmark": _or_null(_object({"opponent": NAME, "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
+    "benchmark": _or_null(_object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
-                                   "sheets": _one_of("open", "closed")})),
+                                   "sheets": _one_of("open", "closed", "mixed")})),
     "builder": _or_null(_object({
         "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
         "judge_sheets": _one_of("open", "closed"), "seed": _whole(0), "generations": _whole(1), "niche_keep": _whole(0),
@@ -253,6 +253,9 @@ def check(settings: dict) -> dict:
                                            "form (builder.niche_keep)")
         if b["pack"]["top"] > search.survivors:
             _fail("builder.pack.top", f"is {b['pack']['top']}, but the search keeps only {search.survivors} of the global best")
+    if settings["benchmark"] and settings["benchmark"]["sheets"] != "open" and not settings["sheets"]["closed_share"]:
+        _fail("benchmark.sheets", f"is {settings['benchmark']['sheets']!r}, but sheets.closed_share is 0: this model plays "
+                                  f"open sheets only")
     m = settings["model"]
     if m["params_min"] > m["params_max"]:
         _fail("model.params_min", f"is above model.params_max ({m['params_min']} > {m['params_max']})")
