@@ -17,10 +17,10 @@ explains this for beginners. The code is at [infinitetrooper/vespasian](https://
 
 ## Use it
 
-Set up the code as its README says, put the file in `.cache/models/`, then run:
+Set up the code as its README says, put the file in `.cache/models/`, give the bot a Showdown account and a team (`docs/play.md`), then run:
 
 ```sh
-uv run python -m vespasian.bot play --model-file .cache/models/TBD.safetensors
+uv run python showdown-live start --model-file .cache/models/TBD.safetensors
 ```
 
 It needs this project's code. It does not load in `transformers`.

@@ -33,7 +33,7 @@ def test_pinned_and_frozen(T):
 
     a = T["8.0a"]
     assert a["showdown_commit"] == FROZEN["showdown_commit"] == "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
-    assert a["client_commit"] == "568a884b42d6bda8da7952180afdf560aa51e162"
+    assert "client_commit" not in a          # there is no local page any more (2026-12-24)
     assert a["bo1_format"] == FROZEN["format_id"] == "gen9championsvgc2026regmd"
     assert a["bo3_format"] == "gen9championsvgc2026regmdbo3"
     assert a["model_device"] == "cpu"
@@ -41,7 +41,7 @@ def test_pinned_and_frozen(T):
 
 def test_one_command(T):
     assert dict(T["8.1a"]) == {"starts": 5, "online_within_s": 60, "required": 5}
-    assert dict(T["8.1b"]) == {"stops_ctrl_c": 5, "stops_command": 5, "max_processes_left": 0}
+    assert dict(T["8.1b"]) == {"stops_sigint": 5, "stops_sigterm": 5, "max_processes_left": 0}
     assert dict(T["8.1c"]) == {"sources": ("latest", "v0", "golden"), "default": "latest", "games_each": 1}
 
 
@@ -100,7 +100,7 @@ def test_local_and_safe(T):
     assert dict(T["8.11a"]) == {"allowed_listen": ("127.0.0.1", "::1"), "max_other": 0}
     assert dict(T["8.11b"]) == {"refused": True}
     assert dict(T["8.11c"]) == {"max_outside_connections": 0, "sample_every_s": 1.0}
-    assert dict(T["8.11d"]) == {"cases": 3, "password_sources": ("environment", "keychain")}
+    assert dict(T["8.11d"]) == {"cases": 3, "password_sources": (".env",)}
     assert dict(T["8.11e"]) == {"max_hits": 0}
 
 

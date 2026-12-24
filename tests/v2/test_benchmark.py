@@ -355,7 +355,7 @@ def exported(files, tmp_path):
 
 
 def test_a_model_file_names_its_inputs_and_settings(exported):
-    from vespasian.bot import models as sources
+    from vespasian.league import sources
 
     s = v2_settings()
     model, meta = sources.from_file(exported(s))
@@ -370,7 +370,7 @@ def test_settings_without_checksums_get_the_files_own(exported):
 
 
 def test_a_model_file_without_the_new_metadata_is_v1s(files, tmp_path):
-    from vespasian.bot import models as sources
+    from vespasian.league import sources
 
     export.export_version(files[1], tmp_path / "v1.safetensors")
     model, meta = sources.from_file(tmp_path / "v1.safetensors")
@@ -380,7 +380,7 @@ def test_a_model_file_without_the_new_metadata_is_v1s(files, tmp_path):
 
 @pytest.mark.parametrize("which", ["buckets", "sets"])
 def test_a_model_whose_odds_file_is_missing_or_changed_is_refused(exported, tmp_path, which):
-    from vespasian.bot import models as sources
+    from vespasian.league import sources
 
     f = tmp_path / f"{which}.json.gz"
     f.write_bytes((ROOT / TINY / f"{which}.json.gz").read_bytes())
@@ -420,7 +420,7 @@ def test_export_finds_the_settings_of_the_run(files, tmp_path, capsys):
     assert export.main([str(run / "versions" / "V0.pt"), str(out)]) == 0           # the smoke check's form
     assert json.loads(capsys.readouterr().out)["input_profile"] == "md-v2"
     assert export.load_model_file(out)[1]["settings_sha256"] == models.settings_sha256(s)
-    from vespasian.bot import models as sources
+    from vespasian.league import sources
 
     assert sources.version(run, 0)[0].input_profile["name"] == "md-v2"             # and the bot, playing from the run
     (tmp_path / "v1.json").write_text(models.dumps(V1))
@@ -443,7 +443,7 @@ def test_the_brain_tells_the_client_the_models_profile(exported, tmp_path):
     import socket
 
     from vespasian.bot import brain
-    from vespasian.bot import models as sources
+    from vespasian.league import sources
     from vespasian.bridge import protocol
 
     model, _ = sources.from_file(exported(v2_settings()))

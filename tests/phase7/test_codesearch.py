@@ -104,12 +104,12 @@ def test_reviewed_non_calls_are_exempt_only_on_their_own_line(tmp_path):
     assert codesearch.REVIEWED and all(isinstance(why, str) and why for why in codesearch.REVIEWED.values())
     raw = codesearch.search(ROOT, reviewed={})
     assert {(h["path"], h["text"]) for h in raw} == set(codesearch.REVIEWED)
-    (path, text), = [k for k in codesearch.REVIEWED if k[0] == "vespasian/bot/leaks.py"]
+    (path, text), = [k for k in codesearch.REVIEWED if k[0] == "showdown-live/showdown_live/leaks.py"]
     p = tmp_path / path
     p.parent.mkdir(parents=True)
     p.write_text(text + "\nsubprocess.run(['say', 'done'])\n")
     hits = codesearch.search(tmp_path)
     assert [(h["path"], h["line"]) for h in hits] == [(path, 2)]
-    q = tmp_path / "vespasian" / "bot" / "other.py"
+    q = tmp_path / "showdown-live" / "showdown_live" / "other.py"
     q.write_text(text + "\n")
-    assert [(h["path"], h["line"]) for h in codesearch.search(tmp_path)] == [(path, 2), ("vespasian/bot/other.py", 1)]
+    assert [(h["path"], h["line"]) for h in codesearch.search(tmp_path)] == [(path, 2), ("showdown-live/showdown_live/other.py", 1)]

@@ -14,3 +14,9 @@ runs/
 target/
 # Phase 8: games played against the bot in local mode (decisions.md, "Phase 8 saved games")
 /games/
+# showdown-live: the bot account's password, the team it plays, the games it played
+.env
+.env.*
+!.env.example
+/showdown-live/team.txt
+/showdown-live/games/

@@ -6,12 +6,12 @@ the same processor, though, and would slow it down, so do the steps below once t
 1. **Check that training has ended and nothing of it is running:** `.venv/bin/python -m vespasian.ops.status runs/final`
 2. **Keep a copy of `runs/final` somewhere else.** There is no other backup of the model.
 3. **Pull `main`,** if you have not already.
-4. **Set up again:** `uv sync`, then `uv run python -m vespasian.ops.bootstrap --with-page`, then the same command with `--check --with-page`.
+4. **Set up again:** `uv sync`, then `uv run python -m vespasian.ops.bootstrap`, then the same command with `--check`.
 5. **Run the tests:** `uv run python -m vespasian.verify fast`. This includes the Apple GPU tests that the cloud could not run.
 6. **Export the best version:** `uv run python -m vespasian.league.export`
-7. **Play it from the file:** `uv run python -m vespasian.bot play --model-file .cache/models/<file>`
+7. **Play it from the file:** `uv run python showdown-live start --challenges-only --max-games 1 --model-file .cache/models/<file>`, then challenge the bot on Showdown yourself. See [play.md](../play.md) for the account and the team.
 8. **Copy its results:** its last self-test in `runs/final` already holds 1,000 games each against the random and max-damage bots.
-9. **Try the bot on Showdown with challenges first,** then 1 to 3 rated sets. Watch the first ones. See [play.md](../play.md).
+9. **Play 1 to 3 rated sets:** `uv run python showdown-live start --format bo3 --max-games 3 --model-file .cache/models/<file>`. Watch them.
 10. **Play the full rated session,** then fill in the [model card](model-card.md).
 11. **Publish the model on Hugging Face,** with the model card as its page. Then replace "Coming soon" in the README's models table with the link. The model file itself never goes into this repository.
 

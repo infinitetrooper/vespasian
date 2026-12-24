@@ -1,0 +1,140 @@
+"""python showdown-live start | results        (showdown-live/README.md)
+
+    start     the bot on Pokemon Showdown, from this folder's .env and team.txt: it plays rated games and takes
+              challenges, one game at a time, until Ctrl-C (or --max-games). A lost connection is made again.
+              The first Ctrl-C, or closing the terminal, finishes the open game; the second Ctrl-C leaves at once
+    results   the saved games' results, per model
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+from pathlib import Path
+
+HOME = Path(__file__).resolve().parents[1]
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python showdown-live", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    home = {"default": str(HOME), "help": "the folder with .env, team.txt and games/ (default: showdown-live)"}
+
+    st = sub.add_parser("start", help="put the bot online")
+    which = st.add_mutually_exclusive_group()
+    which.add_argument("--model", default="latest",
+                       help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
+                            "golden fixture) or a stored version number")
+    which.add_argument("--model-file", default=None,
+                       help="a model file (.safetensors) to play instead; --league is then not used")
+    st.add_argument("--league", default=None,
+                    help="the training run's folder, holding league.json and versions/V<n>.pt (default runs/final); it "
+                         "is only read")
+    st.add_argument("--format", choices=("bo1", "bo3"), default="bo1",
+                    help="the format of the rated games (default bo1); challenges are taken in both")
+    st.add_argument("--challenges-only", action="store_true", help="no rated games")
+    st.add_argument("--max-games", type=int, default=None,
+                    help="end after so many finished games or sets of either kind (default: no limit)")
+    st.add_argument("--chat-win-chance", action="store_true", help="say 'I think I win X%%' (off by default)")
+    st.add_argument("--top", action="store_true",
+                    help="play the favourite move instead of drawing from the trimmed distribution")
+    st.add_argument("--seed", type=int, default=0)
+    st.add_argument("--calc-mode", default="production", choices=("production", "verify"))
+    st.add_argument("--stop-grace-s", type=float, default=None,
+                    help="how long an open game may still run after the first Ctrl-C (default 1200, a Bo3 set 3600)")
+    st.add_argument("--home", **home)
+    st.add_argument("--server", default=None, help="for tests: a Showdown server on this computer")
+    st.add_argument("--login-server", default=None, help="for tests: its login server")
+    st.add_argument("--backoff-s", default=None, help=argparse.SUPPRESS)      # for tests, as is the next one
+    st.add_argument("--quiet-s", type=float, default=None, help=argparse.SUPPRESS)
+
+    rs = sub.add_parser("results", help="results so far, per model")
+    rs.add_argument("--home", **home)
+    return p
+
+
+def _say(text, err: bool = False) -> None:
+    """Prints a line. A terminal that was closed must not end a session with a game open: from then on, nothing is
+    printed (bot.log still has it)."""
+    out = sys.stderr if err else sys.stdout
+    try:
+        print(text, file=out, flush=True)
+    except (OSError, ValueError):
+        null = open(os.devnull, "w")
+        if err:
+            sys.stderr = null
+        else:
+            sys.stdout = null
+
+
+def _pauses(text) -> list[float]:
+    from showdown_live import Refused
+
+    try:
+        steps = [float(x) for x in text.split(",")]
+    except ValueError:
+        steps = []
+    if not steps or not all(math.isfinite(x) and x >= 0 for x in steps):
+        raise Refused(f"--backoff-s {text!r} is not a list of seconds, such as 5,10,20")
+    return steps
+
+
+def _print_results(games) -> None:
+    from showdown_live.results import format_by_model
+
+    for line in format_by_model(games):
+        _say(line)
+
+
+def _nice() -> None:
+    try:
+        os.nice(10)                     # training on the same computer goes first
+    except OSError as e:
+        _say(f"warning: could not lower this process's priority: {e}", err=True)
+
+
+def cmd_start(a) -> int:
+    from showdown_live import Refused, run
+    from showdown_live.env import read_env
+    from vespasian.league.sources import DEFAULT_LEAGUE
+
+    _nice()
+    home, team = Path(a.home).resolve(), Path(a.home).resolve() / "team.txt"
+    try:
+        server, login_server = run.addresses(a.server, a.login_server, os.environ)
+        if a.max_games is not None and a.max_games < 1:
+            raise Refused("--max-games is a whole number, 1 or more")
+        if a.stop_grace_s is not None and not a.stop_grace_s >= 0:
+            raise Refused("--stop-grace-s is a number of seconds, 0 or more")
+        steps = _pauses(a.backoff_s) if a.backoff_s is not None else run.BACKOFF_S
+        league = Path(a.league or DEFAULT_LEAGUE).resolve()
+        if home.is_relative_to(league):
+            raise Refused(f"--home {home} is inside the league folder {league}, which the bot never writes to")
+        name, password, warnings = read_env(home / ".env")
+        for w in warnings:
+            _say(f"warning: {w}", err=True)
+        run.check_team(team)
+        model, label, sha = run.load_model(a.model, a.model_file, a.league, a.seed)
+        code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
+                       label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
+                       max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
+                       mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
+                       quiet_s=a.quiet_s, log=_say)
+    except Refused as e:
+        _say(f"refused: {e}", err=True)
+        return 2
+    if code in (0, 1):
+        _print_results(home / "games")
+    return code
+
+
+def cmd_results(a) -> int:
+    _print_results(Path(a.home) / "games")
+    return 0
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    return {"start": cmd_start, "results": cmd_results}[a.cmd](a)

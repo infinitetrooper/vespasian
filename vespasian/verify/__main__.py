@@ -6,7 +6,8 @@ python -m vespasian.verify fast [--list]
   phase-1 --only a,b    just those checks, merged into DIR/verify.json; an unknown id is an error (exit 2)
   phase-1 --fast        small counts: a smoke test of this entry point, not the formal run
   phase-1 --exit-check  after cleanup: runs/phase-1/ is gone and git status is clean (prints JSON, writes nothing)
-  fast [--list]         the fast suite: pytest, node --test engine/test, tools/phase0/verify_phase0.py
+  fast [--list]         the fast suite: pytest, node --test engine/test showdown-live/tests,
+                        tools/phase0/verify_phase0.py
                         -> runs/phase-1/fast.json, with the time against the 5-minute target
 
 python -m vespasian.verify phase-2 [--list | --only ids | --out DIR | --fast | --seed N | --exit-check]
