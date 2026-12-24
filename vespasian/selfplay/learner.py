@@ -253,13 +253,17 @@ def rollout5_from_samples(samples):
     """unpack5 samples [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...] -> (Rollout with a
     Batch5 holding the opponent arrays, mean entropy). Positions without a label get no opponent rows (o_n = 0)."""
     from vespasian.model5.batch import collate5
-    from vespasian.train.ppo import Rollout
     if not samples:
         raise ValueError("no samples")
     arrays = [s[0] for s in samples]
     opp = [s[1] if s[7] >= 0 else None for s in samples]
-    batch = collate5(arrays, opp=opp)
-    col = list(zip(*[s[2:] for s in samples]))
+    return _rollout5(collate5(arrays, opp=opp), [s[2:] for s in samples])
+
+
+def _rollout5(batch, nums):
+    """A Batch5 and its rows' (action, logp, value, adv, ret, opp_label, entropy) -> (Rollout, mean entropy)."""
+    from vespasian.train.ppo import Rollout
+    col = list(zip(*nums))
     ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
                  old_logp=torch.tensor(col[1], dtype=torch.float32),
                  old_value=torch.tensor(col[2], dtype=torch.float32),
@@ -279,10 +283,22 @@ def raw_samples5(payload) -> list:
             for i in range(len(blocks))]
 
 
+# Switch (default on; decisions.md "Learner speed work"): the batch is made from the wire blocks in one pass
+# (vespasian.model5.fastbatch) instead of decoding each block and stacking the results. The same batch, and anything wrong is
+# refused by the old way, which stays the reference.
+FAST_COLLATE = True
+
+
 def rollout5_from_raw(raw):
     """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
-    decoder the actor used), then rollout5_from_samples."""
+    decoder the actor used), then rollout5_from_samples; or, the same, in one pass (FAST_COLLATE)."""
+    from vespasian.model5 import fastbatch
     from vespasian.rsenc import wire
+    if FAST_COLLATE and raw:
+        batch = fastbatch.batch_from_blocks([s[0] for s in raw], [s[1] for s in raw],
+                                            [s[2] if s[8] >= 0 else None for s in raw])
+        if batch is not None:
+            return _rollout5(batch, [s[3:] for s in raw])
     samples = []
     for b, n, *rest in raw:
         a = wire.decode(b)
