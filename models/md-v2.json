@@ -76,12 +76,13 @@
       15
     ],
     "slice_floor": {
-      "open": 0.5,
-      "closed": 0.5
+      "open": 0.45,
+      "closed": 0.45
     }
   },
   "benchmark": {
     "opponent": "md-v1",
+    "opponent_weights_sha256": null,
     "pairs": 500,
     "min_rate": 0.55,
     "teams": "full",

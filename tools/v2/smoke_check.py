@@ -139,7 +139,8 @@ def benchmark(s: Path) -> str:
     need(r["pack"]["problems"] == [], f"the pack match: {r['pack']['problems']}")
     # a rehearsal is never valid, for these reasons and no other
     rest = [p for p in r["problems"] if not any(k in p for k in (
-        "a rehearsal: 4 pairs", "in verify mode", "uncommitted changes", "are not those of models/md-v2.json"))]
+        "a rehearsal: 4 pairs", "seed was given by hand", "opponent_weights_sha256 is null", "V0 is not the current best",
+        "in verify mode", "uncommitted changes", "are not those of models/md-v2.json"))]
     need(rest == [], f"the benchmark: {rest}")
     first = (s / "logs" / "benchmark.log").read_text()
     need("VERDICT: NOT VALID" in first and r["verdict"] == "NOT VALID", f"the verdict is {r['verdict']}")

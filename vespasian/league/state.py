@@ -10,6 +10,10 @@ Fed one gate outcome per check, it decides what the loop must do, in this order 
             continued (continue_after_plateau resets the failed-check count, not the rollback
             count; reading 10). A rollback on the 12th failure comes before the stop, so a continued run starts from
             the best version.
+A check that failed on a slice only (MD V2: at least 55% in all, but too little with one kind of sheets) is left out of the
+count of the 12: it neither adds to it nor sets it back. The learner did improve, so it says nothing of a plateau; and a run
+that goes on failing its other checks still ends (simulation: docs/verification/v2/w12b.md). Runs without slices have no such
+check.
 Failures 1-11 ask for nothing else: the step-down of [C21] (learning rate and entropy bonus halved at the 6th failure) was
 removed by user decision 2026-12-22 (docs/decisions.md): ppo.next_lr is the only thing that changes the learning rate, and
 the entropy bonus stays at its configured value. This state therefore holds neither; the rate lives in the optimiser state.
@@ -149,7 +153,8 @@ class LeagueState:
             self.below45_streak = 0
             actions.append("promote")
         else:
-            self.consecutive_failures += 1
+            if not outcome["failed_rule"].startswith("slice:"):
+                self.consecutive_failures += 1
             self.below45_streak = self.below45_streak + 1 if below else 0
             if self.below45_streak >= IN_A_ROW:
                 self.rollbacks += 1

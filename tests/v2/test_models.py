@@ -100,7 +100,7 @@ def test_v2_renders_the_plans_shape(stamped):
     assert cfg["gate"] == {"pairs": 500, "eval_pairs": 500, "rating_pairs": 500, "references": [0, 5, 15]}
     assert cfg["settings"] == {
         "name": "md-v2", "sha256": models.settings_sha256(s), "profile": models.profile(s), "sheets": s["sheets"],
-        "teams": s["teams"], "start_from": None, "slice_floor": {"open": 0.5, "closed": 0.5}}
+        "teams": s["teams"], "start_from": None, "slice_floor": {"open": 0.45, "closed": 0.45}}
     assert models.profile(s) == {
         "name": "md-v2", "buckets": s["odds"]["buckets"], "buckets_sha256": s["odds"]["buckets_sha256"],
         "sets": s["odds"]["sets"], "sets_sha256": s["odds"]["sets_sha256"], "closed": "believed"}
@@ -168,7 +168,8 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("run_config_layout", "v3"), ("regulation.format_id", "gen9ou"), ("regulation.showdown_commit", "0" * 40),
     ("inputs.schema_version", 0), ("model.config", "huge"), ("model.params_min", 6000000), ("model.width", 0),
     ("ppo.lr", 0), ("ppo.batch_size", 81.5), ("gate.pairs", 0), ("gate.slice_floor.open", 2),
-    ("gate.references", [0, -1]), ("benchmark.min_rate", 0), ("benchmark.sheets", "both"), ("benchmark.teams", "good"),
+    ("gate.references", [0, -1]), ("benchmark.min_rate", 0), ("benchmark.sheets", "both"),
+    ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
     ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", [])])
 def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     from vespasian import models
@@ -178,6 +179,18 @@ def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     with pytest.raises(models.SettingsError) as e:
         models.load(save(tmp_path / "s.json", s))
     assert f": {key}: " in str(e.value) and "s.json" in str(e.value)
+
+
+@pytest.mark.parametrize("sheets", ["closed", "mixed"])
+def test_a_benchmark_with_closed_sheets_needs_a_model_that_plays_them(sheets):
+    from vespasian import models
+
+    s = raw()
+    put(s, "benchmark.sheets", sheets)
+    assert models.check(s) is s
+    put(s, "sheets.closed_share", 0)
+    with pytest.raises(models.SettingsError, match="^benchmark.sheets: .*open sheets only"):
+        models.check(s)
 
 
 def test_each_missing_key_is_refused_naming_it(tmp_path):

@@ -28,7 +28,10 @@
         generator seeded by the battle seed and its seat, so a game's actions do not depend on which other games
         shared its forward passes. Sampling is "trimmed" (every league evaluation game [C4]) or "top" (the
         top-choice games of 6.6); "train" is refused: full sampling belongs to the learner in training games only.
-        A game the engine discards (crash, hang) is replayed with the same spec, at most 3 times.
+        A game the engine discards (crash, hang) is replayed with the same spec, at most 3 times. When no game ends for
+        stall_s, the worker processes that hold games are killed, so their games count as discarded and are replayed too.
+        A game discarded a 4th time raises UnplayableGame: it is never left out, and trying again would end the same way.
+        Its record is then in <log_dir>/unplayable/<battle seed>.json, and one line for engine/src/replay.js beside it.
         -> {"scores": [A's score per game, in schedule order], "games": [{"battle_seed", "team_seed", "seat_of",
             "reason", "result", "turns", "replays"}], "decisions" (with more than one option), "one_pass_share"
             (the share both counters agree came from one pass), "counter_kind": "5.12", "onepass": 5.12's report,
@@ -59,6 +62,7 @@ MD V2 (docs/v2-plan.md 2.4 and 2.7); without these arguments every game is what 
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -81,6 +85,25 @@ STALL_S = 900.0
 PACK = "pack:"
 # what engine/src/teamgen/pack.js draws with when it is not told otherwise
 PACK_SHARES = {"mix": {"top": 0.7, "mutant": 0.2, "legal": 0.1}, "spreads": {"own": 0.7, "species": 0.2, "unusual": 0.1}}
+
+
+class UnplayableGame(RuntimeError):
+    """A scheduled game was discarded on every try. `game`: what is known of it (schedule entry, spec, reasons, record)."""
+
+    def __init__(self, message: str, game: dict):
+        super().__init__(message)
+        self.game = game
+        self.path = None                         # where play_games saved it
+
+
+def save_unplayable(log_dir, game: dict) -> Path:
+    d = Path(log_dir) / "unplayable"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{game['battle_seed']}.json"
+    path.write_text(json.dumps(game, indent=1, sort_keys=True, default=str) + "\n")
+    if game["record"]:
+        path.with_suffix(".jsonl").write_text(json.dumps(game["record"]) + "\n")
+    return path
 
 
 # ---------------------------------------------------------------------------------------------- the counter
@@ -215,10 +238,11 @@ def _subseed(seed: int, *names) -> int:
 
 
 class _Game:
-    __slots__ = ("g", "index", "spec", "sides", "gens", "tainted")
+    __slots__ = ("g", "index", "spec", "sides", "gens", "tainted", "worker")
 
-    def __init__(self, g, index, spec, sides, gens):
+    def __init__(self, g, index, spec, sides, gens, worker=None):
         self.g, self.index, self.spec, self.sides, self.gens = g, index, spec, sides, gens
+        self.worker = worker
         self.tainted = 0
 
 
@@ -246,6 +270,8 @@ class LeaguePlayer:
         self.games: dict[str, _Game] = {}
         self.results: dict[int, dict] = {}
         self.replays: dict[int, int] = defaultdict(int)
+        self.discards: dict[int, list] = defaultdict(list)      # game -> why each try was discarded
+        self._died: list = []                   # the games of the worker process that died last
         self.c = {"issued": 0, "ended": 0, "discarded": 0, "tainted_games": 0, "encode_errors": 0,
                   "rows_nonfinite": 0, "forced_rows": 0}
         self._n = 0
@@ -280,7 +306,7 @@ class LeaguePlayer:
             spec["inputs"] = {seat: self.inputs[lab] for seat, lab in sides.items()}
         if self.record:
             spec["record"] = True
-        self.games[g] = _Game(g, i, spec, sides, gens)
+        self.games[g] = _Game(g, i, spec, sides, gens, worker)
         self.c["issued"] += 1
         return spec
 
@@ -290,18 +316,22 @@ class LeaguePlayer:
     def on_end(self, msg) -> None:
         from vespasian.selfplay.trajectory import FINISH_REASONS, reward_for
 
-        G = self.games.pop(str(msg["g"]), None)
+        G = self.games.get(str(msg["g"]))
         if G is None:
             return
+        if msg.get("worker_died") and G not in self._died:
+            self._died = [o for o in self.games.values() if o.worker == G.worker]
+        del self.games[G.g]
         self.last_end = time.monotonic()
         i = G.index
         game = self.schedule[i]
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
             self.replays[i] += 1
+            died = bool(msg.get("worker_died"))
+            self.discards[i].append("its worker process died" if died else str(msg.get("reason")))
             if self.replays[i] > MAX_REPLAYS:
-                raise RuntimeError(f"scheduled game {i} (battle seed {game['battle_seed']}) was discarded "
-                                   f"{self.replays[i]} times ({msg.get('reason')})")
+                raise self._unplayable(G, msg, died)
             self.queue.append(i)
             return
         self.c["ended"] += 1
@@ -327,6 +357,18 @@ class LeaguePlayer:
             self.results[i].update(logged_seed=rec.get("seed"), teams_ok=bool(ok))
             if isinstance(rec, dict) and rec:
                 self.results[i]["replay"] = rec        # seed, validated teams, every choice: the full log [A13, A14]
+
+    def _unplayable(self, G: _Game, msg: dict, died: bool) -> UnplayableGame:
+        i, game = G.index, self.schedule[G.index]
+        others = [o.spec for o in self._died if died and o is not G]
+        why = f"game {i} (battle seed {game['battle_seed']}) was discarded {self.replays[i]} times " \
+              f"({', '.join(dict.fromkeys(self.discards[i]))})"
+        if others:
+            why += f"; {len(others)} other games were in the same process, so one of them may be the cause"
+        return UnplayableGame(why, {"what": why, "game": i, "battle_seed": int(game["battle_seed"]), "schedule": game,
+                                    "spec": G.spec, "discards": list(self.discards[i]),
+                                    "record": msg.get("record") if isinstance(msg.get("record"), dict) else None,
+                                    "in_the_same_process": others})
 
     # ---- batch policy
     def __call__(self, msgs):
@@ -529,12 +571,23 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                 srv.pump(0.01)
                 now = time.monotonic()
                 if now - player.last_end > stall_s:
-                    raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
-                                       f"{len(schedule)} done)")
+                    stuck = sorted({G.worker for G in player.games.values()})
+                    if not stuck:
+                        raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
+                                           f"{len(schedule)} done)")
+                    for w in stuck:                 # their games come back as discarded, and are replayed
+                        with contextlib.suppress(ProcessLookupError):
+                            srv.kill_worker(w)
+                    player.last_end = now
                 if progress is not None and now >= next_progress:
                     progress(len(player.results), len(schedule))
                     next_progress = now + progress_every_s
             bridge = srv.totals()
+    except UnplayableGame as e:
+        if log_dir is None:
+            raise
+        e.path = save_unplayable(log_dir, e.game)
+        raise
     finally:
         torch.set_num_threads(threads)
     summ = counter.summary()

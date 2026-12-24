@@ -59,7 +59,7 @@ def _profile(path, meta: dict) -> dict | None:
     settings = export.run_settings(path) if path is not None else None
     if settings is not None:
         return export.checked_profile(models.profile(settings))
-    return export.profile_of(meta, "V1") if export.schema_number(meta) == 1 else None
+    return export.profile_of(meta, "V1") if meta.get("schema_version") == export.V1_STAMP else None
 
 
 def _load_file(path) -> tuple:
