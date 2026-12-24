@@ -652,21 +652,17 @@ function stepFields(st) {
 }
 
 /** The inputs of a player on the bot's path (every decision, a forced one too), or null once the game is discarded. */
-function believedLook(st, side, request, legal) {
+function believedLook(st, side) {
 	const t0 = process.hrtime.bigint();
 	let d;
 	try {
-		d = st.seats[side].look(request);
+		d = st.seats[side].look();
 	} catch (e) {
 		if (e.encoder) C.encodeErrors++;
 		else C.factErrors++;
 		process.stderr.write(`worker ${W}: game ${st.gameId}: ${e.encoder ? `the encoder refused a position: ${e.message}` :
 			`the closed inputs failed: ${e.stack}`}\n`);
 		matchDiscard(st, 'crash', e.encoder ? 'encode failed' : 'facts failed');
-		return null;
-	}
-	if (d.n !== legal.actions.length || d.legal.some((c, i) => c !== legal.actions[i].choice)) {
-		matchDiscard(st, 'crash', `the closed inputs have another legal list for ${side}`);
 		return null;
 	}
 	if (d.n > 1) {
@@ -699,12 +695,14 @@ function advanceMatch(st) {
 			let progressed = false;
 			for (const side of waiting) {
 				if (st.pending[side] !== null) continue;
-				const {request, legal} = g.requestAndLegal(side);
+				const believed = st.seats[side] ? believedLook(st, side) : null;
+				if (st.seats[side] && !believed) return; // discarded
+				// (the closed player lists the choices itself, by the same rule from the same request)
+				const {request, legal} = believed ? {request: null, legal: {kind: believed.kind, actions: believed.legal.map(choice => ({choice}))}} :
+					g.requestAndLegal(side);
 				const n = legal.actions.length;
 				if (n === 0) return matchDiscard(st, 'crash', `empty legal list for ${side}`);
 				const rq = g.roundOf(side);
-				const believed = st.seats[side] ? believedLook(st, side, request, legal) : null;
-				if (st.seats[side] && !believed) return; // discarded
 				if (n === 1) {
 					matchChoose(st, side, legal.actions[0].choice, rq, true, null);
 					C.forced++;

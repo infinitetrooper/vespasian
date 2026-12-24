@@ -72,7 +72,7 @@ test('a combined table gives each view the facts of its own table', () => {
 		texts[kind] = [];
 		for (const name of Object.keys(PROFILES)) {
 			const session = new FactSession({calc, table: of[name], costCounters: false});
-			for (const m of D.seededGames({count: 12, seed: 8101})) {
+			for (const m of D.seededGames({count: 24, seed: 8101})) {
 				const game = new Game({gameId: m.g, seed: m.seed, teams: m.teams}), rng = new Rng(m.seed);
 				const n = session.startGame(game);
 				while (!game.ended) {
@@ -85,7 +85,7 @@ test('a combined table gives each view the facts of its own table', () => {
 		}
 	}
 	const positions = texts.plain.length / 2;
-	assert.ok(positions >= 250, `${positions} positions for each table`);
+	assert.ok(positions >= 500, `${positions} positions for each table`);
 	assert.equal(texts.combined.length, texts.plain.length);
 	assert.equal(texts.plain.filter((t, i) => t !== texts.combined[i]).length, 0);
 	assert.ok(texts.plain.slice(0, positions).some((t, i) => t !== texts.plain[positions + i]), 'the two tables give different facts');
@@ -183,6 +183,7 @@ test('a closed game through the worker: the inputs are BotPlayer\'s own on the s
 		const frames = decides(r, m.g);
 		for (const step of r.ends.find(e => e.g === m.g).trace) {
 			const d = seats[step.s].look();
+			assert.deepEqual(d.legal, game.legal(step.s).actions.map(a => a.choice));
 			if (d.n > 1) {
 				const f = frames.find(x => x.q === step.q);
 				assert.deepEqual([f.n, f.kind, f.tk], [d.n, d.kind, d.tk]);
@@ -243,7 +244,7 @@ test('a believed player is never handed the opponent\'s sheet line', () => {
 	const fed = [];
 	const feed = seat.bot.feed.bind(seat.bot);
 	seat.bot.feed = lines => { fed.push(...lines); feed(lines); };
-	seat.look(game.request('p2'));
+	seat.look();
 	assert.ok(game.viewLines('p2').some(l => l.startsWith('|showteam|p1|')));
 	assert.ok(fed.length > 5 && !fed.some(l => l.startsWith('|showteam|p1|')));
 });

@@ -17,7 +17,7 @@
 //     believed  the profile of each 'py' player who takes the bot's path, or null
 //   new BelievedSeat({profile, calc, encoder, game, side, hidden})   one player on the bot's path. It reads the player's view
 //       lines and requests, never the game's state; the opponent's sheet is taken out of the lines first
-//     .look(request) -> BotPlayer.decide's answer    at every decision, those with one option too. An error of the encoder
+//     .look() -> BotPlayer.decide's answer    at every decision, those with one option too. An error of the encoder
 //                       has .encoder = true
 //     .chose(choice)    before every choice is made, the refused ones too
 //     .narrowingErrors
@@ -101,12 +101,12 @@ class BelievedSeat {
 			factPath: require('./bot/factpath').factPath(), table: profile.table, beliefs: {odds: profile.odds}});
 	}
 
-	look(request) {
+	look() {
 		const lines = this.game.viewLines(this.side, this.read);
 		this.read += lines.length;
 		this.bot.feed(lines.filter(l => !l.startsWith(this.sheet)));
-		this.request = request;
-		return this.bot.decide(request, {refused: this.game._refused[this.side]});
+		this.request = this.game.request(this.side);
+		return this.bot.decide(this.request, {refused: this.game._refused[this.side]});
 	}
 
 	chose(choice) {
