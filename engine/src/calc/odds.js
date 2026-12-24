@@ -24,7 +24,13 @@
 //
 //   TABLE_PATH
 //   loadTable(file = TABLE_PATH) -> table (cached by file)
-//   attach(calc, table = loadTable()) -> calc        loads the table into the calculator once per handle
+//   loadTables([{name, file}]) -> {name: view}   one table per input profile (docs/v2-plan.md 2.7). The calculator holds
+//       one table, so several files become one: the row R of the profile P is there under the name 'P/R'. A view is used
+//       like a table (pool, megas and rows are its own; rowOf gives the name with the prefix); its `shared` is the table
+//       the calculator holds, the same for every view, so going from one view to another loads nothing. Names of the
+//       same file have the same view, and a single file is the plain table
+//   attach(calc, table = loadTable()) -> calc        loads the table into the calculator unless it holds it already
+//   holder(calc) -> the key for what a calculator holds: handles of one add-on share one table
 //   memberStatsFlat(calc, row, species) -> the same members as calc.narrowOrderPacked takes them
 //   memberStats(calc, row, species) -> calc.bucketMemberStats(row, species), read once per calculator handle (fixed
 //       table data; U12)
@@ -38,6 +44,7 @@
 //       certainKO, possibleKO, statements, rangeSays: {certain, impossible}, notComputed}
 //   speedOdds(speedSource, input, {mine, theirs, row, remaining, table, packed?}) -> {faster, slower, statements, notComputed}
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -49,32 +56,85 @@ const TABLE_PATH = path.join(ROOT, 'data/bucket-table.json.gz');
 const DEX = Dex.mod('champions');
 const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 
+const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
+const own = (object, name, value) => Object.defineProperty(object, name, {value, enumerable: false});
+
 const tables = new Map();
 function loadTable(file = TABLE_PATH) {
 	let t = tables.get(file);
 	if (!t) {
 		const text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
 		t = JSON.parse(text);
-		Object.defineProperty(t, 'text', {value: text, enumerable: false});
+		// The calculator takes a table with the name of the one it holds for the same table. Two tables of one pack have one
+		// name (a pack read with two mixes), so the text it is given names the content too.
+		const id = `${t.stats_table_sha256}#${sha256(text)}`;
+		own(t, 'id', id);
+		own(t, 'text', text.replace(/("stats_table_sha256":\s*)"[^"]*"/, (_, key) => key + JSON.stringify(id)));
 		t.poolSet = new Set(t.pool);
 		tables.set(file, t);
 	}
 	return t;
 }
 
+const combined = new Map(); // what was asked for -> its views
+function loadTables(profiles) {
+	const files = new Map(); // file -> the first name that uses it
+	const names = new Set();
+	for (const {name, file} of profiles) {
+		if (!/^[\w.-]+$/.test(String(name))) throw new Error(`loadTables: bad name ${JSON.stringify(name)}`);
+		if (names.has(name)) throw new Error(`loadTables: two tables are named ${name}`);
+		names.add(name);
+		const at = path.resolve(ROOT, file);
+		if (!files.has(at)) files.set(at, name);
+	}
+	if (!files.size) throw new Error('loadTables: no table');
+	const key = JSON.stringify([...files]);
+	if (!combined.has(key)) {
+		const views = new Map();
+		if (files.size === 1) {
+			const [at] = files.keys();
+			views.set(at, loadTable(at));
+		} else {
+			const parts = [...files].map(([at, name]) => ({at, prefix: `${name}/`, table: loadTable(at)}));
+			const shared = {stats_table_sha256: `views:${sha256(JSON.stringify(parts.map(p => [p.prefix, p.table.id])))}`, rows: {}};
+			// (a getter: only the calculator reads the text, once, and it is as long as the files together)
+			Object.defineProperty(shared, 'text', {get: () => JSON.stringify(shared), enumerable: false});
+			for (const {at, prefix, table} of parts) {
+				const rows = {};
+				for (const [row, buckets] of Object.entries(table.rows)) rows[prefix + row] = buckets;
+				Object.assign(shared.rows, rows);
+				views.set(at, own({...table, prefix, rows}, 'shared', shared));
+			}
+		}
+		combined.set(key, views);
+	}
+	const views = combined.get(key);
+	return Object.fromEntries(profiles.map(({name, file}) => [name, views.get(path.resolve(ROOT, file))]));
+}
+
+const addons = new Map(); // an add-on's file -> the key of all its handles
+function holder(calc) {
+	if (!calc.addonPath) return calc;
+	if (!addons.has(calc.addonPath)) addons.set(calc.addonPath, {});
+	return addons.get(calc.addonPath);
+}
+
 const attached = new WeakMap();
 function attach(calc, table = loadTable()) {
-	if (attached.get(calc) !== table) {
-		calc.loadBuckets(table.text);
-		attached.set(calc, table);
+	const key = holder(calc), held = table.shared || table;
+	if (attached.get(key) !== held) {
+		calc.loadBuckets(held.text);
+		attached.set(key, held);
+		memberTables.delete(key); // the rows' members were the other table's
 	}
 	return calc;
 }
 
-const rowCache = new Map();
+const rowCache = new WeakMap(); // table -> Map(species -> row)
 function rowOf(species, table = loadTable()) {
-	const key = `${table.stats_table_sha256}:${species}`;
-	if (rowCache.has(key)) return rowCache.get(key);
+	let rows = rowCache.get(table);
+	if (!rows) rowCache.set(table, rows = new Map());
+	if (rows.has(species)) return rows.get(species);
 	let out = null;
 	const sp = DEX.species.get(species);
 	if (sp.exists) {
@@ -86,7 +146,8 @@ function rowOf(species, table = loadTable()) {
 				STATS.every(s => base.baseStats[s] === sp.baseStats[s])) out = base.name;
 		}
 	}
-	rowCache.set(key, out);
+	if (out !== null && table.prefix) out = table.prefix + out;
+	rows.set(species, out);
 	return out;
 }
 
@@ -95,15 +156,16 @@ function prior(table, row) {
 }
 
 // The member stats of a row's buckets for a species (calc.bucketMemberStats) depend only on the loaded bucket table
-// and the pinned dex, never on a battle: they are fixed table data, read once per calculator handle and shared by the
+// and the pinned dex, never on a battle: they are fixed table data, read once per loaded table and shared by the
 // fact path (index.js) and narrowing (narrow.js). No battle state is kept (decisions.md, "Made during build", row
 // "Phase 3 U12 speed work and what 'uncached' means").
 const memberTables = new WeakMap();
 function memberStats(calc, row, species) {
-	let m = memberTables.get(calc);
+	const holds = holder(calc);
+	let m = memberTables.get(holds);
 	if (!m) {
 		m = new Map();
-		memberTables.set(calc, m);
+		memberTables.set(holds, m);
 	}
 	const key = `${row}|${species}`;
 	let v = m.get(key);
@@ -335,5 +397,5 @@ function speedOdds(speedSource, input, {mine, theirs, row, remaining = null, tab
 	};
 }
 
-module.exports = {TABLE_PATH, loadTable, attach, rowOf, prior, weightsOf, probability, koStatements, rangeSays, pairOdds,
+module.exports = {TABLE_PATH, loadTable, loadTables, attach, holder, rowOf, prior, weightsOf, probability, koStatements, rangeSays, pairOdds,
 	speedOdds, shown, band, fsum, slotMonOf, sideIdx, memberStats, memberStatsFlat, findHidden, CAUSE_BOTH_HIDDEN};
