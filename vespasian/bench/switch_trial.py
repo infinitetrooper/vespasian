@@ -639,7 +639,7 @@ class Trial:
             raise Failed(f"after the switch the copy is on {now['commit'][:12]}")
         saved = json.loads((rd / "league.json").read_text())
         updates = int(((saved.get("trainer") or {}).get("updates")) or 0)
-        before = self.own.look()
+        already = self.own.look()
         with open(d / "run.txt", "ab") as fh:
             p = subprocess.Popen([str(x) for x in (*_python(rd / pin.CODE), "-m", "vespasian.ops.supervisor", rd)], cwd=project,
                                  env=pin.environment(rd / pin.CODE), stdin=subprocess.DEVNULL, stdout=fh, stderr=fh,
@@ -653,7 +653,7 @@ class Trial:
             second = self._trains(rd, p, first["pid"], d)
             say(f"  restarted by itself, and it trains again ({second['updates']} updates)")
         finally:
-            _end(p, self.own, before)
+            _end(p, self.own, already)
             self._clean(rd)
         switch("undo")
         back = pin.record(rd)
