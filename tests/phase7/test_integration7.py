@@ -175,6 +175,43 @@ def test_settings_the_trainer_would_not_really_use_are_refused():
     refused(no_block, "trainer")
 
 
+def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_real_runs():
+    """trainer.actor_device and trainer.actor (docs/decisions.md, "Move chooser speed work"): optional. Without them the
+    configuration, its hash and the trainer's arguments are what they were; a real run is refused any other value, because
+    the user has not decided them."""
+    from vespasian.ops import run, runcfg
+
+    real = runcfg.template(run_seed=5, k_updates=10)
+    assert not {"actor", "actor_device"} & set(real["trainer"])
+    assert not {"actor_options", "actor_device"} & set(run.trainer_options(real))
+    final = json.loads((ROOT / "config" / "final-run-config.json").read_text())["config"]
+    hashed = json.loads((ROOT / "config" / "final-run-config.hash.json").read_text())["config_hash"]
+    assert runcfg.config_hash(final, ROOT) == hashed
+
+    def with_(cfg, **kw):
+        return dict(cfg, trainer=dict(cfg["trainer"], **kw))
+
+    hold = {"hold_rows": 4, "hold_ms": 20}
+    dev = with_(run.dev_config(5), actor_device="cpu", actor=hold)
+    run.check_settings(dev, ROOT)
+    o = run.trainer_options(dev)
+    assert o["actor_device"] == "cpu" and o["actor_options"] == hold
+    assert runcfg.config_hash(dev, ROOT) != runcfg.config_hash(run.dev_config(5), ROOT)
+    # the defaults, spelled out, are what a real run does anyway
+    run.check_actor_settings(with_(real, actor_device="mps", actor={"inference": True, "vector": True, "hold_rows": 0,
+                                                                  "hold_ms": 0, "min_rows": 0, "min_ms": 0}))
+    for kw, match in (({"actor_device": "cpu"}, "actor_device"), ({"actor": hold}, "hold_rows"),
+                      ({"actor": {"min_rows": 48, "min_ms": 10}}, "min_rows"), ({"actor": {"vector": False}}, "vector"),
+                      ({"actor": {"inference": False}}, "inference")):
+        with pytest.raises(run.Refused, match=match):
+            run.check_settings(with_(real, **kw), ROOT)
+    for kw, match in (({"actor_device": "cuda"}, "actor_device"), ({"actor": {"hold": 3}}, "unknown"),
+                      ({"actor": {"hold_rows": 3}}, "hold_ms"), ({"actor": [1]}, "object")):
+        for cfg in (real, run.dev_config(5)):
+            with pytest.raises(run.Refused, match=match):
+                run.check_settings(with_(cfg, **kw), ROOT)
+
+
 def test_engine_configurations_stamp_the_live_builds():
     from vespasian.ops import checks7, run, runcfg
 

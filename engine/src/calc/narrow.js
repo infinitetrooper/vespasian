@@ -9,19 +9,24 @@
 // contradicted by the observation (never on its representative alone). When an observation would leave no
 // bucket, the entry resets to the prior (every bucket) and the reset is counted; the set is never empty.
 //
-//   observeHit({input, request, observation}) -> {k, row, before, after, kept, reset, evaluations, ...}
+//   observeHit({input, request, observation, packed?}) -> {k, row, before, after, kept, reset, evaluations, ...}
 //     input: the player's view at the start of the move action (Game.factInput(viewer)); request: {attacker,
 //     target, move, hit: 1}; exactly one of the two is the opponent's Pokémon with the hidden spread.
 //     observation: {kind: 'exact', loss, crit}        the hidden Pokémon hit one of mine: my Pokémon lost `loss` HP
 //                  {kind: 'shown', before: [pct, mark], after: [pct, mark], crit}
 //                                                    mine hit the hidden Pokémon: its shown HP went from / to
+//     packed (optional): () -> pack.packState(input), for a caller that packs an input once for several observations
+//     (called when this one needs it, so that a failure counts as this observation's; what it gives is not changed).
 //     The calculator (calc/core/src/hidden.rs narrow_hit) tries every member at every HP its shown percentage
 //     allows, with Showdown's damage step; a member it cannot compute is kept.
-//   observeOrder({input, hiddenSlot, mySlot, hiddenFirst, keys}) -> {...}
+//   observeOrder({input, hiddenIndex, hiddenFirst, keys | order}) -> {...}
 //     two move actions of equal order and priority ran one after the other; keys(stats) -> {hidden, mine} gives
 //     the two action speeds with the hidden Pokémon's stats set to `stats` (the speed interface,
 //     engine/src/calc/speedsource.js orderKeys). A member is consistent when the one that moved first has an
 //     action speed at least the other's (an exact tie can go either way: nothing is ruled out on a tie).
+//     order: {packed, hiddenSlot, hiddenMove, mySlot, myMove} in place of keys when the speeds are the calculator's own
+//     (CalcSpeedSource.orderKeys with the two queued moves): the same walk, run inside the calculator in one call
+//     (calc/core/src/hidden.rs narrow_order). The walk below stays for the harnesses and as its reference.
 //   remaining(k) -> [bucket index] (the prior when nothing is known yet); rowOf(k)
 //   snapshot() -> {k: [bucket index]} the current sets (for the view-pair check 3.11e)
 //   stats: {observations, ruledOut, resets, notComputedObservations, evaluations}
@@ -87,17 +92,23 @@ class Narrowing {
 		return ev;
 	}
 
-	observeHit({input, request, observation}) {
+	observeHit({input, request, observation, packed: shared = null}) {
 		this._rows(input);
 		this.stats.observations++;
-		const packed = pack.packState(input);
+		let packed = shared ? shared() : pack.packState(input);
+		if (shared) packed = {...packed, strings: packed.strings.slice()}; // packRequest may add a move's name to them
 		const req = pack.packRequest(request, packed);
-		const probe = this.calc.hiddenPairPacked(packed, req, {row: null, range: false});
-		if (!probe.hidden) {
-			this.stats.notComputedObservations++;
-			return {skipped: probe.notComputed ? probe.notComputed.cause : 'no hidden Pokémon in the pair'};
+		// the calculator's own rule in JS; the calculator itself is asked only when that finds no one to narrow
+		let {hidden} = odds.findHidden(input, request);
+		if (!hidden || !this.rowOf(hidden.index)) {
+			const probe = this.calc.hiddenPairPacked(packed, req, {row: null, range: false});
+			if (!probe.hidden) {
+				this.stats.notComputedObservations++;
+				return {skipped: probe.notComputed ? probe.notComputed.cause : 'no hidden Pokémon in the pair'};
+			}
+			hidden = probe.hidden;
 		}
-		const k = probe.hidden.index;
+		const k = hidden.index;
 		const s = this.sets.get(k);
 		if (!s || !s.row) {
 			this.stats.noRow++;
@@ -112,7 +123,7 @@ class Narrowing {
 			return {k, skipped: r.notComputed.cause};
 		}
 		this.stats.evaluations += r.evaluations;
-		return this._apply(k, r.kept, {type: 'hit', role: probe.hidden.role, evaluations: r.evaluations,
+		return this._apply(k, r.kept, {type: 'hit', role: hidden.role, evaluations: r.evaluations,
 			notComputedMembers: r.notComputedMembers, blocked: r.blocked || null});
 	}
 
@@ -121,7 +132,7 @@ class Narrowing {
 	 * (the speed interface). memberStats: this row's buckets as stats (calc.bucketMemberStats), so each distinct
 	 * Speed is asked once.
 	 */
-	observeOrder({input, hiddenIndex, hiddenFirst, keys}) {
+	observeOrder({input, hiddenIndex, hiddenFirst, keys, order = null}) {
 		this._rows(input);
 		this.stats.observations++;
 		const s = this.sets.get(hiddenIndex);
@@ -130,6 +141,11 @@ class Narrowing {
 			return {k: hiddenIndex, skipped: 'no usage statistics row'};
 		}
 		const species = input.sides[this.opp].mons[hiddenIndex].speciesId;
+		if (order) {
+			const r = this.calc.narrowOrderPacked(order.packed, {...order, hiddenIndex, hiddenFirst},
+				odds.memberStatsFlat(this.calc, s.row, species), s.remaining);
+			return this._apply(hiddenIndex, r.kept, {type: 'order', hiddenFirst, speeds: r.speeds});
+		}
 		const members = odds.memberStats(this.calc, s.row, species);
 		const bySpe = new Map();
 		const consistent = stats => {

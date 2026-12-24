@@ -182,8 +182,16 @@ function shownHealth(hp, maxhp) {
 	return {pct, mark};
 }
 
-/** Genders shown at team preview, by side and sheet position (the '|poke|' lines of the battle log). */
+/**
+ * Genders shown at team preview, by side and sheet position (the '|poke|' lines of the battle log). Kept once the log
+ * holds the line that ends team preview: Showdown never touches a line before it again (it only adds lines at the end
+ * and edits its last '|move|' or '|-anim|' line, which comes later; engine/test/calc_state_kept.test.js scans the
+ * pinned source for any other write). Until then the log is read every time.
+ */
+const gendersKept = new WeakMap(); // battle -> {log, genders}
 function previewGenders(battle) {
+	const kept = gendersKept.get(battle);
+	if (kept && kept.log === battle.log) return kept.genders;
 	const out = {p1: [], p2: []};
 	const log = battle.log;
 	for (let i = 0; i < log.length; i++) {
@@ -195,6 +203,7 @@ function previewGenders(battle) {
 			const g = details.slice(1).find(x => x === 'M' || x === 'F') || '';
 			if (out[side]) out[side].push(g);
 		} else if (line === '|start' || line.startsWith('|turn|')) {
+			gendersKept.set(battle, {log, genders: out});
 			break;
 		}
 	}
@@ -207,6 +216,26 @@ function sheetMega(battle, set) {
 	const item = DEX.items.get(set.item);
 	const stand = {baseSpecies: sp, species: sp, getItem: () => item, baseMoves: (set.moves || []).map(toID)};
 	return toID(battle.actions.canMegaEvo(stand) || '');
+}
+
+/**
+ * What a sheet entry's own species, item, ability and moves give: their ids, the species and the Mega form. Worked out
+ * once per entry (the battle's own set object) and again whenever one of the four is no longer what it was worked out
+ * from. In the pinned Showdown that is never during a battle; the one place that writes one of them
+ * (Battle.showOpenTeamSheets, a Zacian or Zamazenta holding its Rusted item, not legal here) runs before the first read.
+ * The name and the level are not here: they are read from the set every time.
+ */
+const sheetKept = new WeakMap();
+function sheetOf(battle, set) {
+	const moves = set.moves || [];
+	let k = sheetKept.get(set);
+	if (!k || k.from.species !== set.species || k.from.item !== set.item || k.from.ability !== set.ability ||
+		k.from.moves.length !== moves.length || !k.from.moves.every((m, i) => m === moves[i])) {
+		k = {from: {species: set.species, item: set.item, ability: set.ability, moves: moves.slice()}, sp: species(set.species),
+			item: toID(set.item), ability: toID(set.ability), moves: moves.map(toID), mega: sheetMega(battle, set)};
+		sheetKept.set(set, k);
+	}
+	return k;
 }
 
 function spreadOf(set) {
@@ -481,22 +510,22 @@ function illusionShown(battle, side) {
 
 /** A sheet entry with its sheet values only (not yet seen, or left behind). */
 function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
-	const sp = species(set.species);
+	const {sp, item, ability, moves, mega} = sheetOf(battle, set);
 	return {
 		name: String(set.name || ''),
-		sheetSpecies: sp.id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		sheetSpecies: sp.id, sheetItem: item, sheetAbility: ability,
 		speciesId: sp.id, baseSpeciesId: sp.id, level: set.level, gender,
 		inPlay: false,
 		types: sp.types.slice(), addedType: '',
 		hp: null, maxhp: null, hpPercent: own ? null : 100, hpMark: '', fainted: false,
 		status: '',
 		boosts: zeroBoosts(),
-		item: toID(set.item), lastItem: '', itemKnockedOff: false, ateBerry: false,
-		ability: toID(set.ability), baseAbility: toID(set.ability),
-		moves: (set.moves || []).map(toID),
+		item, lastItem: '', itemKnockedOff: false, ateBerry: false,
+		ability, baseAbility: ability,
+		moves: moves.slice(),
 		volatiles: [],
 		activeTurns: 0, activeMoveActions: 0,
-		canMega: megaUsed ? '' : sheetMega(battle, set), transformed: false, weighthg: sp.weighthg,
+		canMega: megaUsed ? '' : mega, transformed: false, weighthg: sp.weighthg,
 		...SHEET_TURN_STATE, attackedBy: [],
 		stats: null,
 		spread: own || trueSpreads ? spreadOf(set) : null,
@@ -507,9 +536,10 @@ function sheetMon(battle, set, gender, {own, megaUsed, trueSpreads}) {
 function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, viewer, faintedAs = null, known = null}) {
 	const exact = own || trueSpreads;
 	const h = shownHealth(shown.hp, shown.maxhp);
+	const sheet = sheetOf(battle, set);
 	return {
 		name: String(set.name || ''),
-		sheetSpecies: species(set.species).id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		sheetSpecies: sheet.sp.id, sheetItem: sheet.item, sheetAbility: sheet.ability,
 		speciesId: p.species.id, baseSpeciesId: p.baseSpecies.id, level: p.level, gender: p.gender,
 		inPlay: true,
 		types: p.types.slice(), addedType: p.addedType || '',

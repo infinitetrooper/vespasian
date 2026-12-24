@@ -13,6 +13,8 @@
                                   acting batch) or the head was dropped. Nothing reads it, so it never picks a move.
     .pair_parts(batch) -> (s1, s2, inter)   each Float[B, N]; logits of legal options = s1 + s2 + inter
     .token_layout() -> {"mons": 12, "field": 1, "facts": 7}
+    .clear_tables()     forgets the tables kept between forward passes (KEEP_TABLES); needed only after a write that
+                        goes through a weight's .data in place
     .blocks, .desc_table (buffer), .desc_squeeze, .shared_parameters(), .drop_prediction_head(), .param_count()
 
 The model, in plain words:
@@ -51,7 +53,8 @@ scored once and joint options pick their parts by index. Only the rows that matt
 the packed index lists are padded to a few fixed sizes (FIXED_SHAPES; padding rows are never read, so the maths is
 unchanged) and may be found ahead of time on the CPU (plan_rows; the batch keys ROW_KEYS). Bounded scores (Phase 2's fix): every scorer's output
 step (LayerNorm, score and interaction projections, the pair selection, the interaction product) runs in fp32 under
-fp16 autocast, and each part is soft-capped at 30.
+fp16 autocast, and each part is soft-capped at 30. A model that only plays keeps the four tables it makes from its
+weights alone between forward passes (KEEP_TABLES).
 """
 from __future__ import annotations
 
@@ -358,6 +361,24 @@ PACK_SMALL_GPU = False
 FIXED_SHAPES = True
 PAD_ON_CPU = False
 PAD_GRID = 64
+
+
+# Kept tables (switch, default on; decisions.md "Move chooser speed work"). Four tables of the trunk are made from the
+# weights alone, whatever the position: the squeezed description table, the gain-scaled name table and the fact rows'
+# two projected tables. A model that only plays (eval mode, gradients off, no autocast) makes them once and reads them
+# until a weight they come from changes; training makes them on every pass, as before. They are no saved facts about
+# positions: the same weights give the same tables, bit for bit. Every source tensor is compared at every pass (the
+# object, its version counter, its storage's address, device and type; and torch's thread count, which may change a
+# product's last bits), so a weight load, an optimiser step, a move or a new Parameter is seen. The one write torch
+# does not count is an in-place write through .data: whoever does that calls clear_tables() (ppo5._restore does).
+KEEP_TABLES = True
+VERIFY_TABLES = False                                    # tests: make them again at every use and compare
+TABLE_COUNTS = {"kept": 0, "made": 0, "not_kept": 0}     # forward passes that read them, made them to keep, made their own
+_KEPT = "_kept_tables"
+
+
+class KeptTablesError(RuntimeError):
+    """VERIFY_TABLES: a kept table is not what the weights give."""
 
 
 def packs(device: torch.device, rows: int) -> bool:
@@ -740,7 +761,9 @@ class FullNet(nn.Module):
     # ---- trunk ----
     def trunk(self, b) -> dict:
         """The position: token states h [B, 12, D], move embeddings, fact row embeddings, position summary ctx."""
-        desc = self.desc_squeeze(self.desc_table)                  # [R + 1, k] (row 0: the bias, "none")
+        kept = self._tables()
+        # (made here and below, each where it was always made: the order fixes the order gradients are summed in)
+        desc = self.desc_squeeze(self.desc_table) if kept is None else kept[0]   # [R + 1, k] (row 0: the bias, "none")
         mc = b["mon_cat"]
         B = mc.shape[0]
         dev = mc.device
@@ -748,7 +771,7 @@ class FullNet(nn.Module):
         # Pokémon: its names and types, the Mega form's, and its history's moves [C7] (one lookup), the description
         # vectors of its item, ability and Mega ability (one lookup), the small columns and the numbers
         both = torch.cat([mc, b["hist_mon_cat"]], dim=-1)
-        names = self._name_table()
+        names = self._name_table() if kept is None else kept[1]
         x = (self._names(both, "mon", names)
              + torch.einsum("btck,ckd->btd", F.embedding(mc[..., self.mon_desc_cols], desc), self.mon_desc)
              + self.mon_small(mc, b["mon_num"]) + self.hmon_num(None, b["hist_mon_num"]))
@@ -814,8 +837,8 @@ class FullNet(nn.Module):
         who = torch.cat([self.fact_att(x), self.fact_tgt(x)], dim=1).reshape(B * 2 * T, -1)   # [B * 24, Df]
         fnum = b["fact_num"]
         rows = (self.fact_small(fcp, fnum.reshape(nf, fnum.shape[-1]).index_select(0, fg))
-                + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()))
-                + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc))
+                + F.embedding(fcp[:, cf["move"]], self.fact_move(self._move_table()) if kept is None else kept[2])
+                + F.embedding(fcp[:, cf["move_vec"]], self.fact_desc(desc) if kept is None else kept[3])
                 + (_rows(who, fb * 2 * T + att - 1, (att >= 1) & (att <= T))
                    + _rows(who, fb * 2 * T + T + tgt - 1, (tgt >= 1) & (tgt <= T))))
         rows = self.fact_mlp(self.fact_ln(rows))                         # [Pf, Df]
@@ -839,6 +862,65 @@ class FullNet(nn.Module):
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
                 "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
                 "move_table": self._move_table()}
+
+    # ---- the tables made from the weights alone (KEEP_TABLES) ----
+    def _make_tables(self) -> tuple:
+        """(desc [R + 1, k] (row 0: the bias, "none"), names (_name_table), the fact rows' move table [moves, Df], their
+        description table [R + 1, Df])."""
+        desc = self.desc_squeeze(self.desc_table)
+        return desc, self._name_table(), self.fact_move(self._move_table()), self.fact_desc(desc)
+
+    def _table_sources(self) -> tuple:
+        return (self.desc_table, self.desc_squeeze.weight, self.desc_squeeze.bias, self.names.weight, self.gain,
+                self.fact_move.weight, self.fact_desc.weight)
+
+    def _tables(self) -> Optional[tuple]:
+        """_make_tables' result, kept from an earlier pass while its sources are unchanged; None when this pass must make
+        its own: training, gradients on, autocast on, compiling, or a source whose changes cannot be followed."""
+        if (not KEEP_TABLES or self.training or torch.is_grad_enabled() or torch.compiler.is_compiling()
+                or torch.is_autocast_enabled(self.desc_table.device.type)):
+            TABLE_COUNTS["not_kept"] += 1
+            return None
+        src = self._table_sources()
+        try:
+            key = (torch.get_num_threads(), tuple((t._version, t.data_ptr(), t.device, t.dtype) for t in src))
+        except RuntimeError:                              # e.g. a weight made in inference mode has no version counter
+            self.clear_tables()
+            TABLE_COUNTS["not_kept"] += 1
+            return None
+        got = self.__dict__.get(_KEPT)
+        if got is not None and got[0] == key and all(a is b for a, b in zip(got[1], src)):
+            TABLE_COUNTS["kept"] += 1
+            if VERIFY_TABLES and not all(torch.equal(a, b) for a, b in zip(got[3], self._make_tables())):
+                raise KeptTablesError("a kept table differs from the one the weights give now: a weight was written "
+                                      "in place through .data without clear_tables()")
+            return got[3]
+        # plain tensors even when the pass runs in inference mode, so any later pass may read them
+        with torch.inference_mode(False), torch.no_grad():
+            # the sources and their storages are held, so neither an object's identity nor an address can come back
+            # as another tensor's while they are compared against
+            entry = (key, src, tuple(t.detach() for t in src), self._make_tables())
+        self.__dict__[_KEPT] = entry                      # a plain attribute: in no state_dict, parameter or buffer list
+        TABLE_COUNTS["made"] += 1
+        return entry[3]
+
+    def clear_tables(self) -> None:
+        self.__dict__.pop(_KEPT, None)
+
+    def __getstate__(self) -> dict:                       # copies and pickles carry no kept table
+        return {k: v for k, v in self.__dict__.items() if k != _KEPT}
+
+    def load_state_dict(self, *args, **kw):
+        self.clear_tables()
+        return super().load_state_dict(*args, **kw)
+
+    def _apply(self, *args, **kw):
+        self.clear_tables()
+        return super()._apply(*args, **kw)
+
+    def train(self, mode: bool = True):
+        self.clear_tables()
+        return super().train(mode)
 
     def _name_table(self) -> torch.Tensor:
         """[G * V, D]: row g * V + i = name embedding i x gain g (every gain times every name row), fp32."""

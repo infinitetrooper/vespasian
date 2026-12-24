@@ -18,7 +18,7 @@
 //! value it is exact, and otherwise the fact is 'not computed' with the cause [C12] (Showdown's own result
 //! depends on a random draw or on a value the calculator does not have).
 
-use crate::arith::Chain;
+use crate::arith::{modify_by, Chain};
 
 /// What a handler returns (Showdown: undefined, or a value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,19 +160,75 @@ pub fn run_numeric<H>(
     relay: i64,
     apply: impl Fn(&H, i64, &mut Chain) -> Ret,
 ) -> Result<i64, String> {
-    if handlers.is_empty() {
-        return Ok(Chain::new().apply(relay));
+    match handlers {
+        [] => Ok(Chain::new().apply(relay)),
+        // one handler has one order
+        [_] => Ok(run_order(handlers, &[0], relay, &apply)),
+        _ => run_ordered(handlers, &handler_orders(handlers)?, relay, apply),
     }
-    let all = handler_orders(handlers)?;
-    run_ordered(handlers, &all, relay, apply)
 }
 
 /// Every order the handlers can run in (`orders` on their keys), or Err(CAUSE_TIE) when there are too many.
 /// (U12) Split out of run_numeric so a caller that runs the same handlers on many values (the 16 rolls) works the
 /// orders out once.
 pub fn handler_orders<H>(handlers: &[(Key, H)]) -> Result<Vec<Vec<usize>>, String> {
+    if handlers.len() == 1 {
+        return Ok(vec![vec![0]]);
+    }
     let keys: Vec<Key> = handlers.iter().map(|h| h.0).collect();
     orders(&keys).ok_or_else(|| CAUSE_TIE.to_string())
+}
+
+/// The event's value with the handlers in one order.
+fn run_order<H>(handlers: &[(Key, H)], order: &[usize], relay: i64, apply: &impl Fn(&H, i64, &mut Chain) -> Ret) -> i64 {
+    let mut chain = Chain::new();
+    let mut value = relay;
+    for &i in order {
+        match apply(&handlers[i].1, value, &mut chain) {
+            Ret::Same => {}
+            Ret::Value(v) => {
+                value = v;
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    chain.apply(value)
+}
+
+/// One numeric event whose handlers only chain modifiers, whatever the value: the event's modifiers once every handler
+/// has run, so that they can be applied to many values.
+pub struct Chained {
+    /// the modifier in the first order, and those of other orders that differ from it (seldom any)
+    first: i64,
+    others: Vec<i64>,
+}
+
+impl Chained {
+    /// `all`: the handlers' `handler_orders` (none for no handlers).
+    pub fn new<H>(handlers: &[(Key, H)], all: &[Vec<usize>], apply: impl Fn(&H, &mut Chain)) -> Self {
+        let modifier = |order: &[usize]| {
+            let mut chain = Chain::new();
+            for &i in order {
+                apply(&handlers[i].1, &mut chain);
+            }
+            chain.modifier_4096()
+        };
+        let first = modifier(all.first().map_or(&[], |o| o));
+        let others = all.iter().skip(1).map(|o| modifier(o)).filter(|&m| m != first).collect();
+        Chained { first, others }
+    }
+
+    /// What run_ordered gives for a value (0 or more) and the same handlers.
+    #[inline]
+    pub fn apply(&self, value: i64) -> Result<i64, String> {
+        let out = modify_by(value, self.first);
+        if self.others.iter().any(|&m| modify_by(value, m) != out) {
+            return Err(CAUSE_TIE.to_string());
+        }
+        Ok(out)
+    }
 }
 
 /// run_numeric with the orders already worked out (`handler_orders` of the same handlers; empty handlers need
@@ -188,20 +244,7 @@ pub fn run_ordered<H>(
     }
     let mut result: Option<i64> = None;
     for order in all {
-        let mut chain = Chain::new();
-        let mut value = relay;
-        for &i in order {
-            match apply(&handlers[i].1, value, &mut chain) {
-                Ret::Same => {}
-                Ret::Value(v) => {
-                    value = v;
-                    if v == 0 {
-                        break;
-                    }
-                }
-            }
-        }
-        let out = chain.apply(value);
+        let out = run_order(handlers, order, relay, &apply);
         match result {
             None => result = Some(out),
             Some(r) if r != out => return Err(CAUSE_TIE.to_string()),

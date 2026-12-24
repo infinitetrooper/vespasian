@@ -9,7 +9,7 @@
 //! test is skipped exactly when it could never be true.
 
 use crate::dex::{self, ability_flags};
-use crate::input::{self, ids, Input, Mon, Side, Sym};
+use crate::input::{self, ids, opt_sym, ty, Input, Mon, Side, Sym};
 
 /// A dictionary id that may not be in the dictionary (None when the pinned data has no such id).
 pub fn opt_sym(s: &str) -> Option<Sym> {
@@ -34,16 +34,14 @@ pub fn active_mon(input: &Input, s: usize, pos: usize) -> Option<&Mon> {
 }
 
 /// Every Pokémon in an active slot: (side, position, mon).
-pub fn actives(input: &Input) -> Vec<(usize, usize, &Mon)> {
-    let mut out = Vec::new();
-    for s in 0..2 {
-        for pos in 0..side(input, s).active.len() {
-            if let Some(m) = active_mon(input, s, pos) {
-                out.push((s, pos, m));
-            }
-        }
-    }
-    out
+pub fn actives(input: &Input) -> impl Iterator<Item = (usize, usize, &Mon)> {
+    slots(input).filter_map(move |(s, pos)| active_mon(input, s, pos).map(|m| (s, pos, m)))
+}
+
+/// Every active slot, empty ones included: (side, position).
+pub fn slots(input: &Input) -> impl Iterator<Item = (usize, usize)> {
+    let (a, b) = (side(input, 0).active.len(), side(input, 1).active.len());
+    (0..a).map(|p| (0, p)).chain((0..b).map(|p| (1, p)))
 }
 
 pub fn has_volatile(m: &Mon, id: Sym) -> bool {
@@ -86,7 +84,7 @@ pub fn ignoring_ability(m: &Mon) -> bool {
 /// `Pokemon.ignoringItem()` for an active Pokémon (no Fling here). Left out: no item in the pinned Champions data
 /// is a Primal Orb or has `ignoreKlutz`, and Embargo is not in it.
 pub fn ignoring_item(input: &Input, m: &Mon) -> bool {
-    if let Some(e) = opt_sym("embargo") {
+    if let Some(e) = opt_sym!("embargo") {
         if has_volatile(m, e) {
             return true;
         }
@@ -102,6 +100,23 @@ pub fn has_ability(m: &Mon, id: Sym) -> bool {
     id.0 > 0 && m.ability == id && !ignoring_ability(m)
 }
 
+/// Showdown's `!!pokemon.hp` for a Pokémon on the field (the exact HP when known, else the HP shown, which is 0
+/// exactly when the HP is 0).
+pub fn has_hp(m: &Mon) -> bool {
+    match m.hp {
+        Some(h) => h > 0,
+        None => m.hp_percent.unwrap_or(0) > 0,
+    }
+}
+
+/// `target.hp >= target.maxhp` (Multiscale): exactly when the shown percentage is 100 (floor(100 hp / maxhp)).
+pub fn full_hp(m: &Mon) -> bool {
+    match (m.hp, m.maxhp) {
+        (Some(hp), Some(maxhp)) => hp >= maxhp,
+        _ => m.hp_percent == Some(100),
+    }
+}
+
 /// `Pokemon.hasItem(id)`.
 pub fn has_item(input: &Input, m: &Mon, id: Sym) -> bool {
     id.0 > 0 && m.item == id && !ignoring_item(input, m)
@@ -110,25 +125,19 @@ pub fn has_item(input: &Input, m: &Mon, id: Sym) -> bool {
 /// `Pokemon.getTypes()` with the Type event's handlers ported so far (Roost's, U8; Arceus's and Silvally's cannot
 /// be present): the types, ['Normal'] if there are none (gen >= 5),
 /// then the added type. `with_added = false` is `getTypes(true)`.
-pub fn types_of(m: &Mon, with_added: bool, plant_ignore_added: bool) -> Vec<Sym> {
-    let mut t: Vec<Sym> = m.types.clone();
+pub fn types_of(m: &Mon, with_added: bool, plant_ignore_added: bool) -> impl Iterator<Item = Sym> + '_ {
     // Roost's volatile (U8): its onType removes Flying (`types.filter(type => type !== 'Flying')`) before the
     // 'Normal' fallback, so a pure Flying type is Normal while it roosts
-    if has_volatile(m, ids::ROOST) && !crate::planted::on(801) {
-        let flying = input::sym_of("Flying").expect("Flying is in the dictionary");
-        t.retain(|x| *x != flying);
-    }
-    if t.is_empty() {
-        t.push(input::sym_of("Normal").expect("Normal is in the dictionary"));
-    }
-    if with_added && !m.added_type.is_empty() && !plant_ignore_added {
-        t.push(m.added_type);
-    }
-    t
+    let gone = if has_volatile(m, ids::ROOST) && !crate::planted::on(801) { Some(ty!("Flying")) } else { None };
+    let own = m.types.iter().copied().filter(move |x| Some(*x) != gone);
+    let none = own.clone().next().is_none();
+    let normal = if none { Some(ty!("Normal")) } else { None };
+    let added = if with_added && !m.added_type.is_empty() && !plant_ignore_added { Some(m.added_type) } else { None };
+    own.chain(normal).chain(added)
 }
 
 pub fn has_type(m: &Mon, ty: Sym) -> bool {
-    types_of(m, true, false).contains(&ty)
+    types_of(m, true, false).any(|t| t == ty)
 }
 
 /// `Pokemon.isSemiInvulnerable()`. Left out: Shadow Force and Sky Drop are not in the pinned Champions data.
@@ -153,9 +162,8 @@ pub fn is_grounded(input: &Input, m: &Mon, negate_immunity: bool, suppressing_ab
     if item == ids::IRONBALL {
         return Some(true);
     }
-    let flying = input::sym_of("Flying").expect("Flying is in the dictionary");
-    let unknown = input::sym_of("???");
-    let roost_unknown = unknown.map_or(false, |u| has_type(m, u)) && has_volatile(m, ids::ROOST);
+    let flying = ty!("Flying");
+    let roost_unknown = has_volatile(m, ids::ROOST) && opt_sym!("???").map_or(false, |u| has_type(m, u));
     if !negate_immunity && has_type(m, flying) && !roost_unknown {
         return Some(false);
     }
@@ -172,9 +180,11 @@ pub fn is_grounded(input: &Input, m: &Mon, negate_immunity: bool, suppressing_ab
 /// (Cloud Nine) that it is not ignoring (`abilityState.ending` is only set while an ability is being removed,
 /// never at a point the calculator is asked about).
 pub fn suppressing_weather(input: &Input) -> bool {
-    actives(input).iter().any(|(_, _, m)| {
-        !m.fainted && !ignoring_ability(m) && dex::ability_bits(m.ability) & ability_flags::SUPPRESS_WEATHER != 0
-    })
+    let suppresses = |m: &Mon| {
+        dex::ability_bits(m.ability) & ability_flags::SUPPRESS_WEATHER != 0 && !m.fainted && !ignoring_ability(m)
+    };
+    let on_side = |s: usize| (0..side(input, s).active.len()).any(|pos| active_mon(input, s, pos).is_some_and(suppresses));
+    on_side(0) || on_side(1)
 }
 
 /// `Field.effectiveWeather()`.

@@ -20,15 +20,16 @@
 //! The answer's lists: index i is the roll whose multiplier is 85 + i percent (Showdown's `random(16)` answering
 //! 15 - i), without a critical hit (`rolls`) and with one forced (`crit_rolls`).
 
-use crate::arith::{clamp_int_range, modify_f, randomizer, trunc_f, Chain};
-use crate::battle::{self, has_type, types_of};
+use crate::arith::{clamp_int_range, floor, modifier_f, modify_by, modify_f, randomizer, trunc, trunc_f, Chain};
+use crate::battle::{self, has_hp, has_type, types_of};
 use crate::dex::{self, MoveData, PHYSICAL, STATUS};
 use crate::handlers::abilities::{self, BoostId, StatUser};
+use crate::handlers::items::{self, Focus};
 use crate::handlers::{self, conditions, moves, Ev};
-use crate::input::{Input, InputError, Mon, Sym};
+use crate::input::{opt_sym, ty, type_idx, Input, InputError, Mon, Sym};
 use crate::planted::on as plant;
 use crate::rows::{self, RowKind};
-use crate::{Accuracy, DamageOut, Kind, Request};
+use crate::{Accuracy, DamageOut, Kind, Request, Rolls};
 
 pub use crate::battle::{active_mon, side};
 
@@ -98,31 +99,6 @@ fn tr(x: f64) -> f64 {
     trunc_f(x, 0) as f64
 }
 
-/// Showdown's `!!pokemon.hp` for a Pokémon on the field (exact HP when known, else the HP shown, which is 0
-/// exactly when the HP is 0).
-fn has_hp(m: &Mon) -> bool {
-    match m.hp {
-        Some(h) => h > 0,
-        None => m.hp_percent.unwrap_or(0) > 0,
-    }
-}
-
-/// Whether the move's own port reads speed (Gyro Ball, Electro Ball and the like read getStat('spe')), so rows
-/// about speed only can change its damage.
-fn move_reads_speed(move_id: Sym) -> bool {
-    use std::collections::HashSet;
-    use std::sync::OnceLock;
-    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    SET.get_or_init(|| {
-        handlers::registry()
-            .iter()
-            .filter(|p| p.kind == "move" && p.reads.iter().any(|r| r.ends_with(".spe") || r.contains("speed")))
-            .map(|p| p.id)
-            .collect()
-    })
-    .contains(move_id.text(&[]))
-}
-
 /// The blocking rule for one damage computation: rows about speed only are skipped unless the move reads speed.
 struct Rows {
     speed_matters: bool,
@@ -130,14 +106,14 @@ struct Rows {
 
 impl Rows {
     fn blocking(&self, kind: RowKind, id: Sym) -> Option<String> {
-        if !self.speed_matters && rows::is_speed_only(kind, id) {
+        if !rows::may_block(kind, id, self.speed_matters) {
             return None;
         }
         rows::blocking_cause(kind, id)
     }
 
     fn condition(&self, id: Sym) -> Option<String> {
-        if id.0 <= 0 {
+        if !rows::may_block_condition(id, self.speed_matters) {
             return None;
         }
         for kind in [RowKind::Condition, RowKind::Move, RowKind::Ability, RowKind::Item] {
@@ -154,26 +130,18 @@ impl Rows {
 /// ability, item, status, volatiles and species condition; then the field (weather, terrain, pseudo-weathers) and
 /// both sides' conditions.
 fn blocking_row(input: &Input, req: &Request) -> Option<String> {
-    let speed_matters = move_reads_speed(req.move_id);
+    let speed_matters = rows::move_reads_speed(req.move_id);
     let rows = Rows { speed_matters };
     if let Some(c) = rows.blocking(RowKind::Move, req.move_id) {
         return Some(c);
     }
-    let mut order: Vec<(usize, usize, &Mon)> = Vec::new();
-    let all = battle::actives(input);
-    for want in [req.attacker, req.target] {
-        if let Some(x) = all.iter().find(|x| (x.0, x.1) == want) {
-            if !order.iter().any(|y| (y.0, y.1) == (x.0, x.1)) {
-                order.push(*x);
-            }
-        }
-    }
-    for x in &all {
-        if !order.iter().any(|y| (y.0, y.1) == (x.0, x.1)) {
-            order.push(*x);
-        }
-    }
-    for (_, _, m) in order {
+    let first = [Some(req.attacker), if req.target == req.attacker { None } else { Some(req.target) }];
+    let others = battle::slots(input).filter(|x| *x != req.attacker && *x != req.target);
+    for (s, pos) in first.into_iter().flatten().chain(others) {
+        let m = match active_mon(input, s, pos) {
+            Some(m) => m,
+            None => continue,
+        };
         if let Some(c) = rows.blocking(RowKind::Ability, m.ability) {
             return Some(c);
         }
@@ -238,12 +206,12 @@ fn immune(ctx: &Ctx) -> bool {
         return false; // '???': runImmunity returns true
     }
     let target = ctx.target;
-    if dex::TYPE_NAMES[mv.type_idx as usize] == "Ground" {
+    if mv.type_idx == type_idx!("Ground") {
         if plant(18) {
             return false;
         }
         if plant(39) && battle::has_pseudo_weather(ctx.input, crate::input::ids::GRAVITY) {
-            let flying = crate::input::sym_of("Flying").expect("Flying is in the dictionary");
+            let flying = ty!("Flying");
             return has_type(target, flying);
         }
         // notImmune = isGrounded(negateImmunity = false); Levitate's null is falsy
@@ -307,13 +275,13 @@ fn calculate_stat(ctx: &Ctx, stats: &crate::input::Stats, stat: StatId, boost: i
         b += 1;
     }
     let value = if b >= 0 {
-        (stored as f64 * TABLE[b as usize]).floor()
+        floor(stored as f64 * TABLE[b as usize])
     } else if plant(16) {
-        (stored as f64 * TABLE[(-b) as usize]).floor()
+        floor(stored as f64 * TABLE[(-b) as usize])
     } else {
-        (stored as f64 / TABLE[(-b) as usize]).floor()
+        floor(stored as f64 / TABLE[(-b) as usize])
     };
-    modify_f(value as i64, 1.0, 1.0)
+    modify_f(value, 1.0, 1.0)
 }
 
 /// `Pokemon.getStat(stat, unboosted, unmodified)` for Atk, Def, Sp. Atk and Sp. Def with `unmodified` (Shell
@@ -426,7 +394,7 @@ fn accuracy(ctx: &Ctx) -> Result<Accuracy, String> {
         })
     };
     let toxic = mv.id == crate::input::ids::TOXIC
-        && has_type(ctx.attacker, crate::input::sym_of("Poison").expect("Poison is in the dictionary"));
+        && has_type(ctx.attacker, ty!("Poison"));
     let self_status = dex::TARGETS[mv.target as usize] == "self" && mv.category == STATUS
         && !battle::is_semi_invulnerable(ctx.target);
     if toxic || self_status {
@@ -538,19 +506,24 @@ fn before_roll(ctx: &Ctx, a_stats: &crate::input::Stats, t_stats: &crate::input:
 /// one crit state: the same-type bonus (with the ModifySTAB event), the ModifyDamage event's handlers and the
 /// orders they can run in. Every part is a function of `ctx` only (no roll, no damage value), so working it out
 /// once gives each roll exactly what working it out again would; the rolls then run the handlers on their own
-/// values (`after_roll`). An error here is the error the first roll would give (nothing before the ModifyDamage
+/// values (`after_randomizer`). An error here is the error the first roll would give (nothing before the ModifyDamage
 /// event can fail).
 pub struct RollPlan {
-    stab_mod: Option<f64>,
+    /// the same-type bonus as `modify_by` takes it (None: the move's type is '???')
+    stab: Option<i64>,
     modify_damage: Vec<(crate::events::Key, handlers::H)>,
     orders: Vec<Vec<usize>>,
+    /// the ModifyDamage event as modifiers, when every handler only chains them (every one ported so far does)
+    chained: Option<crate::events::Chained>,
+    burn: bool,
+    bypass_protect: bool,
 }
 
 fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
     let attacker = ctx.attacker;
-    let stab_mod = if ctx.mv.type_idx >= 0 {
+    let stab = if ctx.mv.type_idx >= 0 {
         let ty = dex::type_sym(ctx.mv.type_idx as usize);
-        let stab = types_of(attacker, true, plant(22)).contains(&ty);
+        let stab = types_of(attacker, true, plant(22)).any(|t| t == ty);
         let s = if plant(9) {
             1.0
         } else if stab {
@@ -559,88 +532,109 @@ fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
             1.0
         };
         // the ModifySTAB event (Adaptability, U7)
-        Some(abilities::modify_stab(ctx, s))
+        Some(modifier_f(abilities::modify_stab(ctx, s), 1.0))
     } else {
         None
     };
     let modify_damage = handlers::listeners(ctx, Ev::ModifyDamage)?;
     let orders = if modify_damage.is_empty() { Vec::new() } else { crate::events::handler_orders(&modify_damage)? };
-    Ok(RollPlan { stab_mod, modify_damage, orders })
+    let chained = if modify_damage.iter().all(|(_, h)| h.only_chains()) {
+        Some(crate::events::Chained::new(&modify_damage, &orders, |h, c| {
+            handlers::apply(ctx, Ev::ModifyDamage, h, 0, c);
+        }))
+    } else {
+        None
+    };
+    Ok(RollPlan { stab, modify_damage, orders, chained, burn: conditions::burn(ctx), bypass_protect: conditions::bypass_protect(ctx) })
 }
 
-/// modifyDamage from the roll (0-15) on, for one crit state.
-fn after_roll(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, roll: u8, type_mod: i64) -> Result<i64, String> {
-    let attacker = ctx.attacker;
-    let crit = ctx.crit;
-    let crit_mult = if plant(3) { 2.0 } else { 1.5 };
-    let mut d = before as f64;
-    let stab_mod = plan.stab_mod;
+/// modifyDamage's randomizer for each roll (0-15), then the rest of it, for one crit state. Nothing after the
+/// randomizer reads the roll itself (`after_randomizer` does not get it), so rolls next to each other that the
+/// randomizer gives the same value (a small hit) share one result.
+fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i64) -> Result<Rolls, String> {
+    let mut out = [0; 16];
+    let mut last = None;
+    for roll in 0..16u8 {
+        let r = randomized(plan, before, roll);
+        let v = match last {
+            Some((l, v)) if l == r => v,
+            _ => after_randomizer(ctx, plan, r, spread, type_mod)?,
+        };
+        last = Some((r, v));
+        out[roll as usize] = v;
+    }
+    Ok(Rolls::of(out))
+}
+
+/// The value after the randomizer.
+fn randomized(plan: &RollPlan, before: i64, roll: u8) -> i64 {
+    let mut d = before;
     if plant(10) {
-        if let Some(s) = stab_mod {
-            d = modify_f(d as i64, s, 1.0) as f64;
+        if let Some(s) = plan.stab {
+            d = modify_by(d, s);
         }
     }
-    let r = if plant(1) && roll < 15 { roll + 1 } else { roll };
-    d = randomizer(d as i64, r) as f64;
-    if crit && plant(23) {
-        d = tr(d * crit_mult);
+    randomizer(d, if plant(1) && roll < 15 { roll + 1 } else { roll })
+}
+
+/// modifyDamage after the randomizer.
+fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, type_mod: i64) -> Result<i64, String> {
+    let crit_mult = if plant(3) { 2.0 } else { 1.5 };
+    let mut d = randomized;
+    if ctx.crit && plant(23) {
+        d = trunc_f(d as f64 * crit_mult, 0);
     }
     if spread && plant(7) {
-        d = modify_f(d as i64, 0.75, 1.0) as f64;
+        d = modify_f(d, 0.75, 1.0);
     }
     if plant(28) {
-        d = weather_step(ctx, d as i64) as f64;
+        d = weather_step(ctx, d);
     }
-    let apply_type = |mut d: f64| -> f64 {
-        if type_mod > 0 {
-            for _ in 0..type_mod {
-                d *= 2.0;
-            }
-        }
-        if type_mod < 0 {
-            for _ in 0..(-type_mod) {
-                d = tr(d / 2.0);
-            }
-        }
-        d
-    };
+    // each step doubles the value, or halves it and truncates
+    let apply_type = |d: i64| if type_mod >= 0 { d << type_mod } else { trunc(d, 0) >> -type_mod };
     if plant(12) {
         d = apply_type(d);
     }
     if !plant(10) {
-        if let Some(s) = stab_mod {
-            d = modify_f(d as i64, s, 1.0) as f64;
+        if let Some(s) = plan.stab {
+            d = modify_by(d, s);
         }
     }
     if !plant(12) {
         d = apply_type(d);
     }
     // burn, then the ModifyDamage event, then the Champions bypassProtect reduction (conditions::bypass_protect)
-    d = conditions::burn(ctx, d as i64) as f64;
-    if plant(38) && battle::has_volatile(attacker, crate::input::ids::HELPINGHAND) {
-        d = modify_f(d as i64, 1.5, 1.0) as f64;
+    if plan.burn {
+        d = modify_f(d, 0.5, 1.0);
     }
-    d = crate::events::run_ordered(&plan.modify_damage, &plan.orders, d as i64,
-        |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))? as f64;
-    if conditions::bypass_protect(ctx) {
-        d = modify_f(d as i64, 0.25, 1.0) as f64;
+    if plant(38) && battle::has_volatile(ctx.attacker, crate::input::ids::HELPINGHAND) {
+        d = modify_f(d, 1.5, 1.0);
     }
-    if d == 0.0 && !plant(20) {
+    d = match &plan.chained {
+        Some(chained) => chained.apply(d)?,
+        None => crate::events::run_ordered(&plan.modify_damage, &plan.orders, d,
+            |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))?,
+    };
+    if plan.bypass_protect {
+        d = modify_f(d, 0.25, 1.0);
+    }
+    if d == 0 && !plant(20) {
         return Ok(1);
     }
-    Ok(trunc_f(d, 16))
+    Ok(trunc(d, 16))
 }
 
 fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {
     DamageOut {
         kind,
-        rolls: Vec::new(),
-        crit_rolls: Vec::new(),
+        rolls: Rolls::NONE,
+        crit_rolls: Rolls::NONE,
         type_mod: None,
         accuracy: acc,
         not_computed: None,
-        dealt: Vec::new(),
-        crit_dealt: Vec::new(),
+        dealt: Rolls::NONE,
+        crit_dealt: Rolls::NONE,
+        dealt_plan: None,
     }
 }
 
@@ -945,17 +939,19 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     }
     // one-hit KO, damage callbacks and level damage (U8): one value for every roll, no type multiplier
     if let Some(v) = moves::fixed_damage(ctx)? {
-        let rolls = vec![v; 16];
-        let (dealt, crit_dealt) = dealt_lists(ctx, &rolls, &rolls, false)?;
+        let rolls = Rolls::of([v; 16]);
+        let plan = DealtPlan::new(ctx, false);
+        let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &rolls)?;
         return Ok(DamageOut {
             kind: Kind::Damage,
-            rolls: rolls.clone(),
+            rolls,
             crit_rolls: rolls,
             type_mod: None,
             accuracy: Some(acc),
             not_computed: None,
             dealt,
             crit_dealt,
+            dealt_plan: Some(plan),
         });
     }
     // the base power and the base-power callback (U8): 0 gives undefined, false gives false
@@ -978,8 +974,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     if moves::sub_break_matters(ctx) {
         return Err(moves::CAUSE_SUB_BREAK.to_string());
     }
-    let mut rolls = Vec::with_capacity(16);
-    let mut crit_rolls = Vec::with_capacity(16);
+    let (mut rolls, mut crit_rolls) = (Rolls::NONE, Rolls::NONE);
     for crit in [false, true] {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
@@ -994,21 +989,15 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
         };
         let plan = roll_plan(ctx)?;
         let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-        for i in 0..16u8 {
-            let v = after_roll(ctx, &plan, before, spread, i, type_mod)?;
-            if crit {
-                crit_rolls.push(v);
-            } else {
-                rolls.push(v);
-            }
-        }
+        *(if crit { &mut crit_rolls } else { &mut rolls }) = all_rolls(ctx, &plan, before, spread, type_mod)?;
         if let Some(t0) = t0 {
             cost::add_rolls(t0.elapsed().as_nanos() as u64);
         }
     }
     let _ = Chain::new();
     let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-    let (dealt, crit_dealt) = dealt_lists(ctx, &rolls, &crit_rolls, true)?;
+    let plan = DealtPlan::new(ctx, true);
+    let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &crit_rolls)?;
     if let Some(t0) = t0 {
         cost::add_rolls(t0.elapsed().as_nanos() as u64);
     }
@@ -1021,59 +1010,132 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
         not_computed: None,
         dealt,
         crit_dealt,
+        dealt_plan: Some(plan),
     })
 }
 
 /// The values after Showdown's Battle.spreadDamage (U8, check 3.2c), or empty lists when the target's exact HP is
-/// not in the input: a value other than 0 is raised to 1, the Damage event may lower it, and Pokemon.damage caps it
-/// at the HP left. Joined at the U6-U8 merge:
-/// - before the Damage step, a resist berry or Chilan Berry eaten in modifyDamage (U6, `items::berry_eaten`; only
-///   when modifyDamage ran: `berry_possible`) runs the EatItem event (Cheek Pouch heals a third of the max HP, which
-///   raises the HP the step and the cap see) and the AfterUseItem event (Symbiosis: `items::symbiosis_after_berry`);
+/// not in the input (DealtPlan).
+fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &Rolls, crit_rolls: &Rolls) -> Result<(Rolls, Rolls), String> {
+    match ctx.target.hp {
+        Some(hp) => plan.dealt(rolls, crit_rolls, hp as i64, ctx.target.maxhp.map(|m| m as i64)),
+        None => Ok((Rolls::NONE, Rolls::NONE)),
+    }
+}
+
+/// Showdown's damage step (Battle.spreadDamage) for one computed hit, for any HP of the target: a value other than 0
+/// is raised to 1, the Damage event may lower it, and Pokemon.damage caps it at the HP left. Joined at the U6-U8 merge:
+/// - before the Damage step, a resist berry or Chilan Berry eaten in modifyDamage (U6, `items::berry_eaten`) runs the
+///   EatItem event (Cheek Pouch heals a third of the max HP, which raises the HP the step and the cap see) and the
+///   AfterUseItem event (Symbiosis: `items::symbiosis_after_berry`);
 /// - the Damage event in Showdown's priority order, a falsy result ending it: Disguise (1, U7), Endure (-10, U8),
 ///   Sturdy (-30, U7), Focus Sash (-40, U6; Focus Band's row is 'not computed').
-fn dealt_lists(ctx: &Ctx, rolls: &[i64], crit_rolls: &[i64], berry_possible: bool) -> Result<(Vec<i64>, Vec<i64>), String> {
-    let hp0 = match ctx.target.hp {
-        Some(h) => h as i64,
-        None => return Ok((Vec::new(), Vec::new())),
-    };
-    let maxhp = ctx.target.maxhp.map(|m| m as i64).unwrap_or(hp0);
-    let mut hp = hp0;
-    if berry_possible && handlers::items::berry_eaten(ctx) {
+///
+/// The fields are everything the step reads besides the values, the HP and the max HP, and none of them depends on the
+/// HP. So for a target whose exact HP is hidden, one computation gives the values for every HP its shown percentage
+/// allows (hidden.rs), unless something before the step read the exact HP (track.rs `Reads::exact_hp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DealtPlan {
+    berry_eaten: bool,
+    /// Cheek Pouch heals after the berry (not stopped by Heal Block)
+    cheek_pouch: bool,
+    /// what an ally's Symbiosis hands over after the berry
+    symbiosis: Focus,
+    disguise: bool,
+    endure: bool,
+    sturdy: bool,
+    focus: Focus,
+}
+
+impl DealtPlan {
+    /// `berry_possible`: modifyDamage ran.
+    fn new(ctx: &Ctx, berry_possible: bool) -> Self {
         let t = ctx.target;
-        // EatItem: Cheek Pouch's `this.heal(pokemon.baseMaxhp / 3)` (Battle.heal: at least 1, trunc; the TryHeal
-        // event: Heal Block's volatile stops it, Ripen and Big Root do not act on it; no heal at 0 or full HP)
-        let healblock = battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h));
-        if battle::has_ability(t, crate::input::ids::CHEEKPOUCH) && !healblock && hp > 0 && hp < maxhp && !plant(904) {
-            let third = maxhp as f64 / 3.0;
-            let amount = trunc_f(if third <= 1.0 { 1.0 } else { third }, 0);
-            hp = (hp + amount).min(maxhp);
+        let berry_eaten = berry_possible && items::berry_eaten(ctx);
+        // EatItem: Cheek Pouch's `this.heal(pokemon.baseMaxhp / 3)`; the TryHeal event: Heal Block's volatile stops it,
+        // Ripen and Big Root do not act on it
+        let cheek_pouch = berry_eaten
+            && battle::has_ability(t, crate::input::ids::CHEEKPOUCH)
+            && !opt_sym!("healblock").map_or(false, |h| battle::has_volatile(t, h))
+            && !plant(904);
+        let (disguise, sturdy) = abilities::damage_event(ctx);
+        DealtPlan {
+            berry_eaten,
+            cheek_pouch,
+            symbiosis: if berry_eaten { items::symbiosis_after_berry(ctx) } else { Focus::None },
+            disguise,
+            endure: moves::damage_event(ctx),
+            sturdy,
+            focus: items::damage_step(ctx.input, t),
         }
-        // AfterUseItem: Symbiosis on a standing ally of the target hands its item over (U6's row)
-        handlers::items::symbiosis_after_berry(ctx, hp, maxhp)?;
     }
-    let one = |v: i64| -> Result<i64, String> {
-        if hp <= 0 {
-            return Ok(0);
-        }
-        let mut d = if v != 0 { v.max(1) } else { 0 };
-        // Disguise (priority 1) gives 0 whatever came before; Endure, then Sturdy
-        d = moves::damage_event(ctx, d, hp)?;
-        d = abilities::damage_event(ctx, d, hp, maxhp);
-        if d != 0 {
-            if let Some(x) = handlers::items::damage_step(ctx.input, ctx.target, d)? {
-                d = x;
+
+    /// Whether the Damage event has a handler here.
+    fn acts(&self) -> bool {
+        self.disguise || self.endure || self.sturdy || self.focus != Focus::None
+    }
+
+    /// The values after the damage step on a target with `hp0` HP (`maxhp0`: None when the input does not have it).
+    pub fn dealt(&self, rolls: &Rolls, crit_rolls: &Rolls, hp0: i64, maxhp0: Option<i64>) -> Result<(Rolls, Rolls), String> {
+        let maxhp = maxhp0.unwrap_or(hp0);
+        let mut hp = hp0;
+        if self.berry_eaten {
+            // Battle.heal: at least 1, trunc; no heal at 0 or full HP
+            if self.cheek_pouch && hp > 0 && hp < maxhp {
+                let third = maxhp as f64 / 3.0;
+                let amount = trunc_f(if third <= 1.0 { 1.0 } else { third }, 0);
+                hp = (hp + amount).min(maxhp);
+            }
+            // AfterUseItem: Symbiosis on a standing ally of the target hands its item over (U6's row)
+            if self.symbiosis == Focus::Band || (self.symbiosis == Focus::Sash && hp >= maxhp) {
+                return Err(items::CAUSE_SYMBIOSIS_BERRY.to_string());
             }
         }
-        if d != 0 {
-            d = d.max(1);
+        // nothing on the target acts on the damage: only the raise to 1 and the cap are left
+        if hp > 0 && !self.acts() && !plant(820) {
+            let mut out = (*rolls, *crit_rolls);
+            for v in out.0.values.iter_mut().chain(out.1.values.iter_mut()) {
+                *v = if *v == 0 { 0 } else { (*v).max(1).min(hp) };
+            }
+            return Ok(out);
         }
-        if d <= 0 {
-            return Ok(0);
-        }
-        Ok(if plant(820) { d } else { d.min(hp) })
-    };
-    let a = rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-    let b = crit_rolls.iter().map(|&v| one(v)).collect::<Result<Vec<_>, _>>()?;
-    Ok((a, b))
+        let one = |v: i64| -> Result<i64, String> {
+            if hp <= 0 {
+                return Ok(0);
+            }
+            let mut d = if v != 0 { v.max(1) } else { 0 };
+            // Disguise (priority 1) gives 0 whatever came before; Endure, then Sturdy
+            if self.disguise {
+                return Ok(0);
+            }
+            if self.endure && d >= hp {
+                d = hp - 1;
+            }
+            if self.sturdy && hp == maxhp && d >= hp {
+                d = hp - 1;
+            }
+            if d != 0 {
+                match self.focus {
+                    Focus::None => {}
+                    Focus::Sash => d = items::sash(d, hp0, maxhp0.ok_or_else(|| CAUSE_STATS_UNKNOWN.to_string())?),
+                    Focus::Band => return Err(items::CAUSE_FOCUS_BAND.to_string()),
+                }
+            }
+            if d != 0 {
+                d = d.max(1);
+            }
+            if d <= 0 {
+                return Ok(0);
+            }
+            Ok(if plant(820) { d } else { d.min(hp) })
+        };
+        let each = |list: &Rolls| -> Result<Rolls, String> {
+            let mut out = *list;
+            for v in &mut out.values[..out.len] {
+                *v = one(*v)?;
+            }
+            Ok(out)
+        };
+        Ok((each(rolls)?, each(crit_rolls)?))
+    }
 }
