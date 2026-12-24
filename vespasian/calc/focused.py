@@ -41,7 +41,7 @@ from vespasian.calc.seeds import derive
 
 FORMAT = "vespasian-focused-recheck/2"
 BASIS = "focused re-check, user decision 2026-12-22"
-SPEED_BASIS = "speed re-check, waiting for the user's approval"
+SPEED_BASIS = "speed re-check, user decision 2026-12-24"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -83,8 +83,8 @@ APPROVED[SPEED_BASIS] = {
     "from_build": APPROVED[BASIS]["to_build"],
     # the code the old build came with, V1's (exported by git for oldnew-games)
     "old_commit": "b08c1b7f8ce4e2b388d74d764076568b9f9871c1",
-    # None until the user's yes: nothing can be written
-    "reviewed_commit": None,
+    # the commit the independent reviewer read; the user approved the build on 2026-12-24
+    "reviewed_commit": "815fab76bcbf7ed73c62ae82aa07069e605f8988",
     "to_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
     "checks": {
         "oldnew-legal": f"Old against new, call by call: every species, ability, item and move legal in Reg M-D, at least {_M['minLegalCalls']:,} calls, all equal",
