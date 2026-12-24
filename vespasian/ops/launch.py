@@ -9,11 +9,12 @@ null (or the current candidate) in the configuration. config/final-run-config.ha
 {"config_hash": runcfg.config_hash(config) or null while run_seed is null, "final", "locks"}.
 
     python -m vespasian.ops.launch --dry-run [--config PATH] [--run-dir DIR]
-        load_final (refuses a draft, a hash that does not match, a configuration the run would refuse), print what
-        would start, exit 0; nothing is started or written. 2 = refused.
+        load_final (refuses a draft, a hash that does not match, a configuration the run would refuse), refuse a
+        project folder that cannot be pinned (ops/pin.py: uncommitted changes, a missing build), print what would start, exit 0; nothing is started or written. 2 = refused.
     python -m vespasian.ops.launch [--config PATH] [--run-dir runs/final]
         the same checks; RUN_DIR must not exist yet (a stopped final run is resumed with the supervisor command
-        itself); writes RUN_DIR/run-config.json and starts `python -m vespasian.ops.supervisor RUN_DIR`.
+        itself); writes RUN_DIR/run-config.json, copies the present commit's code to RUN_DIR/code and starts
+        `python -m vespasian.ops.supervisor RUN_DIR` from that copy: the project folder may change from then on.
     python -m vespasian.ops.launch --finalize --k N [--seed S]
         fills the unconfirmed values (a fresh run seed unless given; K), stamps the live build hashes, marks it final
         and writes the hash file. PPO values are confirmed by editing the file before (finalize refuses while "ppo" is
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -137,19 +139,32 @@ def finalize(path=DEFAULT, root=ROOT, *, run_seed: int | None, k_updates: int, p
 
 
 def _start(run_dir: Path, cfg: dict) -> int:
-    from vespasian.ops import runcfg
+    from vespasian.ops import pin, runcfg
 
+    run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True)
-    runcfg.write(run_dir / "run-config.json", cfg)
-    p = subprocess.Popen([sys.executable, "-m", "vespasian.ops.supervisor", str(run_dir)], cwd=ROOT,
-                         start_new_session=True, stdout=open(run_dir / "supervisor.stdout.log", "w"),
+    code = run_dir / pin.CODE
+    try:
+        runcfg.write(run_dir / "run-config.json", cfg)
+        rec = pin.create(ROOT, run_dir)
+        pin.check(run_dir, code, runcfg.config_hash(cfg, ROOT))
+    except BaseException as e:
+        shutil.rmtree(run_dir)                      # made above; nothing has run in it
+        if not isinstance(e, pin.PinError):
+            raise
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    p = subprocess.Popen(pin.command(code, "vespasian.ops.supervisor", [run_dir]), cwd=code,
+                         env=pin.environment(code), start_new_session=True, stdout=open(run_dir / "supervisor.stdout.log", "w"),
                          stderr=open(run_dir / "supervisor.stderr.log", "w"))
-    print(f"started the final run: supervisor pid {p.pid}, {run_dir}")
+    print(f"started the final run: supervisor pid {p.pid}, {run_dir}, pinned to commit {rec['commit'][:12]}")
     return 0
 
 
 def main(argv=None) -> int:
     import argparse
+
+    from vespasian.ops import pin
 
     ap = argparse.ArgumentParser(prog="python -m vespasian.ops.launch", description="start the final run")
     ap.add_argument("--config", default=str(DEFAULT))
@@ -178,6 +193,13 @@ def main(argv=None) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     rd = Path(a.run_dir)
+    try:
+        why = pin.problems(ROOT)
+    except pin.PinError as e:
+        why = [str(e)]
+    if why:
+        print(f"refused: the run cannot be pinned to a commit: {'; '.join(why)}", file=sys.stderr)
+        return 2
     if a.dry_run:
         print(f"valid: would start the supervisor on {rd} with run seed {cfg['run_seed']}, K {cfg['k_updates']}; "
               "nothing started")

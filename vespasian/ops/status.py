@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vespasian.ops import alerts as alerts_mod
-from vespasian.ops import procs
+from vespasian.ops import pin, procs
 from vespasian.verify.thresholds7 import THRESHOLDS
 
 ITEMS = tuple(THRESHOLDS["7.8"]["status_items"])
@@ -67,6 +67,17 @@ def _learning_rate(rd: Path, cfg, league: dict, hb) -> dict | None:
             "target_kl": p.get("target_kl"), "lr_min": p.get("lr_min"), "lr_max": p.get("lr_max")}
 
 
+def _code(rd: Path) -> str | None:
+    """What the run runs from, when it is pinned (ops/pin.py)."""
+    try:
+        rec = pin.record(rd)
+    except pin.PinError as e:
+        return str(e)
+    if rec is None:
+        return None
+    return f"pinned copy of commit {rec['commit'][:12]}" + ("" if (rd / pin.CODE).is_dir() else "; the copy is missing")
+
+
 def status(run_dir, now=time.time) -> dict:
     rd = Path(run_dir)
     t_now = _now(now)
@@ -102,7 +113,7 @@ def status(run_dir, now=time.time) -> dict:
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
             "caching": cfg.get("caching") if isinstance(cfg, dict) else None,
             "heartbeat": hb if isinstance(hb, dict) else None,
-            "stopped": state.get("stopped") if state else None}
+            "stopped": state.get("stopped") if state else None, "code": _code(rd)}
 
 
 def _fmt(v, spec="") -> str:
@@ -121,6 +132,8 @@ def render(d: dict) -> str:
     tp = d.get("throughput")
     hb = d.get("heartbeat")
     lines = [f"Run {d.get('run_dir')}"]
+    if d.get("code"):
+        lines.append(f"Code: {d['code']}")
     stopped = d.get("stopped")
     lines.append(f"State: {'STOPPED (' + str(stopped) + ')' if stopped else 'not stopped'}"
                  + (f"; heartbeat {hb['age_s']:.0f} s ago, phase {hb.get('phase')}, updates {hb.get('updates')}"
@@ -168,6 +181,10 @@ def main(argv=None) -> int:
     if len(args) != 1:
         print("usage: python -m vespasian.ops.status RUN_DIR [--json]", file=sys.stderr)
         return 2
+    try:
+        pin.hand_over(args[0], "vespasian.ops.status", argv)
+    except pin.PinError:
+        pass                                # the files can still be read; the "Code" line says what is wrong
     d = status(args[0])
     print(json.dumps(d, indent=1, default=str) if "--json" in argv else render(d))
     return 0
