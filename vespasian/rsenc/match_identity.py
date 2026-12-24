@@ -209,8 +209,9 @@ def run(decisions: int, seed: int, *, workers: int = 1, games_per_worker: int = 
     if progress:
         progress(0, 0)
     if facts is None:
-        manifest = ROOT / "calc" / "manifest.json"
-        facts = {"mode": "production" if manifest.exists() else "verify"}
+        from vespasian.calc.mode import facts_option
+
+        facts = facts_option(ROOT / "calc" / "manifest.json")
     teams = gen_teams(n_teams, seedlib.derive(seed, "teams"))
     st = _Run(decisions, seed, teams)
     cfg = run_config(seed=seedlib.derive(seed, "bridge") % 2**31)

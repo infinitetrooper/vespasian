@@ -5,6 +5,8 @@
 //   - every harness that plays max-damage games runs on the unnamed build;
 //   - production loading of that same build is still refused, by the loader and by the bot on its own.
 
+delete process.env.VESPASIAN_CALC_VERIFY; // production loading is what is tested here, not the development switch
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

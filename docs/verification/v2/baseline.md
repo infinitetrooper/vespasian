@@ -1,47 +1,37 @@
-# V2 baseline: what fails before V2
+# V2 baseline: what fails for reasons of the machine
 
-Measured 2026-12-24 on commit `7735df5` (before any V2 change) in a separate worktree, on the cloud machine: 4 CPU cores, 15 GB, no GPU, Linux, Python 3.13.18, torch
-2.16.0 (CPU), numpy 2.5.5, pytest 9.2.0, Node 22.24.0, rustc 1.97.0. Calculator build `609b198a74e3`, encoder build `c25a979d819d`. Two other builders used the machine
-at the same time.
+Package W0b, 2026-12-24, on branch `v2/w0b` (V2 with PRs 1 to 4, W0, W2 and W3 merged), on the cloud machine: 4 CPU cores, 15 GB, no GPU, Linux, Python 3.13, torch CPU,
+Node 22. Calculator build `609b198a74e3`, encoder build `c25a979d819d`. Other builders used the machine at the same time.
 
-Command: `tools/v2/regress.sh` (269 parts, one per test file, 3 at a time, the ones that use ports, processes or time alone afterwards).
+Command: `tools/v2/regress.sh --jobs 2` (276 parts, one per test file). The script now sets `VESPASIAN_CALC_VERIFY=1` itself, so the calculator build of this branch, which
+`calc/manifest.json` does not name yet, is loaded in verify mode.
 
-Result: 2,001 passed, 29 skipped, 490 failed. Three of the 490 failed on time only and passed when run alone, so they are not in the list. **487 names are in
-`baseline-failing.txt`.**
-
-Run again on W0's finished code: 2,016 passed, 29 skipped, the same 487 failed, none new, exit 0, in 1,575 s (26 minutes) on the shared machine.
+Result: 2,665 passed, 29 skipped, 21 failed, none new, in 2,252 s. **The 21 names are in `baseline-failing.txt`.** Before W0b the list had 487 names; the other 466 now run their
+checks and pass.
 
 ## Causes
 
 | Failing | Cause | How it was checked |
 | --- | --- | --- |
-| 466 | The calculator build of this branch is not approved: `calc/manifest.json` names `731bab52...`, the sources build `609b198a...`, and production loading refuses it | See below |
 | 6 | macOS commands that Linux does not have: `pmset` (1), `plutil` (4), `/sbin/ifconfig` (1) | The error names the command |
 | 6 | The Showdown web client's source is not in `.cache/showdown-client` | The error names the folder |
 | 2 | The planted-errors calculator add-on is not built (`python -m vespasian.calc.build --planted`) | The error names the file |
 | 2 | Not the Mac's Homebrew Rust: another path and version (1), and Rust's own build output names the installer (1) | The error shows both |
-| 2 | 4 crates are missing from `.cache/cargo` in this checkout, which was built without `cargo fetch` | In a clone made by `cloud_env.sh` (which fetches) the crates check passes; `test_the_built_checkout_passes_the_real_checks` then fails on the unapproved calculator build |
+| 2 | 4 crates are missing from `.cache/cargo` in this checkout, which was built without `cargo fetch` | The error names the crates. With the crates there, `test_the_built_checkout_passes_the_real_checks` fails on the unapproved calculator build instead: it checks the approval itself (seen by W0 in a clone) |
 | 2 | No Mac GPU: a real configuration is refused before the point the test is about | The error says so |
 | 1 | `test_a_real_crashing_child_and_its_own_children_are_cleaned_up`: ended child processes can still be probed. Probably this container's first process does not collect them; not proved | Fails the same way alone |
 
-None is caused by Python 3.13 instead of 3.15.
+## What the variable changes, and what it does not
 
-**The 466.** In a throwaway worktree every place that picks the production calculator was changed to verify mode, nothing else, and all 70 files with a failure were run
-again: 452 of the names passed. The other 14 are in 6 files where the test (or `vespasian/bench/throughput4.py`) asks for production mode itself; with those changed too,
-13 passed. The last one (`readback.test.js`, the worker's readback) checks that the approved build is loaded, so it can only pass once the build is approved.
-
-## What this means for later packages
-
-466 tests, most of phases 4 to 7 (encoder, leaks, history, league, run), cannot show a new fault here: they fail before they reach it. "No name outside the baseline"
-is therefore weak evidence for those areas. `VESPASIAN_CALC_VERIFY=1` does not change this by itself, because the test tools choose the mode on their own. These places
-would have to read the variable: `engine/tools/positions4.js`, `engine/tools/encoder_identity.js`, `engine/src/bots/maxdamage.js` (`botCalculator`),
-`engine/src/bot/factpath.js` (`loadCalc`), `engine/src/teambuilder/service.js`, `vespasian/model5/routing.py`, `vespasian/model5/rustcheck.py`,
-`vespasian/rsenc/match_identity.py`, `vespasian/bench/throughput4.py`, and four test files (`engine/test/encoder4.test.js`, `tests/phase4/test_rsenc_bridge.py`,
-`tests/phase4/test_rsenc_match.py`, `tests/phase5/test_frames5_bridge.py`). Approving the build on the M1 removes the cause.
+- `VESPASIAN_CALC_VERIFY= tools/v2/regress.sh` (set, but empty) runs the suites as production does. Until the build is approved, the 466 fail again.
+- Verify mode uses the same add-on and gives the same answers. It also checks that the add-on is the build of the source tree. What it leaves out is the approval in `calc/manifest.json`.
+- So a regression run here says nothing about the approval. That stays a step on the M1: approve the build, then run the suites there without the variable.
+- 12 of the 29 skipped tests are the team builder's tests on the real engine. They run only with `VESPASIAN_TB_ENGINE=1`.
+  By their names, 15 of the others need the Mac's GPU, 1 a library and 1 archetype labels. W0b ran the team builder's four files with the variable: 18 of 18 passed.
 
 ## Failed on time only (not in the list)
 
-They failed with 3 parts running and passed alone. They now run in the part of `regress.sh` that runs one file at a time.
+Seen in W0's first run. They failed with 3 parts running and passed alone. They now run in the part of `regress.sh` that runs one file at a time.
 
 - `tests/phase1/test_bridge.py::test_kill_one_worker_recovers`
 - `tests/phase1/test_throughput.py::test_smoke_run_uses_frozen_settings_and_logs_env`

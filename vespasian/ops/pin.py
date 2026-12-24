@@ -50,7 +50,8 @@ RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
 
 _LOAD_ADDONS_JS = """
 const root = process.argv[1];
-require(root + '/engine/src/calc/binding').load({mode: 'production'});
+// asked(): production, except in development with VESPASIAN_CALC_VERIFY=1; check_settings then refuses a real run
+require(root + '/engine/src/calc/binding').load({mode: require(root + '/engine/src/calc/mode').asked('production')});
 require(root + '/engine/src/encoder4/index').load();
 """
 

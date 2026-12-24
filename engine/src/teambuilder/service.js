@@ -17,8 +17,6 @@
 //   {op: 'import', id, texts: [text]}    -> {id, results: [{ok, packed, problems, team}]}
 //        what a client makes of an export: Teams.import, the validator, and back to the plain form (check C4)
 
-const fs = require('node:fs');
-const path = require('node:path');
 const readline = require('node:readline');
 const {Dex, Teams} = require('pokemon-showdown');
 const {FORMAT_ID} = require('../config');
@@ -62,8 +60,7 @@ let engine = null;
 function loadEngine() {
 	try {
 		const {FactSession} = require('../calc/session');
-		const manifest = path.join(__dirname, '../../../calc/manifest.json');
-		const calc = require('../calc/binding').load({mode: fs.existsSync(manifest) ? 'production' : 'verify'});
+		const calc = require('../calc/binding').load({mode: require('../calc/mode').calcMode()});
 		return {encoder: require('../encoder4').load(), session: new FactSession({calc, costCounters: false}),
 			Game: require('../game').Game, gameShuffle: require('../shuffle').gameShuffle, ...require('../obs4')};
 	} catch (e) {
@@ -132,4 +129,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = {handle, toSets, toPlain};
+module.exports = {handle, toSets, toPlain, loadEngine};

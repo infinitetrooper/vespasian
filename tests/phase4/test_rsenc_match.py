@@ -26,9 +26,9 @@ SEED_SELFPLAY_ARRAYS = 42823
 
 
 def _facts_mode():
-    from vespasian.bench.throughput4 import MANIFEST
+    from vespasian.calc.mode import facts_option
 
-    return {"mode": "production" if MANIFEST.exists() else "verify"}
+    return facts_option()
 
 
 def _one_worker(srv):
