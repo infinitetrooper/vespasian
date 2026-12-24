@@ -174,8 +174,9 @@ def trainer_options(cfg: dict) -> dict:
     every checkpoint describes the trainer that really ran, 7.9): the model, the PPO settings (a development
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
-    and options ("actor": Actor's holding of rows and its reading switches). A configuration without those two keys
-    gives neither, so its hash and the trainer it describes are what they were."""
+    and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
+    ("learner_options"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
+    what they were."""
     from vespasian.ops import runcfg
 
     opts = _dev_options(cfg)
@@ -188,6 +189,8 @@ def trainer_options(cfg: dict) -> dict:
         out["actor_device"] = tb["actor_device"]
     if tb.get("actor") is not None:
         out["actor_options"] = dict(tb["actor"])
+    if tb.get("learner_options") is not None:
+        out["learner_options"] = dict(tb["learner_options"])
     return out
 
 
@@ -217,6 +220,24 @@ def check_actor_settings(cfg: dict) -> None:
         raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults: these are not decided")
 
 
+def check_learner_settings(cfg: dict) -> None:
+    """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
+    may only name what a run without them does: the ones that are off wait for a trial on this Mac (docs/decisions.md,
+    "Learner speed work")."""
+    from vespasian.selfplay.learner import check_learner_options, learner_options
+
+    opts = (cfg.get("trainer") or {}).get("learner_options")
+    if opts is not None and not isinstance(opts, dict):
+        raise Refused(f"trainer learner_options must be an object of the learner's options, got {opts!r}")
+    try:
+        opts = check_learner_options(opts)
+    except ValueError as e:
+        raise Refused(f"trainer learner_options: {e}") from None
+    changed = {k: v for k, v in opts.items() if v != learner_options()[k]}
+    if changed and not cfg.get("dev"):
+        raise Refused(f"trainer learner_options sets {changed}; a real run uses the learner's defaults: these are not decided")
+
+
 def check_lr_settings(cfg: dict) -> None:
     """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand. A real configuration must say
     "adaptive": the KL-adaptive rule is the only one a real run uses (user decision 2026-12-22); "fixed", or no schedule at
@@ -241,7 +262,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
       - the learning-rate settings must be ones the trainer accepts, named in a real configuration (check_lr_settings);
       - the trainer block must name Phase 5's training system with its fast learner; the model kind model_api.KIND;
       - its optional actor_device and actor must be ones the actor takes, its defaults in a real one
-        (check_actor_settings);
+        (check_actor_settings); and its optional learner_options, the learner's (check_learner_settings);
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
         and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
@@ -268,6 +289,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
             raise Refused(f"trainer {key} is {tb.get(key)!r}; the run's trainer is Phase 5's training system with its "
                           f"fast learner ({key} {want!r})")
     check_actor_settings(cfg)
+    check_learner_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:
         raise Refused(f"model kind is {mk!r}, but the model behind the league is {model_api.KIND!r}")

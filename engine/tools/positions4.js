@@ -8,8 +8,9 @@
 //   node engine/tools/positions4.js scenario <file>
 //       plays a scripted scenario (tests/phase4/positions/**.json; format in tests/phase4/scripted.py) and prints one
 //       JSON object {obs4, opts, meta}
-//   node engine/tools/positions4.js sample --games N --seed S [--rules open|closed]
-//       one JSON line {obs4, opts, meta} per decision of both seats of N random-bot games
+//   node engine/tools/positions4.js sample --games N --seed S [--rules open|closed] [--facts verify]
+//       one JSON line {obs4, opts, meta} per decision of both seats of N random-bot games. --facts verify loads a
+//       calculator build that is not approved yet (benchmarks only; without it the approved build or nothing)
 //   node engine/tools/positions4.js mirror --positions N --seed S
 //       one JSON line {p1: {obs4, opts}, p2: {obs4, opts}, meta} per compared position: game A (teams X, Y) and game B
 //       (teams Y, X) on the same seed with every choice mirrored; p1 = A's player 1, p2 = B's player 2 (and the other
@@ -49,11 +50,12 @@ const OTHER = {p1: 'p2', p2: 'p1'};
 
 // ------------------------------------------------------------------------------------------------ shared
 let session = null;
+let factsMode = null;
 function facts() {
 	if (!session) {
 		const binding = require('../src/calc/binding');
 		const {FactSession} = require('../src/calc/session');
-		const mode = fs.existsSync(path.join(ROOT, 'calc/manifest.json')) ? 'production' : 'verify';
+		const mode = factsMode || (fs.existsSync(path.join(ROOT, 'calc/manifest.json')) ? 'production' : 'verify');
 		session = new FactSession({calc: binding.load({mode}), costCounters: false});
 	}
 	return session;
@@ -462,6 +464,8 @@ function run(argv) {
 		return a[k];
 	};
 	if (a.rules !== undefined && a.rules !== 'open' && a.rules !== 'closed') throw new Error('--rules must be open or closed');
+	if (a.facts !== undefined && (cmd !== 'sample' || a.facts !== 'verify')) throw new Error('--facts takes verify, for sample');
+	if (a.facts) factsMode = a.facts;
 	if (cmd === 'sample') return sample({games: need('games'), seed: need('seed'), rules: a.rules || 'open'});
 	if (cmd === 'mirror') return mirror({positions: need('positions'), seed: need('seed')});
 	if (cmd === 'pairs') return pairs({kind: a.kind, pairs: need('pairs'), seed: need('seed'), rules: a.rules, at: a.at});

@@ -22,6 +22,8 @@ Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
                                              is collate5 of the decoded wire blocks with the opponent arrays [C9]
                                              (opp_label -1 where there is no label)
     rollout5_from_samples(samples)           the same from unpack5's samples (what learner_main carries over)
+    learner_main: spec["learner_options"] ({} default) turns the learner's speed switches on or off in its process
+        (LEARNER_OPTIONS, check_learner_options); the start message says which it runs with.
     learner_main: spec["model"] ("thin" default, or "full5" with spec["arch"]) picks the model and the record
         format (pack_samples or pack5); spec["trainer"] ("fast" default = vespasian.train.ppo5.FastPPOTrainer, the
         learner speed-up with the maths unchanged; "reference" = PPOTrainer) picks the trainer. Both trainers give
@@ -69,6 +71,7 @@ reason). One update that trains normally starts the count again.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -313,6 +316,39 @@ def make_rollout5(payloads):
     return rollout5_from_raw([s for p in payloads for s in raw_samples5(p)])
 
 
+# ---------------------------------------------------------------------------------------------- the speed switches
+# The learner's speed switches by name: (module, attribute). None changes what is learned (decisions.md "Learner speed work").
+# They are module-level, so an option holds in the learner's own process and the move chooser's model is not touched.
+LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_stats": ("vespasian.train.ppo5", "DEFER_STATS"),
+                   "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
+                   "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
+                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER")}
+
+
+def learner_options() -> dict:
+    """Every speed switch as this process has it: the code's defaults unless set_learner_options changed them."""
+    return {k: getattr(importlib.import_module(m), a) for k, (m, a) in LEARNER_OPTIONS.items()}
+
+
+def check_learner_options(options: dict | None) -> dict:
+    """{name: bool} for some of LEARNER_OPTIONS, checked."""
+    out = dict(options or {})
+    unknown = sorted(set(out) - set(LEARNER_OPTIONS))
+    if unknown:
+        raise ValueError(f"unknown learner options {unknown} (known: {sorted(LEARNER_OPTIONS)})")
+    for k, v in out.items():
+        if not isinstance(v, bool):
+            raise ValueError(f"learner option {k} must be true or false, got {v!r}")
+    return out
+
+
+def set_learner_options(options: dict | None) -> None:
+    """In this process, for models and trainers made from now on."""
+    for k, v in check_learner_options(options).items():
+        m, a = LEARNER_OPTIONS[k]
+        setattr(importlib.import_module(m), a, v)
+
+
 # ---------------------------------------------------------------------------------------------- the process
 def training_s(clock) -> float:
     acc, start = clock[0].value, clock[1].value
@@ -331,6 +367,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     try:
         torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
+        set_learner_options(spec.get("learner_options"))
         kind = spec.get("model", "thin")
         tname = spec.get("trainer", "fast")
         if tname not in TRAINERS:
@@ -354,7 +391,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
         msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
-                  "trainer": tname})
+                  "trainer": tname, "options": learner_options()})
         ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")

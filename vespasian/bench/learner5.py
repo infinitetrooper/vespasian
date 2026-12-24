@@ -78,8 +78,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 # ---------------------------------------------------------------------------------------------- data
-def real_pool(n: int, seed: int, rules: str = "open") -> list:
-    """n raw samples (block, n, opp, action, logp, value, adv, ret, opp_label, entropy) from real positions."""
+def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) -> list:
+    """n raw samples (block, n, opp, action, logp, value, adv, ret, opp_label, entropy) from real positions. facts "verify":
+    with a calculator build that is not approved yet (a speed trial's data; None = the approved one)."""
     import base64
     import subprocess
 
@@ -93,8 +94,8 @@ def real_pool(n: int, seed: int, rules: str = "open") -> list:
     usable = lambda r: "rs" in r and len(r["opts"]) > 1   # noqa: E731
     while sum(map(usable, rows)) < n:
         p = subprocess.run(["node", str(ROOT / "engine" / "tools" / "positions4.js"), "sample", "--games", str(games),
-                            "--seed", str(rng.getrandbits(31)), "--rules", rules], cwd=ROOT, capture_output=True,
-                           text=True, timeout=7200)
+                            "--seed", str(rng.getrandbits(31)), "--rules", rules, *(["--facts", facts] if facts else [])],
+                           cwd=ROOT, capture_output=True, text=True, timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"positions4.js sample failed: {p.stderr[-2000:]}")
         got = client.filter_rows([json.loads(x) for x in p.stdout.splitlines() if x.strip()])
@@ -157,9 +158,9 @@ def _pick(pool: list, batch_size: int, seed: int) -> list:
 class _Data:
     """The rollouts of a benchmark or identity run: rollout(k) is the same for every trainer."""
 
-    def __init__(self, model: str, batch_size: int, seed: int, positions: int):
+    def __init__(self, model: str, batch_size: int, seed: int, positions: int, facts: str | None = None):
         self.model, self.bs, self.seed = model, int(batch_size), int(seed)
-        self.pool = real_pool(int(positions), seed) if model == "full5" else None
+        self.pool = real_pool(int(positions), seed, facts=facts) if model == "full5" else None
         self._thin = {}
 
     def raw(self, k: int):

@@ -94,10 +94,11 @@ FLAT_ADAM = False
 
 
 def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
-    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each
-    (and net.PROPS_ONE when it holds for the whole rollout), the same lists as unique_move_rows, pad_index and plan_from_masks give one minibatch at a time. batch: the rollout's
-    on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move rows get their ids once (one pass over them in
-    Python instead of one per minibatch); all lists go to dev in one copy and are cut there."""
+    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each (and
+    net.PROPS_ONE when it holds for the whole rollout), the same lists as unique_move_rows, pad_index and plan_from_masks
+    give one minibatch at a time. batch: the rollout's on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move
+    rows get their ids once (one pass over them in Python instead of one per minibatch); all lists go to dev in one copy and
+    are cut there."""
     ids, count = _net.move_row_ids(batch["move_cat"], batch["move_num"])
     masks = _net.row_masks(batch)
     pad = _net.pads(dev)

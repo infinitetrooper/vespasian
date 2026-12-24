@@ -16,6 +16,8 @@ The arm's switches (none = the code's defaults):
     --actor-device cpu|mps                         the actor and its models there; the learner stays where it is
     --hold-rows N --hold-ms T | --min-rows N --min-ms T    rows held for larger batches
     --pack-small                                   small GPU batches compute only the rows that matter (net.PACK_SMALL_GPU)
+    --learner k=on,k=off,...                       the learner's speed switches (selfplay.learner.LEARNER_OPTIONS), such as
+                                                   flat_adam=on; vespasian.bench.learner_trial measures them alone
     --facts verify | production                    how the workers load the calculator. verify (the default) loads a build
                                                    that is not approved yet; the calculator is the same code either way
 
@@ -134,6 +136,22 @@ def arm_options(a) -> dict:
     return out
 
 
+def learner_arm(text: str | None) -> dict:
+    """"k=on,k=off" -> {k: bool} (selfplay.learner.check_learner_options judges the names)."""
+    from vespasian.selfplay.learner import check_learner_options
+
+    out = {}
+    for part in filter(None, (text or "").split(",")):
+        k, _, v = part.partition("=")
+        if v not in ("on", "off") or k in out:
+            raise Refused(f"--learner takes name=on or name=off, each name once, separated by commas; got {part!r}")
+        out[k] = v == "on"
+    try:
+        return check_learner_options(out)
+    except ValueError as e:
+        raise Refused(str(e)) from None
+
+
 def trainer_settings(a) -> dict:
     """The final configuration's trainer settings with the arm's; --smoke: the tiny model on the CPU, small batches."""
     from vespasian.league import model_api
@@ -141,6 +159,8 @@ def trainer_settings(a) -> dict:
 
     o = run.trainer_options(json.loads(CONFIG.read_text())["config"])
     o.update(actor_device=a.actor_device, actor_options=arm_options(a))
+    if a.learner:
+        o["learner_options"] = learner_arm(a.learner)
     if a.smoke:
         o.update(model_config=model_api.tiny_config(), device="cpu", pool="top25", max_in_flight=16,
                  ppo=dataclasses.replace(o["ppo"], batch_size=256))
@@ -333,6 +353,7 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
     from vespasian.ops import runcfg
     from vespasian.ops.procs import atomic_json
     from vespasian.selfplay.actor import check_options, option_defaults
+    from vespasian.selfplay.learner import learner_options
 
     out = Path(a.out).resolve()
     files = [Path(f).resolve() for f in ([a.weights] if a.weights else []) + list(a.past)]
@@ -372,6 +393,7 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
         "past": {str(v): str(f) for v, f in past.items()}, "device": opts["device"],
         "actor": {"device": a.actor_device or opts["device"], **option_defaults(), **opts["actor_options"],
                   "keep_tables": net.KEEP_TABLES, "pack_small": net.PACK_SMALL_GPU},
+        "learner": {**learner_options(), **opts.get("learner_options", {})},
         "max_in_flight": opts["max_in_flight"], "ppo": dataclasses.asdict(opts["ppo"]),
         "model_config": opts["model_config"], "pool": opts["pool"] or "full", "builds": runcfg.live_builds(ROOT),
         "software": versions._software(), "machine": platform.platform()}
@@ -469,8 +491,13 @@ def compare(dirs) -> str:
         diff = [k for k in same if s["settings"].get(k) != S[0]["settings"].get(k)]
         if diff:
             out.append(f"! {s['arm']} is not comparable with {S[0]['arm']}: {', '.join(diff)} differ")
+    for s in S[1:]:
+        mine, first = (x["settings"].get("learner") or {} for x in (s, S[0]))
+        if mine != first:
+            out.append(f"{s['arm']}'s learner: " + ", ".join(f"{k} {'on' if v else 'off'}" for k, v in mine.items()
+                                                             if v != first.get(k)))
     a, b = (_get(x, "decisions_per_s_while_playing") for x in (S[0], S[-1]))
-    if len(S) > 1 and a and b and S[0]["settings"]["actor"] == S[-1]["settings"]["actor"]:
+    if len(S) > 1 and a and b and all(S[0]["settings"].get(k) == S[-1]["settings"].get(k) for k in ("actor", "learner")):
         out.append(f"The first and the last arm are the same chooser and differ by {100 * (b / a - 1):+.1f}%: a "
                    f"difference no larger than that says nothing.")
     return "\n".join(out)
@@ -500,6 +527,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--hold-ms", type=float, default=0.0)
     r.add_argument("--min-rows", type=int, default=0)
     r.add_argument("--min-ms", type=float, default=0.0)
+    r.add_argument("--learner", help="the learner's speed switches: name=on or name=off, separated by commas")
     r.add_argument("--smoke", action="store_true", help="the tiny model on the CPU, short: tests the tool")
     c = sub.add_parser("compare", help="arms side by side")
     c.add_argument("dirs", nargs="+")
