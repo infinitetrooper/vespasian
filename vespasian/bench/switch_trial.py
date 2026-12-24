@@ -15,18 +15,22 @@ The steps, each recorded in DIR/steps.json when it is done:
 Then DIR/REPORT.md, one page. It is also written when a step fails.
 
 It refuses to start (exit 2) while V1 or anything else of this project runs, when this folder is not clean at --commit, when
-DIR lies in the main folder, this folder or a run's folder, and when an add-on does not load in production mode
-(--not-approved: takes a calculator build that is not approved yet; then without the rehearsal, which needs the approval).
+DIR lies in the main folder, this folder or a run's folder, when an add-on does not load in production mode (--not-approved:
+takes a calculator build that is not approved yet; then without the rehearsal, which needs the approval), and while something
+that an earlier trial started still goes on (after a kill -9 of it): it names the processes and the line that ends them.
 It stops at the first step that fails (exit 1), and when a run starts meanwhile. The same command again goes on after the last
 finished step; the folder of a step that did not finish is kept beside it as NAME.unfinished-N.
 
 V1's folder is only read. Every file's size and time, and the contents of the small ones, are compared before and after.
 
-The verdict is on decisions per second over the counted time: FASTER only when the new arm beats both old arms, by more than
-3% of their mean and by more than they differ from each other; NOT FASTER when it is not above the slower old arm; otherwise
-UNCLEAR. An arm that did not run to its end, or in which more went wrong than in the old ones, never makes FASTER. The same
-rule reads flat_adam against the new arm, and it is FASTER only when learner_trial says so too.
+The verdict is on decisions per second over the counted time: FASTER only when the new arm is above both old arms, its gain is
+more than 10% of their mean, and more than they differ from each other; NOT FASTER when it is not above the slower old arm;
+otherwise UNCLEAR, and the report says which condition failed. An arm that did not run to its end, or in which more went wrong
+than in the old ones, never makes FASTER. flat_adam is FASTER when it is more than 5% above the new arm, more (in percent) than
+the old arms differ, and learner_trial says so too.
     --smoke     tiny model, CPU, seconds per arm; looks only for processes of --main. Tests the tool, measures nothing
+
+VESPASIAN_TRIAL_SMALL=1 (tests only): --smoke's sizes, but the rules of a real trial for what may run beside it.
 """
 from __future__ import annotations
 
@@ -49,8 +53,10 @@ from vespasian.ops import pin
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = Path("/Users/akhilvarma/Developer/vespasian")
 FORMAT = "vespasian-switch-trial/1"
-LEAST = 0.03                                   # a smaller gain is never called faster
+LEAST, FLAT_LEAST = 0.10, 0.05                 # a gain that is not above this is never called faster
+SMALL_ENV = "VESPASIAN_TRIAL_SMALL"
 SMALL = 1 << 20                                # files up to this size are compared by content too
+AGAIN_S = 5.0
 FREE_BYTES = 15_000_000_000                    # V1's own 10 GB floor and room for the copies
 PAST = 4
 FLAT = {"flat_adam": True}
@@ -89,6 +95,13 @@ def _wrong(arm: dict, against) -> list:
     return [f"{k}: {n}" for k, n in arm["bad"].items() if n > max((x.get("bad", {}).get(k, 0) for x in against), default=0)]
 
 
+def _missed(gain: float, spread: float, least: float) -> list:
+    """The conditions of FASTER that a gain does not meet."""
+    out = [f"the gain ({gain:.1%}) is not over {least:.0%}"] if not gain > least else []
+    return out + ([f"the gain ({gain:.1%}) is not more than the two old runs differ from each other ({spread:.1%})"]
+                  if not gain > spread else [])
+
+
 def verdict(new: dict, old1: dict, old2: dict) -> dict:
     """{"word", "gain", "spread", "why"} of the new arm against the two old ones (loop_arm summaries)."""
     for name, arm in (("the first old arm", old1), ("the second old arm", old2), ("the new arm", new)):
@@ -97,15 +110,15 @@ def verdict(new: dict, old1: dict, old2: dict) -> dict:
     a, b, n = old1["decisions_per_s"], old2["decisions_per_s"], new["decisions_per_s"]
     mean = (a + b) / 2
     out = {"gain": (n - mean) / mean, "spread": abs(a - b) / mean}
-    need = max(LEAST, out["spread"])
     wrong = _wrong(new, (old1, old2))
     if n <= min(a, b):
         return {**out, "word": "NOT FASTER", "why": "it is not above the slower old arm"}
-    if wrong:
-        return {**out, "word": "UNCLEAR", "why": "more went wrong than in the old arms: " + ", ".join(wrong)}
-    if n > max(a, b) and out["gain"] > need:
-        return {**out, "word": "FASTER", "why": f"it beats both old arms, by more than {need:.1%}"}
-    return {**out, "word": "UNCLEAR", "why": f"the gain is not above both old arms and {need:.1%}, so it may be chance or heat"}
+    missed = [] if n > max(a, b) else ["it is not above both old runs"]
+    missed += _missed(out["gain"], out["spread"], LEAST)
+    missed += [f"more went wrong than in the old runs ({', '.join(wrong)})"] if wrong else []
+    if missed:
+        return {**out, "word": "UNCLEAR", "why": "; ".join(missed)}
+    return {**out, "word": "FASTER", "why": f"it is above both old runs, by over {LEAST:.0%} and by more than they differ"}
 
 
 def flat_verdict(flat: dict, new: dict, old1: dict, old2: dict, alone: str) -> dict:
@@ -116,18 +129,17 @@ def flat_verdict(flat: dict, new: dict, old1: dict, old2: dict, alone: str) -> d
     a, b = old1["decisions_per_s"], old2["decisions_per_s"]
     base = new["decisions_per_s"]
     out = {"gain": (flat["decisions_per_s"] - base) / base, "spread": abs(a - b) / ((a + b) / 2)}
-    need = max(LEAST, out["spread"])
     wrong = _wrong(flat, (new,))
     if out["gain"] <= 0:
         return {**out, "word": "NOT FASTER", "why": "it is not above the new code without it"}
     if alone == "slower":
         return {**out, "word": "NOT FASTER", "why": "measured alone, the learner is slower with it"}
-    if wrong:
-        return {**out, "word": "UNCLEAR", "why": "more went wrong than without it: " + ", ".join(wrong)}
-    if out["gain"] > need and alone == "faster":
-        return {**out, "word": "FASTER", "why": f"by more than {need:.1%}, and the learner measured alone is faster too"}
-    return {**out, "word": "UNCLEAR", "why": f"the gain is not above {need:.1%}" if out["gain"] <= need else
-            f"the learner measured alone says: {alone}"}
+    missed = _missed(out["gain"], out["spread"], FLAT_LEAST)
+    missed += [f"the learner measured alone says: {alone}"] if alone != "faster" else []
+    missed += [f"more went wrong than without it ({', '.join(wrong)})"] if wrong else []
+    if missed:
+        return {**out, "word": "UNCLEAR", "why": "; ".join(missed)}
+    return {**out, "word": "FASTER", "why": f"over {FLAT_LEAST:.0%}, more than the old runs differ, and the learner measured alone is faster too"}
 
 
 def alone_word(lines) -> str:
@@ -230,11 +242,119 @@ def version_files(run: Path) -> list:
     return [p for _, p in sorted(found, reverse=True)]
 
 
+# ---------------------------------------------------------------------------------------------- whose process is it?
+def _table() -> list:
+    """[(pid, parent, group, command)] of every process."""
+    out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "command="], capture_output=True,
+                         text=True, errors="replace").stdout
+    rows = [line.split(None, 3) for line in out.splitlines()]
+    return [(int(r[0]), int(r[1]), int(r[2]), r[3]) for r in rows if len(r) == 4]
+
+
+def _above(rows, pid: int) -> set:
+    """`pid` and every parent above it."""
+    parent, seen = {p: pp for p, pp, _, _ in rows}, {pid}
+    while (pid := parent.get(pid)) is not None and pid not in seen:
+        seen.add(pid)
+    return seen
+
+
+def _below(rows, tops) -> set:
+    """`tops` and everything they started, and those started, ..."""
+    seen, more = set(tops), True
+    while more:
+        new = {p for p, pp, _, _ in rows if pp in seen and p not in seen}
+        seen |= new
+        more = bool(new)
+    return seen
+
+
+class Own:
+    """What this process started, however deep. A process whose parent has died (its parent is then process 1) is still known:
+    it was seen below this one before, or it is in the process group of one that was. What it returns may be ended, so a
+    command's text alone (someone's `tail -f` of a log) never makes a process ours."""
+
+    def __init__(self):
+        self.known, self.groups = {}, set()
+
+    def look(self, rows=None) -> set:
+        """The pids that go on now. Called often, so that nothing is orphaned unseen."""
+        rows = _table() if rows is None else rows
+        command = {p: c for p, _, _, c in rows}
+        self.groups &= {g for _, _, g, _ in rows}                       # a number that is free may be another's next time
+        me = os.getpid()
+        tops = {p for p, c in self.known.items() if command.get(p) == c} | {p for p, _, g, _ in rows if g in self.groups}
+        above = _above(rows, me)
+        mine = _below(rows, tops - above | {me}) - above
+        self.known = {p: command[p] for p in mine}
+        self.groups |= {g for p, _, g, _ in rows if p in mine} - {g for p, _, g, _ in rows if p in above}
+        return mine
+
+
+def live(main: Path, out: Path, smoke: bool = False, own: Own | None = None) -> list:
+    """Whatever of this project runs besides the trial: not this process, those above it, what it started (`own`), and what
+    runs from its folder."""
+    rows = _table()                                                     # all of them: who started whom is read from this
+    mine, above = (own or Own()).look(rows), _above(rows, os.getpid())
+    mine |= _below(rows, {p for p, _, _, c in rows if f"{out}/" in c} - above)
+    others = [(p, pp, c) for p, pp, _, c in rows if p not in mine and (not smoke or p in above or f"{main}/" in c)]
+    return chooser_trial.live_runs((main / "runs").glob("*/"), others)
+
+
+def _ps(field: str, pid: int) -> str:
+    return subprocess.run(["ps", "-ww", "-o", f"{field}=", "-p", str(pid)], capture_output=True, text=True, errors="replace").stdout.strip()
+
+
+def _program(pid: int) -> str:
+    """The name of the program a process runs, whatever its command line says (an editor's may name this folder too)."""
+    try:
+        return Path(os.readlink(f"/proc/{pid}/exe")).name.lower()       # Linux, where a program may rename itself for ps
+    except OSError:
+        return Path(_ps("comm", pid)).name.lower()
+
+
+def _cwd(pid: int) -> str:
+    """The folder a process works in, with a "/" behind it; "" when that cannot be found out."""
+    try:
+        return os.readlink(f"/proc/{pid}/cwd") + "/"
+    except OSError:
+        pass
+    exe = "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"              # (a short PATH may leave it out)
+    try:
+        out = subprocess.run([exe, "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True, errors="replace",
+                             timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return next((x[1:] + "/" for x in out.splitlines() if x.startswith("n/")), "")
+
+
+HELPER = re.compile(r"multiprocessing[. ]|engine/src/worker\.js")        # what an arm starts may not name its folder
+
+
+def leftovers(out: Path) -> tuple:
+    """([(pid, command)], the line that ends them) of what an earlier trial started, from `out` or from this folder, and what is
+    still going: it lives in sessions of its own, so it outlives a trial that was killed."""
+    rows = _table()
+    skip = _above(rows, os.getpid())
+    skip |= _below(rows, {os.getpid()})
+    places = (f"{out}/", f"{ROOT}/")
+    tops = set()
+    for p, _, _, c in rows:
+        if p in skip or not (any(x in c for x in places) or HELPER.search(c)) or not re.match(r"python|node", _program(p)):
+            continue
+        if any(x in c for x in places) or _cwd(p).startswith(places):
+            tops.add(p)
+    pids = _below(rows, tops) - skip
+    if not pids:
+        return [], ""
+    parent = {p: pp for p, pp, _, _ in rows}
+    first = sorted(p for p in pids if parent[p] not in pids)
+    ordered = first + sorted(pids - set(first))                         # a supervisor before what it would start again
+    words = lambda x: " ".join(map(str, x))                                                             # noqa: E731
+    return [(p, c) for p, _, _, c in rows if p in pids], f"kill {words(first)}; sleep 20; kill -9 {words(ordered)} 2>/dev/null"
+
+
 # ---------------------------------------------------------------------------------------------- what may stop a start
-def live(main: Path, out: Path, smoke: bool = False) -> list:
-    """Whatever of this project runs, but not what runs from the trial's own folder."""
-    ps = [x for x in chooser_trial._processes() if f"{out}/" not in x[2] and (not smoke or f"{main}/" in x[2])]
-    return chooser_trial.live_runs((main / "runs").glob("*/"), ps)
 
 
 def _inside(a: Path, b: Path) -> bool:
@@ -269,6 +389,11 @@ def preflight(a) -> dict:
     edits = _git("status", "--porcelain").splitlines()
     if edits:
         raise Refused(f"this folder has {len(edits)} changed or new file(s), such as {edits[0][3:]}")
+    left, end = leftovers(out)
+    if left:
+        raise Refused("something that was started from this folder or by an earlier trial is still going, and would slow what is timed. "
+                      f"End it with this line, then give the same command again:\n    {end}\n  "
+                      + "\n  ".join(f"process {p}: {c[:160]}" for p, c in left))
     going = live(main, out, a.smoke)
     if going:
         raise Refused("something of this project is running; stop V1 first (./stop.sh in the main folder):\n  " + "\n  ".join(going))
@@ -285,7 +410,7 @@ def preflight(a) -> dict:
     if not a.smoke:
         from vespasian.league import model_api
 
-        if model_api.play_device() != "mps":
+        if not a.small and model_api.play_device() != "mps":
             raise Refused("this computer has no Apple GPU (--smoke tests the tool elsewhere)")
         there = next(p for p in (out, *out.parents) if p.exists())
         if os.stat(there).st_dev != os.stat(run).st_dev:
@@ -312,6 +437,7 @@ class Steps:
             out.mkdir(parents=True, exist_ok=True)
             self.d = {"format": FORMAT, "settings": settings, "steps": {}}
             self._save()
+        self.call = 1 + max((s.get("call", 0) for s in self.d["steps"].values()), default=0)
 
     def _save(self) -> None:
         _write(self.path, self.d)
@@ -333,7 +459,7 @@ class Steps:
             folder.rename(self.out / f"{name}.unfinished-{n}")
         folder.mkdir()
         say(f"\n== {name} ({time.strftime('%H:%M')})")
-        rec = self.d["steps"][name] = {"status": "running", "started": time.time()}
+        rec = self.d["steps"][name] = {"status": "running", "started": time.time(), "call": self.call}
         self._save()
         try:
             rec["result"] = f(folder)
@@ -353,31 +479,41 @@ def _tail(log: Path, n: int = 15) -> str:
     return "\n".join(log.read_text(errors="replace").splitlines()[-n:])
 
 
-def _end(p: subprocess.Popen, grace: float = 90.0) -> None:
-    """Asks the process to end (it closes what it started), then ends its whole group."""
-    if p.poll() is None:
-        p.send_signal(signal.SIGTERM)
-        try:
-            p.wait(grace)
-        except subprocess.TimeoutExpired:
-            pass
+def _end(p: subprocess.Popen, own: Own, before: set, grace: float = 90.0) -> None:
+    """Asks the process to end (it closes what it started), then ends its whole group and whatever else of `own` came up since
+    `before`: nothing goes on beside the next step."""
+    own.look()
     try:
-        os.killpg(p.pid, signal.SIGKILL)                # its own group (start_new_session): only what it started
-    except (ProcessLookupError, PermissionError):
-        pass
-    p.wait()
+        if p.poll() is None:
+            p.send_signal(signal.SIGTERM)
+            try:
+                p.wait(grace)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:                                                            # also when Ctrl-C is pressed a second time
+        try:
+            os.killpg(p.pid, signal.SIGKILL)            # its own group (start_new_session): only what it started
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
+        for pid in own.look() - before:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
 
 
 class Runner:
     """Runs a command in a session of its own, shows and logs what it prints, and stops it when a run starts meanwhile."""
 
-    def __init__(self, watch, every: float = 10.0):
-        self.watch, self.every = watch, every
+    def __init__(self, watch, every: float = 10.0, own: Own | None = None, note: float = 5.0):
+        self.watch, self.every, self.own, self.note = watch, every, own or Own(), note
 
     def __call__(self, cmd, log: Path, *, tree: Path, cwd: Path | None = None, cap_s: float | None = None, ok=(0,),
                  show: bool = True) -> str:
         cmd = [str(x) for x in cmd]
-        t0 = looked = time.monotonic()
+        t0 = looked = noted = time.monotonic()
+        before = self.own.look()
         with open(log, "ab") as fh, open(log, "rb") as back:
             back.seek(0, 2)
             first = back.tell()
@@ -395,12 +531,15 @@ class Runner:
                     now = time.monotonic()
                     if cap_s and now - t0 > cap_s:
                         raise Failed(f"not finished after {cap_s / 60:.0f} minutes: {' '.join(cmd[:4])} (log: {log})")
+                    if now - noted > self.note:             # so that what outlives its parent is known as ours
+                        noted = now
+                        self.own.look()
                     if now - looked > self.every:
                         looked = now
                         self.watch()
                     time.sleep(0.5)
             finally:
-                _end(p)
+                _end(p, self.own, before)
             back.seek(first)
             printed = back.read().decode(errors="replace")
         if p.returncode not in ok:
@@ -419,11 +558,16 @@ class Trial:
         self.project = a.out / "copies" / "project"
         self.v1 = self.project / "runs" / a.run.name                   # the copy every step reads
         self.old = a.out / "copies" / "old-code"
-        self.run = Runner(self.watch)
+        self.own = Own()
+        self.run = Runner(self.watch, own=self.own)
         self.arms_run = 0
 
     def watch(self) -> None:
-        going = live(self.a.main, self.a.out, self.a.smoke)
+        going = live(self.a.main, self.a.out, self.a.smoke, self.own)
+        if going:                                       # ./status.sh and the like are gone a moment later: no reason to stop
+            time.sleep(AGAIN_S)
+            pid, seen = lambda x: re.search(r"process (\d+)", x)[1], going                               # noqa: E731
+            going = [x for x in live(self.a.main, self.a.out, self.a.smoke, self.own) if pid(x) in map(pid, seen)]
         if going:
             raise Failed("stopped: something of this project started meanwhile:\n  " + "\n  ".join(going))
 
@@ -456,11 +600,11 @@ class Trial:
         return {"commit": rec["commit"], "versions": [p.name for p in versions[:1 + PAST]]}
 
     def gpu_tests(self, d: Path) -> dict:
-        """Smoke: the same files' tests on the processor instead."""
+        """Small: the same files' tests on the processor instead."""
         a = self.a
-        pick = f"not ({ON_GPU}) and (bit_identical or learning_rate)" if a.smoke else ON_GPU
+        pick = f"not ({ON_GPU}) and (bit_identical or learning_rate)" if a.small else ON_GPU
         text = self.run([*_python(ROOT), "-m", "pytest", "-x", "-rs", "-p", "no:cacheprovider", "--basetemp", d / "tmp", "-k", pick,
-                         *(NO_APPROVAL if a.not_approved and not a.smoke else TESTS)], d / "log.txt", tree=ROOT, cap_s=self.t["tests_cap_s"])
+                         *(NO_APPROVAL if a.not_approved else TESTS)], d / "log.txt", tree=ROOT, cap_s=self.t["tests_cap_s"])
         shutil.rmtree(d / "tmp", ignore_errors=True)
         said = text.strip().splitlines()[-1].strip("= ")
         if " passed" not in said or "skipped" in said:
@@ -496,6 +640,7 @@ class Trial:
             raise Failed(f"after the switch the copy is on {now['commit'][:12]}")
         saved = json.loads((rd / "league.json").read_text())
         updates = int(((saved.get("trainer") or {}).get("updates")) or 0)
+        already = self.own.look()
         with open(d / "run.txt", "ab") as fh:
             p = subprocess.Popen([str(x) for x in (*_python(rd / pin.CODE), "-m", "vespasian.ops.supervisor", rd)], cwd=project,
                                  env=pin.environment(rd / pin.CODE), stdin=subprocess.DEVNULL, stdout=fh, stderr=fh,
@@ -504,11 +649,12 @@ class Trial:
             say("  the copy is started on the new code")
             first = self._trains(rd, p, None, d)
             say(f"  it trains ({first['updates']} updates); its process is killed now")
+            self.own.look()                             # what it started is orphaned now
             os.kill(first["pid"], signal.SIGKILL)
             second = self._trains(rd, p, first["pid"], d)
             say(f"  restarted by itself, and it trains again ({second['updates']} updates)")
         finally:
-            _end(p)
+            _end(p, self.own, already)
             self._clean(rd)
         switch("undo")
         back = pin.record(rd)
@@ -552,7 +698,7 @@ class Trial:
         if self.a.smoke:                    # beside other work on a shared machine: its own look at the processes is left out
             cmd = [*_python(ROOT), "-c", "import sys; from vespasian.bench import chooser_trial as c, learner_trial as t; "
                                          "c.live_runs = lambda *a, **k: []; sys.exit(t.main(sys.argv[1:]))"]
-        self.run([*cmd, what, "--out", d / "out", *more, *(["--smoke"] if self.a.smoke else [])], d / "log.txt", tree=ROOT,
+        self.run([*cmd, what, "--out", d / "out", *more, *(["--smoke"] if self.a.small else [])], d / "log.txt", tree=ROOT,
                  cap_s=3600)
 
     def probe(self, d: Path) -> dict:
@@ -563,7 +709,7 @@ class Trial:
         from vespasian.bench import learner_trial
 
         self._learner_trial(d, "alone", "--updates", 3, "--arms", "today,default,default+flat_adam,today again",
-                            "--wait-cool", 0 if self.a.smoke else 20, "--facts", self.facts)
+                            "--wait-cool", 0 if self.a.small else 20, "--facts", self.facts)
         said = learner_trial._says(json.loads((d / "out" / "summary.json").read_text()))
         return {"said": said, "flat_adam": alone_word(said)}
 
@@ -577,7 +723,7 @@ class Trial:
         cmd = [*_python(tree), ROOT / "vespasian/bench/loop_arm.py", "--tree", tree, "--config", self.v1 / "run-config.json",
                "--out", d / "out", "--weights", files[0], "--past", *files[1:1 + PAST], "--warmup-s", warm, "--minutes", t["minutes"],
                "--every-s", t["every_s"], "--facts", self.facts, *(["--learner", json.dumps(switches)] if switches else []),
-               *(["--smoke"] if self.a.smoke else [])]
+               *(["--smoke"] if self.a.small else [])]
         self.run(cmd, d / "log.txt", tree=tree, cap_s=2 * (warm + 60 * t["minutes"]) + 1200)
         s = json.loads((d / "out" / "summary.json").read_text())
         if not s["complete"]:
@@ -643,10 +789,12 @@ def save_check(run: Path, out: Path, updates: int, facts: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- the report
+ARMS = {"arm-1-old": "old", "arm-2-new": "new", "arm-3-new-flat-adam": "new + flat_adam", "arm-3-old-again": "old again",
+        "arm-4-old-again": "old again"}
+
+
 def _arms(steps: Steps) -> dict:
-    names = {"arm-1-old": "old", "arm-2-new": "new", "arm-3-new-flat-adam": "new + flat_adam", "arm-3-old-again": "old again",
-             "arm-4-old-again": "old again"}
-    return {names[k]: steps.result(k) for k in names if steps.done(k)}
+    return {ARMS[k]: steps.result(k) for k in ARMS if steps.done(k)}
 
 
 def verdicts(steps: Steps) -> dict:
@@ -658,6 +806,20 @@ def verdicts(steps: Steps) -> dict:
             out["flat_adam"] = flat_verdict(a["new + flat_adam"], a["new"], a["old"], a["old again"],
                                             steps.result("alone").get("flat_adam", "nothing"))
     return out
+
+
+def _calls(steps: Steps) -> str:
+    """"" when every timed run was made in one go, else which was made when."""
+    by = {}
+    for key, name in ARMS.items():
+        if steps.done(key):
+            by.setdefault(steps.d["steps"][key].get("call"), []).append((name, steps.d["steps"][key]["started"]))
+    if len(by) < 2:
+        return ""
+    at = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))                                   # noqa: E731
+    return ("**The timed runs were not made in one go**: " + "; then ".join(
+        f"{', '.join(n for n, _ in rows)} (from {at(rows[0][1])})" for rows in by.values())
+        + ". The Mac's heat and what else ran on it may differ between them, so read a small gain with care.")
 
 
 def _than(gain: float) -> str:
@@ -696,6 +858,7 @@ def report(steps: Steps, planned: list, changed: list | None, stopped: str | Non
                        f"{num(s['seconds_per_update'], '.1f')} | {num(s['learner_s_per_update'], '.1f')} | {s['updates']} | "
                        f"{s['thermal_worst']} | {', '.join(f'{k} {n}' for k, n in s['bad'].items() if n) or 'nothing'} |")
         out += ["", "The old code runs first and last: if the Mac got slower from heat, the two old rows show it.", ""]
+        out += [_calls(steps), ""] if _calls(steps) else []
     out += ["## Does V1 go on under the new code?", ""]
     if steps.done("save"):
         s = steps.result("save")
@@ -747,10 +910,11 @@ def main(argv=None) -> int:
     a.main = a.main.expanduser().resolve()
     a.run = (a.run or a.main / "runs/final").expanduser().resolve()
     a.out = (a.out or ROOT.with_name(ROOT.name + "-trial")).expanduser().resolve()
-    a.times = SMOKE if a.smoke else SHORT if a.short else FULL
+    a.small = a.smoke or os.environ.get(SMALL_ENV) == "1"
+    a.times = SMOKE if a.small else SHORT if a.short else FULL
     try:
         ok = preflight(a)
-        steps = Steps(a.out, {**ok, "main": str(a.main), "run": str(a.run), "short": a.short, "smoke": a.smoke, "times": a.times,
+        steps = Steps(a.out, {**ok, "main": str(a.main), "run": str(a.run), "short": a.short, "smoke": a.small, "times": a.times,
                               "rehearsal": not a.no_rehearsal})
     except (Refused, pin.PinError) as e:
         print(f"refused: {e}", file=sys.stderr)
@@ -778,6 +942,8 @@ def main(argv=None) -> int:
             say("! The Mac runs on its battery: plug it in, or it is slower and may sleep.")
         if now["low_power_mode"]:
             say("! Low Power Mode is on: V1 is not timed as it usually runs.")
+    if note := pin.finder_note(a.run):
+        say(f"! For later, when V1 is started again: {note}")
     before, stopped, code = listing(a.run), None, 0
     try:
         for name, _, f in planned:

@@ -74,6 +74,7 @@ from pathlib import Path
 
 import torch
 
+from vespasian import models
 from vespasian.league import model_api
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +85,7 @@ MAX_REPLAYS = 3
 STALL_S = 900.0
 PACK = "pack:"
 # what engine/src/teamgen/pack.js draws with when it is not told otherwise
-PACK_SHARES = {"mix": {"top": 0.7, "mutant": 0.2, "legal": 0.1}, "spreads": {"own": 0.7, "species": 0.2, "unusual": 0.1}}
+PACK_SHARES = models.SHARES
 
 
 class UnplayableGame(RuntimeError):

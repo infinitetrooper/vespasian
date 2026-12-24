@@ -18,7 +18,8 @@ worktree: it needs no branch, and it is deleted with the run folder.
     update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix), or pins one that
                                was launched without a pin; refused when it would change the run's configuration hash
                                (settings and lock files). The record keeps naming the folder the run was launched from.
-                               ops.switch moves a run whose calculator build changes, which this refuses
+                               ops.switch moves a run whose calculator build changes, which this refuses; its undo still
+                               works after an update
     commit(root), project_root(root)    of the code at root: the pin's when root is a copy, else git's and root
 
     python -m vespasian.ops.pin update RUN_DIR
@@ -36,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -52,7 +54,9 @@ RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
 ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
-RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run")
+FINDER = ".DS_Store"                    # the Finder writes one into any folder someone opens in it: never part of the code
+RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
+BOT = "showdown-live"                   # `python showdown-live start`; without --league it plays from runs/final
 
 _LOAD_ADDONS_JS = """
 const root = process.argv[1];
@@ -119,6 +123,8 @@ def _tree_sha256(code: Path) -> str:
     for d, dirs, files in os.walk(code):
         dirs[:] = [x for x in dirs if x not in NOT_CODE]
         for name in files:
+            if name == FINDER:
+                continue
             p = Path(d) / name
             data = os.readlink(p).encode() if p.is_symlink() else p.read_bytes()
             lines.append(f"{p.relative_to(code).as_posix()}\t{hashlib.sha256(data).hexdigest()}\n")
@@ -128,6 +134,23 @@ def _tree_sha256(code: Path) -> str:
 def changed(run_dir) -> bool:
     """Whether the copy's code or add-ons differ from what was launched."""
     return _tree_sha256(Path(run_dir) / CODE) != record(run_dir)["tree_sha256"]
+
+
+def finder_note(run_dir) -> str:
+    """"" or what to do about the Finder's files in the copy, when the copy's own version of this file takes them for a change
+    of the code (it did until 2026-12-24) and so will not start the run."""
+    code = Path(run_dir).resolve() / CODE
+    try:
+        if "DS_Store" in (code / "vespasian/ops/pin.py").read_text():
+            return ""
+    except OSError:
+        return ""
+    n = 0
+    for _, dirs, files in os.walk(code):
+        dirs[:] = [x for x in dirs if x not in NOT_CODE]
+        n += FINDER in files
+    return "" if not n else (f"the Finder left {n} {FINDER} file(s) in the run's code. They change nothing, but the run's own older code takes "
+                             f"them for a change and refuses to start; remove them:  find {shlex.quote(str(code))} -name {FINDER} -delete")
 
 
 # ---------------------------------------------------------------------------------------------- running from the copy
@@ -227,7 +250,9 @@ def _own_python(root: Path, code: Path) -> None:
 
 def _build(root: Path, code: Path, old: dict | None = None) -> dict:
     """The copy at `code`, and its record (not written). `old`: the pin it follows. The run stays the project folder's it
-    was launched from: its records may name files relative to that one, and the disk limits measure it."""
+    was launched from: its records may name files relative to that one, and the disk limits measure it. A run that ops.switch
+    moved keeps the way back ("switch" names the snapshot): an update cannot change a setting, so the calculator is still the
+    one it was switched to, and `undo` compares the settings, the snapshot and the newest save itself before it moves anything."""
     why = problems(root)
     if why:
         raise PinError("; ".join(why))
@@ -244,7 +269,8 @@ def _build(root: Path, code: Path, old: dict | None = None) -> dict:
     _own_python(root, code)
     return {"format": FORMAT, "commit": head, "project_root": old["project_root"] if old else str(root),
             "created": time.time(), "tree_sha256": _tree_sha256(code),
-            "earlier": [*old["earlier"], {k: old[k] for k in ("commit", "created")}] if old else []}
+            "earlier": [*old["earlier"], {k: old[k] for k in ("commit", "created")}] if old else [],
+            **({"switch": old["switch"]} if old and old.get("switch") else {})}
 
 
 def _write_record(run_dir: Path, rec: dict) -> None:
@@ -297,6 +323,16 @@ def _names(word: str, whole: Path) -> bool:
         len(parts) > 1 and ".." not in parts and whole.parts[-len(parts):] == parts
 
 
+def _bot_of(words: list, whole: Path) -> bool:
+    """`python showdown-live start` playing a version of this run: the default run is not named on its command line."""
+    at = next((i for i, w in enumerate(words[:-1]) if Path(w).name == BOT and words[i + 1] == "start"), None)
+    if at is None or any(w.split("=")[0] == "--model-file" for w in words):
+        return False
+    if not any(w.split("=")[0] == "--league" for w in words):
+        return whole.parts[-2:] == ("runs", "final")
+    return any(_names(w.removeprefix("--league="), whole) for w in words)
+
+
 def running(run_dir) -> list:
     """The pids of the supervisor, run and bot processes of this run. A pinned run's always name its whole path; one
     started by hand without a pin may name it as `runs/final`, so the end of the path is enough."""
@@ -306,7 +342,8 @@ def running(run_dir) -> list:
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(" ")
         words = cmd.split()
-        if any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words) and int(pid) != os.getpid():
+        ours = any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words)
+        if (ours or _bot_of(words, whole)) and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 
