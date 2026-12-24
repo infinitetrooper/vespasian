@@ -36,6 +36,11 @@ function cpuOf(pid) {
 	return (Number(f[11]) + Number(f[12])) / 100;
 }
 
+/** What the worker said of games it discarded, without their records. */
+function complaints(r, seed) {
+	for (const l of r.stderr.split('\n')) if (l && !l.includes(' discarded ')) console.log(`seed ${seed}: ${l}`);
+}
+
 async function speed(count, seed, rules, inFlight) {
 	let pid, t0, cpu0, decisions = 0, end;
 	const r = await D.drive({config: CONFIG, inFlight, games: games(count, seed, rules), onFrame(m) {
@@ -45,7 +50,7 @@ async function speed(count, seed, rules, inFlight) {
 		else if (m.t === 'end') end = [Number(process.hrtime.bigint() - t0) / 1e9, cpuOf(pid) - cpu0];
 	}});
 	if (r.code) throw new Error(`the worker ended with ${r.code}: ${r.stderr.slice(0, 2000)}`);
-	for (const l of r.stderr.split('\n')) if (l && !l.includes(' discarded ')) console.log(`seed ${seed}: ${l}`);
+	complaints(r, seed);
 	return {decisions, wall: end[0], cpu: end[1], closed: r.stats.closed};
 }
 
@@ -62,6 +67,7 @@ async function main() {
 			next += Math.ceil(count / 15);
 			console.log(`${String(ends).padStart(6)} games  rss ${Math.round(m.rss / MIB)}  heap ${Math.round(m.heapUsed / MIB)}  external ${Math.round(m.external / MIB)} MiB`);
 		}});
+		complaints(r, 5);
 		return console.log(JSON.stringify({ends, crashes: r.stats.c.crashes, closed: r.stats.closed, rss: Math.round(r.stats.rss / MIB)}));
 	}
 	const kinds = {open: ['open'], closed: ['closed'], half: ['open', 'closed']}, names = Object.keys(kinds);

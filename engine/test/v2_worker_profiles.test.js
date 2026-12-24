@@ -283,5 +283,7 @@ test('200 mixed games, half of them closed, end without an error', async () => {
 	const {c, closed, facts} = r.stats;
 	assert.equal(r.ends.length, 200);
 	assert.deepEqual([c.crashes, c.hangs, c.lost, c.factErrors, c.encodeErrors, closed.narrowingErrors, facts.narrowingErrors], [0, 0, 0, 0, 0, 0, 0]);
+	// the encoder's blocks (18 KB each, more than 100 MiB in all) are let go while the worker plays
+	assert.ok(r.stats.external < 80 * 1024 * 1024, `${r.stats.external} bytes outside the heap`);
 	assert.ok(closed.decisions > 2000 && c.factDecisions > 1.5 * closed.decisions, JSON.stringify([c.factDecisions, closed]));
 });
