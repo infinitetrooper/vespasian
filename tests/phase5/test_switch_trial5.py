@@ -238,8 +238,10 @@ def test_a_command_that_is_gone_a_moment_later_does_not_stop_the_trial(monkeypat
     trial = object.__new__(T.Trial)
     trial.a, trial.own = type("A", (), {"main": 1, "out": 2, "smoke": False}), None
     monkeypatch.setattr(T, "AGAIN_S", 0)
-    answers = [["process 5: status"], [], ["process 6: run"], ["process 6: run"]]
+    answers = [["process 5: status"], [], ["process 5: status"], ["process 7: status"],
+               ["run folder x: its process 6 is alive (phase start)"], ["run folder x: its process 6 is alive (phase train)"]]
     monkeypatch.setattr(T, "live", lambda *a: answers.pop(0))
+    trial.watch()
     trial.watch()
     with pytest.raises(T.Failed, match="process 6"):
         trial.watch()

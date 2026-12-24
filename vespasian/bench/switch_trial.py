@@ -566,7 +566,8 @@ class Trial:
         going = live(self.a.main, self.a.out, self.a.smoke, self.own)
         if going:                                       # ./status.sh and the like are gone a moment later: no reason to stop
             time.sleep(AGAIN_S)
-            going = live(self.a.main, self.a.out, self.a.smoke, self.own)
+            pid, seen = lambda x: re.search(r"process (\d+)", x)[1], going                               # noqa: E731
+            going = [x for x in live(self.a.main, self.a.out, self.a.smoke, self.own) if pid(x) in map(pid, seen)]
         if going:
             raise Failed("stopped: something of this project started meanwhile:\n  " + "\n  ".join(going))
 
