@@ -114,7 +114,14 @@ To see the final teams with tighter merging, you do not need a new search. Run `
 
 ## V2
 
-Use the same commands with V2's file and a new run name. If V2 trained on every Pokémon, add `--judge-pool all` to `calibrate`, `search`, and `all`.
+**Making the teams that V2 trains with** is in the [V2 runbook](v2-runbook.md), steps 3 to 5. It uses two things that V1's commands above do not:
+
+- `--niche-keep 3 --niche-children 2` on `search`: the search also keeps the best 3 teams of every one of the 289 forms, and gives each form 2 new teams in every generation. Without them
+  a form that is never in a top team would be missing. Both are 0 unless you ask for them.
+- `pack --run $RUN --out data/packs/NAME`: writes the last generation, changed copies and random legal teams into one checked file, a tenth of them held out. The odds are made from it with
+  `python -m vespasian.odds build`.
+
+**Rating teams with V2 as the judge:** use the commands of this page with V2's file and a new run name, and add `--judge-pool all` to `calibrate`, `search`, and `all`, because V2 trained on every Pokémon.
 
 ## Things to keep in mind
 
@@ -126,9 +133,5 @@ Use the same commands with V2's file and a new run name. If V2 trained on every 
 
 ## Known problems
 
-The game engine cannot show the judge some rare positions. Then the game stops, and no result is counted. It happened in about 4 of every 1,000 games between random teams. There are two causes so far:
-
-- **Reflect Type.** The engine misreads the message this move sends. Gengar, Latias, Stunfisk, and Galarian Stunfisk can learn it.
-- **Reflect.** In one game, the engine lost count of how many turns Reflect had left.
-
-Both faults are in the existing engine, not in the team builder. The report names the teams they touch. Because of them, check C13 can fail with a small number of `unplayable` games.
+None at the moment. Two faults that stopped about 4 of every 1,000 games between random teams were fixed for V2: the engine misread Reflect Type, and it lost count of how many turns a Reflect
+had left. Check C13 must now pass with 0 `unplayable` games.

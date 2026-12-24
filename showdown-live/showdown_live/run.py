@@ -19,6 +19,9 @@ one connection: when the connection is lost it ends, and a new one is started he
     keep_connected(attempt, stop) -> exit code            the pauses between connections
     run(config, ...) -> exit code: 0 stopped or done, 1 an error, 2 the login was refused, 3 the version guard
 
+While VESPASIAN_CALC_VERIFY is set (development only; vespasian/calc/mode.py) addresses(), run() and login_only() refuse
+every server that is not on this computer: a bot people play uses the approved calculator only.
+
 Nothing in any test connects to the real Showdown server: they run with SHOWDOWN_LIVE_LOOPBACK_ONLY=1.
 """
 from __future__ import annotations
@@ -127,6 +130,15 @@ def _is_local(address: str) -> bool:
     return (urlsplit(address).hostname or "").lower() in LOOPBACK
 
 
+def _refuse_unapproved(*servers: str) -> None:
+    """Development runs may load a calculator build that is not approved; a bot on a real server never does."""
+    from vespasian.calc import mode
+
+    why = mode.refusal("a bot on a real server")
+    if why and not all(_is_local(s) for s in servers):
+        raise Refused(why)
+
+
 def addresses(server, login_server, env) -> tuple[str, str]:
     if (server is None) != (login_server is None):
         raise Refused("--server and --login-server go together (they are for tests on this computer)")
@@ -134,6 +146,7 @@ def addresses(server, login_server, env) -> tuple[str, str]:
         if env.get("SHOWDOWN_LIVE_LOOPBACK_ONLY") == "1":
             raise Refused("this is a test run (SHOWDOWN_LIVE_LOOPBACK_ONLY=1): it may only connect to this "
                           "computer")
+        _refuse_unapproved(DEFAULT_SERVER, DEFAULT_LOGIN_SERVER)
         return DEFAULT_SERVER, DEFAULT_LOGIN_SERVER
     for addr in (server, login_server):
         if not _is_local(addr):
@@ -261,6 +274,7 @@ def start_client(args: list[str], password: str, log) -> subprocess.Popen:
 
 def login_only(config: LiveConfig, *, password: str, timeout: float = 60.0) -> dict:
     """Logs the bot's account in once and disconnects: proves the login path without playing."""
+    _refuse_unapproved(config.server, config.login_server)
     p = start_client([*bot_args(config), "--login-only"], password, subprocess.STDOUT)
     p.stdin = None                   # already closed; communicate() must not touch it
     try:
@@ -536,6 +550,7 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
         steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print) -> int:
     from showdown_live import brain as brain_mod
 
+    _refuse_unapproved(config.server, config.login_server)
     expected = local_facts()
     games = Path(home) / "games"
     games.mkdir(parents=True, exist_ok=True)

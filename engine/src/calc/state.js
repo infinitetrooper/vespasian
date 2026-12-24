@@ -52,7 +52,7 @@
 //   disguised again, are read from the battle.
 // - Volatiles: every volatile's id with the parts of its state the handlers read so far (layers, the boosted
 //   stat of Protosynthesis / Quark Drive, the move of a lock, the Metronome item's last move and count, and
-//   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096). Not an opponent's Counter or Mirror Coat at a decision
+//   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096). Not an opponent's Counter, Mirror Coat or Chilly Reception at a decision
 //   before it is used (hideChosen).
 //   Per-Pokémon turn state the damage handlers read (turnState below) and the within-turn state of a decision
 //   in the middle of a turn: Showdown's queue and who hit whom (withinTurn below). Side conditions, pseudo-weathers, weather and
@@ -165,12 +165,26 @@ function fieldPaths() {
 const {fields: INPUT_FIELDS, sources: FIELD_SOURCES} = fieldPaths();
 
 // ---------------------------------------------------------------------------------------------------------
+// Some cosmetic forms (Alcremie-Salted-Cream, Florges' colours, Furfrou's trims) are missing from the calculator's data and
+// from every table made with it: they are read as the form they are listed under, which fights the same (the bot's rule).
+let calcSpecies = null;
+const calcIds = new Map(); // a species' id -> the calculator's
+function calcId(sp) {
+	let id = calcIds.get(sp.id);
+	if (id === undefined) {
+		if (!calcSpecies) calcSpecies = require('../../../calc/data/dex.json').species;
+		id = !calcSpecies[sp.id] && sp.isCosmeticForme ? toID(sp.baseSpecies) : sp.id;
+		calcIds.set(sp.id, id);
+	}
+	return id;
+}
+
 const speciesCache = new Map();
 function species(name) {
 	let s = speciesCache.get(name);
 	if (!s) {
 		const sp = DEX.species.get(name);
-		s = {id: sp.id, name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, sp};
+		s = {id: calcId(sp), name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, sp};
 		speciesCache.set(name, s);
 	}
 	return s;
@@ -271,12 +285,12 @@ function multiplier4096(id, m) {
 }
 
 /**
- * Counter and Mirror Coat put their volatile on the user before the turn's first action (beforeTurnCallback) and no line
- * shows it: at a decision in the middle of the turn it would tell the opponent which move is still to come. Left out of
+ * Counter and Mirror Coat put their volatile on the user before the turn's first action (beforeTurnCallback), Chilly
+ * Reception before its first move (priorityChargeCallback), and no line shows it: at a decision in the middle of the turn it would tell the opponent which move is still to come. Left out of
  * an opponent's entry while a decision is asked for (battle.requestState), until the '|move|' line shows it. The reads
  * at the start of an action, which only the narrowing makes and which it uses together with the move then shown, keep it.
  */
-const CHOSEN_UNSHOWN = new Set(['counter', 'mirrorcoat']);
+const CHOSEN_UNSHOWN = new Set(['counter', 'mirrorcoat', 'chillyreception']);
 function hideChosen(battle, sid, active, mons) {
 	if (!battle.requestState) return;
 	active.forEach((k, i) => {
@@ -615,7 +629,7 @@ function pokemonMon(p, set, {own, trueSpreads, shown = p, battle, movePhase, vie
 	return {
 		name: String(set.name || ''),
 		sheetSpecies: sheet.sp.id, sheetItem: sheet.item, sheetAbility: sheet.ability,
-		speciesId: p.species.id, baseSpeciesId: p.baseSpecies.id, level: p.level, gender: p.gender,
+		speciesId: calcId(p.species), baseSpeciesId: calcId(p.baseSpecies), level: p.level, gender: p.gender,
 		inPlay: true,
 		types: p.types.slice(), addedType: p.addedType || '',
 		hp: exact ? shown.hp : null, maxhp: exact ? shown.maxhp : null, hpPercent: h.pct, hpMark: h.mark,

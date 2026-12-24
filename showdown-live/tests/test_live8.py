@@ -109,7 +109,8 @@ def test_a_home_folder_inside_the_league_is_refused(tmp_path):
     assert lis.untouched() and not (home / "games").exists()
 
 
-def test_the_test_addresses_go_together_and_are_on_this_computer():
+def test_the_test_addresses_go_together_and_are_on_this_computer(monkeypatch):
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)      # (set: tests/v2/test_w0b.py)
     ws, login = "ws://127.0.0.1:1/showdown/websocket", "http://localhost:2/action.php"
     assert live.addresses(ws, login, {}) == (ws, login)
     assert live.addresses(None, None, {}) == (live.DEFAULT_SERVER, live.DEFAULT_LOGIN_SERVER)

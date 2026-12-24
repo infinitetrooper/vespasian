@@ -1,0 +1,314 @@
+# Making MD V2 on the Mac
+
+Every command from the end of V1's training to the published V2, in order. Run everything from the project folder, in one Terminal window, with
+the Mac plugged in and the lid open. Each step says what it decides and what to do when it fails. A time is given only where something was
+measured. The plan behind this is [v2-plan.md](v2-plan.md); what was and was not tested is in [verification/v2/report.md](verification/v2/report.md).
+
+Do not set `VESPASIAN_CALC_VERIFY` on the Mac. It is a development switch: a real run, a real benchmark and the bot refuse to work with it.
+
+## Before you start
+
+- V1's run has ended. `./status.sh runs/final` says so, and names the best version.
+- There is a copy of `runs/final` on another disk. V1 is the judge and the opponent below, so losing it stops everything.
+- This branch is merged and pulled, and set up again: `uv sync`, then:
+
+```sh
+.venv/bin/python -m vespasian.ops.bootstrap
+.venv/bin/python -m vespasian.ops.bootstrap --check
+```
+
+The second command prints JSON. `missing` may name the calculator until step 1 is done. Anything else there: see [setup.md](setup.md).
+
+## 1. Approve the calculator build
+
+**Decides:** whether the faster calculator may be used for real. Until then every real command below refuses to start with `not loaded (BUILD)`.
+
+The approval compares this code's calculator with the one V1 was trained with. Its commands, and the row for the decision log, are in
+[switch/approving-the-calculator.md](switch/approving-the-calculator.md). **Two things are different once V2 is merged:**
+
+1. The approval is written for the code as it was reviewed. V2 changed files next to the calculator (`engine/src/calc`, `engine/src/bot`), so
+   `write-manifest` refuses in this folder. Write it in a second folder that holds pull request 3 alone:
+
+```sh
+git fetch origin pull/3/head
+git worktree add ../vespasian-approval FETCH_HEAD
+```
+
+2. In that second folder, do the document's steps up to and including `write-manifest` (its step 3) and commit. Merge that commit into this folder.
+   Then do the rest here, because these steps change files that V2 shares with V1:
+
+```sh
+.venv/bin/python -m vespasian.calc.build
+.venv/bin/python -m vespasian.calc.build --planted
+.venv/bin/python -m vespasian.rsenc.build
+.venv/bin/python -m vespasian.verify.phase3_focused --basis speed bot-tests
+.venv/bin/python -m vespasian.verify.phase3_focused --basis speed pins
+.venv/bin/python -m vespasian.verify.phase3_focused --basis speed pins --write
+VESPASIAN_CALC_VERIFY= PY=.venv/bin/python tools/v2/regress.sh
+```
+
+The last line runs every test the way a real run works, without the development switch. It compares the failures with a list made on a Linux
+machine, so read any name it calls new. Commit when it is clean.
+
+- **`write-manifest` is refused:** it names the check that did not pass. Nothing was changed. Do not edit `calc/manifest.json` by hand.
+- **`pins` is refused with "nothing changed":** the approval was already finished on V1's side. Then `config/final-run-config.hash.json` is the only
+  file that can conflict in the merge. Take either side, then make it again:
+
+```sh
+.venv/bin/python -c "import json; from vespasian.ops import launch; launch.write_final(launch.DEFAULT, json.load(open(launch.DEFAULT)))"
+```
+
+- **You decide not to approve the build:** stop here. V2's code needs this calculator source, and the old build does not fit it.
+
+## 2. Choose V1's best version, and export it
+
+**Decides:** which file is "the final V1". It is the judge of the teams and the opponent in the benchmark. Never change it later.
+
+```sh
+.venv/bin/python -c "import json; print(json.load(open('runs/final/league.json'))['best'])"
+```
+
+Put that number in place of `N`, once. If you open another Terminal window, type the line again.
+
+```sh
+JUDGE=runs/final/versions/VN.pt
+.venv/bin/python -m vespasian.league.export --version-file $JUDGE --out .cache/models/md-v1.safetensors
+```
+
+- **"schema_version", "dictionary" or "description" in an error:** the file was not made with V1's inputs. Check the path. Do not go on with another file.
+- The model file does not belong in the repository. Git ignores `.cache/`.
+
+## 3. Check V1 as a judge
+
+**Decides:** how the team builder rates teams: by V1's guess at team preview (fast), or by real games (slow).
+
+```sh
+.venv/bin/python -m vespasian.teambuilder verify --only C11,C12,C13,C17 --judge $JUDGE
+.venv/bin/python -m vespasian.teambuilder calibrate --judge $JUDGE --out runs/teambuilder/v2-pack --shuffle-spread
+```
+
+The first command prints PASS or FAIL for each check, and how many pairs and games the Mac does in a second. All four must pass. The second plays
+about 15,600 real games and prints a verdict for two groups. Only `random` counts for V2, because V2 uses every Pokémon.
+
+| `random` | Then |
+| --- | --- |
+| PASS or WEAK | go on as written |
+| FAIL | add `--matchups games` to both `search` commands in step 4 |
+
+If the report also advises `--shuffles` with a number, add that to both `search` commands too.
+
+## 4. Search for teams
+
+**Decides:** the teams V2 learns with. First a short trial, then the real search.
+
+```sh
+.venv/bin/python -m vespasian.teambuilder search --judge $JUDGE --run runs/teambuilder/v2-trial --generations 5 --niche-keep 3 --niche-children 2
+.venv/bin/python -m vespasian.teambuilder search --judge $JUDGE --run runs/teambuilder/v2-pack --generations 40 --niche-keep 3 --niche-children 2
+```
+
+In the trial's last line `new_against_old` should be above 0.55, and `niches` should say that the form with the fewest teams has 3. `seconds` is the
+time of one generation: 40 of them are the real search. The number of generations, the seed and the two niche numbers must be the ones in the
+`builder` part of `models/md-v2.json`. That part is a record; the commands do not read it.
+
+- **It stopped:** the same command with `--resume` at the end. A finished generation is never lost.
+- **`new_against_old` stays near 0.5 in the trial:** the judge sees no difference between teams. Do not start the real search. Look at step 3's report first.
+
+## 5. Make the pack and the odds
+
+**Decides:** nothing new. It freezes the teams into one checked file, and counts how often each spread, item, ability and move appears in them.
+
+```sh
+.venv/bin/python -m vespasian.teambuilder pack --run runs/teambuilder/v2-pack --out data/packs/md-v2
+.venv/bin/python -m vespasian.odds build --pack data/packs/md-v2/pack.json.gz --out data/packs/md-v2 --settings models/md-v2.json
+.venv/bin/python -m vespasian.odds check --pack data/packs/md-v2/pack.json.gz --dir data/packs/md-v2
+.venv/bin/python -m vespasian.odds report --dir data/packs/md-v2 --stats data/stats-table.json.gz --out runs/teambuilder/v2-pack/odds-report.md
+```
+
+On the cloud machine a pack of this size took 2 min 20 s and 3.8 MB. `check` must say `no problems`.
+
+**Look at the teams before you go on.** This writes 20 of them, spread evenly over the best section, as text you can paste into Showdown:
+
+```sh
+node -e "const {Teams} = require('pokemon-showdown'), fs = require('fs'); const p = JSON.parse(require('zlib').gunzipSync(fs.readFileSync('data/packs/md-v2/pack.json.gz'))); const t = p.teams.filter(x => x.section === 'top'); for (let i = 0; i < 20; i++) { const x = t[Math.floor(i * t.length / 20)]; console.log('===', x.id, x.split, 'niche ' + x.niche, 'Elo ' + Math.round(x.elo)); console.log(Teams.export(Teams.unpack(x.packed))); }" > runs/teambuilder/v2-pack/sample-teams.txt
+```
+
+Read `sample-teams.txt` and `odds-report.md`. The report shows how far V2's idea of a likely set is from what people use on Showdown. It is
+information, not a test.
+
+- **`pack` stops and names forms:** too few distinct teams hold them. Go on with the search for more generations: `--resume --generations 50`, and write
+  50 into the settings file.
+- **The teams look wrong** (one idea everywhere, or sets that make no sense): stop. Training for weeks on bad teams cannot be repaired later.
+
+## 6. Stamp the settings and commit
+
+**Decides:** which exact files V2 is made from. From here on, a changed file is refused everywhere.
+
+```sh
+.venv/bin/python -m vespasian.models stamp models/md-v2.json
+.venv/bin/python -m vespasian.models check models/md-v2.json
+git add data/packs/md-v2 models/md-v2.json
+git commit -m "MD V2: the team pack, its odds and the stamped settings"
+```
+
+`check` must end with `every file matches, ready to launch`. The pack has to be committed: a run works from a copy of the committed code.
+
+## 7. Play the real pack before training on it
+
+**Decides:** whether the engine can play every kind of team in the pack.
+
+```sh
+.venv/bin/python -m vespasian.v2.soak --games 2000 --seed 1 --rules closed --team-source pack:data/packs/md-v2/pack.json.gz --out runs/v2-soak-closed.json
+.venv/bin/python -m vespasian.v2.soak --games 1000 --seed 2 --rules open --team-source pack:data/packs/md-v2/pack.json.gz --out runs/v2-soak-open.json
+```
+
+Both must exit without an error and report every game finished, with 0 unplayable, discarded or tainted. If not, the report file holds a replay of each
+failed game. Do not start training. The fix needs a test first.
+
+## 8. A trial run, to measure K
+
+**Decides:** K, the number of learner updates between two gate checks. It should be about two hours of training, and V2's speed is not V1's.
+
+The trial is a real run with V1's K (196) in its own folder. It also shows that everything works together on this Mac.
+
+```sh
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --finalize --k 196
+git add config/md-v2-run-config.json config/md-v2-run-config.hash.json
+git commit -m "MD V2: the trial run's configuration"
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --run-dir runs/md-v2-trial --dry-run
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --run-dir runs/md-v2-trial
+```
+
+Loading takes about 3 minutes. After a little more than one hour of training, count the updates of its last hour and stop it:
+
+```sh
+./status.sh runs/md-v2-trial
+.venv/bin/python -c "from vespasian.selfplay.kfix import k_from_log; print(k_from_log('runs/md-v2-trial/trainer/metrics.jsonl', time_key='training_s', clock_start=0.0)['arithmetic'])"
+./stop.sh runs/md-v2-trial
+```
+
+The line ends with K. Before you go on, the status screen must show training games with both kinds of sheets, a finite learning rate and no alerts.
+
+- **"less than the 3600 s K is measured over":** wait and ask again.
+- **"update numbers go backwards":** the trial was restarted. K cannot be counted from it. Start a new trial in another folder.
+- **An alert, or no closed games:** do not launch the real run. See "When a run stops" below.
+
+## 9. Launch V2
+
+**Decides:** the real run. It starts from random weights, with a new random seed.
+
+Use the number from step 8 in place of `196`:
+
+```sh
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --finalize --k 196
+git add config/md-v2-run-config.json config/md-v2-run-config.hash.json
+git commit -m "MD V2: the final run configuration"
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --dry-run
+.venv/bin/python -m vespasian.ops.launch --model models/md-v2.json
+```
+
+The dry run must say `valid`. It starts nothing. The last command makes `runs/md-v2` and copies the committed code into it, so you can change the project
+folder afterwards. Now choose the benchmark's seed (step 10) and commit it, long before there is a result to be tempted by.
+
+| It says | Do |
+| --- | --- |
+| `cannot be pinned` | commit or undo the changes it names, and build what it says is missing |
+| `no longer gives the configuration that was made final` | the settings changed after `--finalize`. Undo that, or finalize and commit again |
+| `sha256 ... is not the file` | the pack or the odds changed after the stamp. Take the committed ones back |
+| `exists; a stopped final run resumes with` | the run is already there. Restart it as below |
+
+**To see how it is doing:** `./status.sh runs/md-v2`. **To stop it:** `./stop.sh runs/md-v2`. **To go on after a stop, a crash or a restart of the Mac:**
+
+```sh
+./start.sh runs/md-v2
+```
+
+It goes on from the last save, at most about 10 minutes back, with the same teams and sheets for every game that is played again.
+
+### When a run stops
+
+- `./status.sh runs/md-v2` lists the alerts. They are files in `runs/md-v2/alerts`.
+- **After a crash** the supervisor starts the run again by itself. After 5 crashes in 10 minutes it stops and writes an alert.
+- **A stop on purpose** (plateau, full disk, a safety check) is never restarted by itself. Read the alert first.
+- **A "plateau" stop is the normal end:** 12 gate checks in a row without a new best version.
+- **`slice:open` or `slice:closed` in a failed check:** the version beat the best one overall, but lost with that kind of sheets. Nothing to do. If it happens in every
+  check, V2 learns one kind at the cost of the other.
+
+## 10. The benchmark
+
+**Decides:** whether V2 is published. It needs at least 550 of 1,000 points against the final V1: open sheets, V1's own teams, none used in V2's training.
+
+**Choose the seed once, before the match, and commit it.** One seed, one match. Playing again with other seeds until one passes is not a test.
+
+```sh
+.venv/bin/python -c "import secrets; print(secrets.randbelow(2**31))" > docs/release/md-v2-benchmark-seed.txt
+git add docs/release/md-v2-benchmark-seed.txt
+git commit -m "MD V2: the benchmark's seed, chosen before the match"
+```
+
+When V2's run has ended, take the best version's number for `M`, make sure `git status` shows no changes, and play the match:
+
+```sh
+MODEL=runs/md-v2/versions/VM.pt
+SEED=$(cat docs/release/md-v2-benchmark-seed.txt)
+.venv/bin/python -m vespasian.league.benchmark --model $MODEL --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json --seed $SEED --out runs/benchmark/md-v2-vs-md-v1 --also pack
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-vs-md-v1
+```
+
+If it stops, the same command goes on where it was. `--also pack` plays a second match on V2's own held-out teams. It helps to understand a result and decides nothing.
+
+| Verdict | `--check` exits with | Do |
+| --- | --- | --- |
+| PASS | 0 | publish (step 11) |
+| FAIL | 1 | do not publish. Write the score down. The second match shows whether V2 is weak, or only weak on V1's teams |
+| refused | 2 | nothing was played or changed. Read the reason: another file, another seed, other code |
+| NOT VALID | 3 | do not publish, whatever the score. Every reason is listed. Find the cause before you plan another match, and record both |
+
+## 11. Publish, only after a PASS
+
+```sh
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-vs-md-v1 && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
+```
+
+The export runs only when the check says PASS. Then follow [release/mac-checklist.md](release/mac-checklist.md) from its step 7 with this file: play it, fill in a model card like
+[V1's](release/model-card.md), and upload the model. Whoever plays it needs this repository at this commit or later, because the odds in `data/packs/md-v2` belong
+to the model. The bot refuses the file when they are missing or changed.
+
+## Making V3
+
+A new model is a settings file and data. No code changes. `tests/v2/test_next_model.py` takes a stand-in `md-v3` through the odds, the stamp, a real configuration, a
+small training run and a benchmark against a stand-in V2.
+
+**These files change, and no others:**
+
+| File | What |
+| --- | --- |
+| `models/md-v3.json` | a copy of `models/md-v2.json` with the changes below |
+| `data/packs/md-v3/` | the new pack and its odds, made by steps 4 and 5 with V2's best version as `$JUDGE` |
+| `config/md-v3-run-config.json` and its hash file | written by `launch --finalize` |
+| `docs/release/md-v3-benchmark-seed.txt` | the new seed |
+
+**In the settings file:**
+
+| Key | For V3 |
+| --- | --- |
+| `name`, `release` | `md-v3`, `Vespasian MD V3` |
+| `pool.universe`, `teams.pack`, `odds.buckets`, `odds.sets` | the same file names under `data/packs/md-v3`. Set every `..._sha256` to `null`; `stamp` fills them |
+| `builder.judge` | `md-v2` |
+| `benchmark.opponent`, `benchmark.teams` | `md-v2`, `pack:data/packs/md-v2/pack.json.gz` (the opponent's own teams) |
+| `start_from` | `null` for random weights, or V2's best version file to go on from it |
+| `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
+
+Then use this page with `md-v3` for `md-v2`, and `md-v2` for `md-v1`. The team builder's two judging commands also need `--judge-pool all`, because V2 knows every Pokémon.
+
+```sh
+.venv/bin/python -m vespasian.models check models/md-v2.json
+```
+
+`check` on the new file names the first key that is wrong. Some values are fixed by the code (the opponent mix, the prediction weight, the share of hidden names). Another value
+there is refused by name, not ignored. These do need code: another regulation or Showdown version, new inputs for the model, another network, and another bar or number of
+games for the benchmark (`benchmark.RULE`).
+
+## Rehearse it on any machine
+
+`tools/v2/smoke.sh` runs the whole chain with random weights: teams, pack, odds, a training run that is killed and goes on, the model file, the benchmark and a soak. It proves
+that the parts fit together, nothing about strength. On a Linux machine without a GPU, run `tools/v2/cloud_env.sh` once before it.

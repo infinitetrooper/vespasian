@@ -127,20 +127,64 @@ def test_a_formal_check_is_refused_while_the_variable_is_set(cmd, monkeypatch, c
             cli.main(argv)
 
 
-def test_a_bot_on_a_real_server_is_refused_while_the_variable_is_set(monkeypatch):
-    from vespasian.bot import live
+@pytest.fixture
+def live(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "showdown-live"))
+    from showdown_live import run
 
-    far = ("wss://example.invalid/showdown/websocket", "https://example.invalid/action.php", "vbot")
-    near = ("ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/action.php", "vbot")
+    return run
+
+
+FAR = ("wss://example.invalid/showdown/websocket", "https://example.invalid/action.php")
+NEAR = ("ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/action.php")
+
+
+def test_a_bot_on_a_real_server_is_refused_while_the_variable_is_set(monkeypatch, live):
+    """Every way in (showdown_live/run.py): the addresses `start` uses, a session, and a login by itself. Nothing connects:
+    the first step after the refusal is replaced."""
+    from showdown_live import Refused
+
+    def started(*a, **k):
+        raise Seen("started")
+
+    monkeypatch.setattr(live, "local_facts", started)
+    monkeypatch.setattr(live, "start_client", started)
+    session = dict(password="x", model=None, label="V0", sha="0", home="/none", team="/none")
     for value in ("1", "0"):
         monkeypatch.setenv(SWITCH, value)
-        with pytest.raises(live.LiveRefused, match=SWITCH):
-            live.LiveConfig(*far, allow_remote=True)
-        with pytest.raises(live.LiveRefused, match=SWITCH):
-            live.LiveConfig(near[0], far[1], "vbot", allow_remote=True)
-        live.LiveConfig(*near, allow_remote=True)
+        with pytest.raises(Refused, match=SWITCH):
+            live.addresses(None, None, {})
+        assert live.addresses(*NEAR, {}) == NEAR
+        for server, login in (FAR, (NEAR[0], FAR[1]), (FAR[0], NEAR[1])):
+            with pytest.raises(Refused, match=SWITCH):
+                live.run(live.LiveConfig(server, login, "vbot"), **session)
+            with pytest.raises(Refused, match=SWITCH):
+                live.login_only(live.LiveConfig(server, login, "vbot"), password="x")
+        with pytest.raises(Seen):
+            live.run(live.LiveConfig(*NEAR, "vbot"), **session)
+        with pytest.raises(Seen):
+            live.login_only(live.LiveConfig(*NEAR, "vbot"), password="x")
+    for value in (None, ""):
+        monkeypatch.delenv(SWITCH, raising=False)
+        if value is not None:
+            monkeypatch.setenv(SWITCH, value)
+        assert live.addresses(None, None, {}) == (live.DEFAULT_SERVER, live.DEFAULT_LOGIN_SERVER)
+        with pytest.raises(Seen):
+            live.run(live.LiveConfig(*FAR, "vbot"), **session)
+
+
+def test_start_on_the_real_server_is_refused_before_anything_is_read(monkeypatch, live, tmp_path, capsys):
+    """The command itself. Without the refusal it would go on to the missing .env, never to a connection."""
+    from showdown_live import cli
+
+    monkeypatch.setattr(cli, "_nice", lambda: None)
+    monkeypatch.delenv("SHOWDOWN_LIVE_LOOPBACK_ONLY", raising=False)
+    monkeypatch.setenv(SWITCH, "1")
+    assert cli.main(["start", "--home", str(tmp_path)]) == 2
+    assert f"refused: {SWITCH}" in capsys.readouterr().err
     monkeypatch.delenv(SWITCH)
-    live.LiveConfig(*far, allow_remote=True)
+    assert cli.main(["start", "--home", str(tmp_path)]) == 2
+    assert "no .env in" in capsys.readouterr().err
 
 
 def test_a_pinned_copy_is_checked_in_the_mode_its_run_would_use(monkeypatch):

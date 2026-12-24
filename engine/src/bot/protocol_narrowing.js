@@ -15,7 +15,9 @@
 // then made with what is believed when it is made, not when the action began: a line of the action itself can name the item
 // or ability that decided the damage. When the believed item or ability of a Pokémon changes, its buckets go back to the
 // prior: what they rest on was worked out with the wrong one. (A changed guess of its moves alone does not reset them:
-// an observation is of a move that was seen.) No observation is made of a transformed Pokémon (_copied).
+// an observation is of a move that was seen.)
+//
+// No observation is made of a transformed Pokémon, with open or closed sheets (_copied).
 //
 // factPath is the fact path's own modules, passed in by the caller so that the bot's require graph holds no part of
 // the Battle-reading training path (engine/test/bot_pipeline.test.js): {Narrowing, pack, odds}
@@ -217,7 +219,7 @@ class ProtocolNarrowing {
 			// second Pokémon is encored before it moves is seen only if its move did not change, which the bot knows
 			// for its own Pokémon (its choice) and not for the opponent's
 			const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
-			if (slot) for (const o of this.pendingOrder) if (o.ySlot === slot[1] && o.seen === undefined) o.encored = true;
+			if (slot) for (const o of this.pendingOrder) if (o.yNow === slot[1] && o.seen === undefined) o.encored = true;
 			// the bot's own Pokémon encored before it moves: from now on its queued move is the encored one (its last
 			// move), as Champions' Encore changes the queued action (unless it holds a Mental Herb, which keeps the
 			// action and cures the Encore). Order pairs made before this keep the move queued when they were made, as
@@ -227,8 +229,24 @@ class ProtocolNarrowing {
 				if (m && m.lastMove && m.item !== 'mentalherb') this.ownMoves.set(slot[1], toID(m.lastMove));
 			}
 		}
+		if (cmd === 'swap') this._swapped(parts);
 		if (this.turnLines && cmd !== 'turn') this.turnLines.push(line);
 		if (cmd === 'upkeep') this._commitOrders();
+	}
+
+	/** Ally Switch: what was kept for each of the two slots goes with its Pokémon. */
+	_swapped(parts) {
+		const slot = /^(p[12])([ab]): /.exec(parts[2] || '');
+		if (!slot || SLOTS[Number(parts[3])] === slot[2]) return;
+		const a = slot[1] + 'a', b = slot[1] + 'b';
+		for (const kept of [this.ownMoves, this.fraction]) {
+			const x = kept.get(a), y = kept.get(b);
+			kept.delete(a);
+			kept.delete(b);
+			if (x !== undefined) kept.set(b, x);
+			if (y !== undefined) kept.set(a, y);
+		}
+		for (const o of this.pendingOrder) if (o.yNow === a || o.yNow === b) o.yNow = o.yNow === a ? b : a;
 	}
 
 	before(ev) {
@@ -260,7 +278,7 @@ class ProtocolNarrowing {
 			const mSlot = hiddenFirst ? ySlot : slot;
 			const hiddenIndex = hiddenFirst ? ev.k : yCtx.k;
 			const aFraction = this.fraction.get(slot) || 0;
-			this.pendingOrder.push({ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
+			this.pendingOrder.push({ySlot, yNow: ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
 				yHint: ySlot.slice(0, 2) === this.viewer ? this.ownMoves.get(ySlot) || null : null,
 				aPrio: aMove ? actionPriority(aCtx, aMove, aFraction) : null, aCtx, aFraction, first: pend, hiddenFirst,
 				hiddenIndex, hSlot, mSlot});
@@ -306,7 +324,7 @@ class ProtocolNarrowing {
 
 	_orders(pend, valid) {
 		for (const o of this.pendingOrder) {
-			if (o.ySlot !== pend.slot || o.yK !== pend.k || o.seen !== undefined) continue;
+			if (o.yNow !== pend.slot || o.yK !== pend.k || o.seen !== undefined) continue;
 			if (!valid) { o.seen = false; continue; }
 			if (o.aPrio === null) { // the first Pokémon's move was not shown
 				o.seen = false;
@@ -356,11 +374,11 @@ class ProtocolNarrowing {
 
 	/**
 	 * One of these slots holds a transformed Pokémon: it has the stats of the one it copied, not those of its own spread, and
-	 * a copy of an opponent has stats that the player is not shown. Such an observation would rule out true spreads. Only
-	 * with beliefs: training's open path makes it (InGameNarrowing), and the bot with open sheets follows that.
+	 * a copy of an opponent has stats that the player is not shown. Such an observation would rule out true spreads, with open
+	 * and with closed sheets.
 	 */
 	_copied(input, slots) {
-		return !!this.beliefs && slots.some(slot => {
+		return slots.some(slot => {
 			const m = this.fp.odds.slotMonOf(input, slot);
 			return !!m && m.transformed;
 		});

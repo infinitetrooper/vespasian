@@ -7,7 +7,7 @@ Rules for every builder: tests first, then code. Never loosen a check. Do not ed
 not edit `docs/decisions.md`: write your decision rows into `docs/verification/v2/<package>.md` and package W11 merges them. Plain English, no em dashes. Never touch
 `main`, the live run, or the M1.
 
-## 0. What Akhil decided (binding, do not reopen)
+## 0. What the user decided (binding, do not reopen)
 
 - V2 is Regulation M-D only, one model, every legal Pokémon with all its legal items, moves and abilities.
 - One model plays open and closed team sheets.
@@ -61,7 +61,7 @@ carried through every caller.
 For each Pokémon of a drawn team: 70% its own evolved spread, 20% a spread drawn from its species' odds row, 10% an unusual spread (the existing `spreads.unusual`, [C17]).
 All three shares are settings. The odds table is the weighted distribution of own spreads over the pack's `top` and `mutant` train teams, using the same team weights the
 generator draws with. So in training the odds are the true prior of what the opponent runs, by construction, and W5 tests it. Not taken: drawing every spread from the
-species row as V1 does. That detaches a spread from its team (a Trick Room team's slow spread on a fast team), which is exactly what Akhil wanted to avoid.
+species row as V1 does. That detaches a spread from its team (a Trick Room team's slow spread on a fast team), which is exactly what the user wanted to avoid.
 
 ### 1.6 Closed sheets: best-guess ("believed") sets, through the bot's line-reading path
 
@@ -133,7 +133,7 @@ between code paths that exist; they do not load code.
 
 `calc/manifest.json` names build `731bab52...`; this branch's sources hash to `609b198a...` (PR 3). Production loading refuses that build, and `model_api.facts_option`
 picks production whenever the manifest exists (`vespasian/league/model_api.py:186`). V2 changes nothing under `calc/`. For cloud work W0 adds a dev-only switch to load the
-calculator in verify mode; a real (non-dev) run refuses it. Approval of the PR 3 build stays Akhil's step on the M1 and is in the runbook before training starts.
+calculator in verify mode; a real (non-dev) run refuses it. Approval of the PR 3 build stays the user's step on the M1 and is in the runbook before training starts.
 
 ### 1.13 Things kept as they are
 
@@ -588,7 +588,7 @@ Before: V1's run has finished; PRs 1, 2, 3 and this one are merged in order and 
 4. Trial, then the pack run: `teambuilder search --judge $JUDGE --run runs/teambuilder/v2-trial --generations 5 --niche-keep 3 --niche-children 2`, then the same with
    `--run runs/teambuilder/v2-pack` and 40 generations (`--resume` if it stops).
 5. `teambuilder pack --run runs/teambuilder/v2-pack --out data/packs/md-v2`, then `python -m vespasian.odds build --pack data/packs/md-v2/pack.json.gz --out
-   data/packs/md-v2`, `odds check`, `odds report`. Read the report. Akhil looks at 20 sample teams.
+   data/packs/md-v2`, `odds check`, `odds report`. Read the report. The user looks at 20 sample teams.
 6. `python -m vespasian.models stamp models/md-v2.json`; commit the pack, the odds files and the settings.
 7. Short checks on the Mac: `python -m vespasian.v2.soak --games 2000 --rules closed --team-source pack:data/packs/md-v2/pack.json.gz`; a 10-minute dev training run from
    the real pack; measure K.
@@ -597,7 +597,7 @@ Before: V1's run has finished; PRs 1, 2, 3 and this one are merged in order and 
 9. When V2's run ends: `python -m vespasian.league.benchmark --model runs/md-v2/versions/V<best>.pt --settings models/md-v2.json --opponent $JUDGE --opponent-settings
    models/md-v1.json --seed <fresh> --out runs/benchmark/md-v2-vs-md-v1 --also pack`. Publish only if `benchmark.json` says pass.
 
-## 7. Risks and open questions for Akhil
+## 7. Risks and open questions for the user
 
 Only what could change his goals. Each has the default the build uses, so nothing waits.
 

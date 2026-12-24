@@ -499,7 +499,7 @@ def score_hour1(c: Chain, copy_dir: Path) -> dict:
     model = loop._model_from(tr["weights"], run.model_config_of(cfg))
     pairs = int(T5["5.10a"]["pairs"])
     sched = schedule.schedule(int(cfg["run_seed"]), "final", 1, pairs=pairs)
-    out = play.play_games(model, "random", sched, sampling_a="trimmed", pool=run.pool_of(cfg),
+    out = play.play_games(model, "random", sched, sampling_a="trimmed", pool=run.pool_of(cfg), **run.evaluation_options(cfg),
                           max_in_flight=int(run.max_in_flight_of(cfg)), log_dir=c.log_dir / "5.10-eval")
     s = gate.score(out["scores"])
     n = len(out["scores"])

@@ -47,6 +47,21 @@
     in the result carries "logged_seed" (that seed string) and "teams_ok": both logged teams equal the scheduled
     teams once the per-game shuffle of team and move order is undone (canonical_team). seed_string(n) is the
     engine's own seed string for a battle seed (engine/src/teams.js seedString).
+
+MD V2 (docs/v2-plan.md 2.4 and 2.7); without these arguments every game is what it was:
+    play_games(..., pool=, rules="open", inputs=None)
+        pool    also "pack:<path>" (a team pack with the plan's own shares), or pack_pool()'s answer for other settings
+        rules   "open", "closed" or a function (game dict) -> "open" | "closed". A model with open_only=True in a closed game
+                raises ValueError before any game starts
+        inputs  {"A": profile, "B": profile} (vespasian.models.profile; only "A" against a bot): each side's bucket table,
+                set odds and kind of closed facts
+        Each entry of "games" also has "rules", with inputs "inputs" ({"A": name, "B": name}), and with teams of a pack
+        "tiers" ({"A": "common" | "rare", "B": ...}).
+    pack_pool(teams, odds) -> "full" | "pack:<path>" | {"source", "settings"}     the pool of a model's settings
+        (settings["teams"], settings["odds"]); the last form carries shares or odds that are not the generator's defaults
+    drawn_teams(seeds, pool) -> ({seed: packed team}, {seed: {"section", "split", "tier", "packId"}}; {} without a pack)
+    bridge_profiles(*profiles) -> BridgeServer's profiles and default_profile (the first one), each file checked against
+        its sha256; {} without a profile
 """
 from __future__ import annotations
 
@@ -54,6 +69,7 @@ import json
 import math
 import re
 import subprocess
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -68,6 +84,9 @@ BOTS = ("random", "maxdamage")
 EVAL_MODES = ("trimmed", "top")
 MAX_REPLAYS = 3
 STALL_S = 900.0
+PACK = "pack:"
+# what engine/src/teamgen/pack.js draws with when it is not told otherwise
+PACK_SHARES = {"mix": {"top": 0.7, "mutant": 0.2, "legal": 0.1}, "spreads": {"own": 0.7, "species": 0.2, "unusual": 0.1}}
 
 
 # ---------------------------------------------------------------------------------------------- the counter
@@ -123,17 +142,36 @@ def _pool_arg(pool) -> str:
     return ",".join(str(x) for x in pool)
 
 
+def pack_pool(teams: dict, odds: dict):
+    if teams["source"] != "pack":
+        return "full"
+    source = PACK + teams["pack"]
+    beside = Path(teams["pack"]).with_name("buckets.json.gz") == Path(odds["buckets"])
+    if beside and all(teams[k] == v for k, v in PACK_SHARES.items()):
+        return source
+    return {"source": source, "settings": {"teams": dict(teams), "odds": {k: odds.get(k) for k in ("buckets", "buckets_sha256")}}}
+
+
 def teams_for_seeds(seeds, pool=None) -> dict:
+    return drawn_teams(seeds, pool)[0]
+
+
+def drawn_teams(seeds, pool=None) -> tuple:
     uniq = sorted({int(s) for s in seeds})
     for s in uniq:
         if not 0 <= s <= 0xFFFFFFFF:
             raise ValueError(f"team seed must be a 32-bit unsigned integer, got {s}")
     if not uniq:
-        return {}
-    pool = _pool_arg(pool)
-    p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)),
-                        "--source" if pool.startswith("pack:") else "--pool", pool],
-                       cwd=ROOT, capture_output=True, text=True)
+        return {}, {}
+    settings = pool["settings"] if isinstance(pool, dict) else None
+    source = pool["source"] if isinstance(pool, dict) else pool
+    with tempfile.TemporaryDirectory(prefix="vespasian-teams-") as d:
+        how = ["--source", source] if isinstance(source, str) and source.startswith(PACK) else ["--pool", _pool_arg(source)]
+        if settings is not None:
+            (Path(d) / "settings.json").write_text(json.dumps(settings))
+            how += ["--settings", str(Path(d) / "settings.json")]
+        p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), *how],
+                           cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"teamseeds.js failed: {p.stderr[-2000:]}")
     out = json.loads(p.stdout.strip().splitlines()[-1])
@@ -141,7 +179,38 @@ def teams_for_seeds(seeds, pool=None) -> dict:
     missing = [s for s in uniq if s not in teams]
     if missing:
         raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
-    return teams
+    return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+
+
+# ---------------------------------------------------------------------------------------------- sheets and inputs (MD V2)
+def bridge_profiles(*profiles) -> dict:
+    from vespasian.league.export import checked_profile
+
+    out: dict = {}
+    for p in profiles:
+        if p is None:
+            continue
+        checked = checked_profile(p)
+        seen = out.setdefault(p["name"], checked)
+        if seen != checked:
+            raise ValueError(f"two different inputs are called {p['name']!r}")
+    if not out:
+        return {}
+    return {"profiles": {name: {"buckets": str(ROOT / p["buckets"]), "sets": None if p["sets"] is None else str(ROOT / p["sets"]),
+                                "closed": p["closed"]} for name, p in out.items()},
+            "default_profile": next(iter(out))}
+
+
+def rules_of(schedule: list, rules, players=()) -> list:
+    """Each game's sheets; ValueError when a closed game would be played by a model that may only play open ones."""
+    out = [rules(g) for g in schedule] if callable(rules) else [rules] * len(schedule)
+    bad = [r for r in out if r not in ("open", "closed")]
+    if bad:
+        raise ValueError(f"rules must be 'open' or 'closed', got {bad[0]!r}")
+    if "closed" in out and any(getattr(m, "open_only", False) for m in players):
+        raise ValueError(f"{out.count('closed')} of {len(out)} games have closed sheets, but a model in them may play open "
+                         f"sheets only: it was made for an older version of the inputs")
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- the player
@@ -163,7 +232,8 @@ class LeaguePlayer:
     """The bridge's scheduler and batch policy for one list of scheduled games (BridgeServer match mode)."""
 
     def __init__(self, models: dict, modes: dict, bot_b, schedule: list, teams: dict, max_in_flight: int,
-                 encoder, counter: ForwardCounter, record: bool = False, look=None, look_ahead=None) -> None:
+                 encoder, counter: ForwardCounter, record: bool = False, rules: list | None = None,
+                 inputs: dict | None = None, team_meta: dict | None = None, look=None, look_ahead=None) -> None:
         self.models = models                    # "A" / "B" -> model
         self.modes = modes                      # "A" / "B" -> sampling mode
         self.bot_b = bot_b                      # None or the bot playing side B
@@ -175,6 +245,9 @@ class LeaguePlayer:
         self.played: list = []                  # 5.12's record of every decision answered: key, n, action, mode
         self.side_of: dict = {}                 # (game id, seat) -> "A" | "B"
         self.record = bool(record)
+        self.rules = rules                      # each game's sheets, in schedule order (None: all open)
+        self.inputs = inputs                    # "A" / "B" -> the name of its input profile, or None
+        self.team_meta = team_meta or {}        # team seed -> what the pack says of the team
         self.look = look                        # None or a vespasian.lookahead.driver.Driver
         self.look_ahead = look_ahead            # "A" / "B" -> look_ahead.play block or None
         self.queue = list(range(len(schedule)))[::-1]
@@ -210,7 +283,9 @@ class LeaguePlayer:
         spec = {"g": g, "seed": bs, "teams": teams, "players": players,
                 "botSeeds": {"p1": _subseed(bs, "bot", "p1"), "p2": _subseed(bs, "bot", "p2")}, "shuffle": True}
         if getattr(self.enc, "arrays", False):      # the workers' Rust encoder: evaluation never hides names
-            spec.update(purpose="evaluation", rules="open")
+            spec.update(purpose="evaluation", rules=self.rules[i] if self.rules else "open")
+        if self.inputs:
+            spec["inputs"] = {seat: self.inputs[lab] for seat, lab in sides.items()}
         if self.record:
             spec["record"] = True
         if self.look is not None:
@@ -249,7 +324,11 @@ class LeaguePlayer:
                            "team_seed": {"A": int(game["team_seed"]["A"]), "B": int(game["team_seed"]["B"])},
                            "seat_of": dict(game["seat_of"]), "reason": msg["reason"], "result": res,
                            "turns": res.get("turns"), "score": reward_for(res, game["seat_of"]["A"]),
-                           "replays": self.replays.get(i, 0)}
+                           "replays": self.replays.get(i, 0), "rules": G.spec.get("rules", "open")}
+        if self.inputs:
+            self.results[i]["inputs"] = {lab: G.spec["inputs"][seat] for seat, lab in G.sides.items()}
+        if self.team_meta:
+            self.results[i]["tiers"] = {s: self.team_meta[int(game["team_seed"][s])]["tier"] for s in "AB"}
         if self.record:
             rec = msg.get("record") or {}
             logged = rec.get("teams") or {}
@@ -416,7 +495,8 @@ def _merge_reports(reps: list) -> dict:
 def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str = "trimmed", max_in_flight: int = 1,
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
                log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None,
-               look_ahead: dict | None = None, keep: list | None = None, on_result=None) -> dict:
+               rules="open", inputs: dict | None = None, look_ahead: dict | None = None, keep: list | None = None,
+               on_result=None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -433,6 +513,11 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     schedule = list(schedule)
     if not schedule:
         raise ValueError("an empty schedule")
+    sides = {"A": a} if isinstance(b, str) else {"A": a, "B": b}
+    rules = rules_of(schedule, rules, sides.values())
+    if inputs is not None and set(inputs) != set(sides):
+        raise ValueError(f"inputs must name a profile for each model ({', '.join(sides)}), got {sorted(inputs)}")
+    profiles = bridge_profiles(*(inputs or {}).values())
 
     look = None
     if any(c and c.get("depth") for c in (look_ahead or {}).values()):      # nothing of the look-ahead is loaded before
@@ -453,7 +538,11 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
 
     counter = counter if counter is not None else ForwardCounter()
     t0 = time.monotonic()
-    teams = teams_for_seeds([s for g in schedule for s in (g["team_seed"]["A"], g["team_seed"]["B"])], pool=pool)
+    seeds = [s for g in schedule for s in (g["team_seed"]["A"], g["team_seed"]["B"])]
+    if isinstance(pool, dict) or (isinstance(pool, str) and pool.startswith(PACK)):
+        teams, meta = drawn_teams(seeds, pool)
+    else:
+        teams, meta = teams_for_seeds(seeds, pool=pool), None
     device = torch.device(device or model_api.play_device())
     on_dev: dict = {}
 
@@ -463,7 +552,9 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
         return on_dev[id(m)]
     models = {"A": placed(a)} if isinstance(b, str) else {"A": placed(a), "B": placed(b)}
     player = LeaguePlayer(models, {"A": sampling_a, "B": sampling_b}, b if isinstance(b, str) else None, schedule,
-                          teams, max_in_flight, model_api.play_encoder(), counter, record=record, look=look, look_ahead=look_ahead)
+                          teams, max_in_flight, model_api.play_encoder(), counter, record=record, rules=rules,
+                          inputs={s: p["name"] for s, p in inputs.items()} if inputs else None, team_meta=meta,
+                          look=look, look_ahead=look_ahead)
     cfg = run_config(seed=_subseed(int(schedule[0]["battle_seed"]), "league-bridge"))
     workers = cfg["workers"]
     threads = torch.get_num_threads()
@@ -471,7 +562,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     try:
         srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
                            games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
-                           **model_api.bridge_options())
+                           **model_api.bridge_options(), **profiles)
         with srv:
             srv.wait_ready()
             srv.go()
@@ -502,7 +593,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
-                                        "replays", "logged_seed", "teams_ok", "replay") if k in r})
+                                        "replays", "logged_seed", "teams_ok", "replay", "rules", "inputs", "tiers") if k in r})
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
             "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5),
             "counter_kind": "5.12", "onepass": rep5, "device": str(device),
@@ -540,7 +631,7 @@ def play_one_game(version_path, opponent: str = "random", seed: int = 0, *, pool
 
 
 __all__ = ["ForwardCounter", "teams_for_seeds", "play_games", "play_one_game", "LeaguePlayer", "seed_string",
-           "canonical_team"]
+           "canonical_team", "pack_pool", "drawn_teams", "bridge_profiles", "rules_of"]
 
 
 # ---------------------------------------------------------------------------------------------- verify job (counter)

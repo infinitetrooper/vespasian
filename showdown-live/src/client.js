@@ -148,6 +148,7 @@ class Game {
 		this.model = null;            // who plays it, or who began it (resumedBy: who then finished it)
 		this.modelSha = null;
 		this.resumedBy = null;
+		this.beganOffClosed = false;  // begun in an earlier session, by a model that did not train on closed sheets
 		this.request = null;          // the latest request that still needs an answer
 		this.answered = null;         // rqid of the last answer sent
 		this.lastChoice = null;
@@ -522,7 +523,9 @@ class BotClient {
 		})() : this.teams);
 		const game = new Game(room, format, team);
 		game.myName = this.name;
-		Object.assign(game, this.credit(this.startedBy(room)));
+		const began = this.startedBy(room);
+		Object.assign(game, this.credit(began));
+		game.beganOffClosed = !!began && !began.trainedClosed;
 		this.games.set(room, game);
 		this.stats.games++;
 		game.pipeline = this.pipelineFactory({team, rules: 'open'});
@@ -531,7 +534,7 @@ class BotClient {
 			game.dir = path.join(this.gamesDir, game.id);
 			fs.mkdirSync(game.dir, {recursive: true});
 			fs.writeFileSync(path.join(game.dir, 'start.json'), JSON.stringify({t: game.startedAt, model: game.model, model_sha: game.modelSha,
-				...(game.resumedBy ? {resumed_by: game.resumedBy} : {})}) + '\n');
+				trained_closed: this.trainedClosed, ...(game.resumedBy ? {resumed_by: game.resumedBy} : {})}) + '\n');
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
 		}
@@ -545,7 +548,7 @@ class BotClient {
 		for (const r of [room, room.replace(/-[a-z0-9]+pw$/, '')]) {      // a hidden battle has a longer name
 			try {
 				const s = JSON.parse(fs.readFileSync(path.join(this.gamesDir, r, 'start.json'), 'utf8'));
-				if (s.model) return {model: s.model, modelSha: s.model_sha};
+				if (s.model) return {model: s.model, modelSha: s.model_sha, trainedClosed: s.trained_closed === true};
 			} catch {}
 		}
 		return null;
@@ -555,7 +558,12 @@ class BotClient {
 	credit(began) {
 		const me = {model: this.model, modelSha: this.modelSha, resumedBy: null};
 		if (!began || (began.model === me.model && began.modelSha === me.modelSha)) return me;
-		return {...began, resumedBy: {model: me.model, model_sha: me.modelSha}};
+		return {model: began.model, modelSha: began.modelSha, resumedBy: {model: me.model, model_sha: me.modelSha}};
+	}
+
+	/** A closed-sheet game that a model played which did not train on closed sheets (this session's, or the one that began it). */
+	offTraining(game) {
+		return game.sheets === 'closed' && (!this.trainedClosed || game.beganOffClosed);
 	}
 
 	/** Lines that change what the client itself must do (sides, sheets, end of game). */
@@ -743,11 +751,12 @@ class BotClient {
 		if (game.dir) {
 			const d = describeChoice(request, choice);
 			const closed = game.sheets === 'closed';
+			const offTraining = closed && !this.trainedClosed;
 			// the 8.4a record (pipeline.js decisionRecord: kind, n, legal, block/facts/obs4/opts4 hashes) plus the rest
 			const rec = {q, side: game.side, ...decisionRecord(out), turn: game.turn,
 				request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
 				rqid: request.rqid, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
-				rules: closed ? 'closed' : 'open', off_training: closed && !this.trainedClosed,
+				rules: closed ? 'closed' : 'open', off_training: offTraining,
 				nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				not_computed: out.notComputed === undefined ? null : out.notComputed,
@@ -816,11 +825,12 @@ class BotClient {
 		const ended = game.ended;
 		const counted = ended === 'win' || ended === 'tie';
 		const closed = game.sheets === 'closed';
+		const offTraining = this.offTraining(game);
 		// a closed-sheet game is played from what preview and the battle showed: inputs V1 never trained on (user
 		// decision 2026-12-18), so it is flagged off-training everywhere and reported apart; not for a model that
 		// trained on closed sheets
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
-			ended, sheets: closed ? 'closed' : 'open', off_training: closed && !this.trainedClosed, sheets_reason: game.sheetsReason,
+			ended, sheets: closed ? 'closed' : 'open', off_training: offTraining, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
 			opponent: game.opponentName, team: game.team ? String(game.team) : null, rated: game.rated, model: game.model,
 			model_sha: game.modelSha, ...(game.resumedBy ? {resumed_by: game.resumedBy} : {})};
@@ -832,7 +842,7 @@ class BotClient {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
 					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
-						off_training: closed && !this.trainedClosed, rated: game.rated, folder: game.id, model: game.model, model_sha: game.modelSha,
+						off_training: offTraining, rated: game.rated, folder: game.id, model: game.model, model_sha: game.modelSha,
 						...(game.resumedBy ? {resumed_by: game.resumedBy} : {}), t: Date.now()}) + '\n');
 			}
 		}

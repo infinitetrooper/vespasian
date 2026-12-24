@@ -239,6 +239,35 @@ def test_update_moves_a_stopped_run_and_refuses_a_running_one(project, monkeypat
     assert {s["mark"] for s in _seen(rd)} == {"merged later"}
 
 
+def test_an_update_from_a_second_folder_keeps_the_runs_own_project_folder(project, monkeypatch, tmp_path):
+    """The run's records may name files relative to the folder it was launched from, and the disk limits measure that one."""
+    from vespasian.ops import pin
+
+    rd = _pin(project)
+    old = json.loads((rd / "pin.json").read_text())["commit"]
+    second = tmp_path / "second"
+    shutil.copytree(project, second, symlinks=True, ignore=shutil.ignore_patterns("runs"))
+    _break_the_project(second)
+    monkeypatch.setattr(pin, "check", lambda run_dir, code, want=None: None)
+    monkeypatch.setattr(pin, "_run_hash", lambda run_dir: "h")
+    rec = pin.update(rd, second)
+    assert rec["commit"] == _git(second, "rev-parse", "HEAD") != old and rec["project_root"] == str(project)
+    assert _python(project, "-m", "vespasian.ops.supervisor", "runs/final").returncode == 0
+    assert {(s["mark"], s["project"], s["relative"]) for s in _seen(rd)} == {("merged later", str(project), True)}
+    p = _python(project, "-m", "vespasian.ops.status", "runs/final")
+    assert f"commit {rec['commit'][:12]}, moved from {old[:12]}" in p.stdout
+
+
+def test_a_run_in_the_middle_of_a_switch_does_not_start_and_says_why(project):
+    """ops/switch.py puts its journal in the pin's place."""
+    rd = _pin(project)
+    (rd / "pin.json").write_text(json.dumps({"format": "vespasian-switch/1", "why": "finish it with X"}))
+    p = _python(project, "-m", "vespasian.ops.supervisor", "runs/final")
+    assert p.returncode == 3 and "refused: finish it with X" in p.stderr
+    assert not (rd / "seen.jsonl").exists()
+    assert "finish it with X" in _python(project, "-m", "vespasian.ops.status", "runs/final").stdout
+
+
 def test_a_failed_update_leaves_the_run_as_it_was(project, monkeypatch):
     from vespasian.ops import pin
 

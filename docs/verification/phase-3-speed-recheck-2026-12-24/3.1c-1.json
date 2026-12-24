@@ -1,0 +1,23 @@
+{
+ "check": "3.1c",
+ "build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "rows": 385,
+ "byStatus": {
+  "not_computed": 8,
+  "ported": 356,
+  "not_affecting": 21
+ },
+ "reviewProblems": [],
+ "notAffectingNoReason": [],
+ "reviewer": "independent reviewer agent (Claude Opus 5.6; did not write the calculator, the handler table, its reasons or the fixes of 2026-12-22)",
+ "reviewedAt": "2026-12-22",
+ "tableSha256": "3732c5bbd0cbb6918c93ad5ee4746b2829a4eaa829c0614e0125769de86c4463",
+ "files": {
+  "calc/data/handler-table.json": "3732c5bbd0cbb6918c93ad5ee4746b2829a4eaa829c0614e0125769de86c4463",
+  "calc/data/handler-review.json": "329aab62cf639b6a278cdbef5ab1704b6f979d8525a5d247dde389d5a48bf8e8"
+ },
+ "run": {
+  "run_seed": 486852986716574483,
+  "seconds": 1.4
+ }
+}

@@ -52,6 +52,7 @@ const NON_VIEW = ['|t:|', '|j|', '|J|', '|l|', '|L|', '|n|', '|N|', '|c|', '|c:|
 const NON_VIEW_CMDS = new Set(NON_VIEW.map(p => p.split('|')[1]));
 const NATURE_FIELD = 5; // Teams.pack: name|species|item|ability|moves|nature|evs|gender|ivs|...
 const OPP = {p1: 'p2', p2: 'p1'};
+const SLOTS = 4; // moves of a Pokémon
 
 /** The opponent's open sheet with every nature removed (engine/src/view.js filterOpponentNature, same rule). */
 function filterOpponentNature(line, side) {
@@ -277,7 +278,11 @@ class BotPlayer {
 		});
 	}
 
-	/** obs4's `belief` of each opposing Pokémon: only what obs4 does not show itself. */
+	/**
+	 * obs4's `belief` of each opposing Pokémon: only what obs4 does not show itself, and guessed moves only for the slots
+	 * its shown moves leave free. (The shown ones are at most 4: ProtocolState counts no fifth, and _shownSheets gives obs4
+	 * no other.)
+	 */
 	_beliefsInto(obs) {
 		for (const m of obs.opp) {
 			const b = this.beliefs.forObserver(m.sheet);
@@ -286,7 +291,7 @@ class BotPlayer {
 			const has = new Set(m.moves.map(x => x.id));
 			m.belief = {item: m.item === null ? b.item : null, itemP: m.item === null ? b.itemP : 0,
 				ability: m.ability === null ? b.ability : null, abilityP: m.ability === null ? b.abilityP : 0,
-				moves: b.moves.filter(x => !has.has(x.id))};
+				moves: b.moves.filter(x => !has.has(x.id)).slice(0, Math.max(0, SLOTS - has.size))};
 		}
 	}
 
@@ -338,7 +343,7 @@ class BotPlayer {
 	/**
 	 * The choice the bot sent for `request` (the client calls it after sending): which of its Pokémon each switch
 	 * brings in (an Illusion user is shown as another Pokémon; the next request would also put it right) and its
-	 * queued moves this turn (the in-game narrowing reads them when its own Pokémon cannot move and the move is not
+	 * queued moves this turn (its own Counter is ready from the turn's start, which no line shows; the in-game narrowing reads them when its own Pokémon cannot move and the move is not
 	 * shown; the training path reads Showdown's queue).
 	 */
 	chose(choice, request) {
@@ -367,8 +372,11 @@ class BotPlayer {
 			}
 			m = /^move\s+(\d+)/.exec(c);
 			const act = request.active && request.active[pos];
-			if (m && this.narrowing && act && act.moves && act.moves[Number(m[1]) - 1]) {
-				this.narrowing.chose(slot, act.moves[Number(m[1]) - 1].id);
+			if (m && act && act.moves && act.moves[Number(m[1]) - 1]) {
+				const move = act.moves[Number(m[1]) - 1].id;
+				const at = /^move\s+\d+\s+([+-]?)([12])\b/.exec(c); // 1, 2: an opponent; -1, -2: the own side
+				this.state.chose(slot, move, at ? (at[1] === '-' ? this.side : OPP[this.side]) + 'ab'[Number(at[2]) - 1] : null);
+				if (this.narrowing) this.narrowing.chose(slot, move);
 			}
 		}
 	}

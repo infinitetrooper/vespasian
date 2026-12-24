@@ -1,0 +1,36 @@
+{
+ "note": "The marks of the speed re-check (build 609b198a... in place of 731bab52...), checks oldnew-*; vespasian/calc/focused.py reads this file and tests/phase3/test_speed_recheck.py pins it. The other checks of that re-check keep the marks of focused_marks.json.",
+ "legal": {
+  "species": 390,
+  "abilities": 228,
+  "items": 178,
+  "moves": 520
+ },
+ "minLegalCalls": 1000000,
+ "minGenerated": {
+  "damage": 40000,
+  "speed": 20000
+ },
+ "minGames": 2000,
+ "minGamesBySource": {
+  "gen": 800,
+  "illusion": 400,
+  "stress": 400
+ },
+ "minActions": 100000,
+ "minObservations": 60000,
+ "onlyNewAllowed": {
+  "narrowOrder": "a call the old add-on does not have: the move-order walk that the old tree's narrow.js does in JavaScript; oldnew-games compares the two walks' answers"
+ },
+ "notComparedAllowed": {
+  "buildHash": "differs by definition",
+  "costTake": "clock readings",
+  "planted": "which add-on this is",
+  "plants": "which add-on this is",
+  "setPlant": "only the planted-errors add-on has it"
+ },
+ "errorsAllowed": {
+  "whatIf: whatif: entry # of p# is already active": "a what-if that asks for a Pokemon already in play is refused, by both add-ons with the same words",
+  "whatIf: whatif: entry # of p# cannot Mega Evolve": "a what-if that asks for a Mega Evolution the Pokemon does not have is refused, by both add-ons with the same words"
+ }
+}

@@ -18,6 +18,7 @@ The pieces that keep a multi-week training run alive and visible, built around P
     status.py      7.5, 7.8  the one-screen `status` command
     monitor.py     7.8   the metrics series and the per-minute sampler (memory, heat)
     launchd.py     7.10  the reboot helper file and its one-line install command (never installed)
+    switch.py            moves a stopped, pinned run to a commit with another calculator build, and back
     ctl.py               ./start.sh, ./stop.sh and ./status.sh: resume or launch a run, stop it, show how it is doing
     run.py         (after the parts) the production run command that wires everything together
 
@@ -28,7 +29,8 @@ another part's module; docs/verification/phase-7.md, "Contracts between the part
       "seq", "sha256", "bytes", "time", "run_time_s", "config_hash"}; valid only if size and sha256 match the file
   run_dir/league.json        (Phase 6's loop; Phase 7 adds "session" to check records and games.jsonl lines)
   run_dir/run-config.json    (runcfg.py)  the run's configuration; "caching": "off" | "on"
-  run_dir/code/, run_dir/pin.json   (pin.py)  the launched commit's code and which commit it is
+  run_dir/code/, run_dir/pin.json   (pin.py)  the launched commit's code and which commit it is;
+      while ops/switch.py moves the run, pin.json is its journal instead, and nothing starts
   run_dir/run-history.json   (runcfg.py)  {"segments": [{"n", "config_hash", "started", "reason", ...}]}
   run_dir/heartbeat.json     (procs.py)   {"pid", "session", "time", "phase", "updates", "eval_done", ...}
   run_dir/roles.json         (procs.py)   {"node_worker": [pid...], "inference": [pid], "trainer": [pid],

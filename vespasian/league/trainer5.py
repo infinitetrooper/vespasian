@@ -12,7 +12,7 @@ model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What t
   - teams come from the team generator by team seed (teamFromSeed, in the run's pool: "top25" for 6.8, None = the
     full pool), and every seed of a training game comes from schedule.training_seed (bit 31 clear), so no schedule
     seed is ever used by a training game (6.15f; counted in state()["schedule_seeds_in_training"], always 0);
-  - every game goes out with purpose "training" and open sheets (the encoder hides names in a quarter of them by the
+  - every game goes out with purpose "training" and open sheets, unless MD V2's `sheets` says otherwise (the encoder hides names in a quarter of them by the
     game seed, 4.24a, as Phase 5's training games);
   - only training games reach the training data: every finished game passes purity.assert_trainable, and its kind
     (train_self: both seats; train_past: the learner's seat only) is counted in state()["feed_counts"], with the
@@ -64,6 +64,11 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       for larger batches; None = its defaults, no holding
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
+        sheets        MD V2: {"closed_share": x}: that share of the training games has closed sheets, by the game's number
+                      (mix_rules.training_rules), so a run that goes on gives every game what it would have had. state()
+                      then has "games_by_sheets". None = V1's games: all open
+        profile       MD V2: the run's input profile (vespasian.models.profile), used by both seats. None = V1's inputs
+        pool          also "pack:<path>" or play.pack_pool()'s answer (MD V2's team pack; training seeds draw train teams)
         look_ahead    look-ahead in training: vespasian.lookahead.settings.train()'s block, None = off. Counts go to
                       trainer/look-ahead.jsonl and state()["look_ahead"], the learner's la_* figures to the losses
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
@@ -117,6 +122,7 @@ def _remove_stale_ring(record: Path) -> str | None:
 
 
 def _program_class():
+    from vespasian.league import mix_rules
     from vespasian.model.sampling import mode_for
     from vespasian.ops import disk
     from vespasian.selfplay.actor import SideRole, TrainProgram
@@ -129,7 +135,7 @@ def _program_class():
 
         def __init__(self, owner):
             super().__init__("selfplay", [], owner.run_seed, owner.ppo_cfg.gae_lambda, owner.ring, wait=owner._ring_wait,
-                             advice=owner.advice)
+                             advice=getattr(owner, "advice", None))
             self.o = owner
 
         def next_game(self):
@@ -167,6 +173,10 @@ def _program_class():
             meta["game_no"] = i
             spec = {"seed": seeds["battle"], "teams": {"p1": ta, "p2": tb}, "players": {"p1": "py", "p2": "py"},
                     "botSeeds": {"p1": 0, "p2": 0}, "shuffle": True, "purpose": "training", "rules": "open"}
+            if o.sheets is not None:
+                spec["rules"] = meta["rules"] = mix_rules.training_rules(o.run_seed, i, o.sheets["closed_share"])
+            if o.profile is not None:
+                spec["inputs"] = {s: o.profile["name"] for s in ("p1", "p2")}
             if disk.keep_full_log(o.run_seed, i):          # A13: 1 training game in 1,000 keeps its full log
                 spec["record"] = True
                 meta["full_log"] = True
@@ -192,6 +202,8 @@ def _program_class():
             if not finished:
                 return
             o.games += 1
+            if o.sheets is not None:
+                o.games_by_sheets[G.meta["rules"]] += 1
             got = self.c["trajectories"] - before
             if got > 0:                                   # the game's samples went into the training data
                 o.feed_counts[kind] = o.feed_counts.get(kind, 0) + 1
@@ -210,9 +222,10 @@ class Trainer5:
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
-                 look_ahead: dict | None = None) -> None:
+                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None) -> None:
         import dataclasses
 
+        from vespasian.league import mix_rules, play
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
         from vespasian.selfplay.actor import check_options, subseed
         from vespasian.selfplay.learner import LearnerProc, check_learner_options
@@ -234,6 +247,11 @@ class Trainer5:
         self.full_size = PARAM_RANGE[0] <= self.params <= PARAM_RANGE[1]
         self.ppo_cfg = ppo or PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=8192, gae_lambda=0.95)
         self.pool = pool
+        if sheets is not None:
+            mix_rules.check_share(sheets["closed_share"])
+        self.sheets, self.profile = sheets, profile
+        self.games_by_sheets = {"open": 0, "closed": 0}
+        self._profiles = play.bridge_profiles(profile)          # for the training bridge; refuses changed files at once
         self.max_in_flight = int(max_in_flight)
         self.device = str(device or model_api.play_device())
         self.actor_device = str(actor_device or self.device)
@@ -391,7 +409,8 @@ class Trainer5:
         self.srv = BridgeServer(run_config(seed=subseed(self.run_seed, "bridge", self.game_no)), mode="match",
                                 batch_policy=self.actor, scheduler=self.actor,
                                 games_per_worker=max(1, -(-self.max_in_flight // FROZEN["workers"])),
-                                log_dir=self.run_dir / "trainer-workers", **model_api.bridge_options("training"))
+                                log_dir=self.run_dir / "trainer-workers", **model_api.bridge_options("training"),
+                                **self._profiles)
         self.srv.start()
         self.srv.wait_ready(600)
         self.srv.go()
@@ -497,12 +516,16 @@ class Trainer5:
                                   "lr_max")}
 
     def add_opponent(self, version, path) -> None:
-        versions.read_meta(path)                     # a readable version file of this build
+        meta = versions.read_meta(path)              # a readable version file of this build
+        if self.sheets and self.sheets["closed_share"] and versions._open_only(meta["schema_version"]):
+            raise ValueError(f"{path}: this past version may play open sheets only, but {self.sheets['closed_share']:.0%} of "
+                             f"the training games have closed ones")
         self.mix.add_version(version)
         self.paths[version] = str(path)
 
     def state(self) -> dict:
-        return {"kind": "phase5", "trainer": "fast", "model_config": dict(self.config), "params": self.params,
+        by_sheets = {} if self.sheets is None else {"games_by_sheets": dict(self.games_by_sheets)}
+        return {**by_sheets, "kind": "phase5", "trainer": "fast", "model_config": dict(self.config), "params": self.params,
                 "device": self.device, "lockstep": self.lockstep, "updates": self.updates, "games": self.games,
                 "skipped": self.skipped, "learner_updates": self.learner.updates(), "game_no": self.game_no,
                 "feed_counts": dict(self.feed_counts), "trajectories_by_kind": dict(self.traj_by_kind),
@@ -571,6 +594,8 @@ class Trainer5:
                           "params": info.get("params"), "options": info.get("options")}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
                         "keep_tables": net.KEEP_TABLES}
+        if self.profile is not None:
+            out["profile"], out["sheets"] = dict(self.profile), self.sheets
         out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"
         return out
 
@@ -578,7 +603,7 @@ class Trainer5:
         p = self.run_dir / "gamelogs" / "train" / f"game-{int(meta['game_no']):09d}.log"
         _atomic_json(p, {"game": int(meta["game_no"]), "kind": "train", "type": meta.get("type"),
                          "seeds": meta.get("seeds"), "result": msg.get("result"), "reason": msg.get("reason"),
-                         "replay": msg.get("record")})
+                         "replay": msg.get("record"), **({"rules": meta["rules"]} if "rules" in meta else {})})
 
     def restore(self, d: dict) -> None:
         self.updates, self.games, self.skipped = int(d["updates"]), int(d["games"]), int(d["skipped"])
@@ -595,6 +620,7 @@ class Trainer5:
         self.draws, self.capped = int(d.get("draws", 0) or 0), int(d.get("capped", 0) or 0)
         self.discarded = int(d.get("discarded", 0) or 0)
         self.losses = dict(d.get("losses") or {})
+        self.games_by_sheets = dict(d.get("games_by_sheets") or {"open": 0, "closed": 0})
 
     def _close_learner(self) -> None:
         try:

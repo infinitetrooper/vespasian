@@ -21,12 +21,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "docs" / "verification" / "v2" / "baseline-failing.txt"
 PART_TIMEOUT_S = 570
+PY_TESTS = ("tests", "showdown-live/tests")
+JS_TESTS = ("engine/test", "showdown-live/tests")
 SERIAL = frozenset({
     # ports, or a server or browser stand-in
-    "tests/phase8/test_brain8.py", "tests/phase8/test_live8.py", "tests/phase8/test_safety8.py",
-    "tests/phase8/test_session8.py", "tests/phase8/test_standin8.py", "tests/phase8/test_webclient8.py",
-    "tests/phase10/test_ladder10.py", "engine/test/bot_client.test.js", "engine/test/bot_standin.test.js",
-    "engine/test/readback.test.js",
+    "engine/test/readback.test.js", "showdown-live/tests/bot_client.test.js", "showdown-live/tests/bot_standin.test.js",
+    "showdown-live/tests/long_session.test.js", "showdown-live/tests/main.test.js",
+    "showdown-live/tests/release_ladder.test.js", "showdown-live/tests/test_brain8.py",
+    "showdown-live/tests/test_connection.py", "showdown-live/tests/test_ladder10.py", "showdown-live/tests/test_live8.py",
+    "showdown-live/tests/test_model_file.py", "showdown-live/tests/test_pin_live.py",
+    "showdown-live/tests/test_safety8.py", "showdown-live/tests/test_session8.py", "showdown-live/tests/test_standin8.py",
+    "showdown-live/tests/v2_bot_profile.test.js",
     # start, watch and stop processes
     "tests/phase3/test_clean_run.py", "tests/phase3/test_hunt.py", "tests/phase7/test_ckpt.py",
     "tests/phase7/test_integration7.py", "tests/phase7/test_killmatrix.py", "tests/phase7/test_launchd.py",
@@ -40,8 +45,8 @@ SERIAL = frozenset({
 
 
 def all_parts() -> list[str]:
-    py = [p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py")]
-    js = [p.relative_to(ROOT).as_posix() for p in (ROOT / "engine" / "test").glob("*.test.js")]
+    py = [p.relative_to(ROOT).as_posix() for d in PY_TESTS for p in (ROOT / d).rglob("test_*.py")]
+    js = [p.relative_to(ROOT).as_posix() for d in JS_TESTS for p in (ROOT / d).glob("*.test.js")]
     return sorted(py) + sorted(js)
 
 

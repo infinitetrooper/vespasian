@@ -7,7 +7,8 @@ Required, and checked by `missing()` (which names each item that is absent or in
   yardstick_table                   each version's results against the random and max-damage bots
   last_12_gate_results_with_rule    the last 12 gate checks, each with the rule it failed (None if promoted)
 When known, the plan's agreed defaults are included too: days run, games played, speed, disk used, a round-robin of
-versions, the commands to resume or continue, and suggested next steps.
+versions, the commands to resume or continue, and suggested next steps. An MD V2 run adds "sheets": each version's yardstick rates
+with open and closed sheets and, for teams of a pack, with common and rare teams.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from vespasian.verify.thresholds6 import THRESHOLDS as _T
 
 REQUIRED = tuple(_T["6.7"]["summary_items"])
 LAST = _T["6.7"]["plateau"]          # 12
-OPTIONAL = ("days", "games", "speed", "disk_bytes", "round_robin", "commands", "next_steps")
+OPTIONAL = ("days", "games", "speed", "disk_bytes", "round_robin", "commands", "next_steps", "sheets")
 JSON_NAME = "plateau-summary.json"
 MD_NAME = "plateau-summary.md"
 
@@ -77,6 +78,14 @@ def _markdown(doc: dict) -> str:
     out += ["", "## Yardsticks (win rate)", "", "| Version | Random | Max-damage |", "|---|---|---|"]
     for y in doc.get("yardstick_table", []):
         out.append(f"| V{y.get('version')} | {_fmt(y.get('random'), True)} | {_fmt(y.get('maxdamage'), True)} |")
+    if doc.get("sheets"):
+        out += ["", "## Yardsticks by sheets and teams (win rate)", "",
+                "| Version | Bot | Open sheets | Closed sheets | Common teams | Rare teams |", "|---|---|---|---|---|---|"]
+        for v in doc["sheets"]:
+            for bot in ("random", "maxdamage"):
+                r = v.get(bot) or {}
+                out.append(f"| V{v['version']} | {bot} | " + " | ".join(
+                    _fmt(r.get(k), True) for k in ("open", "closed", "common", "rare")) + " |")
     out += ["", f"## Last {LAST} gate checks", "", "| Check | Promoted | Score vs best | Failed rule |",
             "|---|---|---|---|"]
     for g in doc.get("last_12_gate_results_with_rule", []):

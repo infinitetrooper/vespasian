@@ -196,6 +196,15 @@ def test_every_bad_end_of_a_part_is_a_failure():
     assert not judge("t.py", '{"id": "t.py", "outcome": "skipped", "why": ""}\n', 5, False)["failed"]
 
 
+def test_the_bot_has_its_place_in_the_regression():
+    """The tests under showdown-live/ run with the others, and no name in the serial list has gone stale."""
+    regress = _regress()
+    parts = set(regress.all_parts())
+    assert {"showdown-live/tests/test_live8.py", "showdown-live/tests/v2_bot_profile.test.js", "tests/v2/test_w0.py",
+            "engine/test/v2_obs4.test.js"} <= parts
+    assert not regress.SERIAL - parts
+
+
 def test_only_failures_outside_the_baseline_count(tmp_path, monkeypatch, capsys):
     regress = _regress()
     base = tmp_path / "baseline.txt"

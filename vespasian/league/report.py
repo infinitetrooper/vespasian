@@ -4,6 +4,9 @@ Every time the run's own run-time counter passes another 7 days, one report is w
 report-week-NNN.json with a plain-English report-week-NNN.md beside it. Late ticks catch up (one report per
 week, none skipped, none twice). The schedule survives a restart through to_json / from_json. Nothing here can
 stop or limit a run: there is no deadline or stop API.
+
+An MD V2 run's status also has "sheets" ({"training_games": {"open", "closed"}, "maxdamage": the best version's win rate
+against the max-damage bot with each kind of sheets and teams}); the report shows it and nothing of it is kept.
 """
 from __future__ import annotations
 
@@ -53,6 +56,11 @@ def format_markdown(r: dict) -> str:
         f"- Disk used by the run: {_human_bytes(r['disk_bytes'])}.",
         f"- Rollbacks (going back to the best version after a drop): {r['rollbacks']}.",
     ]
+    if r.get("sheets"):
+        n, y = r["sheets"]["training_games"], r["sheets"]["maxdamage"]
+        lines += [f"- Training games so far: {n.get('open', 0):,} with open sheets, {n.get('closed', 0):,} with closed sheets.",
+                  "- The best version against the max-damage bot: " + ", ".join(
+                      f"{k} {'no games' if v is None else format(v, '.1%')}" for k, v in y.items()) + "."]
     if r.get("late_by_weeks"):
         lines += ["", f"Note: this check came late, so this report was written together with "
                       f"{_plural(r['late_by_weeks'], 'other report')}."]
@@ -81,7 +89,7 @@ class WeeklyReports:
         behind = due - self._weeks_written
         while self._weeks_written < due:
             self._weeks_written += 1
-            last = self._write(self._weeks_written, cur, run_time_s, behind - 1)
+            last = self._write(self._weeks_written, cur, run_time_s, behind - 1, status.get("sheets"))
             self._prev = dict(cur)
         return last
 
@@ -89,7 +97,7 @@ class WeeklyReports:
     def _snap(s: dict) -> dict:
         return {k: s[k] for k in ("rating", "promotions", "games", "disk_bytes", "rollbacks")}
 
-    def _write(self, week: int, cur: dict, run_time_s: float, late: int) -> Path:
+    def _write(self, week: int, cur: dict, run_time_s: float, late: int, sheets: dict | None = None) -> Path:
         r = {
             "week": week,
             "run_days": run_time_s / DAY,
@@ -104,6 +112,8 @@ class WeeklyReports:
             "rollbacks": cur["rollbacks"],
             "late_by_weeks": late,
         }
+        if sheets:
+            r["sheets"] = sheets
         path = self.dir / f"report-week-{week:03d}.json"
         _atomic_write(path, json.dumps(r, indent=2) + "\n")
         _atomic_write(path.with_suffix(".md"), format_markdown(r))

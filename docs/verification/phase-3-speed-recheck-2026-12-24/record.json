@@ -1,0 +1,308 @@
+{
+ "format": "vespasian-focused-recheck/2",
+ "name": "phase-3-speed-recheck-2026-12-24",
+ "directory": "docs/verification/phase-3-speed-recheck-2026-12-24",
+ "basis": "speed re-check, waiting for the user's approval",
+ "previous_build": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+ "reviewed": {
+  "commit": null,
+  "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+ },
+ "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "created": "2026-12-24T13:45:04+00:00",
+ "ledger_sha256": "f8bcc6e64d431a48b772d294650376cc9caa99064bff3fe7935fd0ab60fa226c",
+ "checks": {
+  "oldnew-legal": {
+   "title": "Old against new, call by call: every species, ability, item and move legal in Reg M-D, at least 1,000,000 calls, all equal",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 482889754,
+     "started": "2026-12-24T11:45:03+00:00",
+     "finished": "2026-12-24T12:03:26+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/oldnew-legal-1.json",
+      "sha256": "0a120e063f18ed94f7b19e3039c27829eed65708650834b4bc6f2eaf6906f5e2"
+     }
+    }
+   ]
+  },
+  "oldnew-diff": {
+   "title": "Old against new on generated situations: 40,000 damage, 20,000 speed, all equal",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2554643849,
+     "started": "2026-12-24T12:51:50+00:00",
+     "finished": "2026-12-24T13:15:24+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/oldnew-diff-1.json",
+      "sha256": "366413a1a6e133edfb72d7faef605900d6246d0b61c11482d30a8e13a96c6df4"
+     }
+    }
+   ]
+  },
+  "oldnew-games": {
+   "title": "The old tree's narrowing and calculator against the new one's after every action: 2,000 games, all equal",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2820505695,
+     "started": "2026-12-24T12:03:26+00:00",
+     "finished": "2026-12-24T12:21:49+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/oldnew-games-1.json",
+      "sha256": "399865782d624e5661b9eda9ab55fb177266a55e9b67992839ebc67784e67257"
+     }
+    }
+   ]
+  },
+  "oldnew-control": {
+   "title": "The same comparisons catch a planted calculator error and two planted narrowing errors",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2476841810,
+     "started": "2026-12-24T12:21:49+00:00",
+     "finished": "2026-12-24T12:22:19+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/oldnew-control-1.json",
+      "sha256": "7ba5ccbf765dc49e4fe6b7cf12041a764c004d18b55056844dc39364e58daad6"
+     }
+    }
+   ]
+  },
+  "electroshot": {
+   "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2935246433,
+     "started": "2026-12-24T12:40:24+00:00",
+     "finished": "2026-12-24T12:41:44+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/electroshot-1.json",
+      "sha256": "a03766ad7b655d13d6e677a69d8ff001f52c8d9650dd8d140dc62882029e50d2"
+     }
+    }
+   ]
+  },
+  "electroshot-control": {
+   "title": "The same check catches the old error (planted error 824)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1448704934,
+     "started": "2026-12-24T12:41:44+00:00",
+     "finished": "2026-12-24T12:41:53+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/electroshot-control-1.json",
+      "sha256": "9f88b51a6383e05a0bbee818caa77d087704a49c094f07891524ceeae34ab957"
+     }
+    }
+   ]
+  },
+  "charged-legal": {
+   "title": "Electrified Fly, Dig and Phantom Force under Electric Terrain, legal teams: 5,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2953139312,
+     "started": "2026-12-24T12:41:53+00:00",
+     "finished": "2026-12-24T12:48:15+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/charged-legal-1.json",
+      "sha256": "5d662cad3e67aed7fe8e48d692e3346178ba803bc068d87dc88210d8b2371d91"
+     }
+    }
+   ]
+  },
+  "charged-legal-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1441626299,
+     "started": "2026-12-24T12:48:15+00:00",
+     "finished": "2026-12-24T12:48:44+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/charged-legal-control-1.json",
+      "sha256": "e9eef72f79083635a77bbd936d801ddbe6f45d29084a6e11ddd7619c15783fc9"
+     }
+    }
+   ]
+  },
+  "charged-given": {
+   "title": "Electrified Dive and Bounce under Electric Terrain, No Guard given to the user: 2,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2946981603,
+     "started": "2026-12-24T12:48:44+00:00",
+     "finished": "2026-12-24T12:51:24+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/charged-given-1.json",
+      "sha256": "60c12f2842fed0e065fecf7581cc104954ab35dd5c0eac39a3fbf79d61a834cc"
+     }
+    }
+   ]
+  },
+  "charged-given-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1800268170,
+     "started": "2026-12-24T12:51:24+00:00",
+     "finished": "2026-12-24T12:51:48+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/charged-given-control-1.json",
+      "sha256": "ba70edfa9ac297e2506eb0cbf092eea4d0e9af6f559507cbea016e5c4b4bdcf2"
+     }
+    }
+   ]
+  },
+  "calc-fast-tests": {
+   "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3)",
+   "status": "fail",
+   "reason": "the pytest tests: exit 1, 262 passed, 1 failed",
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-24T13:35:27+00:00",
+     "finished": "2026-12-24T13:45:04+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "fail",
+     "reason": "the pytest tests: exit 1, 262 passed, 1 failed",
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/calc-fast-tests-1.json",
+      "sha256": "7783a4716ded2b8dff6e5f3b33897497e3fd0eed49ef9bfdd5af4551c7ffdc1b"
+     }
+    }
+   ]
+  },
+  "3.1c": {
+   "title": "Every 'not affecting' row has its reason, confirmed by an independent reviewer",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-24T12:51:48+00:00",
+     "finished": "2026-12-24T12:51:49+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/3.1c-1.json",
+      "sha256": "d1a6c8b3d62645094edf0a7e57c7671d7858e6b87ca30fc176ed9fa65e145ed2"
+     }
+    }
+   ]
+  },
+  "4.20": {
+   "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
+   "status": "blocked",
+   "reason": "attempt 1 did not pass and no reviewer classified it",
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1434649058655309060,
+     "started": "2026-12-24T12:40:24+00:00",
+     "finished": "2026-12-24T12:40:24+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "fail",
+     "reason": "formal True, status 'error'",
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/4.20-1.json",
+      "sha256": "9a1cbf06474d8bd2691fc1ca37d703f0f8687bccc529bcb527c1f80b282f9aef"
+     }
+    },
+    {
+     "n": 2,
+     "seed": 8766844700055889386,
+     "started": "2026-12-24T13:35:26+00:00",
+     "finished": "2026-12-24T13:35:26+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/4.20-2.json",
+      "sha256": "d771a012d4e645ec0faae4e69fa59051acba8491d765627a8c07011c8ee68697"
+     }
+    }
+   ]
+  }
+ },
+ "notes": [
+  "Phase 3's random situation generator never puts a user between a move's two turns: the second turns of Electro Shot, Fly, Dig, Dive, Bounce and Phantom Force are covered by the named tests (engine/test/calc_electroshot.test.js, calc_charged.test.js), the scenarios (calc/scenarios/weather, terrain: *_second_turn) and this re-check's games, not by the generator.",
+  "The oldnew-* checks compare two builds: an error both share is not seen by them. Showdown itself is the measure in oldnew-diff's generated situations, the six game checks and 4.20.",
+  "narrow_order, the move-order walk in one call, exists only in the new build: oldnew-games compares its answers with the old tree's JavaScript walk."
+ ]
+}

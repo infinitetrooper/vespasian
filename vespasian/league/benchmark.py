@@ -199,16 +199,18 @@ def _chunk(got: dict, pack: dict | None) -> dict:
 
 
 def _play(name: str, plan: dict, games: list, sides: dict, player, out: Path, in_flight: int, save, chunks: list, say):
+    settings = json.loads((out / "settings.json").read_text())
     m, step = plan["matches"][name], 2 * CHUNK
     if len(chunks) * step >= len(games):
         return
     if chunks:
         say(f"{name}: going on after {len(chunks) * step} of {len(games)} games")
     pack = _pack_teams(out / "settings.json", m["teams"], games) if name == "pack" else None
+    pool = play.pack_pool(settings["teams"], settings["odds"]) if name == "pack" else m["teams"]     # A's own shares
     rules = m["sheets"] if m["sheets"] != "half closed" else lambda g: sheets_of(g, "half closed")
     for at in range(len(chunks) * step, len(games), step):
         got = player(sides["A"], sides["B"], games[at:at + step], sampling_a="trimmed", sampling_b="trimmed",
-                     max_in_flight=in_flight, pool=m["teams"], record=True, log_dir=out / "workers", rules=rules,
+                     max_in_flight=in_flight, pool=pool, record=True, log_dir=out / "workers", rules=rules,
                      inputs={s: plan["seats"][s]["profile"] for s in "AB"})
         chunks.append(_chunk(got, pack))
         r = save()
