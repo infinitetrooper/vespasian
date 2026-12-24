@@ -65,8 +65,15 @@ const EFFECT_LINES = new Set(['-heal', '-status', '-boost', '-unboost', '-start'
 	'-curestatus', '-sethp', '-copyboost', '-invertboost', '-singlemove', '-formechange', 'drag', '-ability']);
 // a target's block shown as '-activate' that makes the move fail on it (terrains, Safeguard, the veils)
 const FAIL_ACTIVATE = new Set(['psychicterrain', 'electricterrain', 'mistyterrain', 'safeguard', 'sweetveil', 'flowerveil',
-	'aromaveil', 'pastelveil']);
+	'aromaveil', 'pastelveil', 'telepathy']);
 const ABSORB_BOOST = new Set(['lightningrod', 'stormdrain', 'motordrive', 'sapsipper', 'wellbakedbody', 'windrider']);
+// a Showdown fullname in '[from]' that gives the ability a '-ability' line names
+const GIVES_ABILITY = /^(move: (Skill Swap|Role Play|Entrainment|Simple Beam|Worry Seed|Doodle)|ability: (Trace|Mummy|Lingering Aroma|Wandering Spirit|Receiver|Power of Alchemy))$/;
+// the side conditions Court Change moves to the other side (moves.js courtchange); Wide Guard and Quick Guard stay
+const COURT_CHANGE = ['mist', 'lightscreen', 'reflect', 'spikes', 'safeguard', 'tailwind', 'toxicspikes', 'stealthrock', 'waterpledge',
+	'firepledge', 'grasspledge', 'stickyweb', 'auroraveil'];
+// the volatiles that go with copied stat changes (Transform, Psych Up, Costar): taken from the one copied, silently when it has none
+const COPIED = ['dragoncheer', 'focusenergy'];
 const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
 // move targets that do not go through the per-target hit loop (no 'attacked by' record)
 const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
@@ -74,7 +81,7 @@ const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
 const SILENT_END = new Set(['stall', 'allyswitch', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
 	'burningbulwark', 'obstruct', 'maxguard', 'endure', 'helpinghand', 'followme', 'ragepowder', 'roost', 'twoturnmove',
 	'mustrecharge', 'focuspunch', 'spotlight', 'powder', 'electrify', 'magiccoat', 'snatch', 'quash', 'instruct', 'grudge',
-	'rage']);
+	'rage', 'lockon']);
 
 // ------------------------------------------------------------------------------------------------ parsing
 function parseIdent(s) {
@@ -121,6 +128,12 @@ function tagsOf(parts, start) {
 		if (m) t[m[1]] = m[2];
 	}
 	return t;
+}
+
+/** Whether a '|move|' line is a Pokémon's own chosen move, not one another move or an ability made it use. A Round after
+ * another's Round has '[from] move: Round': its own action, made to come next (Showdown's queue.prioritizeAction). */
+function ownMove(tags, moveId) {
+	return !tags.from || tags.from === 'lockedmove' || (moveId === 'round' && tags.from === 'move: Round');
 }
 
 /** 'move: Taunt' -> 'taunt'; 'ability: Flash Fire' -> 'flashfire'. */
@@ -238,6 +251,7 @@ class ProtocolState {
 		this.movePhase = false; // a move action has started this turn (the switch part is over)
 		this.switchedThisTurn = false;
 		this.residual = false;
+		this.cudChew = null; // the Pokémon (its ident) whose Cud Chew was just shown
 	}
 
 	// ---------------------------------------------------------------------------------------- lookup
@@ -422,6 +436,7 @@ class ProtocolState {
 		if (this.act) this._actNote(cmd, parts);
 		const h = this['_' + cmd.replace(/^-/, 'x_')];
 		if (h) h.call(this, parts, line);
+		if (cmd !== '-activate') this.cudChew = null;
 		this.lastCmd = cmd;
 	}
 
@@ -465,6 +480,10 @@ class ProtocolState {
 
 	_upkeep() {
 		this._endAction();
+		for (const s of SIDES) for (let pos = 0; pos < 2; pos++) { // Slow Start's turns (its last is shown by its '-end' line)
+			const m = this._at(this.sides[s], pos);
+			if (m && m.onField && !m.fainted && m.ability === 'slowstart' && m.activeTurns && m.abilityCounter > 1) m.abilityCounter--;
+		}
 		this._residualDurations();
 		this.afterUpkeep = true;
 		this._checkFainted();
@@ -833,6 +852,7 @@ class ProtocolState {
 		m.speciesId = sp.id;
 		m.baseSpeciesId = sp.id;
 		m.types = sp.types.slice();
+		m.addedType = '';
 		m.weighthg = sp.weighthg;
 		const sd = this.sides[parseIdent(p[2]).side];
 		if (sd.own && m.stats && !m.transformed) {
@@ -855,6 +875,7 @@ class ProtocolState {
 		const sp = species(p[3]);
 		m.speciesId = sp.id;
 		m.types = sp.types.slice();
+		m.addedType = '';
 		m.weighthg = sp.weighthg;
 		const sd = this.sides[parseIdent(p[2]).side];
 		if (sd.own && !m.transformed) {
@@ -1011,6 +1032,7 @@ class ProtocolState {
 		this._selfBoost(p, n);
 		this._boost(m, p[3], n);
 		if (n > 0) m.statsRaisedThisTurn = true;
+		if (this.act && this.act.mon === m && this.act.move === 'minimize') m.volatiles.set('minimize', vol('minimize'));
 	}
 
 	_x_unboost(p) {
@@ -1056,7 +1078,13 @@ class ProtocolState {
 
 	_x_copyboost(p) {
 		const a = this._mon(p[2]), b = this._mon(p[3]);
-		if (a && b) a.boosts = {...b.boosts};
+		if (!a || !b) return;
+		a.boosts = {...b.boosts};
+		this._copyCritBoosts(a, b);
+	}
+
+	_copyCritBoosts(m, from) {
+		for (const id of COPIED) if (!from.volatiles.has(id)) m.volatiles.delete(id);
 	}
 
 	_x_swapboost(p) {
@@ -1071,9 +1099,41 @@ class ProtocolState {
 	}
 
 	// items and abilities ----------------------------------------------------------------------
+	/** The Pokémon no longer holds its item (Showdown's takeItem: no lastItem). */
+	_loseItem(m) {
+		m.itemLine = true;
+		m.item = '';
+		if (m.ability === 'unburden' && m.onField) m.volatiles.set('unburden', vol('unburden'));
+	}
+
+	/** Showdown's setItem. */
+	_gainItem(m, item) {
+		m.item = item;
+		m.itemLine = true;
+		if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
+		// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
+		if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
+			m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
+		}
+	}
+
+	/** Showdown's setAbility on the field: the ability's own state starts again; what the old one kept up ends. */
+	_setAbility(m, ability) {
+		if (m.ability === 'unburden' && ability !== 'unburden') m.volatiles.delete('unburden');
+		m.ability = ability;
+		m.proteanUsed = false;
+		m.abilityCounter = 0;
+		m.berryWeaken = false;
+		m.fallen = 0;
+	}
+
 	_x_enditem(p) {
 		const m = this._mon(p[2]);
 		if (!m) return;
+		if (this.cudChew === p[2]) { // Cud Chew eats its last berry again: not the item it holds
+			m.ateBerry = true;
+			return;
+		}
 		m.itemLine = true;
 		const tags = tagsOf(p, 4);
 		const item = toID(p[3]);
@@ -1083,6 +1143,9 @@ class ProtocolState {
 			if (eater && DEX.items.get(item).onEat) eater.ateBerry = true;
 		} else if (tags.from === 'move: Knock Off' || /^move: (Knock Off)$/.test(tags.from || '')) {
 			m.item = ''; // (Showdown sets itemKnockedOff only in Gens 3-4)
+		} else if (tags.from === 'move: Fling') {
+			m.lastItem = item; // (Showdown's fling condition keeps it)
+			m.item = '';
 		} else if ('eat' in tags) {
 			m.lastItem = item;
 			m.item = '';
@@ -1107,13 +1170,10 @@ class ProtocolState {
 		if (!m) return;
 		const tags = tagsOf(p, 4);
 		if (tags.from && /^(move: (Trick|Switcheroo|Thief|Covet|Bestow|Recycle)|ability: (Harvest|Pickup|Pickpocket|Magician))$/.test(tags.from)) {
-			m.item = toID(p[3]);
-			m.itemLine = true;
-			if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
-			// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
-			if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
-				m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
-			}
+			this._gainItem(m, toID(p[3]));
+			// stolen: not every way to take an item writes the victim's '-enditem' (Covet, Magician)
+			const victim = tags.of && /^(move: (Thief|Covet)|ability: (Magician|Pickpocket))$/.test(tags.from) ? this._mon(tags.of) : null;
+			if (victim && victim !== m && victim.item) this._loseItem(victim);
 		} else if (!tags.from || /^ability: Frisk/.test(tags.from)) {
 			// revealed (Air Balloon on entry, Frisk): the item is what it already was
 			if (!m.item) m.item = toID(p[3]);
@@ -1125,9 +1185,7 @@ class ProtocolState {
 		if (!m) return;
 		const tags = tagsOf(p, 5);
 		const ab = toID(p[3]);
-		if (tags.from && /^(move: (Skill Swap|Role Play|Entrainment|Simple Beam|Worry Seed|Doodle)|ability: (Trace|Mummy|Lingering Aroma|Wandering Spirit|Receiver|Power of Alchemy))$/.test(tags.from)) {
-			m.ability = ab;
-		}
+		if (tags.from && GIVES_ABILITY.test(tags.from)) this._setAbility(m, ab);
 	}
 
 	_x_endability(p) {
@@ -1144,8 +1202,20 @@ class ProtocolState {
 		m.types = t.types.slice();
 		m.boosts = {...t.boosts};
 		m.moves = t.moves.slice();
-		m.ability = t.ability;
+		this._setAbility(m, t.ability);
 		m.weighthg = t.weighthg;
+		m.addedType = t.addedType;
+		m.timesAttacked = t.timesAttacked;
+		this._copyCritBoosts(m, t);
+	}
+
+	/** The types a '-start|X|typechange' line gives. Reflect Type names none, only whose they are ('[of]' its target). */
+	_newTypes(m, p, tags) {
+		if (p[4] && !p[4].startsWith('[')) return {types: p[4].split('/'), added: ''};
+		const t = tags.of ? this._mon(tags.of) : null;
+		if (!t) return {types: m.types, added: m.addedType};
+		const types = t.types.filter(x => x !== '???' && !(x === 'Flying' && t.volatiles.has('roost')));
+		return {types: types.length ? types : ['Normal'], added: t.addedType};
 	}
 
 	// volatiles ---------------------------------------------------------------------------------
@@ -1157,7 +1227,9 @@ class ProtocolState {
 		const raw = String(eff);
 		if (raw === 'typechange') {
 			if ('silent' in tags && !tags.from) return; // nextTurn's re-announcement of the shown types
-			m.types = String(p[4]).split('/');
+			const {types, added} = this._newTypes(m, p, tags);
+			m.types = types;
+			m.addedType = added; // (Showdown's setType drops an added type)
 			if (tags.from && /ability: (Protean|Libero)/.test(tags.from)) m.proteanUsed = true;
 			return;
 		}
@@ -1172,6 +1244,8 @@ class ProtocolState {
 		if (sm) { m.volatiles.set('stockpile', vol('stockpile', {layers: Number(sm[1])})); return; }
 		const id = effectId(raw);
 		if (!id) return;
+		if (id === 'futuresight' || id === 'doomdesire') return; // waits on the target's slot; nothing on its user
+		if (id === 'slowstart') { m.abilityCounter = 5; return; } // (kept in the ability's state, not a volatile)
 		if (id === 'disable') { m.volatiles.set('disable', vol('disable', {move: toID(p[4])})); return; }
 		if (id === 'encore') {
 			m.volatiles.set('encore', vol('encore', {move: m.lastMove || ''}));
@@ -1190,9 +1264,16 @@ class ProtocolState {
 		const pq = /^(protosynthesis|quarkdrive)/.exec(toID(raw));
 		if (pq) { m.volatiles.delete(pq[1]); return; }
 		if (/^[Ss]tockpile$/.test(raw)) { m.volatiles.delete('stockpile'); return; }
+		if (raw === 'typechange') { // Mimicry when its terrain ends
+			m.types = species(m.baseSpeciesId).types.slice();
+			m.addedType = '';
+			return;
+		}
 		let id = effectId(raw);
 		if (id === 'illusion') return;
+		if (id === 'slowstart') { m.abilityCounter = 0; return; }
 		if (/^perish/.test(id)) id = 'perishsong';
+		if (p.includes('[partiallytrapped]')) id = 'partiallytrapped'; // the line names the move (Infestation)
 		m.volatiles.delete(id);
 	}
 
@@ -1244,6 +1325,32 @@ class ProtocolState {
 		if (id === 'trapped') { m.volatiles.set('trapped', vol('trapped')); return; }
 		if (/^move: (Bind|Wrap|Fire Spin|Whirlpool|Sand Tomb|Clamp|Infestation|Magma Storm|Snap Trap|Thunder Cage)$/.test(eff)) {
 			m.volatiles.set('partiallytrapped', vol('partiallytrapped'));
+			return;
+		}
+		if (eff === 'move: Lock-On') { m.volatiles.set('lockon', vol('lockon', {duration: 2})); return; } // its user's
+		const other = tags.of ? this._mon(tags.of) : null;
+		if (eff === 'Skill Swap') { // the user's new ability and the other's; not named between allies
+			if (!other) return;
+			const [a, b] = p[4] ? [toID(p[4]), toID(p[5])] : [other.ability, m.ability];
+			this._setAbility(m, a);
+			this._setAbility(other, b);
+			return;
+		}
+		if (eff === 'ability: Mummy' || eff === 'ability: Lingering Aroma') { // the one that touched it takes the ability
+			const hit = this._mon(p[4]);
+			if (hit) this._setAbility(hit, id);
+			return;
+		}
+		if (eff === 'ability: Symbiosis') { // the holder's item goes to its ally
+			this._loseItem(m);
+			if (other) this._gainItem(other, toID(p[4]));
+			return;
+		}
+		if (eff === 'ability: Cud Chew') { this.cudChew = p[2]; return; }
+		if (eff === 'move: Feint' || p[4] === '[broken]') { // its protection is gone (Showdown's hitStepBreakProtect)
+			for (const v of PROTECTS) m.volatiles.delete(v);
+			m.volatiles.delete('stall');
+			for (const v of PROTECT_SIDE) this.sides[parseIdent(p[2]).side].conditions.delete(v);
 			return;
 		}
 		if (id === 'commander') m.volatiles.set('commanding', vol('commanding'));
@@ -1302,6 +1409,10 @@ class ProtocolState {
 		}
 	}
 
+	_x_fieldactivate(p) {
+		if (p[2] === 'move: Fairy Lock') this.field.pseudo.set('fairylock', this._fieldDuration('fairylock', {}));
+	}
+
 	_x_fieldend(p) {
 		const id = effectId(p[2]);
 		if (/terrain$/.test(id)) { if (this.field.terrain === id) { this.field.terrain = ''; this.field.terrainTurns = null; } }
@@ -1329,8 +1440,13 @@ class ProtocolState {
 
 	_x_swapsideconditions() {
 		const a = this.sides.p1.conditions, b = this.sides.p2.conditions;
-		this.sides.p1.conditions = b;
-		this.sides.p2.conditions = a;
+		for (const id of COURT_CHANGE) {
+			const x = a.get(id), y = b.get(id);
+			a.delete(id);
+			b.delete(id);
+			if (y) a.set(id, y);
+			if (x) b.set(id, x);
+		}
 	}
 
 	// moves --------------------------------------------------------------------------------------
@@ -1364,6 +1480,12 @@ class ProtocolState {
 		if (EFFECT_LINES.has(cmd) && p[2] && !this._isUser(p[2]) && !/^(item|ability): /.test(tagsOf(p, 3).from || '')) {
 			const t = this._tgt(p[2]);
 			if (t && !(cmd === '-activate' && (PROTECTS.has(effectId(p[3])) || FAIL_ACTIVATE.has(effectId(p[3]))))) t.effect = true;
+		} else if (p[2] && this._isUser(p[2]) && /^-(ability|start|copyboost|swapboost|transform|activate)$/.test(cmd) && !/^(item|ability): /.test(tags.from || '')) {
+			// a move that shows its effect on the user, naming the target (Role Play, Reflect Type, Skill Swap, Psych Up, Power Swap,
+			// Transform)
+			const at = /^-(copyboost|swapboost|transform)$/.test(cmd) ? p[3] : tags.of;
+			const t = at && !this._isUser(at) ? this._tgt(at) : null;
+			if (t) t.effect = true;
 		}
 		switch (cmd) {
 		case '-immune': case '-miss': {
@@ -1379,7 +1501,8 @@ class ProtocolState {
 				else a.mon.volatiles.delete('allyswitch');
 			}
 			const mv = moveData(a.move);
-			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4))) {
+			if (/^move: /.test(eff) && effectId(eff) === mv.id && p[2] && this._isUser(p[2]) && !('weak' in tagsOf(p, 4)) &&
+				mv.id !== 'substitute' && mv.id !== 'shedtail') {
 				a.neutral = true; // the move's own TryMove check (Double Shock: null)
 				if (mv.onTryMove) this._metronomeUndo(a);
 				break;
@@ -1391,6 +1514,7 @@ class ProtocolState {
 				if (t) t.effect = true;
 				break;
 			}
+			if (eff === 'heal' && a.move === 'rest') { a.failed = true; break; } // Rest at full HP does nothing
 			if (eff === 'heal' && !a.still) break; // a heal move's own check (Synthesis: NOT_FAIL), not the generic one
 			const t = p[2] && !this._isUser(p[2]) ? this._tgt(p[2]) : null;
 			if (t) t.failed = true; else a.failed = true;
@@ -1576,7 +1700,7 @@ class ProtocolState {
 		let ident = null;
 		if (cmd === 'move') {
 			const tags = tagsOf(p, 4);
-			if (tags.from && tags.from !== 'lockedmove') return;
+			if (!ownMove(tags, toID(p[3]))) return;
 			ident = p[2];
 		} else if (cmd === 'cant') {
 			if (tagsOf(p, 4).of) return; // blocked by the target's ability (Queenly Majesty): part of the user's action
@@ -1632,7 +1756,7 @@ class ProtocolState {
 		const mv = toID(p[3]);
 		const id = parseIdent(p[2]);
 		const a = this.act;
-		if (a && a.slot === id.side + SLOTS[id.pos] && !a.move && (!tags.from || tags.from === 'lockedmove')) {
+		if (a && a.slot === id.side + SLOTS[id.pos] && !a.move && ownMove(tags, mv)) {
 			this._setMove(a, m, mv, p, tags);
 		}
 		m.lastMove = mv;
@@ -1689,7 +1813,7 @@ class ProtocolState {
 					if (tm) this._tgt(`${slot}: ${tm.shownName}`);
 				}
 			} else if (a.mainTarget && !this._isUser(a.mainTarget)) this._tgt(a.mainTarget);
-			const own = !tags.from || tags.from === 'lockedmove'; // the Pokémon's own move (not a bounced one)
+			const own = ownMove(tags, mv); // the Pokémon's own move (not a bounced one)
 			if (tags.from === 'lockedmove') {
 				const charge = m.volatiles.get(mv);
 				if (charge) m.volatiles.delete(mv); // a two-turn move's second turn
