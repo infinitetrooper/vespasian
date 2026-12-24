@@ -19,8 +19,11 @@
 //     `itemFrom` is the builder's item when the item clause replaced it, else null; `itemReplaced` counts the kept
 //     team's replaced items, `itemFallbacks` the teams dropped because a repeated item had no usable replacement.
 //     `attack` is the attacking stat of an unusual spread ('atk' | 'spa'), null for a usage spread.
+//   teamFromSeed(seed, {source}) -> a team of V2's team pack instead (pack.js: loadSource, and what the answer holds)
 //   new TeamGenerator({seed, pool = null}): next() = teamFromSeed(derive(seed, i)) for i = 0, 1, 2, ...
 //       .formatId, .validator, .pool (the list in use), .archetypesUsable, .usesArchetypes, .stats
+//   new TeamGenerator({seed, source, split = 'train'}): the same over a team pack. Bit 31 of a team seed picks the
+//       split, and derive() sets it for every second team, so a stream clears it (split 'heldout': sets it).
 //   derive(seed, i) -> the i-th team seed of a stream: first 4 bytes (big-endian) of sha256("<seed>:<i>"), the same
 //     rule as vespasian/calc/seeds.py derive, so Python can name the same teams.
 //   context(pool) -> {list, pick, usable, usesArchetypes, validator} (checked once per list)
@@ -39,6 +42,7 @@ const spreads = require('./spreads');
 const random = require('./random');
 const archetype = require('./archetype');
 const items = require('./items');
+const packs = require('./pack');
 
 const RANDOM_SHARE = 0.7; // [C15], per team (workflow reading accepted in C15a)
 const UNUSUAL_SHARE = spreads.UNUSUAL_SHARE; // [C17]
@@ -125,7 +129,11 @@ function build(raw, ctx, rng, counts, itemFrom = []) {
 	return {ok: true, team: v.team, mons: mons.map((m, i) => ({species: v.team[i].species, ...m}))};
 }
 
-function teamFromSeed(seed, {pool = null} = {}) {
+function teamFromSeed(seed, {pool = null, source: pack = null} = {}) {
+	if (pack) {
+		if (pool) throw new Error('teamgen: a team pack is drawn from whole; a pool list cannot be given with it');
+		return packs.teamFromPack(seed, pack);
+	}
 	if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error(`team seed must be a 32-bit unsigned integer, got ${seed}`);
 	const ctx = context(pool);
 	const rng = new Rng(seed);
@@ -169,26 +177,46 @@ function teamFromSeed(seed, {pool = null} = {}) {
 	throw new Error(`teamgen: no valid team in ${MAX_TEAM_DRAWS} draws (team seed ${seed}, ${source})`);
 }
 
+function newStats(parts) {
+	const zeros = () => Object.fromEntries(parts.map(p => [p, 0]));
+	return {teams: 0, byPart: zeros(), mons: zeros(), unusual: zeros(), draws: 0, spreadRedraws: 0, teamRedraws: 0,
+		rejectReasons: {}};
+}
+
 class TeamGenerator {
-	constructor({seed, pool = null, randomShare = RANDOM_SHARE} = {}) {
+	constructor({seed, pool = null, source = null, split = null, randomShare = RANDOM_SHARE} = {}) {
 		if (seed === undefined || seed === null || !Number.isInteger(seed) || seed < 0) throw new Error('TeamGenerator needs a non-negative integer seed');
 		if (randomShare !== RANDOM_SHARE) throw new Error(`the random share is fixed at ${RANDOM_SHARE} [C15]; got ${randomShare}`);
-		const ctx = context(pool);
 		this.seed = seed;
 		this.i = 0;
+		this.formatId = FORMAT_ID;
+		this.source = source;
+		if (source) {
+			if (pool) throw new Error('teamgen: a team pack is drawn from whole; a pool list cannot be given with it');
+			if (![null, 'train', 'heldout'].includes(split)) throw new Error(`the split is train or heldout, got ${split}`);
+			this.split = split || 'train';
+			this.pool = source.pool;
+			this.validator = source.validator;
+			this.stats = newStats(['top', 'mutant', 'legal']);
+			return;
+		}
+		if (split) throw new Error('teamgen: only a team pack has a split');
+		const ctx = context(pool);
 		this.poolOption = pool ? ctx.list : null;
 		this.pool = ctx.list;
-		this.formatId = FORMAT_ID;
 		this.validator = ctx.validator;
 		this.archetypesUsable = ctx.usable.length;
 		this.usesArchetypes = ctx.usesArchetypes;
-		this.stats = {teams: 0, byPart: {random: 0, archetype: 0}, mons: {random: 0, archetype: 0},
-			unusual: {random: 0, archetype: 0}, draws: 0, spreadRedraws: 0, teamRedraws: 0, rejectReasons: {},
-			itemReplaced: 0, itemFallbacks: 0};
+		this.stats = {...newStats(['random', 'archetype']), itemReplaced: 0, itemFallbacks: 0};
+	}
+
+	_make(seed) {
+		if (!this.source) return teamFromSeed(seed, {pool: this.poolOption});
+		return packs.teamFromPack(this.split === 'train' ? seed & 0x7fffffff : (seed | 0x80000000) >>> 0, this.source);
 	}
 
 	next() {
-		const t = teamFromSeed(derive(this.seed, this.i++), {pool: this.poolOption});
+		const t = this._make(derive(this.seed, this.i++));
 		const s = this.stats;
 		s.teams++;
 		s.byPart[t.source]++;
@@ -197,8 +225,10 @@ class TeamGenerator {
 		s.draws += t.draws.teams;
 		s.spreadRedraws += t.draws.spreadRedraws;
 		s.teamRedraws += t.draws.teamRedraws;
-		s.itemReplaced += t.draws.itemReplaced;
-		s.itemFallbacks += t.draws.itemFallbacks;
+		if (!this.source) {
+			s.itemReplaced += t.draws.itemReplaced;
+			s.itemFallbacks += t.draws.itemFallbacks;
+		}
 		for (const [k, n] of Object.entries(t.draws.reasons)) s.rejectReasons[k] = (s.rejectReasons[k] || 0) + n;
 		return t;
 	}
