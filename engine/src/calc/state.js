@@ -53,7 +53,7 @@
 // - Volatiles: every volatile's id with the parts of its state the handlers read so far (layers, the boosted
 //   stat of Protosynthesis / Quark Drive, the move of a lock, the Metronome item's last move and count, and
 //   (U5) the multiplier of Helping Hand and Fury Cutter, x 4096). Not an opponent's Counter or Mirror Coat at a decision
-//   (hideChosen).
+//   before it is used (hideChosen).
 //   Per-Pokémon turn state the damage handlers read (turnState below) and the within-turn state of a decision
 //   in the middle of a turn: Showdown's queue and who hit whom (withinTurn below). Side conditions, pseudo-weathers, weather and
 //   terrain with their turns left (Showdown's duration; null when it has none).
@@ -273,15 +273,21 @@ function multiplier4096(id, m) {
 /**
  * Counter and Mirror Coat put their volatile on the user before the turn's first action (beforeTurnCallback) and no line
  * shows it: at a decision in the middle of the turn it would tell the opponent which move is still to come. Left out of
- * an opponent's entry while a decision is asked for (battle.requestState); the reads at the start of an action, which
- * only the narrowing makes and which it uses together with the move then shown, keep it.
+ * an opponent's entry while a decision is asked for (battle.requestState), until the '|move|' line shows it. The reads
+ * at the start of an action, which only the narrowing makes and which it uses together with the move then shown, keep it.
  */
 const CHOSEN_UNSHOWN = new Set(['counter', 'mirrorcoat']);
-function hideChosen(battle, mons) {
+function hideChosen(battle, sid, active, mons) {
 	if (!battle.requestState) return;
-	for (const m of mons) {
-		if (m.volatiles.some(v => CHOSEN_UNSHOWN.has(v.id))) m.volatiles = m.volatiles.filter(v => !CHOSEN_UNSHOWN.has(v.id));
-	}
+	active.forEach((k, i) => {
+		const m = k === null ? null : mons[k];
+		if (!m || !m.volatiles.some(v => CHOSEN_UNSHOWN.has(v.id))) return;
+		const shown = new Set();
+		for (let j = battle.log.length - 1; j >= 0 && !battle.log[j].startsWith('|turn|'); j--) {
+			if (battle.log[j].startsWith(`|move|${sid}${'abcdef'[i]}: `)) shown.add(toID(battle.log[j].split('|')[3]));
+		}
+		m.volatiles = m.volatiles.filter(v => !CHOSEN_UNSHOWN.has(v.id) || shown.has(v.id));
+	});
 }
 
 function volatilesOf(p) {
@@ -713,7 +719,7 @@ function readSide(battle, sid, viewer, genders, trueSpreads, movePhase, {illu: o
 			}
 		});
 	}
-	if (!own && !trueSpreads) hideChosen(battle, mons);
+	if (!own && !trueSpreads) hideChosen(battle, sid, active, mons);
 	// on while an Illusion user is not known to have fainted: the player saw it faint as itself, or saw the Pokémon it
 	// was shown as fainting come back alive (one that fainted disguised was shown as the Pokémon it imitated fainting)
 	const illusion = !own && team.some((set, k) => {

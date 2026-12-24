@@ -274,6 +274,15 @@ test('a Counter or Mirror Coat an opponent has chosen but not used yet is not in
 	assert.deepEqual(counter.input, coat.input, 'the input tells which move is still to come');
 	assert.deepEqual(counter.input.sides.p2.mons[0].volatiles, []);
 	assert.deepEqual(counter.theirs.sides.p2.mons[0].volatiles.map(v => v.id), ['counter'], 'its own player knows it');
+	// once its line is shown it is known, for the rest of the turn (Eject Button: p1 chooses after the Counter)
+	let after = null;
+	const {log} = play([mon('Clawitzer', 'Mega Launcher', ['Flip Turn', 'Protect', 'Dark Pulse', 'Body Slam'], 'Eject Button'), PARTNER],
+		[mon('Greninja', 'Torrent', ['Counter', 'Mirror Coat', 'Protect', 'Taunt'], '', {hp: 32, def: 32}), PARTNER_FOE],
+		[['move bodyslam 1, move curse', 'move counter, move growth']],
+		({g: x, side}) => { if (x.battle.requestState === 'switch') after = {side, input: readState(x.battle, 'p1')}; });
+	shows(log, /^\|move\|p2a: Greninja\|Counter/, /^\|-enditem\|p1a: Clawitzer\|Eject Button/);
+	assert.equal(after.side, 'p1');
+	assert.deepEqual(after.input.sides.p2.mons[0].volatiles.map(v => v.id), ['counter']);
 });
 
 test('the facts of a transformed own Pokemon are "not computed" where they need its stats, and narrowing rules out nothing by them', () => {
