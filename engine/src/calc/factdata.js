@@ -13,7 +13,8 @@
 //   the bucket weights of every row as JavaScript parsed them (a Float64Array: the probabilities are the same
 //   doubles)
 //
-//   attach(calc, table = odds.loadTable()) -> calc   loads it into the calculator once per handle
+//   attach(calc, table = odds.loadTable()) -> calc   loads it into the calculator unless it holds it already;
+//                                                    odds.attach(calc, table) too
 //   build(table) -> {json, names, offsets, weights}   (tests)
 
 const crypto = require('node:crypto');
@@ -73,11 +74,12 @@ function build(table = odds.loadTable()) {
 const attached = new WeakMap();
 let built = null;
 function attach(calc, table = odds.loadTable()) {
-	if (attached.get(calc) === table) return calc;
 	odds.attach(calc, table);
+	const key = odds.holder(calc);
+	if (attached.get(key) === table) return calc;
 	if (!built || built.table !== table) built = {table, data: build(table)};
 	calc.loadFactData(built.data.json, built.data.names, built.data.offsets, built.data.weights);
-	attached.set(calc, table);
+	attached.set(key, table);
 	return calc;
 }
 

@@ -21,7 +21,7 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
         answered or counted now and is offered again on the next pass, before the frames that arrive meanwhile
         (self.held counts these; a frame whose worker is gone or whose game has ended is dropped)
     scheduler.next_game(worker) -> game spec or None; spec {g, seed, teams: {p1, p2} (packed), players:
-        {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; each worker
+        {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?, inputs?}; each worker
         keeps up to G games in flight; None means "nothing to start now" (asked again on the next pass)
     scheduler.on_begin(msg), scheduler.on_end(msg): the worker's begin and end frames; when a worker
         dies, on_end gets {t:'end', g, reason:'crash', result: None, trace: [], worker_died: True} for each
@@ -58,6 +58,14 @@ frame then carries steps (engine steps the worker process made during that game)
 (engine/src/stepcount.js). In match mode with the encoder every decide head also carries tk, the deciding player's 12
 token keys (vespasian/model5/opp.py).
 
+MD V2 (docs/v2-plan.md 2.7): `profiles={name: {"buckets", "sets", "closed"}}` (match mode with `encoder` and `facts`; the
+values of vespasian.models.profile() are accepted as they are) gives the workers the input profiles of the models that
+play, and a game spec's optional `inputs` = {"p1": name, "p2": name} the profile of each player; `default_profile` is for
+a player without one. A profile's facts use its own spread odds; in a closed game "believed" makes that player's inputs
+from the view lines alone with the likeliest hidden sets filled in, and "neutral" is as without profiles
+(engine/src/profiles.js). Every worker's stats frame then has closed: {decisions, ns, narrowingErrors}. A wrong
+option raises ValueError here, a spec with a wrong name when it is scheduled.
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -68,6 +76,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 import selectors
 import signal
 import socket
@@ -155,7 +164,7 @@ class BridgeServer:
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
                  facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
-                 count_steps: bool = False) -> None:
+                 count_steps: bool = False, profiles: dict | None = None, default_profile: str | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -202,6 +211,10 @@ class BridgeServer:
         self.count_steps = bool(count_steps)  # Phase 5 (5.12b/c): end frames carry steps, copies and record
         if self.count_steps and (mode != "match" or games_per_worker != 1):
             raise ValueError("count_steps counts one game at a time: it needs mode 'match' and games_per_worker=1")
+        self.profiles = check_profiles(profiles, default_profile)  # MD V2: the players' input profiles
+        self.default_profile = default_profile
+        if self.profiles and not (mode == "match" and self.encoder and self.facts):
+            raise ValueError("profiles need mode 'match', the encoder option and the facts option")
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -264,6 +277,9 @@ class BridgeServer:
                                "echo": bool(self.encoder.get("echo", False))}
         if self.count_steps:
             wcfg["countSteps"] = True
+        if self.profiles:
+            wcfg["profiles"] = self.profiles
+            wcfg["defaultProfile"] = self.default_profile
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
@@ -410,9 +426,23 @@ class BridgeServer:
                 spec = self.scheduler.next_game(slot.index)
                 if spec is None:
                     break
+                self._check_inputs(spec)
                 g = str(spec["g"])
                 slot.issued.add(g)
                 self._send(conn, {"t": "game", **spec})
+
+    def _check_inputs(self, spec: dict) -> None:
+        inputs = spec.get("inputs") or {}
+        if inputs and not self.profiles:
+            raise ValueError(f"game {spec['g']} names inputs, but the server has no profiles")
+        if not self.profiles:
+            return
+        for side, player in spec["players"].items():
+            name = inputs.get(side) or self.default_profile or (next(iter(self.profiles)) if len(self.profiles) == 1 else None)
+            if name is None and player == "py":
+                raise ValueError(f"game {spec['g']} names no profile for {side}, and there is no default")
+            if name is not None and name not in self.profiles:
+                raise ValueError(f"game {spec['g']}: no profile {name!r} for {side} (there are {sorted(self.profiles)})")
 
     def _accept(self) -> None:
         while True:
@@ -626,6 +656,30 @@ class BridgeServer:
         pid = slot.pid
         os.kill(pid, signal.SIGKILL)
         return pid
+
+
+def check_profiles(profiles: dict | None, default: str | None) -> dict | None:
+    """The workers' profiles option: a copy, or ValueError naming the first thing wrong with it."""
+    if not profiles:
+        if default is not None:
+            raise ValueError(f"default_profile {default!r} without profiles")
+        return None
+    keys = {"buckets", "sets", "closed", "buckets_sha256", "sets_sha256", "name"}
+    for name, p in profiles.items():
+        if not re.fullmatch(r"[\w.-]+", str(name), re.ASCII):
+            raise ValueError(f"bad profile name {name!r}")
+        if set(p) - keys:
+            raise ValueError(f"profile {name}: unknown {sorted(set(p) - keys)}")
+        if p.get("closed") not in ("neutral", "believed"):
+            raise ValueError(f"profile {name}: closed must be 'neutral' or 'believed', got {p.get('closed')!r}")
+        for key, needed in (("buckets", True), ("sets", p["closed"] == "believed")):
+            if needed and not p.get(key):
+                raise ValueError(f"profile {name}: no {key} file")
+            if p.get(key) and not (ROOT / p[key]).is_file():
+                raise ValueError(f"profile {name}: no such {key} file: {p[key]}")
+    if default is not None and default not in profiles:
+        raise ValueError(f"default_profile {default!r} is not one of {sorted(profiles)}")
+    return {name: dict(p) for name, p in profiles.items()}
 
 
 def _call_with_server(cond):

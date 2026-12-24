@@ -75,7 +75,7 @@ function moveInfo(id) {
 /** The call's options for the calculator: each opponent entry's usage row and remaining buckets. */
 function callOpts(calc, input, opts) {
 	const table = opts.table || odds.loadTable();
-	factdata.attach(calc, table);
+	factdata.attach(calc, table.shared || table);
 	const opp = opposite(input.side);
 	const rows = [], remLens = [], remFlat = [];
 	input.sides[opp].mons.forEach((m, k) => {
