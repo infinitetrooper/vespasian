@@ -34,6 +34,8 @@
 const {Teams, Dex} = require('pokemon-showdown');
 
 const DEX = Dex.mod('champions');
+// the lines that Trick and Switcheroo write: an item that works at once (White Herb, a seed) is shown used up before it is shown given
+const TRADE_LINES = new Set(['-activate', '-item', '-enditem', '-clearnegativeboost', '-boost']);
 const BOOST_STATS = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
 // the side conditions Court Change moves (Showdown moves.js courtchange) that Champions has
 const COURT_CHANGE = ['mist', 'lightscreen', 'reflect', 'spikes', 'safeguard', 'tailwind', 'toxicspikes', 'stealthrock', 'stickyweb',
@@ -103,6 +105,7 @@ class Tracker {
 
 	reset() {
 		this._text = '';
+		this._traded = null; // while a Trick's lines run: ident -> the item it got and used up at once (White Herb), shown before the item came
 		this._cudChew = ''; // the Pokémon whose Cud Chew was just shown: the berry eaten next is not one it holds
 		this.turn = 0;
 		this.field = {weather: '', terrain: '', pseudo: new Set()};
@@ -299,6 +302,7 @@ class Tracker {
 		const a = parts[2], b = parts[3], c = parts[4];
 		const cudChew = this._cudChew;
 		this._cudChew = '';
+		if (this._traded && !TRADE_LINES.has(cmd)) this._traded = null;
 		switch (cmd) {
 		case 'showteam': {
 			const side = this.sides[a];
@@ -438,11 +442,15 @@ class Tracker {
 		}
 		case '-enditem': {
 			const m = this.mon(a);
+			// (a resist berry's second line comes after it was eaten: Symbiosis may have given another item in between)
+			if (parts.includes('[weaken]')) break;
+			if (this._traded && !parts.some(t => t.startsWith('[from]'))) this._traded.set(a, b);
 			if (m && a !== cudChew) { m.item = ''; m.itemLine = true; }
 			break;
 		}
 		case '-item': {
 			const m = this.mon(a);
+			if (this._traded && this._traded.get(a) === b) break;
 			if (m) { m.item = DEX.items.get(b).name || b || ''; m.itemLine = true; }
 			// a stolen item: only some of the ways to take one also write the victim's |-enditem|
 			const tags = parts.slice(4);
@@ -545,6 +553,8 @@ class Tracker {
 		const other = of ? this.mon(of.slice(5)) : null;
 		if (b === 'ability: Cud Chew') {
 			this._cudChew = a;
+		} else if (b === 'move: Trick') { // (Switcheroo's line says Trick too)
+			this._traded = new Map();
 		} else if (b === 'ability: Symbiosis') { // the item goes from its holder to the ally
 			m.item = '';
 			m.itemLine = true;

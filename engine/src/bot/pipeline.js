@@ -338,7 +338,7 @@ class BotPlayer {
 	/**
 	 * The choice the bot sent for `request` (the client calls it after sending): which of its Pokémon each switch
 	 * brings in (an Illusion user is shown as another Pokémon; the next request would also put it right) and its
-	 * queued moves this turn (the in-game narrowing reads them when its own Pokémon cannot move and the move is not
+	 * queued moves this turn (its own Counter is ready from the turn's start, which no line shows; the in-game narrowing reads them when its own Pokémon cannot move and the move is not
 	 * shown; the training path reads Showdown's queue).
 	 */
 	chose(choice, request) {
@@ -367,8 +367,11 @@ class BotPlayer {
 			}
 			m = /^move\s+(\d+)/.exec(c);
 			const act = request.active && request.active[pos];
-			if (m && this.narrowing && act && act.moves && act.moves[Number(m[1]) - 1]) {
-				this.narrowing.chose(slot, act.moves[Number(m[1]) - 1].id);
+			if (m && act && act.moves && act.moves[Number(m[1]) - 1]) {
+				const move = act.moves[Number(m[1]) - 1].id;
+				const at = /^move\s+\d+\s+([+-]?)([12])\b/.exec(c); // 1, 2: an opponent; -1, -2: the own side
+				this.state.chose(slot, move, at ? (at[1] === '-' ? this.side : OPP[this.side]) + 'ab'[Number(at[2]) - 1] : null);
+				if (this.narrowing) this.narrowing.chose(slot, move);
 			}
 		}
 	}

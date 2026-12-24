@@ -43,6 +43,8 @@ const {DirectHits} = require('../direct_hits');
 const {holderIn} = require('./revealed');
 
 const DEX = Dex.mod('champions');
+// the lines that Trick and Switcheroo write: an item that works at once (White Herb, a seed) is shown used up before it is shown given
+const TRADE_LINES = new Set(['-activate', '-item', '-enditem', '-clearnegativeboost', '-boost']);
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const SLOTS = ['a', 'b'];
 /** Whether a Pokémon (key 'own:<base species id>') can have Klutz in Champions. */
@@ -120,6 +122,7 @@ class History {
 		this.ctx = null; // the action damage lines belong to: {slot, A, key}
 		this.mover = null; // the Pokémon whose move is being read, its slot's action or not: it sets what the lines start
 		this.magicRoom = false; // held items do nothing
+		this.traded = null; // while a Trick's lines run: ident -> the item it got and used up at once (White Herb), shown before the item came
 		this.cudChew = null; // the Pokémon whose Cud Chew was just shown: the berry eaten next is not one it holds
 		this.weather = null; this.terrain = null; this.trickRoom = null;
 		this.tailwind = {own: null, opp: null};
@@ -359,6 +362,7 @@ class History {
 		const cmd = parts[0];
 		const cudChew = this.cudChew;
 		this.cudChew = null;
+		if (this.traded && !TRADE_LINES.has(parts[0])) this.traded = null;
 		switch (cmd) {
 		case 'showteam': return this.onShowteam(parts);
 		case 'poke': {
@@ -447,6 +451,7 @@ class History {
 				if (m) { m.stall = 'failed'; m.protectStreak = 0; }
 				return;
 			}
+			if (what === 'move: Trick') this.traded = new Map(); // (Switcheroo's line says Trick too)
 			if (key && this.onAbilityOrItemMoved(what, parts, key)) return;
 			if (key && what.startsWith('item: ')) this.revealItem(this.mon(key), toID(what.slice(6)));
 			if (what === 'ability: Persistent') {
@@ -881,6 +886,7 @@ class History {
 		const tags = tagsOf(parts, 3);
 		const from = typeof tags.from === 'string' ? tags.from : '';
 		const reveal = tags.identify || from === 'ability: Frisk' || !from;
+		if (this.traded && this.traded.get(parts[1]) === id) return;
 		if (reveal) m.items[m.epoch] = id;
 		else this.changeItem(m, id);
 		const victim = STEALS_ITEM.test(from) && typeof tags.of === 'string' ? this.keyOf(tags.of) : null;
@@ -890,6 +896,12 @@ class History {
 	onEndItem(parts) {
 		const key = this.keyOf(parts[1]);
 		if (!key) return;
+		// (a resist berry's second line comes after it was eaten: Symbiosis may have given another item in between)
+		if (parts.includes('[weaken]')) return;
+		if (this.traded && tagsOf(parts, 3).from === undefined) {
+			this.traded.set(parts[1], toID(parts[2]));
+			this.changeItem(this.mon(key), toID(parts[2]));
+		}
 		const m = this.mon(key);
 		m.items[m.epoch] = toID(parts[2]);
 		this.changeItem(m, '');
