@@ -1,6 +1,7 @@
 """Adam with its two moments in two flat tensors: the learner's optimiser with few GPU kernels (ppo5.FLAT_ADAM).
 
     FlatAdam(params, lr)    a torch.optim.Adam(params, lr=lr, foreach=True) whose steps give the same numbers, bit for bit
+                            (on the Mac's GPU and x86; an M1's own processor rounds a tensor's end differently: last bits)
         .step()             Adam's step on the flat tensors, or Adam's own when flat_grad() is None
         .flat_grad()        the gradients as one new flat tensor; None when the step cannot be a flat one
         .step_flat(grad)    the step from that tensor (which the caller may have scaled: the gradient clip)

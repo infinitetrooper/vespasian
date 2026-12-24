@@ -378,11 +378,25 @@ def _compare(a: dict, b: dict) -> dict:
             "max_output_diff": od, "worst": {"stat": worst, "weight": wname, "output": oname}, "per_update": per}
 
 
+def cpu_rounds_ends_alike() -> bool:
+    """Whether this processor rounds a tensor's last numbers as it rounds the ones before them. An M1's does not, so on it the
+    flat Adam (other tensor ends) cannot equal the grouped one to the last bit; its GPU and x86 processors do."""
+    g = torch.Generator().manual_seed(1)
+    v, d = torch.rand(400, 35, generator=g), torch.randn(400, 35, generator=g)
+    alone = [x.clone().addcmul_(y, y, value=0.001) for x, y in zip(v, d)]
+    inside = [torch.cat([x, x]).addcmul_(torch.cat([y, y]), torch.cat([y, y]), value=0.001)[:35] for x, y in zip(v, d)]
+    return all(torch.equal(x, y) for x, y in zip(alone, inside))
+
+
 def _flat_arm(ref: dict, flat: dict, tol: float) -> dict:
-    """The flat_adam arm's comparison with the reference; "exact" also needs every step to have been a flat one."""
+    """The flat_adam arm's comparison with the reference; "exact" also needs every step to have been a flat one. "judged": it
+    counts for the proof (not where the processor makes exact equality impossible while the switch is off)."""
+    from vespasian.train import ppo5
+
     c = _compare(ref, flat)
     del c["per_update"]
     return {**c, "optimiser": flat["optimiser"],
+            "judged": bool(ppo5.FLAT_ADAM or cpu_rounds_ends_alike()),
             "exact": bool(_within(c, tol) and flat["optimiser"] == {"kind": "FlatAdam", "fallbacks": {}})}
 
 
@@ -409,7 +423,7 @@ def identity(model: str = "thin", width: int = 32, updates: int = 20, batch_size
     ok = None if tol is None else _within(c, tol)
     if flat_adam:
         c["flat_adam"] = _flat_arm(a, _train("flat_adam", *args), tol or 0.0)
-        ok = ok and c["flat_adam"]["exact"]
+        ok = ok and (c["flat_adam"]["exact"] or not c["flat_adam"]["judged"])
     floor = None
     if noise_floor:   # information: the reference against itself on the same data (the GPU is not bit-repeatable)
         f = _compare(a, _train("reference", *args))
@@ -497,7 +511,7 @@ def identity_fp32(model: str = FP32_MODEL, width: int = 32, updates: int = FP32_
                              and planted["max_output_diff"] > 0.0)
     planted["what"] = f"the fast trainer with its learning rate x (1 + {PLANT:g})"
     skipped = sum(bool(s["skipped"]) for s in ref["stats"])
-    ok = (_within(main, FP32_TOLERANCE) and control["exact"] and flat["exact"] and planted["caught"] and fixed
+    ok = (_within(main, FP32_TOLERANCE) and control["exact"] and (flat["exact"] or not flat["judged"]) and planted["caught"] and fixed
           and skipped == 0 and 0.0 < moved < float("inf"))
     return {"passed": bool(ok), "tolerance": FP32_TOLERANCE, **main, "control": control, "planted": planted,
             "flat_adam": flat,
