@@ -6,6 +6,14 @@
 //   node engine/src/harness/teamseeds.js --seeds 2147483653,2147483725 [--pool full | top25 | a,b,c]
 //     -> one JSON line {teams: {"<seed>": packed team}, sources: {"<seed>": 'random' | 'archetype'}, pool, frozen}
 //
+// With --source the teams come from V2's team pack (docs/v2-plan.md 2.4; engine/src/teamgen/pack.js), not with --pool:
+//
+//   node engine/src/harness/teamseeds.js --seeds ... --source pack:data/packs/md-v2/pack.json.gz [--settings FILE]
+//     -> {teams, sources: {"<seed>": 'top' | 'mutant' | 'legal'}, meta: {"<seed>": {section, split, tier, packId}},
+//         pool: the source as given, source: the files and shares used, draws: the summed redraw counts, frozen}
+//     --settings: a model settings file (models/<name>.json), for the shares, the odds file and the sha256 of both
+//     files; without it the shares are pack.js's and the odds are buckets.json.gz beside the pack.
+//
 // Each distinct seed is built once; the order of the seeds does not matter (each team is a pure function of its seed).
 
 const {Teams} = require('pokemon-showdown');
@@ -13,6 +21,7 @@ const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
 const {main} = require('./cli');
 const {loadTable} = require('../spreads');
 const teamgen = require('../teamgen');
+const packs = require('../teamgen/pack');
 
 function poolList(spec) {
 	if (!spec || spec === true || spec === 'full') return null;
@@ -29,7 +38,28 @@ function seedsOf(spec) {
 	return [...new Set(out)];
 }
 
+function fromPack(args) {
+	if (args.pool !== undefined) throw new Error('--source and --pool cannot be used together');
+	if (args.source === true || args.settings === true) throw new Error('--source and --settings each need a value');
+	const source = packs.sourceFrom(args.source, args.settings);
+	const out = {teams: {}, sources: {}, meta: {}, pool: args.source, source: source.info,
+		draws: {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}}};
+	for (const seed of seedsOf(args.seeds)) {
+		const t = teamgen.teamFromSeed(seed, {source});
+		out.teams[String(seed)] = Teams.pack(t.team);
+		out.sources[String(seed)] = t.source;
+		out.meta[String(seed)] = packs.metaOf(t);
+		for (const k of ['teams', 'spreadRedraws', 'teamRedraws']) out.draws[k] += t.draws[k];
+		for (const [k, n] of Object.entries(t.draws.reasons)) out.draws.reasons[k] = (out.draws.reasons[k] || 0) + n;
+	}
+	return out;
+}
+
+const frozen = {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT};
+
 main(args => {
+	if (args.source !== undefined) return {...fromPack(args), frozen};
+	if (args.settings !== undefined) throw new Error('--settings only says how to draw from a --source');
 	const pool = poolList(args.pool);
 	const teams = {};
 	const sources = {};
@@ -38,5 +68,5 @@ main(args => {
 		teams[String(seed)] = Teams.pack(t.team);
 		sources[String(seed)] = t.source;
 	}
-	return {teams, sources, pool: pool || 'full', frozen: {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT}};
+	return {teams, sources, pool: pool || 'full', frozen};
 });
