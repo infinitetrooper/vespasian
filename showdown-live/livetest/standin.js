@@ -9,8 +9,8 @@
 //   loadTeams(file) -> [{name, team (packed)}]       a .json array, or a .txt of one packed team per line (a missing
 //       .txt falls back to the .json of the same name)
 //   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame,
-//               thinkMs, say}) -> [game]      thinkMs: a pause before each choice, for tests that need a game to last;
-//       say: texts it types into the chat of every battle and set room; {room} in one is that room's id
+//               thinkMs, typed}) -> [game]      thinkMs: a pause before each choice, for tests that need a game to last;
+//       typed: texts it types into the chat of every battle and set room; {room} in one is that room's id
 //   runLadderStandin({port, games, seed, teams, format, denySheets, forfeitAt, name, onGame}) -> [game]
 //       the same player, found through the local server's rated search instead of a challenge (phase 10)
 //   validateTeams({port, teams, format, name}) -> [{name, accepted, message}]   through the server's own /vtm
@@ -109,19 +109,19 @@ function kindsFromLog(game, botSide, line, state) {
 
 async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, format = DEFAULT_FORMAT, denySheets = false,
 	forfeitAt = null, leaveAt = null, timer = false, name = 'StandIn', onGame = null, gameTimeoutMs = 300000,
-	thinkMs = 0, say = []}) {
+	thinkMs = 0, typed = []}) {
 	const rng = new Rng(seed);
 	const wire = new Wire(port, name);
 	wire.thinkMs = thinkMs;
 	await wire.login();
 	const out = [];
 	const talked = new Set();
-	if (say.length) {
+	if (typed.length) {
 		wire.on(t => {
 			const m = /^>((?:battle|game)-[^\n]+)\n\|init\|/.exec(t);
 			if (!m || talked.has(m[1])) return;
 			talked.add(m[1]);
-			for (const x of say) wire.send(`${m[1]}|${x.replaceAll('{room}', m[1])}`);
+			for (const x of typed) wire.send(`${m[1]}|${x.replaceAll('{room}', m[1])}`);
 		});
 	}
 	try {

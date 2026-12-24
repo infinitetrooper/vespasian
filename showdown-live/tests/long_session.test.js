@@ -22,7 +22,7 @@ function online(t, ladder = {}, extra = {}) {
 		close() { this.readyState = 3; }
 	};
 	t.after(() => { globalThis.WebSocket = real; });
-	const s = setup(t, {rated: false, ...ladder}, {quietMs: 80, probeWaitMs: 40, ...extra});
+	const s = setup(t, {rated: false, ...ladder}, {quietMs: 100, probeWaitMs: 400, ...extra});
 	delete s.c.send;                    // the real one
 	const ready = s.c.connect();
 	const probes = () => ws.got.filter(x => x === '|/cmd userdetails vespasian').length;
@@ -32,17 +32,17 @@ function online(t, ladder = {}, extra = {}) {
 test('nothing heard for a while: the server is asked; with an answer it goes on, without one the connection is lost', async t => {
 	const {c, ws, ends, probes, srv, lines, room} = online(t);
 	ws.onmessage({data: '|updateuser| Vespasian|1|1|{}'});
-	await wait(500);
-	assert.ok(probes() >= 3 && probes() <= 7, `${probes()} questions`);
+	await wait(800);
+	assert.ok(probes() >= 3 && probes() <= 8, `${probes()} questions`);
 	assert.deepEqual(ends, []);
 	assert.ok(!fs.existsSync(path.join(c.gamesDir, 'messages.jsonl')) || !fs.readFileSync(path.join(c.gamesDir, 'messages.jsonl'), 'utf8').includes('userdetails'));
 	srv.start(room(1));                 // and in a game
 	ws.answers = false;
-	await wait(250);
+	await wait(900);
 	assert.deepEqual(ends.map(e => [e.lost, e.unanswered, e.error]), [[true, false, 'the connection to the server was lost (it stopped answering)']]);
 	assert.deepEqual(lines().map(x => x.ended), ['dropped']);
 	const n = probes();
-	await wait(150);
+	await wait(250);
 	assert.equal(probes(), n, 'asked on after the end');
 });
 

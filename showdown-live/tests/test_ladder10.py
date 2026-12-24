@@ -526,7 +526,7 @@ def test_nothing_a_player_or_a_spectator_types_is_sent_back_or_believed(local, b
         watcher.send(f"|/pm {name}, {text}")
     p = subprocess.Popen(["node", "showdown-live/livetest/bot_standin.js", "--port", str(local["srv"].port), "--bot", name,
                           "--seed", "7", "--teams", str(tmp_path / "team.json"), "--name", foe, "--format", BO3,
-                          "--think-ms", "150", "--say", json.dumps(evil)], cwd=ROOT, stdout=subprocess.PIPE,
+                          "--think-ms", "150", "--type", json.dumps(evil)], cwd=ROOT, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         seen: set = set()

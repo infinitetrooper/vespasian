@@ -90,7 +90,7 @@ function isLocal(url) {
 
 class Ladder {
 	constructor(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000,
-		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000, strangers = !isLocal(client.url)} = {}) {
+		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000, strangers = null} = {}) {
 		this.format = toID(format);
 		if (!client.formats.includes(this.format)) throw new Error(`ladder: the bot does not play ${format}`);
 		if (maxGames !== null && (!Number.isInteger(maxGames) || maxGames < 1)) {
@@ -129,7 +129,7 @@ class Ladder {
 	loggedIn(settings) {
 		if (this.state !== 'off') return;
 		let reason = this.rated ? null : '--challenges-only';
-		if (this.rated && this.strangers && !isBotAccount(settings)) {
+		if (this.rated && (this.strangers ?? !isLocal(this.client.url)) && !isBotAccount(settings)) {
 			this.rated = false;
 			reason = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
 				'choose to play a bot (docs/play.md says how to register)';
