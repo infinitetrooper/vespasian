@@ -12,7 +12,7 @@
 //       options4, the Rust encoder with names shown. A forced decision (n === 1) computes nothing (block, facts,
 //       obs4 and opts4 null), as the worker. state = {facts: FactSession | null, encoder | null, obs: {p1, p2}
 //       Observer4s, viewFrom: {p1, p2}} (trainingState makes one)
-//   compareEngineGames({games, seed, rules = 'open', noise = false, teams = 'generator' | 'illusion', plant = null,
+//   compareEngineGames({games, seed, rules = 'open', noise = false, teams = 'generator' | 'illusion' | 'legal', plant = null,
 //                       calc?, encoder?, maxPositions?, onPosition?})
 //       -> {games, positions, identical, differences: [{game, side, q, field, training, bot}], decisions, forced,
 //           forcedIdentical, sheetsSeen, natureFiltered, illusionPositions, inputDiffs: {path: count},
@@ -323,10 +323,15 @@ const NOISE = side => [
 	'|notify|x', '|sentchoice|move 1', '|timestamp|1700000000', '|badge|x', '|error|[Invalid choice] x',
 ];
 
-/** The teams of game `i` of a comparison: the generator's, or (illusion) a pair where a side brings Illusion. */
+/** The teams of game `i` of a comparison: the generator's, a pair where a side brings Illusion, or random legal teams. */
 function gameTeams(seed, i, kind) {
+	if (kind === 'legal') {
+		const {load, randomTeam} = require('./legal_teams');
+		const u = load(), rng = new Rng(derive(seed, 300000 + i));
+		return {p1: randomTeam(u, rng), p2: randomTeam(u, rng)};
+	}
 	if (kind === 'generator') return {p1: teamFromSeed(derive(seed, 2 * i)).team, p2: teamFromSeed(derive(seed, 2 * i + 1)).team};
-	if (kind !== 'illusion') throw new Error(`teams must be 'generator' or 'illusion', not ${kind}`);
+	if (kind !== 'illusion') throw new Error(`teams must be 'generator', 'illusion' or 'legal', not ${kind}`);
 	const hasIllusion = t => t.some(s => String(s.ability).toLowerCase() === 'illusion');
 	for (let j = 0; j < 10000; j++) {
 		const a = teamFromSeed(derive(seed, 1000 * i + 2 * j)).team;

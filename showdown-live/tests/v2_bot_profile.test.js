@@ -1,7 +1,8 @@
 'use strict';
 // MD V2 package W10, the bot's side (docs/v2-plan.md, W10; written before the code): the client asks the brain which
 // inputs its model reads, and gives every BotPlayer that model's spread odds and, for a model that plays closed sheets
-// by its guesses, the set odds. The brain's side is tests/v2/test_benchmark.py.
+// by its guesses, the set odds. The brain's side is tests/v2/test_benchmark.py. Closed games are flagged off-training only
+// for a model that did not train on them, in every record: the game folder, results.jsonl and ladder.jsonl.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,7 +10,6 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const Module = require('node:module');
 const pipeline = require('../../engine/src/bot/pipeline');
 const made = [];
 const real = pipeline.BotPlayer;
@@ -21,6 +21,7 @@ pipeline.BotPlayer = class extends real {
 };
 const {BotClient, tcpBrain, withProfile} = require('../src/client');
 pipeline.BotPlayer = real;
+const {setup, wait} = require('./ladder_setup');
 const {loadTable, TABLE_PATH} = require('../../engine/src/calc/odds');
 const {factPath, loadCalc, loadEncoder} = require('../../engine/src/bot/factpath');
 const protocol = require('../../engine/src/protocol');
@@ -89,23 +90,20 @@ test('a brain that does not know its model\'s inputs is refused', async () => {
 	server.close();
 });
 
-for (const [name, closed, off] of [['V1', 'neutral', true], ['a model that trained on closed sheets', 'believed', false]]) {
+const brainOf = profile => Object.assign(async () => ({i: 0, value: 0.5, chat: null}), {profile});
+const CASES = [['V1', V1, true], ['a model that trained on closed sheets', V2, false], ['a model whose inputs are not known', null, true]];
+for (const [name, profile, off] of CASES) {
 	test(`closed sheets are ${off ? '' : 'not '}off-training for ${name}`, async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w10client-'));
-		const brain = async () => ({i: 0, value: 0.5, chat: null});
-		brain.profile = {...V1, closed, sets: V2.sets};
-		const load = Module._load;             // the set odds themselves are package W6's (engine/src/belief)
-		Module._load = (id, ...rest) => (id === '../belief' ? {loadSetOdds: file => ({file})} : load(id, ...rest));
 		const pipe = {feed() {}, setRules() {}, decide: () => ({kind: 'preview', legal: ['team 1234', 'team 1243'], n: 2, block: Buffer.from('x'), facts: null,
 			obs4: {}, opts4: []})};
-		const c = new BotClient({url: 'ws://127.0.0.1:1/', name: 'Vespasian', brain, pipelineFactory: () => pipe, teams: 'x', gamesDir: dir});
-		Module._load = load;
+		const c = new BotClient({url: 'ws://127.0.0.1:1/', name: 'Vespasian', brain: brainOf(profile), pipelineFactory: () => pipe, teams: 'x', gamesDir: dir});
 		c.send = () => {};
 		const room = 'battle-gen9championsvgc2026regmd-1';
 		try {
 			c.handle(`>${room}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|human|1|\n|uhtml|otsrequest|<button>Accept</button>`);
 			c.handle(`>${room}\n|request|${JSON.stringify({teamPreview: true, side: {id: 'p1', pokemon: []}, rqid: 1})}\n|teampreview|4`);
-			c.handle(`>${room}\n|raw|<div>human rejected open team sheets.</div>`);
+			c.handle(`>${room}\nhuman rejected open team sheets.`);       // the server's own line (chat-commands/core)
 			await new Promise(r => setTimeout(r, 30));
 			c.handle(`>${room}\n|\n|win|Vespasian`);
 			const read = f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8').trim());
@@ -115,4 +113,44 @@ for (const [name, closed, off] of [['V1', 'neutral', true], ['a model that train
 			fs.rmSync(dir, {recursive: true, force: true});
 		}
 	});
+
+	test(`a rated closed game is ${off ? '' : 'not '}off-training for ${name}`, async t => {
+		const {c, srv, lines, units, room, dir} = setup(t, {maxGames: 2}, {brain: brainOf(profile)});
+		srv.login();
+		await wait();
+		for (const [n, deny] of [[1, true], [2, false]]) {
+			srv.start(room(n));
+			c.handle(`>${room(n)}\n|uhtml|otsrequest|<button>Accept</button>`);
+			c.handle(`>${room(n)}\n${deny ? 'foe rejected open team sheets.' : '|showteam|p2|x'}`);
+			srv.win(room(n), 'foe');
+			srv.rating(room(n), 1000, 1000);
+			await wait();
+		}
+		const want = [['closed', off], ['open', false]], flags = x => [x.sheets, x.off_training];
+		assert.deepEqual(lines().map(flags), want);
+		assert.deepEqual(units.map(flags), want);
+		assert.deepEqual(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8').trim().split('\n').map(x => flags(JSON.parse(x))), want);
+	});
 }
+
+test('a closed game that two models played is off-training when either did not train on closed sheets', async t => {
+	const A = {model: 'V1', modelSha: 'a'}, B = {model: 'V2', modelSha: 'b'};
+	for (const [first, second, off] of [[V1, V2, true], [V2, V1, true], [V2, V2, false]]) {
+		const one = setup(t, {}, {...A, brain: brainOf(first)});
+		one.srv.login();
+		await wait();
+		one.srv.start(one.room(1));
+		const two = setup(t, {maxGames: null}, {...B, brain: brainOf(second), gamesDir: one.dir});
+		two.srv.login();
+		two.srv.start(two.room(1));
+		two.c.handle(`>${two.room(1)}\n|uhtml|otsrequest|<button>Accept</button>`);
+		two.c.handle(`>${two.room(1)}\nfoe rejected open team sheets.`);
+		two.srv.win(two.room(1), 'foe');
+		two.srv.rating(two.room(1), 1000, 1000);
+		await wait();
+		for (const f of ['ladder.jsonl', 'results.jsonl']) {
+			const x = JSON.parse(fs.readFileSync(path.join(one.dir, f), 'utf8').trim());
+			assert.deepEqual([x.sheets, x.model, x.off_training], ['closed', 'V1', off], f);
+		}
+	}
+});
