@@ -19,21 +19,32 @@ const id = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-9, `${what || ''} ${a} is not ${b}`);
 const hidden = {item: null, ability: null, moves: []};
 
-// Two abilities: Intimidate (announces itself) and Rock Head. Weights: 0.4 + 0.3 + 0.1 listed, 0.2 not
+// Two abilities: Intimidate (announces itself) and Rock Head. Weights: 0.4 + 0.3 + 0.1 listed, 0.2 not. As in a real file, the p
+// of an option is its share of the listed sets and of the ones that are not listed: in those, 0.5 hold a Life Orb, 0.75 have
+// Intimidate, 0.9 have Flare Blitz... (OUT)
+const OUT = {
+	arcaninehisui: {items: {lifeorb: 0.5, focussash: 0.3, leftovers: 0.2}, abilities: {intimidate: 0.75, rockhead: 0.25},
+		moves: {flareblitz: 0.9, protect: 0.8, rockslide: 0.7, extremespeed: 0.5, headsmash: 0.4, willowisp: 0.2}},
+	snorlax: {items: {lifeorb: 0.6, focussash: 0.2}, abilities: {thickfat: 0.9}, moves: {bodyslam: 0.9}},
+};
 const ODDS = {format: B.FORMAT, aliases: {arcaninehisuistar: 'arcaninehisui'}, species: {
 	arcaninehisui: {
-		items: [['lifeorb', 0.5], ['focussash', 0.3], ['leftovers', 0.1]],
-		abilities: [['intimidate', 0.75], ['rockhead', 0.25]],
-		moves: [['flareblitz', 0.9], ['protect', 0.8], ['rockslide', 0.7], ['extremespeed', 0.5], ['headsmash', 0.4], ['willowisp', 0.2]],
 		sets: [
 			{item: 'lifeorb', ability: 'intimidate', moves: ['extremespeed', 'flareblitz', 'protect', 'rockslide'], w: 0.4},
 			{item: 'focussash', ability: 'rockhead', moves: ['flareblitz', 'headsmash', 'protect', 'rockslide'], w: 0.3},
 			{item: 'lifeorb', ability: 'rockhead', moves: ['flareblitz', 'headsmash', 'protect', 'willowisp'], w: 0.1}],
 		outside: 0.2},
-	snorlax: {items: [['lifeorb', 0.6], ['focussash', 0.2]], abilities: [['thickfat', 0.9]], moves: [['bodyslam', 0.9]],
+	snorlax: {
 		sets: [{item: 'lifeorb', ability: 'thickfat', moves: ['bodyslam'], w: 0.6}, {item: 'focussash', ability: 'thickfat', moves: ['bodyslam'], w: 0.2}],
 		outside: 0.2},
 }};
+for (const [name, s] of Object.entries(ODDS.species)) {
+	const has = {items: (x, k) => x.item === k, abilities: (x, k) => x.ability === k, moves: (x, k) => x.moves.includes(k)};
+	for (const kind of Object.keys(has)) {
+		s[kind] = Object.entries(OUT[name][kind]).map(([k, p]) => [k, s.sets.reduce((a, x) => a + (has[kind](x, k) ? x.w : 0), 0) + s.outside * p])
+			.sort((a, b) => b[1] - a[1]);
+	}
+}
 const believe = (shown, more, species = 'arcaninehisui') => B.believe(ODDS, species, {...hidden, ...shown}, more);
 const ps = b => Object.fromEntries(b.moves.map(m => [m.id, m.p]));
 
@@ -58,7 +69,7 @@ test('rule 1: the heaviest listed set that agrees; the chance of a guess counts 
 	near(ps(c).rockslide, (0.3 + other * 0.7) / all);
 });
 
-test('rule 2: with no listed set left, the shown details and then the likeliest options of the lists with their listed chance', () => {
+test('rule 2: with no listed set left, the shown details and then the likeliest options of the lists, with their chance in such a set', () => {
 	const b = believe({ability: 'intimidate', moves: ['headsmash', 'willowisp']});
 	assert.equal(b.set, -1);
 	assert.deepEqual([b.item, b.ability, b.abilityP], ['lifeorb', 'intimidate', 1]);
@@ -277,6 +288,15 @@ test('the 14 cosmetic names that the calculator does not know become their liste
 	}
 });
 
+test('a guess with nothing shown has the chance that the lists give it', () => {
+	const odds = B.loadSetOdds(FILES.sets);
+	for (const [name, s] of Object.entries(odds.species)) {
+		const b = B.believe(odds, name, hidden), p = (list, k) => Math.max(0.01, Math.min(0.99, list.find(x => x[0] === k)[1]));
+		assert.ok(Math.abs(b.itemP - p(s.items, b.item)) < 1e-3, `${name}: ${b.item} ${b.itemP}`);
+		for (const m of b.moves) if (s.moves.length > 4) assert.ok(Math.abs(m.p - p(s.moves, m.id)) < 1e-3, `${name}: ${m.id} ${m.p}`);
+	}
+});
+
 test('calibration: on teams the odds never saw, a guess given chance p is right about p of the time', () => {
 	const rows = require('../src/harness/closed_calibration').run({});
 	assert.deepEqual(rows.map(r => [r.split, r.section]), [['train', 'all'], ['heldout', 'all'], ['heldout', 'top']]);
@@ -285,7 +305,10 @@ test('calibration: on teams the odds never saw, a guess given chance p is right 
 		for (const [n, r] of reveals.entries()) {
 			const at = `${split} ${section}, ${n} shown: ${JSON.stringify(r)}`;
 			assert.ok(r.bias < 0.02, `too sure: ${at}`);
-			assert.ok(r.ece < 0.14, at); // (357 top and mutant teams for 289 species: V2's pack has thousands)
+			// The tiny pack has about 5 train teams for a form, and the odds add 10 made-up ones: of these few teams themselves the
+			// guesses must be less sure than they are right. tests/v2/test_calibration.py measures the train teams of a pack
+			// that has thousands, with the same limit
+			if (split === 'heldout') assert.ok(r.ece < 0.06, at); // (0.14 before W13: the guesses counted the listed sets twice)
 		}
 	}
 });

@@ -29,7 +29,7 @@ from vespasian.teambuilder.team import LEVELS
 JUDGE_HELP = "a version file, golden, fresh:<seed> or synthetic:<seed>"
 SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles",
                 "niche_keep", "niche_children", "niche_screen", "niche_pass", "six_keep")
-PACK_SIZES = ("top", "coverage", "mutants", "legal", "heldout_share")
+PACK_SIZES = ("top", "coverage", "mutants", "legal", "heldout_share", "form_cap")
 PACK_DEFAULTS = {"mutants": 16000, "legal": 8000, "heldout_share": 0.1}        # top and coverage: what the search kept
 
 SIZE_HELP = {"niche_keep": "each form's best teams that stay beside the global best (default 0: no niches)",
@@ -118,6 +118,8 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument("--mutants", type=int, default=None, help="default 16000")
     k.add_argument("--legal", type=int, default=None, help="random legal teams (default 8000)")
     k.add_argument("--heldout-share", type=float, default=None, help="one in a whole number (default 0.1)")
+    k.add_argument("--form-cap", type=float, default=None,
+                   help="no Pokemon in more than this share of the drawn top teams (default 0.5)")
     k.add_argument("--seed", type=int, default=None, help="default 1")
     k.add_argument("--test", action="store_true", help="a small pack for tests: lower floors, and refused by a real run")
 
@@ -294,6 +296,8 @@ def run_pack(a) -> int:
         made = pk.build(a.run, universe, pool.validate, **sizes, seed=seed, name=Path(a.out).resolve().name, test=a.test)
         for line in pk.summary(made):
             print(json.dumps(line))
+        print(json.dumps({"training_games": pk.games(made)}))
+        print(json.dumps({"heldout_top_nearest_train_team": pk.nearest(made)}))
         if builder:
             for key, why in models.pack_differences(builder, made):
                 print(f"pack: a real run with {a.settings} will refuse this pack: {key}: {why}", file=sys.stderr)

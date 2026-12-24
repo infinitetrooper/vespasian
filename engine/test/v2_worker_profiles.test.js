@@ -224,10 +224,10 @@ test('nothing the opponent has not shown is in a closed frame: a planted item, a
 			game.choose(step.s, step.choice);
 		}
 	}
-	const unseen = p1.filter(m => !(m.q >= shownFrom.get(m.g)));
+	const before = m => !(m.q >= shownFrom.get(m.g)), unseen = p1.filter(before); // (a shown one may be gone: Fling, Knock Off)
 	assert.ok(unseen.length > 80 && shownFrom.size < 4, `${unseen.length} decisions, shown in ${shownFrom.size} games`);
 	assert.equal(unseen.filter(says).length, 0);
-	assert.ok(frames.filter(m => m.s === 'p2').every(says), 'its owner sees it');
+	assert.ok(frames.filter(m => m.s === 'p2' && before(m)).every(says), 'its owner sees it');
 	assert.ok(p1.every(m => m.obs4.opp.every(o => o.belief)));
 	// with another stone in its place, nothing that p1 is given changes
 	const again = (await run(other)).frames.filter(m => m.t === 'decide' && m.s === 'p1');

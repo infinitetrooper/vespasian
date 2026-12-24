@@ -23,6 +23,7 @@ PACK = _ro({
     "min_train_top": 2,             # every form is in at least this many train `top` teams ...
     "min_heldout": 1,               # ... and in this many held-out teams of any section
     "six_cap": {"train": 0.02, "heldout": 0.04},    # no six has more of a split's `top` weight than this
+    "cap_rounds": 1000,             # how often the caps are gone over before what is left is left to the floors
     "elo_doubles": 100,             # this much more Elo doubles a global best team's weight
     "elo_half": 0.5,                # the share of the mass that goes by Elo; the rest is even over the forms
     "weight_error": 1e-9,           # how far a sum or a weight may be from its value
@@ -39,12 +40,22 @@ GROUPS = ("top train", "top heldout", "mutant train", "legal train", "legal held
 #                      training game share all six Pokemon in at most 1% of games, those of a held-out one in 2.5%.
 #   forms              all of them everywhere, but only 90% where random teams are drawn for them (`legal` held out).
 #   max_elo_gap        268 and 90. 100 Elo is the step that doubles a team's weight; two teams that far apart score 64 to 36.
+# The next three came with a second review (docs/verification/v2/w13.md): the first pack of each judge A and B was one core of
+# six Pokemon with changes, and passed all of the above. First number: those two packs; second: the ones made after the fix.
+#   max_form           0.99 and 0.50. The most common form's share of a train section. pack.FORM_CAP asks for 0.5, and the
+#                      search holds enough other teams to reach it; above 0.6 it did not.
+#   max_same_4         0.65, 0.49 and 0.13, 0.11. The share of training games whose two teams have four or more forms in common.
+#                      0.2 is one game in five, above both good packs and less than half of the better bad one.
+#   max_near           0.37 and 0.03, 0.00. The share of the held-out top teams, by weight, with five or six sets of one train
+#                      team: a match on those says nothing about teams that were not trained on. At most one in ten.
 # A test pack has a hundredth of the teams, so its marks only say that no group is empty or a single team.
 PACK_FLOORS = _ro({
     "real": {"effective": dict(zip(GROUPS, (300, 100, 5000, 3000, 300))), "sixes": dict(zip(GROUPS, (100, 40, 100, 3000, 300))),
-             "forms": dict(zip(GROUPS, (1.0, 1.0, 1.0, 1.0, 0.9))), "max_elo_gap": 100},
+             "forms": dict(zip(GROUPS, (1.0, 1.0, 1.0, 1.0, 0.9))), "max_elo_gap": 100,
+             "max_form": 0.6, "max_same_4": 0.2, "max_near": 0.1},
     "test": {"effective": dict(zip(GROUPS, (20, 5, 20, 10, 1))), "sixes": dict(zip(GROUPS, (10, 3, 5, 5, 1))),
-             "forms": dict(zip(GROUPS, (1.0, 0.0, 0.0, 0.0, 0.0))), "max_elo_gap": None},
+             "forms": dict(zip(GROUPS, (1.0, 0.0, 0.0, 0.0, 0.0))), "max_elo_gap": None,
+             "max_form": None, "max_same_4": None, "max_near": None},
 })
 
 THRESHOLDS = _ro({

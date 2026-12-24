@@ -31,7 +31,7 @@ def v2_settings(**odds) -> dict:
     s["odds"] = {"buckets": f"{TINY}/buckets.json.gz", "buckets_sha256": None, "sets": f"{TINY}/sets.json.gz",
                  "sets_sha256": None, **odds}
     s["inputs"]["schema_version"] = schema.SCHEMA_VERSION
-    s["benchmark"]["opponent_weights_sha256"] = PINNED
+    s["benchmark"]["opponent_weights_sha256"] = s["builder"]["judge_weights_sha256"] = PINNED        # V1 is both
     return models.stamped(s)
 
 
@@ -39,20 +39,21 @@ V1_SEED = 2
 PINNED = model_api.weights_sha256(model_api.build(model_api.tiny_config(), V1_SEED))      # the stand-in V1 of `files`
 
 
-def make_run(folder: Path, seeds=(1,), best=None, settings=None) -> list:
+def make_run(folder: Path, seeds=(1,), best=None, settings=None, schema=None) -> list:
     """What a benchmark reads of a training run: versions made from `seeds`, league.json and settings.json."""
-    records = [{"version": n, "weights_sha256": standin.make(folder / "versions" / f"V{n}.pt", seed)["weights_sha256"]}
+    how = {} if schema is None else {"schema": schema}
+    records = [{"version": n, "weights_sha256": standin.make(folder / "versions" / f"V{n}.pt", seed, **how)["weights_sha256"]}
                for n, seed in enumerate(seeds)]
     (folder / "league.json").write_text(json.dumps({"best": len(seeds) - 1 if best is None else best, "records": records}))
-    (folder / "settings.json").write_text(models.dumps(settings or v2_settings()))
+    if schema != "v1":                                       # V1's run is older than the settings files
+        (folder / "settings.json").write_text(models.dumps(settings or v2_settings()))
     return [folder / "versions" / f"V{n}.pt" for n in range(len(seeds))]
 
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory):
     d = tmp_path_factory.mktemp("versions")
-    standin.make(d / "v1.pt", V1_SEED, schema="v1")
-    return make_run(d / "md-v2-run")[0], d / "v1.pt"
+    return make_run(d / "md-v2-run")[0], make_run(d / "md-v1-run", seeds=(7, V1_SEED), schema="v1")[1]
 
 
 @pytest.fixture(autouse=True)
@@ -174,7 +175,10 @@ def test_a_match_that_is_not_the_agreed_one_is_not_valid(bench, monkeypatch, fil
     if what == "no pin":
         s["benchmark"]["opponent_weights_sha256"] = None
     if what == "other pin":
-        s["benchmark"]["opponent_weights_sha256"] = "0" * 64
+        s["benchmark"]["opponent_weights_sha256"] = s["builder"]["judge_weights_sha256"] = "0" * 64
+    if "pin" in what:                                         # launched like this, so nothing was changed after it
+        path, = make_run(tmp_path / "pin", settings=s)
+        kw["paths"] = (path, files[1])
     if what == "mixed":                                       # both models could play it, but V2's rule is open sheets
         kw = {k: v for k, v in both_sheets.items() if k != "settings"}
         s = both_sheets["settings"]
@@ -233,10 +237,78 @@ def test_pinning_the_opponent(files, tmp_path, capsys):
     assert benchmark.main([*args, str(files[1])]) == 0 and PINNED in capsys.readouterr().out
     assert models.load(f) == v2_settings() and f.read_text() == models.dumps(v2_settings())
     assert benchmark.main([*args, str(files[1])]) == 0                             # the same one again changes nothing
-    standin.make(tmp_path / "other.pt", 8, schema="v1")
-    assert benchmark.main([*args, str(tmp_path / "other.pt")]) == 2 and "already names" in capsys.readouterr().err
+    other, = make_run(tmp_path / "other", seeds=(8,), schema="v1")
+    assert benchmark.main([*args, str(other)]) == 2 and "already names" in capsys.readouterr().err
     assert benchmark.main([*args, str(files[0])]) == 2                             # V2's own file is no V1
     assert models.load(f) == v2_settings()
+
+
+def test_only_the_best_version_of_v1s_finished_run_can_be_pinned(files, tmp_path, capsys, monkeypatch):
+    from vespasian.ops import pin
+
+    def pin_it(opponent, *more, judge=None):
+        s = v2_settings()
+        s["benchmark"]["opponent_weights_sha256"] = None
+        s["builder"]["judge_weights_sha256"] = judge
+        (tmp_path / "s.json").write_text(models.dumps(s))
+        code = benchmark.main(["--pin-opponent", "--settings", str(tmp_path / "s.json"), "--opponent-settings",
+                               str(ROOT / "models" / "md-v1.json"), "--opponent", str(opponent), *more])
+        assert (models.load(tmp_path / "s.json")["benchmark"]["opponent_weights_sha256"] is None) == (code == 2)
+        return code, capsys.readouterr().err
+
+    weak = files[1].with_name("V0.pt")                      # an older version of the same run: weaker, so easier to beat
+    sha = versions.read_meta(weak)["weights_sha256"]
+    code, said = pin_it(weak, judge=sha)
+    assert code == 2 and "V0 is not the current best version of the training run md-v1-run, which is V1" in said
+    alone = standin_alone(tmp_path, V1_SEED, "v1")
+    code, said = pin_it(alone, judge=PINNED)
+    assert code == 2 and "--opponent-run" in said
+    assert pin_it(alone, "--opponent-run", str(files[1].parents[1]), judge=PINNED)[0] == 0
+    # the teams were judged by another V1, or nobody has said by which
+    code, said = pin_it(files[1], judge=sha)
+    assert code == 2 and "both name md-v1" in said and sha[:12] in said
+    code, said = pin_it(files[1])
+    assert code == 2 and "judge_weights_sha256 is null" in said
+    asked = []
+    monkeypatch.setattr(pin, "running", lambda run, bots=True: asked.append((Path(run).name, bots)) or [123])
+    code, said = pin_it(files[1], judge=PINNED)
+    assert code == 2 and "still going" in said and asked == [("md-v1-run", False)]
+
+
+def test_settings_that_name_two_versions_of_one_opponent_are_refused():
+    s = v2_settings()
+    s["benchmark"]["opponent_weights_sha256"] = "0" * 64
+    with pytest.raises(models.SettingsError, match="benchmark.opponent_weights_sha256.*both are md-v1"):
+        models.check(s)
+    s["builder"]["judge"] = "md-v0"                                                # another model judged: no conflict
+    models.check(s)
+
+
+def test_a_match_against_a_weaker_v1_is_no_pass(bench, files, tmp_path):
+    """Pinned after the training, before the match: the settings and the run's both name it, and it still does not count."""
+    weak = files[1].with_name("V0.pt")
+    s = v2_settings()
+    s["benchmark"]["opponent_weights_sha256"] = s["builder"]["judge_weights_sha256"] = versions.read_meta(weak)["weights_sha256"]
+    path, = make_run(tmp_path / "weak", settings=s)
+    r = bench(Player(wins=1000), "weak-out", settings=s, paths=(path, weak))
+    assert r["verdict"] == "NOT VALID" and any("the opponent: V0 is not the current best" in p for p in r["problems"])
+    assert r["opponent_run"] == {"folder": "md-v1-run", "version": 0, "best": 1}
+    # the agreed one, by a file that names no run
+    r = bench(Player(wins=1000), "alone", paths=(files[0], standin_alone(tmp_path, V1_SEED, "v1")))
+    assert not r["pass"] and any("the opponent: not shown" in p for p in r["problems"])
+    s["builder"]["judge_weights_sha256"] = None                                    # nothing says who judged the teams
+    assert any("judge_weights_sha256 is null" in p for p in benchmark._not_the_agreed_match(
+        s, V1, {"A": {"weights_sha256": "a"}, "B": {"weights_sha256": "b"}}, 500, "production", {"clean": True}, None))
+
+
+def test_the_opponent_cannot_be_changed_after_the_launch(bench, files, tmp_path):
+    launched = v2_settings()
+    launched["benchmark"]["opponent_weights_sha256"] = launched["builder"]["judge_weights_sha256"] = "0" * 64
+    path, = make_run(tmp_path / "changed", settings=launched)
+    player = Player(wins=1000)
+    with pytest.raises(benchmark.Refused, match="can't be changed after the launch"):
+        bench(player, "changed-out", paths=(path, files[1]))
+    assert player.n == 0 and not (tmp_path / "changed-out").exists()
 
 
 def test_only_the_runs_current_best_version_can_pass(bench, files, tmp_path):
@@ -258,8 +330,8 @@ def test_only_the_runs_current_best_version_can_pass(bench, files, tmp_path):
     assert not r["pass"] and any("--run" in p for p in r["problems"])
 
 
-def standin_alone(tmp_path):
-    standin.make(tmp_path / "alone.pt", 6)
+def standin_alone(tmp_path, seed=6, schema=None):
+    standin.make(tmp_path / "alone.pt", seed, **({} if schema is None else {"schema": schema}))
     return tmp_path / "alone.pt"
 
 
@@ -383,13 +455,14 @@ def test_a_changed_result_file_is_found(bench, tmp_path):
 
 # ------------------------------------------------------------------------------------------- the report-only match
 @pytest.fixture
-def both_sheets(monkeypatch, files, tmp_path):
+def both_sheets(tmp_path):
     """An opponent that can play closed sheets too: V2 itself, with other weights."""
-    standin.make(tmp_path / "b.pt", 3)
+    theirs, = make_run(tmp_path / "b", seeds=(3,))
     s = v2_settings()
     s["benchmark"].update(opponent="md-v2",
-                          opponent_weights_sha256=versions.read_meta(tmp_path / "b.pt")["weights_sha256"])
-    return {"paths": (files[0], tmp_path / "b.pt"), "settings": s, "opponent": s}
+                          opponent_weights_sha256=versions.read_meta(theirs)["weights_sha256"])
+    path, = make_run(tmp_path / "a", settings=s)                                   # the run was launched with this opponent
+    return {"paths": (path, theirs), "settings": s, "opponent": s}
 
 
 def test_the_pack_match_gives_open_and_closed_and_common_and_rare_apart(bench, both_sheets):
@@ -427,8 +500,10 @@ def test_a_later_model_can_be_held_to_mixed_sheets(bench, both_sheets, files, tm
     s["benchmark"]["min_rate"] = 0.5
     r = bench(Player(wins=1000), "bar", **kw)
     assert not r["pass"] and any("min_rate" in x for x in r["problems"])
+    s["benchmark"].update(opponent="md-v1", opponent_weights_sha256=PINNED)
+    path, = make_run(tmp_path / "against-v1", settings=s)
     with pytest.raises(benchmark.Refused, match="open sheets only"):               # V1 can't play closed sheets
-        bench(Player(), "v1", settings={**s, "benchmark": {**s["benchmark"], "opponent": "md-v1"}}, paths=(path, files[1]))
+        bench(Player(), "v1", settings=s, paths=(path, files[1]))
 
 
 def test_an_open_only_opponent_plays_the_pack_match_open(bench):

@@ -96,16 +96,17 @@
     "seed": 1,
     "generations": 40,
     "niche_keep": 8,
-    "niche_children": 24,
+    "niche_children": 32,
     "niche_screen": 4,
-    "niche_pass": 4,
+    "niche_pass": 8,
     "six_keep": 4,
     "pack": {
       "top": 500,
       "coverage": 8,
       "mutants": 16000,
       "legal": 8000,
-      "heldout_share": 0.1
+      "heldout_share": 0.1,
+      "form_cap": 0.5
     }
   }
 }

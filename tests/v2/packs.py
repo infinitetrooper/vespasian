@@ -35,9 +35,9 @@ def write_empty(settings: dict, **more) -> None:
     gz(Path(s["odds"]["sets"]), {"pack_sha256": sha, "mix": mix})
 
 
-def as_if_real(source: Path, out: Path, builder: dict) -> Path:
+def as_if_real(source: Path, out: Path, builder: dict, weights: str = JUDGE) -> Path:
     """The teams of a test pack in a pack that says a real judge made it as `builder` asks."""
     pack = pk.load(source)
-    made = made_for(builder)
+    made = made_for(builder, weights)
     pack["judge"], pack["builder"] = made["judge"], {**pack["builder"], **made["builder"]}
     return pk.write(pack, out, source.with_name("universe.json"))

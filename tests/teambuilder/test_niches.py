@@ -126,7 +126,7 @@ def test_the_global_top_is_the_same_set_with_and_without_niches(niched):
         assert [r.id for r in both] == [d["id"] for d in survivors(niched, g)]
 
 
-def test_selection_keeps_exactly_the_best_of_every_form():
+def test_selection_keeps_the_best_different_teams_of_every_form():
     teams = [random_team(U, rng_for(1, "select", i)) for i in range(300)]
     rows = [generate.Row(t, {}, None, team_id(t)) for t in teams]
     elo = [rng_for(1, "elo", i).gauss(1500, 100) for i in range(300)]
@@ -134,20 +134,48 @@ def test_selection_keeps_exactly_the_best_of_every_form():
     ranked = se.select(rows, elo, "stats", len(rows))
     want = {r.id for r in ranked[:10]}
     for form in U.ids():
-        want |= {r.id for r in [r for r in ranked if any(m["species"] == form for m in r.team["mons"])][:3]}
+        mine = []
+        for r in ranked:
+            six = species_of(r)
+            if form in six and len(mine) < 3 and all(len(six & x) <= 4 for x, _ in mine) and \
+                    all(sum(o in x for x, _ in mine) < 2 for o in six - {form}):
+                mine.append((six, r.id))
+        want |= {i for _, i in mine}
     assert kept == want
+
+
+def species_of(r):
+    return {m["species"] for m in r.team["mons"]}
+
+
+def test_a_niche_is_not_the_best_team_with_its_form_put_in():
+    """The review's finding: a form's eight teams were eight times the same best five with that form. Here the 40 best teams
+    are that, and the weaker ones are of other Pokemon."""
+    ids = RARE.ids()
+    core, form = ids[:6], ids[10]
+    def row(k, six):
+        return generate.Row({"mons": [{"species": s, "item": f"i{k}", "ability": "a", "moves": [], "nature": "n", "sp": []} for s in six]},
+                            {}, None, f"{k:03d}")
+    grafts = [row(k, [*(core[:k % 6] + core[k % 6 + 1:]), form]) for k in range(40)]
+    others = [row(100 + k, [form, *rng_for(1, "other", k).sample(ids[11:], 5)]) for k in range(200)]
+    kept = se.form_teams(grafts + others, [form], 8)[form]
+    assert len(kept) == 8 and kept[0] is grafts[0]
+    held = Counter(s for r in kept for s in species_of(r) - {form})
+    assert max(held.values()) <= se.NICHE_MATE == 2, "no other Pokemon is in more than 2 of the 8"
+    assert all(len(species_of(a) & species_of(b)) <= se.NICHE_ALIKE == 4 for a in kept for b in kept if a is not b)
+    assert sum(bool(species_of(r) & set(core)) for r in kept) <= 4, "at least half of them have nothing of the best team"
 
 
 def test_niche_children_come_from_their_niche(niched):
     for g in range(1, 6):
         new = [d for d in population(niched, g) if d["origin"]["generation"] == g and "niche" in d["origin"]]
         assert Counter(d["origin"]["niche"] for d in new) == {s: 1 for s in RARE.ids()}
-        before = {d["id"]: d for d in survivors(niched, g - 1)}
+        rows = [generate.Row(d["team"], {}, None, d["id"]) for d in survivors(niched, g - 1)]
+        kept = se.form_teams(rows, RARE.ids(), 2)
         for d in new:
             form = d["origin"]["niche"]
             assert form in {m["species"] for m in d["team"]["mons"]}
-            best = [x for x in before.values() if form in {m["species"] for m in x["team"]["mons"]}][:2]
-            assert d["origin"]["parent"] in {x["id"] for x in best}
+            assert d["origin"]["parent"] in {r.id for r in kept[form]}
 
 
 def test_a_niched_run_repeats_and_resumes(niched, tmp_path):
@@ -221,6 +249,33 @@ def test_a_screened_run_repeats_and_resumes(screened, tmp_path):
     assert contents(go(cut, RARE, settings, resume=True)) == contents(screened[0])
 
 
+def test_every_team_of_a_niche_has_children_in_turn(screened):
+    """A weaker team of a niche would never get better if only the best of all children stayed."""
+    run, _ = screened
+    for g in range(1, 6):
+        kids = [d for d in population(run, g) if d["origin"]["generation"] == g and d["origin"].get("niche") and d["origin"].get("parent")]
+        parents = {f: {d["origin"]["parent"] for d in kids if d["origin"]["niche"] == f} for f in RARE.ids()}
+        assert all(len(p) == FULL["niche_pass"] for p in parents.values()), g
+
+
+def test_new_teams_of_a_niche_mostly_start_from_other_pokemon(tmp_path):
+    """Fresh places in a niche: the form with five others from the whole pool, each with a set that some kept team plays."""
+    run = go(tmp_path / "r", RARE, se.Settings(**{**SIZES, "generations": 8}, niche_keep=16, niche_children=2))
+    ops, partners = Counter(), Counter()
+    for g in range(1, 9):
+        sets = [m for d in survivors(run, g - 1) for m in d["team"]["mons"]]
+        for d in population(run, g):
+            how = d["origin"]
+            if how["generation"] != g or not how.get("niche") or how["parent"]:
+                continue
+            ops[how["op"]] += 1
+            if how["op"] == "gather":
+                partners.update(m["species"] for m in d["team"]["mons"] if m["species"] != how["niche"])
+                assert sum(any({**m, "item": 0} == {**x, "item": 0} for x in sets) for m in d["team"]["mons"]) == 6
+    assert set(ops) == {"gather", "graft"} and ops["gather"] > 1.5 * ops["graft"], ops
+    assert len(partners) > 0.6 * len(RARE.ids()) and max(partners.values()) < 0.2 * ops["gather"], partners.most_common(3)
+
+
 def test_the_children_of_one_form_meet_the_same_opponents_and_the_best_stay():
     judge = SyntheticJudge(RARE, 1)
     rows = [generate.Row(t, {}, None, team_id(t)) for t in (random_team(RARE, rng_for(1, "old", i)) for i in range(30))]
@@ -232,7 +287,7 @@ def test_the_children_of_one_form_meet_the_same_opponents_and_the_best_stay():
     for f in ("s001", "s002"):
         mine = [k for k in kids if k.origin["niche"] == f]
         best = {r.id for r in sorted(mine, key=lambda r: -judge.theta(r.team))[:2]}
-        assert {r.id for r in stay if r.origin["niche"] == f} == best
+        assert {r.id for r in stay if r.origin["niche"] == f} == best           # they have no parent, so all are compared
         against = [{x for p in pairs[i] for x in p} - {i} for i in best]
         assert against[0] == against[1] and len(against[0]) == 4
 
@@ -247,7 +302,7 @@ def test_one_six_cannot_fill_the_global_best_or_a_niche(screened):
     # the same choice from the survivors alone: what a resumed run and the pack do
     assert se.select(best, [dict(zip([r.id for r in rows], elo))[r.id] for r in best], "stats", 20, RARE.ids(), 4, 2) == best
     for teams in se.form_teams(rows, RARE.ids(), 4).values():
-        assert len(teams) <= 4 and max(Counter(merge_key(r.team, "six") for r in teams).values()) <= se.NICHE_SIX
+        assert len(teams) <= 4 and max(Counter(merge_key(r.team, "six") for r in teams).values()) == 1
 
 
 def test_a_search_with_niches_goes_on_when_the_global_best_stand_still(tmp_path, monkeypatch):
@@ -270,7 +325,7 @@ def test_a_rare_form_gets_a_good_set(tmp_path):
     """The reason for all of this: forms that no top team holds must not keep a near-random set."""
     u = SyntheticUniverse(3, n_species=30, n_moves=120, learn=40, n_items=40)
     judge = SyntheticJudge(u, 3)
-    middle = {}
+    middle, forms = {}, {}
     sizes = {**SIZES, "generations": 15}
     for name, niche in (("before", dict(niche_keep=3, niche_children=2)),
                         ("now", dict(niche_keep=4, niche_children=16, niche_screen=2, niche_pass=3, six_keep=2))):
@@ -280,7 +335,10 @@ def test_a_rare_form_gets_a_good_set(tmp_path):
         rare = [f for f in u.ids() if f not in holders(rows[:20])]
         scores = sorted(own_score(judge, u, next(m for d in rows for m in d["team"]["mons"] if m["species"] == f)) for f in rare)
         middle[name] = scores[len(scores) // 2]
+        niche = [r for r in rows[20:]]
+        forms[name] = max(holders(niche).values()) / len(niche)
     assert middle["now"] > 0.6 and middle["now"] > middle["before"] + 0.15, middle
+    assert forms["now"] < 0.5, "the best Pokemon is not in every niche team"
 
 
 def test_the_command_line(tmp_path, capsys):

@@ -271,16 +271,17 @@ test('the shares of the settings are the ones used', () => {
 
 test('a refused spread is drawn again and a refused team is drawn again whole, both counted', t => {
 	const bad = changed(temp(t), (p, b) => {
-		// every row gets a spread over the limit, and one team in the pack is not legal
+		// every row gets a spread over the limit, and the three heaviest teams of the pack are not legal
 		for (const row of Object.values(b.rows)) {
 			for (const x of row) x.weight /= 2;
 			row.push({members: ['Jolly:32/32/32/0/0/32'], weight: 0.5, rep: 'Jolly:32/32/32/0/0/32'});
 		}
-		const heavy = p.teams.filter(x => x.section === 'top' && x.split === 'train').sort((x, y) => y.weight - x.weight)[0];
-		const sets = heavy.packed.split(']');
-		sets[1] = sets[1].replace(/^([^|]*\|[^|]*\|)[^|]*/, `$1${sets[0].split('|')[2]}`);       // the same item twice
-		heavy.packed = sets.join(']');
-		p.illegal = heavy.id;
+		const heaviest = p.teams.filter(x => x.section === 'top' && x.split === 'train').sort((x, y) => y.weight - x.weight).slice(0, 3);
+		for (const heavy of heaviest) {
+			const sets = heavy.packed.split(']');
+			sets[1] = sets[1].replace(/^([^|]*\|[^|]*\|)[^|]*/, `$1${sets[0].split('|')[2]}`);       // the same item twice
+			heavy.packed = sets.join(']');
+		}
 	});
 	const validator = TeamValidator.get(FORMAT_ID);
 	const total = {spreadRedraws: 0, teamRedraws: 0, species: 0};

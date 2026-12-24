@@ -21,7 +21,10 @@ from vespasian.calc import buckets
 from vespasian.odds import COUNTED
 
 ROOT = Path(__file__).resolve().parents[2]
-GENERIC_SHARE = 0.05
+# What the generic spreads of a topped-up row weigh. A team never plays one as its own: only the "species" draws (2 of 10)
+# take one from the row, so in a game it is met about a fifth as often as the row says (at 0.05: 1.1%, and 3.9 points too
+# much of the row's weight; at 0.01: 0.2% and 0.8 points). They are there so that a rare form's row is not a handful of points.
+GENERIC_SHARE = 0.01
 METHOD = {
     **buckets.METHOD,
     "weight": "summed mass of the members / the row's total; the mass of a spread is the mix share x the team weight of "

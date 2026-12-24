@@ -188,7 +188,7 @@ def test_a_failed_slice_is_left_out_of_the_count_that_stops_the_run():
 
     def feed(r):
         return st.on_gate({**r, "check": st.last_check + 1})
-    for _ in range(PLATEAU + 3):
+    for _ in range(PLATEAU - 1):
         assert feed(slice_) == []
     assert st.consecutive_failures == 0 and st.below45_streak == 0 and st.promotions == 0
     assert st.history[0]["failed_rule"] == "slice:closed"
@@ -197,6 +197,33 @@ def test_a_failed_slice_is_left_out_of_the_count_that_stops_the_run():
         assert feed(slice_) == [] and st.consecutive_failures == i + 1           # nor does it start the count again
     assert feed(best) == ["stop"] and st.stopped == "plateau"
     assert LeagueState.from_json(st.to_json()).stamp() == st.stamp()
+
+
+def test_twelve_failures_on_a_slice_in_a_row_stop_the_run_with_a_reason_of_their_own():
+    """Before: a run whose checks all beat the best and all failed with closed sheets went on for ever, without an alert."""
+    from vespasian.league.state import PLATEAU, SLICE_STOP, SLICES_IN_A_ROW, Halted, LeagueState
+
+    slice_, best, good = _check(0.8, 0.49)[0], _check(0.5, 0.5)[0], _check(0.6, 0.55)[0]
+    assert SLICES_IN_A_ROW == PLATEAU == 12 and SLICE_STOP == "slice_floor"
+
+    def feed(st, *rs):
+        return [st.on_gate({**r, "check": st.last_check + 1}) for r in rs][-1]
+    st = LeagueState.new()
+    feed(st, *[slice_] * 11)
+    assert st.stopped is None and st.slice_failures() == 11
+    st = LeagueState.from_json(st.to_json())                                    # the count survives a restart
+    assert feed(st, slice_) == ["stop"] and st.stopped == SLICE_STOP and st.consecutive_failures == 0
+    with pytest.raises(Halted, match="slice_floor"):
+        feed(st, slice_)
+    st.continue_after_plateau("the floor was looked at")
+    assert st.slice_failures() == 0 and feed(st, *[slice_] * 11) == [] and feed(st, slice_) == ["stop"]
+    # another failure or a promotion in between begins the count again
+    for other in (best, good):
+        st = LeagueState.new()
+        feed(st, *[slice_] * 11, other, *[slice_] * 11)
+        assert st.stopped is None and st.slice_failures() == 11
+    # nothing new is saved: a run without slices has the files it always had
+    assert "slice" not in json.dumps(LeagueState.new().to_json()) and "slice" not in json.dumps(st.stamp())
 
 
 def test_a_slice_rule_is_only_taken_when_the_total_passed():
@@ -445,6 +472,25 @@ def test_the_loop_plays_both_sheets_and_records_the_slices(tmp_path):
     assert {g["rules"] for g in log} == {"open", "closed"}
     assert log and all(g["rules"] == mix_rules.schedule_rules({"pair": g["game"] // 2}, 0.5) for g in log)
     assert loop.judge_6_8(tmp_path / "run", min_promotions=1)["schedule_match"] == 1.0
+
+
+def test_a_run_that_fails_on_closed_sheets_every_time_stops_with_an_alert(tmp_path, monkeypatch):
+    from vespasian.league import summary
+    from vespasian.ops import alerts, run
+
+    tr = ScriptedTrainer(seed=1)
+    lg = loop.League(tmp_path / "run", config(), tr, player=Player(tr, gate=dict.fromkeys(range(1, 30), 0.8), lose_closed=range(1, 30)))
+    beats = []
+    job = object.__new__(run.Run)                               # the command's own end of a run, without its machine room
+    vars(job).update(league=lg, rd=tmp_path / "run", alert_dir=tmp_path / "run" / "alerts", _own_alerts=set(), _alerts_mod=alerts,
+                     note=lambda text: None, beat=lambda phase, **kw: beats.append(phase), close=lambda: None,
+                     guard=type("G", (), {"check": lambda self, force=False: None})(), _disk_sample=lambda: None)
+    assert job.go() == run.EXIT_STOP and beats == ["stopped"]
+    assert lg.state.checks == 12 and lg.state.stopped == "slice_floor" and [r["version"] for r in lg.records] == [0]
+    alert, = alerts.read_alerts(job.alert_dir)
+    assert alert["kind"] == "slice_floor" and alert["stop"] and "last 12 checks" in alert["message"]
+    assert alert["data"]["failed_rule"] == "slice:closed" and "plateau: look" in alert["message"]
+    assert json.loads((tmp_path / "run" / summary.JSON_NAME).read_text())["reason"].startswith("slice_floor: 12 gate checks")
 
 
 def test_a_check_that_was_interrupted_is_played_again_with_the_same_sheets(tmp_path):

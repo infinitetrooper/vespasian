@@ -186,7 +186,7 @@ SPEC = _object({
         "judge_sheets": _one_of("open", "closed"), "seed": _whole(0), "generations": _whole(1), "niche_keep": _whole(0),
         "niche_children": _whole(0), "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
         "pack": _object({"top": _whole(1), "coverage": _whole(1), "mutants": _whole(0), "legal": _whole(0),
-                         "heldout_share": _number(0, 1, above=True, below=True)})},
+                         "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
         {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
          **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
 }, {"start_from_sha256": _or_null(SHA256)})
@@ -253,6 +253,11 @@ def check(settings: dict) -> dict:
                                            "form (builder.niche_keep)")
         if b["pack"]["top"] > search.survivors:
             _fail("builder.pack.top", f"is {b['pack']['top']}, but the search keeps only {search.survivors} of the global best")
+        rule, judge = settings["benchmark"], b["judge_weights_sha256"]
+        pinned = rule and rule["opponent_weights_sha256"]
+        if pinned and judge and rule["opponent"] == b["judge"] and pinned != judge:
+            _fail("benchmark.opponent_weights_sha256", f"is {pinned}, but builder.judge_weights_sha256 is {judge}, and both are "
+                                                       f"{b['judge']}")
     if settings["benchmark"] and settings["benchmark"]["sheets"] != "open" and not settings["sheets"]["closed_share"]:
         _fail("benchmark.sheets", f"is {settings['benchmark']['sheets']!r}, but sheets.closed_share is 0: this model plays "
                                   f"open sheets only")

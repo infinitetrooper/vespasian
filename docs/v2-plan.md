@@ -242,7 +242,7 @@ CLI: `python -m vespasian.teambuilder pack --run RUN --out DIR [--top N --covera
 "pack:<pack sha256>", "method": {...}, "pool": [289 names], "megas": {megaName: baseName}, "rows": {name: [{"members": [...], "weight": w, "rep": spread}]}}`.
 - Row of a form = own spreads of that form over train `top` and `mutant` teams, each weighted by `mix share x team weight`, grouped by the existing `buckets.make_buckets`
   (10 to 20 buckets).
-- A row with fewer than 10 distinct spreads is topped up with up to 8 generic spreads sharing 5% of the weight (best attacking stat and Speed maxed with each of the two
+- A row with fewer than 10 distinct spreads is topped up with up to 8 generic spreads sharing 1% of the weight (5% until W13) (best attacking stat and Speed maxed with each of the two
   matching natures; HP and best attacking stat maxed; HP and each defence maxed). `method` records the rule and which rows were topped up.
 - `megas` maps every Mega form to its listed base form (Tatsugiri's forms each to their own).
 
@@ -300,6 +300,8 @@ Rules of `believe`, in order:
 1. Candidates = the species' `sets` that contain every shown detail. If any: the heaviest; each guessed detail's probability = weight of candidates having it / weight of
    all candidates.
 2. Else: shown details, then the heaviest listed item, ability and moves not yet used, with their listed `p`.
+   (Changed twice, see `verification/v2/w6.md` and `w13.md`: a set that is not listed is always one of the cases, and its details have the chance that the lists hold
+   beyond the listed sets.)
 3. Item Clause: an item shown on a teammate (`teamShown`) is never believed; two teammates never share a believed item (the later sheet entry takes its next option).
 4. An ability that always announces itself on entry (list `ANNOUNCED`, each entry proved by a scripted test) is dropped for a Pokémon that has been on the field without
    that line, unless Neutralizing Gas was seen.

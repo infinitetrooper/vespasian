@@ -177,8 +177,10 @@ test('a disguised Zoroark beside the Pokémon it copies: the beliefs follow when
 
 test('many games against an Illusion user: the beliefs are never behind the lines', () => {
 	const rng = new Rng(31), teams = P.packTeams();
-	const users = teams.filter(t => t.some(s => id(s.ability) === 'illusion'));
-	assert.ok(users.length > 10);
+	const isUser = s => id(s.ability) === 'illusion', disguised = teams.flat().filter(isUser);
+	assert.ok(disguised.length > 5);
+	// every team with one of the pack's Illusion users: its own, or one in place of its first Pokemon
+	const users = teams.map((t, i) => (t.some(isUser) ? t : [disguised[i % disguised.length], ...t.slice(1)]));
 	for (let g = 0; g < 60; g++) {
 		const game = new Game({gameId: 'illusion', seed: rng.u32(), teams: {p1: teams[rng.int(teams.length)], p2: users[rng.int(users.length)]}});
 		const seat = new P.Seat(kit, game, 'p1');
@@ -237,6 +239,37 @@ test('narrowing never rules the true spread out while the beliefs about the fiel
 	const r = await narrow.run({games: 40, seed: 2});
 	assert.deepEqual([r.ruledOut, r.narrowingErrors], [0, 0], JSON.stringify(r.examples));
 	assert.ok(r.judged > 1000 && r.wrongBelief > 0, JSON.stringify(r));
+});
+
+test('a Pokémon with the Speed of another one is not observed until it leaves (Speed Swap)', () => {
+	const teams = {
+		p1: [mon('Raichu', 'Static', ['Speed Swap', 'Protect', 'Thunderbolt', 'Charm']), mon('Slowbro', 'Own Tempo', ['Protect', 'Slack Off', 'Surf', 'Curse']), ...BENCH],
+		p2: [mon('Snorlax', 'Thick Fat', ['Curse', 'Body Slam', 'Rest', 'Protect'], 'Leftovers'), mon('Clefable', 'Magic Guard', ['Cosmic Power', 'Moonblast', 'Follow Me', 'Encore']), ...BENCH]};
+	const game = new Game({gameId: 'swap', seed: 3, teams});
+	const seats = {p1: new P.Seat(kit, game, 'p1'), p2: new P.Seat(kit, game, 'p2')};
+	const seen = {p1: [], p2: []}; // the opponent's Pokémon that each player's narrowing is told of
+	for (const s of ['p1', 'p2']) {
+		const n = seats[s].bot.narrowing.narrowing, order = n.observeOrder.bind(n);
+		n.observeOrder = o => { seen[s].push(o.hiddenIndex); return order(o); };
+	}
+	const turn = (a, b) => {
+		seen.p1 = [];
+		seen.p2 = [];
+		for (const [s, choice] of [['p1', a], ['p2', b]]) {
+			seats[s].look();
+			assert.ok(seats[s].choose(choice).ok, choice);
+		}
+		seats.p1.look();
+		seats.p2.look();
+		return [seen.p1.includes(0), seen.p1.includes(1), seen.p2.includes(0), seen.p2.includes(1)]; // Snorlax, Clefable, Raichu, Slowbro
+	};
+	turn('team 1234', 'team 1234');
+	assert.deepEqual(turn('move 4 1, move 4', 'move 1, move 1'), [true, true, true, true]);
+	assert.deepEqual(turn('move 1 1, move 4', 'move 1, move 1'), [true, true, true, true]); // the turn of the swap itself: ordered before it
+	assert.deepEqual(turn('move 4 1, move 4', 'move 1, move 1'), [false, true, false, true]);
+	turn('move 4 1, move 4', 'switch 3, move 1');
+	turn('move 4 1, move 4', 'switch 3, move 1'); // Snorlax is back with its own Speed; Raichu still has the other one
+	assert.deepEqual(turn('move 4 2, move 4', 'move 1, move 1').slice(0, 3), [true, true, false]);
 });
 
 /** Plays the choices with open sheets; the bot's buckets must be training's at every decision, as the model's input. -> the log */

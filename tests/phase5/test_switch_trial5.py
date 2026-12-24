@@ -379,10 +379,13 @@ def second(v1, tmp_path, monkeypatch):
         (root / rel).write_text("")
     (root / ".gitignore").write_text(".venv\nnode_modules\ntarget\n")
     (root / "engine/src/calc/binding.js").write_text("exports.load = o => { if (o.mode === 'production') throw new Error('not approved'); };")
+    (root / "engine/src/calc/mode.js").write_text((T.ROOT / "engine/src/calc/mode.js").read_text())
+    (root / "engine/src/calc/manifest.js").write_text("exports.MANIFEST_PATH = __filename;")       # mode.js asks if it exists
     (root / "engine/src/encoder4/index.js").write_text("exports.load = () => 1;")
     _git(root, "init", "-q")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "one")
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)          # as on the Mac: the add-on is asked for in production mode
     monkeypatch.setattr(T, "ROOT", root)
     monkeypatch.setattr(T, "live", lambda main, out, smoke=False, own=None: [])
     return root

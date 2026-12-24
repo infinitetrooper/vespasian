@@ -13,9 +13,3 @@ tests/phase7/test_launchd.py::test_the_plist_contents
 tests/phase7/test_supervisor.py::test_a_real_crashing_child_and_its_own_children_are_cleaned_up
 tests/phase7/test_verify_cli7.py::test_dev_call_writes_dev_verify_json_and_registers_its_seeds
 showdown-live/tests/test_safety8.py::test_connection_to_the_lan_address_is_refused_for_a_loopback_listener
-tests/phase8/test_session8.py::test_play_up_within_60_s_and_ctrl_c_leaves_nothing
-tests/phase8/test_webclient8.py::test_build_is_stamped
-tests/phase8/test_webclient8.py::test_login_stub_answers
-tests/phase8/test_webclient8.py::test_no_resource_address_points_off_this_mac
-tests/phase8/test_webclient8.py::test_page_served_on_loopback_points_at_the_local_server
-tests/phase8/test_webclient8.py::test_source_is_the_pinned_commit

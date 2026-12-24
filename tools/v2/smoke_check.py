@@ -141,6 +141,7 @@ def benchmark(s: Path) -> str:
     # a rehearsal is never valid, for these reasons and no other
     rest = [p for p in r["problems"] if not any(k in p for k in (
         "a rehearsal: 4 pairs", "seed was given by hand", "opponent_weights_sha256 is null", "V0 is not the current best",
+        "the opponent: not shown to be the best version of its training run: no readable league.json",
         "in verify mode", "uncommitted changes", "are not those of models/md-v2.json", "a stand-in judge ("))]
     need(rest == [], f"the benchmark: {rest}")
     need(any("a stand-in judge (" in p for p in r["problems"]), "the benchmark did not name the pack's stand-in judge")

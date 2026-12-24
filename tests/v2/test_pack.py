@@ -112,9 +112,9 @@ def test_held_out_sixes_leave_every_form_its_train_teams():
     forms = U.ids()
     a, b, c = forms[:6], forms[5:11], forms[11:17]
     # one team each: nothing can go. Three teams each: one six of the three
-    assert pk.held_sixes(tops_of([(a, 1500), (b, 1400), (c, 1300)]), forms, 10, 1, 0) == set()
+    assert pk.held_sixes(tops_of([(a, 1500), (b, 1400), (c, 1300)]), forms, 10, 1, 0, 8) == set()
     many = tops_of([(forms[k:k + 6], 1500 - k) for k in range(12)] * 3)
-    held = pk.held_sixes(many, forms, 10, 0, 0)
+    held = pk.held_sixes(many, forms, 10, 0, 0, 8)
     left = Counter(f for t in many if pk.six_of(t["forms"]) not in held for f in t["forms"])
     assert held and all(left[f] >= 2 for f in {f for t in many for f in t["forms"]})
 
@@ -122,10 +122,107 @@ def test_held_out_sixes_leave_every_form_its_train_teams():
 def test_of_the_best_sixes_one_in_ten_is_held_out_at_every_strength():
     forms = U.ids()
     teams = tops_of([([m["species"] for m in random_team(U, rng_for(2, "six", i))["mons"]], 2000 - i) for i in range(400)])
-    held = pk.held_sixes(teams, forms, 10, 200, 0)
+    held = pk.held_sixes(teams, (), 10, 200, 0, 8)
     order = [pk.six_of(t["forms"]) for t in teams[:200]]
     assert [sum(s in held for s in order[k:k + 10]) for k in range(0, 200, 10)] == [1] * 20
-    assert pk.held_sixes(teams[::-1], forms, 10, 200, 0) == held, "the order of the file does not matter"
+    more = pk.held_sixes(teams, forms, 10, 200, 0, 8)
+    assert held <= more and pk.held_sixes(teams[::-1], forms, 10, 200, 0, 8) == more, "the order of the file does not matter"
+    kept = pk.kept_teams(teams, 8)
+    assert all(any(pk.six_of(t["forms"]) in more for t in kept[f]) for f in forms), "each form has one of its own teams there"
+    # and they are as strong as the teams they are taken from
+    side = {x: [t["elo"] for t in teams if any(t in mine for mine in kept.values()) and (pk.six_of(t["forms"]) in more) == x] for x in (True, False)}
+    assert abs(sum(side[True]) / len(side[True]) - sum(side[False]) / len(side[False])) < 40
+
+
+def test_the_held_out_six_is_the_one_least_like_the_train_teams():
+    """Ten sixes of about one strength: nine share five forms with each other, one is on its own."""
+    forms = U.ids()
+    alike = [([*forms[:5], forms[10 + k]], 2000 - k) for k in range(9)]
+    alone = (forms[30:36], 1995.5)
+    # below the best: enough train teams for every form that may be held out, none of them near
+    rest = [([f, *forms[20:25]], 1000 - k) for k, f in enumerate((*forms[10:19], *forms[30:36])) for _ in range(2)]
+    teams = tops_of([x for t in (*alike, alone) for x in (t, t, t)] + rest)
+    held = pk.held_sixes(teams, (), 10, 30, 0, 8)
+    assert held == {pk.six_of(alone[0])}
+    # forms alike, and the sets decide: one team plays its five common Pokemon with sets of its own
+    teams = tops_of([x for t in alike for x in (t, t, t)] + rest)
+    sets = {t["id"]: [f"{f} {'its own' if k // 3 == 4 else 'as all'}" for f in t["forms"]] for k, t in enumerate(teams)}
+    assert pk.held_sixes(teams, (), 9, 27, 0, 8, sets) == {pk.six_of(teams[12]["forms"])}
+
+
+def test_a_mutant_does_not_come_nearer_to_a_held_out_team_than_its_parent(made):
+    def sets(t):
+        return {pk.set_key(m) for m in json.loads(t["packed"])["mons"]}
+    held = [sets(t) for t in of(made, "top", "heldout")]
+    near = {t["id"]: max(len(sets(t) & h) for h in held) for t in made["teams"] if t["split"] == "train"}
+    assert all(near[t["id"]] <= max(4, near[t["parent"]]) for t in of(made, "mutant"))
+
+
+def test_the_nearest_train_team_is_counted(made):
+    got = pk.nearest(made)
+    train = [t for t in made["teams"] if t["split"] == "train"]
+    want = {"sets": Counter(), "forms": Counter()}
+    for t in of(made, "top", "heldout"):
+        want["forms"][str(max(len(set(t["forms"]) & set(x["forms"])) for x in train))] += t["weight"]
+        want["sets"][str(max(len(set(t["packed"].split("]")) & set(x["packed"].split("]"))) for x in train))] += t["weight"]
+    assert got == {k: pytest.approx(dict(v), abs=1e-4) for k, v in want.items()}
+    assert sum(got["forms"].values()) == pytest.approx(1, abs=1e-3) and "6" not in got["forms"], "no six is on both sides"
+
+
+def test_a_real_pack_whose_held_out_teams_are_copies_is_refused(made):
+    """The review's pack: 37% of the held-out teams were a train team with one Pokemon changed."""
+    near = copy.deepcopy(made)
+    near["builder"]["pack"]["test"] = False
+    source = of(near, "top", "train")[0]["packed"].split("]")
+    for t in of(near, "top", "heldout"):
+        t["packed"] = "]".join([*source[:-1], t["packed"].split("]")[-1] + t["id"]])
+    got = [p for p in pk.floors(near, len(U.ids())) if "five of their six sets" in p]
+    # packed as JSON here, so the text falls apart at every "]": what matters is that all but one part is the same
+    assert got and got[0].startswith("top heldout: ")
+
+
+def test_one_form_does_not_fill_the_pack(run):
+    """The cap is a setting; the pack says it, and check holds the weights against it."""
+    share = {}
+    for cap in (0.5, 0.2, 1.0):
+        pack = pk.build(run, U, validate, **SIZES, form_cap=cap)
+        assert pack["builder"]["pack"]["form_cap"] == cap and problems(pack) == []
+        share[cap] = {(x["section"], x["split"]): x["top_form"] for x in pk.summary(pack)}["top", "train"]
+        top = {t["id"]: t["elo"] for t in of(pack, "top")}
+        assert top == {t["id"]: t["elo"] for t in of(pk.build(run, U, validate, **SIZES), "top")}, "the ranking is not touched"
+    assert share[0.2] == pytest.approx(0.2, abs=1e-4) and 0.2 < share[0.5] <= share[1.0] and share[0.5] <= 0.5
+    pack["builder"]["pack"]["form_cap"] = 0.2
+    assert any("weight" in p and "the rule says" in p for p in problems(pack))
+    for bad in (0, 1.1, -1):
+        with pytest.raises(ValueError, match="form_cap"):
+            pk.build(run, U, validate, **SIZES, form_cap=bad)
+
+
+def test_what_two_teams_of_a_game_share():
+    """By hand: teams a and b share five forms, c none. Drawn as 0.7 x (0.5, 0.3, 0.2) and 0.3 x c again as a mutant."""
+    def t(i, w, forms, section="top", split="train"):
+        return {"id": i, "section": section, "split": split, "weight": w, "forms": forms}
+    a, b, c = list("abcdef"), list("abcdeg"), list("uvwxyz")
+    pack = {"teams": [t("a", 0.5, a), t("b", 0.3, b), t("c", 0.2, c), t("m", 1.0, c, "mutant"), t("h", 1.0, a, split="heldout")]}
+    got = pk.games(pack, {"top": 0.7, "mutant": 0.3, "legal": 0.0})
+    ab, c = 0.7 * 0.8, 0.7 * 0.2 + 0.3
+    assert got["same_4"] == pytest.approx(ab ** 2 + c ** 2, abs=1e-4)
+    assert got["top_form"] == pytest.approx(ab, abs=1e-4) and got["over_30"] == 5 + 1 + 6 and got["under_1"] == 0
+    assert got["slots"] == pytest.approx((5 * ab + c) / 6, abs=1e-4)
+
+
+def test_a_real_pack_with_one_core_everywhere_is_refused(made):
+    """Six Pokemon in most teams (the review: 53% to 89% of all draws) pass every older floor on teams, sixes and forms."""
+    real = copy.deepcopy(made)
+    real["builder"]["pack"]["test"] = False
+    core = U.ids()[:5]
+    for t in real["teams"]:
+        if t["split"] == "train" and t["section"] != "legal" and int(t["id"], 16) % 10:
+            t["forms"] = [*core, next(f for f in t["forms"] if f not in core)]
+    got = pk.floors(real, len(U.ids()))
+    assert any(p.startswith("top train: one form is in ") for p in got) and any("four or more forms in common" in p for p in got)
+    got = pk.floors({**real, "builder": made["builder"]}, len(U.ids()))
+    assert not any("is allowed" in p for p in got), "a test pack is only a stand-in"
 
 
 def test_the_top_section_holds_only_what_the_search_kept(run, made):
@@ -137,7 +234,7 @@ def test_the_top_section_holds_only_what_the_search_kept(run, made):
     best = [t for t in top if t["niche"] is None]
     assert len(best) == 40 and max(Counter(map(six, best)).values()) <= 2
     assert all(t["niche"] in t["forms"] for t in top if t["niche"])
-    fewer = pk.build(run, U, validate, **{**SIZES, "top": 10, "coverage": 2})
+    fewer = pk.build(run, U, validate, **{**SIZES, "coverage": 2})
     assert {t["id"] for t in of(fewer, "top")} < set(kept) and problems(fewer) == []
 
 
@@ -163,13 +260,13 @@ def test_weights_by_hand(monkeypatch):
     teams = [t("a", 1600, ["x", "y"]), t("b", 1500, ["x", "z"]), t("c", 1300, ["w", "z"], niche="w"),
              t("h", 1200, ["x", "w"], "heldout", niche="w"), t("m", None, ["x"], section="mutant"),
              t("n", None, ["x"], section="mutant")]
-    w = pk.weights(teams, 1)
+    w = pk.weights(teams, 1, 1.0)
     # half by Elo: a 2/3, b 1/3 of it. Half over the four forms: x and y to a, z to b, w to c
     assert w["a"] == pytest.approx(0.5 * 2 / 3 + 0.25) and w["b"] == pytest.approx(0.5 / 3 + 0.125)
     assert w["c"] == pytest.approx(0.125)
     assert w["h"] == 1, "a split with no global best team goes by form alone"
     assert w["m"] == w["n"] == 0.5
-    both = pk.weights(teams, 2)
+    both = pk.weights(teams, 2, 1.0)
     assert both["a"] == pytest.approx(1 / 3 + 0.5 * (0.5 + 1) / 4) and both["c"] == pytest.approx(0.5 * (1 + 0.5) / 4)
 
 
@@ -185,6 +282,25 @@ def test_no_six_has_more_than_its_cap():
     got = pk.capped(wide, {i: i for i in wide}, 0.02)
     assert max(got.values()) == pytest.approx(0.02) and sum(got.values()) == pytest.approx(1)
     assert pk.capped({}, {}, 0.02) == {}
+    # one six has everything: the others get what is cut in even parts (this was a division by zero)
+    assert pk.capped({"a": 1.0, "b": 0.0, "c": 0.0}, {i: i for i in "abc"}, 0.1) == pytest.approx({"a": 2 / 3, "b": 1 / 6, "c": 1 / 6})
+    assert pk.capped({"a": 1.0}, {"a": "a"}, 0.1) == {"a": 1.0}
+
+
+def test_no_form_has_more_than_its_cap():
+    six = {i: i for i in "abcd"}
+    forms = {"a": ["x", "y"], "b": ["x"], "c": ["y"], "d": ["z"]}
+    mass = {"a": 0.4, "b": 0.4, "c": 0.1, "d": 0.1}
+    got = pk.capped(mass, six, 1.0, forms, 0.5)
+    assert got == pytest.approx({"a": 0.25, "b": 0.25, "c": 0.25, "d": 0.25}), "x is cut from 0.8 to 0.5, inside in proportion"
+    got = pk.capped(mass, six, 1.0, forms, 0.4)
+    held = Counter()
+    for i, m in got.items():
+        for f in forms[i]:
+            held[f] += m
+    assert max(held.values()) <= 0.4 + 1e-6 and sum(got.values()) == pytest.approx(1)
+    every = {i: ["x"] for i in "abcd"}
+    assert pk.capped(mass, six, 1.0, every, 0.5) == pytest.approx(mass), "nothing can take what is cut"
 
 
 def test_the_summary_counts_what_the_weights_are_worth(made):
@@ -205,7 +321,7 @@ def test_a_narrow_pack_is_refused(made, monkeypatch):
     got = problems(real)
     for group in ("top train", "top heldout", "mutant train", "legal train", "legal heldout"):
         assert any(p.startswith(f"{group}: ") and "effective" in p for p in got), group
-    assert all("effective" in p or "forms, at least" in p or "mean Elo" in p for p in got), "nothing else is wrong with it"
+    assert all("effective" in p or "forms, at least" in p or "mean Elo" in p or "is allowed" in p for p in got), "nothing else is wrong with it"
     far = copy.deepcopy(made)
     for t in of(far, "top", "heldout"):
         t["elo"] -= 500
@@ -453,11 +569,13 @@ def test_the_command_writes_a_checked_pack(tmp_path, capsys, nodes):
     argv = ["pack", "--run", str(run), "--out", str(out), "--mutants", "30", "--legal", "50"]
     assert cli.main(argv) == 1 and "effective" in capsys.readouterr().err and not out.exists(), "too narrow for a real pack"
     assert cli.main([*argv, "--test"]) == 0
-    *groups, said = map(json.loads, capsys.readouterr().out.splitlines())
+    *groups, drawn, near, said = map(json.loads, capsys.readouterr().out.splitlines())
     pack = pk.load(out / "pack.json.gz")
+    assert drawn == {"training_games": pk.games(pack)} and near == {"heldout_top_nearest_train_team": pk.nearest(pack)}
     assert groups == pk.summary(pack) and len(groups) == 5
     asked = pack["builder"]["pack"]
     assert (asked["top"], asked["coverage"], asked["heldout_share"], asked["seed"]) == (20, 3, 0.1, 1), "what the search kept"
+    assert asked["form_cap"] == pk.FORM_CAP == 0.5
     assert pack["name"] == "small" and said["counts"] == pack["counts"]
     assert said["sha256"] == (out / "pack.json.gz.sha256").read_text().split()[0]
     assert (out / "universe.json").read_bytes() == (run / "universe.json").read_bytes()
