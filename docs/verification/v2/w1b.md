@@ -55,7 +55,7 @@ In the same run, 21,308 observations were compared with Showdown's state: hazard
    give `stats: null`, not `{}`. With the player's own partner: copy, average rounded down (attack and special attack; defense and special defense), or swap the Speeds. The request must not put them back.
    Leaving the field, fainting and a change of form do, also for a Pokemon whose stats are null. Power Trick swaps attack and defense, and again when Baton Pass takes it over.
    A change of this kind was tried in a scratch copy and removed all 133.
-2. **Own Counter and Mirror Coat (15 positions, 1 game).** This is the "narrowing" case of `w1.md` (there 4 positions). The fault is not in `protocol_narrowing.js`: the input at the start of the bot's own Counter lacks
+2. **Own Counter and Mirror Coat (15 positions, 1 game).** Very likely also the "narrowing" case of `w1.md` (4 positions in another set of games; that game was not replayed). The fault is not in `protocol_narrowing.js`: the input at the start of the bot's own Counter lacks
    the `counter` volatile, so the calculator expects 0 damage, every bucket is contradicted and the narrowing starts again from nothing.
 3. **A stat drop at -6 (12, 1 game).** `-unboost|X|spd|0` means the move failed. The bot counts it as a hit, so Stomping Tantrum shows half its power the next turn.
 4. **An opponent's Counter once its line is shown (1).** For the rest of that turn training's input has the `counter` volatile (the player knows it by then); the bot's has not.
