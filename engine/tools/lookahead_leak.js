@@ -1,8 +1,9 @@
 'use strict';
 // The look-ahead's leak checks (engine/src/harness/lookahead_leak.js; docs/think-ahead-plan.md, LA2). One JSON line.
 //   node engine/tools/lookahead_leak.js --check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves
-//        |closed-twins|closed-plants|closed-worlds|closed-leaves  [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
+//        |closed-twins|closed-plants|closed-worlds|closed-leaves|worker-twins  [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
 //        [--teams pack|legal] (closed-worlds; default both)  [--kinds item,sheet,...] (closed-twins)
+// worker-twins: twin games in a real worker, `--decisions` is then the number of pairs (harness/lookahead_worker.js).
 // The run- checks compare the complete result of the look-ahead engine (LA3) with a fake model, depths 1 to 3.
 // `plants` runs producers and twins with every planted leak (each must be reported). Needs VESPASIAN_CALC_VERIFY=1 only
 // where the calculator build is not the approved one. Exit code 1 when a check does not hold.
@@ -67,6 +68,9 @@ async function run(a) {
 			r[plant] = {twins: t.different, by: t.differentBy, of: t.decisions, kinds: t.differentKind, hiddenCheck: t.revealedLeaks};
 			if (!t.differentBy.root || !t.differentBy.run) ok = false;
 		}
+	} else if (a.check === 'worker-twins') {
+		r = await require('../src/harness/lookahead_worker').twins({seed: o.seed, pairs: a.decisions || 40, rules: a.rules || 'closed', plant: a.plant || null});
+		ok = !r.different && !r.crashed && r.looked > 0;
 	} else if (a.check === 'closed-worlds') {
 		r = await require('../src/harness/lookahead_closed').worlds({...o, teams: a.teams || null});
 		ok = !r.different && !r.crashes.length && !r.illegalSets;
@@ -76,7 +80,7 @@ async function run(a) {
 	} else if (a.check === 'leaves') {
 		r = leak.leaves(o);
 		ok = !r.different;
-	} else throw new Error('--check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves|closed-twins|closed-plants|closed-worlds|closed-leaves');
+	} else throw new Error('--check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves|closed-twins|closed-plants|closed-worlds|closed-leaves|worker-twins');
 	if (!ok) process.exitCode = 1;
 	return {check: a.check, ok, ...r};
 }

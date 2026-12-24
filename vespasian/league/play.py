@@ -37,7 +37,8 @@
         look_ahead.play, the ones left out have their defaults): that side's turn decisions are looked ahead. The model
         rows this takes join the same forward passes. None, or depth 0 on both sides, is exactly the game without it. The
         result then has "look_ahead": {"A", "B": the blocks, "decisions": turn decisions of these seats, and the counts of
-        vespasian.lookahead.driver.Driver.summary()}. keep: a list that gets every look-ahead's record. on_result(i, r):
+        vespasian.lookahead.driver.Driver.summary()}, and each entry of "games" has "depth" {"A", "B"}. Always: "depth" {"A", "B"},
+        0 for a side that does not look ahead. A side in a closed game needs inputs that play by guesses. keep: a list that gets every look-ahead's record. on_result(i, r):
         called as each game ends, with its index in the schedule and its result.
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
@@ -529,7 +530,11 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                 raise ValueError(f"side {side} is the bot {model!r}: only a model can look ahead")
             if cfg and cfg["opp_model"] == "predict" and model_api.config_of(model).get("predict") is False:
                 raise ValueError(f"side {side}: opp_model 'predict' needs a model with the prediction head")
+            if cfg and "closed" in rules and (inputs is None or inputs[side]["closed"] != "believed"):
+                raise ValueError(f"side {side}: a look-ahead in closed games needs inputs that play them by guesses "
+                                 f"(a model settings file with sheets.closed_facts \"believed\")")
         look = driver.Driver(keep=keep)
+    depth = {s: (look_ahead[s] or {}).get("depth", 0) if look is not None else 0 for s in ("A", "B")}
 
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
@@ -593,9 +598,10 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
-                                        "replays", "logged_seed", "teams_ok", "replay", "rules", "inputs", "tiers") if k in r})
+                                        "replays", "logged_seed", "teams_ok", "replay", "rules", "inputs", "tiers") if k in r}
+                     | ({"depth": depth} if look is not None else {}))
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
-            "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5),
+            "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5), "depth": depth,
             "counter_kind": "5.12", "onepass": rep5, "device": str(device),
             "counter": {**summ, "extra_passes": [list(k) for k in summ["extra_passes"]],
                         "no_pass": [list(k) for k in summ["no_pass"]], "wrong_row": [list(k) for k in summ["wrong_row"]]},

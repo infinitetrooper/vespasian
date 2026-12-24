@@ -28,7 +28,8 @@ info), ("target", idx, p, info) or ("fallback", reason, info). key = (game id, s
     looked(policy, cand, worlds, cfg) -> (candidates kept, probs)      from the table to the policy. Incomplete when fewer than
         two candidates have a complete row. The world with most complete rows sets the candidates; another world counts
         only if it is complete for all of them.
-    Driver.summary() -> counts, reasons and the time of the look-aheads
+    Driver.summary() -> counts, reasons and the time of the look-aheads; by_sheets: {"open" | "closed": {"decisions", "looked"}} for
+        the kinds of games there were
 
 `raw` is the move the raw policy gives at depth 0, drawn before anything is known of the look-ahead. Whatever goes wrong
 (skipped, unsupported, an engine error, too little of the table), that move is played and counted by its reason.
@@ -104,10 +105,10 @@ class Row:
 
 
 class _Game:
-    __slots__ = ("cfg", "mode", "seed", "n")
+    __slots__ = ("cfg", "mode", "seed", "n", "rules")
 
-    def __init__(self, cfg, mode, seed):
-        self.cfg, self.mode, self.seed, self.n = cfg, mode, seed, Counter()
+    def __init__(self, cfg, mode, seed, rules):
+        self.cfg, self.mode, self.seed, self.n, self.rules = cfg, mode, seed, Counter(), rules
 
 
 class _Pending:
@@ -126,6 +127,7 @@ class Driver:
         self.c = Counter(started=0, looked=0, raw=0, lost=0, rows=0, steps=0, stale=0,
                          turns=0, picked=0)             # advice: the learner's turn decisions, those chosen
         self.skipped: Counter = Counter()               # reason -> decisions played from the raw policy
+        self.sheets: dict = {}                          # "open" | "closed" -> {"decisions", "looked"}
         self.errors: list[str] = []                     # the first few, in full
         self.ms: deque = deque(maxlen=100_000)          # worker's wall time of each look-ahead with a table
 
@@ -134,7 +136,7 @@ class Driver:
         if not any(cfg.values()):
             return
         spec["la"] = {s: ({k: c[k] for k in ENGINE_KEYS if k in c} if (c := cfg.get(s)) else None) for s in ("p1", "p2")}
-        self.games[str(spec["g"])] = _Game(cfg, mode, int(spec["seed"]))
+        self.games[str(spec["g"])] = _Game(cfg, mode, int(spec["seed"]), spec.get("rules", "open"))
 
     def close(self, g) -> None:
         if self.games.pop(str(g), None) is None:
@@ -184,6 +186,7 @@ class Driver:
             if not go:
                 return raw
         G.n[s] += 1
+        self.sheets.setdefault(G.rules, {"decisions": 0, "looked": 0})["decisions"] += 1
         frame = self.start(key, cfg, policy, float(value), G.mode, seed=_digest(f"{G.seed}|{s}|{G.n[s]}").hex()[:32],
                            sampling=sampling, raw=raw, w=m["w"], entry=entry if G.mode == "play" else None,
                            then=then if G.mode == "play" else None)
@@ -251,6 +254,8 @@ class Driver:
             out = ("fallback", reason, info)
         else:
             self.c["looked"] += 1
+            if (G := self.games.get(str(m["g"]))) and G.rules in self.sheets:
+                self.sheets[G.rules]["looked"] += 1
             self.ms.append(float(m.get("ms") or 0))
             if p.mode == "advice":
                 prior = p.policy[kept]
@@ -337,6 +342,6 @@ class Driver:
     def summary(self) -> dict:
         ms = np.asarray(self.ms) if self.ms else None
         return {"decisions": self.c["started"] + self.skipped["top_prob"], "looked": self.c["looked"], "raw": self.c["raw"], "lost": self.c["lost"], "skipped": dict(self.skipped),
-                "rows": self.c["rows"], "steps": self.c["steps"], "stale": self.c["stale"], "errors": list(self.errors),
+                "by_sheets": {k: dict(v) for k, v in sorted(self.sheets.items(), reverse=True)}, "rows": self.c["rows"], "steps": self.c["steps"], "stale": self.c["stale"], "errors": list(self.errors),
                 "ms_mean": None if ms is None else float(ms.mean()),
                 "ms_p90": None if ms is None else float(np.percentile(ms, 90))}

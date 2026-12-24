@@ -18,6 +18,9 @@
 //     field: {weather: {by} | null, terrain: {by} | null, pseudo: {<id>: {seq, by}}},
 //     slots: [<name>, ...]                             pending effects of a slot nothing in the input shows (Wish, Future
 //                                                      Sight, Healing Wish ...); the builder refuses them by name
+//     statsMixed: bool                                 Power Split, Guard Split or Speed Swap made the stats of a Pokémon in
+//                                                      play from another's. The player is told no number, so the builder
+//                                                      refuses it (`stats`)
 //   }
 //   MON = {
 //     came: seq,                                       when its ability last started (switch-in, Mega Evolution, a new
@@ -55,6 +58,7 @@ const SIDES = ['p1', 'p2'];
 const PROTECT_LIKE = new Set(['protect', 'endure']); // '-singleturn' names of the stalling moves
 const GUARDS = new Set(['wideguard', 'quickguard', 'craftyshield', 'matblock']);
 const GUARDS_STALL = new Set(['wideguard', 'quickguard']);
+const STAT_MIXES = /^move: (Power Split|Guard Split|Speed Swap)$/;
 const SLOT_EFFECTS = {wish: 'wish', futuresight: 'futuremove', doomdesire: 'futuremove', healingwish: 'healingwish',
 	lunardance: 'lunardance'};
 
@@ -82,7 +86,7 @@ function durationOf(id) {
 
 function newMon(ability) {
 	return {came: 0, pp: {}, used: new Set(), lastMove: '', lastAim: 1, lastAbility: '', status: null, vol: {}, ability, on: false, slot: '',
-		turnsIn: 0, cameTurn: -1};
+		mixed: false, turnsIn: 0, cameTurn: -1};
 }
 
 class Reader {
@@ -147,6 +151,7 @@ class Reader {
 		const m = this.mon(who);
 		m.on = false;
 		m.slot = '';
+		m.mixed = false;
 		const old = {vol: m.vol, who};
 		m.vol = {};
 		m.used = new Set();
@@ -289,6 +294,7 @@ class Reader {
 			const who = this.who(p[2]);
 			const m = this.mon(who);
 			if (!m) break;
+			if (cmd === 'detailschange') m.mixed = false; // (another form: its own stats again)
 			const sp = DEX.species.get(cmd === '-mega' ? this.input.sides[who[0]].mons[who[1]].baseSpeciesId : p[3].split(',')[0]);
 			if (!sp.isMega) break;
 			m.mega = toID(sp.abilities['0']);
@@ -296,6 +302,11 @@ class Reader {
 				m.ability = m.lastAbility = m.mega;
 				m.came = ++this.seq;
 			}
+			break;
+		}
+		case '-formechange': {
+			const m = this.mon(this.who(p[2]));
+			if (m) m.mixed = false;
 			break;
 		}
 		case '-ability': {
@@ -350,7 +361,8 @@ class Reader {
 		const slot = p[2].slice(0, 3);
 		const move = DEX.moves.get(p[3]);
 		const tags = tagsOf(p, 4);
-		const from = tags.from;
+		// (a Round after another's Round: its user's own chosen move, made to come next)
+		const from = move.id === 'round' && tags.from === 'move: Round' ? undefined : tags.from;
 		const own = from === undefined || from === 'lockedmove';
 		this.mover = {who, slot, move: move.id};
 		if (!own) return; // called by another effect: no PP, and it is not the Pokémon's last move
@@ -424,6 +436,11 @@ class Reader {
 		if (!m) return;
 		const id = effectId(p[3]);
 		const tags = tagsOf(p, 4);
+		if (STAT_MIXES.test(p[3])) {
+			const other = this.mon(this.who(tags.of));
+			if (other) m.mixed = other.mixed = true;
+			return;
+		}
 		if (id === 'confusion') {
 			if (m.vol.confusion) m.vol.confusion.hits++;
 			this.acted.add(p[2].slice(0, 3));
@@ -476,7 +493,8 @@ class Reader {
 		}
 		const slots = this.slots.filter(x => x.name !== 'wish' || x.turn >= this.turn - 1)
 			.filter(x => x.name !== 'futuremove' || x.turn >= this.turn - 2).map(x => x.name);
-		return {v: 1, mons, sides: this.sides, field: this.field, slots: [...new Set(slots)].sort()};
+		return {v: 1, mons, sides: this.sides, field: this.field, slots: [...new Set(slots)].sort(),
+			statsMixed: SIDES.some(s => [...this.mons[s].values()].some(m => m.on && m.mixed))};
 	}
 }
 

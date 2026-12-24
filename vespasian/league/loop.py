@@ -649,6 +649,9 @@ class League:
     def _log_games(self, sched, out, *, check, attempt, a, b, purpose) -> None:
         where = f"check {check} {purpose} {a} vs {b}"
         v2 = self.cfg.sheets is not None
+        depth = out.get("depth") or {"A": 0, "B": 0}
+        if any(depth.values()):                     # promotion, yardsticks and rating are defined on the model alone
+            raise LeagueError(f"{where}: a side looked ahead (depth {depth}); the league's own games are played without")
         check_games_against(sched, out["games"], where, self.cfg.rules_of if v2 else None)
         lines = []
         for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
@@ -657,7 +660,7 @@ class League:
                                      "purpose": purpose, "a": a, "b": b, "game": i, "battle_seed": g["battle_seed"],
                                      "team_seed": g["team_seed"], "seat_of": g["seat_of"],
                                      "logged_seed": g["logged_seed"], "teams_ok": g["teams_ok"], "score": sc,
-                                     **({"rules": g["rules"]} if v2 else {})}))
+                                     **({"rules": g["rules"], "depth": depth} if v2 else {})}))
         with open(self.run_dir / "games.jsonl", "a") as fh:
             fh.write("\n".join(lines) + "\n")
 

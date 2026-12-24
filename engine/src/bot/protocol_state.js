@@ -1523,7 +1523,9 @@ class ProtocolState {
 		m.itemKnown = true;
 		m.lostItem = false;
 		m.itemLine = true;
-		// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
+		// setItem runs the new item's Start: a Choice item forgets the move that another Choice item locked in;
+		// a Metronome item adds its volatile (kept as it is when already there)
+		if (CHOICE.has(m.item)) m.volatiles.delete('choicelock');
 		if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
 			m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
 		}

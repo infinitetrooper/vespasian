@@ -95,6 +95,7 @@ def _seat(path, settings: dict) -> tuple:
     return model, {"settings": settings["name"], "settings_sha256": settings_sha, "version": meta["version"],
                    "weights_sha256": sha, "schema_version": meta["schema_version"], "model_config": meta["model_config"],
                    "profile": profile,
+                   "depth": 0,              # look-ahead: none, the match is between the models alone
                    "open_only": bool(getattr(model, "open_only", False)) or settings["sheets"]["closed_share"] == 0}
 
 
@@ -195,7 +196,8 @@ def _chunk(got: dict, pack: dict | None) -> dict:
             row["from_pack"] = all(t and t["split"] == "heldout" for t in mine.values()) and (played is None or all(
                 play.canonical_team(played[row["seat_of"][s]]) == play.canonical_team(t["team"]) for s, t in mine.items()))
     return {"rows": rows, "tainted": got["tainted"], "decisions": got.get("decisions"),
-            "one_pass_share": got.get("one_pass_share"), "device": got.get("device"), "seconds": got.get("seconds", 0)}
+            "one_pass_share": got.get("one_pass_share"), "device": got.get("device"), "seconds": got.get("seconds", 0),
+            "depth": got.get("depth")}
 
 
 def _play(name: str, plan: dict, games: list, sides: dict, player, out: Path, in_flight: int, save, chunks: list, say):
@@ -267,6 +269,8 @@ def _judge(name: str, plan: dict, games: list, chunks: list) -> dict:
         (sum(not r["from_pack"] for _, r in good if name == "pack"), "not with teams of the pack's held-out split"),
     ]
     problems = [f"{n} games {what}" for n, what in counts if n]
+    if any(any((c.get("depth") or {}).values()) for c in chunks):
+        problems.append("a side looked ahead: the benchmark is played without")
     if any(c["one_pass_share"] not in (None, 1) for c in chunks):
         problems.append("some decisions did not come from exactly one pass of the model")
     out = {**_tally(good), "of": len(games), "tainted": tainted, "replayed": sum(bool(r["replays"]) for _, r in good),

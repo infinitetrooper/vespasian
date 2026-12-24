@@ -35,6 +35,7 @@ def check_records(keep, block):
         assert [r["cand"][a] for a in at] == r["kept"] and np.array_equal(p, r["probs"])
 
 
+@pytest.mark.all_workers
 def test_20_pairs_at_depth_1_against_depth_0(model):
     keep, block = [], {"depth": 1}
     r = play.play_games(model, model, schedule.schedule(SEED, "final", 0, 20), max_in_flight=24, pool="top25", record=True,
@@ -47,6 +48,7 @@ def test_20_pairs_at_depth_1_against_depth_0(model):
     check_records(keep, block)
     rep = r["onepass"]                                                    # 5.12f
     assert rep["passed"] and r["one_pass_share"] == 1.0
+    assert r["depth"] == {"A": 1, "B": 0} and look["by_sheets"] == {"open": {"decisions": len(keep), "looked": look["looked"]}}
     assert rep["look_ahead"] == {"asked": len(keep), "looked": look["looked"], "raw": look["raw"], "lost": 0, "rows": look["rows"],
                                  "most_rows": rep["look_ahead"]["most_rows"]}
     assert rep["look_ahead"]["most_rows"] <= 6 * 3 + 1
@@ -93,6 +95,7 @@ def test_a_look_ahead_out_of_time_plays_the_very_game_of_depth_0(model):
     assert games_of(r) == games_of(plain) and r["scores"] == plain["scores"] and r["onepass"]["passed"]
 
 
+@pytest.mark.all_workers                                                 # one game a worker: one worker killed, one game replayed
 def test_a_worker_killed_in_the_middle_of_a_look_ahead(model, monkeypatch):
     from vespasian.lookahead.driver import Driver
 
@@ -106,7 +109,7 @@ def test_a_worker_killed_in_the_middle_of_a_look_ahead(model, monkeypatch):
     monkeypatch.setattr(server.BridgeServer, "start", lambda self: (servers.append(self), start(self))[1])
 
     def kill(self, m, group, at):
-        if m["t"] == "la_eval" and self.c["looked"] == 5 and not killed:
+        if m["t"] == "la_eval" and self.c["looked"] >= 5 and not killed:
             killed.append((m["g"], servers[0].kill_worker(m["w"])))
         return frame(self, m, group, at)
     monkeypatch.setattr(Driver, "frame", kill)

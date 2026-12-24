@@ -15,7 +15,7 @@ looked-ahead policy goes into the ring record as the step's target, which the lo
     log: a file that gets the summary as a JSON line at most once a minute.
 
 summary(): turns (the learner's turn decisions), picked, looked (gave a target), skipped {reason: n} ("top_prob": the policy was
-sure, skip_top_prob), lost, differs (share of targets whose favourite is not the acting policy's), gain (mean looked-ahead win
+sure, skip_top_prob), lost, by_sheets ({"open": {"decisions": picked and asked, "looked"}, "closed": ...}), differs (share of targets whose favourite is not the acting policy's), gain (mean looked-ahead win
 chance of the target minus the acting policy's, both over the candidates), rows (model rows), ms_mean and ms_p90 (the worker's
 time for one, waiting included), errors.
 """
@@ -61,7 +61,7 @@ class Advice:
     def summary(self) -> dict:
         d, n = self.driver.summary(), self.driver.c["looked"]
         return {"depth": self.cfg["depth"], "share": self.cfg["share"], "turns": self.driver.c["turns"],
-                "picked": self.driver.c["picked"], **{k: d[k] for k in ("looked", "skipped", "lost")},
+                "picked": self.driver.c["picked"], **{k: d[k] for k in ("looked", "skipped", "lost", "by_sheets")},
                 "differs": self.differs / n if n else None, "gain": self.gained / n if n else None,
                 **{k: d[k] for k in ("rows", "ms_mean", "ms_p90", "errors")}}
 

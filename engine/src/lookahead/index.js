@@ -8,8 +8,8 @@
 //     table           the seat's own bucket table (its model's input profile, engine/src/calc/odds.js loadTable); default:
 //                     the shipped one. It decides the spreads that are sampled and the facts of every simulated position. The
 //                     calculator holds one table in a process, whatever the number of handles (calc/core/src/hidden.rs): seats
-//                     with different odds need tables that are views of one combined table (the same `text`, its rows
-//                     under other names; docs/v2-plan.md, `loadTables`); a second text is refused here
+//                     with different odds need tables that are views of one combined table (calc/odds.js loadTables); a
+//                     second table is refused here
 //     odds            the profile's set odds (engine/src/belief loadSetOdds): needed for closed sheets, else unused
 //     hideNames       the encoder's switch, as for the game's own decisions
 //     timing          {ms: {}, now = performance.now}: collects the time spent by part (benchmark only)
@@ -116,15 +116,15 @@ function draw(actions, answer, rng) {
 }
 
 // ------------------------------------------------------------------------------------------------ the engine
-const holds = new Map(); // calculator add-on -> the text of the bucket table look-ahead uses it with
+const holds = new Map(); // calculator add-on -> the identity of the bucket table look-ahead uses it with
 const copyOf = x => (x.copy ? x.copy() : clone(x)); // (a closed seat, or an observer)
 function open({calc, encoder, evaluate, table: given = null, odds: setOdds = null, hideNames = false, timing = null}) {
 	for (const [k, x] of Object.entries({calc, encoder, table: given, odds: setOdds, timing})) refuseBattle(x, k);
 	if (typeof evaluate !== 'function') throw new Error('look-ahead: evaluate must be a function');
 	const table = given || odds.loadTable();
 	const held = holds.get(calc.addonPath);
-	if (held !== undefined && held !== table.text) throw new Error('look-ahead: this process\'s calculator holds another bucket table');
-	holds.set(calc.addonPath, table.text);
+	if (held !== undefined && held !== odds.identity(table)) throw new Error('look-ahead: this process\'s calculator holds another bucket table');
+	holds.set(calc.addonPath, odds.identity(table));
 	factdata.attach(calc, table);
 	const clock = !timing ? (_, f) => f() : (part, f) => {
 		const now = timing.now || (() => performance.now());
@@ -157,7 +157,6 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 	function makeWorld(root, c, w) {
 		const s = streams(c.seed, w);
 		if (root.beliefs && !setOdds) return {unsupported: 'closed-sheets:no-odds'};
-		if (root.beliefs && root.beliefs.statsMixed) return {unsupported: 'stats'};
 		return clock('world', () => {
 			let hidden;
 			try {

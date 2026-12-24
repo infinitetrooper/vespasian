@@ -188,6 +188,54 @@ test('timers: PP with Pressure, the last move and its aim, screens and stall, re
 	assert.equal(b.p1.sideConditions.reflect.duration, 6); // Light Clay: 8, two ends of turn gone
 });
 
+/** A game of doubles between Pokémon built to try one rule, past team preview. */
+function duel(p1, p2) {
+	const wall = n => set(['Snorlax', 'Corviknight', 'Milotic'][n], 'Leftovers', ['Thick Fat', 'Pressure', 'Competitive'][n], ['Protect', 'Rest', 'Growth', 'Facade']);
+	const t = table({teams: {p1: [...p1, wall(0), wall(1)], p2: [...p2, wall(1), wall(2)]}});
+	const both = (a, b) => {
+		assert.ok(t.game.choose('p1', a).ok, a);
+		assert.ok(t.game.choose('p2', b).ok, b);
+	};
+	both('team 1234', 'team 1234');
+	return {...t, both};
+}
+
+test('timers: a Round that a partner\'s Round calls forward is its user\'s own move: PP, last move, aim', () => {
+	const singer = n => set(n, '', 'Inner Focus', ['Round', 'Growth']);
+	const foes = [set('Corviknight', '', 'Pressure', ['Roost', 'Growth']), set('Snorlax', '', 'Thick Fat', ['Rest', 'Growth'])];
+	const t = duel([singer('Kangaskhan'), singer('Alakazam')], foes);
+	t.both('move round 1, move round 1', 'move growth, move growth');
+	assert.ok(t.game.battle.log.some(l => /\|Round\|.*\[from\] move: Round/.test(l)));
+	const x = readTimers(t.game.viewLines('p2'), 'p2', t.game.factInput('p2'));
+	for (const k of [0, 1]) {
+		const p = t.game.battle.p1.pokemon.find(q => q.name === ['Kangaskhan', 'Alakazam'][k]);
+		assert.equal(x.mons.p1[k].pp.round, p.moveSlots[0].maxpp - p.moveSlots[0].pp, p.name);
+		assert.equal(x.mons.p1[k].lastMove, 'round');
+		assert.equal(x.mons.p1[k].lastAim, p.lastMoveTargetLoc);
+		assert.deepEqual(x.mons.p1[k].used, ['round']);
+	}
+});
+
+test('stats that Power Split, Guard Split or Speed Swap mixed are refused by name, whoever mixed them', () => {
+	const mixer = n => set(n, '', 'Inner Focus', ['Power Split', 'Speed Swap', 'Guard Split', 'Growth']);
+	const why = (t, side) => {
+		const root = t.root(side);
+		return buildWorld(root, sampleHidden(root, new Rng(1)), 1).unsupported || null;
+	};
+	const pair = [mixer('Alakazam'), set('Garchomp', '', 'Rough Skin', ['Growth', 'Roost'])];
+	for (const move of ['powersplit', 'speedswap', 'guardsplit']) {
+		for (const aim of [1, -2]) { // with an opponent; with the partner
+			const t = duel(pair, [set('Kangaskhan', '', 'Scrappy', ['Growth', 'Rest']), set('Hippowdon', '', 'Sand Force', ['Growth', 'Rest'])]);
+			assert.deepEqual([why(t, 'p1'), why(t, 'p2')], [null, null]);
+			t.both(`move ${move} ${aim}, move growth`, 'move growth, move growth');
+			assert.deepEqual([why(t, 'p1'), why(t, 'p2')], [['stats'], ['stats']], `${move} ${aim}`);
+			t.both('switch 3, move growth', 'switch 3, move growth'); // one of the two still has them, or both have left
+			const left = aim === 1 ? null : ['stats'];
+			assert.deepEqual([why(t, 'p1'), why(t, 'p2')], [left, left], `${move} ${aim}, after the switch`);
+		}
+	}
+});
+
 test('the root text of LA2 builds the same world as the harness\'s own root object', () => {
 	const leak = require('../src/harness/lookahead_leak');
 	const {gameTeams} = require('../src/harness/bot_inputs');

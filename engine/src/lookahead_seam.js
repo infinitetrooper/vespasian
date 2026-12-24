@@ -13,8 +13,11 @@
 //       la.on(m)                a frame `la` or `la_val`
 //       la.hold(st, msg)        a finished game: true when advice is still being worked out; msg is then sent after it
 //       la.drop(st)             a discarded game: nothing more is sent for it
-//       A look-ahead that cannot be made (closed sheets, no calculator) or that fails is reported in `la_done` as
-//       skipped 'unsupported:<what>' or 'error:<message>'; the game is never touched.
+//       Each seat looks ahead with its own input profile (V2, engine/src/profiles.js): its view of the spread odds and, in a
+//       closed game, its set odds. A seat of a closed game that plays by guesses is a BotPlayer (st.seats), and its text
+//       comes from producer 1; one with 'neutral' inputs is 'unsupported:closed'.
+//       A look-ahead that cannot be made or that fails is reported in `la_done` as skipped 'unsupported:<what>' or
+//       'error:<message>'; the game is never touched.
 //       Check LA2.5 (the real battle is untouched) is made from outside: engine/src/harness/lookahead_probe.js.
 //
 // The look-ahead's modules are loaded at the first call, never by requiring this file. Closed-sheet seats are
@@ -55,14 +58,22 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 		st.la = {cfg: la, shadow: {}, read: {p1: 0, p2: 0}, runs: new Set(), held: null};
 	}
 
-	/** The seat's root text. Its shadow reads the view lines that are new since the seat's last look-ahead. */
-	function textOf(st, side) {
+	/** What the seat's inputs are made with: {name, table, odds}; without profiles the process's own table. */
+	function inputsOf(st, side) {
+		const p = st.inputs && st.inputs.of[side];
+		return p ? {name: p.name, table: p.table, odds: p.odds} : {name: null, table: facts.table, odds: null};
+	}
+
+	/** The seat's root text. An open seat's shadow reads the view lines that are new since the seat's last look-ahead. */
+	function textOf(st, side, profile) {
+		const seat = st.seats[side]; // (it stands at this decision: it reads on only once the seat has chosen)
+		if (seat) return root.fromPlayer(seat.bot, seat.request, {refused: st.game._refused[side], profile});
 		const {shadow, read} = st.la;
 		if (!shadow[side]) shadow[side] = newShadow(side);
 		const lines = st.game.viewLines(side, read[side]);
 		read[side] += lines.length;
 		shadow[side].update(lines);
-		return fromGame(st.game, side, st.obs[side], shadow[side], facts.games.get(st.game).narrowing(side));
+		return fromGame(st.game, side, st.obs[side], shadow[side], facts.games.get(st.game).narrowing(side), {profile});
 	}
 
 	/** Rows for the model, each in a frame of its own: Python puts the rows of all games into shared batches. */
@@ -95,9 +106,10 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 		st.la.runs.add(run);
 		try {
 			if (!facts || !encoder) return done({skipped: 'unsupported:no-facts'});
-			if (st.rules !== 'open') return done({skipped: 'unsupported:closed'}); // until V2's believed seats (fromPlayer)
-			const text = textOf(st, m.s);
-			run.search = open({calc, encoder, hideNames: !!st.hidden, evaluate: rows => ask(run, rows)})
+			if (st.rules !== 'open' && !st.seats[m.s]) return done({skipped: 'unsupported:closed'}); // neutral inputs: no guesses
+			const {name, table, odds} = inputsOf(st, m.s);
+			const text = textOf(st, m.s, name);
+			run.search = open({calc, encoder, table, odds, hideNames: !!st.hidden, evaluate: rows => ask(run, rows)})
 				.run(text, {...st.la.cfg[m.s], cand: m.cand, value: m.value, seed: m.seed});
 			run.search.then(done).catch(failed);
 		} catch (e) {

@@ -282,6 +282,16 @@ test('a rampage ends with its confusion, or when it is stopped', () => {
 		[['move outrage, move growth', g], ['default', g], ['default', g]], [/lockedmove/], {seeds: 20, at: ({side, input}) => side === 'p1' && input});
 });
 
+test('a Choice item got in a Trick locks nothing in until the next move, for its user and its target', () => {
+	const g = 'move growth, move growth', locks = [];
+	const at = ({side, input}) => { if (side === 'p1') locks.push(['p1', 'p2'].map(s => (input.sides[s].mons[0].volatiles.find(v => v.id === 'choicelock') || {move: ''}).move)); };
+	same([mon('Gardevoir', 'Synchronize', ['Trick', 'Growth'], 'Choice Scarf'), IDLE],
+		[mon('Kangaskhan', 'Scrappy', ['Growth', 'Protect'], 'Choice Band'), IDLE2],
+		[[g, g], ['switch 3, move growth', g], ['switch 3, move growth', g], ['move trick 1, move growth', g], [g, g]],
+		[/-item\|p1a: Gardevoir\|Choice Band\|\[from\] move: Trick/], {at});
+	assert.deepEqual(locks.slice(-2), [['', 'growth'], ['growth', 'growth']]);
+});
+
 test('Destiny Bond lasts until its user moves again', () => {
 	const g = 'move growth, move growth';
 	same([mon('Mabosstiff', 'Intimidate', ['Destiny Bond', 'Growth']), IDLE], [mon('Kingambit', 'Pressure', ['Growth', 'Taunt']), IDLE2],

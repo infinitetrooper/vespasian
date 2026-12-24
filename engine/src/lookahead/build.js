@@ -156,7 +156,7 @@ function applyMon(ctx, side, k, p, m) {
 	if (m.transformed) throw new Unsupported('transformed');
 	applyForm(ctx, p, m);
 	if (own) {
-		if (m.maxhp !== null && (m.maxhp !== p.maxhp || STATS5.some(s => m.stats[s] !== p.storedStats[s]))) throw new Unsupported('stats');
+		if (m.maxhp !== null && (!m.stats || m.maxhp !== p.maxhp || STATS5.some(s => m.stats[s] !== p.storedStats[s]))) throw new Unsupported('stats');
 		p.hp = m.hp;
 	} else p.hp = m.fainted ? 0 : ctx.hidden.hp[k];
 	p.fainted = m.fainted;
@@ -344,6 +344,7 @@ function build(root, hidden, seed) {
 		if (sd.active.length !== 2 || sd.active.includes(null)) throw new Unsupported('slots');
 	}
 	if (timers.slots.length) throw new Unsupported(`slot:${timers.slots[0]}`);
+	if (timers.statsMixed) throw new Unsupported('stats');
 
 	const battle = newBattle(BUILD_SEED);
 	const at = {p1: new Map(), p2: new Map()};

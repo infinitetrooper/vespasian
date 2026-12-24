@@ -13,7 +13,7 @@
 // Closed sheets by guesses (V2; docs/verification/look-ahead/LA5.md). `beliefs` is null when the player has none (such a
 // decision cannot be looked ahead), else
 //   {sets: [{item, ability, moves}],     the believed set of each opposing entry (world 1)
-//    shown: [{species, item, ability, moves, ruledOut}], gasSeen, statsMixed,      what the lines have shown (null: hidden)
+//    shown: [{species, item, ability, moves, ruledOut}], gasSeen,      what the lines have shown (null: hidden)
 //    reader}                             the player's reader of the lines, which goes on reading in a world
 // and in `input` what is hidden of an opponent stays null, with the reader's `hidden` record: a guess is never written as if
 // it were shown. The opponent-seat observer then has a reader too (shadow.js).
@@ -151,23 +151,10 @@ function fromPlayer(player, request, {refused = [], profile = null, plant = null
 		lines: player.allLines, beliefs: player.beliefs ? beliefsOf(player) : null, plant});
 }
 
-/** Whether a Pokémon in play has stats that Power Split, Guard Split or Speed Swap made from another's: the reader of the
- *  lines keeps its old ones, so no world can be built (`unsupported:stats`). */
-function statsMixed(lines) {
-	const mixed = new Set();
-	for (const l of lines) {
-		const [, cmd, who, what] = l.split('|');
-		if (cmd === '-activate' && /^move: (Power Split|Guard Split|Speed Swap)$/.test(what)) {
-			for (const [slot] of l.matchAll(/p[12][ab](?=: )/g)) mixed.add(slot);
-		} else if (['switch', 'drag', 'replace', 'detailschange', 'faint'].includes(cmd)) mixed.delete(who.slice(0, 3));
-	}
-	return mixed.size > 0;
-}
-
-function beliefsOf({beliefs, state, allLines}) {
+function beliefsOf({beliefs, state}) {
 	const sets = beliefs.now();
 	return {sets: sets.map(b => ({item: b.item, ability: b.ability, moves: b.moves.map(m => m.id)})), shown: sets.map((_, k) => state.shown(k)),
-		gasSeen: state.gasSeen, statsMixed: statsMixed(plainLines(allLines)), reader: readerState(state)};
+		gasSeen: state.gasSeen, reader: readerState(state)};
 }
 
-module.exports = {rootText, fromPlayer, statsMixed, remainingOf, refuseBattle, bySchema, filled};
+module.exports = {rootText, fromPlayer, remainingOf, refuseBattle, bySchema, filled};

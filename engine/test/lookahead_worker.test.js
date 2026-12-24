@@ -4,18 +4,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
-const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn, spawnSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const {Teams} = require('pokemon-showdown');
-const {encode, FrameDecoder} = require('../src/protocol');
+const W = require('../src/harness/lookahead_worker');
 const {teamFromSeed} = require('../src/teamgen');
 
-const FACTS = {mode: 'verify'};
-const CFG = {depth: 1, opp_width: 2, worlds: 1, opp_model: 'seat', max_leaves: 150, budget_ms: 0};
+const {run, model, CFG} = W;
 
 const hasIllusion = t => t.team.some(m => /illusion/i.test(m.ability));
 function game(g, seed, la, more = {}) {
@@ -30,60 +27,6 @@ function game(g, seed, la, more = {}) {
 		record: true, purpose: 'evaluation', ...(la ? {la} : {}), ...rest};
 }
 
-const unit = (b, k) => crypto.createHash('sha256').update(b).update(String(k)).digest().readUInt32BE(0) / 2 ** 32;
-function model(m) { // la_eval -> la_val
-	const top = m.want === 'value' ? null : Array.from({length: Math.min(m.m, m.want === 'predict' ? m.on : m.n)}, (_, i) => [i, Math.log(0.4 / (i + 1))]);
-	return {t: 'la_val', w: m.w, q: m.q, id: m.id, v: m.want === 'policy' || m.want === 'predict' ? null : unit(m.enc, 0), top};
-}
-
-/** Runs one worker over the games. look(m): how many candidates a decide gets (0: act at once). */
-function run(games, {look = () => 0, val = model, onDone = null, advice = false, config = {}, env = {}} = {}) {
-	return new Promise((resolve, reject) => {
-		const frames = [];
-		const server = net.createServer(sock => {
-			const dec = new FrameDecoder();
-			let ended = 0;
-			const send = (...objs) => sock.write(Buffer.concat(objs.map(encode)));
-			const act = (m, a) => ({t: 'act', w: m.w, g: m.g, s: m.s, q: m.q, a});
-			const raw = m => Math.floor(unit(Buffer.from(`${m.g}|${m.s}|${m.rq}`), 1) * m.n);
-			const asked = new Map();
-			sock.on('data', chunk => {
-				for (const m of dec.push(chunk)) {
-					frames.push(m);
-					if (m.t === 'ready') send({t: 'go'}, ...games.map(g => ({t: 'game', ...g})));
-					else if (m.t === 'decide') {
-						const k = look(m);
-						if (!k) send(act(m, raw(m)));
-						else {
-							const cand = Array.from({length: Math.min(k, m.n)}, (_, i) => i);
-							const la = {t: 'la', w: m.w, g: m.g, s: m.s, q: m.q, cand, value: 0.5, seed: `${m.g}|${m.q}`, mode: advice ? 'advice' : 'play'};
-							asked.set(m.q, m);
-							if (advice) send(la, act(m, raw(m)));
-							else send(la);
-						}
-					} else if (m.t === 'la_eval') {
-						const a = val(m);
-						if (a) send(a);
-					} else if (m.t === 'la_done') {
-						if (onDone) onDone(m);
-						if (!advice) send(act(m, m.skipped ? raw(asked.get(m.q)) : 0));
-					} else if (m.t === 'end' && ++ended === games.length) setTimeout(() => send({t: 'stop'}), 50);
-				}
-			});
-			sock.on('error', () => {});
-		});
-		server.listen(0, '127.0.0.1', () => {
-			const cfg = {mode: 'match', worker: 0, gen: 0, host: '127.0.0.1', port: server.address().port, seed: 1, facts: FACTS,
-				encoder: {rules: 'open', purpose: 'evaluation'}, ...config};
-			const child = spawn(process.execPath, [path.resolve(__dirname, '../src/worker.js'), JSON.stringify(cfg)],
-				{stdio: ['ignore', 'ignore', 'pipe'], env: {...process.env, ...env}});
-			let err = '';
-			child.stderr.on('data', d => { err += d; });
-			const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`timeout; stderr: ${err}`)); }, 240000);
-			child.on('exit', () => { clearTimeout(timer); server.close(); resolve({frames, err}); });
-		});
-	});
-}
 const of = (frames, t) => frames.filter(m => m.t === t);
 
 test('games with one seat looking ahead: every look-ahead reports, the battle is untouched, steps are the replay\'s', async () => {
@@ -167,4 +110,80 @@ test('a game discarded in the middle of a look-ahead sends nothing after its end
 	assert.equal(of(frames, 'end')[0].reason, 'lost');
 	assert.ok(of(frames, 'la_eval').length > 0);
 	assert.ok(!frames.slice(frames.findIndex(m => m.t === 'end') + 1).some(m => /^la/.test(m.t)));
+});
+
+// ------------------------------------------------------------------------------------------------ LA7: V2's input profiles
+const moves = (...sides) => m => (m.kind === 'move' && sides.includes(m.s) ? 4 : 0);
+const both = {p1: CFG, p2: CFG};
+const good = frames => assert.deepEqual(of(frames, 'end').map(e => e.reason).filter(r => !['win', 'tie', 'turncap'].includes(r)), []);
+
+test('closed sheets by guesses: both seats look ahead in the worker as a battle-free player with the same lines does', async () => {
+	const games = [W.packGame('k1', 71, {rules: 'closed', la: both}), W.packGame('k2', 72, {rules: 'closed', la: {p1: {...CFG, worlds: 2}, p2: {...CFG, depth: 2}}})];
+	const {frames, err} = await run(games, {look: moves('p1', 'p2'), config: W.withProfiles});
+	good(frames);
+	let looked = 0;
+	for (const e of of(frames, 'end')) {
+		const got = W.results(frames, e.g);
+		const cfg = games.find(g => g.g === e.g).la;
+		for (const s of ['p1', 'p2']) {
+			const mine = got.filter(x => x.s === s);
+			const again = (await W.alone(e.record, mine, {rules: 'closed', inputs: {p1: 'tiny', p2: 'tiny'}, cfg: cfg[s]}));
+			assert.deepEqual(again.map(({result, rows, rq}) => ({result, rows, rq})), mine.map(({result, rows, rq}) => ({result, rows, rq})), err);
+			looked += mine.filter(x => !x.skipped).length;
+			assert.ok(mine.every(x => !x.skipped || /^unsupported:(?!closed$|closed-sheets:no-)/.test(x.skipped)), JSON.stringify(mine.map(x => x.skipped)));
+		}
+	}
+	assert.ok(looked >= 10, `${looked} looked ahead`);
+});
+
+test('open sheets with two input profiles in one game: each seat has its own spreads and facts', async () => {
+	const mix = {p1: 'md-v1', p2: 'tiny'};
+	const game = (g, inputs) => W.packGame(g, 81, {rules: 'open', la: both, inputs});
+	const {frames, err} = await run([game('m#mix', mix), game('m#v1', {p1: 'md-v1', p2: 'md-v1'}), game('m#tiny', {p1: 'tiny', p2: 'tiny'})],
+		{look: moves('p1', 'p2'), advice: true, config: W.withProfiles});
+	good(frames);
+	const got = Object.fromEntries(['mix', 'v1', 'tiny'].map(x => [x, W.results(frames, `m#${x}`)]));
+	const of1 = (x, s) => got[x].filter(r => r.s === s).map(({result, rows}) => ({result, rows}));
+	assert.ok(got.mix.filter(x => !x.skipped).length >= 8, JSON.stringify(got.mix.map(x => x.skipped)));
+	assert.deepEqual(of1('mix', 'p1'), of1('v1', 'p1'), err); // the other seat's inputs change nothing
+	assert.deepEqual(of1('mix', 'p2'), of1('tiny', 'p2'));
+	assert.notDeepEqual(of1('mix', 'p1'), of1('tiny', 'p1'));
+	assert.notDeepEqual(of1('mix', 'p2'), of1('v1', 'p2'));
+	const end = of(frames, 'end').find(e => e.g === 'm#mix');
+	const again = await W.alone(end.record, got.mix, {rules: 'open', inputs: mix, name: 'm'});
+	const flat = list => list.map(({s, rq, result, rows}) => ({s, rq, result, rows})).sort((a, b) => a.rq - b.rq || a.s.localeCompare(b.s));
+	assert.deepEqual(flat(again), flat(got.mix));
+});
+
+test('a closed game with one neutral seat: that seat is unsupported, the other looks ahead', async () => {
+	const {frames} = await run([W.packGame('n', 91, {rules: 'closed', la: both, inputs: {p1: 'md-v1', p2: 'tiny'}})],
+		{look: moves('p1', 'p2'), config: W.withProfiles});
+	good(frames);
+	const got = W.results(frames, 'n');
+	assert.ok(got.filter(x => x.s === 'p1').length && got.filter(x => x.s === 'p1').every(x => x.skipped === 'unsupported:closed'));
+	assert.ok(got.some(x => x.s === 'p2' && !x.skipped), JSON.stringify(got.map(x => x.skipped)));
+});
+
+test('closed sheets, advice: the text is of the position the decision was made in, and the game is the one without advice', async () => {
+	const g = la => W.packGame('a', 71, {rules: 'closed', ...(la && {la})});
+	const {frames} = await run([g(both)], {look: moves('p1', 'p2'), advice: true, config: W.withProfiles});
+	const plain = await run([g(null)], {config: W.withProfiles});
+	const [end] = of(frames, 'end');
+	assert.deepEqual(of(plain.frames, 'end')[0].record.choices, end.record.choices);
+	const blocks = x => of(x.frames, 'decide').map(m => m.enc.toString('base64'));
+	assert.deepEqual(blocks({frames}), blocks(plain), 'the player reads on as without a look-ahead');
+	const got = W.results(frames, 'a');
+	const key = list => list.map(({s, rq, result, rows}) => ({s, rq, result, rows})).sort((a, b) => a.rq - b.rq || a.s.localeCompare(b.s));
+	assert.deepEqual(key(await W.alone(end.record, got, {rules: 'closed', inputs: {p1: 'tiny', p2: 'tiny'}})), key(got));
+	assert.ok(got.filter(x => !x.skipped).length >= 5);
+});
+
+test('the worker sees nothing hidden (small): twin games agree, and a planted guess that knows is caught', async () => {
+	for (const rules of ['closed', 'open']) {
+		const r = await W.twins({pairs: 7, seed: 5, rules});
+		assert.deepEqual([r.different, r.crashed], [0, 0], JSON.stringify(r));
+		assert.ok(r.looked >= 7, JSON.stringify(r));
+	}
+	const p = await W.twins({pairs: 5, seed: 5, plant: 'believedItem'});
+	assert.ok(p.different > 0, JSON.stringify(p));
 });

@@ -131,12 +131,9 @@ test('a guess without a move is refused by name', () => {
 	assert.throws(() => sampleHidden(root, new Rng(1), {table: kit.table}), e => e instanceof HiddenError && e.message === 'closed-sheets:no-moves');
 });
 
-test('stats mixed by a move: no world until the Pokémon concerned have left', async () => {
-	const {statsMixed} = require('../src/lookahead/root');
-	const split = ['|-activate|p1a: X|move: Guard Split|[of] p2b: Y'];
-	assert.ok(!statsMixed([]) && statsMixed(split) && statsMixed([...split, '|switch|p1a: Z|Z, L50|100/100']));
-	assert.ok(!statsMixed([...split, '|switch|p1a: Z|Z, L50|100/100', '|faint|p2b: Y']));
-	const root = {...some[0].root, beliefs: {...some[0].root.beliefs, statsMixed: true}}, text = JSON.stringify(root);
+test('stats mixed by a move: no world (when they are, and for how long: lookahead_build.test.js)', async () => {
+	assert.equal(some[0].root.timers.statsMixed, false);
+	const root = {...some[0].root, timers: {...some[0].root.timers, statsMixed: true}}, text = JSON.stringify(root);
 	assert.equal((await open().run(text, cfgOf(some[0].text))).skipped, 'unsupported:stats');
 });
 
@@ -181,18 +178,27 @@ test('LA2.6 (small): twins of guessed sheets, text and result, and planted leaks
 	}
 });
 
-/** Two tables in one: the rows under `a/` and `b/`, and a view for each (docs/v2-plan.md, `odds.loadTables`). */
-function twoViews(a, b) {
-	const rows = {};
-	for (const [name, t] of Object.entries({a, b})) for (const [row, x] of Object.entries(t.rows)) rows[`${name}/${row}`] = x;
-	const text = JSON.stringify({...a, pool: Object.keys(rows), megas: {}, rows});
-	return Object.entries({a, b}).map(([name, t]) => {
-		const view = {...t, stats_table_sha256: `${name}-${t.stats_table_sha256}`, pool: t.pool.map(x => `${name}/${x}`), rows,
-			megas: Object.fromEntries([...t.pool.map(x => [x, `${name}/${x}`]), ...Object.entries(t.megas).map(([m, x]) => [m, `${name}/${x}`])])};
-		view.poolSet = new Set(view.pool);
-		return Object.defineProperty(view, 'text', {value: text, enumerable: false});
-	});
-}
+test('both attach points go by the content of the table the views share: another reading of the files loads nothing', () => {
+	const {FILES} = require('../src/harness/closed_play');
+	const factdata = require('../src/calc/factdata');
+	let loads = 0;
+	const calc = {...loadCalc(), addonPath: 'a stand-in', loadBuckets: () => { loads++; }, loadFactData: () => { loads++; }};
+	const names = (...x) => calcOdds.loadTables(x.map(([name, file]) => ({name, file})));
+	const v = names(['a', FILES.table], ['b', calcOdds.TABLE_PATH]);
+	assert.equal(calcOdds.identity(v.a), calcOdds.identity(v.b));
+	assert.notEqual(calcOdds.identity(v.a), calcOdds.identity(calcOdds.loadTable()));
+	factdata.attach(calc, v.a);
+	assert.equal(loads, 2);
+	const copy = {...calcOdds.loadTable(FILES.table)}; // (as if the file had been read under another path)
+	Object.defineProperty(copy, 'id', {value: calcOdds.loadTable(FILES.table).id, enumerable: false});
+	for (const t of [v.b, v.a, v.a.shared, {...v.b, shared: v.b.shared}]) factdata.attach(calcOdds.attach(calc, t), t);
+	assert.equal(loads, 2);
+	factdata.attach(calc, calcOdds.loadTable(FILES.table));
+	assert.equal(loads, 4);
+	factdata.attach(calcOdds.attach(calc, copy), copy);
+	assert.equal(loads, 4);
+	assert.deepEqual([calcOdds.rowOf('Garchomp', v.a), calcOdds.rowOf('Garchomp', v.b)], ['a/Garchomp', 'b/Garchomp']); // one species, a row for each view
+});
 
 test('open() takes the seat\'s own bucket table: two seats with two tables in one process, each with its own spreads and facts', () => {
 	assert.throws(() => open({table: calcOdds.loadTable()}), /another bucket table/);
@@ -213,8 +219,9 @@ test('open() takes the seat\'s own bucket table: two seats with two tables in on
 
 /** The child of the test above: seats a (tiny pack's table) and b (the shipped one), alone or as two views, runs interleaved. */
 async function child(which) {
-	const plainTables = {a: kit.table, b: calcOdds.loadTable()};
-	const [a, b] = which === 'ab' ? twoViews(plainTables.a, plainTables.b) : [plainTables.a, plainTables.b];
+	const files = {a: require('../src/harness/closed_play').FILES.table, b: calcOdds.TABLE_PATH};
+	const {a, b} = which === 'ab' ? calcOdds.loadTables(Object.entries(files).map(([name, file]) => ({name, file}))) :
+		{a: calcOdds.loadTable(files.a), b: calcOdds.loadTable(files.b)};
 	const texts = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 	const out = {};
 	await Promise.all(Object.entries({a, b}).filter(([name]) => which.includes(name)).flatMap(([name, table]) => {

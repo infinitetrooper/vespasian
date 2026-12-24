@@ -115,8 +115,7 @@ async function worlds({decisions = 500, seed = 1, perDecision = 3, teams = null,
 				for (let w = 1; w <= perDecision; w++) {
 					const rng = new Rng(derive(seed, r.decisions * 8 + w));
 					let hidden, built;
-					if (root.beliefs.statsMixed) built = {unsupported: ['stats']};
-					else try {
+					try {
 						hidden = sampleHidden(root, rng, {table, odds, world: w});
 						built = buildWorld(root, hidden, r.decisions);
 					} catch (e) {
@@ -226,7 +225,7 @@ async function leaves({decisions = 200, seed = 1, calc = loadCalc(), encoder = l
 					const hidden = truthHidden(g.battle, s);
 					const of = x => x.toLowerCase().replace(/[^a-z0-9]+/g, '');
 					hidden.sets = g.battle[OPP[s]].team.map(t => ({item: of(t.item), ability: of(t.ability), moves: t.moves.map(of)}));
-					const w = root.beliefs.statsMixed ? {unsupported: ['stats']} : buildWorld(root, hidden, g.battle.prng.getSeed());
+					const w = buildWorld(root, hidden, g.battle.prng.getSeed());
 					if (w.unsupported) r.unsupported++;
 					else if (changed(g.battle[OPP[s]], w.battle[OPP[s]])) r.hiddenChange++;
 					else made[s] = {battle: w.battle, remaining: root.remaining, ...seats(root, w.battle, hidden, new Rng(gi), {table, odds})};

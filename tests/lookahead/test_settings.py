@@ -192,3 +192,15 @@ def test_the_settings_and_the_selection_load_no_model_code():
     assert "numpy" in got and "torch" not in got
     assert {m for m in got if m.startswith("vespasian")} == {"vespasian", "vespasian.lookahead",
                                                             "vespasian.lookahead.select"}
+
+
+def test_the_owners_page_names_every_setting_with_its_default():
+    page = (ROOT / "docs/look-ahead.md").read_text()
+    rows = {}
+    for line in page.splitlines():
+        if line.startswith("| `"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            rows[cells[0]] = cells[1].strip("`")
+    want = {f"`{k}`": v for k, v in la.BOTH.items()}
+    want |= {f"`{k}` ({part})": v for part, table in la.PARTS.items() for k, v in table.items() if k not in la.BOTH}
+    assert rows == {k: str(default) for k, (default, _) in want.items()}

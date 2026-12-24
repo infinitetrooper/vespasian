@@ -591,6 +591,7 @@ function startMatchGame(m) {
 		}
 		st.game = new Game({gameId, seed: m.seed >>> 0, teams});
 		if (inputs) {
+			st.inputs = inputs;
 			for (const side of ['p1', 'p2']) {
 				if (!inputs.believed[side]) continue;
 				st.seats[side] = new BelievedSeat({profile: inputs.believed[side], calc: CALC, encoder: ENCODER, game: st.game, side,

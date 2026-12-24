@@ -1052,5 +1052,5 @@ function leaves({decisions = 200, seed = 1, calc = loadCalc(), encoder = loadEnc
 	return r;
 }
 
-module.exports = {producers, twins, shadow, restores, PLANTS, CLOSED_PLANTS, forClosed, checkHidden, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
+module.exports = {producers, twins, shadow, restores, PLANTS, CLOSED_PLANTS, forClosed, nudge, resheet, checkHidden, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
 	fakeModel, runCfg, runCompare, inPlace, jsonCopy, reference, leaves};
