@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import os
 import random
 from pathlib import Path
 
@@ -183,7 +184,11 @@ def play_encoder():
 
 
 def facts_option() -> dict:
-    """The workers' facts, as Phase 5's runs use them: production mode once Phase 3's manifest exists."""
+    """The workers' facts, as Phase 5's runs use them: production mode once Phase 3's manifest exists. For development
+    only, VESPASIAN_CALC_VERIFY=1 asks for verify mode, so a build that is not approved yet can be tried (docs/v2-plan.md,
+    1.12); ops/run.check_settings refuses a real run while the variable is set."""
+    if os.environ.get("VESPASIAN_CALC_VERIFY") == "1":
+        return {"mode": "verify"}
     return {"mode": "production" if (ROOT / "calc" / "manifest.json").exists() else "verify"}
 
 

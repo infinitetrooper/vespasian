@@ -511,6 +511,7 @@ function playStart() {
 
 // ------------------------------------------------------------------ match mode (Phase 2)
 let Observer, structuredOptions, RandomBot, MaxDamageBot, prodSpreads, decideFn, gameShuffle;
+let botCalc = null; // null: the max-damage bot loads its own calculator (bots/maxdamage.js botCalculator)
 const matchQueue = []; // game frames that arrived before 'go'
 
 function setupMatch() {
@@ -528,6 +529,10 @@ function setupMatch() {
 	if (COUNT_STEPS) {
 		STEPS = require('./stepcount');
 		STEPS.install(); // before any battle exists
+	}
+	// development only (vespasian/league/model_api.py, facts_option): the max-damage bot gets the verify-mode calculator too
+	if (process.env.VESPASIAN_CALC_VERIFY === '1') {
+		botCalc = require('./harness/bot_calc').forBots(!(CALC && CALC.mode === 'verify'), CALC);
 	}
 	prodSpreads = require('./spreads').spreads;
 	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
@@ -560,7 +565,8 @@ function startMatchGame(m) {
 		const seeds = m.botSeeds || {};
 		for (const s of ['p1', 'p2']) {
 			if (players[s] === 'random') st.bots[s] = new RandomBot({seed: (seeds[s] >>> 0) || 0});
-			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads});
+			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads,
+				calc: botCalc});
 			else st.obs[s] = ENCODER ? new Observer4(s, {rules: st.rules}) : new Observer(s);
 		}
 		st.game = new Game({gameId, seed: m.seed >>> 0, teams});

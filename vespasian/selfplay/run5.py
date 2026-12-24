@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import math
 import multiprocessing as mp
+import os
 import re
 import threading
 import time
@@ -521,6 +522,8 @@ def _device() -> str:
 
 
 def _facts_option() -> dict:
+    if os.environ.get("VESPASIAN_CALC_VERIFY") == "1":   # development only (vespasian/league/model_api.py, facts_option)
+        return {"mode": "verify"}
     return {"mode": "production" if MANIFEST.exists() else "verify"}
 
 

@@ -245,11 +245,16 @@ def check_settings(cfg: dict, root=ROOT) -> None:
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
         and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
-      - a development configuration may leave the build hashes null; set, they must be the live ones."""
+      - a development configuration may leave the build hashes null; set, they must be the live ones;
+      - a real configuration is refused while VESPASIAN_CALC_VERIFY is set (the development switch that loads the
+        calculator in verify mode, model_api.facts_option)."""
     from vespasian.league import model_api
     from vespasian.ops import runcfg
     from vespasian.train import ppo as _ppo
 
+    if not cfg.get("dev") and os.environ.get("VESPASIAN_CALC_VERIFY"):
+        raise Refused("VESPASIAN_CALC_VERIFY is set: it lets development runs load a calculator build that is not "
+                      "approved; a real run never does. Unset it")
     p = cfg.get("ppo") or {}
     for key, want in (("clip", _ppo.CLIP), ("discount", 1), ("opp_pred_weight", _ppo.PRED_WEIGHT)):
         if p.get(key) != want:
