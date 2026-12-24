@@ -32,6 +32,8 @@ What is faster (none of it changes a number the reference computes, except where
   - PLAN_AHEAD (on): all of an update's minibatches get these lists before the first step (plans_ahead) and they reach the
     device in one copy, so no copy makes the CPU wait for the GPU between two steps. The same lists
     (tests/phase5/test_plan_ahead5.py).
+  - DEFER_STATS (on): a minibatch's statistics stay on the device as one row; the rows are read once, with the finite
+    check of the weights, and added up on the CPU: the same float32 sums in the same order.
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -65,6 +67,7 @@ def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
 
 # Switch (module level, as every one here: the trainer takes no setting the reference does not take)
 PLAN_AHEAD = True
+DEFER_STATS = True
 
 
 def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
@@ -84,6 +87,19 @@ def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
     lists = [v for p in plans for v in p.values()]
     cut = iter(torch.cat(lists).to(dev).split([v.shape[0] for v in lists]))
     return [{k: next(cut).clone() for k in p} for p in plans]
+
+
+def _add_up(rows: torch.Tensor) -> tuple[list, float, list]:
+    """The sums the trainer keeps when it adds up on the device, from the minibatches' rows [M, 10] (total loss, pg, vl, pr,
+    ent, correct, nlab, kl, clip, gnorm) read to the CPU: the nine statistics, how many minibatches had a non-finite loss or
+    gradient, and correct and nlab over the first pass. float32, one row after the other, as there."""
+    acc, first = torch.zeros(9, dtype=torch.float32), torch.zeros(2, dtype=torch.float32)
+    for i, r in enumerate(rows):
+        acc += r[1:]
+        if i < len(rows) // PPO_PASSES:
+            first += r[5:7]
+    bad = (~torch.isfinite(rows[:, 0]) | ~torch.isfinite(rows[:, 9])).sum().float()
+    return acc.tolist(), float(bad), first.tolist()
 
 
 def _cpu_move_rows(batch):
@@ -188,6 +204,7 @@ class FastPPOTrainer(PPOTrainer):
         acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
         first = torch.zeros(2, dtype=torch.float32, device=dev)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
+        rows = []            # DEFER_STATS: one row per minibatch instead of the three sums
         minibatches = 0
         for pass_no in range(PPO_PASSES):
             perm = perms[pass_no]
@@ -208,17 +225,26 @@ class FastPPOTrainer(PPOTrainer):
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
                 total.backward()
                 gnorm = _clip_grad_norm(self.params, MAX_GRAD_NORM)
-                bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
                 self.opt.step()
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts
-                acc += torch.stack([pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab,
-                                    kl, clip, gnorm.detach().float()]).float()
-                if pass_no == 0:
-                    first += torch.stack([correct, nlab]).float()
+                stats = [pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab, kl, clip,
+                         gnorm.detach().float()]
+                if DEFER_STATS:
+                    rows.append(torch.stack([total.detach().float(), *stats]).float())
+                else:
+                    bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
+                    acc += torch.stack(stats).float()
+                    if pass_no == 0:
+                        first += torch.stack([correct, nlab]).float()
                 minibatches += 1
         with torch.no_grad():
             params_ok = torch.isfinite(torch.cat([p.detach().reshape(-1) for p in self.params])).all()
-        vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()   # one sync
+        if DEFER_STATS:
+            got = torch.cat([*rows, params_ok.float().reshape(1)]).cpu()                                 # one sync
+            sums, n_bad, sums_first = _add_up(got[:-1].reshape(minibatches, -1))
+            vals = [*sums, n_bad, float(got[-1]), *sums_first]
+        else:
+            vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()        # one sync
         nonfinite = int(round(vals[9]))
         if vals[10] < 1.0 and nonfinite == 0:
             nonfinite = 1

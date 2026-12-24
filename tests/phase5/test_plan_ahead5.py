@@ -190,5 +190,97 @@ def test_nothing_is_copied_to_the_device_between_the_first_and_the_last_forward(
         assert len(lists) == (0 if on else 6 * 7), on
 
 
-def test_the_switch_is_on():
-    assert ppo5.PLAN_AHEAD is True
+# ------------------------------------------------------------------------------------------------ statistics (DEFER_STATS)
+@pytest.mark.parametrize("amp", [False, True])
+def test_statistics_read_once_at_the_end_are_the_same(tbatch, monkeypatch, amp):
+    b = _repeat(tbatch, 200, 6)
+    off = _train(b, monkeypatch, DEFER_STATS=False, amp=amp, updates=3)
+    on = _train(b, monkeypatch, DEFER_STATS=True, amp=amp, updates=3)
+    assert not any(s["skipped"] for s in off[1])
+    assert any(s["pred_acc_first_pass"] != s["pred_acc"] for s in off[1])             # the first pass's sums are its own
+    same_training(off, on)
+
+
+@pytest.mark.parametrize("row", [0, 77, 199])
+def test_a_nan_is_counted_skipped_and_undone_the_same(tbatch, monkeypatch, row):
+    """A NaN return in one row: that row's minibatch comes at another place of each pass, and every one after it is NaN too
+    (the weights are). The middle update is skipped and undone; the next one trains."""
+    b = _repeat(tbatch, 200, 7)
+    off = _train(b, monkeypatch, DEFER_STATS=False, updates=3, nan_at=(1, row))
+    on = _train(b, monkeypatch, DEFER_STATS=True, updates=3, nan_at=(1, row))
+    assert [s["skipped"] for s in on[1]] == [False, True, False] and on[1][1]["nonfinite"] >= 5
+    same_training(off, on)
+
+
+def test_a_nan_first_seen_at_minibatch_k(tbatch, monkeypatch):
+    """The gradient of one minibatch is poisoned: the count of non-finite minibatches says at which one it was."""
+    b = _repeat(tbatch, 200, 8)                                   # 5 minibatches a pass, 10 in all
+    for k in (0, 4, 5, 9):                                        # the ends of both passes
+        got = []
+        for on in (False, True):
+            real, n = ppo5._clip_grad_norm, []
+
+            def clip(params, max_norm):
+                n.append(1)
+                if len(n) == k + 1:
+                    params[0].grad[0] = float("inf")
+                return real(params, max_norm)
+
+            with monkeypatch.context() as c:
+                c.setattr(ppo5, "_clip_grad_norm", clip)
+                got.append(_train(b, monkeypatch, DEFER_STATS=on, updates=1))
+        assert got[1][1][0]["nonfinite"] == 10 - k and got[1][1][0]["skipped"]
+        same_training(*got)
+
+
+def test_weights_gone_bad_without_a_bad_loss_are_seen(tbatch, monkeypatch):
+    """The last step may break a weight after every loss and norm was finite: the finite check of the weights counts it."""
+    b = _repeat(tbatch, 100, 9)
+    got = []
+    for on in (False, True):
+        real, n = torch.optim.Adam.step, []
+
+        def step(self, *a, **kw):
+            real(self, *a, **kw)
+            n.append(1)
+            if len(n) == 6:
+                with torch.no_grad():
+                    self.param_groups[0]["params"][0][0] = float("nan")
+
+        with monkeypatch.context() as c:
+            c.setattr(torch.optim.Adam, "step", step)
+            got.append(_train(b, monkeypatch, DEFER_STATS=on, updates=1))
+    assert got[1][1][0]["nonfinite"] == 1 and got[1][1][0]["skipped"]
+    same_training(*got)
+
+
+def test_the_statistics_are_read_with_one_sync(tbatch, monkeypatch):
+    """Nothing is read back before the last optimiser step."""
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    reads, steps = [], []
+
+    class Reads(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func.overloadpacket.__name__ in ("_local_scalar_dense", "item"):
+                reads.append(len(steps))
+            return func(*args, **(kwargs or {}))
+
+    real = torch.optim.Adam.step
+    monkeypatch.setattr(torch.optim.Adam, "step", lambda self: steps.append(1) or _off(real, self))
+
+    def _off(f, self):                    # Adam reads its own step counts, which live on the CPU
+        with torch.utils._python_dispatch._disable_current_modes():
+            return f(self)
+
+    b = _repeat(tbatch, 100, 10)
+    monkeypatch.setattr(ppo5, "MINIBATCH", 48)
+    m = model_api.build(model_api.tiny_config(), seed=5)
+    tr = ppo5.FastPPOTrainer(m, ppo.PPOConfig(batch_size=100), seed=9)
+    with Reads():
+        tr.update(_rollout(b, SEED + 40))
+    assert len(steps) == 6 and all(at in (0, 6) for at in reads)
+
+
+def test_the_switches_are_on():
+    assert ppo5.PLAN_AHEAD is True and ppo5.DEFER_STATS is True
