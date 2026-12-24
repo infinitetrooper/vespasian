@@ -81,6 +81,16 @@ Write its fingerprint into the settings. From here on, a search, a pack or a run
 .venv/bin/python -m vespasian.models stamp models/md-v2.json --judge $JUDGE
 ```
 
+Name it as the benchmark's opponent too, and commit both:
+
+```sh
+.venv/bin/python -m vespasian.league.benchmark --pin-opponent --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json
+git add models/md-v2.json
+git commit -m "MD V2: its judge and its benchmark opponent, by their weights"
+```
+
+The benchmark can only pass against exactly this version, and the command refuses to replace it later.
+
 - **"schema_version", "dictionary" or "description" in an error:** the file was not made with V1's inputs. Check the path. Do not go on with another file.
 - The model file does not belong in the repository. Git ignores `.cache/`.
 
@@ -239,7 +249,7 @@ git commit -m "MD V2: the final run configuration"
 ```
 
 The dry run must say `valid`. It starts nothing. The last command makes `runs/md-v2` and copies the committed code into it, so you can change the project
-folder afterwards. Now choose the benchmark's seed (step 10) and commit it, long before there is a result to be tempted by.
+folder afterwards.
 
 | It says | Do |
 | --- | --- |
@@ -262,28 +272,37 @@ It goes on from the last save, at most about 10 minutes back, with the same team
 - **After a crash** the supervisor starts the run again by itself. After 5 crashes in 10 minutes it stops and writes an alert.
 - **A stop on purpose** (plateau, full disk, a safety check) is never restarted by itself. Read the alert first.
 - **A "plateau" stop is the normal end:** 12 gate checks in a row without a new best version.
-- **`slice:open` or `slice:closed` in a failed check:** the version beat the best one overall, but lost with that kind of sheets. Nothing to do. If it happens in every
-  check, V2 learns one kind at the cost of the other.
+- **`slice:open` or `slice:closed` in a failed check:** the version beat the best one overall, but had less than 45% with that kind of sheets. It does
+  not count towards the 12 misses. If it happens in every check, V2 learns one kind at the cost of the other, and the run will not stop by itself: stop
+  it and decide.
+- **A `crash_loop` alert that says "an evaluation game could not be played":** one game failed 4 times. Do not start the run again, it would stop at the
+  same game. The alert names the game's record. Keep that file: the fix needs it.
 
 ## 10. The benchmark
 
 **Decides:** whether V2 is published. It needs at least 550 of 1,000 points against the final V1: open sheets, V1's own teams, none used in V2's training.
 
-**Choose the seed once, before the match, and commit it.** One seed, one match. Playing again with other seeds until one passes is not a test.
+**First: does V1 still play as it did?** V2's code reads some positions more correctly than the code V1 learned with. This compares V1's choices in 5,000
+positions.
 
 ```sh
-.venv/bin/python -c "import secrets; print(secrets.randbelow(2**31))" > docs/release/md-v2-benchmark-seed.txt
-git add docs/release/md-v2-benchmark-seed.txt
-git commit -m "MD V2: the benchmark's seed, chosen before the match"
+.venv/bin/python -m vespasian.league.choices --version-file $JUDGE --old runs/final/code --out runs/benchmark/md-v1-choices.json
 ```
 
-When V2's run has ended, take the best version's number for `M`, make sure `git status` shows no changes, and play the match:
+- **`WITHIN THE LIMIT`** (exit code 0): go on.
+- **`ABOVE THE LIMIT`** (exit code 1): V1 would choose something else in more than 1 of 100 decisions. Decide before the match whether it is still a fair
+  opponent, and write the number and the decision down.
+- **`refused`** (exit code 2): it names the reason. Play nothing before it works.
+
+**Nobody chooses the games.** The match's seed is worked out from the two models. Play it once, when the run has ended, with the run's best version. Another
+version is another try, and the report lists the earlier ones. Give each version its own folder in `runs/benchmark`, and keep them all.
+
+Take the best version's number for `M`, make sure `git status` shows no changes, and play the match:
 
 ```sh
 MODEL=runs/md-v2/versions/VM.pt
-SEED=$(cat docs/release/md-v2-benchmark-seed.txt)
-.venv/bin/python -m vespasian.league.benchmark --model $MODEL --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json --seed $SEED --out runs/benchmark/md-v2-vs-md-v1 --also pack
-.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-vs-md-v1
+.venv/bin/python -m vespasian.league.benchmark --model $MODEL --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json --out runs/benchmark/md-v2-VM --also pack
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-VM
 ```
 
 If it stops, the same command goes on where it was. `--also pack` plays a second match on V2's own held-out teams. It helps to understand a result and decides nothing.
@@ -292,13 +311,13 @@ If it stops, the same command goes on where it was. `--also pack` plays a second
 | --- | --- | --- |
 | PASS | 0 | publish (step 11) |
 | FAIL | 1 | do not publish. Write the score down. The second match shows whether V2 is weak, or only weak on V1's teams |
-| refused | 2 | nothing was played or changed. Read the reason: another file, another seed, other code |
+| refused | 2 | nothing was played or changed. Read the reason: another file, other code |
 | NOT VALID | 3 | do not publish, whatever the score. Every reason is listed. Find the cause before you plan another match, and record both |
 
 ## 11. Publish, only after a PASS
 
 ```sh
-.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-vs-md-v1 && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-VM && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
 ```
 
 The export runs only when the check says PASS. Then follow [release/mac-checklist.md](release/mac-checklist.md) from its step 7 with this file: play it, fill in a model card like
@@ -317,7 +336,6 @@ small training run and a benchmark against a stand-in V2.
 | `models/md-v3.json` | a copy of `models/md-v2.json` with the changes below |
 | `data/packs/md-v3/` | the new pack and its odds, made by steps 2 to 5 with V2's best version as `$JUDGE` |
 | `config/md-v3-run-config.json` and its hash file | written by `launch --finalize` |
-| `docs/release/md-v3-benchmark-seed.txt` | the new seed |
 
 **In the settings file:**
 
@@ -330,6 +348,8 @@ small training run and a benchmark against a stand-in V2.
 | `builder.judge_pool` | `all`, because V2 knows every Pokémon |
 | `builder.judge_sheets` | `open` as for V2, or `closed` to rate teams as they are played with hidden sheets |
 | `benchmark.opponent`, `benchmark.teams` | `md-v2`, `pack:data/packs/md-v2/pack.json.gz` (the opponent's own teams) |
+| `benchmark.opponent_weights_sha256` | `null`; step 2's `--pin-opponent` fills it |
+| `benchmark.sheets` | `open`, `closed` or `mixed` |
 | `start_from` | `null` for random weights, or V2's best version file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
