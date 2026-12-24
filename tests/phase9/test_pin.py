@@ -216,7 +216,7 @@ def test_any_command_can_be_run_from_the_copy(project):
 
 # ---- the bot
 def test_play_hands_a_pinned_leagues_versions_to_its_copy(project, monkeypatch, tmp_path):
-    from vespasian.bot import __main__ as bot
+    from showdown_live import cli as bot
     from vespasian.ops import pin
 
     rd = _pin(project)

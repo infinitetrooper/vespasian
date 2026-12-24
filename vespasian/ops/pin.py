@@ -9,7 +9,7 @@ worktree: it needs no branch, and it is deleted with the run folder.
     RUN_DIR/pin.json   {"format", "commit", "project_root", "created", "tree_sha256", "earlier": [the pins before it]}
 
     hand_over(run_dir, module, argv, verify=False) -> Path(run_dir)
-        the first step of the commands that take a run folder (supervisor, run, status, the bot). In a run without a
+        the first step of the commands that take a run folder (supervisor, run, status). In a run without a
         pin, or already inside the copy, it returns. Otherwise this process becomes the same command started from the
         copy (exec: same pid, same output files). PinError when the copy is missing or, with verify, was changed
     create(root, run_dir)      makes the copy and the record; PinError (nothing left behind) when tracked files have
@@ -21,6 +21,9 @@ worktree: it needs no branch, and it is deleted with the run folder.
 
     python -m vespasian.ops.pin update RUN_DIR
     python -m vespasian.ops.pin exec RUN_DIR MODULE [ARGS...]     any command, run with the run's own code
+
+The Showdown bot (showdown-live) is not one of these commands: it plays a run's versions with the project folder's code,
+and the version store refuses a version made for other model inputs.
 
 Not pinned: the Python and Node programs themselves (the copy names the exact Python file, but does not hold it), so
 neither is to be removed while a run is going. This module imports only the standard library: it must start even when
@@ -46,7 +49,7 @@ RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
 ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
-RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
+RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run")
 
 _LOAD_ADDONS_JS = """
 const root = process.argv[1];

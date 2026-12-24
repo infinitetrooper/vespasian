@@ -50,13 +50,13 @@ _COMPILED = {c: [re.compile(p) for p in ps] for c, ps in CATEGORIES.items()}
 
 # Reviewed 2026-12-20 (hunt finding on 7.5b): Showdown chat words in Phase 8's bot, not the macOS `say` program.
 REVIEWED = {
-    ("vespasian/bot/__main__.py", 'lv.add_argument("--chat-win-chance", action="store_true", help="say \'I think I win X%%\' (off by default)")'):
+    ("showdown-live/showdown_live/cli.py", 'lv.add_argument("--chat-win-chance", action="store_true", help="say \'I think I win X%%\' (off by default)")'):
         "argparse help text (prose): the bot's opt-in Showdown chat line; nothing is spoken or shown on the Mac",
-    ("vespasian/bot/leaks.py", 'CHAT_COMMANDS = {"msg", "pm", "w", "whisper", "tell", "r", "reply", "me", "mee", "say", "msgroom", "wall", "announce",'):
+    ("showdown-live/showdown_live/leaks.py", 'CHAT_COMMANDS = {"msg", "pm", "w", "whisper", "tell", "r", "reply", "me", "mee", "say", "msgroom", "wall", "announce",'):
         "the names of Showdown chat commands the leak filter screens in the bot's outgoing messages (data)",
 }
 
-SCOPE = ("vespasian", "engine/src", "engine/tools", "calc/*/src", "encoder", "tools")
+SCOPE = ("vespasian", "engine/src", "engine/tools", "showdown-live", "calc/*/src", "encoder", "tools")
 SKIP_DIRS = {"node_modules", ".venv", "venv", "runs", ".cache", "target", "__pycache__", ".git", "tests", "dist"}
 EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".ts", ".rs", ".sh", ".zsh", ".bash", ".plist", ".toml"}
 SELF = "vespasian/ops/codesearch.py"

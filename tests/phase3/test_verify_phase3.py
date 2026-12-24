@@ -184,7 +184,7 @@ def test_reg_leaves_exactly_the_3_8_tests_to_3_8():
     src = (phase3.ROOT / "engine/test/calc_bot.test.js").read_text()
     assert len(re.findall(r"\btest\(", src)) == len(listed)  # every test of that file is a 3.8 test, and listed
     # no test of any other file is caught by the pattern
-    for f in (phase3.ROOT / "engine/test").rglob("*.js"):
+    for f in [*(phase3.ROOT / "engine/test").rglob("*.js"), *(phase3.ROOT / "showdown-live/tests").glob("*.js")]:
         if f.name != "calc_bot.test.js":
             assert not re.search(r"\btest\(\s*['\"`]3\.8 ", f.read_text(errors="replace")), f
 
@@ -198,11 +198,11 @@ def test_reg_passes_the_skip_pattern_and_verify_fast_does_not(monkeypatch):
 
     monkeypatch.setattr(fast.subprocess, "run", lambda argv, **k: seen.append(list(argv)) or P())
     fast.run(None)
-    assert ["node", "--test", "engine/test"] in seen and not any("--test-skip-pattern" in " ".join(a) for a in seen)
+    assert ["node", "--test", "engine/test", "showdown-live/tests"] in seen and not any("--test-skip-pattern" in " ".join(a) for a in seen)
     seen.clear()
     r = fast.run(None, node_skip=phase3.BOT_TEST_PATTERN)
     node = [a for a in seen if a[0] == "node"]
-    assert node == [["node", "--test", "--test-skip-pattern=^3\\.8 ", "engine/test"]] and r["node_skip"] == "^3\\.8 "
+    assert node == [["node", "--test", "--test-skip-pattern=^3\\.8 ", "engine/test", "showdown-live/tests"]] and r["node_skip"] == "^3\\.8 "
     suites = [a for a in seen if a[0] in ("node", "cargo") or a[0] == fast.sys.executable]  # not envlog's pmset
     assert suites == [list(argv) if name != "node" else node[0] for name, _, argv in fast.SUITES]  # others unchanged
 
