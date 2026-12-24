@@ -8,7 +8,6 @@ import pytest
 
 # Fixed seeds (named so a scan of the fast tests finds them)
 SEED_MODEL_FILE = 101001
-SEED_LOCAL_GAME = 101002
 
 
 @pytest.fixture(scope="session")

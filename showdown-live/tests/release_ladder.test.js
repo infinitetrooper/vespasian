@@ -872,3 +872,19 @@ test('a game taken up again after a new login gets a folder of its own; the firs
 	const line = JSON.parse(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8'));
 	assert.deepEqual([line.room, line.folder], [room(7), `${room(7)}-r2`]);
 });
+
+test('a game taken up again: the sheets are what its log says, and the late /acceptopenteamsheets is no refused choice', async t => {
+	for (const [log, sheets] of [['|showteam|p2|x\n', 'open'], ['', 'closed']]) {
+		const {c, srv, sent, room} = setup(t);
+		srv.login();
+		c.handle(`>${room(7)}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|foe|1|\n|rated|\n|clearpoke\n|teampreview|4\n` +
+			`|uhtml|otsrequest|<button>Accept</button>\n${log}|start\n|turn|3`);
+		assert.equal(c.games.get(room(7)).sheets, sheets);
+		c.handle(`>${room(7)}\n|request|${JSON.stringify({active: [{moves: []}, {moves: []}], side: {id: 'p1', pokemon: []}, rqid: 9})}`);
+		await wait();
+		c.handle(`>${room(7)}\n|error|You cannot agree to open team sheets after Team Preview.`);
+		await wait(350);
+		assert.equal(sent.filter(x => x.includes('/choose')).length, 1, 'chose again');
+		assert.equal(c.stats.invalid, 0);
+	}
+});

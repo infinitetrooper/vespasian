@@ -1,31 +1,19 @@
-"""Local mode, one command up and down (written before the code; docs/verification/phase-8.md, Part B; checks 8.0a,
-8.1a, 8.1b, 8.7).
-
-    python -m vespasian.bot play [--model latest|v0|golden|N] [--league DIR] [--team FILE] [--seed N]
-                                 [--runtime DIR] [--games-dir DIR] [--calc-mode production|verify] [--no-page] [--top]
-        starts the pinned server (127.0.0.1, a free port, no login security), the page server and the bot (name
-        "Vespasian"; the model on the CPU in this process), prints "Open http://127.0.0.1:<port>/ in your browser",
-        writes <runtime>/session.json {"pids", "server_port", "page_port", "brain_port", "url", "bot", "model",
-        "server_commit", "client_commit"} and runs until Ctrl-C or `stop`
-    python -m vespasian.bot stop [--runtime DIR]        stops that session; exit 0
-    livetest.session.LocalSession(runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
-        calc_mode="production", page=True, chat=True, mode="trimmed")
-        .start(timeout=60) -> info (the session.json content); .bot_online() -> bool; .stop() -> {"left": [pid]};
-        .pids() -> every process it started (itself excluded)
-Each test checks only the processes its own session started.
+"""`python showdown-live start`, up and down, against the pinned server and the login stub on this computer; and the
+session and server the other tests and `verify phase-8` use (docs/verification/phase-8.md, Part B; checks 8.0a, 8.1a,
+8.1b, 8.7). Each test checks only the processes it started itself.
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
+
+from livetest.session import LoginStub, descendants, make_home, probe_online, start_command, start_server
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED_SESSION = 81003
@@ -52,48 +40,11 @@ def wait_gone(pids, timeout=20):
     return [p for p in pids if alive(p)]
 
 
-def play(runtime, *extra):
-    return subprocess.Popen([sys.executable, "-m", "vespasian.bot", "play", "--model", "v0", "--seed",
-                             str(SEED_SESSION), "--runtime", str(runtime), "--calc-mode", "verify", *extra],
-                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            start_new_session=True)
-
-
-def wait_session(runtime, proc, timeout=60):
-    end = time.time() + timeout
-    f = Path(runtime) / "session.json"
-    while time.time() < end:
-        if f.exists():
-            try:
-                return json.loads(f.read_text())
-            except json.JSONDecodeError:
-                pass
-        assert proc.poll() is None, proc.stderr.read()
-        time.sleep(0.2)
-    raise AssertionError("no session.json within 60 s")
-
-
-def _descendants(pid):
-    """Every live process below pid, found by parent id (children in their own sessions included)."""
-    rows = subprocess.run(["ps", "-Ao", "pid=,ppid="], capture_output=True, text=True).stdout.split("\n")
-    kids = {}
-    for row in rows:
-        parts = row.split()
-        if len(parts) == 2:
-            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
-    out, todo = [], [pid]
-    while todo:
-        for c in kids.get(todo.pop(), []):
-            out.append(c)
-            todo.append(c)
-    return out
-
-
 def _cleanup(proc, pids):
     """Only ever the processes this test started: the session, its descendants and the pids it reported. The
     descendants are read before the session is stopped, because its children run in their own sessions and are
     re-parented once it is gone."""
-    for p in [*_descendants(proc.pid), proc.pid, *pids]:
+    for p in [*descendants(proc.pid), proc.pid, *pids]:
         if alive(p):
             try:
                 os.kill(p, signal.SIGKILL)
@@ -102,7 +53,7 @@ def _cleanup(proc, pids):
 
 
 def test_cleanup_reaches_children_in_their_own_sessions(tmp_path):
-    """A test that fails before session.json exists knows no child pids; the session starts its children (the login
+    """A test that fails early knows no child pids; the session starts its children (the login
     stub, the server) in their own sessions, so killing the parent alone left them running. _cleanup finds the parent's
     descendants itself."""
     code = ("import subprocess,sys,time;"
@@ -115,67 +66,62 @@ def test_cleanup_reaches_children_in_their_own_sessions(tmp_path):
     assert wait_gone([proc.pid, child]) == []
 
 
-def test_play_up_within_60_s_and_ctrl_c_leaves_nothing(tmp_path):
+@pytest.fixture(scope="module")
+def local(tmp_path_factory):
+    stub = LoginStub()
+    srv = start_server(tmp_path_factory.mktemp("session8") / "rt", login_stub=stub)
+    yield srv, stub
+    srv.stop()
+    stub.close()
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_start_up_within_60_s_at_nice_10_and_a_stop_leaves_nothing(local, tmp_path, sig):
+    srv, stub = local
+    name = f"vspup{int(sig)}"
+    home = make_home(tmp_path / "home", name)
     t0 = time.time()
-    proc = play(tmp_path / "rt")
-    info = {"pids": []}
+    proc = subprocess.Popen(start_command(home, srv, stub, "--model", "v0", "--seed", SEED_SESSION, "--calc-mode",
+                                          "verify", "--challenges-only"), cwd=ROOT, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    pids = []
     try:
-        info = wait_session(tmp_path / "rt", proc)
-        line = proc.stdout.readline()
-        assert line.startswith("Open http://127.0.0.1:") and "in your browser" in line, line
-        assert info["url"].startswith("http://127.0.0.1:")
-        assert info["bot"] == "Vespasian" and info["model"]["version"] == 0
-        assert info["server_commit"] == "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
-        assert info["client_commit"] == "568a884b42d6bda8da7952180afdf560aa51e162"
-        from livetest.session import probe_online
-
-        while not probe_online(info["server_port"], info["bot"]):
-            assert time.time() - t0 < 60, "bot not online within 60 s"
-            time.sleep(0.5)
-        with urllib.request.urlopen(info["url"], timeout=10) as r:
-            assert r.status == 200 and b"<html" in r.read().lower()
-        assert time.time() - t0 < 60
-        assert info["pids"] and all(alive(p) for p in info["pids"])
-        os.killpg(proc.pid, signal.SIGINT)
-        proc.wait(timeout=30)
-        assert wait_gone([proc.pid, *info["pids"]]) == []
+        while not probe_online(srv.port, name):
+            assert time.time() - t0 < 60 and proc.poll() is None, "bot not online within 60 s"
+            time.sleep(0.3)
+        pids = descendants(proc.pid)
+        assert pids and all(alive(p) for p in pids)
+        nice = lambda p: int(subprocess.run(["ps", "-o", "ni=", "-p", str(p)], capture_output=True, text=True).stdout)
+        here = nice(os.getpid())
+        assert [nice(p) for p in (proc.pid, *pids)] == [min(19, here + 10)] * (1 + len(pids))
+        # a second start on the same folder is refused while this one lives
+        r = subprocess.run(start_command(home, srv, stub, "--model", "v0"), cwd=ROOT, capture_output=True, text=True,
+                           timeout=60)
+        assert r.returncode == 2 and str(proc.pid) in r.stderr and "session.lock" in r.stderr, r.stderr
+        os.killpg(proc.pid, sig)
+        out, err = proc.communicate(timeout=30)
+        assert proc.returncode == 0, err
+        assert out.splitlines()[0].startswith(f"{name}: model V0 (") and "challenges only" in out.splitlines()[0]
+        assert f"online as {name}" in out
+        assert wait_gone([proc.pid, *pids]) == []
+        assert not (home / "games" / "session.lock").exists()
     finally:
-        _cleanup(proc, info["pids"])
-
-
-def test_stop_command_leaves_nothing(tmp_path):
-    proc = play(tmp_path / "rt", "--no-page")
-    info = {"pids": []}
-    try:
-        info = wait_session(tmp_path / "rt", proc)
-        r = subprocess.run([sys.executable, "-m", "vespasian.bot", "stop", "--runtime", str(tmp_path / "rt")],
-                           cwd=ROOT, capture_output=True, text=True, timeout=60)
-        assert r.returncode == 0, r.stderr
-        proc.wait(timeout=30)
-        assert wait_gone([proc.pid, *info["pids"]]) == []
-    finally:
-        _cleanup(proc, info["pids"])
-
-
-def test_stop_without_a_session_says_so(tmp_path):
-    r = subprocess.run([sys.executable, "-m", "vespasian.bot", "stop", "--runtime", str(tmp_path / "none")],
-                       cwd=ROOT, capture_output=True, text=True, timeout=60)
-    assert r.returncode == 1 and "no session" in r.stderr.lower()
+        _cleanup(proc, pids)
 
 
 def test_latest_is_the_default_model():
-    from showdown_live import cli as cli
+    from showdown_live import cli
 
-    args = cli.parser().parse_args(["play"])
+    args = cli.parser().parse_args(["start"])
     assert args.model == "latest"
     assert args.calc_mode == "production"
     assert args.top is False
+    assert (args.format, args.challenges_only, args.max_games, args.chat_win_chance) == ("bo1", False, None, False)
 
 
 def test_server_listens_on_loopback_only_with_its_own_settings(tmp_path):
     """The launcher's generated settings (reading 15) and the real listening sockets of the server it started."""
     from showdown_live import safety
-    from livetest.session import start_server
 
     srv = start_server(tmp_path / "rt")
     try:

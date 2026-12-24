@@ -1,35 +1,41 @@
-"""Live mode: the bot on a Showdown server other than the one on this Mac, only when the person asks for it by name
-(docs/verification/phase-8.md, Part B; checks 8.5c, 8.11d, 8.11e, 8.12).
+"""The bot on Showdown: everything `python showdown-live start` does after its arguments are read (cli.py).
 
-Nothing in this file or in any test connects to the real Showdown server. Every test uses 127.0.0.1.
+One Python process holds the model (on the CPU) and answers the Node client (src/main.js) on 127.0.0.1. The client is
+one connection: when the connection is lost it ends, and a new one is started here after a pause.
 
-    KEYCHAIN_SERVICE, PASSWORD_ENV, keychain_command(account)
-    preflight(*, confirm, account, env, keychain_cmd=None) -> password     refuses unless confirm and a password exists
-        (the environment variable first, then the macOS keychain item); the password is returned to the caller and
-        goes nowhere else: not to a file, a log, an argument list or a line of output
-    LiveConfig(server, login_server, account, *, allow_remote=False, chat_win_chance=False)
-    bot_args(config) -> the bot client's arguments
-    server_facts(ws_url) / local_facts() / guard(facts, expected)        the version and rules guard (8.12)
-    LoginStub()        a login server on 127.0.0.1 with a key made for this run; .url .key_id .key_file .close()
-    login_only(config, *, password, runtime, timeout) -> {"logged_in", "name"}
-    ladder_preflight(kind, *, confirm, max_games, team, stop_grace_s=None) -> dict | None
-        what `live --ladder bo1|bo3` needs (LiveRefused otherwise), the team checked with the pinned validator; it
-        connects to nothing. None without --ladder
-    run(config, ...)   the `live` command's loop; with ladder=..., rated games (engine/src/bot/ladder.js)
+    addresses(server, login_server, env) -> (server, login_server)      the real ones when neither is given; the two
+        test addresses go together and must be on this computer; with SHOWDOWN_LIVE_LOOPBACK_ONLY=1 nothing else is
+    check_team(path)                           Refused unless the pinned validator finds the team legal in both formats
+    load_model(model, model_file, league, seed) -> (model, label, hash)      Refused with the store's own words
+    LiveConfig(server, login_server, account, chat_win_chance=False)         bot_args(config) -> the client's arguments
+    start_client(args, password, log) -> the client's process: the password goes in on its standard input, and nowhere
+        else (not an argument, not the environment, not a file, not a line of output)
+    login_only(config, *, password, timeout) -> {"logged_in", "name"[, "error"]}          one login, then the end
+    server_facts(ws_url) / local_facts() / guard(facts, expected)            the version and rules guard (8.12)
+    Lock(path)                                 one session per games folder
+    say(event) -> the line for one event of the client, or None
+    keep_connected(attempt, stop) -> exit code            the pauses between connections
+    run(config, ...) -> exit code: 0 stopped or done, 1 an error, 2 the login was refused, 3 the version guard
+
+Nothing in any test connects to the real Showdown server: they run with SHOWDOWN_LIVE_LOOPBACK_ONLY=1.
 """
 from __future__ import annotations
 
 import html
 import json
 import os
+import queue
+import random
 import re
 import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from showdown_live import Refused
 from showdown_live.wsclient import WsClient, WsError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,15 +44,21 @@ MAIN_JS = SRC / "main.js"
 NODE = "node"
 HOST = "127.0.0.1"
 
-KEYCHAIN_SERVICE = "vespasian-showdown"
-PASSWORD_ENV = "VESPASIAN_BOT_PASSWORD"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 DEFAULT_SERVER = "wss://sim3.psim.us/showdown/websocket"
 DEFAULT_LOGIN_SERVER = "https://play.pokemonshowdown.com/action.php"
 FORMAT_IDS = ("gen9championsvgc2026regmd", "gen9championsvgc2026regmdbo3")
+FORMATS = dict(zip(("bo1", "bo3"), FORMAT_IDS))
 
-LADDER_FORMATS = dict(zip(("bo1", "bo3"), FORMAT_IDS))
-LADDER_GRACE_S = {"bo1": 1200, "bo3": 3600}   # the VGC timer gives each player at most 7 minutes a game
+LOST = 75                                              # the client's exit code for a lost connection, or none
+LOGIN_REFUSED = 2
+BACKOFF_S = (5, 10, 20, 40, 80, 160, 300)              # the last one again and again
+SPREAD = 0.2                                           # each pause is up to this much longer, at random
+GOOD_S = 60                                            # a connection that held this long starts the pauses again
+ONLINE_WITHIN_S = 90
+LEAVE_S = 10                                           # what the second stop signal leaves the client
+UNFINISHED = ("dropped", "stopped", "unknown")         # units that do not count towards --max-games
+MAY_BE_LOST = "Stopped while not connected: a game that was open may be lost on time."
 
 
 def alive(pid: int) -> bool:
@@ -108,86 +120,125 @@ def json_lines(proc: subprocess.Popen, want, timeout: float, log=None):
     return got, t
 
 
+# ------------------------------------------------------------------------------------------------- before the start
+def _is_local(address: str) -> bool:
+    return (urlsplit(address).hostname or "").lower() in LOOPBACK
 
 
-class LiveRefused(Exception):
-    """Live mode was asked for in a way it will not allow; the message says what is missing."""
+def addresses(server, login_server, env) -> tuple[str, str]:
+    if (server is None) != (login_server is None):
+        raise Refused("--server and --login-server go together (they are for tests on this computer)")
+    if server is None:
+        if env.get("SHOWDOWN_LIVE_LOOPBACK_ONLY") == "1":
+            raise Refused("this is a test run (SHOWDOWN_LIVE_LOOPBACK_ONLY=1): it may only connect to this "
+                          "computer")
+        return DEFAULT_SERVER, DEFAULT_LOGIN_SERVER
+    for addr in (server, login_server):
+        if not _is_local(addr):
+            raise Refused(f"{addr!r} is not on this computer; --server and --login-server are for tests only")
+    return server, login_server
 
 
-def keychain_command(account: str) -> list[str]:
-    return ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]
+def check_team(path) -> None:
+    path = Path(path)
+    if not path.is_file():
+        raise Refused(f"no {path.name} in {path.parent}: paste your team there (Showdown's Import/Export text)")
+    for fmt in FORMAT_IDS:
+        r = subprocess.run([NODE, str(SRC / "check_team.js"), "--team", str(path.resolve()), "--format", fmt],
+                           cwd=ROOT, capture_output=True, text=True, timeout=120)
+        try:
+            rep = json.loads(r.stdout.splitlines()[-1])
+        except (IndexError, ValueError):
+            raise Refused(f"the team in {path} could not be checked: {r.stderr[-500:]}") from None
+        if not rep["ok"]:
+            raise Refused(f"the team in {path} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
 
 
-def preflight(*, confirm: bool, account: str, env, keychain_cmd=None) -> str:
-    if not confirm:
-        raise LiveRefused("live mode connects to a real server and needs --confirm-live; nothing was started")
-    if not account or not str(account).strip():
-        raise LiveRefused("live mode needs --account NAME (the bot's own Showdown account)")
-    pw = env.get(PASSWORD_ENV)
-    if pw:
-        return pw
-    cmd = keychain_cmd if keychain_cmd is not None else keychain_command(account)
+def load_model(model, model_file, league, seed) -> tuple:
+    """(model, label, the first 12 digits of its weights' hash). The label is written with every game."""
+    from vespasian.league import model_api, sources, versions
+    from vespasian.ops import pin
+
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    raise LiveRefused(f"no password: set {PASSWORD_ENV} or store it in the keychain with "
-                      f"`security add-generic-password -s {KEYCHAIN_SERVICE} -a {account} -w`")
+        mdl, meta = sources.from_file(model_file) if model_file else sources.load(model, league, seed)
+    except sources.ModelSourceError as e:
+        text = str(e)
+        league = Path(league or sources.DEFAULT_LEAGUE)
+        if isinstance(e.__context__, versions.VersionMismatch) and not model_file:
+            try:
+                rec = pin.record(league)
+            except pin.PinError:
+                rec = None
+            if rec:
+                text += (f"\nThe run in {league} is pinned to commit {str(rec.get('commit'))[:12]} and makes its "
+                         "versions with that code. This folder's code reads other model inputs, so it cannot play this "
+                         "version. Nothing was connected.")
+        raise Refused(text) from None
+    return mdl, f"V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
 
 
-def ladder_preflight(kind, *, confirm: bool, max_games, team, stop_grace_s=None) -> dict | None:
-    if kind is None:
-        if confirm or max_games is not None or stop_grace_s is not None:
-            raise LiveRefused("--confirm-ladder, --max-games and --stop-grace-s are for --ladder bo1|bo3 only")
-        return None
-    if kind not in LADDER_FORMATS:
-        raise LiveRefused(f"--ladder is bo1 or bo3, not {kind!r}")
-    if not confirm:
-        raise LiveRefused("rated games change the account's rating and need --confirm-ladder; nothing was started")
-    if max_games is None or max_games < 1:
-        raise LiveRefused("--ladder needs --max-games N, 1 or more (Bo3: the number of sets)")
-    if stop_grace_s is not None and not stop_grace_s >= 0:
-        raise LiveRefused("--stop-grace-s is a number of seconds, 0 or more")
-    if not team:
-        raise LiveRefused("--ladder needs --team FILE: every rated game is played with one fixed team")
-    fmt = LADDER_FORMATS[kind]
-    r = subprocess.run([NODE, str(SRC / "check_team.js"), "--team", str(Path(team).resolve()), "--format", fmt],
-                       cwd=ROOT, capture_output=True, text=True, timeout=120)
-    try:
-        rep = json.loads(r.stdout.splitlines()[-1])
-    except (IndexError, ValueError):
-        raise LiveRefused(f"the team in {team} could not be checked: {r.stderr[-500:]}") from None
-    if not rep["ok"]:
-        raise LiveRefused(f"the team in {team} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
-    return {"kind": kind, "format": fmt, "max_games": int(max_games),
-            "stop_grace_s": LADDER_GRACE_S[kind] if stop_grace_s is None else stop_grace_s}
+class Lock:
+    """<games>/session.lock holds the pid of the `start` that uses the folder. One left by a crash is taken over."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        for _ in range(2):
+            try:
+                with open(self.path, "x") as f:
+                    f.write(f"{os.getpid()}\n")
+                return
+            except FileExistsError:
+                text = self.path.read_text().strip()
+                if text.isdigit() and alive(int(text)):
+                    break
+                self.path.unlink(missing_ok=True)
+        raise Refused(f"the bot is already running from this folder (process {text}); if it is not, delete {self.path}")
+
+    def release(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
-def _host(address: str) -> str:
-    return (urlsplit(address).hostname or "").lower()
-
-
-class LiveConfig:
-    def __init__(self, server: str, login_server: str, account: str, *, allow_remote: bool = False,
-                 chat_win_chance: bool = False):
-        for what, addr in (("server", server), ("login server", login_server)):
-            if _host(addr) not in LOOPBACK and not allow_remote:
-                raise LiveRefused(f"the {what} address {addr!r} is not on this Mac; only `live --confirm-live` "
-                                  f"connects anywhere else")
-        self.server, self.login_server, self.account = server, login_server, account
-        self.allow_remote, self.chat_win_chance = allow_remote, chat_win_chance
+# ------------------------------------------------------------------------------------------------- the client
+class LiveConfig(NamedTuple):
+    server: str
+    login_server: str
+    account: str
+    chat_win_chance: bool = False
 
 
 def bot_args(config: LiveConfig) -> list[str]:
-    """The bot client's arguments for this config. The password is never an argument: the client reads it from its
-    own environment (VESPASIAN_BOT_PASSWORD) at start-up and drops it."""
-    args = ["--url", config.server, "--name", config.account, "--login-server", config.login_server,
-            "--use-password-env"]
+    """The client's arguments for this config. The password is never one of them."""
+    args = ["--url", config.server, "--name", config.account, "--login-server", config.login_server, "--password-stdin"]
     if not config.chat_win_chance:
         args.append("--no-chat")
     return args
+
+
+def start_client(args: list[str], password: str, log) -> subprocess.Popen:
+    proc = subprocess.Popen([NODE, str(MAIN_JS), *args], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=log, text=True, start_new_session=True)
+    try:
+        proc.stdin.write(password + "\n")
+        proc.stdin.close()
+    except BrokenPipeError:          # it ended first; its exit code says why
+        pass
+    return proc
+
+
+def login_only(config: LiveConfig, *, password: str, timeout: float = 60.0) -> dict:
+    """Logs the bot's account in once and disconnects: proves the login path without playing."""
+    p = start_client([*bot_args(config), "--login-only"], password, subprocess.STDOUT)
+    p.stdin = None                   # already closed; communicate() must not touch it
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        terminate(p, grace=3.0)
+        return {"logged_in": False, "name": config.account, "error": "timed out"}
+    online = any(json.loads(x).get("event") == "online" for x in out.splitlines() if x.startswith("{"))
+    res = {"logged_in": bool(online and p.returncode == 0), "name": config.account}
+    if not res["logged_in"]:
+        res["error"] = out.replace(password, "***")[-500:]
+    return res
 
 
 # ------------------------------------------------------------------------------------------------ version guard
@@ -203,20 +254,27 @@ def _facts_from_replybox(box: str) -> tuple[str, dict]:
 
 def server_facts(ws_url: str, timeout: float = 30.0) -> dict:
     """The server's version and the rules of the two formats the bot plays, read over the protocol with /version and
-    /formathelp (as an unnamed guest; nothing is changed on the server)."""
+    /formathelp (as an unnamed guest; nothing is changed on the server). OSError or WsError when it cannot be
+    reached."""
     ws = WsClient(ws_url, timeout=timeout)
     try:
         if not ws.wait_for(lambda m: "|challstr|" in m, timeout):
             raise WsError("the server sent no greeting")
         ws.send("|/version")
         m = ws.wait_for(lambda m: "Server version:" in m, timeout)
-        v = re.search(r"Server version: <b>([^<(]+)", m or "")
+        if m is None:
+            raise WsError("the server did not answer")
+        v = re.search(r"Server version: <b>([^<(]+)", m)
         facts = {"version": v.group(1).strip() if v else None, "formats": {}}
         for fid in FORMAT_IDS:
             ws.send(f"|/formathelp {fid}")
             box = ws.wait_for(lambda m: "<h2>" in m and "/raw" in m, timeout)
             if box:
                 facts["formats"][fid] = _facts_from_replybox(box)
+                continue
+            ws.send("|/version")         # a format the server does not have, or a server that is gone?
+            if ws.wait_for(lambda m: "Server version:" in m, timeout) is None:
+                raise WsError("the server did not answer")
         return facts
     finally:
         ws.close()
@@ -256,115 +314,205 @@ def guard(facts: dict, expected: dict) -> dict:
     return {"ok": not diffs, "differences": diffs}
 
 
-def login_only(config: LiveConfig, *, password: str, runtime, timeout: float = 60.0) -> dict:
-    """Logs the bot's account in once and disconnects: proves the login path without playing. The password reaches
-    the client only through that child's environment."""
-    runtime = Path(runtime)
-    runtime.mkdir(parents=True, exist_ok=True)
-    args = [NODE, str(MAIN_JS), *bot_args(config), "--login-only"]
-    env = {**os.environ, PASSWORD_ENV: password}
-    p = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
-                         start_new_session=True)
-    try:
-        out, err = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        terminate(p, grace=3.0)
-        return {"logged_in": False, "name": config.account, "error": "timed out"}
-    online = any(json.loads(x).get("event") == "online" for x in out.splitlines() if x.startswith("{"))
-    res = {"logged_in": bool(online and p.returncode == 0), "name": config.account}
-    if not res["logged_in"]:
-        res["error"] = (err or out).replace(password, "***")[-500:]
-    return res
+# ------------------------------------------------------------------------------------------------- the session
+def say(e: dict) -> str | None:
+    kind = e.get("event")
+    if kind == "online":
+        return f"online as {e['name']}"
+    if kind == "mode":
+        return None if e["rated"] else f"rated games: off ({e['reason']}); challenges only"
+    if kind == "searching":
+        return "searching for a rated game"
+    if kind == "challenge":
+        fmt = next((k for k, v in FORMATS.items() if v == e["format"]), e["format"])
+        return f"challenge from {e['from']} ({fmt}): {e['action']}" + (f" ({e['reason']})" if e["reason"] else "")
+    if kind == "battle":
+        return f"{e['room']}: {e['kind']} game against {e['opponent']}" + (" (taken up again)" if e["resumed"] else "")
+    if kind == "unit":
+        line = f"{e['room']}: {'no winner' if e['won'] is None else 'won' if e['won'] else 'lost'} ({e['ended']}), " \
+               f"{e['sheets']} sheets"
+        if e["kind"] == "rated":
+            line += (", no rating seen" if e["rating_after"] is None
+                     else f", rating {e['rating_before']} -> {e['rating_after']}")
+        return line
+    return None
 
 
-# ------------------------------------------------------------------------------------------------- the loop
-def _ladder_loop(proc, signals: list, ledger: Path, seen: int, log) -> int:
-    """Waits for the client to end, says each finished game or set, and hands the person's stop signals on: the first
-    lets an open game finish, the second ends at once."""
-    sent, second_at = 0, None
-    while proc.poll() is None:
-        while sent < min(2, len(signals)):
-            sent += 1
-            if sent == 1:
-                log("Stopping: an open game is finished first. Press Ctrl-C again to leave at once.")
-            else:
-                second_at = time.time()
-            # two different signals, so that two quick presses cannot arrive as one
-            proc.send_signal(signal.SIGTERM if sent == 1 else signal.SIGINT)
-        if second_at is not None and time.time() - second_at > 10:
-            return 1
-        seen = _say_games(ledger, seen, log)
-        time.sleep(0.2)
-    _say_games(ledger, seen, log)
-    return 0 if proc.returncode == 0 else 1
+class Stop:
+    """Counts the stop signals. A plain counter: the code a signal interrupts may hold an Event's own lock."""
+
+    def __init__(self):
+        self.count = 0
+
+    def __call__(self, *_):
+        self.count += 1
+
+    def wait(self, seconds: float) -> bool:
+        end = time.monotonic() + seconds
+        while not self.count and (left := end - time.monotonic()) > 0:
+            time.sleep(min(0.2, left))
+        return self.count > 0
 
 
-def _ledger_lines(ledger: Path) -> list[str]:
-    text = ledger.read_text() if ledger.is_file() else ""
-    return text[:text.rfind("\n") + 1].splitlines()
+def keep_connected(attempt, stop, *, steps=BACKOFF_S, log=print, rnd=random.random) -> int:
+    """attempt() -> (exit code, how many seconds it was online). A lost connection is tried again after a pause that
+    grows; any other code ends the session."""
+    k = 0
+    while True:
+        code, up = attempt()
+        if code != LOST:
+            return code
+        if up >= GOOD_S:
+            k = 0
+        pause = steps[min(k, len(steps) - 1)] * (1 + SPREAD * rnd())
+        k += 1
+        if not stop.count:
+            log(f"{'connection lost' if up else 'no connection'}; trying again in {pause:.0f} s")
+        if stop.count or stop.wait(pause):
+            log(MAY_BE_LOST)
+            return 0
 
 
-def _say_games(ledger: Path, seen: int, log) -> int:
-    lines = _ledger_lines(ledger)
-    for x in lines[seen:]:
-        g = json.loads(x)
-        result = {True: "won", False: "lost", None: "no winner"}[g["won"]]
-        rating = f"rating {g['rating_before']} -> {g['rating_after']}" if g["rating_after"] is not None else "no rating seen"
-        log(f"{g['room']}: {result} ({g['ended']}), {g['sheets']} sheets, {rating}")
-    return len(lines)
+def _events(proc, log) -> queue.Queue:
+    """The client's JSON lines as they come, then None; every line also goes to the log file."""
+    q: queue.Queue = queue.Queue()
+
+    def read():
+        for line in proc.stdout:
+            log.write(line)
+            log.flush()
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                q.put(e)
+        q.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    return q
 
 
-def run(config: LiveConfig, *, password: str, model="latest", league=None, games_dir, runtime, calc_mode="production",
-        mode="trimmed", seed=0, team=None, ladder=None, log=print, model_file=None) -> int:
-    """The `live` command: checks the server against the pinned copy, then plays challenges until Ctrl-C; with
-    `ladder` (ladder_preflight's result) it plays that many rated games or sets instead, then ends."""
-    from showdown_live import brain as brain_mod
-    from vespasian.league import sources
+class _Session:
+    """The connections of one `start`: the guard, then one client process, each time."""
 
-    from_file = sources.from_file(model_file) if model_file else None      # refused before anything connects
-    facts = server_facts(config.server)
-    rep = guard(facts, local_facts())
-    if not rep["ok"]:
-        log("This server is not the one the bot was built for; it will not play here:")
+    def __init__(self, config, password, args, expected, max_games, stop, logfile, log):
+        self.config, self.password, self.args, self.expected = config, password, args, expected
+        self.left, self.stop, self.logfile, self.log = max_games, stop, logfile, log
+
+    def attempt(self) -> tuple[int, float]:
+        code = self._guard()
+        if code is not None:
+            return code, 0.0
+        args = [*self.args, *(["--max-games", str(self.left)] if self.left is not None else [])]
+        proc = start_client(args, self.password, self.logfile)
+        try:
+            code, up = self._follow(proc)
+        finally:
+            terminate(proc)
+        if code == LOST and self.left == 0:          # the last game ended just before the connection did
+            return 0, up
+        return code, up
+
+    def _guard(self) -> int | None:
+        """None: the server is the one the bot was built for. Asked in a thread, so that a stop need not wait."""
+        got: list = []
+
+        def ask():
+            try:
+                got.append(server_facts(self.config.server))
+            except (OSError, WsError) as e:
+                got.append(e)
+
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        while t.is_alive() and not self.stop.count:
+            t.join(0.1)
+        if self.stop.count:
+            return LOST
+        if not isinstance(got[0], dict):
+            self.log(f"cannot reach {self.config.server}: {got[0]}")
+            return LOST
+        rep = guard(got[0], self.expected)
+        if rep["ok"]:
+            return None
+        self.log("This server is not the one the bot was built for; it will not play here:")
         for d in rep["differences"]:
-            log("  - " + d)
+            self.log("  - " + d)
         return 3
-    runtime, games_dir = Path(runtime), Path(games_dir)
-    runtime.mkdir(parents=True, exist_ok=True)
-    games_dir.mkdir(parents=True, exist_ok=True)
-    mdl, meta = from_file or sources.load(model, league, seed)
-    brain = brain_mod.Brain(mdl, mode=mode, games_dir=games_dir, chat=config.chat_win_chance, seed=seed)
-    bs = brain_mod.serve(brain, HOST, 0)
-    args = [NODE, str(MAIN_JS), *bot_args(config), "--games-dir", str(games_dir),
-            "--brain-port", str(bs.port), "--team-seed", str(seed), "--calc-mode", calc_mode, "--parent",
-            str(os.getpid())]
-    if team:
-        args += ["--team", str(team)]
-    if ladder:
-        args += ["--ladder", ladder["format"], "--max-games", str(ladder["max_games"]), "--stop-grace-s",
-                 str(ladder["stop_grace_s"])]
-    ledger = games_dir / "ladder.jsonl"
-    seen = len(_ledger_lines(ledger))
-    stop, signals = threading.Event(), []
-    prev = {s: signal.signal(s, lambda *_: (signals.append(1), stop.set())) for s in (signal.SIGINT, signal.SIGTERM)}
-    logf = open(runtime / "bot.log", "a")
-    proc = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=logf, text=True,
-                            env={**os.environ, PASSWORD_ENV: password}, start_new_session=True)
+
+    def _follow(self, proc) -> tuple[int, float]:
+        """One client from its start to its end, with the stop signals handed on: the first lets an open game finish,
+        the second ends at once."""
+        events, t0, online, sent, leave_by, error = _events(proc, self.logfile), time.monotonic(), None, 0, None, None
+        while True:
+            now = time.monotonic()
+            if online is None and (self.stop.count or now - t0 > ONLINE_WITHIN_S):
+                return LOST, 0.0
+            while sent < min(2, self.stop.count):
+                sent += 1
+                if sent == 1:
+                    self.log("Stopping: the open game is finished first. Ctrl-C again to leave at once.")
+                else:
+                    leave_by = now + LEAVE_S
+                # two different signals, so that two quick presses cannot arrive as one
+                proc.send_signal(signal.SIGTERM if sent == 1 else signal.SIGINT)
+            if leave_by is not None and now > leave_by:
+                return 1, now - online
+            try:
+                e = events.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if e is None:
+                break
+            if e.get("event") == "online":
+                online = time.monotonic()
+            elif e.get("event") == "unit" and e["ended"] not in UNFINISHED and self.left is not None:
+                self.left -= 1
+            elif e.get("event") == "end":
+                error = e.get("error")
+            line = say(e)
+            if line:
+                self.log(line)
+        code = proc.wait()
+        if error and not (code == LOST and online is not None):      # a lost connection is said by keep_connected
+            self.log(error.replace(self.password, "***"))
+        if code not in (0, 1, LOGIN_REFUSED, LOST):
+            self.log(f"the Showdown client ended by itself (code {code}); see {self.logfile.name}")
+            code = 1
+        return code, time.monotonic() - online if online is not None else 0.0
+
+
+def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
+        rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
+        steps=BACKOFF_S, log=print) -> int:
+    from showdown_live import brain as brain_mod
+
+    expected = local_facts()
+    games = Path(home) / "games"
+    games.mkdir(parents=True, exist_ok=True)
+    lock = Lock(games / "session.lock")
+    stop = Stop()
+    before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
-        json_lines(proc, lambda o: o.get("event") == "online", 90, log=logf)
-        if ladder:
-            log(f"{config.account} is online on {config.server}, model version {meta.get('version')}: "
-                f"{ladder['max_games']} rated {'sets' if ladder['kind'] == 'bo3' else 'games'} in {ladder['format']}, "
-                f"one at a time. Press Ctrl-C to stop after the open one.")
-            return _ladder_loop(proc, signals, ledger, seen, log)
-        log(f"{config.account} is online on {config.server}, model version {meta.get('version')}. "
-            f"Challenge it; press Ctrl-C to stop.")
-        while not stop.is_set() and proc.poll() is None:
-            time.sleep(0.5)
-        return 0 if stop.is_set() else 1
+        brain = brain_mod.serve(brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance,
+                                                seed=seed), HOST, 0)
+        try:
+            args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
+                    calc_mode, "--parent", str(os.getpid()), "--team", str(team), "--ladder", FORMATS[fmt],
+                    "--model-label", label, "--model-sha", sha]
+            if not rated:
+                args.append("--challenges-only")
+            if stop_grace_s is not None:
+                args += ["--stop-grace-s", str(stop_grace_s)]
+            what = f"rated {fmt} + challenges" if rated else "challenges only"
+            log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
+            with open(games / "bot.log", "a") as logfile:
+                s = _Session(config, password, args, expected, max_games, stop, logfile, log)
+                return keep_connected(s.attempt, stop, steps=steps, log=log)
+        finally:
+            brain.close()
     finally:
-        terminate(proc)
-        bs.close()
-        logf.close()
-        for s, h in prev.items():
+        lock.release()
+        for s, h in before.items():
             signal.signal(s, h)

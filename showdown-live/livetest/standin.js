@@ -8,7 +8,8 @@
 //       legalActions minus refused); uniform over that list; null when nothing is owed (a wait request)
 //   loadTeams(file) -> [{name, team (packed)}]       a .json array, or a .txt of one packed team per line (a missing
 //       .txt falls back to the .json of the same name)
-//   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame}) -> [game]
+//   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame,
+//               thinkMs}) -> [game]      thinkMs: a pause before each choice, for tests that need a game to last
 //   runLadderStandin({port, games, seed, teams, format, denySheets, forfeitAt, name, onGame}) -> [game]
 //       the same player, found through the local server's rated search instead of a challenge (phase 10)
 //   validateTeams({port, teams, format, name}) -> [{name, accepted, message}]   through the server's own /vtm
@@ -103,9 +104,11 @@ function kindsFromLog(game, botSide, line, state) {
 }
 
 async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, format = DEFAULT_FORMAT, denySheets = false,
-	forfeitAt = null, leaveAt = null, timer = false, name = 'StandIn', onGame = null, gameTimeoutMs = 300000}) {
+	forfeitAt = null, leaveAt = null, timer = false, name = 'StandIn', onGame = null, gameTimeoutMs = 300000,
+	thinkMs = 0}) {
 	const rng = new Rng(seed);
 	const wire = new Wire(port, name);
+	wire.thinkMs = thinkMs;
 	await wire.login();
 	const out = [];
 	try {
@@ -122,9 +125,10 @@ async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, 
 }
 
 async function runLadderStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, format = DEFAULT_FORMAT, denySheets = false,
-	forfeitAt = null, name = 'LadderStandIn', onGame = null, gameTimeoutMs = 300000}) {
+	forfeitAt = null, name = 'LadderStandIn', onGame = null, gameTimeoutMs = 300000, thinkMs = 0}) {
 	const rng = new Rng(seed);
 	const wire = new Wire(port, name);
+	wire.thinkMs = thinkMs;
 	await wire.login();
 	const out = [];
 	try {
@@ -273,7 +277,9 @@ function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt =
 					if (c === null) continue;
 					st.answered = req.rqid;
 					st.last = c;
-					wire.send(`${room}|/choose ${c}|${req.rqid}`);
+					const say = () => wire.send(`${room}|/choose ${c}|${req.rqid}`);
+					if (wire.thinkMs) setTimeout(say, wire.thinkMs);
+					else say();
 				}
 			}
 		};

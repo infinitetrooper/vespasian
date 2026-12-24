@@ -1,10 +1,6 @@
-"""Rated ladder games (phase 10, part D), only ever on this computer: the pinned Showdown server on 127.0.0.1 with the
-login stub, and a scripted opponent that uses the same server's rated search. The refusals come first: each is made
-before anything connects. The client's protocol handling is in showdown-live/tests/release_ladder.test.js.
-
-    python -m vespasian.bot live --account NAME --confirm-live --ladder bo1|bo3 --confirm-ladder --max-games N
-                                 --team FILE [--stop-grace-s S]
-    live.ladder_preflight(kind, *, confirm, max_games, team, stop_grace_s=None) -> dict | None
+"""Rated games and challenges, one at a time, only ever on this computer: the pinned Showdown server on 127.0.0.1 with
+the login stub, a scripted opponent that uses the same server's rated search, and one that challenges. The client's
+protocol handling, every row of its state table, is in release_ladder.test.js; what `start` refuses is in test_live8.py.
 """
 from __future__ import annotations
 
@@ -14,10 +10,13 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
+
+from livetest.session import LoginStub, descendants, make_home, start_command, start_server
 
 ROOT = Path(__file__).resolve().parents[2]
 FX = ROOT / "engine" / "test" / "fixtures" / "bot-teams"
@@ -27,76 +26,13 @@ BO1, BO3 = "gen9championsvgc2026regmd", "gen9championsvgc2026regmdbo3"
 SECRET = "planted-ladder-password-" + os.urandom(6).hex()
 
 
-# ------------------------------------------------------------------------------------------------- refusals
-FULL = ["--confirm-live", "--ladder", "bo1", "--confirm-ladder", "--max-games", "1", "--team", str(TEAM)]
-
-
-def _without(*names):
-    out, skip = [], False
-    for i, x in enumerate(FULL):
-        if skip:
-            skip = False
-        elif x in names:
-            skip = x in ("--max-games", "--team", "--ladder")
-        else:
-            out.append(x)
-    return out
-
-
-def _illegal(tmp_path):
-    f = tmp_path / "illegal.json"
-    f.write_text(json.dumps([json.loads((FX / "illegal.json").read_text())[0]]))
-    return _without("--team") + ["--team", str(f)]
-
-
-@pytest.mark.parametrize("args, says", [
-    (_without("--confirm-live"), "--confirm-live"),
-    (_without("--confirm-ladder"), "--confirm-ladder"),
-    (_without("--max-games"), "--max-games"),
-    (_without("--max-games") + ["--max-games", "0"], "--max-games"),
-    (_without("--team"), "--team"),
-    (_without("--team") + ["--team", "/no/such/team.txt"], "no such file"),
-    (_illegal, "Species Clause"),
-    (_without("--ladder"), "--ladder"),
-])
-def test_each_missing_piece_refuses_before_connecting(tmp_path, args, says):
-    args = args(tmp_path) if callable(args) else args
-    lis = socket.socket()
-    lis.bind(("127.0.0.1", 0))
-    lis.listen()
-    lis.setblocking(False)
-    url = f"127.0.0.1:{lis.getsockname()[1]}"
-    r = subprocess.run([sys.executable, "-m", "vespasian.bot", "live", "--account", "vbot", "--server",
-                        f"ws://{url}/showdown/websocket", "--login-server", f"http://{url}/action.php", "--runtime",
-                        str(tmp_path / "rt"), *args], cwd=ROOT, capture_output=True, text=True, timeout=120,
-                       env={**os.environ, "VESPASIAN_BOT_PASSWORD": SECRET})
-    assert r.returncode == 2 and says in r.stderr, r.stderr
-    assert SECRET not in r.stdout + r.stderr
-    with pytest.raises(BlockingIOError):
-        lis.accept()
-    lis.close()
-    assert not (tmp_path / "rt").exists()
-
-
-def test_preflight_values():
-    from showdown_live import run as live
-
-    assert live.ladder_preflight(None, confirm=False, max_games=None, team=None) is None
-    p = live.ladder_preflight("bo3", confirm=True, max_games=5, team=TEAM)
-    assert p == {"kind": "bo3", "format": BO3, "max_games": 5, "stop_grace_s": 3600}
-    assert live.ladder_preflight("bo1", confirm=True, max_games=5, team=TEAM, stop_grace_s=0)["stop_grace_s"] == 0
-
-
 # ------------------------------------------------------------------------------------------------- on the local server
 @pytest.fixture(scope="module")
 def local(tmp_path_factory):
-    from showdown_live import run as live
-    from livetest.session import start_server
-
     base = tmp_path_factory.mktemp("p10ladder")
-    stub = live.LoginStub()
+    stub = LoginStub()
     srv = start_server(base / "server", login_stub=stub)
-    yield {"base": base, "srv": srv, "stub": stub, "url": f"ws://127.0.0.1:{srv.port}/showdown/websocket"}
+    yield {"base": base, "srv": srv, "stub": stub, "url": srv.url}
     srv.stop()
     stub.close()
 
@@ -109,11 +45,13 @@ class Bot:
         self.out = open(local["base"] / f"{name}.log", "w+")
         self.p = subprocess.Popen(
             ["node", "showdown-live/src/main.js", "--url", local["url"], "--name", name, "--login-server",
-             local["stub"].url, "--use-password-env", "--games-dir", str(self.dir), "--random-brain",
+             local["stub"].url, "--password-stdin", "--games-dir", str(self.dir), "--random-brain",
              "--standin-pipeline", "--no-chat", "--team", str(team), "--ladder", fmt, "--max-games", str(games),
              "--search-delay-ms", "300", *map(str, extra)],
-            cwd=ROOT, stdout=self.out, stderr=subprocess.STDOUT, env={**os.environ, "VESPASIAN_BOT_PASSWORD": SECRET},
+            cwd=ROOT, stdout=self.out, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True,
             start_new_session=True)
+        self.p.stdin.write(SECRET + "\n")
+        self.p.stdin.close()
 
     def text(self):
         self.out.flush()
@@ -122,6 +60,10 @@ class Bot:
     def sent(self):
         f = self.dir / "messages.jsonl"
         return [json.loads(x)["text"] for x in f.read_text().splitlines()] if f.is_file() else []
+
+    def events(self, *names):
+        rows = [json.loads(x) for x in self.text().splitlines() if x.startswith("{") and x.endswith("}")]
+        return [x for x in rows if x.get("event") in names]
 
     def lines(self):
         f = self.dir / "ladder.jsonl"
@@ -153,9 +95,10 @@ def bots(local):
         b.close()
 
 
-def standin(local, bot, *extra):
-    return subprocess.Popen(["node", "showdown-live/livetest/bot_standin.js", "--ladder", "--port", str(local["srv"].port),
-                             "--bot", bot, "--seed", str(SEED_LADDER), "--teams", str(TEAM), "--name", bot + "foe",
+def standin(local, bot, *extra, how="--ladder", name="foe"):
+    """The scripted opponent: by the rated search, or (how=None) by challenges."""
+    return subprocess.Popen(["node", "showdown-live/livetest/bot_standin.js", *([how] if how else []), "--port",
+                             str(local["srv"].port), "--bot", bot, "--seed", str(SEED_LADDER), "--teams", str(TEAM), "--name", bot + name,
                              *map(str, extra)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             start_new_session=True)
 
@@ -230,28 +173,69 @@ def test_a_denied_sheet_and_a_forfeit_are_told_apart(local, bots):
     assert x["rating_after"] > x["rating_before"]
 
 
-def test_challenges_are_declined_while_laddering(local, bots):
-    b = bots("vladderdec", BO1, 1)
-    b.until(lambda: any(m.startswith("|/search") for m in b.sent()), "no search")
-    p = subprocess.run(["node", "-e", """
-const ws = new WebSocket(process.argv[1]); const send = t => ws.send(t);
-ws.onmessage = e => { const t = String(e.data);
-  if (t.includes('|challstr|')) send('|/trn challenger,0,');
-  if (/updateuser\\|.challenger\\|1/.test(t)) { send('|/utm ' + process.argv[2]); send('|/challenge vladderdec, %s'); }
-  if (/rejected the challenge|rejected your challenge|\\/log .*reject/i.test(t)) { console.log('declined'); process.exit(0); } };
-setTimeout(() => process.exit(1), 60000);""" % BO1, local["url"], json.loads(TEAM.read_text())[0]["team"]],
-                       cwd=ROOT, capture_output=True, text=True, timeout=90)
-    b.until(lambda: "|/reject challenger" in b.sent(), "not declined")
-    assert p.stdout.strip() == "declined", p.stderr
-    assert not any(m.startswith("|/accept ") for m in b.sent())
-    b.p.send_signal(signal.SIGTERM)
-    assert b.p.wait(timeout=30) == 0
-    assert "|/cancelsearch" in b.sent() and b.lines() == []
+def test_a_challenge_during_the_search_is_played_and_then_the_search_goes_on(local, bots):
+    """Bo3 while the queue is Bo1: the search is cancelled first, the set is played, then a rated game follows."""
+    b = bots("vchalsearch", BO1, 2)
+    b.until(lambda: b.events("searching"), "no search")
+    games = ended(standin(local, "vchalsearch", "--games", 1, "--format", BO3, how=None))
+    ended(standin(local, "vchalsearch", "--games", 1, name="two"))
+    assert b.p.wait(timeout=60) == 0, b.text()
+    units = b.events("unit")
+    assert [(u["kind"], u["format"]) for u in units] == [("challenge", BO3), ("rated", BO1)]
+    assert units[0]["room"].startswith("game-bestof3-") and units[0]["rooms"] == [g["room"] for g in games]
+    msgs = [m.split(",")[0] for m in b.sent() if m.startswith(("|/search", "|/cancelsearch", "|/accept", "|/reject"))]
+    assert msgs == [f"|/search {BO1}", "|/cancelsearch", "|/accept vchalsearchfoe", f"|/search {BO1}"]
+    assert [x["room"] for x in b.lines()] == [units[1]["room"]]
+    saved = [json.loads(x) for x in (b.dir / "results.jsonl").read_text().splitlines()]
+    assert {x["room"]: x["rated"] for x in saved} == {**{g["room"]: False for g in games}, units[1]["room"]: True}
+
+
+def test_a_rated_opponent_and_a_challenger_at_the_same_moment_never_two_games(local, bots):
+    """Whoever comes first is played; the other waits or is turned down. No two games overlap."""
+    b = bots("vchalboth", BO1, 1)
+    b.until(lambda: b.events("searching"), "no search")
+    one = standin(local, "vchalboth", "--games", 1)
+    two = standin(local, "vchalboth", "--games", 1, how=None, name="two")
+    try:
+        assert b.p.wait(timeout=300) == 0, b.text()
+    finally:
+        for p in (one, two):
+            p.kill()
+            p.communicate()
+    assert len(b.events("unit")) == 1 and len(b.events("battle")) == 1, b.text()
+
+
+def test_a_challenge_during_a_game_is_turned_down(local, bots):
+    b = bots("vchalbusy", BO1, 1)
+    p = standin(local, "vchalbusy", "--games", 1, "--think-ms", 100)
+    b.until(lambda: any("/choose" in m for m in b.sent()), "no game")
+    p.send_signal(signal.SIGSTOP)                # the opponent thinks, so that the game does not end meanwhile
+    two = standin(local, "vchalbusy", "--games", 1, how=None, name="two")
+    try:
+        b.until(lambda: "|/reject vchalbusytwo" in b.sent(), "not turned down")
+    finally:
+        p.send_signal(signal.SIGCONT)
+        two.kill()
+        two.communicate()
+    ended(p)
+    assert b.p.wait(timeout=60) == 0, b.text()
+    assert "|/reject vchalbusytwo" in b.sent() and not any(m.startswith("|/accept ") for m in b.sent())
+    assert [(c["action"], c["reason"]) for c in b.events("challenge")] == [("declined", "in a game")]
+
+
+def test_challenges_only_never_searches(local, bots):
+    b = bots("vchalonly", BO1, 1, "--challenges-only")
+    b.until(lambda: b.events("mode"), "not online")
+    games = ended(standin(local, "vchalonly", "--games", 1, "--deny-sheets", how=None))
+    assert b.p.wait(timeout=60) == 0, b.text()
+    (u,) = b.events("unit")
+    assert (u["kind"], u["room"], u["sheets"], u["off_training"]) == ("challenge", games[0]["room"], "closed", True)
+    assert not any(m.startswith("|/search") for m in b.sent()) and b.lines() == []
 
 
 def test_the_first_signal_finishes_the_open_game(local, bots):
     b = bots("vladderstop", BO1, 5)
-    p = standin(local, "vladderstop", "--games", 1)
+    p = standin(local, "vladderstop", "--games", 1, "--think-ms", 100)
     b.until(lambda: any("/choose" in m for m in b.sent()), "no game")
     b.p.send_signal(signal.SIGTERM)
     ended(p)
@@ -265,7 +249,7 @@ def test_the_first_signal_finishes_the_open_game(local, bots):
 def test_the_second_signal_or_the_end_of_the_grace_time_ends_at_once(local, bots, how):
     name = "vladdertwo" if how == "grace" else "vladderthree"
     b = bots(name, BO1, 5, *(["--stop-grace-s", "0"] if how == "grace" else []))
-    p = standin(local, name, "--games", 1)
+    p = standin(local, name, "--games", 1, "--think-ms", 100)
     try:
         b.until(lambda: any("/choose" in m for m in b.sent()), "no game")
         p.send_signal(signal.SIGSTOP)            # the opponent thinks, so that the game cannot end by itself
@@ -291,58 +275,169 @@ def test_a_team_the_server_refuses_stops_without_a_second_search(local, bots, tm
     assert sum(m.startswith("|/search") for m in b.sent()) == 1 and b.lines() == []
 
 
-def test_the_live_command_end_to_end(local):
-    """`python -m vespasian.bot live --ladder bo1`: the guard, the real (untrained) model and the real pipeline;
-    Ctrl-C in the first of three rated games lets it finish, then the summary. The calculator runs in its development mode, as in Phase 8's tests."""
+# ------------------------------------------------------------------------------------------------- the start command
+def _start(local, home, name, *extra, server=None):
+    make_home(home, name, SECRET)
+    log = open(home / "out.txt", "w")
+    p = subprocess.Popen(start_command(home, server or local["srv"], local["stub"], "--model", "v0", "--calc-mode",
+                                       "verify", *extra), cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    log.close()
+    return p
+
+
+def _until_a_choice(p, home, timeout=240):
+    sent, end = home / "games" / "messages.jsonl", time.time() + timeout
+    while not (sent.is_file() and "/choose move" in sent.read_text()):
+        assert time.time() < end and p.poll() is None, (home / "out.txt").read_text()
+        time.sleep(0.2)
+
+
+def _stop_all(*procs):
+    for q in procs:
+        if q.poll() is None:
+            q.terminate()
+            try:
+                q.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                q.kill()
+                q.wait()
+
+
+def test_the_start_command_end_to_end(local):
+    """`python showdown-live start`: the guard, the real (untrained) model and the real pipeline; Ctrl-C in the first
+    rated game lets it finish, then the results. The calculator runs in its development mode, as in Phase 8's tests."""
     from showdown_live import safety
 
-    rt = local["base"] / "live-rt"
-    p = subprocess.Popen([sys.executable, "-m", "vespasian.bot", "live", "--account", "vladderlive", "--confirm-live",
-                          "--server", local["url"], "--login-server", local["stub"].url, "--model", "v0", "--runtime",
-                          str(rt), "--calc-mode", "verify", "--ladder", "bo1", "--confirm-ladder", "--max-games", "3",
-                          "--team", str(TEAM)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True, env={**os.environ, "VESPASIAN_BOT_PASSWORD": SECRET})
-    foe = standin(local, "vladderlive", "--games", 1)
-    sent = rt / "games" / "messages.jsonl"
+    home = local["base"] / "live-home"
+    p = _start(local, home, "vladderlive")
+    foe = standin(local, "vladderlive", "--games", 1, "--think-ms", 100)
+    count = safety.ConnectionCounter([p.pid], every_s=0.2).start()
     try:
-        end = time.time() + 240
-        while not (sent.is_file() and "/choose" in sent.read_text()):
-            assert time.time() < end and p.poll() is None, "no game"
-            time.sleep(0.2)
+        _until_a_choice(p, home)
+        count.add_pids(descendants(p.pid))
         p.send_signal(signal.SIGINT)
         ended(foe, timeout=400)
-        out, err = p.communicate(timeout=120)
+        assert p.wait(timeout=120) == 0, (home / "out.txt").read_text()
     finally:
-        for q in (p, foe):
-            if q.poll() is None:
-                q.terminate()
-                q.wait(timeout=30)
-    assert p.returncode == 0, err[-3000:]
-    assert "3 rated games" in out and "Stopping: an open game is finished first" in out and "Rated Bo1: rating 1000 at the start" in out, out
-    (x,) = [json.loads(y) for y in (rt / "games" / "ladder.jsonl").read_text().splitlines()]
-    dec = [json.loads(y) for y in (rt / "games" / x["room"] / "decisions.jsonl").read_text().splitlines()]
+        seen = count.stop()
+        _stop_all(p, foe)
+    assert seen["outside"] == [] and seen["seen"]
+    out = (home / "out.txt").read_text()
+    (x,) = [json.loads(y) for y in (home / "games" / "ladder.jsonl").read_text().splitlines()]
+    for part in (f"vladderlive: model V0 ({x['model_sha']}), team {home / 'team.txt'}, rated bo1 + challenges, one game",
+                 "online as vladderlive", "searching for a rated game", "Stopping: the open game is finished first",
+                 f"{x['room']}: ", "rating 1000 -> ", f"Model V0 ({x['model_sha']})\n  Rated bo1: 1 game, ",
+                 "Account rating now (last seen): bo1 "):
+        assert part in out, out
+    dec = [json.loads(y) for y in (home / "games" / x["room"] / "decisions.jsonl").read_text().splitlines()]
     assert dec and x["ended"] in ("win", "tie")
-    assert '"errors":0' in (rt / "bot.log").read_text().replace(" ", "")
-    assert SECRET not in out + err and safety.find_secret(SECRET, [local["base"]]) == []
+    assert '"errors":0' in (home / "games" / "bot.log").read_text().replace(" ", "")
+    assert SECRET not in out
+    assert [str(f) for f in safety.find_secret(SECRET, [local["base"]])] == [str(home / ".env")]
+    r = subprocess.run([sys.executable, "showdown-live", "results", "--home", str(home)], cwd=ROOT, capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout == out[out.index("Model V0 ("):]
 
 
-def test_a_lost_connection_ends_with_a_summary_and_no_reconnect(tmp_path, bots):
-    from showdown_live import run as live
-    from livetest.session import start_server
+class Proxy:
+    """A TCP proxy in front of the local server, so that a test can cut the bot's connection and refuse new ones."""
 
-    stub = live.LoginStub()
+    def __init__(self, port):
+        self.to, self.open, self.up = port, [], True
+        self.lis = socket.create_server(("127.0.0.1", 0))
+        self.url = f"ws://127.0.0.1:{self.lis.getsockname()[1]}/showdown/websocket"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                a, _ = self.lis.accept()
+            except OSError:
+                return
+            if not self.up:
+                a.close()
+                continue
+            b = socket.create_connection(("127.0.0.1", self.to))
+            self.open += [a, b]
+            for x, y in ((a, b), (b, a)):
+                threading.Thread(target=self._pump, args=(x, y), daemon=True).start()
+
+    @staticmethod
+    def _end(s):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def _pump(self, x, y):
+        try:
+            while data := x.recv(65536):
+                y.sendall(data)
+        except OSError:
+            pass
+        self._end(x)
+        self._end(y)
+
+    def cut(self):
+        for s in self.open:
+            self._end(s)
+        self.open.clear()
+
+    def close(self):
+        self.cut()
+        self.lis.close()
+
+
+def test_a_lost_connection_is_made_again_and_the_open_game_is_finished_and_counted_once(local):
+    from showdown_live.results import by_model
+
+    home, proxy = local["base"] / "drop-home", Proxy(local["srv"].port)
+    p = _start(local, home, "vladderdrop", "--backoff-s", "1,2", "--max-games", "1", server=proxy)
+    foe = standin(local, "vladderdrop", "--games", 1, "--think-ms", 100)
+    try:
+        _until_a_choice(p, home)
+        proxy.up = False
+        proxy.cut()
+        time.sleep(1.8)                          # one try fails
+        proxy.up = True
+        (g,) = ended(foe, timeout=400)
+        assert p.wait(timeout=120) == 0, (home / "out.txt").read_text()
+    finally:
+        _stop_all(p, foe)
+        proxy.close()
+    out, games = (home / "out.txt").read_text(), home / "games"
+    assert "connection lost; trying again in 1 s" in out and "no connection; trying again in 2 s" in out, out
+    assert out.count("online as vladderdrop") == 2
+    assert f"{g['room']}: rated game against vladderdropfoe (taken up again)" in out
+    lines = [json.loads(x) for x in (games / "ladder.jsonl").read_text().splitlines()]
+    assert [(x["room"], x["ended"], x["resumed"]) for x in lines] == \
+        [(g["room"], "dropped", False), (g["room"], g["ended"], True)]
+    (m,) = by_model(games).values()
+    assert m["rated"]["bo1"]["unfinished"] == 0
+    assert sum(m["rated"]["bo1"][k]["games"] for k in ("open", "closed", "forfeits")) == 1
+    first, second = games / g["room"], games / f"{g['room']}-r2"
+    assert (first / "decisions.jsonl").is_file() and not (first / "result.json").exists()
+    assert (second / "decisions.jsonl").is_file() and (second / "result.json").is_file()
+    assert sum("/search" in json.loads(x)["text"] for x in (games / "messages.jsonl").read_text().splitlines()) == 1
+    stats = [json.loads(x) for x in (games / "bot.log").read_text().splitlines() if x.startswith('{"event":"stats"')]
+    assert [(s["errors"], s["invalid"], s["defaults"]) for s in stats] == [(0, 0, 0)] * 2
+
+
+def test_the_client_says_that_the_connection_was_lost(tmp_path):
+    stub = LoginStub()
     srv = start_server(tmp_path / "server", login_stub=stub)
-    here = {"base": tmp_path, "srv": srv, "stub": stub, "url": f"ws://127.0.0.1:{srv.port}/showdown/websocket"}
-    b = Bot(here, "vladderdrop", BO1, 5)
-    p = standin(here, "vladderdrop", "--games", 1)
+    here = {"base": tmp_path, "srv": srv, "stub": stub, "url": srv.url}
+    b = Bot(here, "vladdergone", BO1, 5)
+    p = standin(here, "vladdergone", "--games", 1, "--think-ms", 100)
     try:
         b.until(lambda: any("/choose" in m for m in b.sent()), "no game")
         srv.stop()
-        assert b.p.wait(timeout=30) == 1
+        assert b.p.wait(timeout=30) == 75
         assert [(x["ended"], x["won"]) for x in b.lines()] == [("dropped", None)]
-        text = b.text()
-        assert '"event":"ladder_end"' in text and '"event":"stats"' in text and "connection to the server was lost" in text
-        assert text.count('"event":"online"') == 1
+        (end,) = b.events("end")
+        assert end["code"] == 75 and end["error"] == "the connection to the server was lost" and b.events("stats")
+        assert len(b.events("online")) == 1
     finally:
         b.close()
         p.kill()

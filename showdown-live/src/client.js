@@ -445,6 +445,9 @@ class BotClient {
 		case 'poke':
 			if (parts[2] === game.oppSide) game.oppSpecies.push(parts[3].split(',')[0]);
 			break;
+		case 'start':
+			if (game.sheets === 'waiting') this._sheetsResolved(game, 'closed', 'no_answer');      // too late for an answer now
+			break;
 		case 'turn':
 			game.turnsSeen++;
 			break;
@@ -621,7 +624,7 @@ class BotClient {
 	}
 
 	_gameError(game, text) {
-		if (/nothing to choose/i.test(text)) return;
+		if (/nothing to choose|open team sheets/i.test(text)) return;       // no answer to a choice
 		if (this.ladder && /too late to/i.test(text)) return;      // the second copy after a rename came after the turn
 		const last = game.lastChoice;
 		if (last && game.pendingChose && game.pendingChose.rqid === last.rqid) game.pendingChose = null;   // refused

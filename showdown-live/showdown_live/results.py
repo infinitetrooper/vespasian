@@ -7,15 +7,19 @@ the battle have shown: inputs the model never trained on. Every such game is fla
 "off_training": true) and in the games folder's results.jsonl, and its results are never mixed with the open-sheet
 games' results.
 
-    summarize(games_dir) -> {"open": group, "closed": group, "not_counted": n}
+    by_model(games_dir) -> {label: {"challenges": summarize's shape, "rated": ladder_summary's shape}}
+        label = the model and the start of its weights' hash, "V6 (a1b2c3d4e5f6)", or "unknown" for games saved before
+        they named their model; in the order the models first played. Challenges and rated games are never mixed
+    format_by_model(games_dir) -> the lines `python showdown-live results` prints
+    summarize(games_dir, keep=None) -> {"open": group, "closed": group, "not_counted": n}
         group = {"games", "won", "lost", "tied", "unknown", "win_rate" (draws count half; over the games whose result
                  is known; None with none), "rooms"}
         Read from <games_dir>/results.jsonl (one line per counted game: a forfeit or a departure is saved but never
-        counted, reading 8). A line without "sheets" is read from its game's result.json.
-    format_summary(summary) -> the plain-English lines `python -m vespasian.bot results` prints
-    ladder_summary(games_dir) -> {"bo1": part, "bo3": part}      rated games (Bo1) and rated sets (Bo3), never mixed
+        counted, reading 8), of the lines `keep` accepts when it is given. A line without "sheets" is read from its game's result.json.
+    format_summary(summary) -> its plain-English lines
+    ladder_summary(games_dir, keep=None) -> {"bo1": part, "bo3": part}      rated games (Bo1) and rated sets (Bo3), never mixed
         part = {"open": group, "closed": group, "forfeits": group, "unfinished": n, "first_rating", "last_rating"}
-        Read from <games_dir>/ladder.jsonl (engine/src/bot/ladder.js). "open" and "closed" hold what was played out;
+        Read from <games_dir>/ladder.jsonl (src/ladder.js). "open" and "closed" hold what was played out;
         "forfeits" every one ended by a forfeit or by the timer, whichever side; "unfinished" the ones the bot left or
         lost sight of (their result is not known here). The ratings are the server's own, None while none was seen.
     format_ladder_summary(summary) -> its lines; none when no rated game was played
@@ -55,11 +59,14 @@ def _won(games_dir: Path, line: dict):
         return None
 
 
-def summarize(games_dir) -> dict:
+def _read(f: Path) -> list[dict]:
+    return [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
+
+
+def summarize(games_dir, keep=None) -> dict:
     games_dir = Path(games_dir)
     out = {"open": _group(), "closed": _group(), "not_counted": 0}
-    f = games_dir / "results.jsonl"
-    lines = [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
+    lines = [x for x in _read(games_dir / "results.jsonl") if keep is None or keep(x)]
     for line in lines:
         g = out[_sheets(games_dir, line)]
         g["games"] += 1
@@ -77,9 +84,10 @@ def summarize(games_dir) -> dict:
         known = g["won"] + g["lost"] + g["tied"]
         if known:
             g["win_rate"] = (g["won"] + 0.5 * g["tied"]) / known
-    counted = {line.get("room") for line in lines}
-    out["not_counted"] = sum(1 for d in games_dir.iterdir() if d.is_dir() and (d / "result.json").is_file()
-                             and d.name not in counted) if games_dir.is_dir() else 0
+    counted = {line.get("folder", line.get("room")) for line in lines}
+    for f in games_dir.glob("*/result.json"):
+        if f.parent.name not in counted and (keep is None or keep(json.loads(f.read_text()))):
+            out["not_counted"] += 1
     return out
 
 
@@ -95,15 +103,16 @@ def format_summary(s: dict) -> list[str]:
             f"Not counted (forfeits and departures): {s['not_counted']}"]
 
 
-def ladder_summary(games_dir) -> dict:
-    f = Path(games_dir) / "ladder.jsonl"
-    lines = [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
+def ladder_summary(games_dir, keep=None) -> dict:
+    lines = _read(Path(games_dir) / "ladder.jsonl")
     out = {k: {"open": _group(), "closed": _group(), "forfeits": _group(), "unfinished": 0, "first_rating": None,
                "last_rating": None} for k in ("bo1", "bo3")}
     last = {line["room"]: i for i, line in enumerate(lines)}
     for i, line in enumerate(lines):
         if line["ended"] in ("stopped", "dropped", "unknown") and line["room"] and last[line["room"]] > i:
             continue                    # a later session finished this game: its line counts
+        if keep is not None and not keep(line):
+            continue
         part = out["bo3" if line["set"] else "bo1"]
         if part["first_rating"] is None:
             part["first_rating"] = line["rating_before"]
@@ -145,4 +154,56 @@ def format_ladder_summary(s: dict) -> list[str]:
     return out
 
 
-__all__ = ["summarize", "format_summary", "ladder_summary", "format_ladder_summary"]
+def _label(line: dict) -> str:
+    return f"{line['model']} ({str(line.get('model_sha'))[:12]})" if line.get("model") else "unknown"
+
+
+def by_model(games_dir) -> dict:
+    games_dir = Path(games_dir)
+    lines = _read(games_dir / "ladder.jsonl") + _read(games_dir / "results.jsonl")
+    lines.sort(key=lambda x: x.get("t", 0))
+    labels = dict.fromkeys(sorted((_label(x) for x in lines), key="unknown".__ne__))      # "unknown" is the oldest
+    return {m: {"challenges": summarize(games_dir, lambda x, m=m: _label(x) == m and not x.get("rated")),
+                "rated": ladder_summary(games_dir, lambda x, m=m: _label(x) == m)} for m in labels}
+
+
+def _one_line(name: str, unit: str, groups: list, extra: str = "") -> str:
+    """`groups`: (words, group) pairs."""
+    n, won, lost, tied = (sum(g[k] for _, g in groups) for k in ("games", "won", "lost", "tied"))
+    known = won + lost + tied
+    rate = f" ({100 * (won + 0.5 * tied) / known:.0f}%)" if known else ""
+    kinds = ", ".join(words.format(g["games"]) for words, g in groups if g["games"])
+    return (f"  {name}: {n} {unit}{'' if n == 1 else 's'}, {won} won, {lost} lost{f', {tied} drawn' if tied else ''}"
+            f"{rate}{'; ' + kinds if kinds else ''}{extra}")
+
+
+OPEN, CLOSED = "open sheets {}", "closed sheets {} (off-training)"
+
+
+def format_by_model(games_dir) -> list[str]:
+    models = by_model(games_dir)
+    if not models:
+        return [f"no saved games in {games_dir}"]
+    out = []
+    for label, m in models.items():
+        out.append(f"Model {label}")
+        for kind, unit in (("bo1", "game"), ("bo3", "set")):
+            p = m["rated"][kind]
+            groups = [(OPEN, p["open"]), (CLOSED, p["closed"]),
+                      ("ended by a forfeit or the timer {}", p["forfeits"])]
+            if not (p["unfinished"] or any(g["games"] for _, g in groups)):
+                continue
+            extra = f"; left before the end (result not known here) {p['unfinished']}" if p["unfinished"] else ""
+            extra += ("; no rating seen" if p["last_rating"] is None
+                      else f"; rating {p['first_rating']} -> {p['last_rating']}")
+            out.append(_one_line(f"Rated {kind}", unit, groups, extra))
+        c = m["challenges"]
+        if c["open"]["games"] or c["closed"]["games"] or c["not_counted"]:
+            extra = f"; not counted (forfeits) {c['not_counted']}" if c["not_counted"] else ""
+            out.append(_one_line("Challenges", "game", [(OPEN, c["open"]), (CLOSED, c["closed"])], extra))
+    now = [f"{k} {p['last_rating']}" for k, p in ladder_summary(games_dir).items() if p["last_rating"] is not None]
+    out.append(f"Account rating now (last seen): {', '.join(now)}" if now else "Account rating: none seen yet")
+    return out
+
+
+__all__ = ["by_model", "format_by_model", "summarize", "format_summary", "ladder_summary", "format_ladder_summary"]

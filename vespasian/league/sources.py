@@ -1,8 +1,8 @@
 """Where a player's model comes from: Phase 6's version store (docs/verification/phase-8.md, "Integration step 3").
 
-Until integration step 3 this module was a stand-in that read Phase 6's file format itself; it now loads every stored
-version (for the Showdown bot and vespasian/league/export.py) through Phase 6's own loader, vespasian/league/versions.py load_version, which refuses a file of another
-format, model kind, input schema, dictionary, description table or Showdown commit before any weight is used.
+It loads every stored version, for the Showdown bot (showdown-live) and vespasian/league/export.py, through Phase 6's own
+loader, vespasian/league/versions.py load_version, which refuses a file of another format, model kind, input schema,
+dictionary, description table or Showdown commit before any weight is used.
 
     SOURCE = "league"; STORE (a plain-English name of the store); VERSION_FORMAT = versions.FORMAT; KIND = "full5"
     DEFAULT_LEAGUE                         <project>/runs/final (the final run's folder, plan "Rules for every

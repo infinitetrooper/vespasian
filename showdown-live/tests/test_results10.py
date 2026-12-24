@@ -60,3 +60,70 @@ def test_a_game_that_was_dropped_and_then_resumed_counts_once(tmp_path):
     f.write_text(f.read_text().replace("r1", "r0"))
     s = ladder_summary(tmp_path)["bo1"]
     assert s["unfinished"] == 0 and s["open"]["won"] == 1 and s["first_rating"] == 1000
+
+
+# ------------------------------------------------------------------------------------------------- per model
+def _lines(f, *rows):
+    with f.open("a") as fh:
+        for r in rows:
+            fh.write(json.dumps(r) + "\n")
+
+
+def _rated(room, model, won, *, sheets="closed", ended="win", before=1000, after=1010, bo3=False, resumed=False):
+    return {"set": bo3, "room": room, "sheets": sheets, "won": won, "ended": ended, "rating_before": before,
+            "rating_after": after, "resumed": resumed, "model": model, "model_sha": f"{model}abcdef012345"}
+
+
+def _played(room, model, won, *, sheets="open", rated=False, folder=None):
+    return {"room": room, "sheets": sheets, "won": won, "ended": "win", "rated": rated, "folder": folder or room,
+            "model": model, "model_sha": f"{model}abcdef012345"}
+
+
+def test_each_model_has_its_own_results_and_challenges_are_apart(tmp_path):
+    from showdown_live.results import by_model, format_by_model
+
+    _lines(tmp_path / "ladder.jsonl", _rated("a", "V5", True, after=1040), _rated("b", "V6", False, before=1040, after=1020),
+           _rated("c", "V6", True, sheets="open", before=1020, after=1061),
+           _rated("d", "V6", True, ended="forfeit", before=1061, after=1070),
+           _rated("s", "V6", True, bo3=True, before=1000, after=1030))
+    _lines(tmp_path / "results.jsonl", {"room": "old", "sheets": "open", "won": True, "ended": "win"},
+           _played("a", "V5", True, rated=True), _played("b", "V6", False, rated=True, sheets="closed"),
+           _played("x", "V6", True), _played("y", "V6", False, sheets="closed"))
+    m = by_model(tmp_path)
+    assert list(m) == ["unknown", "V5 (V5abcdef0123)", "V6 (V6abcdef0123)"]          # newest last
+    v6 = m["V6 (V6abcdef0123)"]
+    assert (v6["challenges"]["open"]["games"], v6["challenges"]["closed"]["games"]) == (1, 1)
+    assert v6["rated"]["bo1"]["open"]["won"] == 1 and v6["rated"]["bo1"]["forfeits"]["won"] == 1
+    assert m["unknown"]["challenges"]["open"]["won"] == 1
+    assert m["V5 (V5abcdef0123)"]["challenges"]["open"]["games"] == 0
+    text = "\n".join(format_by_model(tmp_path))
+    assert "Model V6 (V6abcdef0123)\n  Rated bo1: 3 games, 2 won, 1 lost (67%); open sheets 1, closed sheets 1 " \
+           "(off-training), ended by a forfeit or the timer 1; rating 1040 -> 1070\n" in text
+    assert "  Rated bo3: 1 set, 1 won, 0 lost (100%); closed sheets 1 (off-training); rating 1000 -> 1030" in text
+    assert "  Challenges: 2 games, 1 won, 1 lost (50%); open sheets 1, closed sheets 1 (off-training)" in text
+    assert text.endswith("Account rating now (last seen): bo1 1070, bo3 1030")
+
+
+def test_a_game_dropped_under_one_model_and_finished_under_another_counts_once(tmp_path):
+    from showdown_live.results import by_model
+
+    _lines(tmp_path / "ladder.jsonl", _rated("a", "V5", None, ended="dropped", before=None, after=None),
+           _rated("a", "V6", True, resumed=True))
+    m = by_model(tmp_path)
+    assert m["V5 (V5abcdef0123)"]["rated"]["bo1"]["unfinished"] == 0
+    assert m["V6 (V6abcdef0123)"]["rated"]["bo1"]["closed"]["won"] == 1
+
+
+def test_a_game_in_a_second_folder_is_not_called_uncounted(tmp_path):
+    for d in ("a", "a-r2"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "a-r2" / "result.json").write_text(json.dumps({"room": "a", "ended": "win", "rated": False}))
+    _lines(tmp_path / "results.jsonl", _played("a", "V6", True, folder="a-r2"))
+    assert summarize(tmp_path)["not_counted"] == 0
+
+
+def test_no_games_at_all_is_said(tmp_path):
+    from showdown_live.results import format_by_model
+
+    assert format_by_model(tmp_path) == [f"no saved games in {tmp_path}"]
+    assert format_by_model(tmp_path / "none") == [f"no saved games in {tmp_path / 'none'}"]

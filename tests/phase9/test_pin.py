@@ -214,29 +214,6 @@ def test_any_command_can_be_run_from_the_copy(project):
     assert p.stdout.strip() == f"copy {project} ['--x', '1']"
 
 
-# ---- the bot
-def test_play_hands_a_pinned_leagues_versions_to_its_copy(project, monkeypatch, tmp_path):
-    from showdown_live import cli as bot
-    from vespasian.ops import pin
-
-    rd = _pin(project)
-    calls = []
-    monkeypatch.setattr(pin, "_exec", lambda code, module, argv: calls.append((code, module, argv)) or sys.exit(99))
-    monkeypatch.setattr(bot, "cmd_play", lambda a: 0)
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit):
-        bot.main(["play", "--league", str(rd), "--model", "3", "--no-page"])
-    code, module, argv = calls.pop()
-    a = bot.parser().parse_args(argv)
-    assert (code, module) == (rd / "code", "vespasian.bot")
-    assert (a.cmd, a.model, a.no_page, a.league) == ("play", "3", True, str(rd))
-    assert a.runtime == str(tmp_path / bot.DEFAULT_RUNTIME)                      # games stay where they were saved
-    for spec in ("v0", "golden"):                                                # not from the league: no copy needed
-        assert bot.main(["play", "--league", str(rd), "--model", spec]) == 0
-    assert bot.main(["play", "--league", str(tmp_path)]) == 0                    # no pin
-    assert calls == []
-
-
 # ---- moving a stopped run to a newer commit
 def test_update_moves_a_stopped_run_and_refuses_a_running_one(project, monkeypatch):
     from vespasian.ops import pin

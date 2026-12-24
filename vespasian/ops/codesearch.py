@@ -50,7 +50,7 @@ _COMPILED = {c: [re.compile(p) for p in ps] for c, ps in CATEGORIES.items()}
 
 # Reviewed 2026-12-20 (hunt finding on 7.5b): Showdown chat words in Phase 8's bot, not the macOS `say` program.
 REVIEWED = {
-    ("showdown-live/showdown_live/cli.py", 'lv.add_argument("--chat-win-chance", action="store_true", help="say \'I think I win X%%\' (off by default)")'):
+    ("showdown-live/showdown_live/cli.py", 'st.add_argument("--chat-win-chance", action="store_true", help="say \'I think I win X%%\' (off by default)")'):
         "argparse help text (prose): the bot's opt-in Showdown chat line; nothing is spoken or shown on the Mac",
     ("showdown-live/showdown_live/leaks.py", 'CHAT_COMMANDS = {"msg", "pm", "w", "whisper", "tell", "r", "reply", "me", "mee", "say", "msgroom", "wall", "announce",'):
         "the names of Showdown chat commands the leak filter screens in the bot's outgoing messages (data)",

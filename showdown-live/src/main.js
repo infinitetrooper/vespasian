@@ -149,8 +149,10 @@ async function main() {
 	try {
 		await client.connect();
 	} catch (e) {
+		const code = e.refused ? LOGIN_REFUSED : NO_CONNECTION;
+		emit({event: 'end', code, error: e.message, games: 0});
 		process.stderr.write(`${e.message}\n`);
-		return shutdown(e.refused ? LOGIN_REFUSED : NO_CONNECTION);
+		return shutdown(code);
 	}
 	emit({event: 'online', name});
 	if (loginOnly) return shutdown(0);

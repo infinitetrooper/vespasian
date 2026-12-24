@@ -1,95 +1,138 @@
-"""Live mode, tested only against this Mac (written before the code; docs/verification/phase-8.md, Part B; checks
-8.5c, 8.11d, 8.11e, 8.12). Nothing here ever connects to the real Showdown server or any address but 127.0.0.1.
+"""`python showdown-live start`: what it refuses, where the password goes, and the version guard. Everything runs
+against this computer only (docs/verification/phase-8.md, Part B; checks 8.5c, 8.11d, 8.11e, 8.12).
 
-    vespasian/bot/live.py
-        KEYCHAIN_SERVICE = "vespasian-showdown"; PASSWORD_ENV = "VESPASIAN_BOT_PASSWORD"
-        keychain_command(account) -> ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]
-        preflight(*, confirm, account, env, keychain_cmd=None) -> password      LiveRefused when confirm is False, the
-            account is empty, or neither the environment nor the keychain gives a password
-        LiveConfig(server, login_server, account, *, allow_remote=False, chat_win_chance=False)
-            refuses (LiveRefused) any server or login address other than 127.0.0.1/localhost unless allow_remote;
-            only the `live` command with --confirm-live sets allow_remote
-        bot_args(config) -> the bot client's arguments; the win-chance line is off unless chat_win_chance
+    showdown_live/run.py
+        addresses(server, login_server, env) -> (server, login_server)      the real ones when neither is given; the two
+            test addresses go together and must be on this computer; with SHOWDOWN_LIVE_LOOPBACK_ONLY nothing else is
+        LiveConfig(server, login_server, account, chat_win_chance=False); bot_args(config)
         server_facts(ws_url, timeout=30) -> {"version", "formats": {id: {"name", "rules": [...]}}}
         local_facts() -> the same, read from the pinned Showdown in node_modules
         guard(facts, expected) -> {"ok", "differences": [text]}
-        LoginStub(): a login server on 127.0.0.1 that signs assertions with a key made for this run (the local
-            server is started trusting that key); .url, .close(); it never keeps a password
-    python -m vespasian.bot live --account NAME --confirm-live [--chat-win-chance] [--server URL] [--login-server URL]
+        login_only(config, *, password, timeout) -> {"logged_in", "name"[, "error"]}
 """
 from __future__ import annotations
 
+import http.server
+import json
 import os
-import stat
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from livetest.session import LoginStub, make_home, start_command, start_server
+from showdown_live import Refused, safety
+from showdown_live import run as live
+
 ROOT = Path(__file__).resolve().parents[2]
+FX = ROOT / "engine" / "test" / "fixtures" / "bot-teams"
+SECRET = "planted-test-password-" + os.urandom(6).hex()
 
 
-def test_live_needs_the_explicit_flag():
-    from showdown_live import run as live
+class Listener:
+    """A port nobody should connect to."""
 
-    with pytest.raises(live.LiveRefused, match="--confirm-live"):
-        live.preflight(confirm=False, account="vbot", env={live.PASSWORD_ENV: "x"})
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen()
+        self.sock.setblocking(False)
+        at = f"127.0.0.1:{self.sock.getsockname()[1]}"
+        self.args = ["--server", f"ws://{at}/showdown/websocket", "--login-server", f"http://{at}/action.php"]
 
-
-def test_live_needs_a_password_from_env_or_keychain(tmp_path):
-    from showdown_live import run as live
-
-    fail = tmp_path / "security-fail"
-    fail.write_text("#!/bin/sh\nexit 44\n")
-    fail.chmod(fail.stat().st_mode | stat.S_IEXEC)
-    with pytest.raises(live.LiveRefused, match="password"):
-        live.preflight(confirm=True, account="vbot", env={}, keychain_cmd=[str(fail)])
-    assert live.preflight(confirm=True, account="vbot", env={live.PASSWORD_ENV: "from-env"},
-                          keychain_cmd=[str(fail)]) == "from-env"
-    ok = tmp_path / "security-ok"
-    ok.write_text("#!/bin/sh\necho from-keychain\n")
-    ok.chmod(ok.stat().st_mode | stat.S_IEXEC)
-    assert live.preflight(confirm=True, account="vbot", env={}, keychain_cmd=[str(ok)]) == "from-keychain"
+    def untouched(self):
+        try:
+            self.sock.accept()
+            return False
+        except BlockingIOError:
+            return True
+        finally:
+            self.sock.close()
 
 
-def test_keychain_command_shape():
-    from showdown_live import run as live
-
-    assert live.keychain_command("vbot") == ["security", "find-generic-password", "-s", "vespasian-showdown",
-                                             "-a", "vbot", "-w"]
+def start(home, *args, env=None):
+    return subprocess.run([sys.executable, "showdown-live", "start", "--home", str(home), *map(str, args)], cwd=ROOT,
+                          capture_output=True, text=True, timeout=120, env={**os.environ, **(env or {})})
 
 
-def test_cli_refuses_without_the_flag_and_connects_nowhere():
-    r = subprocess.run([sys.executable, "-m", "vespasian.bot", "live", "--account", "vbot"], cwd=ROOT,
-                       capture_output=True, text=True, timeout=60,
-                       env={**os.environ, "VESPASIAN_BOT_PASSWORD": "never-used"})
-    assert r.returncode == 2 and "--confirm-live" in r.stderr
-    assert "never-used" not in r.stdout + r.stderr
+# ------------------------------------------------------------------------------------------------- refusals
+def _no_env(home):
+    (home / ".env").unlink()
 
 
-def test_remote_addresses_refused_unless_allowed():
-    from showdown_live import run as live
-
-    with pytest.raises(live.LiveRefused):
-        live.LiveConfig("wss://example.invalid/showdown/websocket", "http://127.0.0.1:1/action.php", "vbot")
-    with pytest.raises(live.LiveRefused):
-        live.LiveConfig("ws://127.0.0.1:1/showdown/websocket", "https://example.invalid/api/login", "vbot")
-    live.LiveConfig("ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/action.php", "vbot")
+def _empty_password(home):
+    (home / ".env").write_text("SHOWDOWN_USERNAME=vbot\nSHOWDOWN_PASSWORD=\n")
 
 
-def test_win_chance_off_by_default_in_live_mode():
-    from showdown_live import run as live
+def _no_team(home):
+    (home / "team.txt").unlink()
 
-    off = live.bot_args(live.LiveConfig("ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/a", "vbot"))
-    on = live.bot_args(live.LiveConfig("ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/a", "vbot",
-                                       chat_win_chance=True))
+
+def _illegal_team(home):
+    (home / "team.txt").write_text(json.loads((FX / "illegal.json").read_text())[0]["team"])
+
+
+@pytest.mark.parametrize("change, args, says", [
+    (_no_env, [], "no .env in"),
+    (_empty_password, [], "SHOWDOWN_PASSWORD is empty in"),
+    (_no_team, [], "no team.txt in"),
+    (_illegal_team, [], "Species Clause"),
+    (None, ["--max-games", "0"], "--max-games"),
+    (None, ["--stop-grace-s", "-1"], "--stop-grace-s"),
+    (None, ["--league", "no-such-league"], "no promoted version"),
+    (None, ["--model-file", "none.safetensors"], "none.safetensors"),
+])
+def test_each_missing_piece_refuses_before_connecting(tmp_path, change, args, says):
+    home, lis = make_home(tmp_path / "home", "vbot", SECRET), Listener()
+    if change:
+        change(home)
+    # a password that is only in the environment is never used
+    r = start(home, *lis.args, *args, env={"SHOWDOWN_PASSWORD": SECRET})
+    assert r.returncode == 2 and r.stderr.startswith("refused: ") and says in r.stderr, r.stderr
+    assert "Traceback" not in r.stderr and SECRET not in r.stdout + r.stderr
+    assert lis.untouched() and not (home / "games").exists()
+
+
+def test_a_home_folder_inside_the_league_is_refused(tmp_path):
+    lis = Listener()
+    home = make_home(tmp_path / "league" / "bot", "vbot")
+    r = start(home, *lis.args, "--league", tmp_path / "league", "--model", "v0")
+    assert r.returncode == 2 and "inside the league folder" in r.stderr
+    assert lis.untouched() and not (home / "games").exists()
+
+
+def test_the_test_addresses_go_together_and_are_on_this_computer():
+    ws, login = "ws://127.0.0.1:1/showdown/websocket", "http://localhost:2/action.php"
+    assert live.addresses(ws, login, {}) == (ws, login)
+    assert live.addresses(None, None, {}) == (live.DEFAULT_SERVER, live.DEFAULT_LOGIN_SERVER)
+    for a, b in ((ws, None), (None, login), ("wss://example.invalid/x", login), (ws, "https://example.invalid/x")):
+        with pytest.raises(Refused):
+            live.addresses(a, b, {})
+    with pytest.raises(Refused, match="this is a test run"):
+        live.addresses(None, None, {"SHOWDOWN_LIVE_LOOPBACK_ONLY": "1"})
+
+
+def test_a_test_run_never_reaches_the_real_server(tmp_path):
+    """The guard every test inherits from conftest.py, through the command itself."""
+    assert os.environ["SHOWDOWN_LIVE_LOOPBACK_ONLY"] == "1"
+    r = start(make_home(tmp_path / "home", "vbot"))
+    assert r.returncode == 2 and "it may only connect to this computer" in r.stderr
+    assert not (tmp_path / "home" / "games").exists()
+
+
+def test_win_chance_off_by_default():
+    ws, login = "ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/a"
+    off = live.bot_args(live.LiveConfig(ws, login, "vbot"))
+    on = live.bot_args(live.LiveConfig(ws, login, "vbot", chat_win_chance=True))
     assert "--no-chat" in off and "--no-chat" not in on
 
 
+# ------------------------------------------------------------------------------------------------- the version guard
 def test_guard_refuses_a_different_version_with_different_rules_and_names_it():
-    from showdown_live import run as live
-
     expected = {"version": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
                 "formats": {"gen9championsvgc2026regmd": {"name": "[Gen 9 Champions] VGC 2026 Reg M-D",
                                                           "rules": ["Flat Rules", "VGC Timer",
@@ -105,38 +148,98 @@ def test_guard_refuses_a_different_version_with_different_rules_and_names_it():
     assert live.guard(expected, expected) == {"ok": True, "differences": []}
 
 
-def test_server_facts_of_the_local_server_match_the_pinned_copy(tmp_path):
+@pytest.fixture(scope="module")
+def local(tmp_path_factory):
+    base = tmp_path_factory.mktemp("live8")
+    stub = LoginStub()
+    srv = start_server(base / "rt", login_stub=stub)
+    yield {"base": base, "srv": srv, "stub": stub}
+    srv.stop()
+    stub.close()
+
+
+def test_server_facts_of_the_local_server_match_the_pinned_copy(local):
     """The proceed case on a real (local) server: the facts read over the protocol equal the pinned copy's."""
-    from showdown_live import run as live
-    from livetest.session import start_server
+    facts = live.server_facts(local["srv"].url)
+    assert live.guard(facts, live.local_facts()) == {"ok": True, "differences": []}
 
-    srv = start_server(tmp_path / "rt")
+
+# ------------------------------------------------------------------------------------------------- the password
+def test_stub_login_leaves_the_planted_password_nowhere(local, tmp_path):
+    """8.11e: `start` on the local server and the login stub with a planted password in `.env`. While it runs, the
+    password is in no argument and no environment of its processes; afterwards it is in 0 files but `.env` itself and in
+    0 lines of output."""
+    from livetest.session import descendants, probe_online
+
+    home = make_home(tmp_path / "home", "vbottest", SECRET)
+    out = open(tmp_path / "out.txt", "w+")
+    p = subprocess.Popen(start_command(home, local["srv"], local["stub"], "--model", "v0", "--calc-mode", "verify",
+                                       "--challenges-only"), cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     try:
-        facts = live.server_facts(f"ws://127.0.0.1:{srv.port}/showdown/websocket")
-        rep = live.guard(facts, live.local_facts())
-        assert rep == {"ok": True, "differences": []}
+        end = time.time() + 90
+        while not probe_online(local["srv"].port, "vbottest"):
+            assert time.time() < end and p.poll() is None, Path(out.name).read_text()
+            time.sleep(0.3)
+        pids = [p.pid, *descendants(p.pid)]
+        assert len(pids) >= 2
+        for pid in pids:
+            assert SECRET not in subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True,
+                                                text=True).stdout
+            if Path("/proc").is_dir():
+                assert SECRET.encode() not in Path(f"/proc/{pid}/environ").read_bytes()
+        # started with it in the environment, both checks above would find it (the negative control)
+        planted = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", SECRET],
+                                   env={**os.environ, "X": SECRET})
+        try:
+            time.sleep(0.5)
+            assert SECRET in subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(planted.pid)], capture_output=True,
+                                            text=True).stdout
+            if Path("/proc").is_dir():
+                assert SECRET.encode() in Path(f"/proc/{planted.pid}/environ").read_bytes()
+        finally:
+            planted.kill()
+            planted.wait()
+        p.terminate()
+        assert p.wait(timeout=30) == 0
     finally:
-        srv.stop()
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        out.close()
+    roots = [tmp_path, local["base"], ROOT / "runs", ROOT / "showdown-live" / "games"]
+    found = safety.find_secret(SECRET, [r for r in roots if r.exists()])
+    assert [str(f) for f in found] == [str(home / ".env")]
 
 
-def test_stub_login_leaves_the_planted_password_nowhere(tmp_path):
-    """8.11e: a live-mode login against the local server and the login stub with a planted test password; afterwards
-    the password is in 0 files (the session's runtime folder, the project's runs/ and games/ folders, the logs) and
-    in 0 lines of output."""
-    from showdown_live import run as live
-    from showdown_live import safety
-    from livetest.session import start_server
+def test_login_only(local):
+    cfg = live.LiveConfig(local["srv"].url, local["stub"].url, "vbotonly")
+    out = live.login_only(cfg, password=SECRET, timeout=60)
+    assert out == {"logged_in": True, "name": "vbotonly"}
 
-    secret = "planted-test-password-" + os.urandom(6).hex()
-    stub = live.LoginStub()
-    srv = start_server(tmp_path / "rt", login_stub=stub)
+
+def test_a_refused_login_ends_with_2_and_is_not_tried_again(local, tmp_path):
+    asked = []
+
+    class No(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b']{"actionsuccess":false,"assertion":";"}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), No)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    home = make_home(tmp_path / "home", "vbotrefused", SECRET)
     try:
-        cfg = live.LiveConfig(f"ws://127.0.0.1:{srv.port}/showdown/websocket", stub.url, "vbottest")
-        out = live.login_only(cfg, password=secret, runtime=tmp_path / "rt", timeout=60)
-        assert out["logged_in"] is True and out["name"] == "vbottest"
-        assert secret not in repr(out)
+        r = start(home, "--server", local["srv"].url, "--login-server", f"http://127.0.0.1:{srv.server_port}/", "--model",
+                  "v0", "--calc-mode", "verify", "--backoff-s", "0.1")
     finally:
-        srv.stop()
-        stub.close()
-    roots = [tmp_path, ROOT / "runs", ROOT / "games"]
-    assert safety.find_secret(secret, [r for r in roots if r.exists()]) == []
+        srv.shutdown()
+        srv.server_close()
+    assert r.returncode == 2 and "the login server refused the login" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert len(asked) == 1
+    assert SECRET not in r.stdout + r.stderr
+    assert not (home / "games" / "session.lock").exists()

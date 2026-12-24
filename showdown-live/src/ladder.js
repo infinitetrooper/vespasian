@@ -178,6 +178,7 @@ class Ladder {
 		this._awaitAnswer();
 		this.client.uploadTeam(this.format, null);
 		this.client.send(`|/search ${this.format}`);
+		this._event('searching', {format: this.format});
 	}
 
 	_awaitAnswer() {
@@ -202,10 +203,7 @@ class Ladder {
 			if (this.state === 'asked') {
 				this.state = 'searching';
 				if (this.pending) this._awaitCancel();
-				else {
-					clearTimeout(this.timer);
-					this._event('searching', {format: this.format});
-				}
+				else clearTimeout(this.timer);
 			}
 			// a search still running when none should be: the cancel came before the server had started it, or it is
 			// left over from an earlier connection
