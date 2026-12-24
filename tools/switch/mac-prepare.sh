@@ -7,7 +7,9 @@
 # MAIN_FOLDER: the folder V1 was launched from (default /Users/akhilvarma/Developer/vespasian). --not-approved: the new
 # calculator has no approval in this commit yet; it is then loaded in verify mode.
 # It may be run again: what is there already and right is kept. Exit 0 only when everything below went well.
+# PREPARE_COMPARE_S=SECONDS: how long old and new are compared (default 600).
 set -euo pipefail
+unset CDPATH            # with it, cd could go elsewhere and print
 HERE="$(cd "$(dirname "$0")/../.." && pwd -P)"
 MODE=production
 if [ "${1:-}" = "--not-approved" ]; then MODE=verify; shift; fi
@@ -22,7 +24,7 @@ case "$MAIN/" in "$HERE/"*) stop "the main folder lies in this one";; esac
 for x in .venv/bin/python node_modules calc/target/release/vespasian_calc.node encoder/target/release/vespasian_encoder.node; do
 	[ -e "$V1/$x" ] || stop "V1's own code lacks $x ($V1)"
 done
-if [ -z "${PREPARE_NICE:-}" ]; then PREPARE_NICE=1 exec nice -n 19 "$0" $([ $MODE = verify ] && echo --not-approved) "$MAIN"; fi
+if [ -z "${PREPARE_NICE:-}" ]; then PREPARE_NICE=1 exec nice -n 19 "$HERE/tools/switch/mac-prepare.sh" $([ $MODE = verify ] && echo --not-approved) "$MAIN"; fi
 cd "$HERE"
 T0=$(date +%s)
 step() { echo; echo "== $* ($(( ($(date +%s) - T0) / 60 )) min so far)"; }
@@ -65,7 +67,8 @@ node -e "require(process.argv[1] + '/engine/src/calc/binding').load({mode: '$MOD
 	|| stop "the add-ons do not load in $MODE mode$([ $MODE = production ] && echo ' (is the new calculator approved in this commit?)')"
 echo yes
 
-step "old against new on this Mac's own builds, 3 minutes"
+COMPARE_S="${PREPARE_COMPARE_S:-600}"
+step "old against new on this Mac's own builds, $(( (COMPARE_S + 59) / 60 )) minutes"
 OLD="$HERE/.cache/switch/old-code"
 if [ ! -d "$OLD" ]; then copy "$V1" "$OLD"; fi          # a copy: nothing runs in V1's folder
 passed() { # the last line of a harness, and the number of things it compared; stops at the first difference
@@ -80,14 +83,15 @@ if not ok:
 PYEND
 }
 LOG="$HERE/.cache/switch/old-new.json"; S=$(( $(date +%s) % 100000000 )); GAMES=0; ACTIONS=0; CALLS=0; ROUND=0
-END=$(( $(date +%s) + ${PREPARE_COMPARE_S:-180} ))
+END=$(( $(date +%s) + COMPARE_S ))
+harness() { node "$@" > "$LOG" || { tail -c 2000 "$LOG"; stop "$1 did not run to its end"; }; }
 while [ "$(date +%s)" -lt "$END" ]; do
 	SRC=$(echo gen illusion stress | cut -d' ' -f$(( ROUND % 3 + 1 )))
 	TOPIC=$(echo sweepMoves sweepAbilities sweepItems damagestep modifiers speed hpreads sweepSpecies | cut -d' ' -f$(( ROUND % 8 + 1 )))
-	node engine/src/harness/speed_games.js --old "$OLD" --games 5 --seed $(( S + ROUND )) --source "$SRC" > "$LOG"
+	harness engine/src/harness/speed_games.js --old "$OLD" --games 5 --seed $(( S + ROUND )) --source "$SRC"
 	N=$(passed "$LOG") || exit 1; GAMES=$(( GAMES + 5 )); ACTIONS=$(( ACTIONS + N ))
-	node engine/src/harness/speed_recheck.js --old "$OLD/calc/target/release/vespasian_calc.node" --part situations --topic "$TOPIC" \
-		--n 60 --seed $(( S + ROUND )) > "$LOG"
+	harness engine/src/harness/speed_recheck.js --old "$OLD/calc/target/release/vespasian_calc.node" --part situations --topic "$TOPIC" \
+		--n 60 --seed $(( S + ROUND ))
 	N=$(passed "$LOG") || exit 1; CALLS=$(( CALLS + N ))
 	ROUND=$(( ROUND + 1 ))
 done
@@ -97,15 +101,15 @@ echo "$GAMES games ($ACTIONS actions) and $CALLS calls to the calculator, seed $
 step "short tests on the processor"
 node --test engine/test/calc_narrow_order.test.js engine/test/calc_pack_generated.test.js engine/test/calc_state_kept.test.js \
 	> .cache/switch/node-tests.txt 2>&1 || { tail -40 .cache/switch/node-tests.txt; stop "a test failed (.cache/switch/node-tests.txt)"; }
-grep -E '^(#|ℹ) (pass|fail|skipped) ' .cache/switch/node-tests.txt
-TESTS="tests/phase3/test_buildhash.py tests/phase5/test_actor_tape5.py"
+grep -E '^(#|ℹ) (pass|fail|skipped) ' .cache/switch/node-tests.txt || true       # (only for the eye: another Node may word it otherwise)
+TESTS="tests/phase3/test_buildhash.py"
 if [ $MODE = production ]; then       # these play with the approved calculator
-	TESTS="$TESTS tests/phase5/test_kept_tables5.py tests/phase5/test_flatadam5.py tests/phase5/test_plan_ahead5.py
+	TESTS="$TESTS tests/phase5/test_actor_tape5.py tests/phase5/test_kept_tables5.py tests/phase5/test_flatadam5.py tests/phase5/test_plan_ahead5.py
 		tests/phase5/test_model_switches5.py tests/phase6/test_trainer5.py"
-else echo "(without the approval the learner's and the trainer's tests are left out: they load the approved calculator)"; fi
+else echo "(without the approval the actor's, the learner's and the trainer's tests are left out: they load the approved calculator)"; fi
 "$PY" -m pytest -x -p no:cacheprovider -k "not mps and not on_the_gpu" $TESTS
 
 C=$(git rev-parse HEAD)
 step "ready"
 [ -z "$(git status --porcelain)" ] || { git status --short | head; stop "this folder has changed or new files; the test wants it clean"; }
-echo "When V1 is stopped:  cd $HERE && tools/switch/mac-test.sh --commit $C --main $MAIN$([ $MODE = verify ] && echo ' --not-approved')"
+echo "When V1 is stopped:  cd $(printf %q "$HERE") && tools/switch/mac-test.sh --commit $C --main $(printf %q "$MAIN")$([ $MODE = verify ] && echo ' --not-approved')"

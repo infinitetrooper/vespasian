@@ -80,13 +80,15 @@ ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------------------------- data
 def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) -> list:
     """n raw samples (block, n, opp, action, logp, value, adv, ret, opp_label, entropy) from real positions. facts "verify":
-    with a calculator build that is not approved yet (a speed trial's data; None = the approved one)."""
+    with a calculator build that is not approved yet (a speed trial's data; None or "production" = the approved one)."""
     import base64
     import subprocess
 
     from vespasian.model5.opp import opp_arrays, token_keys
     from vespasian.rsenc import client, wire
 
+    if facts not in (None, "production", "verify"):
+        raise ValueError(f"facts is verify, production or None, not {facts!r}")
     rng = random.Random(f"learner5-pool:{seed}")
     rows = []
     games = max(2, n // 40 + 1)
@@ -94,7 +96,7 @@ def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) 
     usable = lambda r: "rs" in r and len(r["opts"]) > 1   # noqa: E731
     while sum(map(usable, rows)) < n:
         p = subprocess.run(["node", str(ROOT / "engine" / "tools" / "positions4.js"), "sample", "--games", str(games),
-                            "--seed", str(rng.getrandbits(31)), "--rules", rules, *(["--facts", facts] if facts else [])],
+                            "--seed", str(rng.getrandbits(31)), "--rules", rules, *(["--facts", facts] if facts == "verify" else [])],
                            cwd=ROOT, capture_output=True, text=True, timeout=7200)
         if p.returncode != 0:
             raise RuntimeError(f"positions4.js sample failed: {p.stderr[-2000:]}")
