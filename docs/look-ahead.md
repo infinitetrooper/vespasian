@@ -17,7 +17,7 @@ The Mac list below decides.
 |---|---|---|
 | What | the model plays the move it found by looking ahead | the model plays as always; on some decisions it is also told what looking ahead would have chosen |
 | Where | the Showdown bot, and the `compare` command | training runs |
-| Proven | with the small model | **not proven.** One small test showed no gain |
+| Does it help | yes, with the small model | **no gain found.** 49.8% over 2,000 games against the same training without it ([test](verification/look-ahead/training-test.md)) |
 
 Gate checks, yardsticks, ratings and the V1 against V2 benchmark never look ahead, whatever the settings say. "V2 beats V1" stays a statement about the plain models. Every result file says at
 which depth each side played.
@@ -34,16 +34,16 @@ An optional block in `models/<name>.json`. Leave out what you do not want to cha
 |---|---|---|---|
 | `depth` | 0 | 0 to 3 | turns played out |
 | `my_width` | 6 | 2 to 12 | how many of my choices are tried |
-| `opp_width` | 3 | 1 to 6 | how many answers of the opponent |
+| `opp_width` | 3 (train: 1) | 1 to 6 | how many answers of the opponent |
 | `worlds` | 1 | 1 to 4 | how many different guesses about what is hidden |
-| `temperature` | 0.03 | 0.005 to 1 | lower trusts the simulated results more, higher trusts the model's first idea more |
+| `temperature` | 0.03 (train: 0.2) | 0.005 to 1 | lower trusts the simulated results more, higher trusts the model's first idea more |
 | `skip_top_prob` | 1.0 | 0.5 to 1 | no look-ahead when the first idea is already this sure; 1.0 never skips |
 | `max_leaves` | 150 | 1 to 400 | most positions judged for one decision |
 | `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium` | how the results become a move |
 | `opp_model` (play) | `seat` | `seat`, `predict` | who guesses the opponent's answers: the model in the opponent's seat, or its prediction |
 | `budget_ms` (play) | 0 | 0 to 60000 | time limit; 0 is none. The bot uses 5000 when this is 0, and takes at most 30000 |
 | `share` (train) | 0.05 | 0 to 1 | part of the turn decisions that get advice |
-| `weight` (train) | 0.1 | 0 to 10 | how strongly the advice pulls |
+| `weight` (train) | 0.3 | 0 to 10 | how strongly the advice pulls |
 
 ## Commands
 

@@ -16,7 +16,8 @@ model settings file to the updates, and depth 0 is bit-equal to the commit befor
 | `vespasian/league/trainer5.py`, `vespasian/ops/run.py` | `settings.look_ahead.train` to `Trainer5(look_ahead=)`; `loop.py` needed no change |
 | `vespasian/selfplay/run5.py` | `cfg5["look_ahead"]`, for experiments |
 
-To use it, in `models/<name>.json`: `"look_ahead": {"train": {"depth": 1}}` (0 to 3; `share` 0.05, `weight` 0.1 and the rest have defaults).
+To use it, in `models/<name>.json`: `"look_ahead": {"train": {"depth": 1}}` (0 to 3; `share` 0.05 and the rest have defaults. Since LA6b.md: `weight` 0.3, `temperature` 0.2 and `opp_width` 1; the measurements
+below were made with 0.1, 0.03 and 3).
 
 ## Results
 

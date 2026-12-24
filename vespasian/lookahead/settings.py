@@ -42,8 +42,15 @@ PLAY = {
 }
 TRAIN = {
     **BOTH,
+    # Three defaults differ from play's (docs/verification/look-ahead/LA6b.md). The opponent's favourite alone keeps 97% of
+    # the advice's worth for a third of the simulated turns. At temperature 0.03 the target takes probability off the
+    # policy's favourite wherever one look-ahead likes another option, and a network that cannot tell those positions
+    # apart only gets softer (entropy +0.5 in 24 updates at share 0.25); 0.2 is nearly linear in the win chances, and
+    # weight 0.3 gives it the gradient that 0.03 had at weight 0.1.
+    "opp_width": (1, BOTH["opp_width"][1]),
+    "temperature": (0.2, BOTH["temperature"][1]),
     "share": (0.05, SHARE),                             # of the learner's turn decisions that get advice
-    "weight": (0.1, _number(0, 10)),                    # of the extra loss (LA6.md: at 1 it drowns PPO's gradient)
+    "weight": (0.3, _number(0, 10)),                    # of the extra loss (LA6.md: at 1 with temperature 0.03 it drowns PPO's gradient)
 }
 PARTS = {"play": PLAY, "train": TRAIN}
 _BLOCK = _object({}, {part: _object({}, {k: checker for k, (_, checker) in table.items()})
