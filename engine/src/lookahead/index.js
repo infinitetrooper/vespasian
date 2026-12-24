@@ -2,11 +2,15 @@
 // The look-ahead engine (docs/think-ahead-plan.md 4.3, package LA3). Its only door is a text and a callback: it is never
 // given a game or a battle.
 //
-//   const la = require('./lookahead').open({calc, encoder, evaluate, tables = null, hideNames = false, timing = null});
+//   const la = require('./lookahead').open({calc, encoder, evaluate, table = null, odds = null, hideNames = false, timing = null});
 //     calc, encoder   the process's calculator and encoder handles (shared; the calculator's bucket table is loaded here,
 //                     once, and never by a run)
-//     tables          {input profile name: bucket table} for root texts that name a profile; a handle has one table, so
-//                     all of them must be the same one. Default: the shipped table
+//     table           the seat's own bucket table (its model's input profile, engine/src/calc/odds.js loadTable); default:
+//                     the shipped one. It decides the spreads that are sampled and the facts of every simulated position. The
+//                     calculator holds one table in a process, whatever the number of handles (calc/core/src/hidden.rs): seats
+//                     with different odds need tables that are views of one combined table (the same `text`, its rows
+//                     under other names; docs/v2-plan.md, `loadTables`); a second text is refused here
+//     odds            the profile's set odds (engine/src/belief loadSetOdds): needed for closed sheets, else unused
 //     hideNames       the encoder's switch, as for the game's own decisions
 //     timing          {ms: {}, now = performance.now}: collects the time spent by part (benchmark only)
 //     evaluate(rows) -> Promise<answers>, one answer a row, in order:
@@ -112,12 +116,15 @@ function draw(actions, answer, rng) {
 }
 
 // ------------------------------------------------------------------------------------------------ the engine
-function open({calc, encoder, evaluate, tables = null, hideNames = false, timing = null}) {
-	for (const [k, x] of Object.entries({calc, encoder, tables, timing})) refuseBattle(x, k);
+const holds = new Map(); // calculator add-on -> the text of the bucket table look-ahead uses it with
+const copyOf = x => (x.copy ? x.copy() : clone(x)); // (a closed seat, or an observer)
+function open({calc, encoder, evaluate, table: given = null, odds: setOdds = null, hideNames = false, timing = null}) {
+	for (const [k, x] of Object.entries({calc, encoder, table: given, odds: setOdds, timing})) refuseBattle(x, k);
 	if (typeof evaluate !== 'function') throw new Error('look-ahead: evaluate must be a function');
-	const known = new Set(Object.values(tables || {}));
-	if (known.size > 1) throw new Error('look-ahead: a calculator handle has one bucket table; open one look-ahead for each');
-	const table = known.size ? [...known][0] : odds.loadTable();
+	const table = given || odds.loadTable();
+	const held = holds.get(calc.addonPath);
+	if (held !== undefined && held !== table.text) throw new Error('look-ahead: this process\'s calculator holds another bucket table');
+	holds.set(calc.addonPath, table.text);
 	factdata.attach(calc, table);
 	const clock = !timing ? (_, f) => f() : (part, f) => {
 		const now = timing.now || (() => performance.now());
@@ -127,6 +134,7 @@ function open({calc, encoder, evaluate, tables = null, hideNames = false, timing
 		return x;
 	};
 	const env = {calc, encoder, table, hideNames: !!hideNames, clock};
+	const at = (battle, side, seen, remaining) => (seen.position ? seen.position(env, battle, remaining) : position(env, battle, side, seen, remaining));
 	const ask = async rows => checked(rows, await evaluate(rows));
 
 	function run(rootText, cfg) {
@@ -148,16 +156,19 @@ function open({calc, encoder, evaluate, tables = null, hideNames = false, timing
 	/** A world with its observers and the opponent's position in it, or {unsupported}. */
 	function makeWorld(root, c, w) {
 		const s = streams(c.seed, w);
+		if (root.beliefs && !setOdds) return {unsupported: 'closed-sheets:no-odds'};
+		if (root.beliefs && root.beliefs.statsMixed) return {unsupported: 'stats'};
 		return clock('world', () => {
 			let hidden;
 			try {
-				hidden = sampleHidden(root, new Rng(s.hidden), {table, world: w});
+				hidden = sampleHidden(root, new Rng(s.hidden), {table, world: w, odds: setOdds});
 			} catch (e) {
 				if (e instanceof HiddenError) return {unsupported: e.message};
 				throw e;
 			}
 			const built = buildWorld(root, hidden, s.battle);
 			if (built.unsupported) return {unsupported: built.unsupported[0]};
+			if (root.beliefs && !require('./closed').sameOptions(root, built.battle)) return {unsupported: 'closed-sheets:options'};
 			return {battle: quicken(built.battle), hidden, streams: s};
 		});
 	}
@@ -165,14 +176,17 @@ function open({calc, encoder, evaluate, tables = null, hideNames = false, timing
 	/** The opponent's position in a world and the model row that asks for its mix (none: it has one option). */
 	function seatOf(root, c, world) {
 		const {battle, hidden} = world;
-		Object.assign(world, clock('seat', () => seats(root, battle, hidden, new Rng(world.streams.seats), table)));
+		Object.assign(world, clock('seat', () => {
+			const rng = new Rng(world.streams.seats);
+			return root.beliefs ? require('./closed').seats(root, battle, hidden, rng, {table, odds: setOdds}) : seats(root, battle, hidden, rng, table);
+		}));
 		const opp = OPP[root.side];
-		const theirs = position(env, battle, opp, world.theirs, null);
+		const theirs = at(battle, opp, world.theirs, null);
 		world.actions = theirs.actions;
 		if (theirs.n < 2) return null;
 		const m = Math.min(c.opp_width, theirs.n);
 		if (c.opp_model === 'seat') return {want: 'policy', block: theirs.block, n: theirs.n, m};
-		const mine = position(env, battle, root.side, clone(world.mine), root.remaining);
+		const mine = at(battle, root.side, copyOf(world.mine), root.remaining);
 		return {want: 'predict', block: mine.block, n: mine.n, tk: mine.tk, m, opp: {block: theirs.block, n: theirs.n, tk: theirs.tk}};
 	}
 
@@ -292,18 +306,18 @@ function open({calc, encoder, evaluate, tables = null, hideNames = false, timing
 					return null;
 				}
 				clock('observe', () => {
-					if (turn === 1) cell.mine = clone(world.mine);
+					if (turn === 1) cell.mine = copyOf(world.mine);
 					cell.mine.update(shown(battle, from, me));
 					if (last) return;
-					if (turn === 1) cell.theirs = clone(world.theirs);
+					if (turn === 1) cell.theirs = copyOf(world.theirs);
 					cell.theirs.update(shown(battle, from, opp));
 				});
-				const mine = position(env, battle, me, cell.mine, root.remaining);
+				const mine = at(battle, me, cell.mine, root.remaining);
 				if (last) {
 					cell.battle = cell.mine = cell.theirs = null; // (many leaves can be waiting)
 					return [{want: 'value', block: mine.block, n: mine.n, m: 0}];
 				}
-				const theirs = position(env, battle, opp, cell.theirs, null);
+				const theirs = at(battle, opp, cell.theirs, null);
 				cell.actions = [mine.actions, theirs.actions];
 				const rows = [{want: 'both', block: mine.block, n: mine.n, m: Math.min(ROLL_WIDTH, mine.n)}];
 				if (theirs.n > 1) rows.push({want: 'policy', block: theirs.block, n: theirs.n, m: Math.min(ROLL_WIDTH, theirs.n)});

@@ -3,12 +3,15 @@
 // An Observer4 for the OTHER side, fed the viewer's own lines, with the viewer's exact-HP lines rewritten to the public
 // percentage form by Showdown's own rule. It never sees a line the viewer was not shown.
 //
-//   const sh = new Shadow(viewer, {rules = 'open'});   viewer 'p1' | 'p2': whose look-ahead this is
+//   const sh = new Shadow(viewer, {rules = 'open', hidden = false});   viewer 'p1' | 'p2': whose look-ahead this is
+//       hidden: closed sheets by guesses (V2). Nobody is sent a sheet, so the observer starts with sheets of what team
+//       preview shows, and sh.reader (a ProtocolState of that seat) follows what the lines have shown of the viewer's team
 //   sh.update(viewLines)          the viewer's new view lines, in order (any batching gives the same state)
 //   sh.snapshot() -> plain JSON;  Shadow.restore(snapshot) -> Shadow
-//   sh.seat({preview, hpAt}) -> Observer4   an observer for the opponent's seat in one world, ready for
+//   sh.seat({preview, hpAt, team}) -> Observer4   an observer for the opponent's seat in one world, ready for
 //                                 observe(request) with that world's request. The shadow itself is not changed.
 //       preview: the world's team-preview request of that seat (the stats of its six, which a player sees there)
+//       team: hidden only: that seat's own six in this world (Showdown sets, sheet order)
 //       hpAt(i, shown) -> {now, max} | null: the world's exact HP behind the i-th HP line of the opponent's side
 //                                 (shown: its public form); null or no function: the percentage as shown
 //   publicLine(line, viewer) -> the line as the other side is shown it, or null for a line only the viewer is shown
@@ -19,11 +22,16 @@
 // Games with an Illusion user are not looked ahead (plan 4.3); nothing here undoes a disguise beyond what Observer4 does.
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
-const {Observer4} = require('../obs4');
+const {Teams} = require('pokemon-showdown/dist/sim/teams');
+const {Observer4, encodeState, decodeState} = require('../obs4');
+const {ProtocolState} = require('../bot/protocol_state');
+const {EntryWatch} = require('../belief/announced');
+const {DirectHits} = require('../direct_hits');
 
 const DEX = Dex.mod('champions');
 const OPP = {p1: 'p2', p2: 'p1'};
 const HP_CMDS = {switch: 4, drag: 4, '-damage': 3, '-heal': 3, '-sethp': 3}; // the part of the line that holds the HP
+const ABILITY_FIELD = 3; // (blank: an empty one is read as the species' first)
 const NATURE_FIELD = 5; // Teams.pack: name|species|item|ability|moves|nature|...
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -63,13 +71,26 @@ function parseShown(s) {
 	return m ? {now: Number(m[1]), max: Number(m[2])} : null;
 }
 
+/** A ProtocolState as plain JSON and back (its two callbacks belong to whoever narrows with it and are left out). */
+const READER = {ProtocolState, EntryWatch, DirectHits};
+function readerState(reader) {
+	return encodeState(Object.assign(Object.create(ProtocolState.prototype), reader, {onMoveAction: null, onLine: null,
+		watch: reader.watch && Object.assign(Object.create(EntryWatch.prototype), reader.watch, {st: null})}), READER);
+}
+function readerFrom(data) {
+	const reader = decodeState(data, READER);
+	if (reader.watch) reader.watch.st = reader;
+	return reader;
+}
+
 class Shadow {
-	constructor(viewer, {rules = 'open'} = {}) {
+	constructor(viewer, {rules = 'open', hidden = false} = {}) {
 		if (!OPP[viewer]) throw new Error(`Shadow: unknown side ${viewer}`);
 		this.viewer = viewer;
 		this.side = OPP[viewer];
 		this.rules = rules;
 		this.ob = new Observer4(this.side, {rules});
+		this.reader = hidden && rules === 'closed' ? new ProtocolState(this.side, {team: [], rules, hidden: true}) : null;
 		this.hpCount = 0; // HP lines of that side so far
 		this.hp = {}; // number of the HP line -> its public form (those a kept damage figure is made of)
 		this.hpNow = {}; // history key -> the number of its last HP line
@@ -82,9 +103,39 @@ class Shadow {
 		if (!Array.isArray(lines) || lines.some(l => typeof l !== 'string')) throw new Error('Shadow.update: view lines (strings) only');
 		for (const line of lines) {
 			const l = line && publicLine(line, this.viewer);
-			if (l) this._line(l);
+			if (!l) continue;
+			if (this.reader) this._read(l);
+			this._line(l);
+			if (this.reader && l.startsWith('|teampreview')) for (const sheet of this._previewSheets()) this._line(sheet);
 		}
 		return this;
+	}
+
+	// ---------------------------------------------------------------- closed sheets by guesses
+	/** Before the observer reads a line: the reader, and what a line of that side itself says of its own sheet. */
+	_read(line) {
+		const own = this.reader.sides[this.side];
+		const parts = line.split('|');
+		if (parts[1] === 'teampreview') {
+			own.sheet = own.preview.map(m => ({name: '', species: m.species.replace(/-\*$/, ''), item: '', ability: '', moves: [], nature: '',
+				evs: {}, gender: m.gender, ivs: {}, level: m.level}));
+		}
+		const mine = String(parts[2] || '').startsWith(this.side);
+		if (mine && (parts[1] === 'switch' || parts[1] === 'drag')) {
+			const k = this.reader._sheetIndex(own, this._name(parts[2]), parts[3]);
+			if (k !== null) own.sheet[k].name = this._name(parts[2]);
+		}
+		this.reader.line(line);
+		const used = parts[1] === 'move' ? parts[3] : parts[1] === 'cant' && parts[4] && parts[4][0] !== '[' ? parts[4] : null;
+		if (!mine || !used) return;
+		const mon = this.ob.t.sides[this.side].mons.get(this._name(parts[2])); // (its record of shown moves needs them on the sheet)
+		if (mon && mon.sheet && !mon.sheet.moves.map(toID).includes(toID(used))) mon.sheet.moves.push(toID(used));
+	}
+
+	/** Both sheets as team preview shows them, in the lines an open-sheet player is sent (as BotPlayer makes its own). */
+	_previewSheets() {
+		return ['p1', 'p2'].map(s => `|showteam|${s}|${Teams.pack(this.reader.sides[s].sheet).split(']')
+			.map(set => set.split('|').map((x, i) => (i === ABILITY_FIELD ? ' ' : x)).join('|')).join(']')}`);
 	}
 
 	_line(line) {
@@ -157,8 +208,14 @@ class Shadow {
 	}
 
 	// ---------------------------------------------------------------- the observer in a world
-	seat({preview = null, hpAt = null} = {}) {
+	seat({preview = null, hpAt = null, team = null} = {}) {
 		const ob = Observer4.restore(this.ob.snapshot());
+		if (team) {
+			ob.t.sides[this.side].sheet.forEach((set, k) => {
+				const {species, item, ability, moves} = team[k];
+				Object.assign(set, {species, item, ability, moves: moves.slice()});
+			});
+		}
 		if (preview) {
 			if (!preview.teamPreview || preview.side.id !== this.side) throw new Error('Shadow.seat: preview must be that seat\'s team-preview request');
 			ob.observe(preview); // as a player's observer does at team preview: the six's stats and full HP
@@ -213,13 +270,14 @@ class Shadow {
 			}
 		}
 		for (const i of Object.keys(this.hp)) if (!keep.has(Number(i))) delete this.hp[i];
-		return {viewer: this.viewer, rules: this.rules, ob: this.ob.snapshot(), hpCount: this.hpCount, hp: {...this.hp},
+		return {viewer: this.viewer, rules: this.rules, ...(this.reader && {reader: readerState(this.reader)}), ob: this.ob.snapshot(), hpCount: this.hpCount, hp: {...this.hp},
 			hpNow: {...this.hpNow}, uses: JSON.parse(JSON.stringify(this.uses)), busy: {...this.busy}, ppSeen: JSON.parse(JSON.stringify(this.ppSeen))};
 	}
 
 	static restore(s) {
 		const sh = new Shadow(s.viewer, {rules: s.rules});
 		sh.ob = Observer4.restore(s.ob);
+		if (s.reader) sh.reader = readerFrom(s.reader);
 		const own = JSON.parse(JSON.stringify({hpCount: s.hpCount, hp: s.hp, hpNow: s.hpNow, uses: s.uses, busy: s.busy, ppSeen: s.ppSeen}));
 		return Object.assign(sh, own);
 	}
@@ -234,4 +292,4 @@ function maxPP(id) {
 	return maxpps.get(id);
 }
 
-module.exports = {Shadow, publicLine, publicHealth};
+module.exports = {Shadow, publicLine, publicHealth, readerState, readerFrom};

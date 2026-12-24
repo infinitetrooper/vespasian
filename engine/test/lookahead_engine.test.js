@@ -43,7 +43,7 @@ test('the doors: a text only, a full configuration, nothing that holds a battle'
 	assert.throws(() => la.run(JSON.parse(some[0].text), cfg), /text/);
 	assert.throws(() => la.run({battle: {}}, cfg), /text/);
 	assert.throws(() => open(null), /evaluate/);
-	assert.throws(() => lookahead.open({calc, encoder, evaluate() {}, tables: {battle: {}}}), /must not hold a battle/);
+	assert.throws(() => lookahead.open({calc, encoder, evaluate() {}, table: {battle: {}}}), /must not hold a battle/);
 	assert.throws(() => la.run(some[0].text, {...cfg, sides: []}), /must not hold a battle/);
 	for (const bad of [{depth: 0}, {depth: 4}, {cand: [-1]}, {cand: [1, 1]}, {opp_width: 0}, {worlds: 5}, {opp_model: 'x'}, {max_leaves: 0},
 		{budget_ms: -1}, {seed: null}, {value: 2}, {value: undefined}]) {

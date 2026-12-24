@@ -107,7 +107,7 @@ test('only turn decisions, only after decide(), and closed sheets only from a pl
 	const closed = atTurn1({rules: 'closed'});
 	const root = JSON.parse(fromPlayer(closed.bot, closed.request));
 	assert.equal(root.rules, 'closed');
-	assert.ok(root.input.sides.p2.mons.every(m => m.item === '' && m.moves.length === 0));
+	assert.ok(root.input.sides.p2.mons.every((m, k) => m.item === null && m.moves.length === 0 && root.beliefs.sets[k].moves.length > 0));
 	assert.throws(() => fromGame(closed.g, 'p1', closed.bot.obs, closed.seats.shadow.p1, closed.seats.narrowing('p1')), /closed-sheet seats/);
 });
 

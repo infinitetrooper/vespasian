@@ -163,7 +163,7 @@ def test_advice_mode_answers_at_once_and_hands_over_a_target():
     assert key == ("g1", "p1", 1) and idx.dtype == np.int16 and p.dtype == np.float32 and p.sum() == pytest.approx(1)
     d.decide(msg(2), POLICY, 0.5, "train", raw=1)
     assert d.frame({**done(2), "skipped": "unsupported:x"}, "A", 0) == () and len(targets) == 1
-    d.picked = lambda key, cfg: False
+    d.picked = lambda battle, side, rnd: False
     assert d.decide(msg(3), POLICY, 0.5, "train", raw=1) == 1
 
 

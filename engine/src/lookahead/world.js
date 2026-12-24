@@ -2,12 +2,14 @@
 // Look-ahead, package LA1: samples what a player cannot see (docs/think-ahead-plan.md section 3.3). Reads the root
 // text's object only; every random number comes from the `rng` handed in.
 //
-//   sampleHidden(root, rng, {table, world = 1}) -> hidden     (rng: engine/src/rng.js Rng; table: the calculator's bucket
-//                                                   table, default the shipped one; world: 1, 2, ... for closed sheets)
+//   sampleHidden(root, rng, {table, world = 1, odds = null}) -> hidden     (rng: engine/src/rng.js Rng; table: the
+//                                                   calculator's bucket table, default the shipped one; closed sheets:
+//                                                   world 1, 2, ... and the set odds, belief/index.js loadSetOdds)
 //   hidden = {
 //     order: [sheet index x 4],                     the opponent's brought four in team order: the two in the slots first,
 //                                                   the bench in a random order (where one stands there is never shown)
-//     sets: {<index>: {item, ability, moves}} | null    closed sheets only: the details taken as true for the unshown ones
+//     sets: [{item, ability, moves}] | null         closed sheets only, by sheet index: the details taken as true. World 1:
+//                                                   the believed sets. Others: drawSets
 //     spreads: {<index>: {nature, evs}},            one per brought Pokémon: a remaining bucket by usage weight, then one
 //                                                   of its member spreads uniformly; no row: a neutral spread
 //     hp: {<index>: HP},                            exact HP, uniformly among the values that show the same percentage and
@@ -20,6 +22,11 @@
 //            sub:       HP its Substitute has left,
 //            aim:       the target location (1 or 2) of a charging move}      only the ones that apply
 //   }
+//   drawSets(root, rng, odds) -> sets                one set per opposing entry, drawn with the chances of belief/index.js: a
+//                                                   listed set that agrees with all that was shown, by its weight, or (with the
+//                                                   chance that it runs an unlisted one) details drawn from the species' lists.
+//                                                   No item twice; a stone only of its own species (the lists hold no other);
+//                                                   no Choice item on one that has used two moves in this stay
 //   Throws HiddenError when nothing fits what was shown (the caller treats it as unsupported).
 //
 // Counters are drawn with Showdown's own odds given what was shown so far: a sleep lasts 2, 3 or 3 tries (Champions), a
@@ -109,16 +116,60 @@ function shuffle(list, rng) {
 	return list;
 }
 
-/** Closed sheets: the details taken as true, one draw per entry (world 1: the belief itself). */
-function sampleSets(root, rng, world) {
+const toID = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+const RARE = 1e-4; // as belief/index.js: the chance of a shown detail that the lists do not have
+const SET_MOVES = 4;
+const CHOICE = /^choice(band|scarf|specs)$/;
+
+function sampleSets(root, rng, world, setOdds) {
 	const b = root.beliefs;
 	if (!b || !b.sets) throw new HiddenError('closed-sheets:no-beliefs');
-	const out = {};
-	for (const k of Object.keys(b.sets)) {
-		const believed = b.sets[k];
-		const rows = (world > 1 && b.odds && b.odds[k]) || [];
-		const set = rows.length ? rows[pickWeighted(rows.map(r => r.weight), rng)] : believed;
-		out[k] = {item: set.item, ability: set.ability, moves: set.moves.map(m => (typeof m === 'string' ? m : m.id))};
+	const sets = world > 1 && setOdds ? drawSets(root, rng, setOdds) : b.sets;
+	if (sets.some(set => !set.moves.length)) throw new HiddenError('closed-sheets:no-moves');
+	return sets;
+}
+
+/** Weighted draws without replacement from [[id, weight]]. */
+function drawFrom(options, n, rng) {
+	const left = options.slice(), out = [];
+	while (out.length < n && left.length) out.push(left.splice(pickWeighted(left.map(x => x[1]), rng), 1)[0][0]);
+	return out;
+}
+
+function drawSets(root, rng, setOdds) {
+	const {sets, shown} = root.beliefs;
+	const taken = new Set(shown.map(s => s.item).filter(Boolean));
+	const out = [];
+	const opp = root.side === 'p1' ? 'p2' : 'p1';
+	for (const k of shuffle(shown.map((_, i) => i), rng)) {
+		const s = shown[k];
+		const row = setOdds.species[s.species] || setOdds.species[(setOdds.aliases || {})[s.species]];
+		if (!row) {
+			out[k] = {...sets[k], item: s.item === null && taken.has(sets[k].item) ? '' : sets[k].item};
+			if (out[k].item) taken.add(out[k].item);
+			continue;
+		}
+		const timer = root.timers.mons[opp][k];
+		const free = s.item !== null || !timer || timer.used.length < 2 ? () => true : id => !CHOICE.test(id);
+		const items = row.items.filter(([id]) => !taken.has(id) && free(id));
+		const form = Object.values(DEX.species.get(s.species).abilities).map(toID); // (a row can serve several forms)
+		const own = row.abilities.filter(([id]) => form.includes(id));
+		const may = own.filter(([id]) => !s.ruledOut.includes(id));
+		const abilities = may.length ? may : own.length ? own : [[form[0], 1]];
+		const listed = row.sets.filter(x => (s.item === null ? !taken.has(x.item) && free(x.item) : !s.item || x.item === s.item) &&
+			(s.ability ? x.ability === s.ability : abilities.some(([id]) => id === x.ability)) && s.moves.every(m => x.moves.includes(m)));
+		const of = (list, id) => (list.find(x => x[0] === id) || [0, RARE])[1];
+		const sum = list => Math.max(RARE, list.reduce((a, x) => a + x[1], 0));
+		let other = Math.max(row.outside, RARE) * (s.item === null ? sum(items) : s.item ? of(row.items, s.item) : 1) *
+			(s.ability ? of(row.abilities, s.ability) : sum(abilities));
+		for (const m of s.moves) other *= of(row.moves, m);
+		const i = pickWeighted([...listed.map(x => x.w), other], rng);
+		const from = listed[i] || null;
+		const rest = from ? from.moves.filter(m => !s.moves.includes(m)) :
+			drawFrom(row.moves.filter(([id]) => !s.moves.includes(id)), SET_MOVES - s.moves.length, rng);
+		out[k] = {item: s.item !== null ? s.item : from ? from.item : drawFrom(items, 1, rng)[0] || '',
+			ability: s.ability || (from ? from.ability : drawFrom(abilities, 1, rng)[0]), moves: [...s.moves, ...rest]};
+		if (out[k].item) taken.add(out[k].item);
 	}
 	return out;
 }
@@ -132,7 +183,7 @@ function pickWeighted(weights, rng) {
 	return weights.length - 1;
 }
 
-function sampleHidden(root, rng, {table = odds.loadTable(), world = 1} = {}) {
+function sampleHidden(root, rng, {table = odds.loadTable(), world = 1, odds: setOdds = null} = {}) {
 	const opp = root.side === 'p1' ? 'p2' : 'p1';
 	const theirs = root.input.sides[opp];
 	const n = Math.min(BROUGHT, theirs.mons.length);
@@ -192,7 +243,7 @@ function sampleHidden(root, rng, {table = odds.loadTable(), world = 1} = {}) {
 			if (Object.keys(c).length) counters[s][k] = c;
 		});
 	}
-	return {order, sets: root.rules === 'closed' ? sampleSets(root, rng, world) : null, spreads, hp, counters};
+	return {order, sets: root.rules === 'closed' ? sampleSets(root, rng, world, setOdds) : null, spreads, hp, counters};
 }
 
-module.exports = {sampleHidden, sampleSpread, hpValues, maxHpOf, draws, HiddenError, NEUTRAL};
+module.exports = {sampleHidden, drawSets, sampleSpread, hpValues, maxHpOf, draws, HiddenError, NEUTRAL};

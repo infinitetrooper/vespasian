@@ -156,8 +156,18 @@ def check_team(path) -> None:
             raise Refused(f"the team in {path} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
 
 
+def _model_block(meta: dict) -> dict | None:
+    """The "look_ahead" block of the settings the model was trained with: from its file, else from its run folder."""
+    from vespasian.league import export
+
+    if "look_ahead" in meta or meta.get("source") == "file" or not meta.get("file"):
+        return meta.get("look_ahead")
+    return (export.run_settings(meta["file"]) or {}).get("look_ahead")
+
+
 def load_model(model, model_file, league, seed) -> tuple:
-    """(model, label, the first 12 digits of its weights' hash). The label is written with every game."""
+    """(model, label, the first 12 digits of its weights' hash). The label is written with every game. model.look_ahead: its
+    own look-ahead settings, or None."""
     from vespasian.league import model_api, sources, versions
     from vespasian.ops import pin
 
@@ -176,6 +186,7 @@ def load_model(model, model_file, league, seed) -> tuple:
                          "versions with that code. This folder's code reads other model inputs, so it cannot play this "
                          "version. Nothing was connected.")
         raise Refused(text) from None
+    mdl.look_ahead = _model_block(meta)
     return mdl, f"V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
 
 
@@ -522,7 +533,7 @@ class _Session:
 
 def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, quiet_s=None, log=print) -> int:
+        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print) -> int:
     from showdown_live import brain as brain_mod
 
     expected = local_facts()
@@ -536,7 +547,7 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
     before = {s: signal.signal(s, h) for s, h in handlers.items()}
     try:
         brain = brain_mod.serve(brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance,
-                                                seed=seed), HOST, 0)
+                                                seed=seed, look_ahead=look_ahead), HOST, 0)
         try:
             args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
                     calc_mode, "--parent", str(os.getpid()), "--team", str(team), "--ladder", FORMATS[fmt],
@@ -549,6 +560,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
                 args += ["--quiet-ms", str(round(1000 * quiet_s))]
             what = f"rated {fmt} + challenges" if rated else "challenges only"
             log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
+            if look_ahead:
+                log("looking ahead: " + ", ".join(f"{k}={v}" for k, v in look_ahead.items()))
             with open(games / "bot.log", "a") as logfile:
                 s = _Session(config, password, args, expected, max_games, stop, logfile, log)
                 return keep_connected(s.attempt, stop, steps=steps, log=log)

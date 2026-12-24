@@ -19,7 +19,7 @@
 //
 // Whatever the input or the timers hold without a rule here gives `unsupported` with its name, never a guess:
 //   illusion                      either sheet holds an Illusion user (section 4.3)
-//   closed-sheets:no-beliefs      closed sheets and no believed sets in the root
+//   closed-sheets:no-beliefs      closed sheets and no believed sets (hidden.sets)
 //   preview, slots                not a turn decision
 //   volatile:<id>                 no rule, or its start was not shown where the rule needs it ('volatile:<id>:start')
 //   side:<id>, field:<id>, weather:<id>, slot:<id>, ability:<id>, transformed, forme:<id>, stats, status:<id>
@@ -34,6 +34,7 @@ const {Battle} = require('pokemon-showdown/dist/sim/battle');
 const {Side} = require('pokemon-showdown/dist/sim/side');
 const {PRNG} = require('pokemon-showdown/dist/sim/prng');
 const {FORMAT_SPEC} = require('../config');
+const {filled} = require('./root');
 
 const DEX = Dex.mod('champions');
 const SIDES = ['p1', 'p2'];
@@ -332,15 +333,16 @@ function newBattle(seed) {
 }
 
 function build(root, hidden, seed) {
-	const {input, timers} = root;
+	const {timers} = root;
 	const me = root.side;
+	if (root.rules === 'closed' && !hidden.sets) throw new Unsupported('closed-sheets:no-beliefs');
+	const input = hidden.sets ? closedInput(root, hidden.sets) : root.input;
 	if (input.preview || !root.request || !root.request.active) throw new Unsupported('preview');
 	for (const s of SIDES) {
 		const sd = input.sides[s];
 		if (sd.illusion || sd.mons.some(m => m.sheetAbility === 'illusion' || m.ability === 'illusion')) throw new Unsupported('illusion');
 		if (sd.active.length !== 2 || sd.active.includes(null)) throw new Unsupported('slots');
 	}
-	if (root.rules === 'closed' && !hidden.sets) throw new Unsupported('closed-sheets:no-beliefs');
 	if (timers.slots.length) throw new Unsupported(`slot:${timers.slots[0]}`);
 
 	const battle = newBattle(BUILD_SEED);
@@ -432,6 +434,27 @@ function previewLog(input) {
 	return out;
 }
 
+/**
+ * Closed sheets: the input with this world's sets for what is hidden. A Choice item among them has locked a Pokémon that
+ * has moved in this stay (the player's own input cannot say so while the item is hidden).
+ */
+function closedInput(root, sets) {
+	const input = filled(root.input, sets);
+	const opp = root.side === 'p1' ? 'p2' : 'p1';
+	const sd = input.sides[opp];
+	for (const k of sd.active) {
+		if (k === null) continue;
+		const m = sd.mons[k], t = root.timers.mons[opp][k];
+		const known = root.input.sides[opp].mons[k].item;
+		if (known !== null && known !== root.beliefs.shown[k].item) continue; // (one it was given: not locked before it moves)
+		if (!/^choice(band|scarf|specs)$/.test(m.item) || m.fainted || !t) continue;
+		const [move] = t.used;
+		if (t.used.length !== 1 || !m.moves.includes(move) || m.volatiles.some(v => v.id === 'choicelock')) continue;
+		m.volatiles = [...m.volatiles, {id: 'choicelock', layers: null, stat: '', move, count: null, multiplier: null}].sort((a, b) => (a.id < b.id ? -1 : 1));
+	}
+	return input;
+}
+
 function buildWorld(root, hidden, seed) {
 	const s = seedOf(seed);
 	try {
@@ -442,4 +465,4 @@ function buildWorld(root, hidden, seed) {
 	}
 }
 
-module.exports = {buildWorld, Unsupported};
+module.exports = {buildWorld, closedInput, Unsupported};

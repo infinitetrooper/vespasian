@@ -282,9 +282,14 @@ function exactHp(root, battle, hidden, rng) {
 	return {values, hpAt: i => values[i] || null};
 }
 
-function seats(root, battle, hidden, rng, table) {
+/** Spreads of the opponent's six: those of the four in the world, and draws for the two left behind. */
+function allSpreads(root, hidden, rng, table) {
 	const {mons} = root.input.sides[OPP[root.side]];
-	const spreads = mons.map((m, k) => hidden.spreads[k] || sampleSpread(m.sheetSpecies, root.remaining[k], rng, table));
+	return mons.map((m, k) => hidden.spreads[k] || sampleSpread(m.sheetSpecies, root.remaining[k], rng, table));
+}
+
+function seats(root, battle, hidden, rng, table) {
+	const spreads = allSpreads(root, hidden, rng, table);
 	const {hpAt} = exactHp(root, battle, hidden, rng);
 	return {
 		mine: Observer4.restore(root.observer),
@@ -292,4 +297,4 @@ function seats(root, battle, hidden, rng, table) {
 	};
 }
 
-module.exports = {clone, quicken, playTurn, outcome, position, shown, seats, previewRequest, exactHp, historyKey};
+module.exports = {clone, quicken, playTurn, outcome, position, shown, seats, allSpreads, previewRequest, exactHp, historyKey};

@@ -36,6 +36,21 @@ Advantages are normalised once over the whole batch (mean 0, standard deviation 
 clipped (as Phase 0's measured learner step). Adam on full-precision weights; with amp=True the forward
 pass runs under fp16 autocast (no loss scaling, as Phase 0's learner step) [B6].
 
+Look-ahead in training (docs/think-ahead-plan.md 3.7, way B; docs/verification/look-ahead/LA6.md). Rollout.la, None by
+default, gives some rows a target: probabilities over a few of the row's options, the candidates. The loss then gets
+    + advice_weight x KL(target || the policy renormalised over the candidates)
+whose gradient on a candidate's logit is (policy - target) and on every other logit exactly 0. PPO's own parts keep all
+their rows. The KL is summed over a minibatch's rows and divided by the update's MEAN number of advised rows a minibatch
+(at least ADVICE_MIN_SHARE of its rows), so every advised row weighs the same and a few alone cannot carry the full weight.
+    advice_kl(logits, idx, p) -> Float[B], 0 where a row has no target;  advice_loss(logits, idx, p, rows) -> sum / rows
+    advice_rows_per_minibatch(idx) -> (advised rows of the update, that divisor)
+    PPOTrainer.advice_weight    1.0 unless the learner sets it (look_ahead.train.weight)
+approx_kl, which sets the learning rate, is then taken over the rows WITHOUT a target: it goes on measuring how far the
+policy moved where nothing pulled it on purpose (with fewer than half the rows left, over all rows). update()'s result
+gets "la": rows, loss (the KL in pass 1, before training on the row) and loss_second (pass 2), differs (pass 1: the policy's
+favourite option is not the target's), grad_share (of the shared layers' gradient, as gradshare; every ADVICE_SHARE_EVERY
+updates, else None), approx_kl_all and approx_kl_advised. Without targets nothing here runs.
+
 Not-a-number guard: every minibatch's loss and gradient norm, and the parameters after the last step, are
 checked. If any is NaN or infinite, the whole update is undone: parameters and optimizer state are put
 back exactly as they were before it, "skipped" is True and "nonfinite" counts the bad minibatches ("passes",
@@ -64,6 +79,8 @@ PRED_WEIGHT = 0.1
 MINIBATCH = 512
 MAX_GRAD_NORM = 0.5
 ADV_EPS = 1e-8
+ADVICE_MIN_SHARE = 0.01      # of a minibatch's rows: the least the extra loss is averaged over
+ADVICE_SHARE_EVERY = 10     # updates between two measurements of the extra loss's share of the gradient (under 1% of the time)
 LR_SCHEDULES = ("fixed", "adaptive")
 KL_HIGH = 2.0      # the adaptive rule's band: above 2 x target_kl the rate goes down, below half of it up
 KL_LOW = 0.5
@@ -183,6 +200,7 @@ class Rollout:
     advantages: torch.Tensor
     returns: torch.Tensor
     opp_label: torch.Tensor
+    la: tuple | None = None      # look-ahead targets: (Long[B, K] option indices, -1 = none; Float[B, K] probabilities)
 
     def __len__(self) -> int:
         return len(self.batch)
@@ -193,6 +211,8 @@ class Rollout:
             t = getattr(self, name)
             if not isinstance(t, torch.Tensor) or t.dim() != 1 or t.shape[0] != n:
                 raise ValueError(f"Rollout.{name} must be a 1-D tensor of length {n}")
+        if self.la is not None and not (self.la[0].shape == self.la[1].shape and self.la[0].shape[0] == n):
+            raise ValueError(f"Rollout.la must be two tensors of one shape with {n} rows")
 
 
 # ---------------------------------------------------------------------------------------------- losses
@@ -231,6 +251,39 @@ def ppo_losses(out, actions, old_logp, adv, ret, label):
     return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
 
 
+def advice_rows_per_minibatch(idx) -> tuple[int, float]:
+    n = idx.shape[0]
+    rows = int((idx[:, 0] >= 0).sum())
+    return rows, max(rows / math.ceil(n / MINIBATCH), ADVICE_MIN_SHARE * min(n, MINIBATCH))
+
+
+def advice_kl(logits, idx, p) -> torch.Tensor:
+    on = idx >= 0
+    x = logits.float().gather(-1, idx.clamp(min=0))
+    logq = F.log_softmax(torch.where(on, x, torch.full_like(x, -1e9)), dim=-1)      # finite also in a row without a target
+    each = torch.where(on, torch.xlogy(p, p) - p * logq, torch.zeros_like(p))
+    return each.sum(-1)
+
+
+def advice_loss(logits, idx, p, rows) -> torch.Tensor:
+    return advice_kl(logits, idx, p).sum() / rows
+
+
+def _advice_parts(logits, actions, old_logp, idx, p, rows):
+    """-> (the loss, [its KL's sum, advised rows, those whose favourites differ, approx_kl's sum over the advised rows, over
+    the others, the others])."""
+    kl = advice_kl(logits, idx, p)
+    with torch.no_grad():
+        has = idx[:, 0] >= 0
+        best = idx.gather(-1, p.argmax(-1, keepdim=True)).squeeze(-1)
+        diff = F.log_softmax(logits.float(), dim=-1).gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
+        moved = torch.exp(diff) - 1.0 - diff
+        zero = torch.zeros_like(moved)
+        stats = torch.stack([kl.detach().sum(), has.sum().float(), (has & (logits.argmax(-1) != best)).sum().float(),
+                             torch.where(has, moved, zero).sum(), torch.where(has, zero, moved).sum(), (~has).sum().float()])
+    return kl.sum() / rows, stats
+
+
 def _total(parts, entropy_coef):
     pg, ent, vl, pr = parts[0], parts[1], parts[2], parts[3]
     rest = POLICY_WEIGHT * pg - entropy_coef * ent + VALUE_WEIGHT * vl
@@ -238,6 +291,52 @@ def _total(parts, entropy_coef):
 
 
 # ---------------------------------------------------------------------------------------------- trainer
+class _Advised:
+    """An update's look-ahead targets on the trainer's device and what is measured about them (the module docstring)."""
+
+    def __init__(self, trainer, la):
+        self.trainer = trainer
+        self.n = la[0].shape[0]
+        self.rows, per = advice_rows_per_minibatch(la[0])
+        dev = trainer.device
+        self.idx, self.p = la[0].to(dev), la[1].to(dev, torch.float32)
+        self.per = torch.tensor(per, dtype=torch.float32, device=dev)
+        self.stats, self.share = [], None
+        self.measure = trainer.updates % ADVICE_SHARE_EVERY == 0
+
+    def args(self, mb, t, idx) -> tuple:
+        """The loss's last argument for the minibatch `idx`; nothing when no row of the update has a target."""
+        if not self.rows:
+            return ()
+        la = (self.idx[idx], self.p[idx], self.per)
+        if self.measure:                 # once, on the update's first minibatch, before its step
+            self.measure = False
+            self.share = self._share(mb, [x[idx] for x in t], la)
+        return (la,)
+
+    def _share(self, mb, t, la) -> float:
+        from vespasian.train.gradshare import prediction_share
+        tr = self.trainer
+        with torch.autocast(device_type=tr.device.type, enabled=False):      # full precision, as _measure_share
+            out = tr.model(mb)
+            rest, _ = _total(ppo_losses(out, *t), tr.cfg.entropy_coef)
+            extra, _ = _advice_parts(out.logits, t[0], t[1], *la)
+        return float(prediction_share(tr.model.shared_parameters(), tr.advice_weight * extra, rest))
+
+    def report(self, st: dict) -> dict:
+        la = {"rows": self.rows, "loss": None, "loss_second": None, "differs": None, "grad_share": self.share,
+              "approx_kl_all": st["approx_kl"], "approx_kl_advised": None}
+        if self.stats:
+            s = torch.stack(self.stats).cpu().double()
+            first, second = s[:len(s) // PPO_PASSES].sum(0), s[len(s) // PPO_PASSES:].sum(0)
+            both = first + second
+            la.update(loss=float(first[0] / first[1]), loss_second=float(second[0] / second[1]),
+                      differs=float(first[2] / first[1]), approx_kl_advised=float(both[3] / both[1]))
+            if 2 * self.rows <= self.n:
+                st["approx_kl"] = float(both[4] / both[5])
+        return {**st, "la": la}
+
+
 class PPOTrainer:
     """PPO with exactly PPO_PASSES passes per batch. No setting changes the number of passes."""
 
@@ -257,15 +356,20 @@ class PPOTrainer:
         self.gen.manual_seed(int(seed) if seed is not None else int(torch.randint(0, 2**62, (1,))))
         self.updates = 0
         self.skipped_updates = 0
+        self.advice_weight = 1.0
         self._step_loss = self._loss_eager
         if compile:
             self._step_loss = torch.compile(self._loss_eager)
 
     # forward + losses for one minibatch (compiled when compile=True) [B6]
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         out = self.model(batch)
         parts = ppo_losses(out, actions, old_logp, adv, ret, label)
         total, _ = _total(parts, entropy_coef)
+        if la is not None:
+            extra, stats = _advice_parts(out.logits, actions, old_logp, *la)
+            total = total + self.advice_weight * extra
+            parts = (*parts, stats)
         return total, parts
 
     def _autocast(self):
@@ -333,6 +437,7 @@ class PPOTrainer:
             raise ValueError("empty rollout")
         dev = self.device
         batch = rollout.batch.to(dev)
+        la = _Advised(self, rollout.la) if rollout.la is not None else None
         adv = rollout.advantages.to(dev, torch.float32)
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch
         t = (rollout.actions.to(dev, torch.long), rollout.old_logp.to(dev, torch.float32), adv,
@@ -357,14 +462,17 @@ class PPOTrainer:
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH].to(dev)
                 mb = batch.index(idx)
+                more = la.args(mb, t, idx) if la is not None else ()
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
+                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
                 total.backward()
                 gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
                 bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
                 self.opt.step()
-                pg, ent, vl, pr, correct, nlab, kl, clip = parts
+                pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
+                if more:
+                    la.stats.append(parts[8])
                 acc += torch.stack([pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab,
                                     kl, clip, gnorm.detach().float()]).float()
                 if pass_no == 0:
@@ -385,7 +493,7 @@ class PPOTrainer:
             self.skipped_updates += 1
         self.updates += 1
         m = float(minibatches)
-        return {
+        st = {
             "passes": PPO_PASSES,
             "minibatches": minibatches,
             "optimizer_steps": minibatches,
@@ -405,3 +513,4 @@ class PPOTrainer:
             "grad_norm": vals[8] / m,
             "samples": n,
         }
+        return st if la is None else la.report(st)

@@ -10,6 +10,14 @@
 //       (engine/src/bot/pipeline.js), right after its decide(request); it holds view lines and requests, no battle
 //   refuseBattle(x, where)              the door: throws on an object with a `battle` or `sides` property
 //
+// Closed sheets by guesses (V2; docs/verification/look-ahead/LA5.md). `beliefs` is null when the player has none (such a
+// decision cannot be looked ahead), else
+//   {sets: [{item, ability, moves}],     the believed set of each opposing entry (world 1)
+//    shown: [{species, item, ability, moves, ruledOut}], gasSeen, statsMixed,      what the lines have shown (null: hidden)
+//    reader}                             the player's reader of the lines, which goes on reading in a world
+// and in `input` what is hidden of an opponent stays null, with the reader's `hidden` record: a guess is never written as if
+// it were shown. The opponent-seat observer then has a reader too (shadow.js).
+//
 // Producer 2 (from the worker's open-sheet path) is fromGame in engine/src/lookahead_seam.js. It ends in the same
 // rootText, so the two texts of one decision are equal byte for byte (check LA2.2).
 //
@@ -18,8 +26,9 @@
 
 const {SCHEMA} = require('../calc/state');
 const {legalActions} = require('../actions');
+const {believeInput} = require('../belief');
 const {readTimers} = require('./timers');
-const {Shadow} = require('./shadow');
+const {Shadow, readerState} = require('./shadow');
 
 const OPP = {p1: 'p2', p2: 'p1'};
 const RULES = new Set(['open', 'closed']);
@@ -30,6 +39,17 @@ function refuseBattle(x, where) {
 	}
 	return x;
 }
+
+const maybe = type => ({nullable: type});
+const swap = (type, fields) => ({obj: [...type.obj.map(([k, t]) => [k, fields[k] || t]), ...Object.entries(fields).filter(([k]) => !type.obj.some(f => f[0] === k))]});
+const field = (type, name) => type.obj.find(f => f[0] === name)[1];
+/** The same input with an opponent's item, ability and moves perhaps hidden. */
+const HIDDEN_SCHEMA = (() => {
+	const side = field(field(SCHEMA, 'sides'), 'p1'), mon = field(side, 'mons').list;
+	const theirs = swap(side, {mons: {list: swap(mon, {sheetItem: maybe('str'), item: maybe('str'), sheetAbility: maybe('str'), ability: maybe('str'),
+		baseAbility: maybe('str'), hidden: {obj: [['lostItem', 'bool'], ['metronome', maybe(field(mon, 'volatiles').list)]]}})}});
+	return {p1: swap(SCHEMA, {sides: {obj: [['p1', side], ['p2', theirs]]}}), p2: swap(SCHEMA, {sides: {obj: [['p1', theirs], ['p2', side]]}})};
+})();
 
 /** A value written by its type in the reader's SCHEMA: only the fields named there, in that order. */
 function bySchema(type, x, path) {
@@ -81,7 +101,8 @@ function rootText({side, rules, profile = null, team, input, request, refused = 
 	refuseBattle(beliefs, 'the beliefs');
 	if (observer.side !== side || shadow.side !== OPP[side]) throw new Error('look-ahead: the observers are not of this side');
 	if (observer.rules !== rules || shadow.rules !== rules) throw new Error('look-ahead: the observers have other rules');
-	const clean = bySchema(SCHEMA, input, 'input');
+	if (beliefs && (rules !== 'closed' || !shadow.reader)) throw new Error('look-ahead: beliefs without closed sheets');
+	const clean = bySchema(beliefs ? HIDDEN_SCHEMA[side] : SCHEMA, input, 'input');
 	if (clean.side !== side) throw new Error(`look-ahead: the input is ${clean.side}'s view`);
 	refuseHidden(clean, side);
 	if (observer.t.turn !== clean.turn || shadow.ob.t.turn !== clean.turn) {
@@ -89,9 +110,15 @@ function rootText({side, rules, profile = null, team, input, request, refused = 
 	}
 	const {rqid, ...req} = request; // the server's running number: not part of the position
 	const root = {v: 1, side, rules, profile, team, input: clean, request: req, refused: refused.map(String), remaining,
-		observer: observer.snapshot(), shadow: shadow.snapshot(), timers: readTimers(plainLines(lines), side, clean), beliefs};
+		observer: observer.snapshot(), shadow: shadow.snapshot(), timers: readTimers(plainLines(lines), side, beliefs ? filled(clean, beliefs.sets) : clean),
+		beliefs};
 	if (plant) plant(root); // TEST ONLY: a leak put in on purpose (harness/lookahead_leak.js)
 	return JSON.stringify(root);
+}
+
+/** The input with these sets taken as true for whatever is hidden of the opponent. */
+function filled(input, sets) {
+	return believeInput(input, input.side, sets.map(b => ({...b, moves: b.moves.map(id => ({id}))})));
 }
 
 // ---------------------------------------------------------------- producer 1
@@ -102,7 +129,7 @@ function shadowOf(player) {
 	const lines = player.allLines || [];
 	let s = shadows.get(player);
 	if (!s || s.lines !== lines) { // (setRules starts the player's list again)
-		s = {lines, at: 0, shadow: new Shadow(player.side, {rules: player.rules})};
+		s = {lines, at: 0, shadow: new Shadow(player.side, {rules: player.rules, hidden: !!player.beliefs})};
 		shadows.set(player, s);
 	}
 	if (s.at < lines.length) {
@@ -121,7 +148,26 @@ function fromPlayer(player, request, {refused = [], profile = null, plant = null
 	const input = player.state.input();
 	return rootText({side: player.side, rules: player.rules, profile, team: player.team, input, request, refused,
 		remaining: remainingOf(player.narrowing.narrowing, input), observer: player.obs, shadow: shadowOf(player),
-		lines: player.allLines, beliefs: player.beliefs || null, plant});
+		lines: player.allLines, beliefs: player.beliefs ? beliefsOf(player) : null, plant});
 }
 
-module.exports = {rootText, fromPlayer, remainingOf, refuseBattle, bySchema};
+/** Whether a Pokémon in play has stats that Power Split, Guard Split or Speed Swap made from another's: the reader of the
+ *  lines keeps its old ones, so no world can be built (`unsupported:stats`). */
+function statsMixed(lines) {
+	const mixed = new Set();
+	for (const l of lines) {
+		const [, cmd, who, what] = l.split('|');
+		if (cmd === '-activate' && /^move: (Power Split|Guard Split|Speed Swap)$/.test(what)) {
+			for (const [slot] of l.matchAll(/p[12][ab](?=: )/g)) mixed.add(slot);
+		} else if (['switch', 'drag', 'replace', 'detailschange', 'faint'].includes(cmd)) mixed.delete(who.slice(0, 3));
+	}
+	return mixed.size > 0;
+}
+
+function beliefsOf({beliefs, state, allLines}) {
+	const sets = beliefs.now();
+	return {sets: sets.map(b => ({item: b.item, ability: b.ability, moves: b.moves.map(m => m.id)})), shown: sets.map((_, k) => state.shown(k)),
+		gasSeen: state.gasSeen, statsMixed: statsMixed(plainLines(allLines)), reader: readerState(state)};
+}
+
+module.exports = {rootText, fromPlayer, statsMixed, remainingOf, refuseBattle, bySchema, filled};

@@ -194,7 +194,6 @@ test('sleep and confusion counters follow Showdown\'s draw odds given the turns 
 test('closed sheets: without beliefs a named refusal, with them the believed sets', () => {
 	const root = {...POSITIONS[0], rules: 'closed'};
 	assert.throws(() => sampleHidden(root, new Rng(1)), e => e instanceof HiddenError && e.message === 'closed-sheets:no-beliefs');
-	const sets = {0: {item: 'Leftovers', ability: 'Pressure', moves: ['protect', {id: 'uturn', p: 0.4}]}};
-	assert.deepEqual(sampleHidden({...root, beliefs: {sets, odds: {}}}, new Rng(1)).sets[0],
-		{item: 'Leftovers', ability: 'Pressure', moves: ['protect', 'uturn']});
+	const sets = [{item: 'leftovers', ability: 'pressure', moves: ['protect', 'uturn']}];
+	assert.deepEqual(sampleHidden({...root, beliefs: {sets}}, new Rng(1)).sets, sets);
 });

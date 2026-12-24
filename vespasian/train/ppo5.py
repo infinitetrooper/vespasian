@@ -53,7 +53,7 @@ from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
-                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout)
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised)
 
 
 def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -205,6 +205,7 @@ class FastPPOTrainer(PPOTrainer):
             raise ValueError("empty rollout")
         dev = self.device
         batch = rollout.batch.to(dev)
+        la = _Advised(self, rollout.la) if rollout.la is not None else None      # look-ahead targets (ppo's docstring)
         fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
                           rollout.returns.to(torch.float32)]).to(dev)
         lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
@@ -247,12 +248,15 @@ class FastPPOTrainer(PPOTrainer):
                     mb[MOVE_FIRST], mb[MOVE_INV] = mv_first.to(dev), mv_inv.to(dev)
                     for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
                         mb[k] = v.to(dev)
+                more = la.args(mb, t, idx) if la is not None else ()
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
+                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
                 total.backward()
                 gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
-                pg, ent, vl, pr, correct, nlab, kl, clip = parts
+                pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
+                if more:
+                    la.stats.append(parts[8])
                 stats = [pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab, kl, clip,
                          gnorm.detach().float()]
                 if DEFER_STATS:
@@ -280,7 +284,7 @@ class FastPPOTrainer(PPOTrainer):
             self.skipped_updates += 1
         self.updates += 1
         m = float(minibatches)
-        return {
+        st = {
             "passes": PPO_PASSES,
             "minibatches": minibatches,
             "optimizer_steps": minibatches,
@@ -299,6 +303,7 @@ class FastPPOTrainer(PPOTrainer):
             "grad_norm": vals[8] / m,
             "samples": n,
         }
+        return st if la is None else la.report(st)
 
 
 __all__ = ["FastPPOTrainer", "PPO_PASSES", "MINIBATCH", "CLIP", "POLICY_WEIGHT", "VALUE_WEIGHT", "PRED_WEIGHT",

@@ -45,5 +45,6 @@ test('LA2.4 a leak in a later stage is caught there: the comparison is pluggable
 test('LA2.6 (small): closed sheets, a battle-free player: no unrevealed item or move, twins with other sheets agree', async () => {
 	const r = await leak.twins({decisions: 100, seed: 8, rules: 'closed'});
 	assert.deepEqual([r.different, r.revealedLeaks], [0, 0], JSON.stringify(r.examples));
-	assert.ok(r.byKind.sheet > 5 && r.revealedChecked === r.decisions);
+	const {item, ability, move, sheet} = r.byKind;
+	assert.ok(item + ability + move + sheet > 40 && r.revealedChecked === 2 * r.decisions && r.hiddenDetails > 1000);
 });

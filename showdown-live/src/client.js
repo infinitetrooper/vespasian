@@ -10,6 +10,7 @@
 //                  ladder = null, model = null, modelSha = null})
 //     brain: async ({head, block}) -> {i, value, chat}          (see tcpBrain below for the real one)
 //         brain.profile, if any, is the model's input profile: every pipeline then plays with that model's odds (withProfile)
+//         brain.lookAhead, if any, are the settings of a look-ahead (look_ahead.js, loaded only then)
 //     pipelineFactory({team, rules}) -> object with feed(lines), setRules(r), decide(request, {refused}) -> {kind,
 //         legal: [{choice}], n, block, facts, obs4, opts4, ...}, stats        (engine/src/bot/pipeline.js BotPlayer)
 //     teams: a packed team, or a function ({format, opponent}) -> packed team | {team, meta}
@@ -25,7 +26,8 @@
 //       still silent probeWaitMs (30000) after a question; in a game a third of both. The ladder is told first (its .dropped)
 //   .idle() -> Promise that settles when no decision is in flight and no game is open
 //   parseMessage(text) -> {room, lines}
-//   tcpBrain({host, port}) -> Promise<brain function with .close() and .profile>   VESB frames out, VESP replies in
+//   tcpBrain({host, port}) -> Promise<brain function with .close(), .profile and .lookAhead>   VESB frames out, VESP replies
+//       in; .ask(frame, block) -> its answer, .tell(frame), .forget(g, q): for look_ahead.js
 //   withProfile(factory, profile, loadSetOdds?) -> factory   the same BotPlayers with the model's spread odds and, for a
 //       model that plays closed sheets by its guesses ('believed'), the set odds as BotPlayer's `beliefs` (it uses them
 //       in closed games only). The files are loaded at once, so a missing one stops the bot before its first game.
@@ -192,6 +194,7 @@ class BotClient {
 		this.brain = brain;
 		this.pipelineFactory = withProfile(pipelineFactory, brain && brain.profile);
 		this.trainedClosed = !!(brain && brain.profile && brain.profile.closed === 'believed');
+		this.look = brain && brain.lookAhead ? new (require('./look_ahead').LookAhead)({brain, settings: brain.lookAhead}) : null;
 		this.teams = teams;
 		this.chat = chat;
 		this.warn = warn;
@@ -702,7 +705,7 @@ class BotClient {
 		if (request.teamPreview && !game.warned) await this._warn(game);
 		const out = pipe.decide(request, {refused});
 		let choice;
-		let reply = null;
+		let reply = null, look = null;
 		if (!out.n) {
 			this.stats.defaults++;
 			if (this.ladder) this.ladder.trouble('the bot could not choose a move by itself: it found no legal choice');
@@ -713,7 +716,10 @@ class BotClient {
 			const rules = game.sheets === 'closed' ? 'closed' : 'open';
 			const head = {t: 'decide', g: game.id, q: game.q, n: out.n, kind: out.kind === 'preview' ? 'preview' : 'turn',
 				turn: game.turn, rules};
-			reply = await this.brain({head, block: out.block});
+			if (this.look && this.look.wants(out)) {
+				({reply, look} = await this.look.decide({pipe, request, refused, out, head, t0}));
+				if (game.finished) return;
+			} else reply = await this.brain({head, block: out.block});
 			// anything but a proper answer is an error (counted; the game goes on with Showdown's default choice)
 			if (!reply || reply.t === 'error' || !Number.isInteger(reply.i) || reply.i < 0 || reply.i >= out.n) {
 				throw new Error(`the brain did not answer decision ${game.q} of ${game.room}: ${JSON.stringify(reply).slice(0, 300)}`);
@@ -747,7 +753,8 @@ class BotClient {
 				not_computed: out.notComputed === undefined ? null : out.notComputed,
 				unmarked_facts: out.unmarkedFacts === undefined ? null : out.unmarkedFacts, reply_s: replyMs / 1000,
 				orders_unknown: pipe.narrowing && Number.isInteger(pipe.narrowing.ordersUnknown) ? pipe.narrowing.ordersUnknown : null,
-				block_len: out.block ? out.block.length : 0, reply_ms: replyMs, redo: !!redo, ...d};
+				block_len: out.block ? out.block.length : 0, reply_ms: replyMs, redo: !!redo, ...d,
+				...(look && {look_ahead: look})};
 			try { fs.appendFileSync(path.join(game.dir, 'decisions.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
 			if (this.recordInputs) {
 				try {
@@ -803,6 +810,7 @@ class BotClient {
 	_finish(game) {
 		if (game.finished) return;
 		game.finished = true;
+		if (this.look) this.look.end(game.id);
 		clearTimeout(game.redoTimer);
 		clearTimeout(game.sheetTimer);
 		const ended = game.ended;
@@ -879,9 +887,10 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 	sock.setNoDelay(true);
 	const dec = new protocol.FrameDecoder();
 	const pending = new Map();
+	const keyOf = m => (m.id === undefined ? `${m.g}|${m.q}` : `${m.g}|${m.q}|${m.id}`);
 	sock.on('data', chunk => {
 		for (const msg of dec.push(chunk)) {
-			const key = `${msg.g}|${msg.q}`;
+			const key = keyOf(msg);
 			const p = pending.get(key);
 			if (p) { pending.delete(key); p.resolve(msg); }
 		}
@@ -889,10 +898,14 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 	const fail = err => { for (const p of pending.values()) p.reject(err); pending.clear(); };
 	sock.on('error', fail);
 	sock.on('close', () => fail(new Error('brain connection closed')));
-	const fn = ({head, block}) => new Promise((resolve, reject) => {
-		pending.set(`${head.g}|${head.q}`, {resolve, reject});
+	const ask = (head, block) => new Promise((resolve, reject) => {
+		pending.set(keyOf(head), {resolve, reject});
 		sock.write(block ? protocol.encodeWithBlock(head, block) : protocol.encode(head));
 	});
+	const fn = ({head, block}) => ask(head, block);
+	fn.ask = ask;
+	fn.tell = head => { if (!sock.destroyed) sock.write(protocol.encode(head)); };
+	fn.forget = (g, q) => { for (const key of pending.keys()) if (key === `${g}|${q}` || key.startsWith(`${g}|${q}|`)) pending.delete(key); };
 	fn.close = () => sock.destroy();
 	const said = await new Promise((resolve, reject) => {
 		pending.set('undefined|undefined', {resolve, reject});      // the one frame that belongs to no game
@@ -903,6 +916,7 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 		throw new Error(`the brain did not say what the model reads: ${JSON.stringify(said).slice(0, 300)}`);
 	}
 	fn.profile = said.profile;
+	fn.lookAhead = said.look_ahead || null;
 	return fn;
 }
 

@@ -67,7 +67,8 @@ and recorded once, by the weights loaded when it is answered.
 Look-ahead (docs/think-ahead-plan.md; off unless a SideRole has a `look` block): a turn decision of such a side gets a
 look-ahead after its forward pass (vespasian.lookahead.driver, which is loaded only then), and the positions it asks about
 join the next passes of the side's model. In an evaluation game the move waits for it (mode "play"). In a training game
-(mode "advice") the action is sampled, answered and recorded as without it, and the target goes to actor.look.on_target.
+(mode "advice") the action is sampled, answered and recorded as without it, and the target goes to actor.look.on_target:
+TrainProgram(advice=vespasian.lookahead.advice.Advice) keeps it until the game ends and writes it into the ring record.
 """
 from __future__ import annotations
 
@@ -236,7 +237,8 @@ class Actor:
         if any(r.look for r in sides.values()):
             if self.look is None:
                 from vespasian.lookahead.driver import Driver
-                self.look = Driver()
+                adv = getattr(self.program, "advice", None)
+                self.look = adv.driver if adv is not None else Driver()
             self.look.open(spec, {s: r.look for s, r in sides.items()}, "advice" if meta.get("purpose") == "train" else "play")
         G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays, enc=self.enc)
         self.games[g] = G
@@ -488,7 +490,7 @@ class TrainProgram:
     prefix = "tr"
 
     def __init__(self, kind: str, teams, seed: int, lam: float, ring, snapshot_share: float = 0.0,
-                 snapshots=None, wait=None):
+                 snapshots=None, wait=None, advice=None):
         if kind not in ("selfplay", "vs_random"):
             raise ValueError(kind)
         self.kind = kind
@@ -499,6 +501,7 @@ class TrainProgram:
         self.share = float(snapshot_share)
         self.snapshots = snapshots
         self.wait = wait
+        self.advice = advice        # look-ahead in training: vespasian.lookahead.advice.Advice
         self.builder = TrajectoryBuilder(labels=True)
         self.active = True
         self.collect = True
@@ -523,7 +526,8 @@ class TrainProgram:
         seed = self.rng.getrandbits(32)
         learner_seat = self.rng.choice(("p1", "p2"))
         other = "p2" if learner_seat == "p1" else "p1"
-        L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True)
+        L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True,
+                     look=self.advice.cfg if self.advice else None)
         if self.kind == "vs_random":
             players = {learner_seat: "py", other: "random"}
             sides = {learner_seat: L}
@@ -558,6 +562,7 @@ class TrainProgram:
 
     def on_end(self, G: _Game, msg) -> None:
         self.in_flight.discard(G.g)
+        targets = self.advice.take(G.g) if self.advice else {}
         trajs = self.builder.end(msg)
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
@@ -577,7 +582,7 @@ class TrainProgram:
             self.c["not_collected"] += 1
             return
         if G.arrays:
-            return self._write_arrays(G, trajs)
+            return self._write_arrays(G, trajs, targets)
         from vespasian.train.ppo import gae
         out = []
         for t in trajs:
@@ -611,7 +616,7 @@ class TrainProgram:
             self.c["bytes_written"] += len(payload)
 
 
-    def _write_arrays(self, G: _Game, trajs) -> None:
+    def _write_arrays(self, G: _Game, trajs, targets: dict) -> None:
         """Phase 5: one pack5 record per trajectory from the game's kept Rust frames (see the module docstring)."""
         from vespasian.train.ppo import gae
         enc = G.enc
@@ -647,7 +652,8 @@ class TrainProgram:
                 self.audit.append((G.g, t.side, list(labels)))
             out.append((len(blocks), enc.pack(blocks, ns, opp, [s.action for s in t.steps], [s.logp for s in t.steps],
                                              values, adv.tolist(), ret.tolist(), labels,
-                                             [G.ent[s.q] for s in t.steps])))
+                                             [G.ent[s.q] for s in t.steps],
+                                             **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}))))
         for n, payload in out:
             self.ring.put(payload, n, wait=self.wait or (lambda: None))
             self.c["trajectories"] += 1

@@ -43,7 +43,7 @@ PLAY = {
 TRAIN = {
     **BOTH,
     "share": (0.05, SHARE),                             # of the learner's turn decisions that get advice
-    "weight": (1.0, _number(0, 10)),                    # of the extra loss
+    "weight": (0.1, _number(0, 10)),                    # of the extra loss (LA6.md: at 1 it drowns PPO's gradient)
 }
 PARTS = {"play": PLAY, "train": TRAIN}
 _BLOCK = _object({}, {part: _object({}, {k: checker for k, (_, checker) in table.items()})

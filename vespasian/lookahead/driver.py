@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 
 import numpy as np
 
@@ -85,6 +85,15 @@ def looked(policy, cand, worlds, cfg):
     return kept, select.improved(policy, kept, [1.0], np.round(q, Q_STEP)[:, None], rule=rule, temperature=temperature)
 
 
+def gain(prior, probs, temperature: float) -> float:
+    """sum over the candidates of (probs - prior) x q, the looked-ahead win chances. From probs = prior x exp(q / temperature) /
+    Z: q is temperature x log(probs / prior) plus a constant, and the constant drops out."""
+    prior = np.asarray(prior, np.float64)
+    prior = prior / prior.sum()
+    on = (prior > 0) & (probs > 0)
+    return float(temperature * ((probs - prior)[on] * np.log(probs[on] / prior[on])).sum())
+
+
 class Row:
     """One position the look-ahead asks the model about."""
 
@@ -113,11 +122,12 @@ class Driver:
         self.predicting: dict = defaultdict(list)
         self.keep = keep
         self.on_target = None                           # advice: f(key, idx, p, info)
-        self.picked = None                              # advice: f(key, cfg) -> bool; None = every turn decision
-        self.c = Counter(started=0, looked=0, raw=0, lost=0, rows=0, steps=0, stale=0)
+        self.picked = None                              # advice: f(battle seed, side, round) -> bool; None = every turn decision
+        self.c = Counter(started=0, looked=0, raw=0, lost=0, rows=0, steps=0, stale=0,
+                         turns=0, picked=0)             # advice: the learner's turn decisions, those chosen
         self.skipped: Counter = Counter()               # reason -> decisions played from the raw policy
         self.errors: list[str] = []                     # the first few, in full
-        self.ms: list[float] = []                       # worker's wall time of each look-ahead with a table
+        self.ms: deque = deque(maxlen=100_000)          # worker's wall time of each look-ahead with a table
 
     # ---- games
     def open(self, spec: dict, cfg: dict, mode: str = "play") -> None:
@@ -160,11 +170,14 @@ class Driver:
         g, s = str(m["g"]), m["s"]
         G = self.games.get(g)
         key, cfg = (g, s, int(m["q"])), G and G.cfg.get(s)
-        go = self.wants(key, cfg, m["kind"], policy)
-        if not go and cfg and m["kind"] == "move":
+        go = bool(cfg) and m["kind"] == "move"
+        if go and G.mode == "advice":
+            self.c["turns"] += 1
+            go = self.picked is None or self.picked(G.seed, s, int(m["rq"]))
+            self.c["picked"] += go
+        if go and not self.wants(key, cfg, m["kind"], policy):
             self.skipped["top_prob"] += 1
-        if go and G.mode == "advice" and self.picked is not None:
-            go = self.picked(key, cfg)
+            go = False
         if not go or G.mode == "advice":                # the acting path is not touched by advice
             if then is not None:
                 then(raw)
@@ -240,6 +253,9 @@ class Driver:
             self.c["looked"] += 1
             self.ms.append(float(m.get("ms") or 0))
             if p.mode == "advice":
+                prior = p.policy[kept]
+                info["differs"] = int(np.argmax(probs)) != int(np.argmax(prior))
+                info["gain"] = gain(prior, probs, p.cfg["temperature"])
                 out = ("target", *select.target(kept, probs), info)
             else:
                 rng = np.random.default_rng(int.from_bytes(_digest(f"{p.seed}|choice")[:16], "big"))

@@ -17,12 +17,15 @@
 //     Kinds: spread (Stat Points and natures drawn again), nudge (only stats the Pokémon's moves do not use: the views stay
 //     alike for long), back (the other two brought), order (the same four, the back two swapped), seed (another battle
 //     seed), later (the random numbers changed at a later decision), pending (the opponent has already sent another choice);
-//     closed sheets also: sheet (items and a move the player has not been shown).
+//     closed sheets (both players BotPlayers with V2's beliefs, teams and odds of closed_play.js): spread, nudge, back,
+//     order, seed, pending, and item, ability, move (one detail of one Pokémon), sheet (one to three details of every one).
+//     Also at every decision (checkHidden): no true item, ability or move that no line has named stands in the text
+//     but as a guess, and the guesses are those belief/index.js makes of what was shown.
 //   shadow({decisions, seed})       the opponent-seat observer against that player's own observer at the same decision
 //   restores({games, seed})         Observer4.restore(o.snapshot()) goes on like o; the same for Shadow
 //   PLANTS                          the leaks put in on purpose; each must be reported
 // With the engine (LA3; engine/src/lookahead/index.js, a fake model that answers from a hash of each block):
-//   runCompare({calc, encoder, seed, plantSeed = false}) -> {name: 'run', of, stats}      the complete result of la.run as
+//   runCompare({calc, encoder, seed, plantSeed = false, rules}) -> {name: 'run', of, stats}      the complete result of la.run as
 //     a comparison for `twins` and `inPlace`; settings by runCfg (about a third of the decisions at depth 2 or 3).
 //     plantSeed: TEST ONLY, the run's seed is the battle's own (with the plant 'prng', which puts it into the text)
 //   inPlace({decisions, seed, plant, compare})    LA2.5's stronger form: at every turn decision the battle's hidden parts
@@ -144,8 +147,23 @@ class Seats {
 /** Facts are not part of the root text: a BotPlayer that leaves them out, everything else as the bot runs it. */
 const noFacts = () => ({...factPath(), factsText: () => ({text: '{"fields":["notComputed","kind"],"groups":{}}', notComputed: 0})});
 
+/** What a closed-sheet player of V2 plays with: its odds files (the tiny pack's), and teams and changes for the checks. */
+let closedKit = null;
+function forClosed() {
+	if (!closedKit) {
+		const {setup, packTeams} = require('./closed_play');
+		const legal = require('./legal_teams');
+		const pack = packTeams().filter(t => !hasIllusion(t));
+		const universe = legal.load();
+		closedKit = {...setup(), universe, team: (rng, from = null) => ((from || (rng.int(2) ? 'pack' : 'legal')) === 'pack' ? pack[rng.int(pack.length)] : legal.randomTeam(universe, rng))};
+	}
+	return closedKit;
+}
+
 function botFor(game, side, calc, rules = 'open') {
-	const bot = new BotPlayer({team: game.packedTeams[side], rules: 'open', calc, encoder: null, factPath: noFacts()});
+	const kit = rules === 'closed' ? forClosed() : null;
+	const bot = new BotPlayer({team: game.packedTeams[side], rules: 'open', calc, encoder: null, factPath: noFacts(),
+		...(kit && {table: kit.table, beliefs: {odds: kit.odds}})});
 	if (rules === 'closed') bot.setRules('closed');
 	let fed = 0;
 	bot.catchUp = () => {
@@ -343,7 +361,7 @@ function producers({decisions = MARKS.producers, seed = 1, plant = null, scrambl
 
 // ------------------------------------------------------------------------------------------------ LA2.3, LA2.6
 /** The world built from a root text, whole (null until LA1's files are there). */
-function worldOf() {
+function worldOf(rules = 'open') {
 	let build, world;
 	try {
 		build = require('../lookahead/build');
@@ -356,7 +374,8 @@ function worldOf() {
 		const root = JSON.parse(text);
 		let hidden;
 		try {
-			hidden = world.sampleHidden(root, new Rng(derive(12345, text.length)));
+			hidden = world.sampleHidden(root, new Rng(derive(12345, text.length)),
+				rules === 'closed' ? {table: forClosed().table, odds: forClosed().odds, world: 1 + text.length % 2} : {});
 		} catch (e) {
 			worldCounts.unsupported++;
 			return `no world: ${e.message}`;
@@ -370,7 +389,7 @@ function worldOf() {
 /** The worlds a comparison built, and those LA1 refuses (both twins must agree on that too). */
 const worldCounts = {built: 0, unsupported: 0};
 
-const defaultCompare = () => [{name: 'root', of: text => text}, worldOf()].filter(Boolean);
+const defaultCompare = (rules = 'open') => [{name: 'root', of: text => text}, worldOf(rules)].filter(Boolean);
 
 /** Stat Points moved between stats nothing in the set uses: the lines stay the same for a long time. */
 function nudge(team, rng) {
@@ -397,54 +416,47 @@ function nudge(team, rng) {
 }
 const total = evs => Object.values(evs).reduce((a, b) => a + b, 0);
 
-/** Other items and another last move on every opponent's Pokémon (closed sheets: hidden until shown). */
+/** One to three details (item, ability, move, spread) of every Pokémon changed; a legal team, or null. */
 function resheet(team, rng) {
-	const items = ['Sitrus Berry', 'Lum Berry', 'Leftovers', 'Focus Sash', 'Scope Lens', 'Bright Powder', 'Quick Claw', 'Shell Bell',
-		'Mental Herb', 'White Herb', 'Persim Berry', 'Oran Berry'];
-	const moves = ['Protect', 'Substitute', 'Rest', 'Sleep Talk', 'Facade', 'Endure', 'Helping Hand', 'Double Team'];
-	for (let t = 0; t < 30; t++) {
-		const free = items.filter(i => !team.some(s => s.item === i));
-		const out = team.map(set => {
-			const copy = {...set, moves: set.moves.slice()};
-			if (!DEX.items.get(set.item).megaStone && free.length) copy.item = free.splice(rng.int(free.length), 1)[0];
-			const other = moves.filter(m => !set.moves.map(toID).includes(toID(m)));
-			copy.moves[3] = other[rng.int(other.length)];
-			return copy;
-		});
-		const v = validateTeam(out);
-		if (v.ok) return v.team;
-		// drop the move changes a species cannot learn
-		const some = out.map((s, i) => (rng.int(2) ? s : {...s, moves: team[i].moves.slice()}));
-		const w = validateTeam(some);
-		if (w.ok) return w.team;
+	const {changed} = require('./leak');
+	const {universe} = forClosed();
+	let out = team;
+	for (let k = 0; k < team.length; k++) {
+		for (let n = 1 + rng.int(3); n > 0; n--) out = changed(out, k, CLOSED_KINDS[rng.int(CLOSED_KINDS.length)], universe, rng) || out;
 	}
-	return null;
+	return out === team ? null : out;
 }
+const CLOSED_KINDS = ['item', 'ability', 'move', 'spread'];
 
 const playerData = (g, side, rules) => {
 	const {request, view} = g.playerInput(side);
 	return JSON.stringify(request) + '\n' + (rules === 'closed' ? view.split('\n').filter(l => !l.startsWith('|showteam|')).join('\n') : view);
 };
 
-async function twins({decisions = MARKS.twins, seed = 1, plant = null, compare = defaultCompare(), rules = 'open', kinds = null,
+async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = 'open', compare = defaultCompare(rules), kinds = null,
 	calc = loadCalc(), maxPairs = Infinity} = {}) {
+	const closed = rules === 'closed';
+	const plantRoot = plant && (closed ? CLOSED_PLANTS : PLANTS)[plant];
+	if (plant && !plantRoot) throw new Error(`unknown plant ${plant}`);
 	const t0 = Date.now();
 	const worlds0 = {...worldCounts};
-	const list = kinds || (rules === 'closed' ? [...KINDS, 'sheet', 'sheet'] : KINDS);
+	const list = kinds || (closed ? ['spread', 'nudge', 'back', 'order', 'seed', 'pending', 'item', 'ability', 'move', 'sheet', 'sheet'] : KINDS);
 	const count = () => Object.fromEntries([...new Set(list)].map(k => [k, 0]));
 	const r = {decisions: 0, different: 0, pairs: 0, pairsWithDecisions: 0, pairsDiverged: 0, notMade: 0, byKind: count(), laterTurns: count(),
 		differentBy: {}, differentKind: count(), examples: [], deepest: 0, rules, plant, seed, compared: compare.map(c => c.name),
-		revealedChecked: 0, revealedLeaks: 0};
+		revealedChecked: 0, revealedLeaks: 0, hiddenDetails: 0, guessesRight: 0};
 	for (let k = 0; r.decisions < decisions && r.pairs < maxPairs; k++) {
 		const kind = list[k % list.length];
 		const rng = new Rng(derive(seed, 500000 + k));
 		const me = SIDES[rng.int(2)], opp = OPP[me];
-		const teams = gameTeams(derive(seed, 7), k, 'generator');
+		const teams = closed ? {p1: forClosed().team(rng), p2: forClosed().team(rng)} : gameTeams(derive(seed, 7), k, 'generator');
 		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) continue;
 		let other = teams[opp];
-		if (kind === 'spread') other = respread(other, rng);
+		if (kind === 'spread' && !closed) other = respread(other, rng);
 		else if (kind === 'nudge') other = nudge(other, rng);
 		else if (kind === 'sheet') other = resheet(other, rng);
+		else if (closed && CLOSED_KINDS.includes(kind)) other = require('./leak').changed(other, rng.int(6), kind, forClosed().universe, rng);
+		if (other && hasIllusion(other)) continue;
 		if (!other) {
 			r.notMade++;
 			continue;
@@ -472,7 +484,7 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, compare =
 			}
 			const q = g.map(x => x.requestAndLegal(side));
 			if (side === opp) {
-				if (!act(g, opp, q, kind, rng)) { diverged = true; break; }
+				if (!act(g, opp, q, kind, rng, closed)) { diverged = true; break; }
 				if (!g[0].waiting().includes(me) || !g[1].waiting().includes(me)) continue;
 				if (playerData(g[0], me, rules) !== playerData(g[1], me, rules)) { diverged = true; break; }
 				if (oppFirst) await mine();
@@ -490,8 +502,11 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, compare =
 					bot.catchUp();
 					bot.decide(q[i].request, {refused: g[i]._refused[me].slice()});
 				});
-				if (at) texts = state.map((bot, i) => fromPlayer(bot, q[i].request, {refused: g[i]._refused[me].slice()}));
-				if (at) checkRevealed(r, texts[0], g[0], me);
+				if (at) {
+					texts = state.map((bot, i) => fromPlayer(bot, q[i].request, {refused: g[i]._refused[me].slice(),
+						plant: plantRoot && (root => plantRoot(root, g[i], me))}));
+					texts.forEach((text, i) => checkHidden(r, text, g[i], me));
+				}
 			} else {
 				if (legal.actions.length > 1) state.forEach((s, i) => s.observe(me, q[i].request));
 				if (at && g[0].battle.turn === changeAt) g[1].battle.prng = new PRNG(`9,9,${k & 0xffff},9`);
@@ -533,7 +548,7 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, compare =
 }
 
 /** The opponent's choice in both games: the same one; what differs (its four, their order, a sent choice) by the kind. */
-function act(g, opp, q, kind, rng) {
+function act(g, opp, q, kind, rng, closed = false) {
 	if (q[0].legal.kind !== q[1].legal.kind) return false;
 	if (q[0].legal.kind === 'preview') {
 		const order = shuffled([1, 2, 3, 4, 5, 6], rng);
@@ -542,11 +557,12 @@ function act(g, opp, q, kind, rng) {
 		return g[0].choose(opp, `team ${[a, b, c, d].join('')}`).ok && g[1].choose(opp, `team ${other.join('')}`).ok;
 	}
 	const has = g.map((x, i) => new Set(q[i].legal.actions.map(a => a.choice)));
-	const mon = (i, c) => c.replace(/switch (\d)/g, (_, n) => `switch ${q[i].request.side.pokemon[n - 1].ident}`);
+	const moveOf = (i, pos, n) => ((q[i].request.active[pos].moves[n - 1] || {}).id);
+	const mon = (i, c) => (closed && q[i].request.active ? c.split(', ').map((x, pos) => x.replace(/^move (\d)/, (_, n) => `move ${moveOf(i, pos, n)}`))
+		.join(', ') : c).replace(/switch (\d)/g, (_, n) => `switch ${q[i].request.side.pokemon[n - 1].ident}`);
 	const inB = new Map([...has[1]].map(c => [mon(1, c), c]));
-	const fourth = c => /move 4/.test(c);
 	for (let t = 0; t < 40; t++) {
-		const c = pick(q[0].legal, rng, {stay: 0.97, avoid: kind === 'sheet' ? fourth : null});
+		const c = pick(q[0].legal, rng, {stay: 0.97, avoid: closed ? x => !inB.has(mon(0, x)) : null});
 		// by what it names: the same Pokémon stands elsewhere in the list when the order behind differs
 		let d = inB.get(mon(0, c));
 		if (kind === 'pending') d = pick(q[1].legal, rng, {stay: 0.97});
@@ -567,28 +583,74 @@ function shuffled(list, rng) {
 	return a;
 }
 
-/** LA2.6: nothing of the opponent's true sheet that no line has named is in the text's entries of that Pokémon. */
-function checkRevealed(r, text, g, me) {
+/**
+ * LA2.6: no true item, ability or move of the opponent that no line has named is in the text but as a guess
+ * (beliefs.sets), field by field; and the guesses are those of belief/index.js for exactly what was shown.
+ */
+function checkHidden(r, text, g, me) {
 	const opp = OPP[me];
 	const root = JSON.parse(text);
-	const lines = g.viewLines(me).filter(l => !l.startsWith('|showteam|') && !l.startsWith('|poke|') && l.includes(`${opp}`)).join('\n');
+	const {readerFrom} = require('../lookahead/shadow');
+	const {believeTeam} = require('../belief');
+	// (lines about the opponent; and Trick's line that my Pokémon now holds what the opponent's held names no opponent)
+	const swap = new RegExp(`^\\|-item\\|${me}[ab]: .*\\|\\[from\\] move: (Trick|Switcheroo)`);
+	const lines = g.viewLines(me).filter(l => !l.startsWith('|showteam|') && !l.startsWith('|poke|') && (l.includes(opp) || swap.test(l))).join('\n');
 	const sheet = Teams.unpack(g.packedTeams[opp]);
+	const reader = readerFrom(root.beliefs.reader), mine = Observer4.restore(root.observer), theirs = Shadow.restore(root.shadow);
+	const leak1 = x => {
+		r.revealedLeaks++;
+		if (r.examples.length < 10) r.examples.push({...x, side: me, turn: g.battle.turn});
+	};
 	r.revealedChecked++;
 	sheet.forEach((set, k) => {
-		const m = root.input.sides[opp].mons[k];
-		// (the entry itself, and what the two observers hold as its sheet)
-		const seen = new Set([m.item, m.sheetItem, m.lastItem, ...m.moves]);
-		for (const ob of [root.observer, root.shadow.ob]) {
-			const held = ((ob.t.$v || ob.t).sides[opp].sheet[k]) || {};
-			const own = held.$v || held;
-			for (const x of [own.item, ...(own.moves || [])]) seen.add(toID(x));
+		const m = root.input.sides[opp].mons[k], shown = root.beliefs.shown[k];
+		const rm = reader.sides[opp].mons.get(k) || {stay: {moves: []}, shMoves: [], moves: []};
+		const held = {item: [m.item, m.sheetItem, m.lastItem, shown.item, reader.sides[opp].sheet[k].item, rm.item, rm.shItem, rm.stay.item, rm.lastItem],
+			ability: [m.ability, m.sheetAbility, m.baseAbility, shown.ability, reader.sides[opp].sheet[k].ability, rm.ability, rm.shAbility, rm.stay.ability],
+			move: [...m.moves, ...shown.moves, ...reader.sides[opp].sheet[k].moves, ...rm.moves, ...rm.shMoves, ...rm.stay.moves,
+				...m.volatiles.map(v => v.move)]};
+		for (const ob of [mine, theirs.ob]) {
+			const own = ob.t.sides[opp].sheet[k];
+			held.item.push(own.item, ...[...ob.t.sides[opp].mons.values()].filter(x => x.sheet === own).map(x => x.item));
+			held.ability.push(own.ability, ...[...ob.t.sides[opp].mons.values()].filter(x => x.sheet === own).map(x => x.ability));
+			held.move.push(...own.moves);
 		}
-		for (const [what, name] of [['item', set.item], ...set.moves.map(x => ['move', DEX.moves.get(x).name])]) {
-			if (!name || lines.includes(name) || !seen.has(toID(name))) continue;
-			r.revealedLeaks++;
-			if (r.examples.length < 10) r.examples.push({unrevealed: what, name, entry: k, side: me, turn: g.battle.turn});
+		held.sheetAbility = [m.sheetAbility, shown.ability, reader.sides[opp].sheet[k].ability, mine.t.sides[opp].sheet[k].ability, theirs.ob.t.sides[opp].sheet[k].ability];
+		const only = DEX.species.get(set.species), one = Object.keys(only.abilities).length === 1; // (the species shows it)
+		const guess = root.beliefs.sets[k];
+		for (const [what, name] of [['item', DEX.items.get(set.item).name], ...(one ? [] : [['ability', DEX.abilities.get(set.ability).name]]),
+			...set.moves.map(x => ['move', DEX.moves.get(x).name])]) {
+			if (!name || lines.includes(name)) continue;
+			r.hiddenDetails++;
+			if ([guess.item, guess.ability, ...guess.moves].includes(toID(name))) r.guessesRight++;
+			// (a Mega Evolution with one ability shows that one; its first ability, on the sheet, is then still hidden)
+			const form = Object.values(DEX.species.get(m.speciesId).abilities);
+			const where = what === 'ability' && m.speciesId !== m.sheetSpecies && form.length === 1 && form[0] === name ? 'sheetAbility' : what;
+			if (held[where].map(toID).includes(toID(name))) leak1({unrevealed: what, name, entry: k});
 		}
 	});
+	const again = believeTeam(forClosed().odds, root.beliefs.shown, {gasSeen: root.beliefs.gasSeen})
+		.map(b => ({item: b.item, ability: b.ability, moves: b.moves.map(x => x.id)}));
+	if (JSON.stringify(again) !== JSON.stringify(root.beliefs.sets)) leak1({guesses: 'not those of what was shown'});
+}
+
+/** Leaks put in on purpose into a closed player's text: name -> (root, game, side). */
+const CLOSED_PLANTS = {
+	believedItem: (r, g, side) => eachSheet(r, g, side, (set, k) => { r.beliefs.sets[k].item = toID(set.item); }), // a guess that knows
+	believedMoves: (r, g, side) => eachSheet(r, g, side, (set, k) => { r.beliefs.sets[k].moves = set.moves.map(toID); }),
+	believedAbility: (r, g, side) => eachSheet(r, g, side, (set, k) => { r.beliefs.sets[k].ability = toID(set.ability); }),
+	inputItem: (r, g, side) => eachSheet(r, g, side, (set, k) => { r.input.sides[OPP[side]].mons[k].sheetItem = toID(set.item); }), // as if shown
+	trueBucket: (r, g, side) => {
+		const {table} = forClosed(), {rowOf} = require('../calc/odds');
+		eachSheet(r, g, side, (set, k) => {
+			const n = table.rows[rowOf(set.species, table)].length;
+			r.remaining[k] = [Object.values(set.evs).reduce((a, x) => a * 33 + x, 0) % n];
+		});
+	},
+	prng: PLANTS.prng.root,
+};
+function eachSheet(root, g, side, fn) {
+	g.battle[OPP[side]].team.forEach(fn);
 }
 
 // ------------------------------------------------------------------------------------------------ the shadow
@@ -754,11 +816,12 @@ function runCfg(text, over = {}, {plantSeed = false} = {}) {
 		seed: plantSeed ? root.timers.seed : h.toString('hex', 4, 12), ...over};
 }
 
-function runCompare({calc = loadCalc(), encoder = loadEncoder(), seed = 1, plantSeed = false, over = {}} = {}) {
-	const la = require('../lookahead').open({calc, encoder, evaluate: fakeModel(seed).evaluate});
+function runCompare({calc = loadCalc(), encoder = loadEncoder(), seed = 1, plantSeed = false, over = {}, rules = 'open'} = {}) {
+	const kit = rules === 'closed' ? forClosed() : null;
+	const la = require('../lookahead').open({calc, encoder, evaluate: fakeModel(seed).evaluate, ...(kit && {table: kit.table, odds: kit.odds})});
 	const stats = {runs: 0, byDepth: {}, skipped: {}, cells: 0, rows: 0};
 	return {name: 'run', stats, of: async text => {
-		const cfg = runCfg(text, over, {plantSeed});
+		const cfg = runCfg(text, {...(kit && {worlds: 1 + text.length % 2}), ...over}, {plantSeed});
 		const r = await la.run(text, cfg);
 		stats.runs++;
 		stats.byDepth[cfg.depth] = (stats.byDepth[cfg.depth] || 0) + 1;
@@ -989,5 +1052,5 @@ function leaves({decisions = 200, seed = 1, calc = loadCalc(), encoder = loadEnc
 	return r;
 }
 
-module.exports = {producers, twins, shadow, restores, PLANTS, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
+module.exports = {producers, twins, shadow, restores, PLANTS, CLOSED_PLANTS, forClosed, checkHidden, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
 	fakeModel, runCfg, runCompare, inPlace, jsonCopy, reference, leaves};

@@ -217,9 +217,10 @@ test('closed sheets: believed sets equal to the sheet give the open-sheet world'
 	assert.ok(t.toTurn(3));
 	const root = t.root('p1');
 	const id = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, '');
-	const sets = {};
-	t.game.battle.p2.team.forEach((m, k) => { sets[k] = {item: m.item, ability: m.ability, moves: m.moves.map(id)}; });
-	const closed = {...root, rules: 'closed', beliefs: {sets, odds: {}}};
+	const sets = t.game.battle.p2.team.map(m => ({item: id(m.item), ability: id(m.ability), moves: m.moves.map(id)}));
+	const input = JSON.parse(JSON.stringify(root.input)); // (as a closed player's reader writes it, with all of it shown)
+	for (const m of input.sides.p2.mons) m.hidden = {lostItem: false, metronome: null};
+	const closed = {...root, input, rules: 'closed', beliefs: {sets, shown: sets}};
 	const a = buildWorld(root, sampleHidden(root, new Rng(2)), 5);
 	const b = buildWorld(closed, sampleHidden(closed, new Rng(2)), 5);
 	assert.ok(a.battle && b.battle, JSON.stringify([a.unsupported, b.unsupported]));

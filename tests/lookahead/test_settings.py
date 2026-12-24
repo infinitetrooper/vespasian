@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 V1, V2 = ROOT / "models/md-v1.json", ROOT / "models/md-v2.json"
 PLAY = {"depth": 0, "my_width": 6, "opp_width": 3, "worlds": 1, "rule": "reweight", "temperature": 0.03,
         "opp_model": "seat", "skip_top_prob": 1.0, "max_leaves": 150, "budget_ms": 0}
-TRAIN = {"depth": 0, "share": 0.05, "weight": 1.0, "my_width": 6, "opp_width": 3, "worlds": 1, "temperature": 0.03,
+TRAIN = {"depth": 0, "share": 0.05, "weight": 0.1, "my_width": 6, "opp_width": 3, "worlds": 1, "temperature": 0.03,
          "skip_top_prob": 1.0, "max_leaves": 150}
 # key -> (values inside the limits, values outside), the table of the plan
 SHARED = {

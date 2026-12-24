@@ -49,7 +49,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
              compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
-             actor_device=None, actor_options=None, learner_options=None)
+             actor_device=None, actor_options=None, learner_options=None, look_ahead=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -64,6 +64,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       for larger batches; None = its defaults, no holding
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
+        look_ahead    look-ahead in training: vespasian.lookahead.settings.train()'s block, None = off. Counts go to
+                      trainer/look-ahead.jsonl and state()["look_ahead"], the learner's la_* figures to the losses
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -126,7 +128,8 @@ def _program_class():
         prefix = "lt"
 
         def __init__(self, owner):
-            super().__init__("selfplay", [], owner.run_seed, owner.ppo_cfg.gae_lambda, owner.ring, wait=owner._ring_wait)
+            super().__init__("selfplay", [], owner.run_seed, owner.ppo_cfg.gae_lambda, owner.ring, wait=owner._ring_wait,
+                             advice=owner.advice)
             self.o = owner
 
         def next_game(self):
@@ -144,7 +147,8 @@ def _program_class():
             ta, tb = o.teams.get(i, "team_a"), o.teams.get(i, "team_b")
             learner_seat = "p1" if (seeds["battle"] >> 3) & 1 == 0 else "p2"
             other = "p2" if learner_seat == "p1" else "p1"
-            L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True)
+            L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True,
+                         look=self.advice.cfg if self.advice else None)
             if pick["opponent"] == "self":
                 sides = {"p1": L, "p2": L}
                 meta = {"type": "selfplay"}
@@ -205,7 +209,8 @@ class Trainer5:
                  max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
-                 actor_options: dict | None = None, learner_options: dict | None = None) -> None:
+                 actor_options: dict | None = None, learner_options: dict | None = None,
+                 look_ahead: dict | None = None) -> None:
         import dataclasses
 
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
@@ -238,6 +243,10 @@ class Trainer5:
         on_gpu = self.device != "cpu"
         self.amp = bool(F["amp"] and on_gpu) if amp is None else bool(amp)
         self.compile = bool(F["compile"] and on_gpu) if compile is None else bool(compile)
+        self.advice = None
+        if look_ahead:                           # nothing of it is loaded otherwise
+            from vespasian.lookahead.advice import Advice
+            self.advice = Advice(look_ahead, self.run_seed, log=self.tdir / "look-ahead.jsonl")
         self.lockstep = bool(lockstep)
         self.teams_batch = int(teams_batch)
         self.clock = clock
@@ -278,7 +287,8 @@ class Trainer5:
                 "amp": self.amp, "compile": self.compile, "weights_path": str(self.wpath),
                 "metrics_path": str(self.tdir / "metrics.jsonl"), "threads": int(learner_threads),
                 "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates],
-                "learner_options": self.learner_options}
+                "learner_options": self.learner_options,
+                **({"advice_weight": look_ahead["weight"]} if look_ahead else {})}
         self.learner = LearnerProc(spec, self.ring, self.ctx)
         self.learner.ctl["pause"].set()          # held until train_updates
         self.learner.set_until(0)
@@ -401,6 +411,8 @@ class Trainer5:
             if modes:
                 self.sampling[tag] = sorted(set(self.sampling.get(tag, [])) | set(modes))
         self._decisions_base += int(self.actor.c.get("decisions", 0))
+        if self.advice:
+            self.advice.flush()
         self.srv.stop()
         self.srv = self.actor = self.program = None
         self._hold()
@@ -500,7 +512,8 @@ class Trainer5:
                 "lr": self.lr, "entropy_coef": self.entropy_coef, "sampling": dict(self.sampling),
                 "mix_games": {"past": self.mix.past_games, "all": self.mix.i},
                 "decisions": self.decisions(), "draws": self.draws, "capped": self.capped,
-                "discarded": self.discarded, "losses": dict(self.losses)}
+                "discarded": self.discarded, "losses": dict(self.losses),
+                **({"look_ahead": self.advice.summary()} if self.advice else {})}
 
     # ---- Phase 7's additions (reading 20) ----------------------------------------------------------------------
     def decisions(self) -> int:
@@ -528,7 +541,7 @@ class Trainer5:
                        "entropy": r.get("train_entropy"), "opp_accuracy": r.get("pred_acc"),
                        "skipped": bool(r.get("skipped")), "approx_kl": r.get("approx_kl"),
                        "clip_frac": r.get("clip_frac"), "lr": r["lr"], "lr_next": r["lr_next"],
-                       "lr_change": r["lr_change"]}
+                       "lr_change": r["lr_change"], **{k: v for k, v in r.items() if k.startswith("la_")}}
         self.lr = float(r["lr_next"])
 
     def pids(self) -> dict:

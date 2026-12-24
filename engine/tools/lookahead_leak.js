@@ -1,7 +1,8 @@
 'use strict';
 // The look-ahead's leak checks (engine/src/harness/lookahead_leak.js; docs/think-ahead-plan.md, LA2). One JSON line.
 //   node engine/tools/lookahead_leak.js --check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves
-//        [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
+//        |closed-twins|closed-plants|closed-worlds|closed-leaves  [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
+//        [--teams pack|legal] (closed-worlds; default both)  [--kinds item,sheet,...] (closed-twins)
 // The run- checks compare the complete result of the look-ahead engine (LA3) with a fake model, depths 1 to 3.
 // `plants` runs producers and twins with every planted leak (each must be reported). Needs VESPASIAN_CALC_VERIFY=1 only
 // where the calculator build is not the approved one. Exit code 1 when a check does not hold.
@@ -53,10 +54,29 @@ async function run(a) {
 			r[plant] = {twins: t.different, twinsOf: t.decisions, twinsKind: t.differentKind, inPlace: p && p.different, inPlaceOf: p && p.decisions};
 			if (!t.different || (p && !p.different)) ok = false;
 		}
+	} else if (a.check === 'closed-twins') { // LA2.6: the root text and the complete result, sheets hidden and guessed
+		const run = leak.runCompare({rules: 'closed'});
+		r = {...await leak.twins({...o, rules: 'closed', plant: a.plant || null, kinds: a.kinds ? a.kinds.split(',') : null, compare: [{name: 'root', of: x => x}, run]}), runs: run.stats};
+		ok = !r.different && !r.revealedLeaks;
+	} else if (a.check === 'closed-plants') {
+		r = {};
+		ok = true;
+		for (const plant of Object.keys(leak.CLOSED_PLANTS)) {
+			const run = leak.runCompare({rules: 'closed', plantSeed: plant === 'prng'});
+			const t = await leak.twins({decisions: 150, ...o, rules: 'closed', plant, compare: [{name: 'root', of: x => x}, run]});
+			r[plant] = {twins: t.different, by: t.differentBy, of: t.decisions, kinds: t.differentKind, hiddenCheck: t.revealedLeaks};
+			if (!t.differentBy.root || !t.differentBy.run) ok = false;
+		}
+	} else if (a.check === 'closed-worlds') {
+		r = await require('../src/harness/lookahead_closed').worlds({...o, teams: a.teams || null});
+		ok = !r.different && !r.crashes.length && !r.illegalSets;
+	} else if (a.check === 'closed-leaves') {
+		r = await require('../src/harness/lookahead_closed').leaves(o);
+		ok = !r.different;
 	} else if (a.check === 'leaves') {
 		r = leak.leaves(o);
 		ok = !r.different;
-	} else throw new Error('--check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves');
+	} else throw new Error('--check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves|closed-twins|closed-plants|closed-worlds|closed-leaves');
 	if (!ok) process.exitCode = 1;
 	return {check: a.check, ok, ...r};
 }

@@ -82,10 +82,11 @@ function volatilesOf(m) {
 // written as it stands, whatever fields it has: {$c: class, ...fields}, {$m: [[key, value], ...]} (Map), {$s: [...]}
 // (Set), {$u: 1} (undefined), and an object met twice as {$d: number, $v: its form} the first time and {$r: number}
 // after. Anything else that is not plain data (a function, a battle object, a number JSON cannot hold) is refused.
+// classes {name: class}: which ones may be in it (the look-ahead writes a ProtocolState the same way).
 const stateClasses = () => ({Observer4, Tracker, Revealed, History, DirectHits});
 
-function encodeState(root) {
-	const names = new Map(Object.entries(stateClasses()).map(([n, c]) => [c.prototype, n]));
+function encodeState(root, classes = stateClasses()) {
+	const names = new Map(Object.entries(classes).map(([n, c]) => [c.prototype, n]));
 	const seen = new Map(); // object -> met more than once
 	const count = x => {
 		if (x === null || typeof x !== 'object') return;
@@ -131,8 +132,7 @@ function encodeState(root) {
 	return enc(root);
 }
 
-function decodeState(data) {
-	const classes = stateClasses();
+function decodeState(data, classes = stateClasses()) {
 	const made = [];
 	const dec = (x, d = -1) => {
 		if (x === null || typeof x !== 'object') return x;
@@ -611,4 +611,4 @@ function options4(legal) {
 	return opts.map((o, i) => ({...o, choice: legal.actions[i].choice}));
 }
 
-module.exports = {Observer4, OBS4_VERSION, options4};
+module.exports = {Observer4, OBS4_VERSION, options4, encodeState, decodeState};
