@@ -52,6 +52,7 @@ function play(p1, p2, turns, at = () => {}, {rules = 'open', seed = 7, start = (
 }
 const shows = (log, ...res) => { for (const re of res) assert.ok(log.some(l => re.test(l)), `${re} was never shown\n${log.join('\n')}`); };
 const entry = (obs, rel, name) => obs[rel].find(m => m.name === name);
+const shown = (obs, name) => obs.revealed[obs.opp.findIndex(m => m.name === name)];
 
 // ---------------------------------------------------------------------------------------------------- Skill Swap
 const SWAP = second => [[mon('Rillaboom', 'Overgrow', ['Growth', 'Protect', 'Taunt', 'Drum Beating']),
@@ -308,4 +309,82 @@ test('the facts of a transformed own Pokemon are "not computed" where they need 
 	assert.ok(rows > 2);
 	assert.equal(n.stats.ruledOut, 0, 'no bucket may go by a hit whose other side has unknown stats');
 	assert.equal(facts.games.get(g).errors, 0, facts.games.get(g).lastError);
+});
+
+// ------------------------------------------------------------------------------------------------ what the lines reveal
+test('a berry eaten through Bug Bite, Pluck or Fling is not the eater\'s own item', () => {
+	const g = 'move growth, move growth';
+	const SUB = 'move substitute, move growth'; // (it loses HP, so a Sitrus Berry heals it)
+	const eater = item => mon('Appletun', 'Thick Fat', ['Bug Bite', 'Pluck', 'Growth', 'Substitute'], item);
+	const idle = mon('Corviknight', 'Pressure', ['Growth', 'Protect']);
+	const holder = berry => mon('Umbreon', 'Inner Focus', ['Growth', 'Fling', 'Protect'], berry);
+	for (const [a1, b1, first, then, line] of [
+		[SUB, g, 'move bugbite 1, move growth', g, /-heal\|p1a: Appletun\|.*\[from\] item: Sitrus Berry/],
+		[SUB, g, 'move pluck 1, move growth', g, /-heal\|p1a: Appletun\|.*\[from\] item: Sitrus Berry/],
+		[g, 'move growth, move bodyslam 1', 'move growth, move growth', 'move fling 1, move growth', /-heal\|p1a: Appletun\|.*\[from\] item: Sitrus Berry/],
+	]) {
+		for (const rules of ['open', 'closed']) {
+			let checked = 0;
+			const {log} = play([eater('Leftovers'), idle], [holder('Sitrus Berry'), mon('Snorlax', 'Thick Fat', ['Growth', 'Body Slam'])],
+				[[a1, b1], [first, then]], ({g: game, side, obs}) => {
+					if (side !== 'p2' || !game.protocolLog().some(l => /item: Sitrus Berry/.test(l))) return;
+					const m = entry(obs, 'opp', 'Appletun');
+					assert.equal(m.item, 'leftovers', first);
+					assert.equal(shown(obs, 'Appletun').item, true); // (its Leftovers were shown at the end of the turn)
+					checked++;
+				}, {rules});
+			shows(log, line);
+			assert.ok(checked > 0, first);
+		}
+		// one whose own item was never shown: still hidden
+		const {obs} = play([eater('Occa Berry'), idle], [holder('Sitrus Berry'), mon('Snorlax', 'Thick Fat', ['Growth', 'Body Slam'])],
+			[[a1, b1], [first, then]], () => {}, {rules: 'closed'});
+		assert.equal(entry(obs.p2, 'opp', 'Appletun').item, null, first);
+		const open = play([eater('Occa Berry'), idle], [holder('Sitrus Berry'), mon('Snorlax', 'Thick Fat', ['Growth', 'Body Slam'])],
+			[[a1, b1], [first, then]]);
+		assert.equal(entry(open.obs.p2, 'opp', 'Appletun').item, 'occaberry', first);
+		assert.equal(shown(open.obs.p2, 'Appletun').item, false, first);
+	}
+	// a berry of its own that it eats in the same action is its own
+	const {obs, log} = play([mon('Corviknight', 'Pressure', ['Growth', 'Bug Bite'], 'Occa Berry'), mon('Appletun', 'Thick Fat', ['Growth'])],
+		[mon('Umbreon', 'Inner Focus', ['Flamethrower', 'Growth']), mon('Snorlax', 'Thick Fat', ['Growth', 'Body Slam'])],
+		[['move growth, move growth', 'move flamethrower 1, move growth']], () => {}, {rules: 'closed'});
+	shows(log, /^\|-enditem\|p1a: Corviknight\|Occa Berry/);
+	assert.notEqual(entry(obs.p2, 'opp', 'Corviknight').item, null);
+});
+
+test('a Round that another Round calls is its user\'s own move, and so revealed', () => {
+	const sing = species => mon(species, 'Inner Focus', ['Round', 'Growth']);
+	const {obs, log} = play([sing('Umbreon'), sing('Corviknight')], [mon('Kangaskhan', 'Scrappy', ['Growth']), mon('Kingambit', 'Pressure', ['Growth'])],
+		[['move round 1, move round 1', 'move growth, move growth']], () => {}, {rules: 'closed'});
+	shows(log, /\|move\|p1.: \w+\|Round\|.*\[from\] move: Round/);
+	for (const name of ['Umbreon', 'Corviknight']) {
+		assert.deepEqual(entry(obs.p2, 'opp', name).moves.map(m => m.id), ['round'], name);
+	}
+});
+
+test('an item that comes while another is used up is the one it holds: Symbiosis against a hit, a White Herb from Trick', () => {
+	const g = 'move growth, move growth';
+	for (const rules of ['open', 'closed']) {
+		let n = 0;
+		const symb = play([mon('Passimian', 'Defiant', ['Growth'], 'Coba Berry'), mon('Florges', 'Symbiosis', ['Growth'], 'Damp Rock')],
+			[mon('Corviknight', 'Pressure', ['Aerial Ace', 'Growth']), mon('Snorlax', 'Thick Fat', ['Growth'])], [[g, 'move aerialace 1, move growth'], [g, g]],
+			({g: game, side, foe, obs}) => {
+				for (const p of game.battle[side].pokemon) assert.equal(entry(obs, 'own', p.set.species).item, p.item, `${rules} own ${p.name}`);
+				if (game.battle.turn < 2) return;
+				n++;
+				if (side === 'p2') for (const p of game.battle[foe].active) assert.equal(entry(obs, 'opp', p.set.species).item || '', p.item, `${rules} opp ${p.name}`);
+			}, {rules});
+		shows(symb.log, /-activate\|p1b: Florges\|ability: Symbiosis\|Damp Rock/);
+		shows(symb.log, /-enditem\|p1a: Passimian\|Coba Berry\|\[weaken\]/);
+		assert.ok(n > 0);
+		const herb = play([mon('Hydreigon', 'Levitate', ['Growth', 'Overheat'], 'Charcoal'), mon('Corviknight', 'Pressure', ['Growth'])],
+			[mon('Whimsicott', 'Chlorophyll', ['Switcheroo', 'Growth'], 'White Herb'), mon('Snorlax', 'Thick Fat', ['Growth'])],
+			[['move overheat 2, move growth', g], [g, 'move switcheroo 1, move growth'], [g, g]], ({g: game, side, foe, obs}) => {
+				for (const p of game.battle[side].pokemon) assert.equal(entry(obs, 'own', p.set.species).item, p.item, `${rules} own ${p.name}`);
+				if (game.battle.turn < 3) return;
+				for (const p of game.battle[foe].active) if (p.name !== 'Snorlax' && p.name !== 'Corviknight') assert.equal(entry(obs, 'opp', p.set.species).item || '', p.item, `${rules} opp ${p.name}`);
+			}, {rules});
+		shows(herb.log, /-enditem\|p1a: Hydreigon\|White Herb/);
+	}
 });

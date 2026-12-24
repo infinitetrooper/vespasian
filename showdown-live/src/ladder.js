@@ -41,6 +41,7 @@
 //    ended: "win"|"tie"|"forfeit"|"timeout"|"stopped"|"dropped"|"unknown", rating_before, rating_after, resumed,
 //    model, model_sha[, resumed_by: {model, model_sha}]}
 //   The model is the one that began the game, where its first folder says so; resumed_by: another one that finished it.
+//   off_training: a closed-sheet game in it was played by a model that did not train on closed sheets.
 //   A set is a "forfeit" or a "timeout" when the set itself was given up; its games' own results are in their folders.
 //   "resumed": a game of an earlier session that was still open at the login (it counts towards maxGames).
 //
@@ -532,7 +533,7 @@ class Ladder {
 		const who = this.client.credit(u.began || (first && {model: first.model, modelSha: first.modelSha}));
 		const line = {t: Date.now(), format: u.format, set: u.bo3, room: u.room, rooms: u.games.map(g => g.room),
 			opponent: (u.games.find(g => g.opponentName) || {}).opponentName || null, sheets,
-			off_training: sheets === 'closed', won: u.winner === null ? null : toID(u.winner) === toID(this.client.name),
+			off_training: u.games.some(g => this.client.offTraining(g)), won: u.winner === null ? null : toID(u.winner) === toID(this.client.name),
 			ended: u.ended, rating_before: u.before, rating_after: u.after, resumed: u.resumed,
 			model: who.model, model_sha: who.modelSha, ...(who.resumedBy ? {resumed_by: who.resumedBy} : {})};
 		if (u.kind === 'rated' && this.client.gamesDir) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The V2 regression: every pytest file under tests/ and every node test under engine/test/, in parallel parts, with the
-# failing test names compared to docs/verification/v2/baseline-failing.txt.
+# The V2 regression: every pytest file under tests/ and showdown-live/tests/, and every node test under engine/test/ and
+# showdown-live/tests/, in parallel parts, with the failing test names compared to docs/verification/v2/baseline-failing.txt.
 #
 #   tools/v2/regress.sh [--jobs N] [--retry] [--out DIR] [--write-baseline FILE] [PATH ...]
 #

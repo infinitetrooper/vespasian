@@ -3,7 +3,7 @@
 // (development only; docs/v2-plan.md 1.12; the Python side is vespasian/calc/mode.py). With the variable at '1' a
 // calculator build that calc/manifest.json does not name yet can be tried: callers load it in 'verify' mode. Any other
 // value changes nothing here. A real run refuses to start while the variable is set (vespasian/ops/run.py,
-// vespasian/verify/__main__.py, vespasian/bot/live.py). binding.load does not read it: asked for 'production', it
+// vespasian/verify/__main__.py, showdown-live/showdown_live/run.py). binding.load does not read it: asked for 'production', it
 // always checks the manifest.
 //
 //   switchOn() -> boolean

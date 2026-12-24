@@ -439,10 +439,11 @@ def test_the_benchmark_takes_model_files_and_checks_their_settings(bench, export
 
 
 # ------------------------------------------------------------------------------------------------------- the bot
-def test_the_brain_tells_the_client_the_models_profile(exported, tmp_path):
+def test_the_brain_tells_the_client_the_models_profile(exported, tmp_path, monkeypatch):
     import socket
 
-    from vespasian.bot import brain
+    monkeypatch.syspath_prepend(str(ROOT / "showdown-live"))
+    from showdown_live import brain
     from vespasian.league import sources
     from vespasian.bridge import protocol
 
