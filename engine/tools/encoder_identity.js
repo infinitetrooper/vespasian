@@ -127,6 +127,13 @@ class Peer {
 	}
 }
 
+/** The facts every position gets: the workers' fact path, in the mode the workers use. */
+function factSession() {
+	const {FactSession} = require('../src/calc/session');
+	const mode = require('../src/calc/mode').calcMode();
+	return new FactSession({calc: require('../src/calc/binding').load({mode}), costCounters: false});
+}
+
 // ------------------------------------------------------------------------------------------------ games
 function teamSource(seed) {
 	const {TeamGenerator} = require('../src/teamgen');
@@ -161,11 +168,9 @@ async function run({positions, seed, rules = 'both', reshuffleEvery = 10, python
 	const {decide} = require('../src/decide');
 	const {Observer4, options4} = require('../src/obs4');
 	const {gameShuffle} = require('../src/shuffle');
-	const {FactSession} = require('../src/calc/session');
 	const {FORMAT_ID} = require('../src/config');
 	const {installedShowdownCommit} = require('../src/format');
-	const mode = fs.existsSync(path.join(ROOT, 'calc/manifest.json')) ? 'production' : 'verify';
-	const facts = new FactSession({calc: require('../src/calc/binding').load({mode}), costCounters: false});
+	const facts = factSession();
 	const prog = progressPath ? new (require('../src/calc/progress').ProgressWriter)(progressPath,
 		{check, runSeed: seed, target: positions, buildHash: enc.info.buildHash, everyS: progressEveryS}) : null;
 
@@ -307,4 +312,4 @@ if (require.main === module) {
 		});
 }
 
-module.exports = {run};
+module.exports = {run, factSession};

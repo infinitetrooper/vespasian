@@ -20,7 +20,7 @@
 //   botCalculator() -> the shared calculator handle: binding.load in 'production' mode once calc/manifest.json
 //     exists (written by `verify phase-3 --write-manifest`); until then in 'verify' mode, as the 3.7 bench loads
 //     it (same addon, same binding; verify mode also requires the addon to be the source tree's build). The mode
-//     used is botCalculator().mode.
+//     used is botCalculator().mode. (Development only: VESPASIAN_CALC_VERIFY=1 gives 'verify', calc/mode.js.)
 //
 // It uses only what its player is shown: {request, view} (the tracker, engine/src/tracker.js: the opponent's open
 // sheet at preview, each Pokémon's move actions since it came in) and the player-view calculator input (no true
@@ -54,7 +54,6 @@
 //   - An opponent's possible Illusion is ignored: the Pokémon shown is taken as real (user decision 2026-12-20,
 //     "Attack what's shown"; shownAsReal clears the input's Illusion flag for the bot's own reading only).
 
-const fs = require('node:fs');
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
 const {Rng} = require('../rng');
 const {slotString} = require('../actions');
@@ -62,7 +61,7 @@ const {Tracker, parseIdent, detailsSpecies} = require('../tracker');
 const binding = require('../calc/binding');
 const pack = require('../calc/pack');
 const {megaEvolve} = require('../calc/whatif');
-const {MANIFEST_PATH} = require('../calc/manifest');
+const {calcMode} = require('../calc/mode');
 
 const VERSION = 'v1';
 const DEX = Dex.mod('champions');
@@ -81,7 +80,7 @@ const NO_DAMAGE = Object.freeze({mean: 0, min: 0});
 let shared = null;
 /** The bot's calculator, loaded once per process (see the header for the mode). */
 function botCalculator() {
-	if (!shared) shared = binding.load({mode: fs.existsSync(MANIFEST_PATH) ? 'production' : 'verify'});
+	if (!shared) shared = binding.load({mode: calcMode()});
 	return shared;
 }
 
