@@ -25,9 +25,13 @@ Git ignores both files. The password is read from `.env` and from nowhere else, 
 
 ## Start it
 
+Double-click `showdown-live/start.command` in Finder, or run it in a terminal:
+
 ```sh
-uv run python showdown-live start
+showdown-live/start.command
 ```
+
+It opens a window that shows what the bot does. It passes options on, such as `showdown-live/start.command --challenges-only`.
 
 This plays the best version of the training run in `runs/final`. Use `--league <run folder>` for another run, `--model 6` for its
 version 6, or `--model-file .cache/models/<name>.safetensors` for a downloaded model. The model is chosen once, at the
@@ -59,7 +63,9 @@ it sees, and those games are reported apart. In best of three the sheets are alw
 
 ## Stop it
 
-- The first Ctrl-C finishes the open game or set and stops. It waits at most 20 minutes, or an hour for a set.
+- Double-click `showdown-live/stop.command`. The bot finishes the open game or set and stops, and the window says when it has.
+  Doing it twice changes nothing. `showdown-live/stop.command --now` leaves at once, which can lose the game.
+- In the bot's own window, the first Ctrl-C finishes the open game or set and stops. It waits at most 20 minutes, or an hour for a set.
 - A second Ctrl-C leaves at once, which can lose the game.
 - Closing the terminal window works like the first Ctrl-C: the bot finishes the open game without a window and stops.
 
@@ -68,12 +74,7 @@ tries, and finishes the game that was open. The game's timer keeps running meanw
 gone silent, after about 90 seconds, or 30 seconds in a game. If the bot itself fails to choose a move, it finishes that game and stops.
 
 **A Mac that sleeps takes the bot offline**, and an open game can be lost on time. When the Mac wakes up, the bot connects
-again. To keep the Mac awake while the bot runs, put `caffeinate -i` in front. Closing the lid still puts a laptop to
-sleep, unless it is on power with a screen connected.
-
-```sh
-caffeinate -i uv run python showdown-live start
-```
+again.
 
 ## Results
 
