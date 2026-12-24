@@ -1,6 +1,6 @@
 """Spread odds and set odds made from a team pack (docs/v2-plan.md 1.5 and 2.3).
 
-    build(pack, out, *, mix=MIX, smoothing=1.0, universe=None) -> [Path, Path]
+    build(pack, out, *, mix=MIX, smoothing=sets.SMOOTHING, universe=None) -> [Path, Path]
         out/buckets.json.gz (spreads.py) and out/sets.json.gz (sets.py), each with its .sha256. pack: the file
         pack.json.gz; universe: the legal list, by default universe.json beside the pack
     check(pack, folder, universe=None) -> [problem]     empty: both files keep every rule and are what the pack gives
@@ -8,8 +8,8 @@
     write(data, path)                                   gzip JSON that is always the same bytes, and its .sha256
 
 Both files count the own sets of the pack's train teams in the sections top and mutant. A team counts as often as the
-generator draws it: the section's share of the mix times the team's weight. A random team's sets are not counted, and no
-held-out team is read.
+generator draws it: the section's share of the mix times the team's weight. A random team's sets are not counted; the set
+odds only take how often a random team holds each form. No held-out team is read.
 """
 from __future__ import annotations
 
@@ -71,6 +71,16 @@ def sets_of(pack: dict, universe, mix: dict) -> list[Set]:
     return out
 
 
+def random_mass(pack: dict, mix: dict) -> dict[str, float]:
+    """{form: how often the generator draws a random legal train team that holds it}"""
+    out: dict[str, float] = {}
+    for t in pack["teams"]:
+        if t["split"] == "train" and t["section"] not in COUNTED:
+            for form in t["forms"]:
+                out[form] = out.get(form, 0.0) + mix[t["section"]] * t["weight"]
+    return out
+
+
 def _read(pack_file, universe_file):
     pack_file = Path(pack_file)
     universe_file = Path(universe_file or pack_file.with_name("universe.json"))
@@ -86,16 +96,17 @@ def _tables(pack, universe, dex, sha, mix, smoothing) -> dict[str, dict]:
 
     found = sets_of(pack, universe, mix)
     return {BUCKETS: spreads.build(found, universe, dex, sha, mix),
-            SETS: sets.build(found, universe, dex, sha, mix, smoothing)}
+            SETS: sets.build(found, universe, dex, sha, mix, smoothing, random_mass(pack, mix))}
 
 
-def build(pack, out, *, mix: dict = MIX, smoothing: float = 1.0, universe=None) -> list[Path]:
-    from vespasian.odds import spreads
+def build(pack, out, *, mix: dict = MIX, smoothing: float | None = None, universe=None) -> list[Path]:
+    from vespasian.odds import sets, spreads
 
     data, legal, legal_file, sha = _read(pack, universe)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    tables = _tables(data, legal, spreads.dex(legal_file), sha, mix, smoothing)
+    tables = _tables(data, legal, spreads.dex(legal_file), sha, mix,
+                     sets.SMOOTHING if smoothing is None else smoothing)
     return [write(table, out / name) for name, table in tables.items()]
 
 

@@ -12,6 +12,10 @@
 //   st.onMoveAction = fn(ev)      called at the start of each move action, before its first line is read:
 //                                 ev = {slot: 'p1a', side, k, input: <the input then>, turn, line (its first line)}
 //   st.onLine = fn(line, parts)   called for each line before it is read (after an action it starts has begun)
+//   {hidden: true} with closed rules (docs/v2-plan.md 1.6, the believed sets): what the lines have not shown of an
+//                                 opponent's Pokémon is null in its entry, not '' ("Hidden details" below)
+//   st.shown(k) -> {species, item, ability, moves, ruledOut}   what the lines have shown of the opponent's entry k
+//   st.shownVersion               goes up when any of that changes
 //   st.willAct(slot)              the Pokémon there still has its move action of this turn to run
 //   st.trace                      what the reader could not follow (unknown lines are ignored, never guessed)
 //
@@ -34,12 +38,21 @@
 //   faints or leaves, the one still standing is the Pokémon of that name (state.js, decision 2026-12-22), and one that
 //   fainted so is kept (sd.fallenAs: {k, m, pos}) until the lines show which of the two it was. One that faints after an
 //   attack's hit was the real one (direct_hits.js): the one still standing is then the Illusion user.
+// - Hidden details ({hidden: true}): the opponent's entries begin as team preview shows them. An item, ability or move
+//   counts as shown when a line names it (the observer's rule, obs4/revealed.js). Then: item null while the Pokémon
+//   still holds the item it came with and no line has named it; sheetItem null until that item is named, also after it was
+//   swapped away unnamed; ability, baseAbility and sheetAbility the same; moves the ones it has used. What depends on
+//   a hidden detail goes along in the entry's `hidden` record, for belief/index.js believeInput: {lostItem: it lost
+//   its item in this stay (Unburden), metronome: the count it has if it holds a Metronome}. What is shown under an
+//   Illusion moves to the Pokémon really there when it ends. A field effect of unknown length lasts until its line.
 // - willMove: the Pokémon on the field that chose a move this turn and have not acted yet (switches run first, so
 //   it is known once the move part of the turn has begun; the state reader's queueKnown rule for the opponent).
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
 const {Teams} = require('pokemon-showdown/dist/sim/teams');
 const {DirectHits} = require('../direct_hits');
+const {effectOf, holderIn} = require('../obs4/revealed');
+const {EntryWatch} = require('../belief/announced');
 
 const DEX = Dex.mod('champions');
 const SIDES = ['p1', 'p2'];
@@ -74,6 +87,13 @@ const COURT_CHANGE = ['mist', 'lightscreen', 'reflect', 'spikes', 'safeguard', '
 	'firepledge', 'grasspledge', 'stickyweb', 'auroraveil'];
 // the volatiles that go with copied stat changes (Transform, Psych Up, Costar): taken from the one copied, silently when it has none
 const COPIED = ['dragoncheer', 'focusenergy'];
+// the item of a Pokémon that these give or take is named by the line that shows it changing hands
+const TAKES_ITEM = /^(move: (Thief|Covet)|ability: (Magician|Pickpocket))$/;
+// moves with these in '[from]' are the Pokémon's own (obs4/revealed.js)
+const OWN_MOVE_SOURCES = new Set(['lockedmove', 'sleeptalk', 'instruct']);
+const FEEDS = new Set(['bugbite', 'pluck', 'fling']);
+const NOT_A_SHEET_MOVE = new Set(['struggle', 'recharge']);
+const PREVIEW_HIDES = /-\*$/; // team preview shows some forms as 'Gourgeist-*'
 const CHOICE = new Set(['choiceband', 'choicescarf', 'choicespecs']);
 // move targets that do not go through the per-target hit loop (no 'attacked by' record)
 const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
@@ -81,7 +101,8 @@ const NO_HIT_LOOP = new Set(['self', 'allySide', 'foeSide', 'all', 'allyTeam']);
 const SILENT_END = new Set(['stall', 'allyswitch', 'flinch', 'protect', 'kingsshield', 'spikyshield', 'banefulbunker', 'silktrap',
 	'burningbulwark', 'obstruct', 'maxguard', 'endure', 'helpinghand', 'followme', 'ragepowder', 'roost', 'twoturnmove',
 	'mustrecharge', 'focuspunch', 'spotlight', 'powder', 'electrify', 'magiccoat', 'snatch', 'quash', 'instruct', 'grudge',
-	'rage', 'lockon']);
+	'rage', 'lockon', 'counter', 'mirrorcoat']);
+const COUNTERS = new Set(['counter', 'mirrorcoat']);
 
 // ------------------------------------------------------------------------------------------------ parsing
 function parseIdent(s) {
@@ -142,12 +163,20 @@ function effectId(name) {
 }
 
 // ------------------------------------------------------------------------------------------------ dex helpers
+// Some cosmetic forms (Alcremie-Salted-Cream, Florges' colours, Furfrou's trims) are missing from the calculator's data and
+// from every table made with it: they are read as the form they are listed under, which fights the same.
+let calcSpecies = null;
+function calcName(sp) {
+	if (!calcSpecies) calcSpecies = require('../../../calc/data/dex.json').species;
+	return !calcSpecies[sp.id] && sp.isCosmeticForme ? toID(sp.baseSpecies) : sp.id;
+}
+
 const speciesCache = new Map();
 function species(name) {
 	let s = speciesCache.get(name);
 	if (!s) {
 		const sp = DEX.species.get(name);
-		s = {id: sp.id, name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, baseSpecies: toID(sp.baseSpecies),
+		s = {id: calcName(sp), name: sp.name, types: sp.types.slice(), weighthg: sp.weighthg, baseSpecies: toID(sp.baseSpecies),
 			sp, baseStats: sp.baseStats};
 		speciesCache.set(name, s);
 	}
@@ -212,6 +241,11 @@ function moveData(id) {
 	return DEX.moves.get(id);
 }
 
+/** Power Trick (the own Pokémon's stats; the opponent's are hidden). */
+function swapAttackDefense(m) {
+	if (m.stats) m.stats = {...m.stats, atk: m.stats.def, def: m.stats.atk};
+}
+
 /** The volatile Showdown adds for a move's protection (Protect, Detect -> 'protect'; King's Shield -> 'kingsshield'). */
 function protectVolatile(moveId) {
 	const m = moveData(moveId);
@@ -225,11 +259,16 @@ function durationOf(id) {
 
 // ------------------------------------------------------------------------------------------------ the state
 class ProtocolState {
-	constructor(side, {team, rules = 'open'} = {}) {
+	constructor(side, {team, rules = 'open', hidden = false} = {}) {
 		if (!SIDES.includes(side)) throw new Error(`ProtocolState: unknown side ${side}`);
 		this.me = side;
 		this.foe = other(side);
 		this.rules = rules;
+		this.hidden = hidden && rules === 'closed';
+		this.shownVersion = 0;
+		this.gasSeen = false; // Neutralizing Gas has been shown this game
+		this.watch = this.hidden ? new EntryWatch(this) : null;
+		this.trick = null; // the two Pokémon of a Trick being shown
 		const sets = typeof team === 'string' ? Teams.unpack(team) : team ? team.map(s => ({...s})) : null;
 		this.turn = 0;
 		this.started = false;
@@ -332,6 +371,11 @@ class ProtocolState {
 			newlySwitched: true, hurtThisTurn: false, statsRaisedThisTurn: false, statsLoweredThisTurn: false,
 			attackedBy: [], stats: stats ? {atk: stats.atk, def: stats.def, spa: stats.spa, spd: stats.spd, spe: stats.spe} : null,
 			seen: own, onField: false, position: null, lastMove: '',
+			// hidden details only: what the lines have named of its sheet entry (null: nothing), whether its present item is
+			// known, whether it lost one in this stay, the abilities its silent entries rule out, this stay's own reveals
+			shItem: null, shAbility: ability || null, shMoves: [], itemKnown: !this.hidden || own, lostItem: false, ruledOut: [],
+			swapped: false, // its ability was swapped in this stay
+			stay: {item: null, ability: null, moves: []},
 		};
 		m.baseMoves = m.moves.slice();
 		sd.mons.set(k, m);
@@ -385,6 +429,7 @@ class ProtocolState {
 			m.baseAbility = toID(rp.baseAbility);
 			m.moves = rp.moves.map(toID);
 			if (!m.transformed) m.stats = {...rp.stats};
+			if (!m.transformed && m.volatiles.has('powertrick')) swapAttackDefense(m); // (the request has them unswapped)
 		});
 		if (!req.teamPreview && sd.brought === null && this.started) sd.brought = listed.filter(k => k !== null);
 	}
@@ -396,6 +441,7 @@ class ProtocolState {
 			'moveThisTurnResult', 'moveLastTurnResult']) m[f] = prev[f];
 		// item changes shown in this stay happened to the Pokémon really there
 		if (prev.itemLine) for (const f of ['item', 'lastItem', 'itemKnockedOff', 'ateBerry', 'itemLine']) m[f] = prev[f];
+		if (this.hidden && !sd.own) this._moveReveals(prev, m);
 		if (sd.own) { m.hp = prev.hp; m.maxhp = m.maxhp || prev.maxhp; }
 		const shownName = prev.shownName;
 		if (prev.preSwitch) Object.assign(prev, snapshotMon(prev.preSwitch));
@@ -423,6 +469,23 @@ class ProtocolState {
 		}
 	}
 
+	/** Illusion's end: what the stay has shown is the real one's (`prev` gets back what it was before the stay). */
+	_moveReveals(prev, m) {
+		const st = prev.stay;
+		if (m.shItem === null && st.item !== null) m.shItem = st.item;
+		if (prev.itemLine || (!m.itemKnown && st.item !== null)) {
+			m.item = prev.item;
+			m.itemKnown = prev.itemKnown;
+		}
+		m.lostItem = prev.lostItem;
+		if (!m.ability && st.ability) {
+			m.ability = m.baseAbility = m.shAbility = st.ability;
+		}
+		for (const mv of st.moves) if (!m.shMoves.includes(mv) && m.shMoves.length < 4) m.shMoves.push(mv);
+		m.stay = {item: st.item, ability: st.ability, moves: st.moves.slice()};
+		this.shownVersion++;
+	}
+
 	// ---------------------------------------------------------------------------------------- lines
 	line(line) {
 		if (!line || line[0] !== '|') return;
@@ -434,9 +497,12 @@ class ProtocolState {
 		this._maybeActionStart(cmd, parts, line);
 		if (this.onLine) this.onLine(line, parts);
 		if (this.act) this._actNote(cmd, parts);
+		if (this.hidden) this._show(cmd, parts);
 		const h = this['_' + cmd.replace(/^-/, 'x_')];
 		if (h) h.call(this, parts, line);
+		if (this.hidden) this.watch.line(cmd, parts);
 		if (cmd !== '-activate') this.cudChew = null;
+		if (this.trick && !/^-(activate|item|enditem)$/.test(cmd)) this.trick = null;
 		this.lastCmd = cmd;
 	}
 
@@ -446,6 +512,165 @@ class ProtocolState {
 		if (!sd) return;
 		const d = parseDetails(p[3]);
 		sd.preview.push({species: d.species, level: d.level, gender: d.gender});
+		if (this.hidden && !sd.own) {
+			// (Illusion is the only ability of the Pokémon that have it: the species shows it)
+			const abilities = Object.values(DEX.species.get(d.species).abilities || {});
+			sd.sheet = sd.sheet || [];
+			sd.sheet.push({name: '', species: d.species.replace(PREVIEW_HIDES, ''), item: '',
+				ability: abilities.length === 1 && abilities[0] === 'Illusion' ? 'illusion' : '', moves: [], level: d.level, gender: d.gender});
+			this.shownVersion++;
+		}
+	}
+
+	// hidden details ---------------------------------------------------------------------------
+	/** What the lines have shown of the opponent's sheet entry k (see "Hidden details"). */
+	shown(k) {
+		const sd = this.sides[this.foe];
+		const m = sd.mons.get(k);
+		const set = sd.sheet[k];
+		if (!m) return {species: toID(set.species), item: null, ability: set.ability || null, moves: [], ruledOut: []};
+		return {species: toID(set.species), item: m.shItem, ability: m.shAbility, moves: m.shMoves.slice(), ruledOut: m.ruledOut.slice()};
+	}
+
+	/** What is known of the opponent's entry k as it is now: {item, ability}, null while hidden. */
+	now(k) {
+		const m = this.sides[this.foe].mons.get(k);
+		return {item: m && m.itemKnown ? m.item : null, ability: (m && m.ability) || this.sides[this.foe].sheet[k].ability || null};
+	}
+
+	_showItem(m, item) {
+		if (!m || m.itemKnown) return;
+		m.itemKnown = true;
+		m.item = item;
+		if (m.shItem === null) m.shItem = item;
+		m.stay.item = item;
+		this.shownVersion++;
+	}
+
+	/** The item it came with is named after it has left its hands. */
+	_showSheetItem(m, item) {
+		if (!m || m.shItem !== null) return;
+		m.shItem = item;
+		m.stay.item = item;
+		this.shownVersion++;
+	}
+
+	_showAbility(m, ability) {
+		if (!m || m.ability) return;
+		m.ability = ability;
+		this.shownVersion++;
+		if (m.swapped) return; // not the one it came with
+		m.baseAbility = m.baseAbility || ability;
+		m.shAbility = m.shAbility || ability;
+		m.stay.ability = ability;
+	}
+
+	_showMove(m, move) {
+		if (!m || m.transformed || !move || NOT_A_SHEET_MOVE.has(move) || m.shMoves.includes(move) || m.shMoves.length >= 4) return;
+		m.shMoves.push(move);
+		m.stay.moves.push(move);
+		this.shownVersion++;
+	}
+
+	/** The opponent's Pokémon a line names (null: an own one, or nobody). */
+	_foeMon(ident) {
+		const id = parseIdent(ident);
+		return id && id.side === this.foe ? this._mon(id) : null;
+	}
+
+	/** What a line names of the opponent's hidden details, read before the line changes the state. */
+	_show(cmd, p) {
+		const tags = {};
+		for (const x of p.slice(3)) {
+			const t = /^\[(from|of)\]\s*(.*)$/.exec(x);
+			if (t) tags[t[1]] = t[2];
+		}
+		const from = tags.from === undefined ? null : effectOf(tags.from);
+		const m = this._foeMon(p[2]), of = this._foeMon(tags.of);
+		if (from && from.kind === 'ability' && toID(from.name) === 'neutralizinggas') this.gasSeen = true;
+		if (cmd === 'move') {
+			const src = tags.from === undefined ? null : toID(tags.from.replace(/^move:\s*/, ''));
+			if (src === null || OWN_MOVE_SOURCES.has(src) || ownMove(tags, toID(p[3]))) this._showMove(m, toID(p[3]));
+			return;
+		}
+		if (cmd === 'cant') {
+			// a Pokémon whose ability stops another's move is the one named; the move is the '[of]' one's
+			const eff = effectOf(p[3]);
+			if (eff && eff.kind === 'ability') this._showAbility(m, toID(eff.name));
+			else if (p[4] && !p[4].startsWith('[')) this._showMove(m, toID(p[4]));
+			return;
+		}
+		if (cmd === '-item' || cmd === '-enditem') {
+			this._showItemLine(cmd, p, tags, m, of);
+			if (cmd === '-enditem') return;
+		} else if (cmd === '-mega') {
+			this._showItem(m, toID(p[4]));
+		} else if (cmd === '-ability') {
+			if (toID(p[3]) === 'neutralizinggas') this.gasSeen = true;
+			if (!from) this._showAbility(m, toID(p[3]));
+			else if (from.kind === 'ability') { // Trace, Receiver: its own ability, and whose it copies
+				this._showAbility(m, toID(from.name));
+				this._showAbility(of, toID(p[3]));
+			}
+			return;
+		} else if (cmd === '-activate' || cmd === '-block' || cmd === '-start' || cmd === '-end') {
+			const eff = effectOf(p[3]);
+			if (eff && eff.kind === 'item') {
+				if (!this._fedBerry(eff.name)) this._showItem(m, toID(eff.name));
+			} else if (eff && eff.kind === 'ability') {
+				// a veil's line names the Pokémon it guards; the one with the ability is the '[of]' one
+				if (cmd === '-block' && tags.of) this._showAbility(of, toID(eff.name));
+				else this._showAbility(m, toID(eff.name));
+				if (toID(eff.name) === 'symbiosis') this._showItem(m, toID(p[4]));
+				if (toID(eff.name) === 'forewarn') this._showMove(of, toID(p[4]));
+			}
+			if (cmd === '-activate' && /^move: (Trick|Switcheroo)$/.test(p[3] || '')) {
+				this.trick = [this._mon(p[2]), tags.of ? this._mon(tags.of) : null];
+			}
+			if (cmd === '-activate' && /^(move: )?Skill Swap$/.test(p[3] || '') && p[4] && !p[4].startsWith('[')) {
+				this._showAbility(m, toID(p[5])); // the line names what each has now
+				this._showAbility(of, toID(p[4]));
+			}
+		}
+		if (from && (from.kind === 'item' || from.kind === 'ability')) {
+			const who = holderIn(cmd, from, tags.of !== undefined && tags.of !== '');
+			const owner = who === 'of' ? of : who === 'subject' ? m : null;
+			if (from.kind === 'item' && !this._fedBerry(from.name)) this._showItem(owner, toID(from.name));
+			else if (from.kind === 'ability') this._showAbility(owner, toID(from.name));
+		}
+	}
+
+	/** A berry's effect inside Bug Bite, Pluck or Fling: the one it works on ate another's (its own would be shown leaving). */
+	_fedBerry(name) {
+		return !!this.act && FEEDS.has(this.act.move) && DEX.items.get(name).isBerry;
+	}
+
+	_showItemLine(cmd, p, tags, m, of) {
+		const item = toID(p[3]);
+		if (cmd === '-enditem' && this.cudChew === p[2]) return; // not an item it holds
+		const swap = /^move: (Trick|Switcheroo)$/.test(tags.from || '') && this.trick;
+		if (swap) {
+			const me = this._mon(p[2]);
+			const giver = this.trick.find(x => x && x !== me) || null;
+			const foe = giver && this._sideOf(giver) === this.foe ? giver : null;
+			if (cmd === '-item') this._showSheetItem(foe, item); // what it received is what the other came with
+			else {
+				this._showItem(m, item);
+				this._showSheetItem(foe, ''); // it received nothing
+			}
+			return;
+		}
+		if (cmd === '-item' && TAKES_ITEM.test(tags.from || '')) {
+			this._showItem(of, item);
+			this._showItem(m, ''); // only a Pokémon without an item takes one
+			return;
+		}
+		if (cmd === '-item' && /^(move: (Recycle|Bestow)|ability: (Harvest|Pickup))$/.test(tags.from || '')) {
+			this._showItem(m, '');
+			if (tags.from === 'move: Bestow') this._showItem(of, item);
+			return;
+		}
+		this._showItem(m, item);
 	}
 
 	_showteam(p, line) {
@@ -570,17 +795,20 @@ class ProtocolState {
 			for (const [id, c] of sd.conditions) {
 				if (c.turns === null) continue;
 				c.turns--;
-				if (c.turns <= 0) sd.conditions.delete(id);
+				if (c.turns <= 0 && c.unsure) c.turns = 1; // its setter may hold what makes it last: its end is a line
+				else if (c.turns <= 0) sd.conditions.delete(id);
 			}
 		}
 		const f = this.field;
 		if (f.weather && f.weatherTurns !== null) {
 			f.weatherTurns--;
-			if (f.weatherTurns <= 0) { f.weather = ''; f.weatherTurns = null; }
+			if (f.weatherTurns <= 0 && f.weatherUnsure) f.weatherTurns = 1;
+			else if (f.weatherTurns <= 0) { f.weather = ''; f.weatherTurns = null; }
 		}
 		if (f.terrain && f.terrainTurns !== null) {
 			f.terrainTurns--;
-			if (f.terrainTurns <= 0) { f.terrain = ''; f.terrainTurns = null; }
+			if (f.terrainTurns <= 0 && f.terrainUnsure) f.terrainTurns = 1;
+			else if (f.terrainTurns <= 0) { f.terrain = ''; f.terrainTurns = null; }
 		}
 		for (const [id, t] of f.pseudo) {
 			if (t === null) continue;
@@ -590,6 +818,16 @@ class ProtocolState {
 	}
 
 	// switching ------------------------------------------------------------------------------
+	/** The form of a Pokémon that team preview shows without it ('Gourgeist-*'), at its first switch-in. */
+	_showForm(sd, k, name) {
+		const sp = DEX.species.get(name);
+		if (sp.isMega || sp.battleOnly || sd.sheet[k].species === sp.name) return;
+		sd.sheet[k].species = sp.name;
+		const m = sd.mons.get(k);
+		if (m) m.sheetSpecies = m.baseSpeciesId = species(sp.name).id;
+		this.shownVersion++;
+	}
+
 	_switch(p) { this._switchIn(p, false); }
 	_drag(p) { this._switchIn(p, true); }
 
@@ -635,6 +873,7 @@ class ProtocolState {
 			}
 		}
 		if (k === null) { this.trace.notes.push(`unknown switch-in ${p[2]}`); return; }
+		if (this.hidden && !sd.own && PREVIEW_HIDES.test(sd.preview[k].species)) this._showForm(sd, k, d.species);
 		let m = sd.mons.get(k);
 		if (!sd.own && m && m.onField && !m.fainted && m.position !== id.pos) {
 			// the name is standing in the other slot: that one keeps its record, the newcomer starts from what the name was
@@ -649,6 +888,7 @@ class ProtocolState {
 		// what it was before this switch-in, in case the one switching in is an Illusion user in its shape
 		m.itemLine = false;
 		m.preSwitch = snapshotMon(m);
+		m.stay = {item: null, ability: null, moves: []};
 		if (m.shownName !== id.name) {
 			sd.names.delete(m.shownName);
 			m.shownName = id.name;
@@ -692,7 +932,7 @@ class ProtocolState {
 		if (!this.movePhase) this.switchedThisTurn = true;
 		// a Pokémon carrying a Metronome item: Showdown adds its volatile on switch-in (its onStart: lastMove '',
 		// numConsecutive 0; an item's Start runs even when the item is ignored; one passed by Baton Pass is kept)
-		if (m.item === 'metronome' && !m.volatiles.has('metronome')) m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
+		if (this._mayHold(m, 'metronome') && !m.volatiles.has('metronome')) m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
 	}
 
 	/**
@@ -752,6 +992,8 @@ class ProtocolState {
 	/** Champions clearVolatile. */
 	_clearVolatile(m) {
 		m.boosts = zeroBoosts();
+		m.lostItem = false;
+		m.swapped = false;
 		m.moves = m.baseMoves.slice();
 		m.transformed = false;
 		m.ability = m.baseAbility;
@@ -1099,9 +1341,16 @@ class ProtocolState {
 	}
 
 	// items and abilities ----------------------------------------------------------------------
+	/** It holds this item, or an item that is hidden and could be this one. */
+	_mayHold(m, item) {
+		return m.itemKnown ? m.item === item : true;
+	}
+
 	/** The Pokémon no longer holds its item (Showdown's takeItem: no lastItem). */
 	_loseItem(m) {
 		m.itemLine = true;
+		m.itemKnown = true;
+		m.lostItem = m.onField;
 		m.item = '';
 		if (m.ability === 'unburden' && m.onField) m.volatiles.set('unburden', vol('unburden'));
 	}
@@ -1109,6 +1358,8 @@ class ProtocolState {
 	/** Showdown's setItem. */
 	_gainItem(m, item) {
 		m.item = item;
+		m.itemKnown = true;
+		m.lostItem = false;
 		m.itemLine = true;
 		if (m.volatiles.has('unburden') && m.item) m.volatiles.delete('unburden');
 		// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
@@ -1135,6 +1386,8 @@ class ProtocolState {
 			return;
 		}
 		m.itemLine = true;
+		m.itemKnown = true;
+		m.lostItem = m.onField;
 		const tags = tagsOf(p, 4);
 		const item = toID(p[3]);
 		if (tags.from === 'stealeat') {
@@ -1201,7 +1454,7 @@ class ProtocolState {
 		m.speciesId = t.speciesId;
 		m.types = t.types.slice();
 		m.boosts = {...t.boosts};
-		m.moves = t.moves.slice();
+		m.moves = this.hidden && this._sideOf(t) === this.foe && !t.transformed ? t.shMoves.slice() : t.moves.slice();
 		this._setAbility(m, t.ability);
 		m.weighthg = t.weighthg;
 		m.addedType = t.addedType;
@@ -1255,6 +1508,7 @@ class ProtocolState {
 		const cur = m.volatiles.get(id);
 		if (cur) return;
 		m.volatiles.set(id, vol(id));
+		if (id === 'powertrick') swapAttackDefense(m);
 	}
 
 	_x_end(p) {
@@ -1274,6 +1528,7 @@ class ProtocolState {
 		if (id === 'slowstart') { m.abilityCounter = 0; return; }
 		if (/^perish/.test(id)) id = 'perishsong';
 		if (p.includes('[partiallytrapped]')) id = 'partiallytrapped'; // the line names the move (Infestation)
+		if (id === 'powertrick' && m.volatiles.has(id)) swapAttackDefense(m);
 		m.volatiles.delete(id);
 	}
 
@@ -1334,6 +1589,7 @@ class ProtocolState {
 			const [a, b] = p[4] ? [toID(p[4]), toID(p[5])] : [other.ability, m.ability];
 			this._setAbility(m, a);
 			this._setAbility(other, b);
+			m.swapped = other.swapped = true;
 			return;
 		}
 		if (eff === 'ability: Mummy' || eff === 'ability: Lingering Aroma') { // the one that touched it takes the ability
@@ -1378,9 +1634,12 @@ class ProtocolState {
 		if (!w || w === 'none') { this.field.weather = ''; this.field.weatherTurns = null; return; }
 		this.field.weather = w;
 		this.field.weatherTurns = this._fieldDuration(w, tags);
+		this.field.weatherUnsure = this.unsure;
 	}
 
+	/** An effect's turns. this.unsure: its setter's item is hidden and could make it last longer. */
 	_fieldDuration(id, tags) {
+		this.unsure = false;
 		const c = DEX.conditions.get(id);
 		if (!c || !c.exists) return null;
 		let d = Number.isInteger(c.duration) ? c.duration : null;
@@ -1390,6 +1649,7 @@ class ProtocolState {
 			electricterrain: 'terrainextender', grassyterrain: 'terrainextender', psychicterrain: 'terrainextender',
 			mistyterrain: 'terrainextender', reflect: 'lightclay', lightscreen: 'lightclay', auroraveil: 'lightclay'};
 		if (d !== null && EXT[id] && src && src.item === EXT[id] && !this._ignoresItem(src)) d = 8;
+		else if (d !== null && EXT[id] && src && !src.itemKnown) this.unsure = true;
 		if (id === 'desolateland' || id === 'primordialsea' || id === 'deltastream') d = null;
 		return d;
 	}
@@ -1404,6 +1664,7 @@ class ProtocolState {
 		if (/terrain$/.test(id)) {
 			this.field.terrain = id;
 			this.field.terrainTurns = this._fieldDuration(id, tags);
+			this.field.terrainUnsure = this.unsure;
 		} else {
 			this.field.pseudo.set(id, this._fieldDuration(id, tags));
 		}
@@ -1429,7 +1690,7 @@ class ProtocolState {
 		const layers = id === 'spikes' || id === 'toxicspikes' ? 1 : null;
 		let turns = this._fieldDuration(id, tagsOf(p, 4));
 		if (id === 'tailwind' || PROTECT_SIDE.has(id)) turns = durationOf(id);
-		sd.conditions.set(id, {turns, layers});
+		sd.conditions.set(id, this.unsure ? {turns, layers, unsure: true} : {turns, layers});
 	}
 
 	_x_sideend(p) {
@@ -1716,6 +1977,8 @@ class ProtocolState {
 				const mv = moveData(this.act.move);
 				if (t && t.dmgLines > 0 && (mv.thawsTarget || (mv.type === 'Fire' && mv.category !== 'Status'))) return;
 			}
+			// (Uproar wakes everyone on the field before it hits)
+			if (this.act && this.act.move === 'uproar' && p[3] === 'slp' && ['move', '-curestatus'].includes(this.lastCmd)) return;
 			ident = p[2];
 		} else if (cmd === '-formechange' && /^aegislash/.test(toID(p[3]))) ident = p[2]; // Stance Change, before its move
 		else return;
@@ -1729,6 +1992,8 @@ class ProtocolState {
 		const k = this.sides[id.side].active[id.pos];
 		const m = this._at(this.sides[id.side], id.pos);
 		if (cmd === 'cant' && p[3] === 'flinch' && m) m.volatiles.set('flinch', vol('flinch')); // added unseen by the hit
+		// Counter and Mirror Coat are got ready at the turn's start, which no line shows: their own action does
+		if (cmd === 'move' && COUNTERS.has(toID(p[3])) && m) m.volatiles.set(toID(p[3]), vol(toID(p[3]), {duration: 1}));
 		this.starting = slot; // the queue no longer holds the action being started
 		if (this.onMoveAction) this.onMoveAction({slot, side: id.side, k, turn: this.turn, input: this.input(), line});
 		this.starting = null;
@@ -1777,7 +2042,7 @@ class ProtocolState {
 		if (!v) return;
 		if ('notarget' in tags && !p[4]) return; // Showdown's first '[notarget]' check comes before TryMove
 		const undo = {mon: m, prev: v};
-		if (m.item !== 'metronome' || this._ignoresItem(m)) m.volatiles.delete('metronome');
+		if (!this._mayHold(m, 'metronome') || this._ignoresItem(m)) m.volatiles.delete('metronome');
 		else if (!moveData(mv).callsMove) {
 			let count;
 			if (v.move === mv && m.moveLastTurnResult) count = (v.count || 0) + 1;
@@ -1859,8 +2124,8 @@ class ProtocolState {
 		const mons = sheet.map((set, k) => {
 			const m = sd.shadow && sd.shadow.m.k === k ? sd.shadow.m : sd.mons.get(k); // (two of one name: the first's state)
 			const gender = sd.preview[k] ? sd.preview[k].gender : (m ? m.gender : '');
-			if (m && (own || m.seen)) return this._monOut(m, set, own, view, s);
-			const out = sheetOut(set, gender, {own, megaUsed});
+			if (m && (own || m.seen)) return this._hide(this._monOut(m, set, own, view, s), m, own);
+			const out = this._hide(sheetOut(set, gender, {own, megaUsed}), m, own);
 			if (!own) out.name = DEX.species.get(set.species).baseSpecies; // the name is shown only when it comes in
 			return out;
 		});
@@ -1871,6 +2136,27 @@ class ProtocolState {
 			return {id, turns: c.turns, layers: c.layers};
 		});
 		return {active, megaUsed, illusion, totalFainted: sd.totalFainted, conditions, mons};
+	}
+
+	/** The entry with null for what the lines have not shown (see "Hidden details"). */
+	_hide(out, m, own) {
+		if (!this.hidden || own) return out;
+		if (!m) {
+			out.sheetItem = out.item = null;
+			out.sheetAbility = out.ability = out.baseAbility = out.sheetAbility || null;
+			out.hidden = {lostItem: false, metronome: null};
+			return out;
+		}
+		out.sheetItem = m.shItem;
+		out.sheetAbility = m.shAbility;
+		out.item = m.itemKnown ? m.item : null;
+		out.ability = m.ability || null;
+		out.baseAbility = m.baseAbility || null;
+		if (!m.transformed) out.moves = m.shMoves.slice();
+		out.hidden = {lostItem: m.lostItem && !m.ability, metronome: null};
+		const i = m.itemKnown ? -1 : out.volatiles.findIndex(v => v.id === 'metronome');
+		if (i >= 0) [out.hidden.metronome] = out.volatiles.splice(i, 1);
+		return out;
 	}
 
 	/** The Pokémon in this slot still has its move action of this turn to run (Showdown's queue.willMove). */
