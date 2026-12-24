@@ -43,21 +43,17 @@ You need [uv](https://docs.astral.sh/uv/), Node 22.18 or newer, [pnpm](https://p
 git clone https://github.com/infinitetrooper/vespasian.git
 cd vespasian
 uv sync
-uv run python -m vespasian.ops.bootstrap --with-page
+uv run python -m vespasian.ops.bootstrap
 ```
 
 It has been tried on an M1 Mac and on x86-64 Linux only. [docs/setup.md](docs/setup.md) has versions, checks and fixes for common problems.
 
 ## Play against it
 
-Download a model from the [table above](#models) into `.cache/models/`, then:
+When the bot is online, challenge **Vespasianus** on [Pokémon Showdown](https://play.pokemonshowdown.com) in the format
+`[Gen 9 Champions] VGC 2026 Reg M-D`, or its best-of-three version. It takes one game at a time, and it is not always online.
 
-```sh
-uv run python -m vespasian.bot play --model-file .cache/models/<name>.safetensors
-```
-
-It prints an address. Open it, choose a name, build a team and challenge the bot. Everything runs on your own computer.
-[docs/play.md](docs/play.md) also covers playing on the real Showdown server.
+To run a bot of your own on Showdown with a downloaded model, see [docs/play.md](docs/play.md).
 
 ## How it learns
 
@@ -73,8 +69,9 @@ The versions inside a training run are called V0, V1, V2 and so on. They are che
 
 | Folder | What it holds |
 | --- | --- |
-| `vespasian/` | The model, training, self-tests, the bot and the commands (Python) |
-| `engine/` | Running Showdown games, teams, and the bot's Showdown connection (JavaScript) |
+| `vespasian/` | The model, training, self-tests and the commands (Python) |
+| `engine/` | Running Showdown games, and teams (JavaScript) |
+| `showdown-live/` | The bot on Pokémon Showdown (Python and JavaScript) |
 | `calc/` | The damage calculator, checked against Showdown's own (Rust) |
 | `encoder/` | Turns a battle into the model's input (Rust) |
 | `data/` | Usage statistics, teams and tables |

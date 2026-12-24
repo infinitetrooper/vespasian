@@ -207,13 +207,13 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Monitoring:** a one-screen `status` command shows the current version and rating, the last gate result, counts, throughput, the weekly report and any alert.
 - **Sleep, alerts, backup [A12, C26]:** nothing is built. The user keeps the Mac awake and charging; stops and alerts are files shown in `status`; there is no backup.
 
-### 13. Showdown bot, with a one-command local mode [user decision 2026-12-15; replaces the A15 test page]
-- A bot client that plays on a Showdown server as an ordinary user, over Showdown's own protocol. It uses the same encoder, facts and single forward pass as training, with trimmed sampling and a "top choice only" switch **[C4]**.
-- **Local mode:** one command starts the pinned Showdown server (this Mac only), its browser client and the bot with the latest promoted version (any version by flag). You open the browser, pick a name, use Showdown's team builder and challenge the bot. Each turn the bot posts "I think I win X%" in the battle chat. Its odds for its own options go only to the game's log.
-- Accepts **any legal team** (Showdown's validator decides). At team preview the bot posts a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed are 'not computed'.
-- **Live mode:** the same client on the real Showdown server with the bot account you register, for the ladder at the end and for each release. It is started only by you, and the password is never stored. The build never connects to the real server.
-- **Rated games [phase 10]:** live mode can also search the ladder, one game or set at a time, for a set number of games with one team. It needs its own confirmation. Results are kept in `ladder.jsonl`.
-- **Model file [phase 10]:** `vespasian/league/export.py` writes a stored version as one safetensors file, which `play` and `live` can use without a training folder.
+### 13. Showdown bot [user decisions 2026-12-15 and 2026-12-24; replaces the A15 test page]
+- A bot client that plays on Pokémon Showdown as an ordinary user, over Showdown's own protocol (`showdown-live/`). It uses the same encoder, facts and single forward pass as training, with trimmed sampling and a "top choice only" switch **[C4]**.
+- **One way to play it:** `python showdown-live start` logs the bot's registered account in on the real server. It plays rated games and takes challenges, one game or set at a time, with one team. It is started only by you. The password is read from a `.env` file git ignores. There is no local mode: a local server, a login stub and a scripted opponent exist as test tools only, and no test or build step connects to the real server.
+- **Two processes:** Python holds the model on the CPU; a Node client holds the connection. When the connection is lost the client ends, and a new one is started after a pause and takes up the open game. Both run at low priority, so a training run beside them goes first.
+- An opponent's team can be **any legal team**. At team preview the bot can warn about anything outside the training pool or rarely or never seen in training, and post "I think I win X%" each turn (both off unless asked for). Its odds for its own options go only to the game's log. Facts that can't be computed are 'not computed'.
+- **Results** are kept per model, rated games (`ladder.jsonl`) apart from challenges, and open team sheets apart from closed.
+- **Any version, or a model file:** the bot plays the training run's best version, another one by number, or one safetensors file written by `vespasian/league/export.py`. It only reads the run's folder, and always runs the project folder's code.
 
 ## Key architectural decisions
 
@@ -259,7 +259,7 @@ The phases, their checks and their pass marks are in [implementation-plan.md](im
 | 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
 | 6 | League, gate, yardsticks, rating, plateau, rollback |
 | 7 | Around-the-clock robustness |
-| 8 | Showdown bot, with a one-command local mode |
+| 8 | Showdown bot |
 | 9 | 8-hour soak test and launch readiness |
 
 The build ends with a verified, ready-to-launch configuration. Every model trained during the build is deleted; the final run starts from random weights on the full 100-Pokémon pool, and launching it is the user's step **[C19, C25]**.

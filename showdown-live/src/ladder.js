@@ -123,7 +123,7 @@ class Ladder {
 	/** `settings`: the account's settings, from the server's |updateuser| line. */
 	loggedIn(settings) {
 		if (this.state !== 'off') return;
-		let reason = this.rated ? null : 'challenges only was asked for';
+		let reason = this.rated ? null : '--challenges-only';
 		if (this.rated && !isLocal(this.client.url) && !isBotAccount(settings)) {
 			this.rated = false;
 			reason = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
