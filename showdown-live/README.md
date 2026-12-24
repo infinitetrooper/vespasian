@@ -5,7 +5,8 @@ The bot on Pokémon Showdown. It is the only way to play against Vespasian. How 
 ```sh
 cp showdown-live/.env.example showdown-live/.env      # once: then fill in the name and the password
 chmod 600 showdown-live/.env
-uv run python showdown-live start
+showdown-live/start.command      # or double-click it in Finder
+showdown-live/stop.command       # finishes the open game first
 uv run python showdown-live results
 ```
 
@@ -32,7 +33,7 @@ be legal in best of one and best of three.
    up the open game. A connection can die without being closed (Wi-Fi gone, a Mac that slept): after 60 seconds without a word
    the client asks the server for its own user details, and 30 seconds later without an answer it is lost. In a game that is
    20 and 10 seconds.
-7. The first Ctrl-C, or closing the terminal, finishes the open game and stops. A second Ctrl-C leaves at once.
+7. `stop.command`, the first Ctrl-C, or closing the terminal finishes the open game and stops. A second Ctrl-C leaves at once.
 
 Chat, names and private messages come from strangers. What they write is never sent back or run: the client builds every
 command itself, from checked room ids and plain user ids, and reads the server's sentences only where the server writes them.
@@ -43,6 +44,7 @@ No Showdown server and no web page run on this computer.
 
 | Path | What it is |
 |---|---|
+| `start.command`, `stop.command` | Start and stop the bot. macOS runs a `.command` file on a double click; a `.sh` file would open in an editor. |
 | `.env`, `team.txt` | The account and the team. Yours; git ignores them. |
 | `games/` | Saved games, one folder each; `results.jsonl`, `ladder.jsonl` (rated games), `messages.jsonl` (everything the bot sent), `bot.log`, `session.lock` while it runs. Git ignores it. |
 | `showdown_live/` | The Python side |
