@@ -4,8 +4,12 @@
         provider: matchups.py; its roster is filled here. validate: NodePool.validate, or accept_all for a made-up
         universe.
     Settings(...)                    every setting of 4.7; Settings.for_mode("games", **changes) has the fallback sizes
-    matchmaking(...), select(...), stalled(progress)   one step each of 4.5 and 4.7
+    matchmaking(...), select(...), niche_teams(...), stalled(progress)   one step each of 4.5 and 4.7
     last_generation(run), read_rows(path)              for the steps after the search
+
+Niches (docs/v2-plan.md 1.2): with niche_keep above 0, every form of the pool keeps its best niche_keep teams beside the
+global best `survivors`, gets niche_children children of those teams with its place locked, and random teams that hold
+it while it has too few. The global best still breed among themselves only. With both at 0 a run is what it was before.
 
 A run is a pure function of (seed, judge, universe, settings): every draw comes from rng_for, so nothing but the
 files of finished generations is needed to go on. A generation without its DONE file is thrown away and redone.
@@ -19,7 +23,7 @@ import platform
 import shutil
 import subprocess
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -27,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from vespasian.teambuilder.elo import bt_fit
-from vespasian.teambuilder.generate import Row, fill, random_team
+from vespasian.teambuilder.generate import Row, fill, fill_each, random_team
 from vespasian.teambuilder.matchups import Cache, Matchup
 from vespasian.teambuilder.mutate import mutate
 from vespasian.teambuilder.team import LEVELS, merge_key
@@ -56,6 +60,14 @@ class Settings:
     matchups: str = "preview"       # or "games", the fallback when the preview estimate fails calibration
     shuffles: int = 1               # preview only
     games_per_pair: int = 2         # games only
+    niche_keep: int = 0             # each form's best teams that stay, beside the global best
+    niche_children: int = 0         # each form's children a generation, from those teams
+
+    def __post_init__(self):
+        if self.niche_keep < 0 or self.niche_children < 0:
+            raise ValueError("niche_keep and niche_children cannot be below 0")
+        if self.niche_children and not self.niche_keep:
+            raise ValueError("niche_children needs niche_keep: the children come from the teams a niche keeps")
 
     @classmethod
     def for_mode(cls, matchups: str = "preview", **changes) -> Settings:
@@ -109,6 +121,7 @@ def _flat(d: dict, prefix: str = "") -> dict:
 def config_differences(stored: dict, now: dict) -> list[str]:
     """The fields that make a resumed run another run. A model judge is known by its weights, not by its path."""
     a, b = _flat(json.loads(json.dumps(stored))), _flat(json.loads(json.dumps(now)))
+    a = {"settings.niche_keep": 0, "settings.niche_children": 0, **a}       # a run from before there were niches
     ignored = MAY_CHANGE_ON_RESUME | ({"judge.spec"} if a.get("judge.weights_sha256") else set())
     return [f"{k}: the run has {a.get(k)!r}, now {b.get(k)!r}" for k in sorted({*a, *b} - ignored) if a.get(k) != b.get(k)]
 
@@ -144,14 +157,32 @@ def rate(ids: list[str], known: dict) -> np.ndarray:
     return bt_fit(len(ids), *np.array(rows, dtype=np.float64).reshape(-1, 4).T)
 
 
-def select(rows: list[Row], elo, level: str, count: int) -> list[Row]:
-    """The best `count` rows, best first, only the best of each group of teams the merge level calls the same."""
+def select(rows: list[Row], elo, level: str, count: int, forms=(), niche_keep: int = 0) -> list[Row]:
+    """The best `count` rows, best first, only the best of each group of teams the merge level calls the same; after
+    them, also best first, those among the best `niche_keep` teams of one of `forms`."""
     taken, out = set(), []
+    room = dict.fromkeys(forms, niche_keep)         # how many more teams each form may keep
     for k in sorted(range(len(rows)), key=lambda k: (-elo[k], rows[k].id)):
         key = merge_key(rows[k].team, level)
-        if key not in taken and len(out) < count:
+        if key in taken:
+            continue
+        species = [m["species"] for m in rows[k].team["mons"]]
+        # every earlier team of a form with room left was kept too, so this one is among that form's best
+        if len(out) < count or any(room.get(s, 0) > 0 for s in species):
             taken.add(key)
             out.append(rows[k])
+            for s in species:
+                room[s] = room.get(s, 0) - 1
+    return out
+
+
+def niche_teams(rows: list[Row], forms, count: int) -> dict[str, list[Row]]:
+    """{form: the first `count` of the rows that hold it}."""
+    out: dict[str, list[Row]] = {f: [] for f in forms}
+    for r in rows:
+        for m in r.team["mons"]:
+            if m["species"] in out and len(out[m["species"]]) < count:
+                out[m["species"]].append(r)
     return out
 
 
@@ -196,6 +227,7 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
     survivors: list[Row] = []
     tops: list[list[Row]] = []          # each generation's best teams (only the last PROGRESS_LAG are needed)
     progress: list = []
+    forms = universe.ids(settings.pool) if settings.niche_keep else []
     start = last_generation(run) + 1
     for unfinished in sorted(run.glob("gen-*"))[start:]:
         shutil.rmtree(unfinished)
@@ -228,18 +260,39 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
 
         def child(i, g=g):
             rng = rng_for(seed, "child", g, i)
-            parent = survivors[min(rng.sample(range(len(survivors)), 2))]      # the higher rated of two
+            parent = leaders[min(rng.sample(range(len(leaders)), 2))]          # the higher rated of two
             team, how = mutate(parent.team, universe, rng, donors, pool=settings.pool)
-            donor = None if how["donor"] is None else survivors[how["donor"]].id
-            return team, {"op": how["op"], "generation": g, "parent": parent.id, "donor": donor}
+            return team, origin(how, parent)
 
-        donors = [r.team for r in survivors]
+        def origin(how, parent, g=g):
+            donor = None if how["donor"] is None else leaders[how["donor"]].id
+            return {"op": how["op"], "generation": g, "parent": parent.id, "donor": donor}
+
+        def niche_newcomer(form, i, g=g):
+            team = random_team(universe, rng_for(seed, "niche-random", g, form, i), pool=settings.pool, must_include=form)
+            return team, {"op": "random", "generation": g, "niche": form}
+
+        def niche_child(form, i, g=g):
+            rng = rng_for(seed, "niche-child", g, form, i)
+            parent = rng.choice(niches[form])
+            team, how = mutate(parent.team, universe, rng, donors, pool=settings.pool, lock=form)
+            return team, {**origin(how, parent), "niche": form}
+
+        leaders = survivors[:settings.survivors]        # the global best; the rest of the survivors are niche teams
+        donors = [r.team for r in leaders]
         if g == 0:
             new, redrawn = fill(settings.survivors + settings.children + settings.immigrants, newcomer, validate, seen)
         else:
             children, redrawn = fill(settings.children, child, validate, seen)
             immigrants, more = fill(settings.immigrants, newcomer, validate, seen)
             new, redrawn = children + immigrants, {k: redrawn[k] + more[k] for k in redrawn}
+        if settings.niche_keep:
+            niches = niche_teams(survivors or new, forms, settings.niche_keep)
+            wants = [f for f in forms for _ in range(settings.niche_children)] if g else []
+            for draw, asked in ((niche_child, [f for f in wants if niches[f]]),
+                                (niche_newcomer, [f for f in forms for _ in range(settings.niche_keep - len(niches[f]))])):
+                more_teams, more = fill_each(asked, draw, validate, seen)
+                new, redrawn = new + more_teams, {k: redrawn[k] + more[k] for k in redrawn}
         population = survivors + new
         ids = [r.id for r in population]
         needed = population + [r for top in tops[-PROGRESS_LAG:] for r in top]
@@ -250,7 +303,7 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
         pairs = [(a, b) if a < b else (b, a) for a, b in pairs]
         results = cache.estimate(pairs)
         elo = rate(ids, cache.known)
-        survivors = select(population, elo, settings.dedup, settings.survivors)
+        survivors = select(population, elo, settings.dedup, settings.survivors, forms, settings.niche_keep)
         cache.keep({r.id for r in survivors})
         top = survivors[:PROGRESS_TOP]
         progress.append(new_against_old(top, tops[g - PROGRESS_LAG], cache, seed, g) if g >= PROGRESS_LAG else None)
@@ -266,6 +319,9 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
                 "survivors": len(survivors), "pairs": len(pairs), "redrawn": redrawn,
                 "judge_self_gap": round(sum(gaps) / len(gaps), 6) if gaps else None,
                 "seconds": round(time.monotonic() - t0, 1)}
+        if forms:
+            held = Counter(m["species"] for r in survivors for m in r.team["mons"])
+            info["niches"] = {"teams": max(0, len(survivors) - settings.survivors), "fewest": min(held[f] for f in forms)}
         write(out / "progress.json", json.dumps(info, indent=1) + "\n")
         write(out / "DONE", "")
         log(json.dumps(info))

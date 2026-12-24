@@ -18,6 +18,15 @@ NEWCOMERS = ("grumpig", "flygon", "zangoose", "seviper", "kecleon", "regirock", 
              "latios", "porygonz", "heatran", "regigigas", "cryogonal", "cobalion", "terrakion", "virizion",
              "greninjabond", "regieleki", "regidrago", "grafaiai", "flamigo", "dondozo", "tatsugiri")
 
+# docs/v2-plan.md 2.2: the marks of a team pack, read by pack.py
+PACK = _ro({
+    "min_train_top": 2,             # every form is in at least this many train `top` teams ...
+    "min_heldout": 1,               # ... and in this many held-out teams of any section
+    "elo_doubles": 100,             # this much more Elo doubles a global best team's weight
+    "elo_half": 0.5,                # the share of the mass that goes by Elo; the rest is even over the forms
+    "weight_error": 1e-9,           # how far a sum or a weight may be from its value
+})
+
 THRESHOLDS = _ro({
     # ---- the legal list and teams ---------------------------------------------------------------------------------
     "C1": {"min_forms": 280, "max_forms": 295, "pool": 100, "newcomers": NEWCOMERS, "items": 178, "stones": 85},

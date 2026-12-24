@@ -1,9 +1,11 @@
 """Small random changes to a team (docs/team-builder-plan.md 4.4).
 
-    mutate(team, universe, rng, donors, op=None, pool="all") -> (child, {"op", "slot", "donor"})
+    mutate(team, universe, rng, donors, op=None, pool="all", lock=None) -> (child, {"op", "slot", "donor"})
         One operator on one Pokemon. op=None draws it by SHARES. `slot` is the Pokemon's place in the canonical parent,
         `donor` the index in `donors` of the team an import came from (else None). A Pokemon with nothing to change to
         (one ability, one move) gives the parent back; the caller redraws, as it does for any repeated team.
+        lock: a species of the team that no operator may replace. Its set may change, also for a donor's set of the
+        same species.
     violations(parent, child, how, donors) -> [what changed that this operator may not change]   (check C3)
 """
 from __future__ import annotations
@@ -14,6 +16,7 @@ from vespasian.teambuilder.team import FIELDS, canonical
 SHARES = {"stats": 0.30, "move": 0.20, "item": 0.15, "ability": 0.05, "species": 0.10, "import": 0.20}
 NATURE_SHARE = 0.2          # of the stats operator: 1 time in 5 a new nature
 MAX_POINTS_MOVED = 8
+REPLACES = ("species", "import")            # the operators that put another Pokemon in a place
 MAY_CHANGE = {"stats": {"nature", "sp"}, "move": {"moves"}, "item": {"item"}, "ability": {"ability"}}
 
 
@@ -23,15 +26,23 @@ def _other(rng, options, current):
     return rng.choice(rest) if rest else current
 
 
-def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = None, pool: str = "all") -> tuple[dict, dict]:
+def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = None, pool: str = "all",
+           lock: str | None = None) -> tuple[dict, dict]:
     team = canonical(team)
     mons = team["mons"]
+    if lock is not None and lock not in {m["species"] for m in mons}:
+        raise ValueError(f"the team does not hold {lock}, so it cannot be locked")
     op = op or rng.choices(list(SHARES), list(SHARES.values()))[0]
     slot = rng.randrange(len(mons))
+    if lock is not None and op in REPLACES:
+        slot = rng.choice([i for i, m in enumerate(mons) if m["species"] != lock])
     donor = None
     if op == "import":
         donor = rng.randrange(len(donors))
-        new = {**rng.choice(donors[donor]["mons"])}
+        offered = donors[donor]["mons"]
+        if lock is not None:        # another form of the locked Pokemon would have to take its place
+            offered = [m for m in offered if m["species"] == lock or _base(universe, m) != universe.species[lock]["base"]]
+        new = {**rng.choice(offered)}
         # Species Clause: a Pokemon the team already has can only take that one's place
         same = [i for i, m in enumerate(mons) if _base(universe, m) == _base(universe, new)]
         slot = same[0] if same else slot
