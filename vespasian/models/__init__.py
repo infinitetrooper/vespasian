@@ -9,7 +9,14 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
         development options of ops/run (DEV_RUN_KEYS)
     profile(settings) -> {"name", "buckets", "buckets_sha256", "sets", "sets_sha256", "closed"}   the input profile
     team_source(settings) -> "full" (the V1 generator) or "pack:<path>"
-    stamp(path, root=ROOT) -> settings     fills every sha256 from its file and rewrites the settings file
+    stamp(path, root=ROOT, judge=None) -> settings     fills every sha256 from its file and rewrites the settings file. A pack
+        that was not made with the values of `builder` is refused (check_pack), and builder.judge_weights_sha256 is taken from
+        it when it is null. judge: a judge's version file; then only that hash is written, before the search
+    SHARES                                 the shares a pack is drawn with when nothing else is said (shares.json, read by
+                                           engine/src/teamgen/pack.js too)
+    search_settings(builder) -> evolve.Settings        the search that a `builder` block asks for
+    pack_differences(builder, pack) -> [(key, why)]    where a pack is not what the block asks for
+    sibling(settings_file, name) -> Path   the settings of another model: beside the file, else in models/
     settings_sha256(settings) -> hex       over the canonical JSON of the content, so layout and key order do not matter
     dumps(settings) -> str                 the form the committed files have
 
@@ -29,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "vespasian-model-settings/1"
 # every file the settings name; the sha256 key of FILES[i] is f"{FILES[i]}_sha256"
 FILES = ("pool.universe", "teams.pack", "odds.buckets", "odds.sets", "start_from")
+SHARES = json.loads((ROOT / "engine" / "src" / "teamgen" / "shares.json").read_text())
 
 
 class SettingsError(ValueError):
@@ -177,15 +185,17 @@ SPEC = _object({
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},
                     {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False)}),
-    "benchmark": _or_null(_object({"opponent": NAME, "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
+    "benchmark": _or_null(_object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
-                                   "sheets": _one_of("open", "closed")})),
+                                   "sheets": _one_of("open", "closed", "mixed")})),
     "builder": _or_null(_object({
-        "judge": WORDS, "seed": _whole(0), "niche_keep": _whole(0), "niche_children": _whole(0),
-        "generations": _whole(1),
+        "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
+        "judge_sheets": _one_of("open", "closed"), "seed": _whole(0), "generations": _whole(1), "niche_keep": _whole(0),
+        "niche_children": _whole(0), "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
         "pack": _object({"top": _whole(1), "coverage": _whole(1), "mutants": _whole(0), "legal": _whole(0),
                          "heldout_share": _number(0, 1, above=True, below=True)})},
-        {"matchups": _one_of("preview", "games")})),
+        {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
+         **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
 }, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
@@ -239,6 +249,20 @@ def check(settings: dict) -> dict:
     for k in ("odds.sets", "start_from"):
         if _get(settings, k) is None and _get(settings, f"{k}_sha256") is not None:
             _fail(f"{k}_sha256", f"must be null while {k} is null")
+    if settings["builder"] is not None:
+        b = settings["builder"]
+        try:
+            search = search_settings(b)
+        except ValueError as e:
+            _fail("builder", str(e))
+        if b["pack"]["coverage"] > b["niche_keep"]:
+            _fail("builder.pack.coverage", f"is {b['pack']['coverage']}, but the search keeps only {b['niche_keep']} teams of a "
+                                           "form (builder.niche_keep)")
+        if b["pack"]["top"] > search.survivors:
+            _fail("builder.pack.top", f"is {b['pack']['top']}, but the search keeps only {search.survivors} of the global best")
+    if settings["benchmark"] and settings["benchmark"]["sheets"] != "open" and not settings["sheets"]["closed_share"]:
+        _fail("benchmark.sheets", f"is {settings['benchmark']['sheets']!r}, but sheets.closed_share is 0: this model plays "
+                                  f"open sheets only")
     m = settings["model"]
     if m["params_min"] > m["params_max"]:
         _fail("model.params_min", f"is above model.params_max ({m['params_min']} > {m['params_max']})")
@@ -291,6 +315,7 @@ def check_files(settings: dict, root=ROOT) -> None:
             _fail(f"{key}_sha256", "is null: run `python -m vespasian.models stamp` on the settings file")
         if want != got:
             _fail(f"{key}_sha256", f"is {want}, but {_get(settings, key)} has {got}")
+    check_pack(settings, root)
 
 
 def stamped(settings: dict, root=ROOT) -> dict:
@@ -301,12 +326,137 @@ def stamped(settings: dict, root=ROOT) -> dict:
     return out
 
 
-def stamp(path, root=ROOT) -> dict:
+def stamp(path, root=ROOT, judge=None) -> dict:
     from vespasian.ops.runcfg import _atomic_text
 
-    out = stamped(load(path), root)
+    out = load(path)
+    if judge is not None:
+        _stamp_judge(out, path, judge)
+    else:
+        out = stamped(out, root)
+        if out["teams"]["source"] == "pack":
+            if out["builder"] is not None and out["builder"]["judge_weights_sha256"] is None:
+                out["builder"]["judge_weights_sha256"] = _pack(out, root)["judge"].get("weights_sha256")
+            check_pack(out, root)
     _atomic_text(Path(path), dumps(out))
     return out
+
+
+# ---- the pack against the settings it was made for -----------------------------------------------------------------
+
+def sibling(settings_file, name: str) -> Path:
+    beside = Path(settings_file).resolve().parent / f"{name}.json"
+    found = beside if beside.is_file() else ROOT / "models" / f"{name}.json"
+    if not found.is_file():
+        _fail("builder.judge", f"there are no settings models/{name}.json, so nothing says what this judge reads")
+    return found
+
+
+def search_settings(builder: dict, matchups: str | None = None):
+    from dataclasses import fields
+
+    from vespasian.teambuilder.evolve import Settings
+
+    known = {f.name for f in fields(Settings)} - {"matchups"}
+    return Settings.for_mode(matchups or builder.get("matchups", "preview"), **{k: v for k, v in builder.items() if k in known})
+
+
+def pack_differences(builder: dict, pack: dict) -> list[tuple[str, str]]:
+    from dataclasses import asdict
+
+    judge, made = pack["judge"], pack["builder"]
+    out = []
+
+    def same(key, want, got):
+        if want != got:
+            out.append((f"builder.{key}", f"is {want!r}, but the pack was made with {got!r}"))
+
+    if judge.get("stand_in") is not False:
+        out.append(("teams.pack", f"a stand-in judge ({judge.get('spec')}) rated its teams, so it is good for tests only"))
+    if made["pack"].get("test") is not False:
+        out.append(("teams.pack", "it is marked as a test pack"))
+    same("judge", builder["judge"], judge.get("name"))
+    if builder["judge_weights_sha256"] is None:
+        out.append(("builder.judge_weights_sha256", "is null: run `python -m vespasian.models stamp` on the settings file"))
+    else:
+        same("judge_weights_sha256", builder["judge_weights_sha256"], judge.get("weights_sha256"))
+    inputs = judge.get("inputs")
+    same("judge_sheets", builder["judge_sheets"], inputs["sheets"] if inputs else "open")
+    if inputs and inputs["profile"] != judge.get("name"):
+        out.append(("builder.judge", f"the judge was shown the inputs of {inputs['profile']}, not its own"))
+    for key, want in asdict(search_settings(builder)).items():
+        same(key, want, made["settings"].get(key))
+    if made["generation"] != builder["generations"]:
+        out.append(("builder.generations", f"is {builder['generations']}, but the pack was made after generation {made['generation']}"))
+    same("seed", builder["seed"], made["seed"])
+    for key, want in {**builder["pack"], "seed": builder["seed"]}.items():
+        if made["pack"].get(key) != want:
+            out.append((f"builder.pack.{key}" if key != "seed" else "builder.seed",
+                        f"is {want!r}, but `pack` was run with {made['pack'].get(key)!r}"))
+    return out
+
+
+def _gz(settings: dict, key: str, root) -> dict:
+    import gzip
+
+    file = Path(root) / _get(settings, key)
+    try:
+        data = json.loads(gzip.decompress(file.read_bytes()))
+    except (OSError, EOFError, ValueError) as e:
+        _fail(key, f"{file} cannot be read ({type(e).__name__}: {e})")
+    if not isinstance(data, dict):
+        _fail(key, f"{file} does not hold an object")
+    return data
+
+
+def _pack(settings: dict, root) -> dict:
+    pack = _gz(settings, "teams.pack", root)
+    if any(not isinstance(pack.get(k), dict) for k in ("judge", "builder")) or \
+            any(k not in pack["builder"] for k in ("settings", "pack", "seed", "generation")):
+        _fail("teams.pack", "it does not say how it was made; build it again with `python -m vespasian.teambuilder pack`")
+    return pack
+
+
+def check_pack(settings: dict, root=ROOT) -> None:
+    """The pack was made with the values of `builder` by the judge named there, and both odds files were made from this pack
+    with teams.mix. A pack from a stand-in judge or marked as a test pack is refused."""
+    if settings["teams"]["source"] != "pack":
+        return
+    if settings["builder"] is None:
+        _fail("builder", "is null, so nothing says how the pack should have been made")
+    for key, why in pack_differences(settings["builder"], _pack(settings, root)):
+        _fail(key, why)
+    sha, mix = _hash_file(settings, "teams.pack", root), settings["teams"]["mix"]
+    for key, named, used in (("odds.buckets", lambda d: d.get("stats_table_sha256"), lambda d: (d.get("method") or {}).get("mix")),
+                             ("odds.sets", lambda d: f"pack:{d.get('pack_sha256')}", lambda d: d.get("mix"))):
+        if _get(settings, key) is None:
+            continue
+        data = _gz(settings, key, root)
+        if named(data) != f"pack:{sha}":
+            _fail(key, f"it was made from {named(data)}, not from {settings['teams']['pack']} (pack:{sha})")
+        if used(data) != mix:
+            _fail(key, f"it was made with the shares {used(data)}, but teams.mix is {mix}")
+
+
+def _stamp_judge(settings: dict, path, judge) -> None:
+    from vespasian.teambuilder.judge import fits, load_judge
+    from vespasian.teambuilder.pack import judge_of
+
+    if settings["builder"] is None:
+        _fail("builder", "is null, so it has no judge")
+    loaded = load_judge(str(judge))
+    if judge_of(loaded.describe())["stand_in"]:
+        _fail("builder.judge", f"{judge} has random weights: it is a stand-in, not {settings['builder']['judge']}")
+    try:
+        fits(loaded, sibling(path, settings["builder"]["judge"]))
+    except SettingsError:
+        raise
+    except ValueError as e:
+        _fail("builder.judge", str(e))
+    before = settings["builder"]["judge_weights_sha256"]
+    if before not in (None, loaded.weights_sha256):
+        _fail("builder.judge_weights_sha256", f"already names another judge ({before}); set it to null to change the judge")
+    settings["builder"]["judge_weights_sha256"] = loaded.weights_sha256
 
 
 # ---- the run configuration -----------------------------------------------------------------------------------------

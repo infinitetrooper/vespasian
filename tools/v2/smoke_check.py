@@ -46,6 +46,7 @@ def pack(s: Path) -> str:
     need(problems == [], f"pack.check: {problems[:5]}")
     seen = {f for t in p["teams"] if t["split"] == "train" for f in t["forms"]}
     need(len(seen) == FORMS, f"{FORMS - len(seen)} forms are in no train team")
+    need(p["judge"]["stand_in"] is True and p["builder"]["pack"]["test"] is True, "the pack does not say that it is a test pack")
     return f"pack.check is empty, every form is in a train team; {json.dumps(p['counts'], sort_keys=True)}"
 
 
@@ -139,8 +140,10 @@ def benchmark(s: Path) -> str:
     need(r["pack"]["problems"] == [], f"the pack match: {r['pack']['problems']}")
     # a rehearsal is never valid, for these reasons and no other
     rest = [p for p in r["problems"] if not any(k in p for k in (
-        "a rehearsal: 4 pairs", "in verify mode", "uncommitted changes", "are not those of models/md-v2.json"))]
+        "a rehearsal: 4 pairs", "seed was given by hand", "opponent_weights_sha256 is null", "V0 is not the current best",
+        "in verify mode", "uncommitted changes", "are not those of models/md-v2.json", "a stand-in judge ("))]
     need(rest == [], f"the benchmark: {rest}")
+    need(any("a stand-in judge (" in p for p in r["problems"]), "the benchmark did not name the pack's stand-in judge")
     first = (s / "logs" / "benchmark.log").read_text()
     need("VERDICT: NOT VALID" in first and r["verdict"] == "NOT VALID", f"the verdict is {r['verdict']}")
     return f"8 + 8 games, 0 tainted, inputs {names[0]} against {names[1]}, VERDICT: {r['verdict']} (a rehearsal)"

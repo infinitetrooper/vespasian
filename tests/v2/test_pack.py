@@ -25,9 +25,9 @@ from vespasian.teambuilder.universe import SyntheticUniverse, load, rng_for
 
 TINY = Path(__file__).parent / "fixtures" / "tiny-pack"
 U = SyntheticUniverse(1, n_species=40, n_moves=12, learn=8, n_items=8)
-SIZES = dict(top=40, coverage=3, mutants=80, legal=60, heldout_share=0.1, seed=1)
-SEARCH = se.Settings(survivors=40, children=60, immigrants=10, opponents=8, panel=16, generations=3, niche_keep=3,
-                     niche_children=1)
+SIZES = dict(top=40, coverage=4, mutants=80, legal=60, heldout_share=0.1, seed=1, test=True)
+SEARCH = se.Settings(survivors=40, children=60, immigrants=10, opponents=8, panel=16, generations=3, niche_keep=4,
+                     niche_children=6, niche_screen=2, niche_pass=2, six_keep=2)
 
 
 # ---- a made-up validator: a team is packed as its own JSON ---------------------------------------------------------
@@ -87,60 +87,77 @@ def test_a_built_pack_has_no_problems(made):
     assert set(made) == {"format", "name", "format_id", "showdown_commit", "universe_sha256", "judge", "builder", "counts", "teams"}
     assert all(set(t) == pk.KEYS for t in made["teams"])
     assert made["counts"]["mutant"] == {"train": 80} and sum(made["counts"]["legal"].values()) >= 60
-    assert made["judge"] == {"spec": "synthetic:1", "weights_sha256": None}
+    assert made["judge"] == {"name": None, "spec": "synthetic:1", "weights_sha256": None, "inputs": None, "stand_in": True}
 
 
 def test_the_split_follows_the_six_and_every_form_is_on_both_sides(made):
     train = Counter(f for t in of(made, "top", "train") for f in t["forms"])
-    held = Counter(f for t in made["teams"] if t["split"] == "heldout" for f in t["forms"])
-    assert all(train[f] >= 2 and held[f] >= 1 for f in U.ids())
+    held = Counter(f for t in of(made, "top", "heldout") for f in t["forms"])
+    assert all(train[f] >= 2 for f in U.ids())
+    assert len(held) >= 0.9 * len(U.ids()), "a form goes without only when its teams are too few to give one up"
     sixes = {split: {six(t) for t in made["teams"] if t["split"] == split} for split in ("train", "heldout")}
     assert not sixes["train"] & sixes["heldout"]
-    assert all(int(s, 16) % 10 == 0 for s in sixes["heldout"])
-    back = {s for s in sixes["train"] if int(s, 16) % 10 == 0}
-    assert back <= {six(t) for t in of(made, "top")}, "only a top team is moved back"
+    tops = {six(t) for t in of(made, "top")}
+    assert all((int(s, 16) % 10 == 0) == (s in sixes["heldout"]) for s in sixes["train"] | sixes["heldout"] if s not in tops)
+    best = {six(t) for t in of(made, "top") if t["niche"] is None}
+    assert len(best) >= 20 and len(best & sixes["heldout"]) >= len(best) // 10, "strong teams are held out too"
 
 
-def test_taking_back_starts_at_the_lowest_hash_and_stops_when_enough():
+def tops_of(teams):
+    """[(forms, elo)] as teams of section top"""
+    return [{"id": f"{k:016x}", "section": "top", "forms": f, "elo": e} for k, (f, e) in enumerate(teams)]
+
+
+def test_held_out_sixes_leave_every_form_its_train_teams():
     forms = U.ids()
-    teams = [[m["species"] for m in random_team(U, rng_for(2, "back", i), must_include="s000")["mons"]] for i in range(200)]
-    held = sorted((pk.six_of(t) for t in teams if pk.marked(pk.six_of(t), 10)), key=lambda s: int(s, 16))
-    marked = [t for t in teams if pk.marked(pk.six_of(t), 10)]
-    assert len(held) > 4
-    assert pk.taken_back(marked, ["s000"], 10) == set(held[:2])
-    one = next(t for t in teams if not pk.marked(pk.six_of(t), 10))
-    assert pk.taken_back([*marked, one], ["s000"], 10) == set(held[:1])
-    assert pk.taken_back([*marked, one, one], ["s000"], 10) == set()
-    assert pk.six_of(teams[0]) == merge_key(random_team(U, rng_for(2, "back", 0), must_include="s000"), "six")
-    assert forms[0] == "s000"
+    a, b, c = forms[:6], forms[5:11], forms[11:17]
+    # one team each: nothing can go. Three teams each: one six of the three
+    assert pk.held_sixes(tops_of([(a, 1500), (b, 1400), (c, 1300)]), forms, 10, 1, 0) == set()
+    many = tops_of([(forms[k:k + 6], 1500 - k) for k in range(12)] * 3)
+    held = pk.held_sixes(many, forms, 10, 0, 0)
+    left = Counter(f for t in many if pk.six_of(t["forms"]) not in held for f in t["forms"])
+    assert held and all(left[f] >= 2 for f in {f for t in many for f in t["forms"]})
 
 
-def test_the_top_section_holds_the_global_best_and_each_forms_best(run, made):
+def test_of_the_best_sixes_one_in_ten_is_held_out_at_every_strength():
+    forms = U.ids()
+    teams = tops_of([([m["species"] for m in random_team(U, rng_for(2, "six", i))["mons"]], 2000 - i) for i in range(400)])
+    held = pk.held_sixes(teams, forms, 10, 200, 0)
+    order = [pk.six_of(t["forms"]) for t in teams[:200]]
+    assert [sum(s in held for s in order[k:k + 10]) for k in range(0, 200, 10)] == [1] * 20
+    assert pk.held_sixes(teams[::-1], forms, 10, 200, 0) == held, "the order of the file does not matter"
+
+
+def test_the_top_section_holds_only_what_the_search_kept(run, made):
     rows = se.read_rows(se.folder(run, 3) / "population.jsonl")
-    ranked = []
-    for d in rows:
-        if d["keys"]["stats"] not in {x["keys"]["stats"] for x in ranked}:
-            ranked.append(d)
-    want = {d["id"] for d in ranked[:40]}
-    for f in U.ids():
-        want |= {d["id"] for d in [d for d in ranked if f in {m["species"] for m in d["team"]["mons"]}][:3]}
+    kept = {d["id"]: d for d in rows if d["survivor"]}
     top = of(made, "top")
-    assert {t["id"] for t in top} == want
-    assert {t["id"] for t in top if t["niche"] is None} == {d["id"] for d in ranked[:40]}
+    assert {t["id"] for t in top} == set(kept) and len(kept) < len(rows)
+    assert {t["id"]: t["elo"] for t in top} == {i: d["elo"] for i, d in kept.items()}
+    best = [t for t in top if t["niche"] is None]
+    assert len(best) == 40 and max(Counter(map(six, best)).values()) <= 2
     assert all(t["niche"] in t["forms"] for t in top if t["niche"])
-    assert {t["id"]: t["elo"] for t in top} == {d["id"]: d["elo"] for d in rows if d["id"] in want}
+    fewer = pk.build(run, U, validate, **{**SIZES, "top": 10, "coverage": 2})
+    assert {t["id"] for t in of(fewer, "top")} < set(kept) and problems(fewer) == []
 
 
 def test_mutants_change_one_pokemon_of_a_train_team(made):
     parents = {t["id"]: json.loads(t["packed"])["mons"] for t in of(made, "top", "train")}
-    used = Counter()
     for t in of(made, "mutant"):
         assert sum(m not in parents[t["parent"]] for m in json.loads(t["packed"])["mons"]) == 1
-        used[t["parent"]] += 1
-    assert max(used.values()) - (min(used.values()) if len(used) == len(parents) else 0) <= 2, "shared out evenly"
 
 
-def test_weights_by_hand():
+def test_a_team_has_mutants_as_often_as_it_is_drawn(run):
+    many = pk.build(run, U, validate, **{**SIZES, "mutants": 6000})
+    used = Counter(t["parent"] for t in of(many, "mutant"))
+    for t in of(many, "top", "train"):
+        p = t["weight"]
+        # a mutant that lands on a held-out six is drawn again, so not exactly
+        assert abs(used[t["id"]] / 6000 - p) < 5 * (p * (1 - p) / 6000) ** 0.5 + 0.15 * p, t["id"]
+
+
+def test_weights_by_hand(monkeypatch):
+    monkeypatch.setattr(pk, "PACK", {**pk.PACK, "six_cap": {"train": 1.0, "heldout": 1.0}})
     def t(i, elo, forms, split="train", section="top", niche=None):
         return {"id": i, "section": section, "split": split, "elo": elo, "forms": forms, "niche": niche}
     teams = [t("a", 1600, ["x", "y"]), t("b", 1500, ["x", "z"]), t("c", 1300, ["w", "z"], niche="w"),
@@ -156,6 +173,58 @@ def test_weights_by_hand():
     assert both["a"] == pytest.approx(1 / 3 + 0.5 * (0.5 + 1) / 4) and both["c"] == pytest.approx(0.5 * (1 + 0.5) / 4)
 
 
+def test_no_six_has_more_than_its_cap():
+    six = {i: i[0] for i in ("a1", "a2", "b1", "c1", "d1")}
+    mass = {"a1": 0.4, "a2": 0.2, "b1": 0.2, "c1": 0.1, "d1": 0.1}
+    got = pk.capped(mass, six, 0.5)
+    assert got["a1"] == pytest.approx(0.5 * 2 / 3) and got["a2"] == pytest.approx(0.5 / 3)       # as before inside the six
+    assert (got["b1"], got["c1"]) == (pytest.approx(0.25), pytest.approx(0.125)) and sum(got.values()) == pytest.approx(1)
+    # with four sixes a cap of 0.3 cannot hold less than twice an even share, 0.5
+    assert pk.capped(mass, six, 0.3) == got
+    wide = {f"{k}": 0.5 if k == 0 else 0.3 if k == 1 else 0.2 / 98 for k in range(100)}
+    got = pk.capped(wide, {i: i for i in wide}, 0.02)
+    assert max(got.values()) == pytest.approx(0.02) and sum(got.values()) == pytest.approx(1)
+    assert pk.capped({}, {}, 0.02) == {}
+
+
+def test_the_summary_counts_what_the_weights_are_worth(made):
+    lines = {(x["section"], x["split"]): x for x in pk.summary(made)}
+    assert list(lines) == list(pk.GROUPS)
+    top = of(made, "top", "train")
+    got = lines["top", "train"]
+    assert got["teams"] == len(top) and got["forms"] == len(U.ids())
+    assert got["effective"] == pytest.approx(1 / sum(t["weight"] ** 2 for t in top), abs=0.06)
+    assert got["elo"] == pytest.approx(sum(t["weight"] * t["elo"] for t in top), abs=0.06)
+    assert lines["mutant", "train"]["effective"] == 80 and lines["mutant", "train"]["elo"] is None
+
+
+def test_a_narrow_pack_is_refused(made, monkeypatch):
+    """The same pack without the test mark is far too small for training, and check names every reason."""
+    real = copy.deepcopy(made)
+    real["builder"]["pack"]["test"] = False
+    got = problems(real)
+    for group in ("top train", "top heldout", "mutant train", "legal train", "legal heldout"):
+        assert any(p.startswith(f"{group}: ") and "effective" in p for p in got), group
+    assert all("effective" in p or "forms, at least" in p or "mean Elo" in p for p in got), "nothing else is wrong with it"
+    far = copy.deepcopy(made)
+    for t in of(far, "top", "heldout"):
+        t["elo"] -= 500
+    far["builder"]["pack"]["test"] = False
+    assert any("mean Elo" in p for p in pk.floors(far, len(U.ids())))
+    # many teams of one six: the count of effective teams alone would not see it (the review's pack: 1,669 teams, 7.8 sixes)
+    same = copy.deepcopy(made)
+    top = of(same, "top", "train")
+    for t in top:
+        t["forms"] = top[0]["forms"]
+    got = pk.floors(same, len(U.ids()))
+    assert any("top train" in p and "effective sixes" in p for p in got) and not any("effective teams" in p for p in got)
+    # a test pack has floors too
+    one = copy.deepcopy(made)
+    for t in of(one, "top", "train"):
+        t["weight"] = float(t is of(one, "top", "train")[0])
+    assert any("top train" in p and "effective" in p for p in pk.floors(one, len(U.ids())))
+
+
 def test_tiers(made):
     share = Counter()
     for t in of(made, "top", "train"):
@@ -163,7 +232,15 @@ def test_tiers(made):
             share[f] += t["weight"]
     ordered = sorted(share.values())
     middle = (ordered[19] + ordered[20]) / 2
-    assert all((t["tier"] == "rare") == any(share[f] < middle - 1e-9 for f in t["forms"]) for t in made["teams"])
+    assert all((t["tier"] == "rare") == any(share[f] <= middle + 1e-9 for f in t["forms"]) for t in made["teams"])
+
+
+def test_forms_that_tie_at_the_lowest_share_are_rare():
+    """In a full-size pack more than half of the forms are held by their own niche alone and tie at the lowest share."""
+    teams = [{"id": "best", "section": "top", "split": "train", "weight": 0.6, "forms": ["a", "b"]},
+             *({"id": f"niche-{f}", "section": "top", "split": "train", "weight": 0.1, "forms": ["a", f]} for f in "cdef"),
+             {"id": "random", "section": "legal", "split": "train", "weight": 1.0, "forms": ["b", "f"]}]
+    assert pk.tiers(teams, "abcdef") == {"best": "common", "random": "rare", **{f"niche-{f}": "rare" for f in "cdef"}}
 
 
 def test_the_pack_is_byte_identical_on_a_second_build(run, made, tmp_path):
@@ -215,30 +292,19 @@ def test_build_refuses_what_it_cannot_do_right(run, tmp_path):
     for share in (0, 0.3, 1, -0.1):
         with pytest.raises(ValueError, match="heldout_share"):
             pk.build(run, U, validate, **{**SIZES, "heldout_share": share})
+    with pytest.raises(ValueError, match="coverage 5 is above the search's niche_keep 4"):
+        pk.build(run, U, validate, **{**SIZES, "coverage": 5})
+    with pytest.raises(ValueError, match="top 41 is above the search's survivors 40"):
+        pk.build(run, U, validate, **{**SIZES, "top": 41})
     with pytest.raises(ValueError, match="not legal"):
         pk.build(run, U, lambda ts: [{"ok": False, "packed": None, "problems": ["no"]} for _ in ts], **SIZES)
 
 
-def test_a_search_that_lost_forms_makes_no_pack(tmp_path):
-    settings = se.Settings(survivors=6, children=6, immigrants=0, opponents=4, panel=4, generations=3)
+def test_a_search_that_kept_too_few_teams_of_a_form_makes_no_pack(tmp_path):
+    settings = se.Settings(survivors=6, children=6, immigrants=0, opponents=4, panel=4, generations=3, niche_keep=1)
     se.search(tmp_path / "r", U, SyntheticMatchups(SyntheticJudge(U, 1)), settings, 1, accept_all, log=lambda _: None)
     with pytest.raises(ValueError, match="--niche-keep"):
-        pk.build(tmp_path / "r", U, validate, **SIZES)
-
-
-def test_the_smallest_niches_are_enough(tmp_path):
-    """One kept team and one child for each form: the next best team counts even when it is merged with the first."""
-    settings = se.Settings(survivors=6, children=6, immigrants=1, opponents=4, panel=4, generations=3, niche_keep=1,
-                           niche_children=1)
-    merged = 0
-    for seed in range(5):
-        run = tmp_path / str(seed)
-        se.search(run, U, SyntheticMatchups(SyntheticJudge(U, 1)), settings, seed, accept_all, log=lambda _: None)
-        made = pk.build(run, U, validate, top=6, coverage=1, mutants=20, legal=20, heldout_share=0.1, seed=1)
-        # so small a pack may have every top team in train, which check refuses; the forms are what counts here
-        assert set(problems(made)) <= {"no heldout team in section top"}
-        merged += len(of(made, "top")) - len({merge_key(json.loads(t["packed"]), "stats") for t in of(made, "top")})
-    assert merged, "or the merged teams were never needed"
+        pk.build(tmp_path / "r", U, validate, **{**SIZES, "top": 6, "coverage": 1})
 
 
 # ---- check finds each planted fault --------------------------------------------------------------------------------
@@ -284,7 +350,7 @@ def test_check_a_form_with_no_train_team(broken):
 
 
 def test_check_a_form_with_no_held_out_team(broken):
-    form = min(U.ids(), key=lambda f: sum(f in t["forms"] for t in broken["teams"] if t["split"] == "heldout"))
+    form = min(U.ids(), key=lambda f: sum(f in t["forms"] for t in of(broken, "top", "heldout")) or 99)
     broken["teams"] = [t for t in broken["teams"] if t["split"] == "train" or form not in t["forms"]]
     assert f"{form} is in no held-out team" in problems(broken)
 
@@ -345,6 +411,7 @@ def test_the_tiny_pack_is_a_real_pack(tiny, nodes):
     assert {f for t in tiny["teams"] for f in t["forms"]} == set(u.ids())
     n = tiny["counts"]
     assert n["mutant"]["train"] == 60 and sum(n["top"].values()) >= 60 and sum(n["legal"].values()) >= 40
+    assert tiny["judge"]["stand_in"] is True and tiny["builder"]["pack"]["test"] is True, "no real run may take it"
     assert sum(t["niche"] is None for t in tiny["teams"] if t["section"] == "top") == 60
     assert sum(f.stat().st_size for f in TINY.iterdir() if f.is_file()) < 500_000
 
@@ -380,13 +447,17 @@ def test_the_command(tmp_path, capsys):
 def test_the_command_writes_a_checked_pack(tmp_path, capsys, nodes):
     u = load(TINY / "universe.json")
     run, out = tmp_path / "r", tmp_path / "small"
-    settings = se.Settings(survivors=20, children=20, immigrants=5, opponents=4, panel=8, generations=1, niche_keep=1,
+    settings = se.Settings(survivors=20, children=20, immigrants=5, opponents=4, panel=8, generations=1, niche_keep=3,
                            niche_children=1)
     se.search(run, u, SyntheticMatchups(SyntheticJudge(u, 1)), settings, 1, nodes.validate, log=lambda _: None)
-    argv = ["pack", "--run", str(run), "--out", str(out), "--top", "20", "--coverage", "1", "--mutants", "30", "--legal", "20"]
-    assert cli.main(argv) == 0
-    said = json.loads(capsys.readouterr().out)
+    argv = ["pack", "--run", str(run), "--out", str(out), "--mutants", "30", "--legal", "50"]
+    assert cli.main(argv) == 1 and "effective" in capsys.readouterr().err and not out.exists(), "too narrow for a real pack"
+    assert cli.main([*argv, "--test"]) == 0
+    *groups, said = map(json.loads, capsys.readouterr().out.splitlines())
     pack = pk.load(out / "pack.json.gz")
+    assert groups == pk.summary(pack) and len(groups) == 5
+    asked = pack["builder"]["pack"]
+    assert (asked["top"], asked["coverage"], asked["heldout_share"], asked["seed"]) == (20, 3, 0.1, 1), "what the search kept"
     assert pack["name"] == "small" and said["counts"] == pack["counts"]
     assert said["sha256"] == (out / "pack.json.gz.sha256").read_text().split()[0]
     assert (out / "universe.json").read_bytes() == (run / "universe.json").read_bytes()

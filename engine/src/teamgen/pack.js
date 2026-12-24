@@ -21,7 +21,8 @@
 //   rng = new Rng(seed); one float picks the section by its share (the held-out split has no mutants: their share goes
 //   to top); one float picks the team by weight; then for each Pokemon in sheet order one float picks the kind of its
 //   spread and one u32 seeds a generator of its own:
-//     own      the spread the pack's team has
+//     own      the spread the pack's team has. A random legal team has no habit to keep, and its spreads are in no row of
+//              the odds: there this share draws a species spread too, so the odds stay the true prior of what is played
 //     species  a spread of the form's row in the odds: the bucket by its weight, then a member by how much the train
 //              teams run it (a member that none runs, which the odds added to a short row, counts as the least run one)
 //     unusual  spreads.js unusual() [C17]
@@ -43,8 +44,7 @@ const spreads = require('./spreads');
 const ROOT = path.resolve(__dirname, '../../..');
 const PREFIX = 'pack:';
 const FORMAT = 'vespasian-team-pack/1';
-const MIX = Object.freeze({top: 0.7, mutant: 0.2, legal: 0.1});
-const SPREADS = Object.freeze({own: 0.7, species: 0.2, unusual: 0.1});
+const {mix: MIX, spreads: SPREADS} = require('./shares.json'); // the one place of these shares: vespasian/models reads it too
 const MAX_TEAM_DRAWS = 1000;
 const MAX_SPREAD_DRAWS = 50;
 const SPREAD_PROBLEM = /Stat Point|[Nn]ature/;       // as index.js build() tells them
@@ -205,8 +205,9 @@ function sourceFrom(spec, settingsFile = null) {
 }
 
 /** The set with its spread, or null when the validator refuses every spread drawn for it. */
-function withSpread(set, row, source, rng, counts) {
-	const kind = source.kinds.draw(rng);
+function withSpread(set, row, source, rng, counts, section) {
+	const drawn = source.kinds.draw(rng);
+	const kind = drawn === 'own' && section === 'legal' ? 'species' : drawn;
 	const own = new Rng(rng.u32());
 	if (kind === 'own') return {set, kind, attack: null};
 	for (let k = 0; k < MAX_SPREAD_DRAWS; k++) {
@@ -225,7 +226,7 @@ function draw(rng, split, source, counts) {
 	const rows = picked.forms.map(id => source.rows.get(id));
 	const drawn = [];
 	for (const [k, set] of sets.entries()) {
-		const d = withSpread(set, rows[k], source, rng, counts);
+		const d = withSpread(set, rows[k], source, rng, counts, picked.section);
 		if (!d) return {reason: `no spread the validator accepts for ${set.species}`};
 		drawn.push(d);
 	}

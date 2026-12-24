@@ -50,8 +50,14 @@ step v1-standin "$PY" -m vespasian.v2.standin --out "$S/v1-standin.pt" --seed 2 
 
 # 3 to 5: teams, the pack, the odds
 step search "$PY" -m vespasian.teambuilder search --judge "$S/judge.pt" --judge-pool all --run "$S/tb" --generations 3 \
-	--survivors 60 --children 120 --immigrants 20 --niche-keep 1 --niche-children 1
-step pack "$PY" -m vespasian.teambuilder pack --run "$S/tb" --out "$S/pack" --top 200 --coverage 1 --mutants 300 --legal 200
+	--survivors 60 --children 120 --immigrants 20 --niche-keep 3 --niche-children 4 --niche-screen 2 --niche-pass 1 --six-keep 4
+# a stand-in judge rated these teams, so the pack can only be a test pack: the lower floors, and no real render takes it
+code=0
+"$PY" -m vespasian.teambuilder pack --run "$S/tb" --out "$S/not-a-pack" --top 60 --coverage 3 --mutants 300 --legal 200 \
+	>"$S/logs/pack-without-test.log" 2>&1 || code=$?
+STEP="pack without --test"
+[ $code -eq 1 ] && grep -q "effective teams" "$S/logs/pack-without-test.log" && [ ! -e "$S/not-a-pack/pack.json.gz" ] || { echo "smoke: a small pack must be refused without --test (exit 1, the floors named), not $code" >&2; exit 1; }
+step pack "$PY" -m vespasian.teambuilder pack --run "$S/tb" --out "$S/pack" --top 60 --coverage 3 --mutants 300 --legal 200 --test
 check pack
 step odds-build "$PY" -m vespasian.odds build --pack "$S/pack/pack.json.gz" --out "$S/pack" --settings models/md-v2.json
 step odds-check "$PY" -m vespasian.odds check --pack "$S/pack/pack.json.gz" --dir "$S/pack"

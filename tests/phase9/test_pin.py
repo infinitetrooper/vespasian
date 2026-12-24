@@ -258,6 +258,37 @@ def test_an_update_from_a_second_folder_keeps_the_runs_own_project_folder(projec
     assert f"commit {rec['commit'][:12]}, moved from {old[:12]}" in p.stdout
 
 
+def test_an_update_after_a_switch_keeps_the_way_back(project, monkeypatch):
+    from vespasian.ops import pin
+
+    rd = _pin(project)
+    rec = json.loads((rd / "pin.json").read_text())
+    (rd / "pin.json").write_text(json.dumps({**rec, "switch": {"snapshot": "/x/snap"}}))
+    _break_the_project(project)
+    monkeypatch.setattr(pin, "check", lambda run_dir, code, want=None: None)
+    monkeypatch.setattr(pin, "_run_hash", lambda run_dir: "h")
+    assert pin.update(rd, project)["switch"] == {"snapshot": "/x/snap"} == pin.record(rd)["switch"]
+
+
+def test_the_tree_hash_is_what_the_first_version_made(tmp_path):
+    """V1's pin holds a hash that b08c1b7's version made of its code."""
+    import hashlib
+
+    from vespasian.ops import pin
+
+    for rel, text in (("a.py", "1"), ("b/c.py", "2"), ("node_modules/x", "3"), ("b/__pycache__/y", "4")):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    (tmp_path / "l").symlink_to("a.py")
+    h = lambda b: hashlib.sha256(b).hexdigest()                                                         # noqa: E731
+    want = h(f"a.py\t{h(b'1')}\nb/c.py\t{h(b'2')}\nl\t{h(b'a.py')}\n".encode())
+    assert pin._tree_sha256(tmp_path) == want
+    (tmp_path / "b/.DS_Store").write_text("the Finder's")
+    assert pin._tree_sha256(tmp_path) == want
+    (tmp_path / "b/new.py").write_text("")
+    assert pin._tree_sha256(tmp_path) != want
+
+
 def test_a_run_in_the_middle_of_a_switch_does_not_start_and_says_why(project):
     """ops/switch.py puts its journal in the pin's place."""
     rd = _pin(project)

@@ -1,7 +1,9 @@
 """python -m vespasian.models <command> SETTINGS
 
     check    say whether the settings file is right and which files still have to be stamped
-    stamp    fill every sha256 from its file (after the pack and the odds are built)
+    stamp    fill every sha256 from its file (after the pack and the odds are built); a pack that was not made with the
+             values of the `builder` block, or by a stand-in judge, is refused
+             --judge FILE: before the search, write the hash of the judge's weights and nothing else
     render   write the run configuration, and settings.json beside it
 
 A real run is started with `python -m vespasian.ops.launch --model SETTINGS`, not with render. For a development run:
@@ -47,7 +49,10 @@ def cmd_check(a) -> None:
 
 
 def cmd_stamp(a) -> None:
-    s = models.stamp(a.settings)
+    s = models.stamp(a.settings, judge=a.judge)
+    if a.judge is not None:
+        print(f"builder.judge: {s['builder']['judge']} {s['builder']['judge_weights_sha256']}")
+        return
     for k in models._files(s):
         print(f"{k}: {models._get(s, k)} {models._get(s, f'{k}_sha256')}")
 
@@ -82,6 +87,8 @@ def main(argv=None) -> int:
         p = sub.add_parser(name)
         p.set_defaults(run=run)
         p.add_argument("settings", help="models/<name>.json")
+        if name == "stamp":
+            p.add_argument("--judge", metavar="FILE", help="the judge's version file")
     p.add_argument("--out", required=True, help="the run configuration to write; settings.json goes beside it")
     p.add_argument("--k", type=int, required=True, help="learner updates between two gate checks")
     p.add_argument("--seed", type=int, help="run seed (default: a fresh one; 1 with --dev)")

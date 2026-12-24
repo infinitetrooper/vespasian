@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TINY = "tests/v2/fixtures/tiny-pack"
 PACK = f"pack:{TINY}/pack.json.gz"
 SEED = 4242
-FLOOR = {"open": 0.5, "closed": 0.5}
+FLOOR = {"open": 0.5, "closed": 0.5}              # exact halves are the easiest to test; md-v2 has 0.45
+V2_FLOOR = {"open": 0.45, "closed": 0.45}
 
 
 def v2_settings(**teams) -> dict:
@@ -98,7 +99,7 @@ def test_the_benchmark_and_the_league_agree_on_half_closed():
     from vespasian.league import benchmark
 
     for g in schedule.schedule(SEED, "final", 1, 40):
-        assert benchmark.sheets_of(g, "half closed") == mix_rules.schedule_rules(g, 0.5)
+        assert benchmark.sheets_of(g, "mixed") == mix_rules.schedule_rules(g, 0.5)
 
 
 # ------------------------------------------------------------------------------------------------- the gate's slices
@@ -170,13 +171,37 @@ def test_a_check_without_a_floor_is_todays():
     assert r["promoted"] and set(r["vs_best"]) == {"opponent", "games", "score", "rate", "passed"}
 
 
-def test_the_league_state_takes_a_failed_slice_as_a_failed_check():
-    from vespasian.league.state import LeagueState
+def test_md_v2_asks_for_45_percent_of_each_kind():
+    """A version at 60% and 50% is a better one; the floor is the gate's own "never below 45%"."""
+    assert models.load(ROOT / "models" / "md-v2.json")["gate"]["slice_floor"] == V2_FLOOR == dict.fromkeys(V2_FLOOR, float(gate.OLDER_MIN))
+    assert _check(0.66, 0.45, floor=V2_FLOOR)[0]["promoted"]                     # exactly 45% passes
+    assert _check(0.7, 0.44, floor=V2_FLOOR)[0]["failed_rule"] == "slice:closed"
+
+
+def test_a_failed_slice_is_left_out_of_the_count_that_stops_the_run():
+    from vespasian.league.state import PLATEAU, LeagueState
 
     st = LeagueState.new()
-    r, _ = _check(0.8, 0.49)
-    assert st.on_gate(r) == [] and st.consecutive_failures == 1 and st.below45_streak == 0
+    slice_, _ = _check(0.8, 0.49)
+    best, _ = _check(0.5, 0.5)
+    older, _ = _check(0.8, 0.6, older=0.4)
+
+    def feed(r):
+        return st.on_gate({**r, "check": st.last_check + 1})
+    for _ in range(PLATEAU + 3):
+        assert feed(slice_) == []
+    assert st.consecutive_failures == 0 and st.below45_streak == 0 and st.promotions == 0
     assert st.history[0]["failed_rule"] == "slice:closed"
+    for i in range(PLATEAU - 1):
+        assert feed(older if i == 3 else best) == [] and st.consecutive_failures == i + 1
+        assert feed(slice_) == [] and st.consecutive_failures == i + 1           # nor does it start the count again
+    assert feed(best) == ["stop"] and st.stopped == "plateau"
+    assert LeagueState.from_json(st.to_json()).stamp() == st.stamp()
+
+
+def test_a_slice_rule_is_only_taken_when_the_total_passed():
+    from vespasian.league.state import LeagueState
+
     r, _ = _check(0.5, 0.5)
     with pytest.raises(ValueError):
         LeagueState.new().on_gate({**r, "failed_rule": "slice:closed"})         # the best rule failed, not a slice
@@ -343,10 +368,7 @@ def test_other_shares_reach_the_generator():
 
 
 def test_the_default_shares_are_the_generators():
-    js = (ROOT / "engine/src/teamgen/pack.js").read_text()
-    for name in ("MIX", "SPREADS"):
-        text = re.search(rf"const {name} = Object.freeze\((\{{.*?\}})\)", js)[1]
-        assert play.PACK_SHARES[{"MIX": "mix", "SPREADS": "spreads"}[name]] == json.loads(re.sub(r"(\w+):", r'"\1":', text))
+    assert play.PACK_SHARES == models.SHARES                # engine/src/teamgen/shares.json, which the generator reads
 
 
 # ----------------------------------------------------------------------------------------------------- the run's options
@@ -355,7 +377,7 @@ def test_the_run_reads_the_settings_block():
     o = run.trainer_options(cfg)
     assert (o["sheets"], o["profile"], o["pool"]) == ({"closed_share": 0.5}, PROFILE, PACK)
     lc = run.league_options(cfg)
-    assert (lc["closed_share"], lc["slice_floor"], lc["profile"], lc["start_from"]) == (0.5, FLOOR, PROFILE, None)
+    assert (lc["closed_share"], lc["slice_floor"], lc["profile"], lc["start_from"]) == (0.5, V2_FLOOR, PROFILE, None)
     assert run.league_options(run.dev_config(1)) == {}
     e = run.evaluation_options(cfg)
     assert e["inputs"] == {"A": PROFILE} and e["rules"]({"pair": 2}) == "closed" and e["rules"]({"pair": 0}) == "open"

@@ -1,12 +1,13 @@
 """Real games between given teams, and the real-game matrix (docs/team-builder-plan.md 5.1, 5.2).
 
-    play_packed(model_a, model_b, schedule, teams, max_in_flight=64, device=None, watch=None) -> dict
+    play_packed(model_a, model_b, schedule, teams, max_in_flight=64, device=None, watch=None, inputs=None) -> dict
         vespasian.league.play.play_games for teams of our own: teams is {index: packed team}, and a schedule entry is
         {"team_seed": {"A": index, "B": index}, "seat_of": {"A": "p1", "B": "p2"}, "battle_seed": n}. Trimmed sampling
         on both sides. watch(msgs, player) sees every batch of decisions before it is answered (check C12).
         A game the engine crashes in every time it is tried (the league's limit: 4) does not stop the others: its
         result is {"reason": UNPLAYABLE, "score": None, "turns": None, "teams_ok": None}.
         -> {"games": [the player's results, in order], "tainted", "discarded", "one_pass_share", "seconds"}
+        inputs: both sides' input profile and sheets (judge.inputs_of); None: V1's, open sheets
         log_dir: a folder for what the engine's workers write to stderr (default: this process's stderr)
     pair_games(a, b, ks, seed, purpose) -> [{"a", "b", "a_seat", "battle_seed"}]    a pair's games number `ks`: seats
         take turns, and each battle seed comes from (seed, purpose, a, b, k)
@@ -60,18 +61,23 @@ def _player_class():
 
 
 def play_packed(model_a, model_b, schedule: list[dict], teams: dict[int, str], *, max_in_flight: int = MAX_IN_FLIGHT,
-                device=None, watch=None, log_dir=None) -> dict:
+                device=None, watch=None, log_dir=None, inputs: dict | None = None) -> dict:
     import torch
 
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
     from vespasian.league import model_api
-    from vespasian.league.play import ForwardCounter
+    from vespasian.league.play import ForwardCounter, bridge_profiles
     device = torch.device(device or model_api.play_device())
     models = {"A": model_a.to(device), "B": model_b.to(device)}
     counter = ForwardCounter()
+    own, profiles = {}, {}
+    if inputs:
+        name = inputs["profile"]["name"]
+        own = {"rules": [inputs["sheets"]] * len(schedule), "inputs": {"A": name, "B": name}}
+        profiles = bridge_profiles(inputs["profile"])
     player = _player_class()(models, {"A": "trimmed", "B": "trimmed"}, None, schedule, teams, max_in_flight,
-                             model_api.play_encoder(), counter, record=True)
+                             model_api.play_encoder(), counter, record=True, **own)
 
     def policy(msgs):
         if watch:
@@ -82,7 +88,7 @@ def play_packed(model_a, model_b, schedule: list[dict], teams: dict[int, str], *
     t0 = time.monotonic()
     with one_thread(), BridgeServer(cfg, mode="match", batch_policy=policy, scheduler=player,
                                     games_per_worker=math.ceil(max_in_flight / cfg["workers"]), log_dir=log_dir,
-                                    **model_api.bridge_options()) as server:
+                                    **model_api.bridge_options(), **profiles) as server:
         server.wait_ready()
         server.go()
         player.last_end = time.monotonic()
@@ -110,7 +116,8 @@ def play(judge, games: list[dict], roster: dict, log_dir=None) -> list[dict]:
     teams = {k: roster[i].packed for i, k in index.items()}
     out = []
     for at in range(0, len(games), CHUNK):
-        r = play_packed(judge.model, judge.model, schedule[at:at + CHUNK], teams, log_dir=log_dir)
+        r = play_packed(judge.model, judge.model, schedule[at:at + CHUNK], teams, log_dir=log_dir,
+                        inputs=getattr(judge, "inputs", None))
         other_teams = sum(x["teams_ok"] is False for x in r["games"])
         if r["tainted"] or other_teams:
             raise RuntimeError(f"{r['tainted']} games held a position the model could not judge, and {other_teams} were "

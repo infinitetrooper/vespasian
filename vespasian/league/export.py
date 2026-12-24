@@ -14,8 +14,9 @@ run's fingerprint), in the published format: 8 bytes, the header's length (littl
 every tensor's bytes, one after the other. __metadata__ holds "format" (FORMAT) and "meta", the stored version's
 metadata as JSON (versions.META_FIELDS and the rest, unchanged) and, when the model's settings are known, two more:
 "input_profile" (models.profile: its name, its spread odds and set odds files with their sha256, how it plays closed
-sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. The settings are those of --settings, else the settings.json of the run folder that the
-version lies in. A file without the two is V1's, which was made before them.
+sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. The settings are those
+of --settings, else the settings.json of the run folder that the version lies in. A file without the two is V1's, which was made
+before them, if it carries V1's own schema stamp (V1_STAMP, all of it and not only its number); any other is refused.
 
     FORMAT = "vespasian-model/1"; DTYPES; MAX_HEADER
     ModelFileError (a ValueError)              names the file and what is wrong with it
@@ -54,6 +55,7 @@ MODELS = model_api.ROOT / ".cache" / "models"
 DTYPES = {"F64": torch.float64, "F32": torch.float32, "F16": torch.float16, "BF16": torch.bfloat16,
           "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8,
           "BOOL": torch.bool}
+V1_STAMP = "phase4-schema1:83a519130095:wire1"       # the inputs of V1's own files (versions.py's schema_version)
 MAX_HEADER = 100_000_000          # the official reader's limit
 _NAMES = {t: n for n, t in DTYPES.items()}
 
@@ -101,8 +103,8 @@ def _is_sha(x) -> bool:
 def profile_of(meta: dict, name: str) -> dict:
     p = meta.get("input_profile")
     if p is None:
-        if schema_number(meta) != 1:
-            raise ModelFileError(f"{name}: no input_profile, and it is not V1 (its inputs are {meta['schema_version']}): "
+        if meta.get("schema_version") != V1_STAMP:
+            raise ModelFileError(f"{name}: no input_profile, and it is not V1 (its inputs are {meta.get('schema_version')}): "
                                  f"export it again with --settings")
         return checked_profile(model_settings.profile(model_settings.load(model_api.ROOT / "models" / "md-v1.json")))
     ok = (isinstance(p, dict) and set(p) == {"name", "buckets", "buckets_sha256", "sets", "sets_sha256", "closed"}

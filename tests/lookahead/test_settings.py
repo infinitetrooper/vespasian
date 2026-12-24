@@ -201,6 +201,7 @@ def test_the_owners_page_names_every_setting_with_its_default():
         if line.startswith("| `"):
             cells = [c.strip() for c in line.strip("|").split("|")]
             rows[cells[0]] = cells[1].strip("`")
-    want = {f"`{k}`": v for k, v in la.BOTH.items()}
+    # a default that is another one in training is written "3 (train: 1)"
+    want = {f"`{k}`": (v[0] if la.TRAIN[k][0] == v[0] else f"{v[0]} (train: {la.TRAIN[k][0]})", v[1]) for k, v in la.BOTH.items()}
     want |= {f"`{k}` ({part})": v for part, table in la.PARTS.items() for k, v in table.items() if k not in la.BOTH}
     assert rows == {k: str(default) for k, (default, _) in want.items()}

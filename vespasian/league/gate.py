@@ -16,7 +16,8 @@ passes, against every selected older version (all of them, even after one has fa
 
 MD V2 (docs/v2-plan.md 2.7): with run_check(..., rules_of, slice_floor) the games against the best with open and with closed
 sheets must also each score at least their floor (judge_slices). A failed slice fails the check ("slice:closed") and the
-older versions are not played. Without a floor nothing changes.
+older versions are not played. Such a check is left out of the count that ends the run (state.py). Without a floor nothing
+changes.
 """
 from __future__ import annotations
 

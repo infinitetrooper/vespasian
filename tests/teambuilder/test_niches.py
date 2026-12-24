@@ -16,7 +16,7 @@ from vespasian.teambuilder import generate
 from vespasian.teambuilder.generate import accept_all, random_team
 from vespasian.teambuilder.judge import SyntheticJudge
 from vespasian.teambuilder.matchups import SyntheticMatchups
-from vespasian.teambuilder.mutate import SHARES, mutate, violations
+from vespasian.teambuilder.mutate import OWN_SHARES, SHARES, graft, mutate, violations
 from vespasian.teambuilder.team import canonical, merge_key, team_id
 from vespasian.teambuilder.universe import SyntheticUniverse, rng_for
 
@@ -93,7 +93,7 @@ def test_with_niches_off_the_files_are_what_they_were():
 def test_a_run_from_before_niches_can_still_be_resumed(tmp_path):
     short = go(tmp_path / "r", U, se.Settings(**{**SIZES, "generations": 1}))
     config = json.loads((short / "config.json").read_text())
-    for name in ("niche_keep", "niche_children"):
+    for name in se.NICHE_SETTINGS:
         assert config["settings"].pop(name) == 0
     (short / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="settings.niche_keep"):
@@ -173,10 +173,114 @@ def test_only_the_pool_has_niches(tmp_path):
 
 
 def test_settings_that_mean_nothing_are_refused():
-    with pytest.raises(ValueError, match="niche_children"):
-        se.Settings(niche_children=1)
-    with pytest.raises(ValueError, match="niche_keep"):
-        se.Settings(niche_keep=-1)
+    for bad, named in ((dict(niche_children=1), "niche_children"), (dict(niche_keep=-1), "niche_keep"), (dict(six_keep=-1), "six_keep"),
+                       (dict(niche_keep=2, niche_children=4, niche_screen=2), "go together"),
+                       (dict(niche_keep=2, niche_children=4, niche_pass=2), "go together"),
+                       (dict(niche_keep=2, niche_children=2, niche_screen=2, niche_pass=3), "niche_pass cannot"),
+                       (dict(niche_keep=2, niche_children=4, niche_screen=17, niche_pass=3), "above opponents")):
+        with pytest.raises(ValueError, match=named):
+            se.Settings(**bad)
+
+
+# ---- the search inside a niche (W12a) ------------------------------------------------------------------------------
+
+FULL = dict(niche_keep=4, niche_children=8, niche_screen=2, niche_pass=2, six_keep=2)
+
+
+@pytest.fixture(scope="module")
+def screened(tmp_path_factory):
+    logs = []
+    folder = tmp_path_factory.mktemp("screened") / "run"
+    se.search(folder, RARE, SyntheticMatchups(SyntheticJudge(RARE, 1)), se.Settings(**SIZES, **FULL), 5, accept_all, log=logs.append)
+    return folder, [json.loads(x) for x in logs]
+
+
+def sixes(rows):
+    return Counter(merge_key(d["team"], "six") for d in rows)
+
+
+def test_only_the_best_children_of_a_form_are_rated(screened):
+    run, logs = screened
+    for g in range(1, 6):
+        rows = population(run, g)
+        kids = [d for d in rows if d["origin"]["generation"] == g and d["origin"].get("niche") and d["origin"].get("parent")]
+        assert Counter(d["origin"]["niche"] for d in kids) == {s: FULL["niche_pass"] for s in RARE.ids()}
+        with gzip.open(se.folder(run, g) / "matchups.jsonl.gz", "rt") as fh:
+            met = Counter(x for m in map(json.loads, fh) for x in (m["a"], m["b"]))
+        assert all(met[d["id"]] >= SIZES["opponents"] for d in kids), "a child that stays is rated like any other new team"
+        # every child drawn meets 2 opponents; those that stay meet the rest too. The count is this generation's own.
+        extra = len(RARE.ids()) * 2 * (FULL["niche_children"] - FULL["niche_pass"])
+        assert logs[g]["asked"] >= extra
+        if g < se.PROGRESS_LAG:         # from then on the best also meet the best of 5 generations before
+            assert logs[g]["asked"] <= logs[g]["pairs"] + extra
+
+
+def test_a_screened_run_repeats_and_resumes(screened, tmp_path):
+    settings = se.Settings(**SIZES, **FULL)
+    cut = go(tmp_path / "cut", RARE, se.replace(settings, generations=2))
+    assert contents(go(cut, RARE, settings, resume=True)) == contents(screened[0])
+
+
+def test_the_children_of_one_form_meet_the_same_opponents_and_the_best_stay():
+    judge = SyntheticJudge(RARE, 1)
+    rows = [generate.Row(t, {}, None, team_id(t)) for t in (random_team(RARE, rng_for(1, "old", i)) for i in range(30))]
+    kids = [generate.Row(t, {"niche": f}, None, team_id(t)) for f in ("s001", "s002") for t in
+            (random_team(RARE, rng_for(1, "kid", f, i), must_include=f) for i in range(6))]
+    cache = se.Cache(SyntheticMatchups(judge))
+    stay, pairs = se.screen(kids, rows, se.Settings(niche_keep=2, niche_children=6, niche_screen=4, niche_pass=2), cache, 1, 3)
+    assert cache.asked == 12 * 4 and len(stay) == 4 and set(cache.known) == {p for ps in pairs.values() for p in ps}
+    for f in ("s001", "s002"):
+        mine = [k for k in kids if k.origin["niche"] == f]
+        best = {r.id for r in sorted(mine, key=lambda r: -judge.theta(r.team))[:2]}
+        assert {r.id for r in stay if r.origin["niche"] == f} == best
+        against = [{x for p in pairs[i] for x in p} - {i} for i in best]
+        assert against[0] == against[1] and len(against[0]) == 4
+
+
+def test_one_six_cannot_fill_the_global_best_or_a_niche(screened):
+    run, _ = screened
+    rows = [generate.Row(d["team"], d["origin"], None, d["id"]) for d in population(run, 5)]
+    elo = [d["elo"] for d in population(run, 5)]
+    best = se.select(rows, elo, "stats", 20, RARE.ids(), 4, 2)
+    assert [r.id for r in best] and {r.id for r in best} == {d["id"] for d in survivors(run, 5)}
+    assert max(Counter(merge_key(r.team, "six") for r in best[:20]).values()) == 2
+    # the same choice from the survivors alone: what a resumed run and the pack do
+    assert se.select(best, [dict(zip([r.id for r in rows], elo))[r.id] for r in best], "stats", 20, RARE.ids(), 4, 2) == best
+    for teams in se.form_teams(rows, RARE.ids(), 4).values():
+        assert len(teams) <= 4 and max(Counter(merge_key(r.team, "six") for r in teams).values()) <= se.NICHE_SIX
+
+
+def test_a_search_with_niches_goes_on_when_the_global_best_stand_still(tmp_path, monkeypatch):
+    monkeypatch.setattr(se, "STOP_AT", 1.0)         # every check says "no progress"
+    long = {**SIZES, "generations": 9}
+    assert se.last_generation(go(tmp_path / "plain", U, se.Settings(**long))) == se.PROGRESS_LAG + se.STOP_CHECKS - 1
+    assert se.last_generation(go(tmp_path / "niches", U, se.Settings(**long, niche_keep=1))) == 9
+
+
+def own_score(judge, u, mon):
+    """A set as a share of the best the judge knows for the form; a random set is 0 on average."""
+    s = u.species[mon["species"]]
+    got = sum(judge.move[mon["species"], x] for x in mon["moves"]) + judge.item[mon["species"], mon["item"]]
+    best = sum(sorted((judge.move[mon["species"], x] for x in s["moves"]), reverse=True)[:4]) + \
+        max(judge.item[mon["species"], i] for i in u.items)
+    return got / best
+
+
+def test_a_rare_form_gets_a_good_set(tmp_path):
+    """The reason for all of this: forms that no top team holds must not keep a near-random set."""
+    u = SyntheticUniverse(3, n_species=30, n_moves=120, learn=40, n_items=40)
+    judge = SyntheticJudge(u, 3)
+    middle = {}
+    sizes = {**SIZES, "generations": 15}
+    for name, niche in (("before", dict(niche_keep=3, niche_children=2)),
+                        ("now", dict(niche_keep=4, niche_children=16, niche_screen=2, niche_pass=3, six_keep=2))):
+        run = tmp_path / name
+        se.search(run, u, SyntheticMatchups(judge), se.Settings(**sizes, **niche), 1, accept_all, log=lambda _: None)
+        rows = survivors(run, se.last_generation(run))
+        rare = [f for f in u.ids() if f not in holders(rows[:20])]
+        scores = sorted(own_score(judge, u, next(m for d in rows for m in d["team"]["mons"] if m["species"] == f)) for f in rare)
+        middle[name] = scores[len(scores) // 2]
+    assert middle["now"] > 0.6 and middle["now"] > middle["before"] + 0.15, middle
 
 
 def test_the_command_line(tmp_path, capsys):
@@ -226,6 +330,33 @@ def test_without_a_lock_the_draws_are_the_same():
     for i in range(300):
         parent = random_team(V, rng_for(7, "parent", i))
         assert mutate(parent, V, rng_for(8, "x", i), DONORS) == mutate(parent, V, rng_for(8, "x", i), DONORS, lock=None)
+
+
+def test_an_own_change_is_to_the_locked_pokemons_set():
+    ops = Counter()
+    for i in range(1000):
+        rng = rng_for(3, "own", i)
+        lock = rng.choice(V.ids())
+        parent = random_team(V, rng, must_include=lock)
+        child, how = mutate(parent, V, rng, DONORS, lock=lock, own=True)
+        ops[how["op"]] += 1
+        assert canonical(parent)["mons"][how["slot"]]["species"] == lock and violations(parent, child, how, DONORS) == []
+    assert set(ops) == set(OWN_SHARES) and abs(sum(OWN_SHARES.values()) - 1) < 1e-9
+    with pytest.raises(ValueError, match="own"):
+        mutate(parent, V, rng, DONORS, own=True)
+
+
+def test_a_graft_puts_the_set_into_another_team_as_it_is():
+    for i in range(500):
+        rng = rng_for(3, "graft", i)
+        team = random_team(V, rng)
+        mon = random_team(V, rng, must_include="s003")["mons"]
+        mon = next(m for m in mon if m["species"] == "s003")
+        child, how = graft(team, mon, V, rng)
+        assert how["op"] == "graft" and mon in child["mons"]
+        assert len({V.species[m["species"]]["base"] for m in child["mons"]}) == 6 == len({m["item"] for m in child["mons"]})
+        kept = [m for m in child["mons"] if m in canonical(team)["mons"]]
+        assert len(kept) >= 4, "one Pokemon goes, and at most one more takes another item"
 
 
 def test_a_lock_on_a_species_the_team_does_not_hold_is_refused():

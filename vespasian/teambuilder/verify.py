@@ -1,6 +1,6 @@
 """The team builder's cloud checks C1 to C20 (docs/team-builder-plan.md, section 2.1).
 
-    run(only=None, fast=False, out=OUT, judge=None) -> (rows, exit_code)
+    run(only=None, fast=False, out=OUT, judge=None, judge_settings=None, judge_sheets="open") -> (rows, exit_code)
         judge: a judge to use in place of the built-in ones in the JUDGED checks (L1: V1 on the Mac); only those
         run then, and the result goes to verify-judge.json.
         rows = [{"id", "pass", "measured", "threshold"}], one per check asked for, merged by id into `out`.
@@ -374,11 +374,12 @@ def c10(fast: bool):
 # ---- the judge on the real model ---------------------------------------------------------------------------------
 
 _judge: str | None = None       # verify --judge
+_told: dict = {}                # its name and inputs, from --judge-settings
 JUDGED = ("C11", "C12", "C13", "C17")
 
 
 def judges(*built_in: str) -> list:
-    return [load_judge(spec) for spec in ([_judge] if _judge else built_in)]
+    return [load_judge(spec, **_told) for spec in ([_judge] if _judge else built_in)]
 
 
 def newcomer_team(u, validate):
@@ -404,7 +405,8 @@ def c11(fast: bool):
         m["pairs_with_outsiders"] = sum(u.outside(a.team) + u.outside(b.team) > 0 for a, b in pairs)
 
         def blocks(pairs, seed=0):
-            return [x for chunk in pool.preview([(a.packed, b.packed, None) for a, b in pairs], seed) for x in chunk]
+            return [x for chunk in pool.preview([(a.packed, b.packed, None) for a, b in pairs], seed, _told.get("inputs"))
+                    for x in chunk]
 
         def respread(row, i):
             r = rng_for(SEED, "c11-spread", i)
@@ -464,12 +466,12 @@ def c12(fast: bool):
 
     with NodePool() as pool:
         schedule, teams = packed_schedule(judge_teams(real_universe(), t["games"], "c12", pool.validate), t["games"], "c12")
-        play_packed(judge.model, judge.model, schedule, teams, watch=watch)
+        play_packed(judge.model, judge.model, schedule, teams, watch=watch, inputs=judge.inputs)
         pairs = []
         for g in schedule:
             seat = {v: teams[g["team_seed"][k]] for k, v in g["seat_of"].items()}
             pairs.append((seat["p1"], seat["p2"], g["battle_seed"]))
-        ours = [x for chunk in pool.preview(pairs) for x in chunk]
+        ours = [x for chunk in pool.preview(pairs, inputs=judge.inputs) for x in chunk]
     same = sum(seen.get((k, side)) == block for k, x in enumerate(ours) for side, block in zip(("p1", "p2"), x))
     return same == len(seen) == t["blocks"], {"games": len(schedule), "blocks_seen": len(seen), "identical": same}
 
@@ -479,7 +481,7 @@ def play_checked(judge, count: int, purpose: str) -> dict:
     with NodePool() as pool:
         rows = judge_teams(real_universe(), min(count, 200), purpose, pool.validate)
     with tempfile.TemporaryDirectory() as d:
-        r = play_packed(judge.model, judge.model, *packed_schedule(rows, count, purpose), log_dir=d)
+        r = play_packed(judge.model, judge.model, *packed_schedule(rows, count, purpose), log_dir=d, inputs=judge.inputs)
         said = Counter(re.sub(r"^worker \d+: game \w+: ", "", line) for f in Path(d).iterdir()
                        for line in f.read_text().splitlines() if " discarded (" not in line)
     return {"games": len(r["games"]), "reasons": Counter(g["reason"] for g in r["games"]),
@@ -634,7 +636,7 @@ def c20(fast: bool):
     with tempfile.TemporaryDirectory() as d:
         stored = Path(d) / "stored-version.pt"
         model = model_api.build(model_api.golden_config(), 5)
-        meta = versions.save_version(stored, model, version=7, training_step=1)
+        meta = versions.save_version(stored, model, version=7, training_step=0)       # random weights: no training made them
         for k, spec in enumerate([*specs, str(stored)]):
             run = Path(d) / f"run-{k}"
             subprocess.run([sys.executable, "-m", "vespasian.teambuilder", "search", "--judge", spec, "--run", str(run),
@@ -733,15 +735,23 @@ def list_checks() -> list[str]:
     return [f"{i}  {title}{'' if fn else '  (not built yet)'}" for i, (title, fn) in CHECKS.items()]
 
 
-def run(only=None, fast: bool = False, out=None, judge: str | None = None) -> tuple[list[dict], int]:
-    global _judge
+def run(only=None, fast: bool = False, out=None, judge: str | None = None, judge_settings=None,
+        judge_sheets: str = "open") -> tuple[list[dict], int]:
+    global _judge, _told
     ids = list(only or (JUDGED if judge else CHECKS))
     unknown = [i for i in ids if i not in CHECKS]
     if unknown:
         raise ValueError(f"unknown checks: {', '.join(unknown)}")
     if judge and not set(ids) <= set(JUDGED):
         raise ValueError(f"--judge is for {', '.join(JUDGED)} only")
-    _judge = judge
+    _judge, _told = judge, {}
+    if judge_settings:
+        from vespasian import models
+        from vespasian.teambuilder.judge import fits, inputs_of
+        if not judge:
+            raise ValueError("--judge-settings needs --judge")
+        fits(load_judge(judge), judge_settings)
+        _told = {"name": models.load(judge_settings)["name"], "inputs": inputs_of(judge_settings, judge_sheets)}
     out = Path(out) if out else OUT.with_name("verify-fast.json" if fast else "verify-judge.json" if judge else OUT.name)
     rows = []
     for i in ids:

@@ -1011,10 +1011,11 @@ class Run:
                 out = self.league.run()
             except PauseRun as e:
                 if not e.data.get("alert_written"):
-                    data = {k: v for k, v in e.data.items() if k != "alert_written"}
-                    self.alert(e.reason, f"the run paused cleanly ({e.reason}): a checkpoint was written and "
-                                         f"nothing was deleted; it resumes from that checkpoint once the cause is "
-                                         f"cleared", **data)
+                    data = {k: v for k, v in e.data.items() if k not in ("alert_written", "message")}
+                    self.alert(e.reason, e.data.get("message") or
+                               f"the run paused cleanly ({e.reason}): a checkpoint was written and "
+                               f"nothing was deleted; it resumes from that checkpoint once the cause is "
+                               f"cleared", **data)
                 self.beat("paused")
                 return EXIT_STOP
             except Halted as e:
@@ -1058,12 +1059,12 @@ class Run:
 
 # ---------------------------------------------------------------------------------------------- command line
 def _refusals():
-    from vespasian.league.loop import LeagueError
+    from vespasian.league.loop import LeagueError, UnplayableGame      # the last: in V0's first games, at a fresh start
     from vespasian.league.state import Halted
     from vespasian.ops import audit, runcfg
 
     return (Refused, runcfg.ConfigError, runcfg.ConfigMismatch, audit.CachingNotBuilt, audit.CachingOff, LeagueError,
-            Halted, FileNotFoundError)
+            UnplayableGame, Halted, FileNotFoundError)
 
 
 def alert_refused_resume(rd: Path, e: BaseException) -> None:

@@ -20,6 +20,8 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
             raises state.Halted on a run that has stopped on the plateau rule (continue_after_plateau first).
         .continue_after_plateau(reason)
         .records / .checks / .state / .ratings / .best / .run_dir
+            raises UnplayableGame (a PauseRun) when an evaluation game could not be played on any of its tries. Nothing is
+            committed then: the last checkpoint has the check in progress, and it is played again from its start.
     games_log(run_dir) -> [logged game]          judge_6_8(run_dir, min_promotions=3) -> {"ok", ...}
     same_vs_same(model, run_seed, checks=5, pairs=500, player=..., max_in_flight=1) -> {"ok", "checks"}   (6.3)
     measure_gate_cost(model, run_seed, out_dir, sizes=(1, 11, 40), pairs=500, player=..., clock=...)       (6.9)
@@ -131,6 +133,18 @@ class PauseRun(RuntimeError):
         super().__init__(reason)
         self.reason = str(reason)
         self.data = dict(data)
+
+
+class UnplayableGame(PauseRun):
+    """An evaluation game that was discarded on every try (play.UnplayableGame). Not a crash: after a restart the check would
+    play the same game and end here again. Not skipped either: the check stays open, and is played from its start once the
+    run is started again, after the cause is fixed."""
+
+    def __init__(self, message: str, record: str | None):
+        super().__init__("crash_loop", message=message, record=record)
+
+    def __str__(self) -> str:
+        return self.data["message"]
 
 
 class LoopHooks:
@@ -665,6 +679,8 @@ class League:
             fh.write("\n".join(lines) + "\n")
 
     def _play(self, a_model, b, sched, *, check, attempt, a, b_label, purpose, role, sampling_a="trimmed") -> dict:
+        from vespasian.league import play
+
         if not getattr(self.trainer, "paused", True):
             raise LeagueError("an evaluation game would be played while training runs (6.1d)")
         v2 = {}
@@ -672,10 +688,16 @@ class League:
             v2["rules"] = self.cfg.rules_of
             if self.cfg.profile is not None:
                 v2["inputs"] = {s: self.cfg.profile for s in ("A" if isinstance(b, str) else "AB")}
-        out = self.player(a_model, b, sched, sampling_a=sampling_a, sampling_b="trimmed",
-                          max_in_flight=self.cfg.max_in_flight, pool=self.cfg.pool, record=True,
-                          label={"a": a, "b": b_label, "role": role, "purpose": purpose},
-                          log_dir=self.run_dir / "workers", **v2)
+        try:
+            out = self.player(a_model, b, sched, sampling_a=sampling_a, sampling_b="trimmed",
+                              max_in_flight=self.cfg.max_in_flight, pool=self.cfg.pool, record=True,
+                              label={"a": a, "b": b_label, "role": role, "purpose": purpose},
+                              log_dir=self.run_dir / "workers", **v2)
+        except play.UnplayableGame as e:
+            raise UnplayableGame(f"an evaluation game could not be played: check {check}, {purpose}, {a} against {b_label}, "
+                                 f"{e}. Record: {e.path}. The run stopped; started again without a fix it stops at the same "
+                                 f"game",
+                                 None if e.path is None else str(e.path)) from e
         self._log_games(sched, out, check=check, attempt=attempt, a=a, b=b_label, purpose=purpose)
         kind = "top_choice" if purpose == "top_choice" else sched[0]["kind"]
         self.eval_games[kind] = self.eval_games.get(kind, 0) + len(sched)

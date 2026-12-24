@@ -9,10 +9,8 @@ Before the user is asked (nothing here writes the approval), on the Mac, in the 
     PATH="$PWD/.venv/bin:$PATH" nice -n 19 P -m vespasian.verify.phase3_focused --basis speed run --only calc-fast-tests
     git add docs/verification && git commit
 
-An independent reviewer, who has read the evidence of each attempt that did not pass:
-
-    P -m vespasian.verify.phase3_focused --basis speed classify --check 4.20 --n 1 --class CLASS --reason TEXT --reviewer WHO
-    P -m vespasian.verify.phase3_focused --basis speed classify --check calc-fast-tests --n 1 --class CLASS --reason TEXT --reviewer WHO
+The independent reviewer has classified the two attempts that did not pass (4.20 attempt 1, fast tests attempt 1); nothing is left to
+do there unless a new attempt fails.
 
 After the user's yes:
 
@@ -30,4 +28,4 @@ After the user's yes:
 
 Fill in what stands in angle brackets.
 
-| The faster calculator build is approved | <date> | **Decided by the user (<date>)**: "<the user's words>". Build `609b198a74e3...` replaces `731bab52526f...`; calc/manifest.json was written by `python -m vespasian.verify.phase3_focused --basis speed write-manifest` with all thirteen checks passed on it (reviewed commit 815fab7). The fast tests passed on the Mac: <n> Node, <n> cargo, <n> pytest. Attempts that did not pass, and the reviewer's classification: 4.20 attempt 1 (<class>: <reason>), fast tests attempt 1 (<class>: <reason>). The 3.8 bot tests passed on the approved build (<n>). `pins --write` moved the live build stamps, the final configuration and its hash (`config/final-run-config.hash.json`, now `<hash>`). | V1 goes on with the old build until `python -m vespasian.ops.switch to` moves it. |
+| The faster calculator build is approved | <date> | **Decided by the user (<date>)**: "<the user's words>". Build `609b198a74e3...` replaces `731bab52526f...`; calc/manifest.json was written by `python -m vespasian.verify.phase3_focused --basis speed write-manifest` with all thirteen checks passed on it (reviewed commit 815fab7). The fast tests passed on the Mac: <n> Node, <n> cargo, <n> pytest. Attempts that did not pass, and the reviewer's classification: 4.20 attempt 1 (flaky: the cloud computer ran out of memory), fast tests attempt 1 (invalid test: one test wants Homebrew's Rust, and it ran on Linux). The 3.8 bot tests passed on the approved build (<n>). `pins --write` moved the live build stamps, the final configuration and its hash (`config/final-run-config.hash.json`, now `<hash>`). | V1 goes on with the old build until `python -m vespasian.ops.switch to` moves it. |
