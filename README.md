@@ -97,6 +97,6 @@ statistics. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists everything it
 ### Pokémon trademarks
 
 Pokémon, Pokémon character names and related marks belong to Nintendo, Creatures Inc. and GAME FREAK inc. This is an
-unofficial, non-commercial fan project for research and learning. It is not affiliated with or endorsed by them, The Pokémon
+unofficial fan project for research and learning. It is not affiliated with or endorsed by them, The Pokémon
 Company, Smogon or Pokémon Showdown. This repository contains no Pokémon artwork, music or game files, and the MIT licence
 covers only this project's own code.

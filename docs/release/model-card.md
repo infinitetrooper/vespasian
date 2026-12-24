@@ -57,5 +57,5 @@ Showdown matches bots only with other bots and people who chose to play bots. A 
 ## Credits
 
 Built on [Pokémon Showdown](https://github.com/smogon/pokemon-showdown) and Smogon's usage statistics. Pokémon and
-related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial, non-commercial fan project,
+related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project,
 not affiliated with or endorsed by them, The Pokémon Company, Smogon or Pokémon Showdown.
