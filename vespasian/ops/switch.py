@@ -1,12 +1,14 @@
 """Moves a stopped, pinned run to a newer commit when the only setting that changes is the calculator's build stamp, and
 back. (A fix that leaves the calculator alone is `ops.pin update`, which refuses any changed setting.)
+With --node-packages: when the only thing that changes is pnpm-lock.yaml, and every Node package the game workers load
+holds the very same files in both copies. No setting changes then, only the configuration's hash, which covers the lock files.
 
 Run from a second folder checked out at the new commit, with its packages and both add-ons built; never from the folder
 the run was launched from:
 
-    python -m vespasian.ops.switch plan RUN_DIR --commit SHA [--snapshots DIR]
+    python -m vespasian.ops.switch plan RUN_DIR --commit SHA [--snapshots DIR] [--node-packages]
         every check, a line each; changes nothing
-    python -m vespasian.ops.switch to   RUN_DIR --commit SHA --reason TEXT [--snapshots DIR]
+    python -m vespasian.ops.switch to   RUN_DIR --commit SHA --reason TEXT [--snapshots DIR] [--node-packages]
         the checks, a snapshot of the run folder, then the move. DIR (default: PROJECT-snapshots beside the project folder)
         lies outside the project folder, whose size the disk limits measure, and on the run's own volume
     python -m vespasian.ops.switch undo RUN_DIR
@@ -54,6 +56,8 @@ STAGE = "switch-new"
 CONFIG, HISTORY = "run-config.json", "run-history.json"
 STAMP = "calculator_build_hash"
 SNAPSHOT_FORMAT = "vespasian-switch-snapshot/1"
+NODE_LOCK = "pnpm-lock.yaml"
+SERVER_WRITES = ("config/avatars.json", "config/suspects.json")     # a Showdown server that ran here leaves them (also .NEW)
 NOT_RUN = {pin.CODE, STAGE, pin.RECORD}          # top-level names in a run folder that are not the run's own files
 
 
@@ -261,6 +265,66 @@ def _inside(code: Path, conf_dir: Path, rd: Path, want: str, project: str) -> di
     return out
 
 
+# ---------------------------------------------------------------------------------------------- the Node packages
+# Loads every module of the engine a run uses and all of Showdown's data; prints {package: {file: sha256}} for each package
+# a loaded file lies in: ALL files of the package, so what it would load later is compared too. A module that does not
+# load ends it with an error. engine/src/harness, reference and bot are for tests and for playing on Showdown, not for a run.
+_PACKAGES_JS = r"""
+const fs = require('fs'), path = require('path'), crypto = require('crypto'), root = fs.realpathSync(process.argv[1]);
+const skip = new Set(['harness', 'reference', 'gen', 'bot', 'worker.js']);
+const files = (d, out = []) => {
+	for (const e of fs.readdirSync(d, {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : 1)) {
+		if (e.name === 'node_modules' || e.name === '.DS_Store') continue;
+		if (e.isDirectory()) files(path.join(d, e.name), out); else out.push(path.join(d, e.name));
+	}
+	return out;
+};
+const load = d => {
+	for (const e of fs.readdirSync(d, {withFileTypes: true})) {
+		if (skip.has(e.name)) continue;
+		if (e.isDirectory()) load(path.join(d, e.name)); else if (e.name.endsWith('.js')) require(path.join(d, e.name));
+	}
+};
+require(require.resolve('pokemon-showdown', {paths: [root]})).Dex.includeData();
+load(path.join(root, 'engine/src'));
+const out = {};
+for (const f of Object.keys(require.cache).map(x => fs.realpathSync(x)).sort()) {
+	const m = /^(.*\/node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(f);
+	if (!m || out[m[2]]) continue;
+	out[m[2]] = {};
+	for (const x of files(m[1])) {
+		const what = fs.lstatSync(x).isSymbolicLink() ? fs.readlinkSync(x) : fs.readFileSync(x);
+		out[m[2]][path.relative(m[1], x)] = crypto.createHash('sha256').update(what).digest('hex');
+	}
+}
+fs.writeSync(1, JSON.stringify(out));
+process.exit(0);
+"""
+
+
+def _node_packages(root: Path) -> dict:
+    with tempfile.TemporaryFile() as out:                       # a file: a pipe may take less than all of it at once
+        p = subprocess.run(["node", "-e", _PACKAGES_JS, str(root)], stdout=out, stderr=subprocess.PIPE, text=True, timeout=600)
+        if p.returncode != 0:
+            raise Refused(f"the engine at {root} does not load: {_why(p.stderr)}")
+        out.seek(0)
+        got = json.loads(out.read())
+    if not got.get("pokemon-showdown"):
+        raise Refused(f"the engine at {root} loaded no Showdown")
+    return got
+
+
+def _same_packages(old: Path, new: Path) -> str:
+    a, b = ({k: {x: h for x, h in v.items() if k != "pokemon-showdown" or not x.startswith(SERVER_WRITES)}
+             for k, v in _node_packages(root).items()} for root in (old, new))
+    if a.keys() != b.keys():
+        raise Refused(f"the game workers load other packages: {', '.join(sorted(a.keys() ^ b.keys()))}")
+    bad = [f"{k}/{x}" for k in a for x in sorted(a[k].keys() | b[k].keys()) if a[k].get(x) != b[k].get(x)]
+    if bad:
+        raise Refused(f"{len(bad)} file(s) of the packages the game workers load differ, such as {bad[0]}")
+    return f"the {len(a)} packages the game workers load are the same, {sum(map(len, a.values()))} files compared"
+
+
 # ---------------------------------------------------------------------------------------------- the checks
 class _NotReached(Exception):
     pass
@@ -276,7 +340,7 @@ def _bytes(p: Path) -> int:
     return int(out[0]) * 1024
 
 
-def survey(rd: Path, commit: str, snapshots=None) -> tuple:
+def survey(rd: Path, commit: str, snapshots=None, packages: bool = False) -> tuple:
     """-> ([(ok, what, detail)], facts). Reads only. Every check runs, also after one that fails."""
     rows, f = [], _Facts()
 
@@ -316,6 +380,11 @@ def survey(rd: Path, commit: str, snapshots=None) -> tuple:
     def locks():
         a, b = runcfg.lock_hashes(rd / pin.CODE), runcfg.lock_hashes(ROOT)
         bad = [k for k in a if a[k] != b[k]]
+        if packages:
+            refuse_if(NODE_LOCK not in bad, f"{NODE_LOCK} equals the run's: leave out --node-packages")
+            bad.remove(NODE_LOCK)
+            refuse_if(bad, f"these differ from the run's too: {', '.join(bad)}")
+            return f"only {NODE_LOCK} differs; {_same_packages(rd / pin.CODE, ROOT)}"
         refuse_if(bad, f"these differ from the run's: {', '.join(bad)}")
         return f"all {len(a)} equal the run's"
 
@@ -334,6 +403,10 @@ def survey(rd: Path, commit: str, snapshots=None) -> tuple:
             refuse_if(cfg[k] != v, f"the run's {k} is {cfg[k]}, but its own code is build {v}")
         cand = {**cfg, **new}
         diff = [k for k in cand if cand[k] != cfg.get(k)]
+        if packages:
+            refuse_if(diff, f"with --node-packages no setting may change, and these would: {', '.join(diff)}")
+            f["cand"], f["new_hash"] = cand, runcfg.config_hash(cand, ROOT)
+            return f"none changes; new hash {f['new_hash'][:12]}, for the lock file"
         refuse_if(not diff, "the calculator's build is the same: `python -m vespasian.ops.pin update` is the command for that")
         refuse_if(diff != [STAMP], f"these settings would change: {', '.join(diff)}")
         f["cand"], f["new_hash"] = cand, runcfg.config_hash(cand, ROOT)
@@ -344,6 +417,8 @@ def survey(rd: Path, commit: str, snapshots=None) -> tuple:
         new, old = f["cand"][STAMP], f["cfg"][STAMP]
         prev = (m.get("focused_recheck") or {}).get("previous_build")
         refuse_if(m.get("build_hash") != new, f"calc/manifest.json approves build {m.get('build_hash')}, not {new}")
+        if packages:
+            return f"build {new[:12]}, the run's own, is the approved one"
         refuse_if(prev != old, f"calc/manifest.json's approval replaces build {prev}, not the run's {old}")
         return f"approves {new[:12]} in place of {prev[:12]}"
 
@@ -560,8 +635,8 @@ def _finish(rd: Path) -> str | None:
 
 
 # ---------------------------------------------------------------------------------------------- the commands
-def plan(rd: Path, commit: str, snapshots=None) -> int:
-    ok = _show(survey(rd, commit, snapshots)[0])
+def plan(rd: Path, commit: str, snapshots=None, packages: bool = False) -> int:
+    ok = _show(survey(rd, commit, snapshots, packages)[0])
     say("Ready: `to` would go ahead. Nothing was changed." if ok else "Not ready. Nothing was changed.")
     return 0 if ok else 2
 
@@ -590,7 +665,7 @@ def _prepare(rd: Path, f: dict, reason: str) -> tuple:
     return snap, before
 
 
-def to(rd: Path, commit: str, reason: str, snapshots=None) -> int:
+def to(rd: Path, commit: str, reason: str, snapshots=None, packages: bool = False) -> int:
     if not reason.strip():
         raise Refused("--reason needs a text: it goes into the run's history")
     with _lock(rd):
@@ -599,7 +674,7 @@ def to(rd: Path, commit: str, reason: str, snapshots=None) -> int:
         if rec and rec.get("switch") and rec["commit"] == pin._git(ROOT, "rev-parse", "--verify", f"{commit}^{{commit}}").strip():
             say(f"The run is on commit {rec['commit'][:12]} already; nothing to do. Its snapshot: {rec['switch']['snapshot']}")
             return 0
-        rows, f = survey(rd, commit, snapshots)
+        rows, f = survey(rd, commit, snapshots, packages)
         if not _show(rows):
             raise Refused("see the lines marked NO")
         try:
@@ -725,6 +800,8 @@ def main(argv=None) -> int:
         if name != "undo":
             s.add_argument("--commit", required=True, help="the commit to move to; this folder must be checked out at it")
             s.add_argument("--snapshots", help="where snapshots go (default: PROJECT-snapshots, beside the project folder)")
+            s.add_argument("--node-packages", action="store_true",
+                           help=f"only {NODE_LOCK} changes, and what the game workers load is compared file by file")
         if name == "to":
             s.add_argument("--reason", required=True, help="goes into the run's history")
     a = ap.parse_args(argv)
@@ -735,8 +812,8 @@ def main(argv=None) -> int:
         return 2
     try:
         if a.action == "plan":
-            return plan(rd, a.commit, a.snapshots)
-        return to(rd, a.commit, a.reason, a.snapshots) if a.action == "to" else undo(rd)
+            return plan(rd, a.commit, a.snapshots, a.node_packages)
+        return to(rd, a.commit, a.reason, a.snapshots, a.node_packages) if a.action == "to" else undo(rd)
     except (Exception, KeyboardInterrupt) as e:
         clean = isinstance(e, (Refused, pin.PinError)) and _journal(rd) is None
         text = str(e) if isinstance(e, (Refused, Failed, pin.PinError)) else f"{type(e).__name__}: {e}"

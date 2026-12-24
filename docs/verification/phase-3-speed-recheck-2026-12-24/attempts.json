@@ -199,6 +199,19 @@
      "at": "2026-12-24T14:09:27+00:00"
     }
    ]
+  },
+  {
+   "check": "calc-fast-tests",
+   "n": 2,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": null,
+   "started": "2026-12-24T18:37:58+00:00",
+   "finished": "2026-12-24T18:44:19+00:00",
+   "status": "finished",
+   "pid": 18573,
+   "error": null,
+   "evidence": "calc-fast-tests-2.json",
+   "classifications": []
   }
  ]
 }

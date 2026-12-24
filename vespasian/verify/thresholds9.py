@@ -53,7 +53,7 @@ THRESHOLDS = MappingProxyType({
                  "checksums": "data/kept-tables.sha256", "config": "config/final-run-config.json",
                  "config_hash": "config/final-run-config.hash.json"}),
     # ---- 9.11 runs as the rules chose [B5, B7 amended, B8, C15] -------------------------------------------------
-    "9.11": _ro({"calculator_build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+    "9.11": _ro({"calculator_build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
                  "past_share": 0.2, "max_other_fact_calls": 0}),
     # ---- 9.12 cached facts (caching off: Phase 3, 3.18) ---------------------------------------------------------
     "9.12": _ro({"caching": "off", "audit_rate": 1 / 1000, "rate_tolerance": 0.10, "max_differences": 0}),

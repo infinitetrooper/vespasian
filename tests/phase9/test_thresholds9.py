@@ -18,7 +18,7 @@ PLAN = {
     "9.7": {"min_checks": 3, "min_promotions": 1, "games_vs_best": 1000, "yardstick_games": 1000},
     "9.8": {"games": 1000, "pairs": 500, "min_rate": 0.70, "opponent": "random", "sampling": "trimmed",
             "schedule": ("final", 0)},
-    "9.11": {"calculator_build_hash": "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da",
+    "9.11": {"calculator_build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
              "past_share": 0.2, "max_other_fact_calls": 0},
     "9.12": {"caching": "off", "audit_rate": 1 / 1000, "rate_tolerance": 0.10, "max_differences": 0},
     "reg": {"fast_suite_target_s": 300},

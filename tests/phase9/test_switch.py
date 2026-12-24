@@ -40,7 +40,9 @@ pytestmark = pytest.mark.skipif(not ((ROOT / CALC).exists() and (ROOT / ENCODER)
 
 # ---------------------------------------------------------------------------------------------- the planted folders
 def _git(root, *a) -> str:
-    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=root, check=True,
+    # no housekeeping: git would go on tidying a new repository in the background while the files are compared
+    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *a],
+                          cwd=root, check=True,
                           capture_output=True, text=True).stdout.strip()
 
 
@@ -354,7 +356,7 @@ def test_more_refusals(world):
     refused(world.switch("to", world.rd, "--commit", "nonsense", "--reason", "x"), "rev-parse")
     refused(world.undo(), "nothing to undo")
     refused(world.switch("undo", world.proj), "not a run folder")
-    # anything of the run: its supervisor, a bot named relative to the project, a process of the copy of its code
+    # anything of the run: its supervisor, a process of the copy of its code
     for cmd in ([sys.executable, "-c", "import time; time.sleep(60)", "vespasian.ops.supervisor", str(world.rd)],
                 [sys.executable, "-c", "import time; time.sleep(60)", "vespasian.bot", "play", "--league", "runs/final"],
                 [sys.executable, "-c", "import time; time.sleep(60)", "showdown-live", "start"],
@@ -410,6 +412,79 @@ def test_to_moves_the_run_and_undo_gives_the_very_same_folder_back(world):
     p = world.to()                                                               # and once more after an undo
     assert p.returncode == 0, p.stdout + p.stderr
     _on_the_new_code(world)
+
+
+def _only_the_node_lock(w):
+    """The new folder with the run's own calculator, and another pnpm-lock.yaml: a package update."""
+    _commit_new(w, "calc/core/src/lib.rs", (w.proj / "calc/core/src/lib.rs").read_text())
+    _approve(w.new, _build(w.new), "3" * 64)
+    _commit_new(w, "pnpm-lock.yaml", (w.new / "pnpm-lock.yaml").read_text() + "\n# newer\n")
+
+
+def _showdown_copy(w, change) -> None:
+    """The new folder's Showdown as a copy of its own, under pnpm's folder name (it holds the commit), with one change."""
+    real, nm = SHOWDOWN.resolve(), w.new / "node_modules"
+    (nm / "pokemon-showdown").unlink()
+    home = nm / ".pnpm" / real.parent.parent.name / "node_modules"
+    home.mkdir(parents=True)
+    for p in real.parent.iterdir():
+        if p.name != "pokemon-showdown" and not p.name.startswith("."):
+            (home / p.name).symlink_to(p.resolve())
+    shutil.copytree(real, home / "pokemon-showdown", symlinks=True, ignore=shutil.ignore_patterns("node_modules"))
+    (nm / "pokemon-showdown").symlink_to(home / "pokemon-showdown")
+    change(home / "pokemon-showdown")
+
+
+def test_a_node_package_update_moves_the_run_only_when_asked_and_undo_brings_it_back(world):
+    from vespasian.ops import runcfg
+
+    _only_the_node_lock(world)
+    before, old = _files(world.rd), runcfg.load(world.rd / "run-config.json")
+    p = world.to()
+    assert p.returncode == 2 and "pnpm-lock.yaml" in p.stdout and _files(world.rd) == before
+    p = world.plan("--node-packages")
+    assert p.returncode == 0 and "files compared" in p.stdout and _files(world.rd) == before, p.stdout + p.stderr
+    p = world.to("--node-packages")
+    assert p.returncode == 0, p.stdout + p.stderr
+    first, last = world.segments()
+    assert world.pin()["commit"] == world.commit(world.new) and runcfg.load(world.rd / "run-config.json") == old
+    assert last["config_hash"] == runcfg.config_hash(old, world.rd / "code") != first["config_hash"]
+    world.train()                                                                # start.sh, and no override
+    seq = world.seq()
+    p = world.undo()
+    assert p.returncode == 0 and "Kept: all training" in p.stdout, p.stdout + p.stderr
+    _on_the_old_code(world)
+    assert world.segments()[-1]["config_hash"] == first["config_hash"]
+    world.train()
+    assert world.seq() > seq
+
+
+def test_a_package_update_that_the_games_would_notice_is_refused(world):
+    _only_the_node_lock(world)
+    _showdown_copy(world, lambda d: (d / "config/avatars.json").write_text("{}"))              # a server's leftover
+    p = world.plan("--node-packages")
+    assert p.returncode == 0, p.stdout + p.stderr
+    moves = world.new / "node_modules/pokemon-showdown/dist/data/moves.js"
+    moves.write_text(moves.read_text() + "// changed\n")
+    before = _files(world.rd)
+    for p in (world.plan("--node-packages"), world.to("--node-packages")):
+        assert p.returncode == 2 and "dist/data/moves.js" in p.stdout and _files(world.rd) == before, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("what", ["nothing differs", "another lock", "calculator"])
+def test_node_packages_allows_nothing_else(world, what):
+    if what != "calculator":
+        _only_the_node_lock(world)
+    if what == "nothing differs":
+        _commit_new(world, "pnpm-lock.yaml", (world.proj / "pnpm-lock.yaml").read_text())
+    elif what == "another lock":
+        _lock_file(world)
+    else:
+        _commit_new(world, "pnpm-lock.yaml", (world.new / "pnpm-lock.yaml").read_text() + "\n# newer\n")
+    before = _files(world.rd)
+    p = world.to("--node-packages")
+    why = {"nothing differs": "leave out --node-packages", "another lock": "uv.lock", "calculator": "no setting may change"}[what]
+    assert p.returncode == 2 and why in p.stdout and _files(world.rd) == before, p.stdout + p.stderr
 
 
 def test_undo_after_new_training_keeps_it(world):

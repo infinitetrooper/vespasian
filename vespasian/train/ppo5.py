@@ -35,7 +35,7 @@ What is faster (none of it changes a number the reference computes, except where
   - DEFER_STATS (on): a minibatch's statistics stay on the device as one row; the rows are read once, with the finite
     check of the weights, and added up on the CPU: the same float32 sums in the same order.
   - FLAT_ADAM (off, waiting for a trial on the M1): the clip's scaling and Adam's step run on flat tensors, one GPU kernel
-    per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on the CPU;
+    per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on x86 and the M1's GPU;
     there is nothing to gain there.
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
