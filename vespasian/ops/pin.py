@@ -108,7 +108,8 @@ def commit(root) -> str | None:
 
 def _git(root, *args) -> str:
     try:
-        p = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=120)
+        # without the option `git status` may write its index again, and these commands only look
+        p = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise PinError(f"git {args[0]} could not run: {e}") from None
     if p.returncode != 0:
