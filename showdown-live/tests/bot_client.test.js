@@ -96,13 +96,13 @@ test('the request is answered only after its battle lines arrived; unavailable c
 test('open sheets: accepts, waits for the answer, plays closed and flags the game when denied or no answer', async () => {
 	const {c, sent, pipes} = client();
 	const req = {teamPreview: true, side: {id: 'p1', pokemon: []}, rqid: 1};
-	c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|\n|uhtml|otsrequest|<button name="send" value="/acceptopenteamsheets">Accept</button>`);
+	c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|localhuman|1|\n|uhtml|otsrequest|<button name="send" value="/acceptopenteamsheets">Accept</button>`);
 	await tick();
 	assert.ok(sent.some(s => s === `${ROOM}|/acceptopenteamsheets`), sent.join('\n'));
 	c.handle(`>${ROOM}\n|request|${JSON.stringify(req)}\n|teampreview|4`);
 	await tick();
 	assert.ok(!sent.some(s => s.includes('/choose team')), 'chose before the sheets answer');
-	c.handle(`>${ROOM}\n|uhtmlchange|otsrequest|\n|raw|<div class="infobox">localhuman rejected open team sheets.</div>`);
+	c.handle(`>${ROOM}\n|uhtmlchange|otsrequest|\nlocalhuman rejected open team sheets.`);
 	await new Promise(r => setTimeout(r, 120));
 	assert.ok(sent.some(s => s.startsWith(`${ROOM}|/choose team`)), sent.join('\n'));
 	assert.equal(pipes[0].rules, 'closed');
@@ -170,7 +170,7 @@ test('closed sheets: the game is flagged off-training in its decisions, result, 
 		const req = {teamPreview: true, side: {id: 'p1', pokemon: []}, rqid: 1};
 		c.handle(`>${ROOM}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|human|1|\n|uhtml|otsrequest|<button>Accept</button>`);
 		c.handle(`>${ROOM}\n|request|${JSON.stringify(req)}\n|teampreview|4`);
-		c.handle(`>${ROOM}\n|raw|<div>human rejected open team sheets.</div>`);
+		c.handle(`>${ROOM}\nhuman rejected open team sheets.`);
 		await new Promise(r => setTimeout(r, 30));
 		c.handle(`>${ROOM}\n|\n|win|Vespasian`);
 		await new Promise(r => setTimeout(r, 10));

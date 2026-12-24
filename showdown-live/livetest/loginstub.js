@@ -3,7 +3,7 @@
 // run, and signs the assertion Showdown's login step expects. The local server is started trusting this key.
 // It accepts any password and never reads, keeps or logs it.
 //
-//   new LoginStub() ; await stub.start() -> {port, url, keyId, publicKey}      stub.close()
+//   new LoginStub({userType}) ; await stub.start() -> {port, url, keyId, publicKey}      stub.close()
 //   POST /action.php  act=login&name=NAME&pass=...&challstr=KEYID|CHALLENGE -> "]" + {"actionsuccess": true, "assertion"}
 //   POST /action.php  act=upkeep&challstr=...                               -> "]" + {"loggedin": false}
 
@@ -13,7 +13,9 @@ const http = require('node:http');
 const KEY_ID = 4;
 
 class LoginStub {
-	constructor() {
+	/** userType: Showdown's kind of account, 2 a registered one, 10 one in its bot registry (pinned server/users.ts) */
+	constructor({userType = 2} = {}) {
+		this.userType = userType;
 		const {publicKey, privateKey} = crypto.generateKeyPairSync('rsa', {modulusLength: 2048});
 		this.publicKey = publicKey.export({type: 'spki', format: 'pem'});
 		this.privateKey = privateKey;
@@ -26,7 +28,7 @@ class LoginStub {
 	assertion(name, challstr) {
 		const challenge = String(challstr).split('|').slice(1).join('|');
 		const userid = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '');
-		const data = `${challenge},${userid},2,${Math.floor(Date.now() / 1000)},localhost`;
+		const data = `${challenge},${userid},${this.userType},${Math.floor(Date.now() / 1000)},localhost`;
 		const sig = crypto.createSign('RSA-SHA1').update(data).sign(this.privateKey, 'hex');
 		return `${data};${sig}`;
 	}

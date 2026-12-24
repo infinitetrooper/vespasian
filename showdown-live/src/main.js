@@ -4,7 +4,7 @@
 //   node showdown-live/src/main.js --url ws://127.0.0.1:P/showdown/websocket --name Vespasian --games-dir DIR
 //        [--brain-port N | --random-brain] [--standin-pipeline] [--calc-mode production|verify]
 //        [--team FILE | --team-seed N] [--no-chat] [--no-warn] [--sheet-wait-ms N] [--login-server URL]
-//        [--password-stdin] [--max-games N] [--parent PID] [--login-only] [--record-inputs]
+//        [--password-stdin] [--max-games N] [--parent PID] [--login-only] [--record-inputs] [--quiet-ms N]
 //        [--ladder FORMAT --team FILE [--challenges-only] [--max-games N] [--stop-grace-s S] [--search-delay-ms N]]
 //        [--model-label L --model-sha S]
 //
@@ -20,10 +20,13 @@
 //                      local files only, never sent)
 //   --model-label, --model-sha   which model plays; written with every game
 //
+//   --quiet-ms         after so long without a word from the server it is asked for one (default 60000); without an answer
+//                      a quarter of that later the connection counts as lost
+//
 //   --ladder FORMAT    rated games in FORMAT and challenges in both formats, one game at a time, until --max-games games
-//                      or sets are over (default: no limit) (ladder.js). The first SIGINT or SIGTERM cancels the search
-//                      and finishes the open game within --stop-grace-s (default 1200, a Bo3 set 3600); the second ends
-//                      at once. --challenges-only: never searches.
+//                      or sets are over (default: no limit) (ladder.js). The first SIGINT or SIGTERM, or a SIGHUP, cancels
+//                      the search and finishes the open game within --stop-grace-s (default 1200, a Bo3 set 3600); a
+//                      second SIGINT or SIGTERM ends at once. --challenges-only: never searches.
 //
 // Prints one JSON line per event: {"event": "online", "name"}, {"event": "game", ...result.json}, {"event": "stats",
 // ...}; with --ladder also mode, searching, challenge, battle, unit (ladder.js), {"event": "ladder", ...a line of
@@ -45,6 +48,8 @@ const testTools = () => require('../livetest/standin');      // loaded only for 
 const NO_CONNECTION = 75;
 const LOGIN_REFUSED = 2;
 const emit = o => process.stdout.write(JSON.stringify(o) + '\n');
+// whoever read the output may be gone (a closed terminal): the open game is still finished and written down
+for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
 
 function teamProvider() {
 	const file = arg('team');
@@ -107,6 +112,7 @@ async function main() {
 		pipelineFactory: loginOnly ? null : await pipelineFactory(), teams: teamProvider(), chat: !flag('no-chat'),
 		warn: !flag('no-warn'), gamesDir: arg('games-dir'), sheetWaitMs: +arg('sheet-wait-ms', 60000),
 		recordInputs: flag('record-inputs'), ladder, model: arg('model-label'), modelSha: arg('model-sha'),
+		quietMs: +arg('quiet-ms', 60000), probeWaitMs: +arg('quiet-ms', 60000) / 4,
 		log: m => process.stderr.write(m + '\n')});
 	let finished = 0;
 	client.onGameEnd = result => {
@@ -122,13 +128,12 @@ async function main() {
 		if (brain && brain.close) brain.close();
 		setTimeout(() => process.exit(code), 50);
 	};
-	let lost = false;
 	if (ladder) {
 		client.onEvent = (event, data) => emit({event, ...data});
 		client.onLadderGame = line => emit({event: 'ladder', ...line});
 		client.onUnit = unit => emit({event: 'unit', ...unit});
 		client.onLadderEnd = end => {
-			const code = lost ? NO_CONNECTION : end.code;
+			const code = end.lost ? NO_CONNECTION : end.code;
 			emit({event: 'end', ...end, code});
 			if (end.error) process.stderr.write(`${end.error}\n`);
 			shutdown(code);
@@ -136,9 +141,10 @@ async function main() {
 		parentGone = () => client.ladder.force('the process that started the bot is gone');
 	}
 	let signals = 0;
-	for (const sig of ['SIGTERM', 'SIGINT']) {
+	for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 		process.on(sig, () => {
 			if (!ladder) return shutdown(0);
+			if (sig === 'SIGHUP' && signals) return;          // a closing terminal may say it more than once
 			if (++signals > 1) return client.ladder.force('stopped at once by a second signal');
 			const grace = +arg('stop-grace-s', client.ladder.openSet() ? 3600 : 1200);
 			client.ladder.stop();
@@ -146,6 +152,7 @@ async function main() {
 				1000 * grace).unref();
 		});
 	}
+	client.onLost = () => { if (!ladder) shutdown(NO_CONNECTION); };      // with one, the ladder's end leads there
 	try {
 		await client.connect();
 	} catch (e) {
@@ -156,11 +163,6 @@ async function main() {
 	}
 	emit({event: 'online', name});
 	if (loginOnly) return shutdown(0);
-	client.ws.onclose = () => {
-		if (!ladder) return shutdown(NO_CONNECTION);
-		lost = client.ladder.code === 0;        // a session that is ending over an error is not tried again
-		client.ladder.dropped();
-	};
 }
 
 main().catch(e => { console.error(e && e.message || e); process.exit(1); });

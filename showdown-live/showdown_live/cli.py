@@ -2,12 +2,13 @@
 
     start     the bot on Pokemon Showdown, from this folder's .env and team.txt: it plays rated games and takes
               challenges, one game at a time, until Ctrl-C (or --max-games). A lost connection is made again.
-              The first Ctrl-C finishes the open game; the second leaves at once
+              The first Ctrl-C, or closing the terminal, finishes the open game; the second Ctrl-C leaves at once
     results   the saved games' results, per model
 """
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 from pathlib import Path
@@ -46,25 +47,52 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--home", **home)
     st.add_argument("--server", default=None, help="for tests: a Showdown server on this computer")
     st.add_argument("--login-server", default=None, help="for tests: its login server")
-    st.add_argument("--backoff-s", default=None, help=argparse.SUPPRESS)
+    st.add_argument("--backoff-s", default=None, help=argparse.SUPPRESS)      # for tests, as is the next one
+    st.add_argument("--quiet-s", type=float, default=None, help=argparse.SUPPRESS)
 
     rs = sub.add_parser("results", help="results so far, per model")
     rs.add_argument("--home", **home)
     return p
 
 
+def _say(text, err: bool = False) -> None:
+    """Prints a line. A terminal that was closed must not end a session with a game open: from then on, nothing is
+    printed (bot.log still has it)."""
+    out = sys.stderr if err else sys.stdout
+    try:
+        print(text, file=out, flush=True)
+    except (OSError, ValueError):
+        null = open(os.devnull, "w")
+        if err:
+            sys.stderr = null
+        else:
+            sys.stdout = null
+
+
+def _pauses(text) -> list[float]:
+    from showdown_live import Refused
+
+    try:
+        steps = [float(x) for x in text.split(",")]
+    except ValueError:
+        steps = []
+    if not steps or not all(math.isfinite(x) and x >= 0 for x in steps):
+        raise Refused(f"--backoff-s {text!r} is not a list of seconds, such as 5,10,20")
+    return steps
+
+
 def _print_results(games) -> None:
     from showdown_live.results import format_by_model
 
     for line in format_by_model(games):
-        print(line, flush=True)
+        _say(line)
 
 
 def _nice() -> None:
     try:
         os.nice(10)                     # training on the same computer goes first
     except OSError as e:
-        print(f"warning: could not lower this process's priority: {e}", file=sys.stderr)
+        _say(f"warning: could not lower this process's priority: {e}", err=True)
 
 
 def cmd_start(a) -> int:
@@ -80,22 +108,22 @@ def cmd_start(a) -> int:
             raise Refused("--max-games is a whole number, 1 or more")
         if a.stop_grace_s is not None and not a.stop_grace_s >= 0:
             raise Refused("--stop-grace-s is a number of seconds, 0 or more")
+        steps = _pauses(a.backoff_s) if a.backoff_s is not None else run.BACKOFF_S
         league = Path(a.league or DEFAULT_LEAGUE).resolve()
         if home.is_relative_to(league):
             raise Refused(f"--home {home} is inside the league folder {league}, which the bot never writes to")
         name, password, warnings = read_env(home / ".env")
         for w in warnings:
-            print(f"warning: {w}", file=sys.stderr)
+            _say(f"warning: {w}", err=True)
         run.check_team(team)
         model, label, sha = run.load_model(a.model, a.model_file, a.league, a.seed)
-        steps = [float(x) for x in a.backoff_s.split(",")] if a.backoff_s else run.BACKOFF_S
         code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
                        label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
                        max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
                        mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
-                       log=lambda s: print(s, flush=True))
+                       quiet_s=a.quiet_s, log=_say)
     except Refused as e:
-        print(f"refused: {e}", file=sys.stderr)
+        _say(f"refused: {e}", err=True)
         return 2
     if code in (0, 1):
         _print_results(home / "games")

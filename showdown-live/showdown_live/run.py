@@ -13,6 +13,8 @@ one connection: when the connection is lost it ends, and a new one is started he
     login_only(config, *, password, timeout) -> {"logged_in", "name"[, "error"]}          one login, then the end
     server_facts(ws_url) / local_facts() / guard(facts, expected)            the version and rules guard (8.12)
     Lock(path)                                 one session per games folder
+    redactor(password) -> text -> the same text with every written form of the password replaced
+    Stop() counts the stop signals; a closed terminal (SIGHUP) counts as a first one, never as a second
     say(event) -> the line for one event of the client, or None
     keep_connected(attempt, stop) -> exit code            the pauses between connections
     run(config, ...) -> exit code: 0 stopped or done, 1 an error, 2 the login was refused, 3 the version guard
@@ -33,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from showdown_live import Refused
 from showdown_live.wsclient import WsClient, WsError
@@ -214,6 +216,27 @@ def bot_args(config: LiveConfig) -> list[str]:
     return args
 
 
+def redactor(password: str):
+    """As in src/client.js: as it is, URL-, HTML- and JSON-encoded."""
+    page = html.escape(password, quote=False).replace('"', "&quot;")
+    forms = {password, page, *(page.replace("'", q) for q in ("&#39;", "&#x27;", "&apos;")),
+             json.dumps(password)[1:-1], json.dumps(password, ensure_ascii=False)[1:-1]}
+    # every encoder leaves other signs as they are, writes a space as %20 or +, and its hex digits large or small
+    for safe in ("", "*", "!'()*", "/"):
+        u = quote(password, safe=safe)
+        for v in (u, u.replace("~", "%7E")):
+            for x in (v, v.replace("%20", "+")):
+                forms |= {x, re.sub("%[0-9A-F]{2}", lambda m: m[0].lower(), x)}
+    forms = sorted(forms - {""}, key=len, reverse=True)
+
+    def redact(text: str) -> str:
+        for f in forms:
+            text = text.replace(f, "***")
+        return text
+
+    return redact
+
+
 def start_client(args: list[str], password: str, log) -> subprocess.Popen:
     proc = subprocess.Popen([NODE, str(MAIN_JS), *args], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=log, text=True, start_new_session=True)
@@ -237,7 +260,7 @@ def login_only(config: LiveConfig, *, password: str, timeout: float = 60.0) -> d
     online = any(json.loads(x).get("event") == "online" for x in out.splitlines() if x.startswith("{"))
     res = {"logged_in": bool(online and p.returncode == 0), "name": config.account}
     if not res["logged_in"]:
-        res["error"] = out.replace(password, "***")[-500:]
+        res["error"] = redactor(password)(out)[-500:]
     return res
 
 
@@ -329,11 +352,13 @@ def say(e: dict) -> str | None:
     if kind == "battle":
         return f"{e['room']}: {e['kind']} game against {e['opponent']}" + (" (taken up again)" if e["resumed"] else "")
     if kind == "unit":
-        line = f"{e['room']}: {'no winner' if e['won'] is None else 'won' if e['won'] else 'lost'} ({e['ended']}), " \
-               f"{e['sheets']} sheets"
+        line = f"{e['room']}: {'no winner' if e['won'] is None else 'won' if e['won'] else 'lost'}"
+        line += (f" ({e['ended']})" if e["ended"] != "win" else "") + f", {e['sheets']} sheets"
         if e["kind"] == "rated":
             line += (", no rating seen" if e["rating_after"] is None
                      else f", rating {e['rating_before']} -> {e['rating_after']}")
+        if e.get("resumed_by"):
+            line += f", begun by model {e['model']}, which it counts for"
         return line
     return None
 
@@ -346,6 +371,9 @@ class Stop:
 
     def __call__(self, *_):
         self.count += 1
+
+    def hangup(self, *_):
+        self.count = max(self.count, 1)
 
     def wait(self, seconds: float) -> bool:
         end = time.monotonic() + seconds
@@ -373,13 +401,13 @@ def keep_connected(attempt, stop, *, steps=BACKOFF_S, log=print, rnd=random.rand
             return 0
 
 
-def _events(proc, log) -> queue.Queue:
+def _events(proc, log, redact=str) -> queue.Queue:
     """The client's JSON lines as they come, then None; every line also goes to the log file."""
     q: queue.Queue = queue.Queue()
 
     def read():
         for line in proc.stdout:
-            log.write(line)
+            log.write(redact(line))
             log.flush()
             try:
                 e = json.loads(line)
@@ -399,6 +427,7 @@ class _Session:
     def __init__(self, config, password, args, expected, max_games, stop, logfile, log):
         self.config, self.password, self.args, self.expected = config, password, args, expected
         self.left, self.stop, self.logfile, self.log = max_games, stop, logfile, log
+        self.redact = redactor(password)
 
     def attempt(self) -> tuple[int, float]:
         code = self._guard()
@@ -421,7 +450,7 @@ class _Session:
         def ask():
             try:
                 got.append(server_facts(self.config.server))
-            except (OSError, WsError) as e:
+            except Exception as e:                # an answer that is no answer raises anything: tried again like silence
                 got.append(e)
 
         t = threading.Thread(target=ask, daemon=True)
@@ -431,7 +460,7 @@ class _Session:
         if self.stop.count:
             return LOST
         if not isinstance(got[0], dict):
-            self.log(f"cannot reach {self.config.server}: {got[0]}")
+            self.log(f"cannot reach {self.config.server}: {str(got[0]) or type(got[0]).__name__}")
             return LOST
         rep = guard(got[0], self.expected)
         if rep["ok"]:
@@ -444,7 +473,8 @@ class _Session:
     def _follow(self, proc) -> tuple[int, float]:
         """One client from its start to its end, with the stop signals handed on: the first lets an open game finish,
         the second ends at once."""
-        events, t0, online, sent, leave_by, error = _events(proc, self.logfile), time.monotonic(), None, 0, None, None
+        events, t0 = _events(proc, self.logfile, self.redact), time.monotonic()
+        online, sent, leave_by, error, playing, unanswered = None, 0, None, None, False, False
         while True:
             now = time.monotonic()
             if online is None and (self.stop.count or now - t0 > ONLINE_WITHIN_S):
@@ -452,7 +482,9 @@ class _Session:
             while sent < min(2, self.stop.count):
                 sent += 1
                 if sent == 1:
-                    self.log("Stopping: the open game is finished first. Ctrl-C again to leave at once.")
+                    self.log("Stopping: the open game is finished first. Ctrl-C again to leave at once." if playing else
+                             "Stopping: no game is open. One that is starting right now is still played; Ctrl-C again to "
+                             "leave at once.")
                 else:
                     leave_by = now + LEAVE_S
                 # two different signals, so that two quick presses cannot arrive as one
@@ -467,25 +499,30 @@ class _Session:
                 break
             if e.get("event") == "online":
                 online = time.monotonic()
-            elif e.get("event") == "unit" and e["ended"] not in UNFINISHED and self.left is not None:
-                self.left -= 1
+            elif e.get("event") == "battle":
+                playing = True
+            elif e.get("event") == "unit":
+                playing = False
+                if e["ended"] not in UNFINISHED and self.left is not None:
+                    self.left -= 1
             elif e.get("event") == "end":
-                error = e.get("error")
+                error, unanswered = e.get("error"), e.get("unanswered")
             line = say(e)
             if line:
                 self.log(line)
         code = proc.wait()
         if error and not (code == LOST and online is not None):      # a lost connection is said by keep_connected
-            self.log(error.replace(self.password, "***"))
+            self.log(self.redact(error))
         if code not in (0, 1, LOGIN_REFUSED, LOST):
             self.log(f"the Showdown client ended by itself (code {code}); see {self.logfile.name}")
             code = 1
-        return code, time.monotonic() - online if online is not None else 0.0
+        up = time.monotonic() - online if online is not None else 0.0
+        return code, min(up, GOOD_S - 1) if unanswered else up      # a server that ignores the search: longer pauses too
 
 
 def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, log=print) -> int:
+        steps=BACKOFF_S, quiet_s=None, log=print) -> int:
     from showdown_live import brain as brain_mod
 
     expected = local_facts()
@@ -493,7 +530,10 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
     games.mkdir(parents=True, exist_ok=True)
     lock = Lock(games / "session.lock")
     stop = Stop()
-    before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}
+    handlers = {signal.SIGINT: stop, signal.SIGTERM: stop}
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:           # under nohup a closed terminal means nothing
+        handlers[signal.SIGHUP] = stop.hangup
+    before = {s: signal.signal(s, h) for s, h in handlers.items()}
     try:
         brain = brain_mod.serve(brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance,
                                                 seed=seed), HOST, 0)
@@ -505,6 +545,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
                 args.append("--challenges-only")
             if stop_grace_s is not None:
                 args += ["--stop-grace-s", str(stop_grace_s)]
+            if quiet_s is not None:
+                args += ["--quiet-ms", str(round(1000 * quiet_s))]
             what = f"rated {fmt} + challenges" if rated else "challenges only"
             log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
             with open(games / "bot.log", "a") as logfile:

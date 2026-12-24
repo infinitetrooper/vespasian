@@ -10,6 +10,7 @@ games' results.
     by_model(games_dir) -> {label: {"challenges": summarize's shape, "rated": ladder_summary's shape}}
         label = the model and the start of its weights' hash, "V6 (a1b2c3d4e5f6)", or "unknown" for games saved before
         they named their model; in the order the models first played. Challenges and rated games are never mixed
+        A game taken up again counts for the model that began it ("resumed_by" in its line names the one that finished it)
     format_by_model(games_dir) -> the lines `python showdown-live results` prints
     summarize(games_dir, keep=None) -> {"open": group, "closed": group, "not_counted": n}
         group = {"games", "won", "lost", "tied", "unknown", "win_rate" (draws count half; over the games whose result
@@ -158,6 +159,18 @@ def _label(line: dict) -> str:
     return f"{line['model']} ({str(line.get('model_sha'))[:12]})" if line.get("model") else "unknown"
 
 
+def _finished_by_another(games_dir) -> dict:
+    """{(label, "bo1" | "bo3" | "challenges"): games or sets begun by that model and finished by another one}"""
+    out: dict = {}
+    rated = [("bo3" if x["set"] else "bo1", x) for x in _read(Path(games_dir) / "ladder.jsonl")
+             if x["ended"] not in ("stopped", "dropped", "unknown")]
+    rest = [("challenges", x) for x in _read(Path(games_dir) / "results.jsonl") if not x.get("rated")]
+    for kind, x in rated + rest:
+        if x.get("resumed_by"):
+            out[_label(x), kind] = out.get((_label(x), kind), 0) + 1
+    return out
+
+
 def by_model(games_dir) -> dict:
     games_dir = Path(games_dir)
     lines = _read(games_dir / "ladder.jsonl") + _read(games_dir / "results.jsonl")
@@ -184,7 +197,12 @@ def format_by_model(games_dir) -> list[str]:
     models = by_model(games_dir)
     if not models:
         return [f"no saved games in {games_dir}"]
-    out = []
+    out, others = [], _finished_by_another(games_dir)
+
+    def by_others(label, kind):
+        n = others.get((label, kind))
+        return f"; finished by another model {n}" if n else ""
+
     for label, m in models.items():
         out.append(f"Model {label}")
         for kind, unit in (("bo1", "game"), ("bo3", "set")):
@@ -195,11 +213,12 @@ def format_by_model(games_dir) -> list[str]:
                 continue
             extra = f"; left before the end (result not known here) {p['unfinished']}" if p["unfinished"] else ""
             extra += ("; no rating seen" if p["last_rating"] is None
-                      else f"; rating {p['first_rating']} -> {p['last_rating']}")
+                      else f"; rating {p['first_rating']} -> {p['last_rating']}") + by_others(label, kind)
             out.append(_one_line(f"Rated {kind}", unit, groups, extra))
         c = m["challenges"]
         if c["open"]["games"] or c["closed"]["games"] or c["not_counted"]:
             extra = f"; not counted (forfeits) {c['not_counted']}" if c["not_counted"] else ""
+            extra += by_others(label, "challenges")
             out.append(_one_line("Challenges", "game", [(OPEN, c["open"]), (CLOSED, c["closed"])], extra))
     now = [f"{k} {p['last_rating']}" for k, p in ladder_summary(games_dir).items() if p["last_rating"] is not None]
     out.append(f"Account rating now (last seen): {', '.join(now)}" if now else "Account rating: none seen yet")

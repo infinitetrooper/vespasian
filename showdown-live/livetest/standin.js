@@ -9,7 +9,8 @@
 //   loadTeams(file) -> [{name, team (packed)}]       a .json array, or a .txt of one packed team per line (a missing
 //       .txt falls back to the .json of the same name)
 //   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame,
-//               thinkMs}) -> [game]      thinkMs: a pause before each choice, for tests that need a game to last
+//               thinkMs, say}) -> [game]      thinkMs: a pause before each choice, for tests that need a game to last;
+//       say: texts it types into the chat of every battle and set room; {room} in one is that room's id
 //   runLadderStandin({port, games, seed, teams, format, denySheets, forfeitAt, name, onGame}) -> [game]
 //       the same player, found through the local server's rated search instead of a challenge (phase 10)
 //   validateTeams({port, teams, format, name}) -> [{name, accepted, message}]   through the server's own /vtm
@@ -46,7 +47,10 @@ class Wire {
 	constructor(port, name) {
 		this.name = name;
 		this.queue = [];
-		this.handlers = [];
+		// Battle rooms seen so far. A returning name is put back into its open battles right after the login, before a
+		// game's own handler listens: without this list their later messages would look like a new battle
+		this.battles = new Set();
+		this.handlers = [t => { const m = /^>(battle-[^\n]+)/.exec(t); if (m) this.battles.add(m[1]); }];
 		this.ws = new WebSocket(`ws://127.0.0.1:${port}/showdown/websocket`);
 		this.ws.onmessage = e => { for (const h of this.handlers) h(String(e.data)); };
 		this.opened = new Promise((resolve, reject) => { this.ws.onopen = resolve; this.ws.onerror = () => reject(new Error('cannot connect')); });
@@ -105,12 +109,21 @@ function kindsFromLog(game, botSide, line, state) {
 
 async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, format = DEFAULT_FORMAT, denySheets = false,
 	forfeitAt = null, leaveAt = null, timer = false, name = 'StandIn', onGame = null, gameTimeoutMs = 300000,
-	thinkMs = 0}) {
+	thinkMs = 0, say = []}) {
 	const rng = new Rng(seed);
 	const wire = new Wire(port, name);
 	wire.thinkMs = thinkMs;
 	await wire.login();
 	const out = [];
+	const talked = new Set();
+	if (say.length) {
+		wire.on(t => {
+			const m = /^>((?:battle|game)-[^\n]+)\n\|init\|/.exec(t);
+			if (!m || talked.has(m[1])) return;
+			talked.add(m[1]);
+			for (const x of say) wire.send(`${m[1]}|${x.replaceAll('{room}', m[1])}`);
+		});
+	}
 	try {
 		for (let g = 0; g < games; g++) {
 			const t = teams[rng.int(teams.length)];
@@ -135,7 +148,7 @@ async function runLadderStandin({port, bot = 'Vespasian', games = 1, seed = 1, t
 		for (let g = 0; g < games; g++) {
 			const t = teams[rng.int(teams.length)];
 			const res = await playOne({wire, rng, bot, team: t.team, format, denySheets, forfeitAt, name, gameTimeoutMs,
-				opening: `|/search ${format}`, foreign: new Set(out.map(r => r.room))});   // their rating lines still come
+				opening: `|/search ${format}`});
 			for (const r of res) { out.push(r); if (onGame) onGame(r); }
 		}
 	} finally {
@@ -145,10 +158,10 @@ async function runLadderStandin({port, bot = 'Vespasian', games = 1, seed = 1, t
 }
 
 function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt = null, timer = false, name, gameTimeoutMs,
-	opening = `|/challenge ${bot}, ${format}`, foreign = new Set()}) {
+	opening = `|/challenge ${bot}, ${format}`}) {
 	return new Promise((resolve, reject) => {
 		const rooms = new Map();    // battle room -> state
-		// foreign: battle rooms that are over or were already under way (not this game's)
+		const foreign = new Set(wire.battles);    // battle rooms that are over or were already under way (not this game's)
 		const results = [];
 		let setRoom = null;          // the best-of room (Bo3)
 		const bo3 = /bo3$/.test(format);
@@ -187,11 +200,10 @@ function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt =
 			if (room.startsWith('game-bestof')) {
 				setRoom = room;
 				for (const l of lines) {
-					const m = l.match(/value="(\/msgroom [^"]*\/confirmready)"/);
-					if (m && !l.includes('disabled')) {
-						const key = `${m[1]}|${(l.match(/ready for game (\d+)/) || [])[1]}`;
+					if (l.startsWith('|c|~|/uhtml controls,') && l.includes(`value="/msgroom ${room},/confirmready"`)) {
+						const key = `${room}|${(l.match(/ready for game (\d+)/) || [])[1]}`;
 						if (!handle.sent) handle.sent = new Set();
-						if (!handle.sent.has(key)) { handle.sent.add(key); wire.send(`|${m[1]}`); }
+						if (!handle.sent.has(key)) { handle.sent.add(key); wire.send(`|/msgroom ${room},/confirmready`); }
 					}
 					if (l.startsWith('|win|') || l === '|tie') {
 						// the set is over

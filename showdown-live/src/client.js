@@ -20,6 +20,8 @@
 //   .send(text)      overridable; the real one writes to the websocket
 //   .stats -> {games, errors, invalid, refusedUnavailable, timeouts, chatLines, sheetsDenied, sheetsNoAnswer,
 //              decisions, defaults}
+//   .onLost()        called once when the connection is lost after the login: closed, or silent for quietMs (60000) and
+//       still silent probeWaitMs (15000) after a question. The ladder is told first (its .dropped)
 //   .idle() -> Promise that settles when no decision is in flight and no game is open
 //   parseMessage(text) -> {room, lines}
 //   tcpBrain({host, port}) -> Promise<brain function with .close()>   VESB frames out, VESP replies in
@@ -27,8 +29,8 @@
 // Message order on a real server (observed): for every position the room's log lines arrive first and the request
 // right after them. The client accepts either order: a request is answered once log lines that belong to the
 // position (anything but room set-up, chat and html lines) have arrived since the last answer.
-// Game folder (reading 8): <gamesDir>/<room>/ battle.log, decisions.jsonl, sent.jsonl, result.json, team.txt (the
-// brain adds odds.jsonl); a game taken up again after a new login gets <room>-r2, -r3, ...; <gamesDir>/results.jsonl
+// Game folder (reading 8): <gamesDir>/<room>/ battle.log, start.json (which model began it), decisions.jsonl,
+// sent.jsonl, result.json, team.txt (the brain adds odds.jsonl); a game taken up again after a new login gets <room>-r2, -r3, ...; <gamesDir>/results.jsonl
 // gets one line per counted game; <gamesDir>/messages.jsonl every message the bot sent.
 
 const fs = require('node:fs');
@@ -40,11 +42,14 @@ const {warningLine} = require('./warning');
 const {decisionRecord} = require('../../engine/src/bot/pipeline');
 
 const FORMATS = ['gen9championsvgc2026regmd', 'gen9championsvgc2026regmdbo3'];
-const CHAT = new Set(['c', 'c:', 'chat']);
 const NON_POSITION = new Set(['', 't:', 'j', 'J', 'l', 'L', 'n', 'N', 'c', 'c:', 'raw', 'html', 'uhtml', 'uhtmlchange',
 	'init', 'title', 'player', 'gametype', 'gen', 'tier', 'rule', 'request', 'error', 'sentchoice', 'inactive',
 	'inactiveoff', 'tempnotify', 'tempnotifyoff', 'cantleave', 'allowleave', 'fieldhtml', 'controlshtml', 'bigerror',
-	'askreg', 'badge', 'notify', 'popup', 'pm', 'showteam', 'timestamp', 'deinit', 'expire', 'raw']);
+	'askreg', 'badge', 'notify', 'popup', 'pm', 'showteam', 'timestamp', 'deinit', 'expire', 'noinit', 'hidelines',
+	'unlink', ':', 'users', 'usercount', 'modaction']);
+const ROOM = /^[a-z0-9-]+$/;             // a room id: some of them go back into what the client sends
+const KEEP_GAMES = 20;                   // finished games kept for their late lines; older ones are left and forgotten
+const LOGIN_TIMEOUT_MS = 30000;
 const MAX_REDO = 8;
 const REDO_DELAY_MS = 300;
 
@@ -55,6 +60,8 @@ const choiceText = x => {
 	if (typeof c !== 'string' || !c) throw new Error(`a legal option without a choice: ${JSON.stringify(x)}`);
 	return c;
 };
+const htmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#(?:39|x27);/g, "'")
+	.replace(/&amp;/g, '&');
 const lineType = line => (line.startsWith('|') ? line.split('|', 2)[1] : null);
 
 function parseMessage(text) {
@@ -64,6 +71,21 @@ function parseMessage(text) {
 		return {room: text.slice(1, nl), lines: text.slice(nl + 1).split('\n')};
 	}
 	return {room: '', lines: text.split('\n')};
+}
+
+/** text -> the same text with every written form of the password replaced (as it is, URL-, HTML- and JSON-encoded). */
+function redactor(password) {
+	if (!password) return text => text;
+	// every encoder leaves other signs as they are, writes a space as %20 or +, and its hex digits large or small
+	const all = encodeURIComponent(password).replace(/[!'()*~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+	const uri = ['', '*', "!'()*", '/'].flatMap(safe => [safe, safe + '~'])
+		.map(safe => all.replace(/%[2-7][0-9A-F]/g, x => (safe.includes(String.fromCharCode(parseInt(x.slice(1), 16))) ? decodeURIComponent(x) : x)))
+		.flatMap(u => [u, u.replace(/%20/g, '+')]).flatMap(u => [u, u.replace(/%[0-9A-F]{2}/g, x => x.toLowerCase())]);
+	const html = password.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+	const json = JSON.stringify(password).slice(1, -1);
+	const forms = [...new Set([password, ...uri, html, ...['&#39;', '&#x27;', '&apos;'].map(q => html.replace(/'/g, q)), json,
+		json.replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))])].sort((a, b) => b.length - a.length);
+	return text => forms.reduce((t, f) => t.split(f).join('***'), String(text));
 }
 
 /** An error the caller must not try again: the account itself was turned down. */
@@ -105,10 +127,14 @@ class Game {
 		this.pipeline = null;
 		this.turn = 0;
 		this.q = 0;
+		this.model = null;            // who plays it, or who began it (resumedBy: who then finished it)
+		this.modelSha = null;
+		this.resumedBy = null;
 		this.request = null;          // the latest request that still needs an answer
 		this.answered = null;         // rqid of the last answer sent
 		this.lastChoice = null;
 		this.pendingChose = null;     // the last choice sent, told to the pipeline once it was not refused
+		this.turnShown = false;       // the last line of the battle itself was |turn|
 		this.positionSeen = false;    // position lines arrived since the last answer
 		this.deciding = false;
 		this.queued = false;
@@ -142,7 +168,7 @@ class Game {
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
 		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false,
-		ladder = null, model = null, modelSha = null}) {
+		ladder = null, model = null, modelSha = null, quietMs = 60000, probeWaitMs = 15000}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -155,7 +181,10 @@ class BotClient {
 		this.gamesDir = gamesDir;
 		this.formats = formats.map(toID);
 		this.sheetWaitMs = sheetWaitMs;
-		this.log = log;
+		this.redact = redactor(password);
+		this.log = log && (text => log(this.redact(text)));
+		this.quietMs = quietMs;
+		this.probeWaitMs = probeWaitMs;
 		this.recordInputs = !!recordInputs;   // development: the full model inputs of each decision, for 8.4a's report
 		this.model = model;
 		this.modelSha = modelSha;
@@ -166,7 +195,7 @@ class BotClient {
 		this.loggedIn = false;
 		this.inflight = 0;
 		this.waiters = [];
-		this.confirmed = new Set();
+		this.confirmed = new Set();   // the "ready" buttons already answered
 		this.loginError = null;
 		this.stats = {games: 0, errors: 0, invalid: 0, refusedUnavailable: 0, timeouts: 0, chatLines: 0,
 			sheetsDenied: 0, sheetsNoAnswer: 0, decisions: 0, defaults: 0, rejectedChallenges: 0};
@@ -183,14 +212,58 @@ class BotClient {
 		this._ready = new Promise((resolve, reject) => { this._readyResolve = resolve; this._readyReject = reject; });
 		this.ws = new WebSocket(this.url);
 		this.ws.onmessage = e => {
+			this._heard = Date.now();
+			this._probed = null;
 			try { this.handle(String(e.data)); } catch (err) { this._error('handle', err); }
 		};
 		this.ws.onerror = () => { if (!this.loggedIn) this._readyReject(new Error(`cannot connect to ${this.url}`)); };
-		this.ws.onclose = () => { if (!this.loggedIn) this._readyReject(new Error('connection closed before login')); };
+		this.ws.onclose = () => {
+			if (this.loggedIn) this.lost();
+			else this._readyReject(new Error('connection closed before login'));
+		};
 		return this._ready;
 	}
 
+	/**
+	 * Notices a connection that died without a word (Wi-Fi gone, laptop asleep): when nothing was heard for quietMs, or
+	 * the clock jumped, it asks the server for the bot's own details, which Showdown answers outside its chat limits;
+	 * with nothing heard probeWaitMs later, the connection is given up.
+	 */
+	_watch() {
+		if (this._watching) return;
+		const every = Math.max(10, Math.min(5000, this.quietMs / 4, this.probeWaitMs / 4));
+		let last = this._heard = Date.now();
+		this._probed = null;
+		this._watching = setInterval(() => {
+			const now = Date.now();
+			const slept = now - last > every + 30000;
+			last = now;
+			if (this._probed !== null && !slept) {
+				if (now - this._probed >= this.probeWaitMs) this.lost('it stopped answering');
+			} else if (slept || now - this._heard >= this.quietMs) {
+				this._probed = now;
+				if (this.ws && this.ws.readyState === 1) this.ws.send(`|/cmd userdetails ${toID(this.name)}`);
+			}
+		}, every);
+	}
+
+	/** Nothing at all came from the server for `ms`. */
+	silentFor(ms) {
+		return this._heard !== undefined && Date.now() - this._heard >= ms;
+	}
+
+	/** The connection is gone, or as good as gone: said once. */
+	lost(reason = null, unanswered = false) {
+		if (this._lost) return;
+		this._lost = true;
+		clearInterval(this._watching);
+		if (this.ladder) this.ladder.dropped(reason, unanswered);
+		if (this.onLost) this.onLost();
+	}
+
 	close() {
+		this._lost = true;
+		clearInterval(this._watching);
 		if (this.ladder) this.ladder.close();
 		for (const g of this.games.values()) { clearTimeout(g.redoTimer); clearTimeout(g.sheetTimer); }
 		try { if (this.ws) this.ws.close(); } catch {}
@@ -230,6 +303,7 @@ class BotClient {
 
 	handle(text) {
 		const {room, lines} = parseMessage(text);
+		if (room && !ROOM.test(room)) return;
 		if (!room) return this._global(lines);
 		if (room.startsWith('battle-')) return this._battle(room, lines);
 		return this._otherRoom(room, lines);
@@ -247,6 +321,7 @@ class BotClient {
 				const nm = parts[2].replace(/^[^A-Za-z0-9]+/, '');
 				if (parts[3] === '1' && toID(nm) === toID(this.name)) {
 					this.loggedIn = true;
+					if (this.ws) this._watch();
 					if (this._readyResolve) this._readyResolve();
 					if (this.ladder) this.ladder.loggedIn(parts.slice(5).join('|'));
 				}
@@ -289,11 +364,23 @@ class BotClient {
 	async _assertion(challstr) {
 		const body = new URLSearchParams({act: 'login', name: this.name, pass: this.password, challstr});
 		this.password = null;                 // one login, one use
-		const res = await fetch(this.loginServer, {method: 'POST', body});
-		const text = await res.text();
-		const json = JSON.parse(text.startsWith(']') ? text.slice(1) : text);
+		const where = `the login server (${new URL(this.loginServer).host})`;
+		let res, text;
+		try {
+			res = await fetch(this.loginServer, {method: 'POST', body, signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS)});
+			text = await res.text();
+		} catch (e) {
+			const why = (e.cause && (e.cause.code || e.cause.message)) || e.message;
+			throw new Error(this.redact(`cannot reach ${where}: ${why}`));
+		}
+		let json = null;
+		try { json = JSON.parse(text.startsWith(']') ? text.slice(1) : text); } catch {}
+		// a page instead of data, or nothing: the login server is in trouble, which says nothing about the account
+		if (!json || typeof json !== 'object') throw new Error(`${where} gave no proper answer (HTTP ${res.status}); it may be down`);
 		const a = json.assertion;
-		if (!a || a.startsWith(';')) throw refused(`the login server refused the login${a && a[1] === ';' ? `: ${a.slice(2)}` : ' (is the password right?)'}`);
+		if (typeof a !== 'string' || !a || a.startsWith(';')) {
+			throw refused(this.redact(`the login server refused the login${a && a[1] === ';' ? `: ${a.slice(2)}` : ' (is the password right?)'}`).slice(0, 500));
+		}
 		return a;
 	}
 
@@ -305,14 +392,15 @@ class BotClient {
 		if (toID(receiver) !== toID(this.name) || toID(sender) === toID(this.name)) return;
 		if (!body.startsWith('/challenge ')) return;
 		const format = toID(body.slice('/challenge '.length).split('|')[0]);
+		if (!toID(sender)) return;
 		if (this.ladder) return this.ladder.challenge(sender, format, body);
 		if (!this.formats.includes(format) || body.includes('@@@')) {
 			this.stats.rejectedChallenges++;
-			this.send(`|/reject ${sender}`);
+			this.send(`|/reject ${toID(sender)}`);
 			return;
 		}
 		this.uploadTeam(format, sender);
-		this.send(`|/accept ${sender}`);
+		this.send(`|/accept ${toID(sender)}`);
 	}
 
 	/** Chooses the team of the next battle and gives it to the server. */
@@ -327,21 +415,26 @@ class BotClient {
 
 	_otherRoom(room, lines) {
 		if (this.ladder) this.ladder.setRoom(room, lines);
+		if (!room.startsWith('game-bestof')) return;
 		for (const line of lines) {
-			const m = line.match(/value="(\/msgroom [^"]*\/confirmready)"/);
-			if (m && !line.includes('disabled')) {
-				const key = `${m[1]}|${(line.match(/ready for game (\d+)/) || [])[1] || ''}`;
-				if (this.confirmed.has(key)) continue;
-				this.confirmed.add(key);
-				this.send(`|${m[1]}`);
-			}
+			// The "I'm ready!" button between two games of a set, as Showdown sends it (server/room-battle-bestof.ts), to this
+			// player alone. The name field of a person's line is never a bare "~", and the text is never sent back.
+			if (!line.startsWith('|c|~|/uhtml controls,') || !line.includes(`value="/msgroom ${room},/confirmready"`)) continue;
+			const key = `${room}|${(line.match(/ready for game (\d+)/) || [])[1] || ''}`;
+			if (this.confirmed.has(key)) continue;
+			this.confirmed.add(key);
+			if (this.confirmed.size > 100) this.confirmed.delete(this.confirmed.values().next().value);
+			this.send(`|/msgroom ${room},/confirmready`);
 		}
 	}
 
 	_battle(room, lines) {
 		let game = this.games.get(room);
-		if (!game) game = this._newGame(room);
-		const renamed = this.ladder && lines[0] && lines[0].match(/^\|noinit\|rename\|([^|]+)/);
+		if (!game) {
+			if (!lines.some(l => l.startsWith('|init|'))) return;      // a late line of a room left long ago, or no room at all
+			game = this._newGame(room);
+		}
+		const renamed = this.ladder && lines[0] && lines[0].match(/^\|noinit\|rename\|(battle-[a-z0-9-]+)(?:\||$)/);
 		if (renamed) {      // a player hid the battle: the server goes on with it under a new name
 			this.games.delete(room);
 			game.room = renamed[1];
@@ -362,7 +455,7 @@ class BotClient {
 			if (type === 'error') { this._gameError(game, line.slice('|error|'.length)); continue; }
 			this._observe(game, line, type);
 			if (type === 'showteam' && game.sheets === 'closed' && line.split('|')[2] === game.oppSide) continue;
-			feedLines.push(line);
+			if (this._isPlay(game, line, type)) feedLines.push(line);
 			if (type !== null && !NON_POSITION.has(type)) game.positionSeen = true;
 			if (type === 'turn') game.turn = +line.split('|')[2] || game.turn;
 		}
@@ -372,6 +465,18 @@ class BotClient {
 		if (game.opponentLeft && !game.ended) this._left(game);
 		if (game.ended && !game.finished) this._finish(game);
 		else this._maybeDecide(game);
+	}
+
+	/**
+	 * Is this line the battle's own? Once a turn has begun, the room adds lines the simulator never wrote: |player| when a
+	 * player leaves and comes back (this bot too, after a lost connection), "||text", a hint after |turn|. Fed to the
+	 * pipeline they would read as if the turn were already under way. The battle's next lines begin with a bare "|".
+	 */
+	_isPlay(game, line, type) {
+		if (line === '|') game.turnShown = false;
+		if (game.turnShown || (game.turn > 0 && type === 'player') || (type === '' && line !== '|')) return false;
+		if (type === 'turn') game.turnShown = true;
+		return true;
 	}
 
 	/**
@@ -395,6 +500,7 @@ class BotClient {
 		})() : this.teams);
 		const game = new Game(room, format, team);
 		game.myName = this.name;
+		Object.assign(game, this.credit(this.startedBy(room)));
 		this.games.set(room, game);
 		this.stats.games++;
 		game.pipeline = this.pipelineFactory({team, rules: 'open'});
@@ -402,6 +508,8 @@ class BotClient {
 			for (let n = 2; fs.existsSync(path.join(this.gamesDir, game.id, 'battle.log')); n++) game.id = `${room}-r${n}`;
 			game.dir = path.join(this.gamesDir, game.id);
 			fs.mkdirSync(game.dir, {recursive: true});
+			fs.writeFileSync(path.join(game.dir, 'start.json'), JSON.stringify({t: game.startedAt, model: game.model, model_sha: game.modelSha,
+				...(game.resumedBy ? {resumed_by: game.resumedBy} : {})}) + '\n');
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
 		}
@@ -409,15 +517,37 @@ class BotClient {
 		return game;
 	}
 
+	/** The model that began the game of this room in an earlier session, from the game's first folder; null: unknown. */
+	startedBy(room) {
+		if (!this.gamesDir) return null;
+		for (const r of [room, room.replace(/-[a-z0-9]+pw$/, '')]) {      // a hidden battle has a longer name
+			try {
+				const s = JSON.parse(fs.readFileSync(path.join(this.gamesDir, r, 'start.json'), 'utf8'));
+				if (s.model) return {model: s.model, modelSha: s.model_sha};
+			} catch {}
+		}
+		return null;
+	}
+
+	/** Whom a game counts for: the model that began it. resumedBy: this session's model, when that is another one. */
+	credit(began) {
+		const me = {model: this.model, modelSha: this.modelSha, resumedBy: null};
+		if (!began || (began.model === me.model && began.modelSha === me.modelSha)) return me;
+		return {...began, resumedBy: {model: me.model, model_sha: me.modelSha}};
+	}
+
 	/** Lines that change what the client itself must do (sides, sheets, end of game). */
 	_observe(game, line, type) {
 		const parts = line.split('|');
 		if (type === 'rated') game.rated = true;
 		if (this.ladder) this.ladder.battleLine(game, line);
-		if (CHAT.has(type)) return;           // a player can type any of the sentences read below
-		if (/rejected open team sheets/.test(line)) this._sheetsResolved(game, 'closed', 'denied');
-		if (/ forfeited\.$/.test(line)) game.forfeitBy = line.replace(/^\|-message\|/, '').replace(/ forfeited\.$/, '');
-		if (/ lost due to inactivity/.test(line) && toID(line).includes(toID(this.name))) { game.timeouts++; this.stats.timeouts++; }
+		// The sentences are read only where the server writes them, and only about a player's exact name: a chat line, a
+		// name or a nickname can hold any of these words.
+		const denied = line.match(/^([^|].*) rejected open team sheets\.$/);
+		if (denied && toID(htmlText(denied[1])) === toID(game.opponentName)) this._sheetsResolved(game, 'closed', 'denied');
+		const said = line.match(/^\|-message\|(.+) (forfeited|lost due to inactivity)\.$/);
+		if (said && said[2] === 'forfeited') game.forfeitBy = said[1];
+		if (said && said[2] !== 'forfeited' && toID(said[1]) === toID(this.name)) { game.timeouts++; this.stats.timeouts++; }
 		switch (type) {
 		case 'player': {
 			const side = parts[2];
@@ -664,8 +794,8 @@ class BotClient {
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 			ended, sheets: closed ? 'closed' : 'open', off_training: closed, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
-			opponent: game.opponentName, team: game.team ? String(game.team) : null, rated: game.rated, model: this.model,
-			model_sha: this.modelSha};
+			opponent: game.opponentName, team: game.team ? String(game.team) : null, rated: game.rated, model: game.model,
+			model_sha: game.modelSha, ...(game.resumedBy ? {resumed_by: game.resumedBy} : {})};
 		game.result = result;
 		if (game.dir) {
 			fs.writeFileSync(path.join(game.dir, 'result.json'), JSON.stringify(result, null, 1) + '\n');
@@ -674,13 +804,26 @@ class BotClient {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
 					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
-						off_training: closed, rated: game.rated, folder: game.id, model: this.model, model_sha: this.modelSha,
-						t: Date.now()}) + '\n');
+						off_training: closed, rated: game.rated, folder: game.id, model: game.model, model_sha: game.modelSha,
+						...(game.resumedBy ? {resumed_by: game.resumedBy} : {}), t: Date.now()}) + '\n');
 			}
 		}
 		if (this.onGameEnd) this.onGameEnd(result);
 		if (this.ladder) this.ladder.battleEnded(game);
+		this._forget(game);
 		this._settle();
+	}
+
+	/** A session may run for weeks: a finished game keeps only what its late lines need, and old ones are left. */
+	_forget(game) {
+		Object.assign(game, {pipeline: null, request: null, lastChoice: null, pendingChose: null, team: null, oppTeam: null});
+		game.refused.clear();
+		game.redo.clear();
+		const done = [...this.games.values()].filter(g => g.finished);
+		for (const g of done.slice(0, Math.max(0, done.length - KEEP_GAMES))) {
+			this.games.delete(g.room);
+			this.sendRoom(g.room, '/leave');
+		}
 	}
 
 	/** Called when the opponent's seat is emptied before the game ended (the human left). */
@@ -734,4 +877,4 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 	return fn;
 }
 
-module.exports = {BotClient, parseMessage, tcpBrain, describeChoice, FORMATS, toID};
+module.exports = {BotClient, redactor, parseMessage, tcpBrain, describeChoice, FORMATS, toID};

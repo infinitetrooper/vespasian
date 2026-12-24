@@ -69,3 +69,30 @@ test('the stand-in always chooses from its own legal list, refused options exclu
 	}
 	assert.ok(checked > 20);
 });
+
+test('a battle left earlier, shown again right after the login, is not taken for this run\'s own', async t => {
+	const {runStandin} = require('../livetest/standin');
+	const real = globalThis.WebSocket;
+	t.after(() => { globalThis.WebSocket = real; });
+	const OLD = 'battle-gen9championsvgc2026regmd-8', NEW = 'battle-gen9championsvgc2026regmd-9';
+	globalThis.WebSocket = class {
+		constructor() {
+			const say = x => this.onmessage({data: x});
+			setTimeout(() => { this.onopen(); setTimeout(() => say('|challstr|4|x'), 1); }, 1);
+			this.send = x => {
+				// both messages in one go, before anything that waits for the login runs again
+				if (x.startsWith('|/trn ')) setTimeout(() => { say('|updateuser| StandIn|1|1|{}'); say(`>${OLD}\n|init|battle\n|player|p1|StandIn|1|\n|turn|2`); }, 1);
+				if (x.startsWith('|/challenge ')) {
+					setTimeout(() => {
+						say(`>${OLD}\n|inactive|StandIn has 30 seconds left.`);
+						say(`>${NEW}\n|init|battle\n|player|p1|StandIn|1|\n|player|p2|Vespasian|1|`);
+						say(`>${NEW}\n|\n|win|Vespasian`);
+					}, 1);
+				}
+			};
+		}
+		close() {}
+	};
+	const games = await runStandin({port: 1, games: 1, teams: [{name: 'x', team: 'x'}]});
+	assert.deepEqual(games.map(g => [g.room, g.ended]), [[NEW, 'win']]);
+});

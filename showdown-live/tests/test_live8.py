@@ -83,6 +83,10 @@ def _illegal_team(home):
     (_illegal_team, [], "Species Clause"),
     (None, ["--max-games", "0"], "--max-games"),
     (None, ["--stop-grace-s", "-1"], "--stop-grace-s"),
+    (None, ["--backoff-s", "abc"], "--backoff-s 'abc' is not a list of seconds"),
+    (None, ["--backoff-s", ""], "--backoff-s"),
+    (None, ["--backoff-s", "5,-1"], "--backoff-s"),
+    (None, ["--backoff-s", "nan"], "--backoff-s"),
     (None, ["--league", "no-such-league"], "no promoted version"),
     (None, ["--model-file", "none.safetensors"], "none.safetensors"),
 ])

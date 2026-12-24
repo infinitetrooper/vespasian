@@ -8,16 +8,18 @@
 //     maxGames        ends after so many games or sets of either kind; null: no limit
 //     rated           false: challenges only
 //     searchDelayMs   between two games (Showdown allows 12 battles and team checks per 3 minutes)
-//     replyMs         how long the server may leave a search unanswered before the session stops
+//     replyMs         how long the server may leave a search unanswered before the connection counts as lost
 //     ratingWaitMs    how long the rating line may take after a rated game
 //     settleMs        after the login and after a cancelled search: time for an open game to show itself
 //     acceptWaitMs    how long the game of an accepted challenge may take to start
+//     strangers       people who did not choose to play a bot may be on this server (default: true, but not on this computer)
 //     restartWaitMs   the pause when the server says it takes no games for now
 //   .challenge(from, format, body)   a challenge; format null: it was taken back, or it was just accepted
 //   .stop()           no more searches and challenges; an open game or set is finished
 //   .trouble(reason)  the bot itself failed: like stop(), but it ends with code 1
 //   .force(reason)    ends now; an open game is written down as "stopped"
-//   .dropped()        the connection is gone; an open game is written down as "dropped"
+//   .dropped(why, unanswered)   the connection is gone; an open game is written down as "dropped"; the end says lost: true,
+//                     unless the session was already ending over an error; unanswered: a search got no answer
 //   parseRating(line) -> {name, before, after} | null
 //
 // States: off (not logged in) | idle | asked (search sent) | searching (confirmed) | accepting (a challenge was
@@ -32,12 +34,13 @@
 //     mode {rated, reason}, searching {format}, challenge {from, format, action: "accepted"|"declined", reason},
 //     battle {room, kind: "rated"|"challenge", opponent, resumed}
 //   client.onUnit(unit) for every finished game or set; client.onLadderGame(line) for the rated ones;
-//   client.onLadderEnd({code, error, games}) when it is over, code 0 only for the wanted games played or a clean stop.
+//   client.onLadderEnd({code, error, games[, lost, unanswered]}) when it is over, code 0 only for the wanted games played or a clean stop.
 //
 // <gamesDir>/ladder.jsonl: one line per rated game or set, however it ended (a unit is the same with "kind"):
 //   {t, format, set, room, rooms, opponent, sheets: "open"|"closed"|"unknown", off_training, won: true|false|null,
 //    ended: "win"|"tie"|"forfeit"|"timeout"|"stopped"|"dropped"|"unknown", rating_before, rating_after, resumed,
-//    model, model_sha}
+//    model, model_sha[, resumed_by: {model, model_sha}]}
+//   The model is the one that began the game, where its first folder says so; resumed_by: another one that finished it.
 //   A set is a "forfeit" or a "timeout" when the set itself was given up; its games' own results are in their folders.
 //   "resumed": a game of an earlier session that was still open at the login (it counts towards maxGames).
 //
@@ -87,13 +90,14 @@ function isLocal(url) {
 
 class Ladder {
 	constructor(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000,
-		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000} = {}) {
+		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000, strangers = !isLocal(client.url)} = {}) {
 		this.format = toID(format);
 		if (!client.formats.includes(this.format)) throw new Error(`ladder: the bot does not play ${format}`);
 		if (maxGames !== null && (!Number.isInteger(maxGames) || maxGames < 1)) {
 			throw new Error('ladder: maxGames must be a whole number, 1 or more, or null for no limit');
 		}
-		Object.assign(this, {client, maxGames, rated, searchDelayMs, replyMs, ratingWaitMs, settleMs, acceptWaitMs, restartWaitMs});
+		Object.assign(this, {client, maxGames, rated, searchDelayMs, replyMs, ratingWaitMs, settleMs, acceptWaitMs, restartWaitMs,
+			strangers});
 		this.state = 'off';
 		this.unit = null;         // the open game or set
 		this.pending = null;      // {from, format}: a challenge held while the search is being cancelled
@@ -105,6 +109,7 @@ class Ladder {
 		this.code = 0;
 		this.error = null;
 		this.listed = [];         // the games the server says this account has open
+		this.lost = false;        // it ends because the connection was lost
 		this.over = new Set();    // rooms of finished games and sets (the server may list them a moment longer)
 		this.timer = null;
 		this.waiting = false;     // an open game that is not this session's unit holds the next search back
@@ -124,7 +129,7 @@ class Ladder {
 	loggedIn(settings) {
 		if (this.state !== 'off') return;
 		let reason = this.rated ? null : '--challenges-only';
-		if (this.rated && !isLocal(this.client.url) && !isBotAccount(settings)) {
+		if (this.rated && this.strangers && !isBotAccount(settings)) {
 			this.rated = false;
 			reason = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
 				'choose to play a bot (docs/play.md says how to register)';
@@ -168,7 +173,7 @@ class Ladder {
 		}
 		// a game beside the last unit: it is played to its end first. One that never shows itself ends the session
 		clearTimeout(this.timer);
-		if (!playing) this._in(this.replyMs, () => this._halt(`the account already has a game open: ${open.join(', ')}`));
+		if (!playing) this._in(this.replyMs, () => this._noSign(`the account already has a game open: ${open.join(', ')}`));
 		this.waiting = true;
 	}
 
@@ -184,7 +189,7 @@ class Ladder {
 	_awaitAnswer() {
 		this._in(this.replyMs, () => {
 			if (this.cancelled) this._again(this.settleMs);
-			else this._halt('the server did not answer the search');
+			else this.client.lost('it did not answer the search', true);
 		});
 	}
 
@@ -217,7 +222,7 @@ class Ladder {
 			// cancelled, or matched: then the game follows
 			if (this.stopping) this._in(this.settleMs, () => this._done());
 			else if (this.cancelled) this._again(this.settleMs);
-			else this._in(this.replyMs, () => this._halt('the search ended without a game'));
+			else this._in(this.replyMs, () => this._noSign('the search ended without a game'));
 		} else if (this.state === 'idle' && this.waiting) {
 			this._in(this.settleMs, () => this._next());
 		}
@@ -247,7 +252,7 @@ class Ladder {
 
 	_decline(c, reason) {
 		this.client.stats.rejectedChallenges++;
-		this.client.send(`|/reject ${c.from}`);
+		this.client.send(`|/reject ${toID(c.from)}`);
 		this._event('challenge', {from: c.from, format: c.format, action: 'declined', reason});
 	}
 
@@ -269,7 +274,7 @@ class Ladder {
 		if (this._open().length) {       // the match was made first; its room follows
 			this._dropPending('in a game');
 			this.state = 'searching';
-			return this._in(this.replyMs, () => this._halt('the search ended without a game'));
+			return this._in(this.replyMs, () => this._noSign('the search ended without a game'));
 		}
 		const c = this.pending;
 		this.pending = null;
@@ -282,7 +287,7 @@ class Ladder {
 		this.fresh = false;
 		this._event('challenge', {from: c.from, format: c.format, action: 'accepted', reason: null});
 		this.client.uploadTeam(c.format, c.from);
-		this.client.send(`|/accept ${c.from}`);
+		this.client.send(`|/accept ${toID(c.from)}`);
 		this._in(this.acceptWaitMs, () => this._again(this.searchDelayMs));
 	}
 
@@ -322,6 +327,12 @@ class Ladder {
 		this.stop();
 	}
 
+	/** What was waited for did not come: an error, or a connection on which nothing comes any more. */
+	_noSign(error) {
+		if (this.client.silentFor(this.replyMs)) this.client.lost('it stopped answering');
+		else this._halt(error);
+	}
+
 	_halt(error, waitMs) {
 		this.code = 1;
 		if (!this.error) this.error = error;
@@ -350,8 +361,11 @@ class Ladder {
 		this._abandon('stopped', reason);
 	}
 
-	dropped() {
-		this._abandon('dropped', 'the connection to the server was lost');
+	dropped(why = null, unanswered = false) {
+		if (this.state === 'done') return;
+		this.lost = this.code === 0;
+		this.unanswered = unanswered;
+		this._abandon('dropped', `the connection to the server was lost${why ? ` (${why})` : ''}`);
 	}
 
 	_abandon(ended, reason) {
@@ -372,7 +386,8 @@ class Ladder {
 		this.close();
 		this.state = 'done';
 		const {onLadderEnd} = this.client;
-		if (onLadderEnd) onLadderEnd({code: this.code, error: this.error, games: this.count});
+		if (onLadderEnd) onLadderEnd({code: this.code, error: this.error, games: this.count,
+			...(this.lost ? {lost: true, unanswered: this.unanswered} : {})});
 	}
 
 	close() {
@@ -395,7 +410,7 @@ class Ladder {
 		this.state = 'playing';
 		this.accepted = null;
 		this.unit = {format, bo3: format.endsWith('bo3'), room, games: [], ended: null, winner: null, given: null,
-			before: null, after: null, timer: null, resumed: this.fresh, get kind() { return this.games.some(g => g.rated) ? 'rated' : 'challenge'; }};
+			before: null, after: null, timer: null, began: null, resumed: this.fresh, get kind() { return this.games.some(g => g.rated) ? 'rated' : 'challenge'; }};
 		this.fresh = false;
 	}
 
@@ -430,8 +445,13 @@ class Ladder {
 		}
 	}
 
+	_isOver(room) {
+		this.over.add(room);
+		if (this.over.size > 200) this.over.delete(this.over.values().next().value);
+	}
+
 	battleEnded(game) {
-		this.over.add(game.room);
+		this._isOver(game.room);
 		const u = this.unit;
 		if (!u || !u.games.includes(game)) {
 			if (this.state === 'idle' && this.waiting) this._in(this.settleMs, () => this._next());
@@ -455,7 +475,10 @@ class Ladder {
 		u.room = room;
 		for (const line of lines) {
 			u.given = notPlayedOut(line) || u.given;
-			if (line.startsWith('|noinit|rename|')) u.room = line.split('|')[3];
+			const renamed = line.match(/^\|noinit\|rename\|(game-bestof[a-z0-9-]+)/);
+			if (renamed) u.room = renamed[1];
+			const game = u.resumed && !u.began && line.match(/^\|uhtml\|game\d+\|<a href="\/(battle-[a-z0-9-]+)">/);
+			if (game) u.began = this.client.startedBy(game[1]);       // a set's first game says which model began the set
 			if (line.startsWith('|win|')) this._ended(line.slice('|win|'.length));
 			else if (line === '|tie' || line.startsWith('|tie|')) this._ended(null);
 		}
@@ -483,6 +506,7 @@ class Ladder {
 		clearTimeout(u.timer);
 		if (this.listed.includes(u.room) || u.games.some(g => !g.finished && this.listed.includes(g.room))) return;
 		u.timer = setTimeout(() => {
+			if (this.client.silentFor(this.replyMs)) return this.client.lost('it stopped answering');
 			u.ended = 'unknown';
 			this.code = 1;
 			this.error = this.error || `the server closed ${u.room} without a result`;
@@ -502,13 +526,15 @@ class Ladder {
 		this.unit = null;
 		clearTimeout(u.timer);
 		this.count++;
-		for (const r of [u.room, ...u.games.map(g => g.room)]) if (r) this.over.add(r);
+		for (const r of [u.room, ...u.games.map(g => g.room)]) if (r) this._isOver(r);
 		const sheets = u.games.some(g => g.sheets === 'closed') ? 'closed' : u.games.some(g => g.sheets === 'open') ? 'open' : 'unknown';
+		const first = u.games.find(g => g.resumedBy);
+		const who = this.client.credit(u.began || (first && {model: first.model, modelSha: first.modelSha}));
 		const line = {t: Date.now(), format: u.format, set: u.bo3, room: u.room, rooms: u.games.map(g => g.room),
 			opponent: (u.games.find(g => g.opponentName) || {}).opponentName || null, sheets,
 			off_training: sheets === 'closed', won: u.winner === null ? null : toID(u.winner) === toID(this.client.name),
 			ended: u.ended, rating_before: u.before, rating_after: u.after, resumed: u.resumed,
-			model: this.client.model, model_sha: this.client.modelSha};
+			model: who.model, model_sha: who.modelSha, ...(who.resumedBy ? {resumed_by: who.resumedBy} : {})};
 		if (u.kind === 'rated' && this.client.gamesDir) {
 			try {
 				fs.appendFileSync(path.join(this.client.gamesDir, 'ladder.jsonl'), JSON.stringify(line) + '\n');
