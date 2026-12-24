@@ -63,6 +63,11 @@ held frame is None: the bridge offers the same frame again on its next pass, bef
 games of a program that still issues games ever wait; evaluation and hold-out games and a program that is draining
 (pause()) never do. Nothing of a forward pass is kept for a held row, only its decoded position: it is computed, sampled
 and recorded once, by the weights loaded when it is answered.
+
+Look-ahead (docs/think-ahead-plan.md; off unless a SideRole has a `look` block): a turn decision of such a side gets a
+look-ahead after its forward pass (vespasian.lookahead.driver, which is loaded only then), and the positions it asks about
+join the next passes of the side's model. In an evaluation game the move waits for it (mode "play"). In a training game
+(mode "advice") the action is sampled, answered and recorded as without it, and the target goes to actor.look.on_target.
 """
 from __future__ import annotations
 
@@ -93,6 +98,7 @@ class SideRole:
     mode: str             # 'train' | 'trimmed' | 'top'
     tag: str              # SAMPLING_TAGS entry
     train: bool = False   # this side's decisions are training data (the learner in a training game)
+    look: dict | None = None   # look-ahead: a block of vespasian.lookahead.settings.play() (training: train())
 
 
 @dataclasses.dataclass
@@ -195,6 +201,7 @@ class Actor:
         self.models: dict = {}
         self.games: dict[str, _Game] = {}
         self.program = None
+        self.look = None      # vespasian.lookahead.driver.Driver, from the first game with a side that looks ahead
         self.sampling = {t: set() for t in SAMPLING_TAGS}
         self.c = {"decisions": 0, "forward_passes": 0, "rows_nonfinite": 0, "encode_errors": 0,
                   "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0,
@@ -226,6 +233,11 @@ class Actor:
             self._assert_role(role, meta.get("purpose"))
         if self.arrays and "purpose" not in spec:  # the worker's per-game purpose: evaluation never hides names
             spec["purpose"] = "training" if meta.get("purpose") == "train" else "evaluation"
+        if any(r.look for r in sides.values()):
+            if self.look is None:
+                from vespasian.lookahead.driver import Driver
+                self.look = Driver()
+            self.look.open(spec, {s: r.look for s, r in sides.items()}, "advice" if meta.get("purpose") == "train" else "play")
         G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays, enc=self.enc)
         self.games[g] = G
         self.program.on_issue(G)
@@ -253,6 +265,8 @@ class Actor:
         G = self.games.pop(str(msg["g"]), None)
         if G is None:
             return
+        if self.look is not None:
+            self.look.close(G.g)
         self.c["games_ended"] += 1
         G.program.on_end(G, msg)
 
@@ -294,6 +308,9 @@ class Actor:
         for i, m in enumerate(msgs):
             G = self.games[str(m["g"])]
             role = G.sides[m["s"]]
+            if self.look is not None and m["t"] != "decide":
+                answers[i] = self.look.frame(m, role.model, i)
+                continue
             if ("enc" in m) != self.arrays:
                 raise RuntimeError(f"game {m['g']}: a {'Rust-encoded' if 'enc' in m else 'observation'} decide frame "
                                    f"reached an actor whose encoder reads {'arrays' if self.arrays else 'observations'}")
@@ -314,18 +331,27 @@ class Actor:
         t1 = time.perf_counter()
         if groups and (self.hold_rows or self.min_rows):
             groups = self._hold(groups)
+        if self.look is not None:
+            groups = self._look_groups(groups, answers)
         for key, rows in groups.items():
             model = self.models[key]
-            batch, mask = self._batch([r[4] for r in rows])
+            more = self.look.rows(key) if self.look is not None else []
+            batch, mask = self._batch([r[4] for r in rows] + [r.pos for r in more])
             if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
-                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
+                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows] + [r.key for r in more]
             with torch.inference_mode() if self.inference else torch.no_grad():
                 out = model(batch, predict=False)
             self.c["forward_passes"] += 1
             nr = len(rows)
+            if more:
+                self.look.answer(more, out.logits, out.value, nr, answers)
+                # the width the decisions alone would have: a draw uses as many random numbers as its row is wide
+                from vespasian.model5.layout import ROW_BUCKETS
+                wide = ROW_BUCKETS["legal"]
+                mask = mask[:nr, :-(-max((n_options(r[1]) for r in rows), default=1) // wide) * wide]
             done = self.passes.setdefault(key, [0, 0])
             done[0] += 1
-            done[1] += nr
+            done[1] += nr + len(more)
             logits = out.logits.detach()[:nr, :mask.shape[1]].float().cpu()
             value = out.value.detach()[:nr].float().cpu()
             # 2.7a: every legal option's score and the win chance must be finite
@@ -359,10 +385,21 @@ class Actor:
                     ent = float(-(nz * nz.log()).sum())
                     v = float(value[j])
                 answers[i] = a
+                if role.look and (good[j] if self.vector else bool(ok[j])):
+                    p = probs[j, :n]
+                    answers[i] = self.look.decide(m, p, v, role.mode, raw=a, then=lambda a, r=(G, m, role, pos, p, v, ent):
+                                                  self._record(*r[:4], a, float(torch.log(r[4][a])), *r[5:]))
+                    continue
                 self._record(G, m, role, pos, a, lp, v, ent)
         self.c["infer_s"] += time.perf_counter() - t1
-        self.c["decisions"] += sum(a is not None for a in answers)
+        self.c["decisions"] += sum(a is not None if self.look is None else self.look.has_index(a) for a in answers)
         return answers
+
+    def _look_groups(self, groups: dict, answers: list) -> dict:
+        """The groups with one for every model the look-ahead has rows for; the prediction head's rows are answered."""
+        from vespasian.league.model_api import predict
+        self.look.predict(lambda key, *a: predict(self.models[key], self.enc, *a), answers)
+        return {**{k: [] for k in self.look.groups()}, **groups}
 
     def _batch(self, positions):
         """Collates for inference. On the GPU the batch is padded (rows to a multiple of 32 with copies of

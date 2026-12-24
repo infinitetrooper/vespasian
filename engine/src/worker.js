@@ -58,6 +58,11 @@
 //   really runs to DIR/worker-<w>-gen<gen>-pid<pid>.json every 60 s and at its stop: the format id read back from
 //   each running battle, the calculator build it loaded and its manifest check, and the calls into Showdown's own
 //   damage function while the fact session runs (must be 0). Counters only; without the variable nothing changes.
+//   look-ahead (docs/think-ahead-plan.md 4.5; match mode with the encoder and facts): a game frame with
+//   la: {p1: settings or null, p2: ...} turns it on for those seats. The frames `la`, `la_val` (from Python), `la_eval` and
+//   `la_done` (to Python) are handled by engine/src/lookahead_seam.js, which is loaded at the first such game and never
+//   before. `advice` look-aheads run beside the game; its end frame waits for them. With countSteps such a game's end frame
+//   counts its own battle's steps and copies, and la: {battles, steps} those of the simulated ones.
 //   countSteps (check 5.12b/c; match mode, one game in flight: config games must be 1, else the worker exits with code
 //   4): every end frame also carries steps (engine steps the worker process made during that game: Battle
 //   commitChoices calls, on any Battle object), copies (Battle objects other than the game's own, Battle.fromJSON and
@@ -134,6 +139,7 @@ const MAX_DECISIONS_PER_GAME = 20000;
 const ENC4 = (MODE === 'play' || MODE === 'match') && cfg.encoder ? cfg.encoder : null;
 const COUNT_STEPS = MODE === 'match' && !!cfg.countSteps;
 let STEPS = null; // engine/src/stepcount.js, with COUNT_STEPS
+let LA = null; // the look-ahead, from the first game that uses it
 const OBS4 = MODE === 'play' && (cfg.obs4 || ENC4) ? (cfg.obs4 || {rules: ENC4.rules || 'open'}) : null;
 let ENCODER = null; // the Rust encoder handle (engine/src/encoder4), with ENC4
 let Observer4 = null, options4 = null;
@@ -578,6 +584,11 @@ function startMatchGame(m) {
 	}
 	if (FACTS) FACTS.startGame(st.game);
 	games.set(gameId, st);
+	if (m.la) { // some seat looks ahead: the only place that loads it
+		if (!LA) LA = require('./lookahead_seam').forWorker({w: W, calc: CALC, encoder: ENCODER, facts: FACTS, games, pending, send, sendBlock});
+		LA.start(st, m.la);
+		if (STEPS) STEPS.watch(st.game.battle);
+	}
 	if (RB) RB.noteGame(st.game);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -597,6 +608,7 @@ function matchDiscard(st, reason, why = '') {
 	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
 	if (reason === 'crash') C.crashes++;
 	if (reason === 'hang') C.hangs++;
+	if (st.la) LA.drop(st);
 	const msg = {t: 'end', w: W, g: st.gameId, reason, result: null, decisions: st.decisions, trace: st.trace};
 	if (STEPS && st.stepsBefore) Object.assign(msg, stepFields(st));
 	if (st.wantRecord && rec && typeof rec === 'object') msg.record = rec;
@@ -614,12 +626,14 @@ function matchFinished(st) {
 		decisions: st.decisions, trace: st.trace};
 	if (STEPS) Object.assign(msg, stepFields(st));
 	if (st.wantRecord) msg.record = st.game.record();
+	if (st.la && LA.hold(st, msg)) return;
 	send(msg);
 }
 
 /** countSteps: the engine steps and battle copies this process made since the game started (one game at a time). */
 function stepFields(st) {
-	const d = STEPS.since(st.stepsBefore);
+	const d = st.la ? STEPS.ownSince(st.game.battle, st.stepsBefore) : STEPS.since(st.stepsBefore);
+	if (st.la) return d;
 	return {steps: d.steps, copies: d.copies};
 }
 
@@ -801,6 +815,10 @@ function onMessage(m) {
 		if (MODE !== 'match' || stopping) break;
 		if (running) startMatchGame(m);
 		else matchQueue.push(m);
+		break;
+	case 'la':
+	case 'la_val':
+		if (LA) LA.on(m);
 		break;
 	case 'stop':
 		finishAndExit(0);

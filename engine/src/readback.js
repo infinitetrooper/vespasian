@@ -14,7 +14,7 @@
 //                           (game.battle.format.id)
 //   rb.snapshot() -> {format: 'vespasian-worker-readback/1', worker, gen, pid, mode, purpose, time,
 //                     format_ids: {id: games}, games, calculator_build_hash, calc_mode, manifest_ok,
-//                     manifest_build_hash, other_fact_calls, smogon_calc_loaded, caching}
+//                     manifest_build_hash, other_fact_calls, smogon_calc_loaded, lookahead_loaded, caching}
 //   rb.write()              DIR/worker-<w>-gen<gen>-pid<pid>.json, atomically (a temporary file renamed); every
 //                           everyMs (default 60 s, VESPASIAN_READBACK_EVERY_MS), at the worker's stop and on exit
 // Counters only: nothing here runs per decision except a flag set around the fact session's calls.
@@ -26,6 +26,11 @@ const FORMAT = 'vespasian-worker-readback/1';
 
 function smogonLoaded() {
 	return Object.keys(require.cache).some(p => /[\\/]@smogon[\\/]calc[\\/]/.test(p));
+}
+
+/** Check 5.12e: whether this process has ever loaded a module of the look-ahead. */
+function lookaheadLoaded() {
+	return Object.keys(require.cache).some(p => /[\\/]engine[\\/]src[\\/]lookahead[\\/_]/.test(p));
 }
 
 // One wrapper on the prototype for the whole process, counting for the readback started last (a worker starts one);
@@ -95,7 +100,7 @@ function start({worker, gen, mode, purpose = null, dir, everyMs} = {}) {
 				// addon's build before the worker played anything (it exits otherwise)
 				manifest_ok: !!c && c.mode === 'production' && state.manifestBuild === hash,
 				manifest_build_hash: state.manifestBuild, other_fact_calls: state.otherFactCalls,
-				smogon_calc_loaded: smogonLoaded(), caching: 'off'};
+				smogon_calc_loaded: smogonLoaded(), lookahead_loaded: lookaheadLoaded(), caching: 'off'};
 		},
 		write() {
 			try {

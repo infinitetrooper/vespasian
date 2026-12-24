@@ -27,6 +27,9 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
         dies, on_end gets {t:'end', g, reason:'crash', result: None, trace: [], worker_died: True} for each
         of its unfinished games
     srv.run_until(predicate, timeout_s): predicate() (or predicate(srv)); raises TimeoutError in match mode
+Look-ahead (docs/think-ahead-plan.md 4.5; only in games whose spec names `la`): the workers' `la_eval` and `la_done` frames
+go to batch_policy like decide frames, and an answer may also be a frame (a dict, sent to that worker) or a tuple of
+indices and frames (() = nothing to send). vespasian/lookahead/driver.py makes these answers.
 Decide frames carry rq, obs, opts, actions and request; end frames carry reason, result and trace
 (engine/src/worker.js). Play and echo modes are unchanged.
 
@@ -394,6 +397,11 @@ class BridgeServer:
         for (conn, m), a in zip(batch, idx):
             if a is None or conn.closed:
                 continue
+            if isinstance(a, (dict, tuple)):  # a look-ahead's frames, with the index if it is there
+                a, frames = _split_answer(a)
+                conn.out += b"".join(map(encode, frames))
+                if a is None:
+                    continue
             conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": m["q"], "a": int(a)})
             self.c["replies"] += 1
             if conn.slot is not None and conn.slot.first_reply_at is None:
@@ -565,9 +573,15 @@ class BridgeServer:
                 slot.games_finished += 1
             if self.mode == "match":
                 slot.issued.discard(str(m["g"]))
+                # advice that came in the same read as the end belongs to the game: hand it over first (no answer is due)
+                advice = [d for c, d in self._decides if c is conn and d["g"] == m["g"] and d.get("t") == "la_done"]
+                if advice:
+                    self.batch_policy(advice)
                 # a frame of this game that is still held has no game to answer
                 self._decides = [(c, d) for c, d in self._decides if c is not conn or d["g"] != m["g"]]
                 self.scheduler.on_end(m)
+        elif t in ("la_eval", "la_done") and self.mode == "match":
+            self._decides.append((conn, m))
         elif t == "stats":
             slot.last_stats = m
         elif t == "ready":
@@ -626,6 +640,13 @@ class BridgeServer:
         pid = slot.pid
         os.kill(pid, signal.SIGKILL)
         return pid
+
+
+def _split_answer(a) -> tuple:
+    """(the index or None, the frames) of an answer that is a frame or a tuple of frames and at most one index."""
+    parts = (a,) if isinstance(a, dict) else a
+    index = [x for x in parts if not isinstance(x, dict)]
+    return (index[0] if index else None), [x for x in parts if isinstance(x, dict)]
 
 
 def _call_with_server(cond):

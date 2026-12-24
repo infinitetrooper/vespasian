@@ -33,6 +33,12 @@
             "reason", "result", "turns", "replays"}], "decisions" (with more than one option), "one_pass_share"
             (the share both counters agree came from one pass), "counter_kind": "5.12", "onepass": 5.12's report,
             "counter": the league ledger's summary, "seconds", "replays", "tainted"}
+        look_ahead={"A": block or None, "B": ...} (docs/think-ahead-plan.md 4.1; a block's keys are those of
+        look_ahead.play, the ones left out have their defaults): that side's turn decisions are looked ahead. The model
+        rows this takes join the same forward passes. None, or depth 0 on both sides, is exactly the game without it. The
+        result then has "look_ahead": {"A", "B": the blocks, "decisions": turn decisions of these seats, and the counts of
+        vespasian.lookahead.driver.Driver.summary()}. keep: a list that gets every look-ahead's record. on_result(i, r):
+        called as each game ends, with its index in the schedule and its result.
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
 
@@ -124,7 +130,9 @@ def teams_for_seeds(seeds, pool=None) -> dict:
             raise ValueError(f"team seed must be a 32-bit unsigned integer, got {s}")
     if not uniq:
         return {}
-    p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), "--pool", _pool_arg(pool)],
+    pool = _pool_arg(pool)
+    p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)),
+                        "--source" if pool.startswith("pack:") else "--pool", pool],
                        cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"teamseeds.js failed: {p.stderr[-2000:]}")
@@ -155,7 +163,7 @@ class LeaguePlayer:
     """The bridge's scheduler and batch policy for one list of scheduled games (BridgeServer match mode)."""
 
     def __init__(self, models: dict, modes: dict, bot_b, schedule: list, teams: dict, max_in_flight: int,
-                 encoder, counter: ForwardCounter, record: bool = False) -> None:
+                 encoder, counter: ForwardCounter, record: bool = False, look=None, look_ahead=None) -> None:
         self.models = models                    # "A" / "B" -> model
         self.modes = modes                      # "A" / "B" -> sampling mode
         self.bot_b = bot_b                      # None or the bot playing side B
@@ -167,6 +175,8 @@ class LeaguePlayer:
         self.played: list = []                  # 5.12's record of every decision answered: key, n, action, mode
         self.side_of: dict = {}                 # (game id, seat) -> "A" | "B"
         self.record = bool(record)
+        self.look = look                        # None or a vespasian.lookahead.driver.Driver
+        self.look_ahead = look_ahead            # "A" / "B" -> look_ahead.play block or None
         self.queue = list(range(len(schedule)))[::-1]
         self.games: dict[str, _Game] = {}
         self.results: dict[int, dict] = {}
@@ -203,6 +213,8 @@ class LeaguePlayer:
             spec.update(purpose="evaluation", rules="open")
         if self.record:
             spec["record"] = True
+        if self.look is not None:
+            self.look.open(spec, {s: self.look_ahead.get(lab) for s, lab in sides.items()})
         self.games[g] = _Game(g, i, spec, sides, gens)
         self.c["issued"] += 1
         return spec
@@ -217,6 +229,8 @@ class LeaguePlayer:
         if G is None:
             return
         self.last_end = time.monotonic()
+        if self.look is not None:
+            self.look.close(G.g)
         i = G.index
         game = self.schedule[i]
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
@@ -258,6 +272,9 @@ class LeaguePlayer:
         for i, m in enumerate(msgs):
             G = self.games[str(m["g"])]
             label = G.sides[m["s"]]
+            if self.look is not None and m["t"] != "decide":
+                answers[i] = self.look.frame(m, label, i)
+                continue
             n = int(m["n"]) if "n" in m else len(m["actions"])
             key = (G.g, int(m["q"]), m["s"])
             pkey = (G.g, m["s"], int(m["q"]))        # 5.12's key order, as Phase 5's actor writes it
@@ -279,12 +296,19 @@ class LeaguePlayer:
                 self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": mode})
                 continue
             groups[label].append((i, m, G, key, pkey, n, pos))
+        if self.look is not None:
+            self.look.predict(lambda label, *a: model_api.predict(self.models[label], self.enc, *a), answers)
+            for label in self.look.groups():
+                groups[label]                    # a pass for the look-aheads' rows alone, if need be
         for label, rows in groups.items():
-            batch = self.enc.collate([r[6] for r in rows])
-            batch["_keys"] = [r[4] for r in rows]
+            more = self.look.rows(label) if self.look is not None else []
+            batch = self.enc.collate([r[6] for r in rows] + [r.pos for r in more])
+            batch["_keys"] = [r[4] for r in rows] + [r.key for r in more]
             with torch.no_grad():
                 logits, value = model_api.forward(self.models[label], batch)
             self.counter.forward([r[3] for r in rows])
+            if more:
+                self.look.answer(more, logits, value, len(rows), answers)
             logits = logits.detach()[:len(rows)].float().cpu()
             value = value.detach()[:len(rows)].float().cpu()
             probs = full_probs(logits)
@@ -300,6 +324,9 @@ class LeaguePlayer:
                     answers[i] = int(choose(probs[j, :n], self.modes[label], G.gens[m["s"]]))
                     self.counter.played(key, key)
                 self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": self.modes[label]})
+                if self.look is not None and ok:
+                    answers[i] = self.look.decide(m, probs[j, :n], value[j], self.modes[label], raw=answers[i],
+                                                  entry=self.played[-1])
         return answers
 
 
@@ -373,18 +400,23 @@ def _merge_reports(reps: list) -> dict:
            "drawn_from_pass": sum(r["drawn_from_pass"] for r in reps),
            "single_with_pass": sum(r["single_with_pass"] for r in reps),
            "unplayed_passes": sum(r["unplayed_passes"] for r in reps),
-           "unkeyed_rows": sum(r["unkeyed_rows"] for r in reps), "forward_calls": sum(r["forward_calls"] for r in reps),
+           "unkeyed_rows": sum(r["unkeyed_rows"] for r in reps),
+           "forward_calls": sum(r["forward_calls"] for r in reps),
            "modes": {}, "failures": [f for r in reps for f in r["failures"]][:20],
            "passed": all(r["passed"] for r in reps)}
     for r in reps:
         for k, v in r["modes"].items():
             out["modes"][k] = out["modes"].get(k, 0) + v
+    looks = [r["look_ahead"] for r in reps if "look_ahead" in r]
+    if looks:
+        out["look_ahead"] = {k: (max if k == "most_rows" else sum)(x[k] for x in looks) for k in looks[0]}
     return out
 
 
 def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str = "trimmed", max_in_flight: int = 1,
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
-               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None) -> dict:
+               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None,
+               look_ahead: dict | None = None, keep: list | None = None, on_result=None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -401,6 +433,18 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     schedule = list(schedule)
     if not schedule:
         raise ValueError("an empty schedule")
+
+    look = None
+    if any(c and c.get("depth") for c in (look_ahead or {}).values()):      # nothing of the look-ahead is loaded before
+        from vespasian.lookahead import driver, settings
+
+        look_ahead = settings.seats({s: look_ahead.get(s) and {"play": look_ahead[s]} for s in ("A", "B")})
+        for side, model in (("A", a), ("B", b)):
+            if (cfg := look_ahead[side]) and isinstance(model, str):
+                raise ValueError(f"side {side} is the bot {model!r}: only a model can look ahead")
+            if cfg and cfg["opp_model"] == "predict" and model_api.config_of(model).get("predict") is False:
+                raise ValueError(f"side {side}: opp_model 'predict' needs a model with the prediction head")
+        look = driver.Driver(keep=keep)
 
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
@@ -419,7 +463,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
         return on_dev[id(m)]
     models = {"A": placed(a)} if isinstance(b, str) else {"A": placed(a), "B": placed(b)}
     player = LeaguePlayer(models, {"A": sampling_a, "B": sampling_b}, b if isinstance(b, str) else None, schedule,
-                          teams, max_in_flight, model_api.play_encoder(), counter, record=record)
+                          teams, max_in_flight, model_api.play_encoder(), counter, record=record, look=look, look_ahead=look_ahead)
     cfg = run_config(seed=_subseed(int(schedule[0]["battle_seed"]), "league-bridge"))
     workers = cfg["workers"]
     threads = torch.get_num_threads()
@@ -433,9 +477,14 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
             srv.go()
             player.last_end = time.monotonic()
             next_progress = time.monotonic() + progress_every_s
+            told: set = set()
             while not player.done():
                 srv.pump(0.01)
                 now = time.monotonic()
+                if on_result is not None and len(player.results) > len(told):
+                    for i in sorted(set(player.results) - told):
+                        told.add(i)
+                        on_result(i, player.results[i])
                 if now - player.last_end > stall_s:
                     raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
                                        f"{len(schedule)} done)")
@@ -461,6 +510,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                         "no_pass": [list(k) for k in summ["no_pass"]], "wrong_row": [list(k) for k in summ["wrong_row"]]},
             "seconds": round(time.monotonic() - t0, 3), "replays": player.c["discarded"],
             "tainted": player.c["tainted_games"], "player": dict(player.c),
+            **({"look_ahead": {**look_ahead, **look.summary()}} if look is not None else {}),
             "bridge": {k: bridge[k] for k in ("decisions", "deaths", "discarded_games") if k in bridge}}
 
 

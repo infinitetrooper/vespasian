@@ -18,6 +18,8 @@ Until the integration step this module was a stand-in backed by Phase 2's thin m
     config_of(model)       the configuration it was built from (JSON-able; includes "kind")
     forward(model, positions) -> (logits Float[B, N] with -inf where illegal, value Float[B])   (positions: a Batch5;
                            no gradient tape is switched off here: callers that only play wrap it in torch.no_grad())
+    predict(model, encoder, positions, opp, keys) -> pred_logits Float[B, P]    the prediction head over the opponent's
+                           options (the look-ahead's opp_model "predict"), without a gradient
     fixed_positions(n, seed) -> Batch5     n fixed, distinct real positions (each with more than one legal option)
     fixed_arrays(n, seed) -> [arrays]      the same positions before collation (decoded wire blocks with .n, .kind)
     weights_sha256(model_or_state) -> hex  over every tensor's name, dtype, shape and bytes
@@ -127,6 +129,13 @@ def to_device(positions, device):
 def forward(model, positions):
     out = model(to_device(positions, _device_of(model)), predict=False)
     return out.logits, out.value
+
+
+def predict(model, encoder, positions, opp, keys):
+    batch = encoder.collate(positions, opp=opp)
+    batch["_keys"] = keys
+    with torch.no_grad():
+        return model(to_device(batch, _device_of(model)), predict=True).pred_logits
 
 
 @functools.lru_cache(maxsize=1)
