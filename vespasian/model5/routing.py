@@ -212,12 +212,12 @@ class _Driver:
 def run_routing(requests: int, workers: int, seed: int, out_dir=None, *, games_per_worker: int = 32, progress=None,
                 facts: dict | None = None, n_teams: int = 64, timeout_s: float = 6 * 3600) -> dict:
     from vespasian.bridge.server import BridgeServer, _Slot
+    from vespasian.calc.mode import facts_option
     from vespasian.config import FROZEN, run_config
     from vespasian.teams5 import TeamStream
 
     if facts is None:
-        manifest = ROOT / "calc" / "manifest.json"
-        facts = {"mode": "production" if manifest.exists() else "verify"}
+        facts = facts_option(ROOT / "calc" / "manifest.json")
     with TeamStream(seedlib.derive(seed, "routing-teams")) as ts:
         teams = [t["packed"] for t in ts.take(n_teams)]
     drv = _Driver(requests, seed, teams)

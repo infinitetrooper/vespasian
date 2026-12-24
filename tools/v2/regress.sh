@@ -11,6 +11,10 @@
 #   --out DIR         logs and results (default: a new folder under $TMPDIR)
 #   --write-baseline  also write the failing names to FILE (used once, for the baseline)
 #
+# VESPASIAN_CALC_VERIFY=1 is set for every test unless the variable is set already: the calculator build of this branch is
+# not approved yet, and without it production loading refuses it (baseline.md). To run as production does, set it empty:
+#   VESPASIAN_CALC_VERIFY= tools/v2/regress.sh
+#
 # Exit 0: no failure outside the baseline list. Exit 1: at least one. Exit 2: it could not run.
 # It works on the checkout this script stands in, whatever the current folder is, so each worktree has its own.
 # PY=/path/to/python chooses the Python (default: the one tools/v2/cloud_env.sh makes).
@@ -22,4 +26,6 @@ if [ ! -x "$PY" ]; then
 	exit 2
 fi
 cd "$ROOT"
+export VESPASIAN_CALC_VERIFY="${VESPASIAN_CALC_VERIFY-1}"
+echo "regress: VESPASIAN_CALC_VERIFY=$VESPASIAN_CALC_VERIFY"
 exec "$PY" "$ROOT/tools/v2/regress.py" "$@"

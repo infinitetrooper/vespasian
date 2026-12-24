@@ -531,7 +531,7 @@ function setupMatch() {
 		STEPS.install(); // before any battle exists
 	}
 	// development only (vespasian/league/model_api.py, facts_option): the max-damage bot gets the verify-mode calculator too
-	if (process.env.VESPASIAN_CALC_VERIFY === '1') {
+	if (require('./calc/mode').switchOn()) {
 		botCalc = require('./harness/bot_calc').forBots(!(CALC && CALC.mode === 'verify'), CALC);
 	}
 	prodSpreads = require('./spreads').spreads;

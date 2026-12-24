@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 
 from vespasian.bot.session import (ENGINE_TOOLS, HOST, NODE, ROOT, _json_lines, _terminate)
 from vespasian.bot.wsclient import WsClient, WsError
+from vespasian.calc import mode as calc_mode
 
 KEYCHAIN_SERVICE = "vespasian-showdown"
 PASSWORD_ENV = "VESPASIAN_BOT_PASSWORD"
@@ -112,6 +113,8 @@ class LiveConfig:
             if _host(addr) not in LOOPBACK and not allow_remote:
                 raise LiveRefused(f"the {what} address {addr!r} is not on this Mac; only `live --confirm-live` "
                                   f"connects anywhere else")
+            if _host(addr) not in LOOPBACK and (why := calc_mode.refusal("a bot on a real server")):
+                raise LiveRefused(why)
         self.server, self.login_server, self.account = server, login_server, account
         self.allow_remote, self.chat_win_chance = allow_remote, chat_win_chance
 
