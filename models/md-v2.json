@@ -1,0 +1,104 @@
+{
+  "format": "vespasian-model-settings/1",
+  "name": "md-v2",
+  "release": "Vespasian MD V2",
+  "run_config_layout": "v2",
+  "regulation": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+  },
+  "pool": {
+    "rule": "all-legal",
+    "universe": "data/packs/md-v2/universe.json",
+    "universe_sha256": null
+  },
+  "teams": {
+    "source": "pack",
+    "pack": "data/packs/md-v2/pack.json.gz",
+    "pack_sha256": null,
+    "mix": {
+      "top": 0.7,
+      "mutant": 0.2,
+      "legal": 0.1
+    },
+    "spreads": {
+      "own": 0.7,
+      "species": 0.2,
+      "unusual": 0.1
+    }
+  },
+  "sheets": {
+    "closed_share": 0.5,
+    "closed_facts": "believed"
+  },
+  "odds": {
+    "buckets": "data/packs/md-v2/buckets.json.gz",
+    "buckets_sha256": null,
+    "sets": "data/packs/md-v2/sets.json.gz",
+    "sets_sha256": null
+  },
+  "inputs": {
+    "schema_version": 2,
+    "names_hidden_share": 0.25
+  },
+  "model": {
+    "config": "standard",
+    "kind": "full5",
+    "params_min": 4500000,
+    "params_max": 5500000
+  },
+  "ppo": {
+    "lr": 0.0003,
+    "clip": 0.2,
+    "discount": 1,
+    "entropy_coef": 0.01,
+    "gae_lambda": 0.95,
+    "batch_size": 8192,
+    "lr_schedule": "adaptive",
+    "target_kl": 0.015,
+    "lr_min": 1e-05,
+    "lr_max": 0.001,
+    "opp_pred_weight": 0.1
+  },
+  "opponent_mix": {
+    "past_share": 0.2,
+    "weighting": "struggle",
+    "max_loaded": 4
+  },
+  "start_from": null,
+  "gate": {
+    "pairs": 500,
+    "eval_pairs": 500,
+    "rating_pairs": 500,
+    "references": [
+      0,
+      5,
+      15
+    ],
+    "slice_floor": {
+      "open": 0.5,
+      "closed": 0.5
+    }
+  },
+  "benchmark": {
+    "opponent": "md-v1",
+    "pairs": 500,
+    "min_rate": 0.55,
+    "teams": "full",
+    "sheets": "open"
+  },
+  "builder": {
+    "judge": "md-v1",
+    "seed": 1,
+    "niche_keep": 3,
+    "niche_children": 2,
+    "generations": 40,
+    "pack": {
+      "top": 2000,
+      "coverage": 8,
+      "mutants": 16000,
+      "legal": 8000,
+      "heldout_share": 0.1
+    }
+  }
+}

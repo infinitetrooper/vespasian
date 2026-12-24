@@ -1,0 +1,71 @@
+{
+  "format": "vespasian-model-settings/1",
+  "name": "md-v1",
+  "release": "Vespasian MD V1",
+  "run_config_layout": "v1",
+  "regulation": {
+    "format_id": "gen9championsvgc2026regmd",
+    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+  },
+  "pool": {
+    "rule": "top100",
+    "species": 100
+  },
+  "teams": {
+    "source": "generator",
+    "random_share": 0.7,
+    "archetype_share": 0.3
+  },
+  "sheets": {
+    "closed_share": 0,
+    "closed_facts": "neutral"
+  },
+  "odds": {
+    "buckets": "data/bucket-table.json.gz",
+    "buckets_sha256": "64e0d5e2a3e87e24464c04e5cecca54b259400380e520907830b59bdc2c7e5e7",
+    "sets": null,
+    "sets_sha256": null
+  },
+  "inputs": {
+    "schema_version": 1,
+    "names_hidden_share": 0.25
+  },
+  "model": {
+    "config": "standard",
+    "kind": "full5",
+    "params_min": 4500000,
+    "params_max": 5500000
+  },
+  "ppo": {
+    "lr": 0.0003,
+    "clip": 0.2,
+    "discount": 1,
+    "entropy_coef": 0.01,
+    "gae_lambda": 0.95,
+    "batch_size": 8192,
+    "lr_schedule": "adaptive",
+    "target_kl": 0.015,
+    "lr_min": 1e-05,
+    "lr_max": 0.001,
+    "opp_pred_weight": 0.1
+  },
+  "opponent_mix": {
+    "past_share": 0.2,
+    "weighting": "struggle",
+    "max_loaded": 4
+  },
+  "start_from": null,
+  "gate": {
+    "pairs": 500,
+    "eval_pairs": 500,
+    "rating_pairs": 500,
+    "references": [
+      0,
+      5,
+      15
+    ],
+    "slice_floor": null
+  },
+  "benchmark": null,
+  "builder": null
+}
