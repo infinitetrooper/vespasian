@@ -1,30 +1,51 @@
 'use strict';
-// Rated ladder games for the bot client (phase 10, part D). One search, or one rated game (Bo1) or set (Bo3), at a
-// time; the client (client.js) plays the battles exactly as it plays a challenge.
+// One game at a time for the bot client: rated games from Showdown's search, and the challenges people send. One
+// search, or one game (Bo1) or set (Bo3), at a time; the client (client.js) plays every battle the same way.
 //
-//   new Ladder(client, {format, maxGames, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000, settleMs = 1000})
-//     searchDelayMs   between two searches (Showdown allows 12 battles and team checks per 3 minutes)
+//   new Ladder(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000,
+//                       ratingWaitMs = 15000, settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000})
+//     format          the rated search's format; challenges are taken in both formats the bot plays
+//     maxGames        ends after so many games or sets of either kind; null: no limit
+//     rated           false: challenges only
+//     searchDelayMs   between two games (Showdown allows 12 battles and team checks per 3 minutes)
 //     replyMs         how long the server may leave a search unanswered before the session stops
-//     ratingWaitMs    how long the rating line may take after a game
+//     ratingWaitMs    how long the rating line may take after a rated game
 //     settleMs        after the login and after a cancelled search: time for an open game to show itself
-//   .stop()           no more searches; an open game or set is finished
+//     acceptWaitMs    how long the game of an accepted challenge may take to start
+//     restartWaitMs   the pause when the server says it takes no games for now
+//   .challenge(from, format, body)   a challenge; format null: it was taken back, or it was just accepted
+//   .stop()           no more searches and challenges; an open game or set is finished
 //   .trouble(reason)  the bot itself failed: like stop(), but it ends with code 1
 //   .force(reason)    ends now; an open game is written down as "stopped"
-//   .dropped()        the connection is gone; no reconnect; an open game is written down as "dropped"
+//   .dropped()        the connection is gone; an open game is written down as "dropped"
 //   parseRating(line) -> {name, before, after} | null
-// It never searches from an account Showdown does not know as a bot: such an account would meet people who did not
-// choose to play one.
-// When it is over: client.onLadderEnd({code, error, games}), code 0 only for N games played or a clean stop.
 //
-// <gamesDir>/ladder.jsonl: one line per rated game or set, however it ended:
+// States: off (not logged in) | idle | asked (search sent) | searching (confirmed) | accepting (a challenge was
+// accepted, its game has not started) | playing | done. A challenge that comes during a search waits in `pending`: the
+// search is cancelled first, and only when no match shows itself within settleMs is the challenge accepted. A
+// challenge that cannot be taken now is turned down at once: in a game, a second challenger, another format or own
+// rules, while stopping.
+// It never searches from an account Showdown does not know as a bot: such an account would meet people who did not
+// choose to play one. It then plays challenges only.
+//
+// What it tells: client.onEvent(name, data) for
+//     mode {rated, reason}, searching {format}, challenge {from, format, action: "accepted"|"declined", reason},
+//     battle {room, kind: "rated"|"challenge", opponent, resumed}
+//   client.onUnit(unit) for every finished game or set; client.onLadderGame(line) for the rated ones;
+//   client.onLadderEnd({code, error, games}) when it is over, code 0 only for the wanted games played or a clean stop.
+//
+// <gamesDir>/ladder.jsonl: one line per rated game or set, however it ended (a unit is the same with "kind"):
 //   {t, format, set, room, rooms, opponent, sheets: "open"|"closed"|"unknown", off_training, won: true|false|null,
-//    ended: "win"|"tie"|"forfeit"|"timeout"|"stopped"|"dropped"|"unknown", rating_before, rating_after, resumed}
+//    ended: "win"|"tie"|"forfeit"|"timeout"|"stopped"|"dropped"|"unknown", rating_before, rating_after, resumed,
+//    model, model_sha}
 //   A set is a "forfeit" or a "timeout" when the set itself was given up; its games' own results are in their folders.
 //   "resumed": a game of an earlier session that was still open at the login (it counts towards maxGames).
 //
 // What the server says around a search (pinned server/ladders.ts): |updatesearch|{"searching": [formats], "games":
 // {room: title} | null} at every change; a refused search is only a |popup|; a match first empties "searching" and
 // then lists the game. The rating line comes in the battle room, after the end (Bo3: the room of the last game).
+// Around a challenge: an accepted one is first taken off both sides' lists (the same bare "/challenge" message as when
+// it is taken back) and its battle room comes right after; a failed accept is a |popup|.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +53,10 @@ const path = require('node:path');
 const FORFEIT = / (?:forfeited(?: the series)?\.|forfeited by changing their name\.|was made to forfeit\.|lost by (?:having an inappropriate name|being banned|being unavailable at the start of a game)\.)$/;
 const TIMEOUT = / lost (?:the series )?due to inactivity\.$|^All players are inactive\.$/;
 const OFFLINE = /went offline before your battle could start/;
-const SEARCH_OVER = /no longer looking for a battle|server is restarting|will be restarting soon|Couldn't search/;
+const LATER = /server is restarting|will be restarting soon|under attack|limited to \d+ battles/;      // no games for now
+const SEARCH_OVER = /no longer looking for a battle|Couldn't search/;
+const REJECT_ECHO = /is not challenging you\. Maybe they cancelled before you rejected/;
+const NOT_FOUND = /^(?:The )?[Uu]ser "?(.*?)"? (?:was )?not found/;
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const unescape = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'")
 	.replace(/&amp;/g, '&');
@@ -62,14 +86,20 @@ function isLocal(url) {
 }
 
 class Ladder {
-	constructor(client, {format, maxGames, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000, settleMs = 1000} = {}) {
+	constructor(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000,
+		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000} = {}) {
 		this.format = toID(format);
 		if (!client.formats.includes(this.format)) throw new Error(`ladder: the bot does not play ${format}`);
-		if (!Number.isInteger(maxGames) || maxGames < 1) throw new Error('ladder: maxGames must be a whole number, 1 or more');
-		Object.assign(this, {client, maxGames, searchDelayMs, replyMs, ratingWaitMs, settleMs});
-		this.bo3 = this.format.endsWith('bo3');
-		this.state = 'off';       // off | idle | asked (search sent) | searching (confirmed) | playing | done
+		if (maxGames !== null && (!Number.isInteger(maxGames) || maxGames < 1)) {
+			throw new Error('ladder: maxGames must be a whole number, 1 or more, or null for no limit');
+		}
+		Object.assign(this, {client, maxGames, rated, searchDelayMs, replyMs, ratingWaitMs, settleMs, acceptWaitMs, restartWaitMs});
+		this.state = 'off';
 		this.unit = null;         // the open game or set
+		this.pending = null;      // {from, format}: a challenge held while the search is being cancelled
+		this.accepted = null;     // {from, format}: the challenge accepted last, until its game starts
+		this.cancelled = false;   // a cancel was sent for the running search, so its end is no surprise
+		this.fresh = true;        // nothing searched or accepted since the login: an open game is an earlier session's
 		this.count = 0;
 		this.stopping = false;
 		this.code = 0;
@@ -77,7 +107,15 @@ class Ladder {
 		this.listed = [];         // the games the server says this account has open
 		this.over = new Set();    // rooms of finished games and sets (the server may list them a moment longer)
 		this.timer = null;
-		this.waiting = false;     // an open game that is not this session's holds the next search back
+		this.waiting = false;     // an open game that is not this session's unit holds the next search back
+	}
+
+	_event(name, data) {
+		if (this.client.onEvent) this.client.onEvent(name, data);
+	}
+
+	_log(text) {
+		if (this.client.log) this.client.log(text);
 	}
 
 	// ---- between games ----------------------------------------------------------------------------------------
@@ -85,14 +123,14 @@ class Ladder {
 	/** `settings`: the account's settings, from the server's |updateuser| line. */
 	loggedIn(settings) {
 		if (this.state !== 'off') return;
-		if (!isLocal(this.client.url) && !isBotAccount(settings)) {
-			this.code = 1;
-			this.error = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
-				'choose to play a bot; no game was searched for (docs/play.md says how to register)';
-			return this._done();
+		let reason = this.rated ? null : 'challenges only was asked for';
+		if (this.rated && !isLocal(this.client.url) && !isBotAccount(settings)) {
+			this.rated = false;
+			reason = 'this account is not registered as a bot with Showdown, so it could be matched with people who did not ' +
+				'choose to play a bot (docs/play.md says how to register)';
 		}
-		this.state = 'idle';
-		this._in(this.settleMs, () => this._next());
+		this._event('mode', {rated: this.rated, reason});
+		this._again(this.settleMs);
 	}
 
 	_in(ms, fn) {
@@ -101,19 +139,57 @@ class Ladder {
 		this.timer = setTimeout(() => { this.timer = null; fn(); }, ms);
 	}
 
+	/** Idle, and on to the next game after `ms`. */
+	_again(ms) {
+		this.state = 'idle';
+		this.accepted = null;
+		this._in(ms, () => this._next());
+	}
+
+	_full() {
+		return this.maxGames !== null && this.count >= this.maxGames;
+	}
+
+	/** The rooms of unfinished games: the ones the server lists and the ones the client is playing. */
+	_open() {
+		const playing = [...this.client.games.values()].filter(g => !g.finished).map(g => g.room);
+		return [...new Set([...this.listed, ...playing])].filter(r => !this.over.has(r));
+	}
+
 	_next() {
 		if (this.state !== 'idle') return;
-		if (this.stopping || this.count >= this.maxGames) return this._done();
-		const open = this.listed.filter(r => !this.over.has(r));
-		if (open.length) {
-			this._in(this.replyMs, () => this._halt(`the account already has a game open: ${open.join(', ')}`));
-			this.waiting = true;
+		const open = this._open();
+		const playing = open.some(r => this.client.games.has(r));
+		if (this.stopping || this._full()) {
+			if (!playing) return this._done();
+		} else if (!open.length) {
+			if (this.rated) this._search();
 			return;
 		}
+		// a game beside the last unit: it is played to its end first. One that never shows itself ends the session
+		clearTimeout(this.timer);
+		if (!playing) this._in(this.replyMs, () => this._halt(`the account already has a game open: ${open.join(', ')}`));
+		this.waiting = true;
+	}
+
+	_search() {
 		this.state = 'asked';
-		this._in(this.replyMs, () => this._halt('the server did not answer the search'));
+		this.fresh = this.cancelled = false;
+		this._awaitAnswer();
 		this.client.uploadTeam(this.format, null);
 		this.client.send(`|/search ${this.format}`);
+	}
+
+	_awaitAnswer() {
+		this._in(this.replyMs, () => {
+			if (this.cancelled) this._again(this.settleMs);
+			else this._halt('the server did not answer the search');
+		});
+	}
+
+	_cancelSearch() {
+		this.cancelled = true;
+		this.client.send('|/cancelsearch');
 	}
 
 	updateSearch(json) {
@@ -121,43 +197,131 @@ class Ladder {
 		try { d = JSON.parse(json); } catch { return; }
 		this.listed = Object.keys(d.games || {});
 		if (this.state === 'done' || this.state === 'off') return;
-		if (this.unit) return this._watchUnit();
 		const on = (d.searching || []).length > 0;
-		if (on && this.state === 'asked') {
-			this.state = 'searching';
-			clearTimeout(this.timer);
-		}
 		if (on) {
-			// a search still running when none should be: the stop came before the server had started it, or it is
+			if (this.state === 'asked') {
+				this.state = 'searching';
+				if (this.pending) this._awaitCancel();
+				else {
+					clearTimeout(this.timer);
+					this._event('searching', {format: this.format});
+				}
+			}
+			// a search still running when none should be: the cancel came before the server had started it, or it is
 			// left over from an earlier connection
-			if (this.stopping || this.state === 'idle') this.client.send('|/cancelsearch');
-		} else if (this.state === 'searching') {
+			if (this.stopping || this.pending || this.state !== 'searching') this._cancelSearch();
+			if (this.unit) this._watchUnit();
+			return;
+		}
+		if (this.unit) return this._watchUnit();
+		if (this.pending) this._in(this.settleMs, () => this._takePending());
+		else if (this.state === 'searching') {
 			// cancelled, or matched: then the game follows
 			if (this.stopping) this._in(this.settleMs, () => this._done());
+			else if (this.cancelled) this._again(this.settleMs);
 			else this._in(this.replyMs, () => this._halt('the search ended without a game'));
 		} else if (this.state === 'idle' && this.waiting) {
 			this._in(this.settleMs, () => this._next());
 		}
 	}
 
-	/** The bot could not decide by itself, or misread the server: finish what is open, then no more rated games. */
+	// ---- challenges -------------------------------------------------------------------------------------------
+
+	challenge(from, format, body = '') {
+		const who = toID(from);
+		if (format === null) return this._withdrawn(who);
+		if ([this.pending, this.accepted].some(c => c && toID(c.from) === who && c.format === format)) return;   // said again
+		const c = {from, format};
+		if (!this.client.formats.includes(format)) return this._decline(c, 'a format it does not play');
+		if (body.includes('@@@')) return this._decline(c, 'custom rules');
+		if (this.stopping || this.state === 'done') return this._decline(c, 'stopping');
+		if (this.unit) return this._decline(c, 'in a game');
+		if (this.pending || this.state === 'accepting') return this._decline(c, 'another challenge came first');
+		if (this.state === 'asked' || this.state === 'searching') {
+			this.pending = c;
+			this._cancelSearch();
+			this._awaitCancel();
+			return;
+		}
+		if (this.state !== 'idle' || this._full() || this._open().length) return this._decline(c, 'in a game');
+		this._accept(c);
+	}
+
+	_decline(c, reason) {
+		this.client.stats.rejectedChallenges++;
+		this.client.send(`|/reject ${c.from}`);
+		this._event('challenge', {from: c.from, format: c.format, action: 'declined', reason});
+	}
+
+	_dropPending(reason) {
+		const c = this.pending;
+		this.pending = null;
+		if (c) this._decline(c, reason);
+	}
+
+	_awaitCancel() {
+		this._in(Math.min(this.replyMs, 10000), () => {
+			this._dropPending('still searching');
+			if (this.state === 'asked') this._awaitAnswer();
+		});
+	}
+
+	/** The search is over and no battle room came: the waiting challenge is next. */
+	_takePending() {
+		if (this._open().length) {       // the match was made first; its room follows
+			this._dropPending('in a game');
+			this.state = 'searching';
+			return this._in(this.replyMs, () => this._halt('the search ended without a game'));
+		}
+		const c = this.pending;
+		this.pending = null;
+		this._accept(c);
+	}
+
+	_accept(c) {
+		this.state = 'accepting';
+		this.accepted = c;
+		this.fresh = false;
+		this._event('challenge', {from: c.from, format: c.format, action: 'accepted', reason: null});
+		this.client.uploadTeam(c.format, c.from);
+		this.client.send(`|/accept ${c.from}`);
+		this._in(this.acceptWaitMs, () => this._again(this.searchDelayMs));
+	}
+
+	_withdrawn(who) {
+		if (this.pending && toID(this.pending.from) === who) {
+			this.pending = null;
+			this._again(this.settleMs);
+		} else if (this.accepted && toID(this.accepted.from) === who) {
+			// taken back, or accepted: the room of an accepted one comes right after this message
+			this._in(this.stopping ? this.settleMs : Math.max(this.settleMs, this.searchDelayMs), () => this._again(0));
+		}
+	}
+
+	// ---- trouble and the end ----------------------------------------------------------------------------------
+
+	popup(text) {
+		if (REJECT_ECHO.test(text)) return;
+		const searching = this.state === 'asked' || this.state === 'searching';
+		const missing = text.match(NOT_FOUND);
+		if (missing && (searching || (this.accepted && toID(missing[1]) !== toID(this.accepted.from)))) return;    // a /reject's
+		if (this.state === 'accepting') {
+			this._log(`the challenge of ${this.accepted.from} did not become a game: ${text}`);
+			this._again(this.stopping ? this.settleMs : LATER.test(text) ? this.restartWaitMs : this.searchDelayMs);
+		} else if (searching && (OFFLINE.test(text) || LATER.test(text))) {
+			if (this.pending) this._in(this.settleMs, () => this._takePending());
+			else this._again(this.stopping ? 0 : LATER.test(text) ? this.restartWaitMs : this.searchDelayMs);
+		} else if (this.state === 'asked' || (searching && SEARCH_OVER.test(text))) {
+			this._halt(`the server refused the search: ${text.replace(/\|\|/g, ' ').trim()}`, this.settleMs);
+		}
+	}
+
+	/** The bot could not decide by itself, or misread the server: finish what is open, then no more games. */
 	trouble(reason) {
 		if (this.state === 'done' || this.state === 'off') return;
 		this.code = 1;
 		this.error = this.error || reason;
-		const first = !this.stopping;
-		this.stopping = true;
-		if (first && !this.unit) this._cancel();
-	}
-
-	popup(text) {
-		if (this.state !== 'asked' && this.state !== 'searching') return;
-		if (OFFLINE.test(text)) {
-			this.state = 'idle';
-			this._in(this.stopping ? 0 : this.searchDelayMs, () => this._next());
-		} else if (this.state === 'asked' || SEARCH_OVER.test(text)) {
-			this._halt(`the server refused the search: ${text.replace(/\|\|/g, ' ').trim()}`, this.settleMs);
-		}
+		this.stop();
 	}
 
 	_halt(error, waitMs) {
@@ -170,12 +334,15 @@ class Ladder {
 	stop() {
 		if (this.stopping || this.state === 'done') return;
 		this.stopping = true;
-		if (!this.unit) this._cancel();
+		this._cancel();
 	}
 
 	_cancel(waitMs = Math.min(this.replyMs, 10000)) {
-		if (this.state !== 'asked' && this.state !== 'searching') return this._done();
-		this.client.send('|/cancelsearch');
+		this._dropPending('stopping');
+		if (this.unit || this.state === 'accepting') return;       // finished first; its end leads to _done
+		if (this.state === 'idle') return this._next();
+		if (this.state === 'off') return this._done();
+		this._cancelSearch();
 		// The server's answer ends the wait (updateSearch). A search it is still checking cannot be cancelled yet, and
 		// a match may have been made just before the cancel arrived: that game is played.
 		this._in(waitMs, () => this._done());
@@ -215,24 +382,34 @@ class Ladder {
 		if (this.unit) clearTimeout(this.unit.timer);
 	}
 
+	/** Is, or may the game about to start be, a Bo3 set? (It takes longer to finish.) */
+	openSet() {
+		const format = this.unit ? this.unit.format : this.accepted ? this.accepted.format : this.format;
+		return format.endsWith('bo3');
+	}
+
 	// ---- the open game or set ---------------------------------------------------------------------------------
 
-	_begin(room) {
-		const resumed = this.state === 'idle' || this.state === 'off';
+	_begin(format, room) {
+		this._dropPending('in a game');       // the search's match was made first
 		clearTimeout(this.timer);
 		this.timer = null;
 		this.state = 'playing';
-		this.unit = {room, games: [], ended: null, winner: null, tie: false, given: null, before: null, after: null,
-			timer: null, resumed};
+		this.accepted = null;
+		this.unit = {format, bo3: format.endsWith('bo3'), room, games: [], ended: null, winner: null, given: null,
+			before: null, after: null, timer: null, resumed: this.fresh, get kind() { return this.games.some(g => g.rated) ? 'rated' : 'challenge'; }};
+		this.fresh = false;
 	}
 
 	/** A new battle room. */
 	battle(game) {
 		if (this.state === 'done') return;
-		if (game.format === this.format && (this.bo3 || !this.unit)) {
-			if (!this.unit) this._begin(this.bo3 ? null : game.room);
+		const u = this.unit;
+		if (!u) {
+			this._begin(game.format, game.format.endsWith('bo3') ? null : game.room);
 			this.unit.games.push(game);
-		}
+		} else if (u.bo3 && game.format === u.format) u.games.push(game);
+		else this._log(`${game.room} started beside ${u.room}: it is played and saved, and counts for nothing here`);
 		// without the timer an opponent who walks away would hold the game open forever
 		this.client.sendRoom(game.room, '/timer on');
 	}
@@ -240,8 +417,13 @@ class Ladder {
 	/** Every line of a battle room. */
 	battleLine(game, line) {
 		const u = this.unit;
+		if (!game.announced && /^\|(?:clearpoke|teampreview|start|turn)(?:\||$)/.test(line)) {      // |rated| comes before these
+			game.announced = true;
+			this._event('battle', {room: game.room, kind: game.rated ? 'rated' : 'challenge', opponent: game.opponentName,
+				resumed: !!u && u.games.includes(game) && u.resumed});
+		}
 		if (!u || !u.games.includes(game)) return;
-		if (!this.bo3) u.given = notPlayedOut(line) || u.given;
+		if (!u.bo3) u.given = notPlayedOut(line) || u.given;
 		const r = parseRating(line);
 		if (r && toID(r.name) === toID(this.client.name)) {
 			u.before = r.before;
@@ -253,20 +435,25 @@ class Ladder {
 	battleEnded(game) {
 		this.over.add(game.room);
 		const u = this.unit;
-		if (!u || !u.games.includes(game)) return;
-		if (!this.bo3) this._ended(game.ended === 'tie' ? null : game.winner);
+		if (!u || !u.games.includes(game)) {
+			if (this.state === 'idle' && this.waiting) this._in(this.settleMs, () => this._next());
+			return;
+		}
+		if (!u.bo3) this._ended(game.ended === 'tie' ? null : game.winner);
 		else this._maybeClose();
 	}
 
 	/** Lines of the set's own room (Bo3). */
 	setRoom(room, lines) {
-		if (!this.bo3 || this.state === 'done' || !room.startsWith('game-bestof')) return;
-		if (this.over.has(room) || !room.includes(`-${this.format}-`)) return;
+		if (this.state === 'done' || !room.startsWith('game-bestof') || this.over.has(room)) return;
+		const format = this.client.formats.find(f => f.endsWith('bo3') && room.includes(`-${f}-`));
+		if (!format) return;
 		if (!this.unit) {
 			if (!lines[0] || !lines[0].startsWith('|init|')) return;
-			this._begin(room);
+			this._begin(format, room);
 		}
 		const u = this.unit;
+		if (!u.bo3 || (u.room && u.room !== room)) return;      // another set beside the open game
 		u.room = room;
 		for (const line of lines) {
 			u.given = notPlayedOut(line) || u.given;
@@ -282,13 +469,13 @@ class Ladder {
 		u.winner = winner;
 		u.ended = u.given || (winner === null ? 'tie' : 'win');
 		clearTimeout(u.timer);
-		u.timer = setTimeout(() => this._close(), this.ratingWaitMs);
+		u.timer = setTimeout(() => this._close(), this.ratingWaitMs);     // for the rating, or a set's last game
 		this._maybeClose();
 	}
 
 	_maybeClose() {
 		const u = this.unit;
-		if (u.ended && u.after !== null && u.games.every(g => g.finished)) this._close();
+		if (u.ended && (u.after !== null || u.kind === 'challenge') && u.games.every(g => g.finished)) this._close();
 	}
 
 	/** The server no longer lists the open game: its end follows at once, or something is wrong. */
@@ -309,8 +496,7 @@ class Ladder {
 	_close() {
 		this._write();
 		if (this.state === 'done') return;
-		this.state = 'idle';
-		this._in(this.stopping || this.count >= this.maxGames ? 0 : this.searchDelayMs, () => this._next());
+		this._again(this.stopping || this._full() ? 0 : this.searchDelayMs);
 	}
 
 	_write() {
@@ -318,22 +504,24 @@ class Ladder {
 		this.unit = null;
 		clearTimeout(u.timer);
 		this.count++;
-		if (u.room) this.over.add(u.room);
+		for (const r of [u.room, ...u.games.map(g => g.room)]) if (r) this.over.add(r);
 		const sheets = u.games.some(g => g.sheets === 'closed') ? 'closed' : u.games.some(g => g.sheets === 'open') ? 'open' : 'unknown';
-		const line = {t: Date.now(), format: this.format, set: this.bo3, room: u.room, rooms: u.games.map(g => g.room),
+		const line = {t: Date.now(), format: u.format, set: u.bo3, room: u.room, rooms: u.games.map(g => g.room),
 			opponent: (u.games.find(g => g.opponentName) || {}).opponentName || null, sheets,
 			off_training: sheets === 'closed', won: u.winner === null ? null : toID(u.winner) === toID(this.client.name),
-			ended: u.ended, rating_before: u.before, rating_after: u.after, resumed: u.resumed};
-		if (this.client.gamesDir) {
+			ended: u.ended, rating_before: u.before, rating_after: u.after, resumed: u.resumed,
+			model: this.client.model, model_sha: this.client.modelSha};
+		if (u.kind === 'rated' && this.client.gamesDir) {
 			try {
 				fs.appendFileSync(path.join(this.client.gamesDir, 'ladder.jsonl'), JSON.stringify(line) + '\n');
-			} catch (e) {      // no more rated games when they cannot be written down
+			} catch (e) {      // no more games when they cannot be written down
 				this.code = 1;
 				this.error = this.error || `cannot write ladder.jsonl: ${e.message}`;
 				this.stopping = true;
 			}
 		}
-		if (this.client.onLadderGame) this.client.onLadderGame(line);
+		if (u.kind === 'rated' && this.client.onLadderGame) this.client.onLadderGame(line);
+		if (this.client.onUnit) this.client.onUnit({kind: u.kind, ...line});
 	}
 }
 

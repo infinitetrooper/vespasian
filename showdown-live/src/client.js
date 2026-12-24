@@ -7,13 +7,15 @@
 //
 //   new BotClient({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
 //                  warn = true, gamesDir = null, formats = [...two ids...], sheetWaitMs = 60000, log = null,
-//                  ladder = null})
+//                  ladder = null, model = null, modelSha = null})
 //     brain: async ({head, block}) -> {i, value, chat}          (see tcpBrain below for the real one)
 //     pipelineFactory({team, rules}) -> object with feed(lines), setRules(r), decide(request, {refused}) -> {kind,
 //         legal: [{choice}], n, block, facts, obs4, opts4, ...}, stats        (engine/src/bot/pipeline.js BotPlayer)
 //     teams: a packed team, or a function ({format, opponent}) -> packed team | {team, meta}
-//     ladder: {format, maxGames, searchDelayMs}: rated ladder games instead of challenges (ladder.js); .ladder is
-//         then the Ladder, and .onLadderGame(line) / .onLadderEnd({code, error, games}) are called
+//     ladder: {format, maxGames, rated, ...}: rated games and challenges, one game at a time (ladder.js); .ladder is
+//         then the Ladder, and .onEvent, .onUnit, .onLadderGame and .onLadderEnd are called. Without it every challenge
+//         in the two formats is accepted at once
+//     model, modelSha: the model's label and weights hash, written with every game
 //   .connect() -> Promise (logged in)      .close()     .handle(text) one server message (tests call it directly)
 //   .send(text)      overridable; the real one writes to the websocket
 //   .stats -> {games, errors, invalid, refusedUnavailable, timeouts, chatLines, sheetsDenied, sheetsNoAnswer,
@@ -26,8 +28,8 @@
 // right after them. The client accepts either order: a request is answered once log lines that belong to the
 // position (anything but room set-up, chat and html lines) have arrived since the last answer.
 // Game folder (reading 8): <gamesDir>/<room>/ battle.log, decisions.jsonl, sent.jsonl, result.json, team.txt (the
-// brain adds odds.jsonl); <gamesDir>/results.jsonl gets one line per counted game; <gamesDir>/messages.jsonl every
-// message the bot sent.
+// brain adds odds.jsonl); a game taken up again after a new login gets <room>-r2, -r3, ...; <gamesDir>/results.jsonl
+// gets one line per counted game; <gamesDir>/messages.jsonl every message the bot sent.
 
 const fs = require('node:fs');
 const net = require('node:net');
@@ -64,6 +66,11 @@ function parseMessage(text) {
 	return {room: '', lines: text.split('\n')};
 }
 
+/** An error the caller must not try again: the account itself was turned down. */
+function refused(message) {
+	return Object.assign(new Error(message), {refused: true});
+}
+
 function sha256(buf) {
 	return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -91,6 +98,7 @@ class Game {
 	constructor(room, format, team) {
 		this.room = room;
 		this.id = room;               // its name for the brain and the saved files, kept if the server renames the room
+		this.rated = false;           // the server said |rated|
 		this.format = format;
 		this.team = team;
 		this.side = null;
@@ -134,7 +142,7 @@ class Game {
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
 		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false,
-		ladder = null}) {
+		ladder = null, model = null, modelSha = null}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -149,6 +157,8 @@ class BotClient {
 		this.sheetWaitMs = sheetWaitMs;
 		this.log = log;
 		this.recordInputs = !!recordInputs;   // development: the full model inputs of each decision, for 8.4a's report
+		this.model = model;
+		this.modelSha = modelSha;
 		this.ws = null;
 		this.games = new Map();
 		this.lastTeam = null;
@@ -244,7 +254,7 @@ class BotClient {
 			}
 			case 'nametaken':
 				this.loginError = parts.slice(3).join('|');
-				if (this._readyReject) this._readyReject(new Error(`login refused: ${this.loginError}`));
+				if (this._readyReject) this._readyReject(refused(`login refused: ${this.loginError}`));
 				break;
 			case 'pm':
 				this._pm(parts[2], parts[3], parts.slice(4).join('|'));
@@ -278,21 +288,25 @@ class BotClient {
 	/** The login server's signed assertion for the challenge string. The password goes only into this one request. */
 	async _assertion(challstr) {
 		const body = new URLSearchParams({act: 'login', name: this.name, pass: this.password, challstr});
+		this.password = null;                 // one login, one use
 		const res = await fetch(this.loginServer, {method: 'POST', body});
 		const text = await res.text();
 		const json = JSON.parse(text.startsWith(']') ? text.slice(1) : text);
 		const a = json.assertion;
-		if (!a || a.startsWith(';')) throw new Error('the login server refused the login');
+		if (!a || a.startsWith(';')) throw refused(`the login server refused the login${a && a[1] === ';' ? `: ${a.slice(2)}` : ' (is the password right?)'}`);
 		return a;
 	}
 
 	_pm(from, to, body) {
 		const sender = from.replace(/^[^A-Za-z0-9]+/, '');
 		const receiver = to.replace(/^[^A-Za-z0-9]+/, '');
+		// a challenge taken off the list (withdrawn, or accepted) may be said in either direction
+		if (this.ladder && body.trim() === '/challenge') return this.ladder.challenge(toID(sender) === toID(this.name) ? receiver : sender, null);
 		if (toID(receiver) !== toID(this.name) || toID(sender) === toID(this.name)) return;
 		if (!body.startsWith('/challenge ')) return;
 		const format = toID(body.slice('/challenge '.length).split('|')[0]);
-		if (this.ladder || !this.formats.includes(format) || body.includes('@@@')) {
+		if (this.ladder) return this.ladder.challenge(sender, format, body);
+		if (!this.formats.includes(format) || body.includes('@@@')) {
 			this.stats.rejectedChallenges++;
 			this.send(`|/reject ${sender}`);
 			return;
@@ -385,7 +399,8 @@ class BotClient {
 		this.stats.games++;
 		game.pipeline = this.pipelineFactory({team, rules: 'open'});
 		if (this.gamesDir) {
-			game.dir = path.join(this.gamesDir, room);
+			for (let n = 2; fs.existsSync(path.join(this.gamesDir, game.id, 'battle.log')); n++) game.id = `${room}-r${n}`;
+			game.dir = path.join(this.gamesDir, game.id);
 			fs.mkdirSync(game.dir, {recursive: true});
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
@@ -397,6 +412,7 @@ class BotClient {
 	/** Lines that change what the client itself must do (sides, sheets, end of game). */
 	_observe(game, line, type) {
 		const parts = line.split('|');
+		if (type === 'rated') game.rated = true;
 		if (this.ladder) this.ladder.battleLine(game, line);
 		if (CHAT.has(type)) return;           // a player can type any of the sentences read below
 		if (/rejected open team sheets/.test(line)) this._sheetsResolved(game, 'closed', 'denied');
@@ -645,7 +661,8 @@ class BotClient {
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 			ended, sheets: closed ? 'closed' : 'open', off_training: closed, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
-			opponent: game.opponentName, team: game.team ? String(game.team) : null};
+			opponent: game.opponentName, team: game.team ? String(game.team) : null, rated: game.rated, model: this.model,
+			model_sha: this.modelSha};
 		game.result = result;
 		if (game.dir) {
 			fs.writeFileSync(path.join(game.dir, 'result.json'), JSON.stringify(result, null, 1) + '\n');
@@ -654,7 +671,8 @@ class BotClient {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
 					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
-						off_training: closed, t: Date.now()}) + '\n');
+						off_training: closed, rated: game.rated, folder: game.id, model: this.model, model_sha: this.modelSha,
+						t: Date.now()}) + '\n');
 			}
 		}
 		if (this.onGameEnd) this.onGameEnd(result);

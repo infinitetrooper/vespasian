@@ -1,10 +1,11 @@
 'use strict';
-// Rated ladder games, against a scripted fake server inside the test (written before the code; phase 10, part D).
-// The real (local) server runs in test_ladder10.py.
+// Rated games and challenges in one session, one game at a time, against a scripted fake server inside the test
+// (written before the code). The real (local) server runs in test_ladder10.py.
 //
-//   new BotClient({..., ladder: {format, maxGames, searchDelayMs}})     showdown-live/src/ladder.js
+//   new BotClient({..., ladder: {format, maxGames, rated, searchDelayMs}})     showdown-live/src/ladder.js
 //     .ladder.stop() first stop signal      .ladder.force(reason) second one, or the grace time is over
 //     .ladder.dropped() the connection is gone      .onLadderGame(line)      .onLadderEnd({code, error, games})
+//     .onUnit(unit) every finished game or set, challenges too      .onEvent(name, data) mode, searching, challenge, battle
 //   parseRating(line) -> {name, before, after} | null
 //   checkTeam(packed, format) -> [problem, ...]      showdown-live/src/team.js
 
@@ -32,13 +33,15 @@ function setup(t, ladder = {}, extra = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p10ladder-'));
 	t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
 	const sent = [];
-	const ends = [];
+	const ends = [], units = [], events = [];
 	const format = ladder.format || BO1;
 	const c = new BotClient({url: 'ws://127.0.0.1:1/showdown/websocket', name: 'Vespasian', brain: async () => ({i: 0}),
 		pipelineFactory: () => fakePipeline(), teams: () => 'packedteam', gamesDir: dir, sheetWaitMs: 50,
 		ladder: {format, maxGames: 2, searchDelayMs: 0, settleMs: 5, replyMs: 60, ratingWaitMs: 40, ...ladder}, ...extra});
 	c.send = x => sent.push(x);
 	c.onLadderEnd = e => ends.push(e);
+	c.onUnit = u => units.push(u);
+	c.onEvent = (event, data) => events.push({event, ...data});
 	t.after(() => c.close());
 	const srv = {
 		login: () => c.handle('|updateuser| Vespasian|1|1|{}'),
@@ -47,8 +50,12 @@ function setup(t, ladder = {}, extra = {}) {
 		start: (room, opp = 'foe') => {
 			srv.update([], []);
 			srv.update([], [room]);
-			c.handle(`>${room}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|${opp}|1|\n|rated|Rated battle`);
+			c.handle(`>${room}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|${opp}|1|\n|rated|\n|clearpoke`);
 		},
+		friendly: (room, opp = 'someone') => c.handle(`>${room}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|${opp}|1|\n|clearpoke`),
+		challenge: (from, format = BO1) => c.handle(`|pm| ${from}| Vespasian|/challenge ${format}|${format}|||`),
+		withdraw: from => c.handle(`|pm| ${from}| Vespasian|/challenge`),
+		taken: from => c.handle(`|pm| Vespasian| ${from}|/challenge`),       // what the server says to both at an accept
 		rating: (room, before, after, name = 'Vespasian') => c.handle(`>${room}\n|raw|${name}'s rating: ${before} &rarr; <strong>${after}</strong><br />(${after >= before ? '+' : ''}${after - before} for x)`),
 		win: (room, who, note = '') => { srv.update([], []); c.handle(`>${room}\n${note}|\n|win|${who}`); },
 	};
@@ -57,7 +64,9 @@ function setup(t, ladder = {}, extra = {}) {
 		return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').map(x => JSON.parse(x)) : [];
 	};
 	const searches = () => sent.filter(x => x.startsWith('|/search'));
-	return {c, sent, ends, srv, lines, searches, dir, room: n => `battle-${format}-${n}`};
+	const accepts = () => sent.filter(x => x.startsWith('|/accept'));
+	const rejects = () => sent.filter(x => x.startsWith('|/reject'));
+	return {c, sent, ends, units, events, srv, lines, searches, accepts, rejects, dir, room: n => `battle-${format}-${n}`};
 }
 
 test('searches once logged in, team first; exactly N games, never two at once; the lines carry the ratings', async t => {
@@ -96,14 +105,6 @@ test('searches once logged in, team first; exactly N games, never two at once; t
 	assert.deepEqual(got[0].rooms, [room(1)]);
 });
 
-test('challenges are declined while laddering, in every format', async t => {
-	const {c, srv, sent} = setup(t);
-	srv.login();
-	c.handle(`|pm| someone| Vespasian|/challenge ${BO1}|${BO1}|||`);
-	assert.ok(sent.includes('|/reject someone'));
-	assert.ok(!sent.some(x => x.startsWith('|/accept')));
-});
-
 test('a popup that refuses the search stops the session with the reason and no second search', async t => {
 	const {c, srv, ends, searches} = setup(t);
 	srv.login();
@@ -116,8 +117,8 @@ test('a popup that refuses the search stops the session with the reason and no s
 	assert.match(ends[0].error, /Koraidon is banned/);
 });
 
-test('a popup during a game, or once the search is running, is not a refusal; the server restarting is', async t => {
-	const {c, srv, ends, room} = setup(t);
+test('a popup during a game, or once the search is running, is not a refusal; a restarting server is asked again later', async t => {
+	const {c, srv, ends, searches, room} = setup(t, {restartWaitMs: 60});
 	srv.login();
 	await wait();
 	srv.update([BO1], []);
@@ -133,9 +134,12 @@ test('a popup during a game, or once the search is running, is not a refusal; th
 	await wait();
 	srv.update([BO1], []);
 	c.handle('|popup|The server is restarting. Battles will be available again in a few minutes.');
+	srv.update([], []);
+	await wait(30);
+	assert.equal(searches().length, 2, 'asked again at once');
 	await wait(60);
-	assert.equal(ends.length, 1);
-	assert.equal(ends[0].code, 1);
+	assert.equal(searches().length, 3);
+	assert.deepEqual(ends, []);
 });
 
 test('an opponent who went offline before the start only means one more search', async t => {
@@ -171,7 +175,7 @@ test('Bo3: the set is the unit, however many games it has; the set\'s rating com
 	srv.update([], [set]);
 	c.handle(`>${set}\n|init|chat\n|title|x`);
 	for (const [n, who] of [[2, 'Vespasian'], [3, 'foe'], [4, 'Vespasian']]) {
-		c.handle(`>${room(n)}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|foe|1|\n|rated|Rated battle\n|showteam|p2|x`);
+		c.handle(`>${room(n)}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|foe|1|\n|rated|\n|showteam|p2|x`);
 		if (n === 4) c.handle(`>${set}\n|win|Vespasian`);
 		c.handle(`>${room(n)}\n|\n|win|${who}`);
 		if (n < 4) c.handle(`>${set}\n|c|~|/uhtml controls,Are you ready for game ${n}?<button name="send" value="/msgroom ${set},/confirmready">x</button>`);
@@ -211,7 +215,7 @@ test('a set given up between its games', async t => {
 	srv.login();
 	await wait();
 	c.handle(`>${set}\n|init|chat`);
-	c.handle(`>${room(2)}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|foe|1|\n|win|foe`);
+	c.handle(`>${room(2)}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|foe|1|\n|rated|\n|win|foe`);
 	c.handle(`>${set}\n||foe forfeited the series.\n|win|Vespasian`);
 	srv.rating(room(2), 1000, 1040);
 	await wait();
@@ -389,11 +393,12 @@ test('without the ladder option nothing about the messages changes', async t => 
 	assert.ok(!fs.existsSync(path.join(dir, 'ladder.jsonl')));
 });
 
-test('the ladder option is refused without a format the bot plays or a number of games', () => {
+test('the ladder option is refused without a format the bot plays, and with a number of games that is none', () => {
 	const {BotClient} = require('../src/client');
-	for (const ladder of [{format: 'gen9ou', maxGames: 1}, {format: BO1}, {format: BO1, maxGames: 0}, {format: BO1, maxGames: 1.5}]) {
+	for (const ladder of [{format: 'gen9ou', maxGames: 1}, {maxGames: 1}, {format: BO1, maxGames: 0}, {format: BO1, maxGames: 1.5}, {format: BO1, maxGames: -1}]) {
 		assert.throws(() => new BotClient({url: 'x', name: 'V', ladder}), /ladder/);
 	}
+	assert.equal(new BotClient({url: 'x', name: 'V', ladder: {format: BO1}}).ladder.maxGames, null);      // no limit
 });
 
 test('checkTeam: the pinned validator\'s own words, per format', () => {
@@ -489,23 +494,381 @@ test('first stop as a match is made: the bot waits for the server, not for a sec
 	assert.deepEqual(ends, [{code: 0, error: null, games: 1}]);
 });
 
-test('rated games only from an account Showdown knows as a bot; anything else never searches', async t => {
+test('rated games only from an account Showdown knows as a bot; any other plays challenges only and says so', async t => {
 	const login = settings => `|updateuser| Vespasian|1|1|${settings}`;
 	const real = {url: 'wss://sim3.psim.us/showdown/websocket'};         // only a name here: nothing connects
 	for (const settings of ['{"allowLadderBots":false}', '{}', 'not json', '{"allowLadderBots":"yes"}']) {
-		const {c, sent, ends} = setup(t, {}, real);
+		const {c, sent, ends, events, srv, searches, accepts} = setup(t, {}, real);
 		c.handle(login(settings));
 		await wait();
 		assert.deepEqual(sent, [], settings);
-		assert.equal(ends.length, 1);
-		assert.equal(ends[0].code, 1);
-		assert.match(ends[0].error, /not registered as a bot/);
+		assert.deepEqual(events.map(x => [x.event, x.rated]), [['mode', false]]);
+		assert.match(events[0].reason, /not registered as a bot/);
 		c.handle(login('{"allowLadderBots":true}'));
 		await wait();
-		assert.deepEqual(sent, [], 'searched after the refusal');
+		assert.deepEqual(sent, [], 'searched after all: the first login decides');
+		srv.challenge('someone');
+		assert.deepEqual(accepts(), ['|/accept someone']);
+		assert.equal(searches().length, 0);
+		assert.deepEqual(ends, []);
 	}
-	const {c, searches} = setup(t, {}, real);
+	const {c, searches, events} = setup(t, {}, real);
 	c.handle(login('{"allowLadderBots":true}'));
 	await wait();
 	assert.equal(searches().length, 1);
+	assert.deepEqual(events[0], {event: 'mode', rated: true, reason: null});
+});
+
+// ---- challenges beside the rated search -----------------------------------------------------------------------
+
+test('challenges only: never a search; a challenge is played, written as one and not in the ladder file', async t => {
+	const {c, srv, sent, events, units, lines, searches, ends, room, dir} = setup(t, {rated: false});
+	srv.login();
+	await wait(80);
+	assert.deepEqual(sent, []);
+	assert.equal(events[0].rated, false);
+	srv.challenge('someone');
+	assert.deepEqual(sent, ['|/utm packedteam', '|/accept someone']);
+	srv.taken('someone');
+	srv.update([], [room(1)]);
+	srv.friendly(room(1));
+	srv.win(room(1), 'Vespasian');
+	await wait();
+	assert.deepEqual(units.map(u => [u.kind, u.format, u.room, u.won, u.ended, u.opponent, u.resumed]),
+		[['challenge', BO1, room(1), true, 'win', 'someone', false]]);
+	assert.deepEqual(lines(), []);
+	const saved = JSON.parse(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8'));
+	assert.equal(saved.rated, false);
+	assert.deepEqual(events.filter(x => x.event === 'battle'), [{event: 'battle', room: room(1), kind: 'challenge', opponent: 'someone', resumed: false}]);
+	srv.challenge('other', BO3);
+	assert.ok(sent.includes('|/accept other'), 'the next one is taken too');
+	assert.equal(searches().length, 0);
+	assert.deepEqual(ends, []);
+	c.ladder.stop();
+	await wait(30);
+});
+
+test('a challenge between two searches is taken at once; the search follows after the game', async t => {
+	const {srv, sent, searches, accepts, room} = setup(t, {searchDelayMs: 30, maxGames: null});
+	srv.login();
+	srv.challenge('someone');
+	assert.deepEqual(sent, ['|/utm packedteam', '|/accept someone']);
+	srv.friendly(room(1));
+	await wait(60);
+	assert.equal(searches().length, 0, 'searched during the challenge game');
+	srv.win(room(1), 'someone');
+	await wait(15);
+	assert.equal(searches().length, 0, 'no pause after the game');
+	await wait(40);
+	assert.equal(searches().length, 1);
+	assert.equal(accepts().length, 1);
+});
+
+test('a challenge during the search: the search is cancelled first, then the challenge is accepted', async t => {
+	for (const confirmed of [true, false]) {
+		const {c, srv, sent, accepts, searches, room} = setup(t, {settleMs: 20, replyMs: 300});
+		srv.login();
+		await wait(35);
+		if (confirmed) srv.update([BO1], []);
+		srv.challenge('someone', BO3);                        // the queue is Bo1; both formats are played
+		assert.equal(sent.at(-1), '|/cancelsearch');
+		srv.update([], []);
+		assert.deepEqual(accepts(), [], 'accepted before a match could show itself');
+		await wait(40);
+		assert.deepEqual(sent.slice(-2), ['|/utm packedteam', '|/accept someone']);
+		srv.taken('someone');
+		c.handle(`>game-bestof3-${BO3}-9\n|init|chat`);
+		c.handle(`>battle-${BO3}-10\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|someone|1|\n|clearpoke`);
+		await wait(60);
+		assert.equal(searches().length, 1);
+		assert.equal(c.ladder.unit.kind, 'challenge');
+		assert.equal(c.ladder.unit.room, `game-bestof3-${BO3}-9`);
+		void room;
+	}
+});
+
+test('the race: a match made just before the cancel is played and the challenge turned down', async t => {
+	const {srv, accepts, rejects, units, room} = setup(t, {settleMs: 20, replyMs: 300});
+	srv.login();
+	await wait(35);
+	srv.update([BO1], []);
+	srv.challenge('someone');
+	srv.start(room(1));
+	assert.deepEqual(rejects(), ['|/reject someone']);
+	await wait(50);
+	assert.deepEqual(accepts(), []);
+	srv.win(room(1), 'foe');
+	srv.rating(room(1), 1000, 990);
+	await wait();
+	assert.deepEqual(units.map(u => [u.kind, u.rating_after]), [['rated', 990]]);
+});
+
+test('the race: the server lists the match before its room: the challenge waits no longer and is turned down', async t => {
+	const {srv, accepts, rejects, room, units} = setup(t, {settleMs: 15, replyMs: 300});
+	srv.login();
+	await wait(30);
+	srv.update([BO1], []);
+	srv.challenge('someone');
+	srv.update([], [room(1)]);
+	await wait(40);
+	assert.deepEqual([accepts(), rejects()], [[], ['|/reject someone']]);
+	srv.start(room(1));
+	srv.win(room(1), 'foe');
+	srv.rating(room(1), 1000, 990);
+	await wait();
+	assert.equal(units.length, 1);
+});
+
+test('the race: a search the server was still checking starts after the cancel: it is cancelled again', async t => {
+	const {srv, sent, accepts} = setup(t, {settleMs: 20, replyMs: 300});
+	srv.login();
+	await wait(35);
+	srv.challenge('someone');
+	srv.update([], []);                            // nothing to cancel yet
+	await wait(5);
+	srv.update([BO1], []);
+	assert.equal(sent.filter(x => x === '|/cancelsearch').length, 2);
+	await wait(40);
+	assert.deepEqual(accepts(), [], 'accepted with a search running');
+	srv.update([], []);
+	await wait(40);
+	assert.deepEqual(accepts(), ['|/accept someone']);
+	srv.update([BO1], []);                         // and never one beside an accepted challenge
+	assert.equal(sent.filter(x => x === '|/cancelsearch').length, 3);
+});
+
+test('a cancel the server does not answer: the challenge is turned down and the search goes on', async t => {
+	const {srv, rejects, accepts, ends, searches, room} = setup(t, {replyMs: 60});
+	srv.login();
+	await wait();
+	srv.update([BO1], []);
+	srv.challenge('someone');
+	await wait(90);
+	assert.deepEqual([rejects(), accepts(), ends], [['|/reject someone'], [], []]);
+	srv.update([], []);                            // the late answer: the search is over, so there is a new one
+	await wait(30);
+	assert.equal(searches().length, 2);
+	assert.deepEqual(ends, []);
+	srv.update([BO1], []);
+	srv.start(room(1));
+});
+
+test('a challenge taken back while the search is being cancelled: a new search', async t => {
+	const {srv, accepts, searches, ends} = setup(t, {replyMs: 300});
+	srv.login();
+	await wait();
+	srv.update([BO1], []);
+	srv.challenge('someone');
+	srv.withdraw('someone');
+	srv.update([], []);
+	await wait(40);
+	assert.deepEqual(accepts(), []);
+	assert.equal(searches().length, 2);
+	assert.deepEqual(ends, []);
+});
+
+test('an accepted challenge that never becomes a game: a popup, or no room in time; then the search', async t => {
+	for (const how of ['popup', 'withdrawn', 'silence']) {
+		const {c, srv, searches, accepts, ends, units} = setup(t, {acceptWaitMs: 40, searchDelayMs: 20});
+		srv.login();
+		srv.challenge('someone');
+		if (how === 'popup') c.handle('|popup|someone is not challenging you. Maybe they cancelled before you accepted?');
+		if (how === 'withdrawn') srv.withdraw('someone');
+		if (how !== 'silence') { await wait(30); assert.equal(searches().length, 1, how); }
+		await wait(80);
+		assert.equal(searches().length, 1, how);
+		assert.equal(accepts().length, 1);
+		assert.deepEqual([ends, units], [[], []]);
+	}
+});
+
+test('the room of an accepted challenge comes after the word that it was taken: no search in between', async t => {
+	const {srv, searches, room, units} = setup(t, {searchDelayMs: 40, settleMs: 5});
+	srv.login();
+	srv.challenge('someone');
+	srv.taken('someone');
+	await wait(20);
+	srv.friendly(room(1));
+	await wait(60);
+	assert.equal(searches().length, 0);
+	srv.win(room(1), 'Vespasian');
+	await wait();
+	assert.equal(units.length, 1);
+});
+
+test('answers to a /reject are no refusal of the search, nor of the challenge being taken', async t => {
+	const {c, srv, ends, searches, accepts, room} = setup(t, {replyMs: 300, searchDelayMs: 10});
+	srv.login();
+	await wait();
+	c.handle('|popup|x is not challenging you. Maybe they cancelled before you rejected?');
+	c.handle('|popup|User "x" not found.');
+	assert.deepEqual(ends, []);
+	srv.update([BO1], []);
+	srv.challenge('someone');
+	srv.update([], []);
+	await wait();
+	assert.equal(accepts().length, 1);
+	c.handle('|popup|x is not challenging you. Maybe they cancelled before you rejected?');
+	c.handle('|popup|User "x" not found.');
+	await wait(40);
+	assert.equal(searches().length, 1, 'took it for the end of the accepted challenge');
+	srv.friendly(room(1));
+});
+
+test('turned down at once: in a game, a second challenger, another format, custom rules, while stopping', async t => {
+	const {c, srv, rejects, accepts, events, sent, room} = setup(t, {settleMs: 20, replyMs: 300});
+	srv.login();
+	await wait(35);
+	srv.update([BO1], []);
+	srv.challenge('a', 'gen9ou');
+	c.handle(`|pm| b| Vespasian|/challenge ${BO1}@@@Item Clause = 2|${BO1}|||`);
+	assert.ok(!sent.includes('|/cancelsearch'));
+	srv.challenge('first');
+	srv.challenge('first');                       // the server may say it again
+	srv.challenge('second');
+	assert.deepEqual(rejects(), ['|/reject a', '|/reject b', '|/reject second']);
+	srv.update([], []);
+	await wait(35);
+	srv.challenge('third');
+	srv.friendly(room(1), 'first');
+	srv.challenge('fourth');
+	assert.deepEqual(accepts(), ['|/accept first']);
+	assert.deepEqual(rejects().slice(3), ['|/reject third', '|/reject fourth']);
+	c.ladder.stop();
+	srv.challenge('fifth');
+	assert.equal(rejects().at(-1), '|/reject fifth');
+	const said = events.filter(x => x.event === 'challenge').map(x => [x.from, x.action]);
+	assert.deepEqual(said, [['a', 'declined'], ['b', 'declined'], ['second', 'declined'], ['first', 'accepted'],
+		['third', 'declined'], ['fourth', 'declined'], ['fifth', 'declined']]);
+	assert.ok(events.filter(x => x.action === 'declined').every(x => x.reason));
+});
+
+test('a stop with a challenge waiting or being accepted: the first is turned down, the second is played', async t => {
+	{
+		const {c, srv, rejects, accepts, ends} = setup(t, {settleMs: 10, replyMs: 200});
+		srv.login();
+		await wait(25);
+		srv.update([BO1], []);
+		srv.challenge('someone');
+		c.ladder.stop();
+		assert.deepEqual(rejects(), ['|/reject someone']);
+		srv.update([], []);
+		await wait(40);
+		assert.deepEqual(accepts(), []);
+		assert.deepEqual(ends, [{code: 0, error: null, games: 0}]);
+	}
+	const {c, srv, ends, units, room} = setup(t, {settleMs: 10});
+	srv.login();
+	srv.challenge('someone');
+	c.ladder.stop();
+	await wait(20);
+	assert.deepEqual(ends, [], 'left a game that was about to start');
+	srv.friendly(room(1));
+	srv.win(room(1), 'someone');
+	await wait();
+	assert.equal(units.length, 1);
+	assert.deepEqual(ends, [{code: 0, error: null, games: 1}]);
+});
+
+test('games of both kinds count towards the number of games', async t => {
+	const {srv, ends, room, units, rejects} = setup(t, {maxGames: 2});
+	srv.login();
+	srv.challenge('someone');
+	srv.friendly(room(1));
+	srv.win(room(1), 'someone');
+	await wait();
+	srv.update([BO1], []);
+	srv.start(room(2));
+	srv.win(room(2), 'foe');
+	srv.challenge('late');
+	srv.rating(room(2), 1000, 990);
+	await wait();
+	assert.deepEqual(units.map(u => u.kind), ['challenge', 'rated']);
+	assert.deepEqual(rejects(), ['|/reject late']);
+	assert.deepEqual(ends, [{code: 0, error: null, games: 2}]);
+});
+
+test('no number of games: it goes on until it is stopped', async t => {
+	const {srv, ends, searches, room} = setup(t, {maxGames: null});
+	srv.login();
+	for (let n = 1; n <= 4; n++) {
+		await wait();
+		srv.update([BO1], []);
+		srv.start(room(n));
+		srv.win(room(n), 'foe');
+		srv.rating(room(n), 1000, 990);
+	}
+	await wait();
+	assert.equal(searches().length, 5);
+	assert.deepEqual(ends, []);
+});
+
+test('a Bo3 challenge while the queue is Bo1: the set is the unit and is written once', async t => {
+	const {c, srv, units, lines, searches} = setup(t);
+	const set = `game-bestof3-${BO3}-1`;
+	srv.login();
+	srv.challenge('someone', BO3);
+	c.handle(`>${set}\n|init|chat`);
+	for (const n of [2, 3]) {
+		c.handle(`>battle-${BO3}-${n}\n|init|battle\n|player|p1|Vespasian|1|\n|player|p2|someone|1|\n|clearpoke`);
+		if (n === 3) c.handle(`>${set}\n|win|someone`);
+		assert.equal(units.length, 0);
+		c.handle(`>battle-${BO3}-${n}\n|\n|win|someone`);
+	}
+	await wait();
+	assert.deepEqual(units.map(u => [u.kind, u.set, u.room, u.rooms.length, u.won]), [['challenge', true, set, 2, false]]);
+	assert.deepEqual(lines(), []);
+	assert.equal(searches().length, 1);
+});
+
+test('a second battle beside an open one is played and saved but not counted, and nothing is searched until it is over', async t => {
+	const {c, srv, units, searches, room, dir} = setup(t, {maxGames: null});
+	srv.login();
+	srv.challenge('someone');
+	srv.friendly(room(1));
+	srv.friendly(room(2), 'other');
+	srv.win(room(1), 'someone');
+	srv.update([], [room(2)]);
+	await wait(150);
+	assert.equal(searches().length, 0, 'searched beside an open battle');
+	assert.equal(units.length, 1);
+	c.handle(`>${room(2)}\n|\n|win|other`);
+	srv.update([], []);
+	await wait(30);
+	assert.ok(fs.existsSync(path.join(dir, room(2), 'result.json')));
+	assert.equal(units.length, 1);
+	assert.equal(searches().length, 1);
+});
+
+test('each saved game says whether it was rated and which model played', async t => {
+	const {srv, dir, lines, units, room} = setup(t, {maxGames: 1}, {model: 'V6', modelSha: 'a1b2c3d4e5f6'});
+	srv.login();
+	await wait();
+	srv.start(room(1));
+	srv.win(room(1), 'Vespasian');
+	srv.rating(room(1), 1000, 1040);
+	await wait();
+	const one = JSON.parse(fs.readFileSync(path.join(dir, room(1), 'result.json'), 'utf8'));
+	const line = JSON.parse(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8'));
+	for (const x of [one, line]) assert.deepEqual([x.rated, x.model, x.model_sha], [true, 'V6', 'a1b2c3d4e5f6']);
+	assert.deepEqual([lines()[0].model, lines()[0].model_sha], ['V6', 'a1b2c3d4e5f6']);
+	assert.equal(units[0].model, 'V6');
+});
+
+test('a game taken up again after a new login gets a folder of its own; the first one stays as it was', async t => {
+	const {c, srv, dir, room} = setup(t);
+	const old = path.join(dir, room(7));
+	fs.mkdirSync(old, {recursive: true});
+	fs.writeFileSync(path.join(old, 'battle.log'), 'first part\n');
+	srv.login();
+	srv.start(room(7));
+	const game = c.games.get(room(7));
+	assert.equal(game.id, `${room(7)}-r2`);
+	assert.equal(path.basename(game.dir), game.id);
+	assert.equal(fs.readFileSync(path.join(old, 'battle.log'), 'utf8'), 'first part\n');
+	assert.deepEqual(fs.readdirSync(old), ['battle.log']);
+	srv.win(room(7), 'foe');
+	await wait();
+	const line = JSON.parse(fs.readFileSync(path.join(dir, 'results.jsonl'), 'utf8'));
+	assert.deepEqual([line.room, line.folder], [room(7), `${room(7)}-r2`]);
 });
