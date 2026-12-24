@@ -55,7 +55,7 @@ def check_source(source: str) -> str:
         raise ValueError(f"team source must be legal or pack:PATH, got {source!r}")
     if not PACK_JS.exists():
         raise ValueError(f"{source}: this build cannot read team packs yet (engine/src/teamgen/{PACK_JS.name} is missing)")
-    if not Path(source[5:]).exists():
+    if not (ROOT / source[5:]).exists():         # the generator reads a relative path from the project folder too
         raise ValueError(f"{source}: no such file")
     return source
 

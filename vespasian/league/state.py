@@ -128,8 +128,11 @@ class LeagueState:
             elif isinstance(rule, str) and rule.startswith("older:") and len(rule) > len("older:"):
                 if not best_passed:
                     raise ValueError(f"check {c}: older versions are played only after the best passes")
+            elif isinstance(rule, str) and rule.startswith("slice:") and len(rule) > len("slice:"):
+                if not best_passed:             # MD V2: the open or the closed games against the best below their floor
+                    raise ValueError(f"check {c}: a slice is judged only after the best passes")
             else:
-                raise ValueError(f"check {c}: a failed check needs its rule ('best' or 'older:<versions>'), "
+                raise ValueError(f"check {c}: a failed check needs its rule ('best', 'slice:<sheets>' or 'older:<versions>'), "
                                  f"got {rule!r}")
 
     def on_gate(self, outcome: dict) -> list:

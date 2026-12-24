@@ -139,4 +139,7 @@ class ScriptedPlayer:
             games.append({"battle_seed": g["battle_seed"], "team_seed": dict(g["team_seed"]),
                           "seat_of": dict(g["seat_of"]), "logged_seed": seed_string(g["battle_seed"]),
                           "teams_ok": True})
+            if "rules" in kw:                    # MD V2: the sheets and inputs asked for, as play_games reports them
+                games[-1]["rules"] = kw["rules"](g)
+                games[-1]["inputs"] = {s: p["name"] for s, p in (kw.get("inputs") or {}).items()}
         return {"scores": scores_for(rate, len(sched)), "games": games, "seconds": 0.0}

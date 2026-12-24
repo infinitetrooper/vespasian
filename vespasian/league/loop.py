@@ -67,6 +67,15 @@ Phase 7 additions (docs/verification/phase-7.md; checks 7.2, 7.9). With store=No
             checkpoint is written, then it is re-raised; nothing is deleted); info = {"step" (the trainer's update
             count after the chunk), "session", "run_time_s", "chunk_s", "state"}; on_checkpoint(league, sidecar);
             on_check(league, record) after a check commits; on_event(league, event) for each league event.
+MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files included:
+    LoopConfig(..., closed_share=0.0, slice_floor=None, profile=None, start_from=None)
+        closed_share, profile: every evaluation game gets its sheets from mix_rules.schedule_rules and every model the run's
+            input profile. slice_floor {"open", "closed"}: a promotion also needs each kind of sheets at its floor against
+            the best (gate.judge_slices). Any of the three: each measurement's record gains "slices" (a rating's:
+            "rating_detail"), with open, closed and, for teams of a pack, common and rare; each logged game its "rules";
+            and the three must match when a folder is resumed.
+        start_from: a version file whose weights become V0's, with a fresh optimiser. Read at a fresh start only. V0 is a
+            new version of this build, so it may play closed sheets even when the file is V1's.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
 
@@ -94,7 +103,7 @@ from pathlib import Path
 
 import torch
 
-from vespasian.league import gate, guard, model_api, purity, rating, schedule, summary, versions
+from vespasian.league import gate, guard, mix_rules, model_api, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
 from vespasian.league.state import Halted, LeagueState
 from vespasian.train.ppo import saved_lr
@@ -173,6 +182,10 @@ class LoopConfig:
     top_choice: bool = True
     report_every_days: float = 7
     lr_bounds: tuple | None = None       # (lr_min, lr_max) of an adaptive configuration: a saved rate outside is refused
+    closed_share: float = 0.0            # MD V2: the share of evaluation games with closed sheets
+    slice_floor: dict | None = None
+    profile: dict | None = None          # vespasian.models.profile: the inputs of every model in the run
+    start_from: str | None = None
 
     def __post_init__(self):
         if self.model_config is None:
@@ -184,11 +197,29 @@ class LoopConfig:
         if isinstance(self.round_robin_pairs, bool) or not isinstance(self.round_robin_pairs, int) \
                 or self.round_robin_pairs < 0:
             raise ValueError(f"round_robin_pairs must be an integer >= 0, got {self.round_robin_pairs!r}")
+        mix_rules.check_share(self.closed_share)
+        if self.slice_floor is not None:
+            kinds = {self.rules_of({"pair": k}) for k in range(self.pairs)}
+            for r in mix_rules.SHEETS:
+                if r not in kinds:
+                    raise ValueError(f"slice_floor asks for {r} sheets, but none of the {self.pairs} pairs of a check has them "
+                                     f"(closed_share {self.closed_share}): no version could ever be promoted")
+
+    @property
+    def sheets(self) -> dict | None:
+        """MD V2's part of the identity; None for a run without any of it."""
+        if not self.closed_share and self.slice_floor is None and self.profile is None:
+            return None
+        return {"closed_share": self.closed_share, "slice_floor": self.slice_floor, "profile": self.profile}
+
+    def rules_of(self, game: dict) -> str:
+        return mix_rules.schedule_rules(game, self.closed_share)
 
     def identity(self) -> dict:
         """What must match for a folder to be resumed with this configuration."""
-        return {"run_seed": int(self.run_seed), "pairs": self.pairs, "eval_pairs": self.eval_pairs,
-                "rating_pairs": self.rating_pairs, "pool": self.pool, "model_config": dict(self.model_config)}
+        out = {"run_seed": int(self.run_seed), "pairs": self.pairs, "eval_pairs": self.eval_pairs,
+               "rating_pairs": self.rating_pairs, "pool": self.pool, "model_config": dict(self.model_config)}
+        return out if self.sheets is None else {**out, "sheets": self.sheets}
 
 
 def _atomic_json(path: Path, obj) -> None:
@@ -216,8 +247,9 @@ def games_log(run_dir) -> list:
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
 
 
-def check_games_against(sched: list, games: list, where: str) -> int:
-    """6.15e: every played game equals its schedule entry; raises ScheduleMismatch naming the first difference."""
+def check_games_against(sched: list, games: list, where: str, rules_of=None) -> int:
+    """6.15e: every played game equals its schedule entry; raises ScheduleMismatch naming the first difference. rules_of
+    (MD V2): the sheets each game must have had."""
     if len(games) != len(sched):
         raise ScheduleMismatch(f"{where}: {len(games)} games played for a schedule of {len(sched)}")
     for i, (s, g) in enumerate(zip(sched, games)):
@@ -229,6 +261,9 @@ def check_games_against(sched: list, games: list, where: str) -> int:
                                    f"says {_seed_string(s['battle_seed'])!r}")
         if g.get("teams_ok") is not True:
             raise ScheduleMismatch(f"{where}, game {i}: the teams the engine played are not the scheduled teams")
+        if rules_of is not None and g.get("rules") != rules_of(s):
+            raise ScheduleMismatch(f"{where}, game {i}: played with {g.get('rules')!r} sheets, the schedule says "
+                                   f"{rules_of(s)!r}")
     return len(games)
 
 
@@ -567,6 +602,8 @@ class League:
         self.best = 0
         self.trainer.pause()
         snap = self.trainer.snapshot()
+        if self.cfg.start_from is not None:
+            snap = self._start_weights(snap)
         model = _model_from(snap["weights"], self.cfg.model_config)
         path = self.vdir / "V0.pt"
         meta = versions.save_version(path, model, version=0, training_step=int(snap["step"]),
@@ -591,6 +628,19 @@ class League:
         self._tick_reports()
         self._commit("start")
 
+    def _start_weights(self, fresh: dict) -> dict:
+        """The trainer's snapshot once it holds the weights of cfg.start_from, with its fresh optimiser state."""
+        model, meta = versions.load_version(self.cfg.start_from)
+        if model_api.config_of(model) != dict(self.cfg.model_config):
+            raise LeagueError(f"start_from {self.cfg.start_from}: its model is {model_api.config_of(model)}, the run's is "
+                              f"{self.cfg.model_config}")
+        self.trainer.load(model.state_dict(), fresh["optimizer"])
+        snap = self.trainer.snapshot()
+        if model_api.weights_sha256(snap["weights"]) != meta["weights_sha256"]:
+            raise LeagueError(f"start_from {self.cfg.start_from}: the trainer does not hold its weights after loading them")
+        self.progress(f"V0 starts from {self.cfg.start_from} (weights {meta['weights_sha256'][:12]}), with a fresh optimiser")
+        return snap
+
     def _trainer_state(self):
         st = self.trainer.state()
         return _jsonable(st)
@@ -598,24 +648,31 @@ class League:
     # ---- evaluation games -------------------------------------------------------------------------------------
     def _log_games(self, sched, out, *, check, attempt, a, b, purpose) -> None:
         where = f"check {check} {purpose} {a} vs {b}"
-        check_games_against(sched, out["games"], where)
+        v2 = self.cfg.sheets is not None
+        check_games_against(sched, out["games"], where, self.cfg.rules_of if v2 else None)
         lines = []
         for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
             lines.append(json.dumps({"check": check, "attempt": attempt, "session": self.session,
                                      "kind": s["kind"], "index": s["index"],
                                      "purpose": purpose, "a": a, "b": b, "game": i, "battle_seed": g["battle_seed"],
                                      "team_seed": g["team_seed"], "seat_of": g["seat_of"],
-                                     "logged_seed": g["logged_seed"], "teams_ok": g["teams_ok"], "score": sc}))
+                                     "logged_seed": g["logged_seed"], "teams_ok": g["teams_ok"], "score": sc,
+                                     **({"rules": g["rules"]} if v2 else {})}))
         with open(self.run_dir / "games.jsonl", "a") as fh:
             fh.write("\n".join(lines) + "\n")
 
     def _play(self, a_model, b, sched, *, check, attempt, a, b_label, purpose, role, sampling_a="trimmed") -> dict:
         if not getattr(self.trainer, "paused", True):
             raise LeagueError("an evaluation game would be played while training runs (6.1d)")
+        v2 = {}
+        if self.cfg.sheets is not None:
+            v2["rules"] = self.cfg.rules_of
+            if self.cfg.profile is not None:
+                v2["inputs"] = {s: self.cfg.profile for s in ("A" if isinstance(b, str) else "AB")}
         out = self.player(a_model, b, sched, sampling_a=sampling_a, sampling_b="trimmed",
                           max_in_flight=self.cfg.max_in_flight, pool=self.cfg.pool, record=True,
                           label={"a": a, "b": b_label, "role": role, "purpose": purpose},
-                          log_dir=self.run_dir / "workers")
+                          log_dir=self.run_dir / "workers", **v2)
         self._log_games(sched, out, check=check, attempt=attempt, a=a, b=b_label, purpose=purpose)
         kind = "top_choice" if purpose == "top_choice" else sched[0]["kind"]
         self.eval_games[kind] = self.eval_games.get(kind, 0) + len(sched)
@@ -628,7 +685,13 @@ class League:
                          sampling_a="top" if top else "trimmed")
         s = gate.score(out["scores"])
         return {"games": len(out["scores"]), "score": s, "rate": gate.rate(s, len(out["scores"])),
-                "sampling": "top" if top else "trimmed"}
+                "sampling": "top" if top else "trimmed", **self._slices(sched, out)}
+
+    def _slices(self, sched, out) -> dict:
+        """{"slices": the open, closed, common and rare games apart} (MD V2), or {}."""
+        if self.cfg.sheets is None:
+            return {}
+        return {"slices": mix_rules.slices([{**g, "pair": s["pair"]} for s, g in zip(sched, out["games"])], out["scores"])}
 
     def _version_path(self, v: int) -> str:
         for r in self.records:
@@ -676,7 +739,7 @@ class League:
 
         self.trainer.pause()
         res = gate.run_check(c, self.best, league, sched, play, pause=lambda: None, resume=lambda: None,
-                             pairs=self.cfg.pairs)
+                             pairs=self.cfg.pairs, rules_of=self.cfg.rules_of, slice_floor=self.cfg.slice_floor)
         yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS}
         actions = self.state.on_gate(res)
         rec = {"check": c, "attempt": attempt, "session": self.session, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
@@ -734,7 +797,7 @@ class League:
                  for o in res["vs_older"]]
         top = {bot: self._yardstick(cand, f"V{n}", bot, check=c, attempt=attempt, top=True) for bot in BOTS} \
             if self.cfg.top_choice else {}
-        rgames = 0
+        rgames, detail = 0, {}
         for ref in self.ratings.references:
             rs = schedule.schedule(self.cfg.run_seed, "rating", ref, pairs=self.cfg.rating_pairs)
             refm, _ = versions.load_version(self._version_path(ref))
@@ -743,6 +806,7 @@ class League:
             s = gate.score(out["scores"])
             rows.append({"a": n, "b": ref, "score": s, "games": len(out["scores"]), "kind": "reference"})
             rgames += len(out["scores"])
+            detail[str(ref)] = self._slices(rs, out).get("slices")
         self.ratings.add(rows)
         if n in rating.REFERENCES:
             self.ratings.fix_reference(n, meta["weights_sha256"])
@@ -757,7 +821,8 @@ class League:
                              "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
                              "top_choice": {b: y["rate"] for b, y in top.items()}, "rating": None,
                              "rating_references": None, "optim_on_disk": versions.optim_path(path).exists(),
-                             "reference": n in rating.REFERENCES})
+                             "reference": n in rating.REFERENCES,
+                             **({} if self.cfg.sheets is None else {"rating_detail": detail})})
         for r in self.records:
             r["rating"] = stored[r["version"]]["rating"]
             r["rating_references"] = list(stored[r["version"]]["references"])
@@ -783,7 +848,15 @@ class League:
         latest = self.ratings.latest()
         self.reports.tick({"rating": float(latest.get(self.best, 0.0)), "promotions": self.state.promotions,
                            "games": self.games_played(), "disk_bytes": disk_bytes(self.run_dir),
-                           "rollbacks": self.state.rollbacks}, run_time)
+                           "rollbacks": self.state.rollbacks, **self._sheets_now()}, run_time)
+
+    def _sheets_now(self) -> dict:
+        best = next((r for r in self.records if r["version"] == self.best), None)
+        if self.cfg.sheets is None or best is None:
+            return {}
+        by = best["yardstick_detail"]["maxdamage"]["slices"]
+        return {"sheets": {"training_games": (self.trainer_state or {}).get("games_by_sheets") or {},
+                           "maxdamage": mix_rules.rates(by)}}
 
     def games_played(self) -> int:
         tr = (self.trainer_state or {}).get("games", 0) or 0
@@ -846,6 +919,9 @@ class League:
                 f"random bot and {self.records[-1]['yardsticks']['maxdamage']:.1%} against max-damage",
             ],
         }
+        if self.cfg.sheets is not None:
+            info["sheets"] = [{"version": r["version"], **{b: mix_rules.rates(y["slices"])
+                                                          for b, y in r["yardstick_detail"].items()}} for r in self.records]
         return summary.write(self.run_dir, info)
 
     # ---- driving -------------------------------------------------------------------------------------------
