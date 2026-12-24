@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -372,7 +373,14 @@ def test_the_next_model_is_only_a_settings_file(stamped, tmp_path):
 def launch(monkeypatch):
     from vespasian.ops import launch as mod
 
+    from vespasian.ops import pin
+
     monkeypatch.setattr(mod, "_settings", lambda cfg, root: None)    # the Mac's GPU and the approved calculator build
+    monkeypatch.setattr(pin, "problems", lambda root: [])            # pinning has its own tests (phase 9)
+    mod.pinned = []
+    monkeypatch.setattr(pin, "create", lambda root, run_dir: mod.pinned.append(run_dir) or {"commit": "0" * 40})
+    monkeypatch.setattr(pin, "check", lambda run_dir, code, h: None)
+    monkeypatch.setattr(pin, "command", lambda code, module, args: [sys.executable, "-m", module, *map(str, args)])
     mod.started = []
     real = mod.subprocess.Popen
 
@@ -384,7 +392,7 @@ def launch(monkeypatch):
 
     monkeypatch.setattr(mod.subprocess, "Popen", popen)
     yield mod
-    del mod.started
+    del mod.started, mod.pinned
 
 
 def test_launch_model_finalizes_dry_runs_and_starts(stamped, tmp_path, launch, capsys):
@@ -401,6 +409,7 @@ def test_launch_model_finalizes_dry_runs_and_starts(stamped, tmp_path, launch, c
     assert cfg == models.render(models.load(stamped), run_seed=77, k_updates=150)
     assert launch.main([*base, "--dry-run"]) == 0 and launch.started == [] and not rd.exists()
     assert launch.main(base) == 0 and launch.started[0][-1] == str(rd)
+    assert launch.pinned == [rd.resolve()]
     assert runcfg.load(rd / "run-config.json") == cfg
     assert models.settings_sha256(models.load(rd / "settings.json")) == cfg["settings"]["sha256"]
 

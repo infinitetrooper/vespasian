@@ -20,7 +20,8 @@ one by one; the evidence is in each phase report.
 
 ```
 python -m vespasian.ops.launch --dry-run      # validates config/final-run-config.json; starts nothing
-python -m vespasian.ops.launch                # writes runs/final/run-config.json and starts the supervisor
+python -m vespasian.ops.launch                # writes runs/final/run-config.json, copies this commit's code to runs/final/code and
+                                              # starts the supervisor from it (vespasian/ops/pin.py; runs launched since 2026-12-24)
 python -m vespasian.ops.status runs/final     # one-screen status (7.8b)
 kill -TERM <supervisor pid>                   # stop: the supervisor stops the run cleanly (resumable)
 python -m vespasian.ops.supervisor runs/final # resume a stopped run from its newest checkpoint

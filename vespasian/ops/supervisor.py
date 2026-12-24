@@ -16,7 +16,8 @@ How it behaves (docs/verification/phase-7.md, reading 3):
 Every event is kept in .events and appended to run_dir/supervisor.jsonl.
 
 The command line (`python -m vespasian.ops.supervisor RUN_DIR`) is added by the run step, which also binds the
-alert callable to the run's alert folder.
+alert callable to the run's alert folder. For a pinned run (ops/pin.py) it goes on as the supervisor of the run's own
+copy of the code, wherever it was started from, so every restart runs the launched commit.
 """
 from __future__ import annotations
 
@@ -211,7 +212,14 @@ def parse_args(argv) -> tuple:
 
 
 def main(argv=None) -> int:
+    from vespasian.ops import pin
+
     run_dir, run_args = parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        pin.hand_over(run_dir, "vespasian.ops.supervisor", [run_dir, "--", *run_args], verify=True)
+    except pin.PinError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return procs.EXIT_STOP
     return build(run_dir, run_args=run_args).run()
 
 
