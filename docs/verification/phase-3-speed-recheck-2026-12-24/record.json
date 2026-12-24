@@ -9,8 +9,8 @@
   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
- "created": "2026-12-24T14:09:27+00:00",
- "ledger_sha256": "6e3385485946f1e6789599d7878fba214f29a10307cff04419585e0f3c0fe601",
+ "created": "2026-12-24T18:44:19+00:00",
+ "ledger_sha256": "42862d647767e7367d5b8df7c4adebf067292721fb160eb0dffa5725a8568083",
  "checks": {
   "oldnew-legal": {
    "title": "Old against new, call by call: every species, ability, item and move legal in Reg M-D, at least 1,000,000 calls, all equal",
@@ -224,8 +224,8 @@
   },
   "calc-fast-tests": {
    "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3)",
-   "status": "fail",
-   "reason": "the pytest tests: exit 1, 262 passed, 1 failed",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -247,6 +247,20 @@
      "evidence": {
       "path": "docs/verification/phase-3-speed-recheck-2026-12-24/calc-fast-tests-1.json",
       "sha256": "7783a4716ded2b8dff6e5f3b33897497e3fd0eed49ef9bfdd5af4551c7ffdc1b"
+     }
+    },
+    {
+     "n": 2,
+     "seed": null,
+     "started": "2026-12-24T18:37:58+00:00",
+     "finished": "2026-12-24T18:44:19+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-speed-recheck-2026-12-24/calc-fast-tests-2.json",
+      "sha256": "131e455251935eb199fd8adc3ffac2bbab8482fbaf6be6d2f1edeaefdf697616"
      }
     }
    ]
