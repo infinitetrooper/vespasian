@@ -224,6 +224,7 @@ def load_model_file(path):
         raise ModelFileError(f"{name}: the weights don't fit the model its model_config describes "
                              f"({str(e)[:300]})") from None
     _check_sha(model.state_dict(), meta, name)          # loading converted nothing (a type, for example)
+    versions.mark(model, meta)                          # a V1 file plays open sheets only
     model.eval()
     return model, meta
 

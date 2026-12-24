@@ -6,7 +6,7 @@ Until the integration step this module was a stand-in backed by Phase 2's thin m
 `verify phase-6` call still refuses that kind.
 
     KIND = "full5"
-    standard_config()      the model's DEFAULT_ARCH (width 224, 4 layers: 5,014,343 parameters, about 5M [B6])
+    standard_config()      the model's DEFAULT_ARCH (width 224, 4 layers: 5,014,791 parameters, about 5M [B6])
     tiny_config()          the smallest shape the model allows (width 32 = one attention head, 1 layer; 238,823
                            parameters): fast tests and development runs
     golden_config()        tiny_config() without the opponent-prediction head ("predict": False). The head never plays
@@ -34,7 +34,8 @@ option by a seeded draw (random.Random(seed).sample), in the drawn order.
 
 The schema version names Phase 4's input layout: "phase4-schema<SCHEMA_VERSION>:<first 12 hex digits of the schema's
 sha256>:wire<WIRE_VERSION>", so a change to the encoder's schema or wire format makes every stored version refuse to
-load. The description-table checksum is the sha256 of data/desc-vectors.sha256 (it lists the checksums of both
+load, except the stamps in encoder.schema.OPEN_COMPATIBLE, whose models play open sheets only (model.open_only, set by
+versions.load_version; False on every model built here). The description-table checksum is the sha256 of data/desc-vectors.sha256 (it lists the checksums of both
 desc-vectors.npy and desc-vectors.json); the dictionary's is the committed checksum in data/dictionary.json.sha256.
 """
 from __future__ import annotations
@@ -99,6 +100,7 @@ def build(config: dict, seed: int):
         if cfg.get("predict") is False:
             m = m.drop_prediction_head()
     m._league_config = cfg
+    m.open_only = False
     m.eval()
     return m
 
