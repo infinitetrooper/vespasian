@@ -13,6 +13,12 @@ games' results.
         Read from <games_dir>/results.jsonl (one line per counted game: a forfeit or a departure is saved but never
         counted, reading 8). A line without "sheets" is read from its game's result.json.
     format_summary(summary) -> the plain-English lines `python -m vespasian.bot results` prints
+    ladder_summary(games_dir) -> {"bo1": part, "bo3": part}      rated games (Bo1) and rated sets (Bo3), never mixed
+        part = {"open": group, "closed": group, "forfeits": group, "unfinished": n, "first_rating", "last_rating"}
+        Read from <games_dir>/ladder.jsonl (engine/src/bot/ladder.js). "open" and "closed" hold what was played out;
+        "forfeits" every one ended by a forfeit or by the timer, whichever side; "unfinished" the ones the bot left or
+        lost sight of (their result is not known here). The ratings are the server's own, None while none was seen.
+    format_ladder_summary(summary) -> its lines; none when no rated game was played
 """
 from __future__ import annotations
 
@@ -89,4 +95,54 @@ def format_summary(s: dict) -> list[str]:
             f"Not counted (forfeits and departures): {s['not_counted']}"]
 
 
-__all__ = ["summarize", "format_summary"]
+def ladder_summary(games_dir) -> dict:
+    f = Path(games_dir) / "ladder.jsonl"
+    lines = [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.is_file() else []
+    out = {k: {"open": _group(), "closed": _group(), "forfeits": _group(), "unfinished": 0, "first_rating": None,
+               "last_rating": None} for k in ("bo1", "bo3")}
+    last = {line["room"]: i for i, line in enumerate(lines)}
+    for i, line in enumerate(lines):
+        if line["ended"] in ("stopped", "dropped", "unknown") and line["room"] and last[line["room"]] > i:
+            continue                    # a later session finished this game: its line counts
+        part = out["bo3" if line["set"] else "bo1"]
+        if part["first_rating"] is None:
+            part["first_rating"] = line["rating_before"]
+        if line["rating_after"] is not None:
+            part["last_rating"] = line["rating_after"]
+        if line["ended"] in ("stopped", "dropped", "unknown"):
+            part["unfinished"] += 1
+            continue
+        given_up = line["ended"] in ("forfeit", "timeout")
+        g = part["forfeits" if given_up else "closed" if line["sheets"] == "closed" else "open"]
+        g["games"] += 1
+        g["rooms"].append(line["room"])
+        g["tied" if line["won"] is None else "won" if line["won"] else "lost"] += 1
+    for part in out.values():
+        for k in ("open", "closed", "forfeits"):
+            g = part[k]
+            if g["games"]:
+                g["win_rate"] = (g["won"] + 0.5 * g["tied"]) / g["games"]
+    return out
+
+
+def format_ladder_summary(s: dict) -> list[str]:
+    out = []
+    for kind, name, unit in (("bo1", "Rated Bo1", "games"), ("bo3", "Rated Bo3", "sets")):
+        p = s[kind]
+        if not (p["unfinished"] or any(p[k]["games"] for k in ("open", "closed", "forfeits"))):
+            continue
+        rating = ("no rating seen" if p["last_rating"] is None
+                  else f"rating {p['first_rating']} at the start, {p['last_rating']} now")
+        out.append(f"{name}: {rating}")
+        for k, what in (("open", "open team sheets"), ("closed", "closed team sheets (off-training)"),
+                        ("forfeits", "ended by a forfeit or the timer")):
+            g = p[k]
+            if g["games"]:
+                out.append(f"  {what}: {g['games']} {unit}, {g['won']} won, {g['lost']} lost, {g['tied']} drawn "
+                           f"(win rate {100 * g['win_rate']:.1f}%)")
+        if p["unfinished"]:
+            out.append(f"  left before the end (result not known here): {p['unfinished']}")
+    return out
+
+
+__all__ = ["summarize", "format_summary", "ladder_summary", "format_ladder_summary"]

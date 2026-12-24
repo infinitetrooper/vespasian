@@ -4,7 +4,8 @@
            address and runs until Ctrl-C or `stop`
     stop   stops the session that `play` started in --runtime
     results  the saved games' results, open-sheet and closed-sheet games apart (closed-sheet games are off-training)
-    live   the bot on a real Showdown server; refuses unless --confirm-live is given (exit 2)
+    live   the bot on a real Showdown server; refuses unless --confirm-live is given (exit 2). It plays challenges;
+           with --ladder bo1|bo3 --confirm-ladder --max-games N --team FILE it plays N rated games (Bo3: sets) instead
 """
 from __future__ import annotations
 
@@ -24,9 +25,13 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(q, live=False):
-        q.add_argument("--model", default="latest",
-                       help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
-                            "golden fixture) or a stored version number")
+        which = q.add_mutually_exclusive_group()
+        which.add_argument("--model", default="latest",
+                           help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
+                                "golden fixture) or a stored version number")
+        which.add_argument("--model-file", default=None,
+                           help="a model file (.safetensors) to play instead; --league is then not used. Keep it in "
+                                ".cache/models/, not in runs/, which clean-up wipes")
         q.add_argument("--league", default=None,
                        help="the league (training run) folder holding league.json and versions/V<n>.pt "
                             "(default runs/final, the final run's folder)")
@@ -57,6 +62,13 @@ def parser() -> argparse.ArgumentParser:
     lv.add_argument("--chat-win-chance", action="store_true", help="say 'I think I win X%%' (off by default)")
     lv.add_argument("--server", default=None)
     lv.add_argument("--login-server", default=None)
+    lv.add_argument("--ladder", choices=("bo1", "bo3"), default=None,
+                    help="play rated ladder games instead of challenges (needs --confirm-ladder, --max-games, --team)")
+    lv.add_argument("--confirm-ladder", action="store_true", help="required with --ladder: the account's rating changes")
+    lv.add_argument("--max-games", type=int, default=None, help="with --ladder: how many rated games (bo3: sets)")
+    lv.add_argument("--stop-grace-s", type=float, default=None,
+                    help="with --ladder: how long an open game or set may still run after the first Ctrl-C (default "
+                         "1200, bo3 3600); a second Ctrl-C ends at once")
     return p
 
 
@@ -65,7 +77,7 @@ def cmd_play(a) -> int:
 
     s = LocalSession(a.runtime, model=a.model, seed=a.seed, league=a.league, team=a.team, games_dir=a.games_dir,
                      calc_mode=a.calc_mode, page=not a.no_page, chat=not a.no_chat,
-                     mode="top" if a.top else "trimmed")
+                     mode="top" if a.top else "trimmed", model_file=a.model_file)
     stop = {"now": False}
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.__setitem__("now", True))
@@ -98,10 +110,12 @@ def cmd_play(a) -> int:
 
 
 def _print_results(games_dir) -> None:
-    from vespasian.bot.results import format_summary, summarize
+    from vespasian.bot.results import format_ladder_summary, format_summary, ladder_summary, summarize
 
     try:
         for line in format_summary(summarize(games_dir)):
+            print(line, flush=True)
+        for line in format_ladder_summary(ladder_summary(games_dir)):
             print(line, flush=True)
     except OSError as e:
         print(f"no results: {e}", file=sys.stderr)
@@ -146,19 +160,29 @@ def cmd_stop(a) -> int:
 
 
 def cmd_live(a) -> int:
-    from vespasian.bot import live
+    from vespasian.bot import live, models
 
     try:
         password = live.preflight(confirm=a.confirm_live, account=a.account, env=os.environ)
         cfg = live.LiveConfig(a.server or live.DEFAULT_SERVER, a.login_server or live.DEFAULT_LOGIN_SERVER, a.account,
                               allow_remote=True, chat_win_chance=a.chat_win_chance)
+        ladder = live.ladder_preflight(a.ladder, confirm=a.confirm_ladder, max_games=a.max_games, team=a.team,
+                                       stop_grace_s=a.stop_grace_s)
     except live.LiveRefused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     runtime = Path(a.runtime)
-    return live.run(cfg, password=password, model=a.model, league=a.league, games_dir=a.games_dir or runtime / "games",
-                    runtime=runtime, calc_mode=a.calc_mode, mode="top" if a.top else "trimmed", seed=a.seed,
-                    team=a.team)
+    games_dir = a.games_dir or runtime / "games"
+    try:
+        code = live.run(cfg, password=password, model=a.model, league=a.league, games_dir=games_dir,
+                        runtime=runtime, calc_mode=a.calc_mode, mode="top" if a.top else "trimmed", seed=a.seed,
+                        team=a.team, ladder=ladder, model_file=a.model_file)
+    except models.ModelSourceError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    if ladder and code != 3:
+        _print_results(games_dir)
+    return code
 
 
 def _own_code(a, argv) -> None:

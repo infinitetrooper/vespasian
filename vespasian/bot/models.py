@@ -16,6 +16,8 @@ format, model kind, input schema, dictionary, description table or Showdown comm
                                            standard size (model_api.standard_config()), built by model_api.build
     golden() -> (model, meta)              Phase 6's golden fixture (vespasian/league/golden.py GOLDEN)
     load(spec, league_dir=None, seed=0)    spec "latest" | "v0" | "golden" | a version number (the `--model` flag)
+    from_file(path) -> (model, meta)       one model file (`--model-file`; vespasian/league/export.py), which needs no
+                                           league folder; meta["source"] is "file"
     Every model comes back on the CPU, in eval mode, with requires_grad off; meta is the stored meta plus "file" and
     "source" ("league"). Anything the store refuses comes back as ModelSourceError naming the file and the field.
 """
@@ -111,6 +113,20 @@ def golden():
     return _load_file(golden_mod.GOLDEN)
 
 
+def from_file(path):
+    """The `--model-file` flag: a model file written by vespasian/league/export.py, checked before it is used."""
+    from vespasian.league import export, versions
+
+    path = Path(path)
+    if not path.is_file():
+        raise ModelSourceError(f"{path.name}: no such model file ({path})")
+    try:
+        model, meta = export.load_model_file(path)
+    except (export.ModelFileError, versions.VersionMismatch, OSError) as e:      # each names the file
+        raise ModelSourceError(str(e)) from None
+    return _ready(model), dict(meta, file=str(path), source="file")
+
+
 def load(spec="latest", league_dir=None, seed: int = 0):
     """The `--model` flag: "latest" (default), "v0", "golden" or a version number."""
     s = str(spec).strip().lower()
@@ -126,4 +142,4 @@ def load(spec="latest", league_dir=None, seed: int = 0):
 
 
 __all__ = ["SOURCE", "STORE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "latest", "version",
-           "v0", "golden", "load"]
+           "v0", "golden", "load", "from_file"]
