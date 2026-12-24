@@ -1,0 +1,53 @@
+# Team builder: decisions and deviations
+
+One row each. The plan is [team-builder-plan.md](team-builder-plan.md). `docs/decisions.md` is left untouched in this PR; fold these in at merge.
+
+## Defaults the plan fixed
+
+| Decision | Choice | Why |
+|---|---|---|
+| Matchup estimate | `p(A beats B) = (v_A + 1 - v_B) / 2` from both sides' team-preview win chances | Symmetric, and each team's own spread counts through its own view. |
+| Search sizes | 500 survivors, 1,500 children, 100 immigrants, 16 opponents for a new team, 4 for a survivor, panel of 64, 40 generations | Plan 4.7. With `--matchups games`: 150, 300, 30, 10, 4, 32. |
+| Mega Stone | A form with a stone takes it on a coin flip, one per team | Otherwise a Mega would appear once in about 94 item draws. |
+| Merging | `stats`: only nature and stat points may differ | The owner's choice. `items`, `moves`, and `six` are one flag away. |
+| Real games | 8 a pair (4 a seat), 24 more for each team's 3 lowest matchups | The worst matchup is the smallest of 99 noisy numbers. |
+| Prior in the real-game matrix | The preview estimate for 4 games after a PASS, else 0.5 for 2 games | Plan 5.2. |
+| Tournaments | 512 entries in equal copies; a bye is a set win; everyone plays all 8 day-1 rounds; records carry into day 2; top-cut seeding by losses, then opponents' win rate, then a seeded draw | Plan 5.4. |
+| Calibration marks | PASS: rank 0.60, skill above 0.02, gap 0.08. WEAK: rank 0.30, skill above 0 | Plan 4.9. |
+
+## Where the build differs from the plan
+
+| Where | What was built | Why |
+|---|---|---|
+| 3.3, the legal list | 289 forms, not 287 or 295 | The rules give 295. Six are battle-identical to another form and are merged (Vivillon-Fancy, Vivillon-Pokeball, Polteageist-Antique, Sinistcha-Masterpiece, Squawkabilly-Blue, Squawkabilly-White). Maushold-Four (weight) and Tatsugiri's two other forms (Order Up, their Mega Stones) differ in battle, so they stay. |
+| 3.3, Greninja | Greninja is listed without Battle Bond | The validator turns Greninja with Battle Bond into Greninja-Bond, which is its own form on the list. |
+| 4.5, the Elo prior | 0.01, not 0.1 | At 0.1 the prior pulled the most extreme teams 24 Elo towards the mean, against C6's mark of 10. At 0.01 the worst error is 2.6. |
+| 4.5, the Elo solver | Newton's method, not minorise-maximise | The same fit. With the weaker prior the old method had not converged after 100,000 sweeps on sparse game results with teams that won or lost everything. Newton's method needs under 20 steps. |
+| 4.7, finalists | Taken from the whole last generation, not only its survivors | It gives the same teams at the search's own merge level. It lets `--finalists 600` (the WEAK advice) exceed 500 survivors, and gives a tighter `--dedup` enough teams to choose from. |
+| 3.7, rounding | A model value is rounded to 6 decimals, a score (the mean of two values) to 7 | Otherwise `p(A, B) + p(B, A)` can miss 1 by a rounding step. |
+| 3.7, reproducibility | Guaranteed on the same machine with the same settings | Rounding makes it very unlikely, not impossible, that another thread count or GPU changes the last digit of a value. The batches themselves are the same on every run. |
+| 4.2, speed | Torch runs on one CPU thread beside the Node processes | Measured on 1,500 pairs: 174 a second against 114 with four threads. Over 3 minutes: 136 to 180 a second. |
+| 4.2, shuffles | The default stays 4 in the final round, but it changes nothing | The wire block changes with team and move order; the model's value does not (0.0 difference over 200 pairs with 8 shuffles each, and the model has no notion of list position). The guide tells the owner to use `--final-shuffles 1`, which makes the final round four times shorter. |
+| 5.1, games | A game that crashes the engine all 4 times it is tried is recorded as `unplayable`, without a score | `LeaguePlayer` would stop the whole run. See "Engine faults" below. |
+| 5.3, tournaments | A run with `--matchups games` has no preview tournaments | Its final round robin is made of real games already. |
+| 5.6, bad matchup case | X against Y is 0.5 | The plan gives X 0.62 against everyone and Y 0.58 against everyone, which cannot both hold for their own game. |
+| 3.6, extra options | `calibrate --judge-pool`, `calibrate --seed`, and `all --final-shuffles` | A V2 trained on every Pokémon needs the first. `all` needs both kinds of `--shuffles`. |
+| 3.7, extra files | `games/scores.npy` and `timings.json` | The report needs raw score sums and the time of each step. |
+| 3.2, Node tests | Run with `node --test tests/teambuilder/node/*.test.js` | Node 22 does not accept a folder there. |
+| 3.2, a file name | The evolution loop is in `evolve.py`, not `search.py` | An existing test (5.12, `scan_for_search`) refuses any import of a module named search, because the player must not look ahead. This loop picks teams and never a move, so only its name clashed. |
+| C16 | A small `calibrate` runs into the same folder first | So that `calibration.json` and its part of the report are checked too. |
+
+## One expected answer corrected
+
+C15's rock-paper-scissors case first asked for top-cut rates in the order paper, scissors, rock. That order is right for round 1 only. After that, paper knocks rock out of the top score groups, and scissors then meet mostly paper, which they beat. Two separate calculations for a very large field, neither using the simulator, give scissors 11.3%, paper 1.5%, and rock 1.0%. The simulator gives 11.7%, 1.6%, and 0.9%. So the plan's expected answer was wrong, not the simulator. The check now asks for the calculated order and for each rate within 1 point, which is stricter than an order alone.
+
+## Engine faults found
+
+Both are in existing code that this PR does not touch. In 6,000 games between random teams they stopped about 4 in 1,000.
+
+| Fault | Where | What happens |
+|---|---|---|
+| Reflect Type | `engine/src/tracker.js`, `-start` with `typechange` | Showdown sends `-start / typechange / [from] move: Reflect Type / [of] ...` without a type list. The tracker takes the `[from]` text for a type, and the encoder refuses the position: `types "frommovereflecttype" is not in the dictionary`. |
+| Reflect's turns | the observation's `own_reflect_turns_left` | One game in 6,000: `history: own_reflect_turns_left has no known/unknown marker but is unknown`. Not traced further. |
+
+C13 asks for 200 finished games of 200. Its fixed teams include a Latias with Reflect Type, so 2 games are unplayable and C13 reads FAIL. Reflect Type stays on the legal list, because the owner asked for every legal move.
