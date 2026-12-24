@@ -17,55 +17,24 @@ Do not set `VESPASIAN_CALC_VERIFY` on the Mac. It is a development switch: a rea
 .venv/bin/python -m vespasian.ops.bootstrap --check
 ```
 
-The second command prints JSON. `missing` may name the calculator until step 1 is done. Anything else there: see [setup.md](setup.md).
+The second command prints JSON. `missing` may name the calculator and the encoder until step 1 is done. Anything else there: see [setup.md](setup.md).
 
-## 1. Approve the calculator build
+## 1. Build the calculator and the encoder, and run the tests
 
-**Decides:** whether the faster calculator may be used for real. Until then every real command below refuses to start with `not loaded (BUILD)`.
-
-The approval compares this code's calculator with the one V1 was trained with. Its commands, and the row for the decision log, are in
-[switch/approving-the-calculator.md](switch/approving-the-calculator.md). **Two things are different once V2 is merged:**
-
-1. The approval is written for the code as it was reviewed. V2 changed files next to the calculator (`engine/src/calc`, `engine/src/bot`), so
-   `write-manifest` refuses in this folder. Write it in a second folder that holds pull request 3 alone:
-
-```sh
-git fetch origin pull/3/head
-git worktree add ../vespasian-approval FETCH_HEAD
-```
-
-2. In that second folder, do the document's steps up to and including `write-manifest` (its step 3) and commit there. Back in this folder, merge that
-   commit:
-
-```sh
-git merge --no-ff $(git -C ../vespasian-approval rev-parse HEAD)
-git log --oneline -3 -- calc/manifest.json
-```
-
-   The second command must name the approval commit first. Then do the rest here, because these steps change files that V2 shares with V1:
+**Decides:** whether this code works on this Mac. The calculator build is already approved: it is the one V1 runs. V2 changes the encoder, so that is
+built new.
 
 ```sh
 .venv/bin/python -m vespasian.calc.build
 .venv/bin/python -m vespasian.calc.build --planted
 .venv/bin/python -m vespasian.rsenc.build
-.venv/bin/python -m vespasian.verify.phase3_focused --basis speed bot-tests
-.venv/bin/python -m vespasian.verify.phase3_focused --basis speed pins
-.venv/bin/python -m vespasian.verify.phase3_focused --basis speed pins --write
 VESPASIAN_CALC_VERIFY= PY=.venv/bin/python tools/v2/regress.sh
 ```
 
 The last line runs every test the way a real run works, without the development switch. It compares the failures with a list made on a Linux
-machine, so read any name it calls new. Commit when it is clean. The second folder is no longer needed: `git worktree remove ../vespasian-approval`.
+machine, so read any name it calls new.
 
-- **`write-manifest` is refused:** it names the check that did not pass. Nothing was changed. Do not edit `calc/manifest.json` by hand.
-- **`pins` is refused with "nothing changed":** the approval was already finished on V1's side. Then `config/final-run-config.hash.json` is the only
-  file that can conflict in the merge. Take either side, then make it again:
-
-```sh
-.venv/bin/python -c "import json; from vespasian.ops import launch; launch.write_final(launch.DEFAULT, json.load(open(launch.DEFAULT)))"
-```
-
-- **You decide not to approve the build:** stop here. V2's code needs this calculator source, and the old build does not fit it.
+- **`not loaded (BUILD)`:** the build is not the approved one. Build it again from a clean checkout. Do not edit `calc/manifest.json` by hand.
 
 ## 2. Choose V1's best version, and export it
 
