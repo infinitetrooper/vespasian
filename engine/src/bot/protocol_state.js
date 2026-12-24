@@ -1480,9 +1480,10 @@ class ProtocolState {
 		if (EFFECT_LINES.has(cmd) && p[2] && !this._isUser(p[2]) && !/^(item|ability): /.test(tagsOf(p, 3).from || '')) {
 			const t = this._tgt(p[2]);
 			if (t && !(cmd === '-activate' && (PROTECTS.has(effectId(p[3])) || FAIL_ACTIVATE.has(effectId(p[3]))))) t.effect = true;
-		} else if (p[2] && this._isUser(p[2]) && /^-(ability|start|copyboost|swapboost|activate)$/.test(cmd) && !/^(item|ability): /.test(tags.from || '')) {
-			// a move that shows its effect on the user, naming the target (Role Play, Reflect Type, Skill Swap, Psych Up, Power Swap)
-			const at = /^-(copy|swap)boost$/.test(cmd) ? p[3] : tags.of;
+		} else if (p[2] && this._isUser(p[2]) && /^-(ability|start|copyboost|swapboost|transform|activate)$/.test(cmd) && !/^(item|ability): /.test(tags.from || '')) {
+			// a move that shows its effect on the user, naming the target (Role Play, Reflect Type, Skill Swap, Psych Up, Power Swap,
+			// Transform)
+			const at = /^-(copyboost|swapboost|transform)$/.test(cmd) ? p[3] : tags.of;
 			const t = at && !this._isUser(at) ? this._tgt(at) : null;
 			if (t) t.effect = true;
 		}

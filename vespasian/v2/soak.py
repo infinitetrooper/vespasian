@@ -33,6 +33,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from vespasian.teambuilder.games import MAX_IN_FLIGHT, STALL_S, UNPLAYABLE, _player_class
@@ -174,8 +175,10 @@ def run(games: int, seed: int, rules: str = "open", team_source: str = "legal", 
     total: Counter = Counter()
     reasons: Counter = Counter()
     failures: list = []
-    with multiprocessing.get_context("spawn").Pool(min(processes, len(jobs)), maxtasksperchild=1) as pool:
-        for r in pool.imap_unordered(play_chunk, jobs):
+    # (an executor, not a Pool: when a process is killed, this raises; a Pool would wait for its answer for ever)
+    with ProcessPoolExecutor(min(processes, len(jobs)), multiprocessing.get_context("spawn"), max_tasks_per_child=1) as pool:
+        for done in as_completed([pool.submit(play_chunk, job) for job in jobs]):
+            r = done.result()
             reasons.update(r["reasons"])
             failures += r["failures"]
             total.update({k: r[k] for k in ("games", "discarded", "tainted", "other_teams", "decisions", "turns")})
