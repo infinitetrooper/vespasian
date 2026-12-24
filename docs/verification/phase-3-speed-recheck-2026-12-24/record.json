@@ -9,8 +9,8 @@
   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
- "created": "2026-12-24T13:45:04+00:00",
- "ledger_sha256": "f8bcc6e64d431a48b772d294650376cc9caa99064bff3fe7935fd0ab60fa226c",
+ "created": "2026-12-24T14:09:27+00:00",
+ "ledger_sha256": "6e3385485946f1e6789599d7878fba214f29a10307cff04419585e0f3c0fe601",
  "checks": {
   "oldnew-legal": {
    "title": "Old against new, call by call: every species, ability, item and move legal in Reg M-D, at least 1,000,000 calls, all equal",
@@ -232,7 +232,15 @@
      "seed": null,
      "started": "2026-12-24T13:35:27+00:00",
      "finished": "2026-12-24T13:45:04+00:00",
-     "classifications": [],
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "The one failure is a test of where this machine's Rust is installed, not of the calculator: evidence calc-fast-tests-1.json, pytest 262 passed and 1 failed, the failure 'assert v[\"rustc_path\"].startswith(\"/opt/homebrew/\")' with rustc at /root/.cargo/bin/rustc. The node tests (309 passed, 0 failed, 0 skipped) and cargo test (30 passed) are clean, and the build was 609b198a before and after. The test is right on the Mac and cannot pass on Linux, so this attempt says nothing about the build. The check itself stays failed until an attempt passes, which needs the Mac. Noted with it: this machine's rustc is 1.97.0, not the recorded 1.100.1 (Homebrew), so every evidence file of this re-check comes from an add-on built by another compiler than the Mac's.",
+       "reviewer": "independent reviewer (Fable)",
+       "test_fault": "tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version asserts that rustc lies under /opt/homebrew (check 3.20d, the user's Mac); this attempt ran on Linux, where it is /root/.cargo/bin/rustc",
+       "at": "2026-12-24T14:09:27+00:00"
+      }
+     ],
      "wrong_values": false,
      "status": "fail",
      "reason": "the pytest tests: exit 1, 262 passed, 1 failed",
@@ -266,15 +274,23 @@
   },
   "4.20": {
    "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
-   "status": "blocked",
-   "reason": "attempt 1 did not pass and no reviewer classified it",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
      "seed": 1434649058655309060,
      "started": "2026-12-24T12:40:24+00:00",
      "finished": "2026-12-24T12:40:24+00:00",
-     "classifications": [],
+     "classifications": [
+      {
+       "class": "flaky",
+       "reason": "The run was cut by the machine, not by a result. Evidence 4.20-1.json: status error, no numbers, 'gen_narrow.js shard 2 failed (exit -9)' with empty stderr. The kernel log of this boot holds exactly one out-of-memory kill: at 3886.73 s after boot (boot 11:20:29 UTC, so 12:25:16 UTC, inside the run 12:22:20-12:40:23) the container's memory group stood at its limit (14,002,172 kB) and the kernel ended the largest process, a node of 1.47 GB (pid 21414); 38 processes held 13.1 GB, of them the four 4.20 shards 5.7 GB and about 16 node and several Python processes of other tests the rest. Shard 2's log ends 'exit -9' at 12:25 and its last progress line (12:24:29) says 26 of 100 games, 0 mismatches, 0 errors; the other 19 shards ended with exit 0, 0 mismatches, 0 errors. Checked by me that the memory is not the new calculator's: the same shard (seed 1198701624) for 26 games peaks at 1,172 MB on build 609b198a and 1,185 MB on the old build 731bab52, with the same 1,354 observations; and the whole shard, 100 games, run again alone on 609b198a passes (5,067 observations, truth ruled out 0, unusual not contained 0 of 251, errors 0, peak 1.73 GB). Attempt 2, with a fresh seed, passed 2,000 games.",
+       "reviewer": "independent reviewer (Fable)",
+       "test_fault": null,
+       "at": "2026-12-24T14:09:27+00:00"
+      }
+     ],
      "wrong_values": false,
      "status": "fail",
      "reason": "formal True, status 'error'",
