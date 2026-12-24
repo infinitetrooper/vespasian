@@ -1,7 +1,7 @@
 'use strict';
 // Does the closed path's narrowing ever rule out the truth? (docs/v2-plan.md, package W6)
 //
-// run({games, seed, pack}) -> {games, observations, judged, wrongBelief, illusion, noBucket, alreadyOut, ruledOut, examples, seconds}
+// await run({games, seed, pack}) -> {games, observations, judged, wrongBelief, illusion, noBucket, alreadyOut, ruledOut, examples, seconds}
 //
 // Both seats of each game (two train teams of the pack, whose own spreads are in the bucket table; random legal choices) are
 // played through the closed path. Beside each stands the same player with open sheets, fed the same lines, whose calculator
@@ -14,7 +14,7 @@
 
 const {Game} = require('../game');
 const {Rng} = require('../rng');
-const {setup, Seat, packTeams, FILES} = require('./closed_play');
+const {setup, Seat, breathe, packTeams, FILES} = require('./closed_play');
 const {main} = require('./cli');
 
 const DETAILS = ['sheetSpecies', 'sheetItem', 'item', 'sheetAbility', 'ability', 'baseAbility'];
@@ -75,7 +75,7 @@ function hiddenOf(input, foe, request) {
 	return input.sides[foe].active['ab'.indexOf(slot[2])];
 }
 
-function run({games, seed, pack = FILES.pack} = {}) {
+async function run({games, seed, pack = FILES.pack} = {}) {
 	if (!(Number.isInteger(games) && games >= 1)) throw new Error(`closed_narrow: bad games ${games}`);
 	if (!Number.isFinite(seed)) throw new Error('closed_narrow: a numeric seed is required');
 	const t0 = Date.now();
@@ -100,6 +100,7 @@ function run({games, seed, pack = FILES.pack} = {}) {
 		}
 		for (const s of ['p1', 'p2']) out.narrowingErrors += seats[s].bot.stats.narrowingErrors;
 		out.games++;
+		await breathe();
 	}
 	out.seconds = (Date.now() - t0) / 1000;
 	return out;

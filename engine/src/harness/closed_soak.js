@@ -1,7 +1,7 @@
 'use strict';
 // The closed path in many games, and its speed beside the open path's (docs/v2-plan.md, package W6).
 //
-// run({games, seed}) -> {games, decisions, crashes, examples, narrowingErrors, notComputedFacts, unmarkedFacts, listDifferences,
+// await run({games, seed}) -> {games, decisions, crashes, examples, narrowingErrors, notComputedFacts, unmarkedFacts, listDifferences,
 //     closed: {decisionsPerSecond, cpuDecisionsPerSecond}, open: the same, ratio, cpuRatio, pathRatio, seconds}
 //
 // Each game has two random legal teams and random legal choices. It is played three times with the same battle seed and the
@@ -19,7 +19,7 @@ const {Game} = require('../game');
 const {Rng} = require('../rng');
 const {FactSession} = require('../calc/session');
 const {trainingState, trainingDecision} = require('./bot_inputs');
-const {setup, Seat} = require('./closed_play');
+const {setup, Seat, breathe} = require('./closed_play');
 const legalTeams = require('./legal_teams');
 const {main} = require('./cli');
 
@@ -80,7 +80,7 @@ function openGame(kit, session, {seed, teams}, steps) {
 	return n;
 }
 
-function run({games, seed} = {}) {
+async function run({games, seed} = {}) {
 	if (!(Number.isInteger(games) && games >= 1)) throw new Error(`closed_soak: bad games ${games}`);
 	if (!Number.isFinite(seed)) throw new Error('closed_soak: a numeric seed is required');
 	const t0 = Date.now();
@@ -103,6 +103,7 @@ function run({games, seed} = {}) {
 		const open = () => { openDecisions += timed(clocks.open, () => openGame(kit, session, start, steps)); };
 		for (const play of g % 2 ? [open, closed] : [closed, open]) play();
 		out.games++;
+		await breathe();
 	}
 	const speed = (n, c) => ({decisionsPerSecond: Math.round(10 * n / c.wall) / 10, cpuDecisionsPerSecond: Math.round(10 * n / c.cpu) / 10});
 	const each = {closed: [out.decisions, clocks.closed], open: [openDecisions, clocks.open]};
@@ -119,8 +120,8 @@ function run({games, seed} = {}) {
 module.exports = {run};
 
 if (require.main === module) {
-	main(a => {
-		const r = run({games: a.games || 2000, seed: a.seed === undefined ? 1 : a.seed});
+	main(async a => {
+		const r = await run({games: a.games || 2000, seed: a.seed === undefined ? 1 : a.seed});
 		if (r.crashes || r.listDifferences) process.exitCode = 1;
 		return r;
 	});

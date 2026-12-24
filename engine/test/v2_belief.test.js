@@ -276,3 +276,16 @@ test('the 14 cosmetic names that the calculator does not know become their liste
 		for (const key of ['sheetSpecies', 'species', 'baseSpecies']) if (key in m) assert.equal(id(m[key]), odds.aliases[id(name)], `${name} ${key}`);
 	}
 });
+
+test('calibration: on teams the odds never saw, a guess given chance p is right about p of the time', () => {
+	const rows = require('../src/harness/closed_calibration').run({});
+	assert.deepEqual(rows.map(r => [r.split, r.section]), [['train', 'all'], ['heldout', 'all'], ['heldout', 'top']]);
+	for (const {split, section, reveals} of rows) {
+		assert.equal(reveals.length, 3);
+		for (const [n, r] of reveals.entries()) {
+			const at = `${split} ${section}, ${n} shown: ${JSON.stringify(r)}`;
+			assert.ok(r.bias < 0.02, `too sure: ${at}`);
+			assert.ok(r.ece < 0.14, at); // (357 top and mutant teams for 289 species: V2's pack has thousands)
+		}
+	}
+});

@@ -21,7 +21,7 @@
 //
 // Closed team sheets (docs/v2-plan.md 2.5, package W6): does a guess depend on what the viewer has not been shown?
 //
-// runClosed({pairs, seed, plant?: 'sheet'}) -> {pairs, blocks (compared), differingBlocks, differingPairs, byKind: {kind:
+// await runClosed({pairs, seed, plant?: 'sheet'}) -> {pairs, blocks (compared), differingBlocks, differingPairs, byKind: {kind:
 //     {pairs, blocks, differingBlocks, differingPairs, ended: {line, request, choice, game}}}, examples, plant, seed, seconds}
 //
 // A pair is two games of the same random legal teams, battle seed and choices, but for one detail of one Pokémon of p2:
@@ -211,12 +211,12 @@ function closedPair(kit, {teams, other, k, kind, seed, rng, plant}) {
 	return out;
 }
 
-function runClosed({pairs, seed, plant} = {}) {
+async function runClosed({pairs, seed, plant} = {}) {
 	if (!(Number.isInteger(pairs) && pairs >= 1)) throw new Error(`leak: bad pairs ${pairs}`);
 	if (!Number.isFinite(seed)) throw new Error('leak: a numeric seed is required');
 	if (plant && plant !== 'sheet') throw new Error(`leak: unknown plant ${plant} for closed sheets`);
 	const legalTeams = require('./legal_teams');
-	const {setup} = require('./closed_play');
+	const {setup, breathe} = require('./closed_play');
 	const t0 = Date.now();
 	const rng = new Rng(seed), kit = setup(), universe = legalTeams.load();
 	const byKind = Object.fromEntries(CLOSED_KINDS.map(k => [k, {pairs: 0, blocks: 0, differingBlocks: 0, differingPairs: 0,
@@ -237,6 +237,7 @@ function runClosed({pairs, seed, plant} = {}) {
 			if (r.differing) x.differingPairs++;
 		}
 		row.ended[r.ended]++;
+		await breathe();
 		if (r.example && out.examples.length < 5) out.examples.push({pair: out.pairs - 1, ...r.example});
 	}
 	out.seconds = (Date.now() - t0) / 1000;

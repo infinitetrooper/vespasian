@@ -71,17 +71,17 @@ test('leak by construction: another opposing sheet in the view changes nothing',
 	assert.ok(blocks > 60);
 });
 
-test('leak by pairs: one hidden detail differs, and no input block does before a line shows it', () => {
-	const r = leak.runClosed({pairs: 200, seed: 11});
+test('leak by pairs: one hidden detail differs, and no input block does before a line shows it', async () => {
+	const r = await leak.runClosed({pairs: 200, seed: 11});
 	assert.equal(r.differingBlocks, 0, JSON.stringify(r.examples));
 	assert.equal(r.pairs, 200);
 	for (const k of Object.values(r.byKind)) assert.ok(k.pairs === 50 && k.blocks > 300 && k.ended.line > 5, JSON.stringify(r.byKind));
 });
 
-test('leak by pairs, control: the true sheet planted into the stand-in is reported', () => {
-	const r = leak.runClosed({pairs: 40, seed: 5, plant: 'sheet'});
+test('leak by pairs, control: the true sheet planted into the stand-in is reported', async () => {
+	const r = await leak.runClosed({pairs: 40, seed: 5, plant: 'sheet'});
 	for (const [kind, k] of Object.entries(r.byKind)) assert.ok(k.differingBlocks > 0, kind);
-	assert.throws(() => leak.runClosed({pairs: 1, seed: 1, plant: 'peek'}), /plant/);
+	await assert.rejects(() => leak.runClosed({pairs: 1, seed: 1, plant: 'peek'}), /plant/);
 });
 
 test('a shown item is believed from the next decision on, and the buckets of that Pokémon start again', () => {
@@ -177,8 +177,8 @@ test('without beliefs, and with open sheets, nothing is guessed', () => {
 	}
 });
 
-test('narrowing never rules the true spread out while the beliefs about the field are right', () => {
-	const r = narrow.run({games: 40, seed: 2});
+test('narrowing never rules the true spread out while the beliefs about the field are right', async () => {
+	const r = await narrow.run({games: 40, seed: 2});
 	assert.deepEqual([r.ruledOut, r.narrowingErrors], [0, 0], JSON.stringify(r.examples));
 	assert.ok(r.judged > 1000 && r.wrongBelief > 0, JSON.stringify(r));
 });
@@ -222,8 +222,8 @@ test('a Pokémon that Uproar wakes has not begun its own action: the bot narrows
 	assert.ok(at > 0 && log.slice(at, at + 3).some(l => l.startsWith('|-curestatus|p1a: Snorlax|slp')), log.join('\n'));
 });
 
-test('the soak runs both paths over the same choices', () => {
-	const r = soak.run({games: 6, seed: 9});
+test('the soak runs both paths over the same choices', async () => {
+	const r = await soak.run({games: 6, seed: 9});
 	assert.deepEqual([r.games, r.crashes, r.narrowingErrors, r.unmarkedFacts, r.listDifferences], [6, 0, 0, 0, 0], JSON.stringify(r.examples));
 	assert.ok(r.decisions > 100 && r.closed.cpuDecisionsPerSecond > 0 && r.open.cpuDecisionsPerSecond > 0 && r.ratio > 0);
 });

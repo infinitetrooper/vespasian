@@ -8,6 +8,8 @@
 //   new Seat(kit, game, side, options)           a player and how far it has read
 //     .look() -> decision                        feeds the new view lines, asks for the decision
 //     .choose(choice)                            tells the player, then the game; -> game.choose's answer
+//   await breathe()                              lets Node free the encoder's old blocks, which it does only between two events:
+//                                                a loop that never waits keeps them all (18 KB a decision)
 //   packTeams(pack, sections) -> [team]          the pack's train teams, unpacked
 
 const path = require('node:path');
@@ -57,9 +59,11 @@ class Seat {
 	}
 }
 
+const breathe = () => new Promise(done => setImmediate(done));
+
 function packTeams(file = FILES.pack, sections = ['top', 'mutant']) {
 	const pack = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
 	return pack.teams.filter(t => t.split === 'train' && sections.includes(t.section)).map(t => Teams.unpack(t.packed));
 }
 
-module.exports = {setup, player, Seat, packTeams, FILES};
+module.exports = {setup, player, Seat, breathe, packTeams, FILES};
