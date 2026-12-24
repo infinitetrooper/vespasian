@@ -2,6 +2,7 @@
 
     build  --pack P --out DIR [--settings MODEL.json] [--smoothing X]    writes buckets.json.gz and sets.json.gz
            --settings: take the section shares (teams.mix) from a model's settings file; without it, V2's 0.7, 0.2, 0.1
+           --smoothing: made-up teams of unknown sets added to every form (sets.py)
     check  --pack P --dir DIR                                            exit code 1 and the problems if there are any
     report --dir DIR --stats data/stats-table.json.gz --out FILE.md      how far the odds are from Showdown usage
 
@@ -29,7 +30,7 @@ def main(argv=None) -> int:
         p.add_argument("--universe")
     b.add_argument("--out", required=True)
     b.add_argument("--settings")
-    b.add_argument("--smoothing", type=float, default=1.0)
+    b.add_argument("--smoothing", type=float)
     c.add_argument("--dir", required=True)
     r.add_argument("--dir", required=True)
     r.add_argument("--stats", required=True)

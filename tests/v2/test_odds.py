@@ -236,7 +236,7 @@ def by_weight(xs):
 
 
 def test_set_odds_are_probabilities_of_legal_options(known, universe):
-    assert known["format"] == "vespasian-set-odds/1" and known["smoothing"] == 1.0
+    assert known["format"] == "vespasian-set-odds/2" and known["smoothing"] == 10.0
     assert known["pack_sha256"] == hashlib.sha256(PACK.read_bytes()).hexdigest()
     assert sorted(known["species"]) == universe.ids()
     for i, s in known["species"].items():
@@ -246,10 +246,14 @@ def test_set_odds_are_probabilities_of_legal_options(known, universe):
                              ("moves", set(legal["moves"]))):
             assert s[key] and s[key] == by_weight(s[key]) and {x for x, _ in s[key]} <= options, (i, key)
             assert all(0 < p <= 1 for _, p in s[key]), (i, key)
-            if not (key == "abilities" and len(options) == 1):
+            if len(options) <= (4 if key == "moves" else 1):       # one ability, or Ditto's one move
+                assert {x: 1 for x in options} == dict(s[key]), (i, key)
+            else:
                 assert all(p < 1 for _, p in s[key]), (i, key)
         assert (len(legal["abilities"]) == 1) == (s["abilities"][0][1] == 1)
-        assert 1 <= len(s["sets"]) <= 8 and math.fsum(x["w"] for x in s["sets"]) <= 1 + 1e-9
+        assert 1 <= len(s["sets"]) <= 64 and 0 < s["outside"] < 1 and s["random"] >= 0
+        assert math.isclose(math.fsum(x["w"] for x in s["sets"]) + s["outside"], 1, rel_tol=1e-12)
+        assert math.fsum(p for _, p in s["moves"]) <= 4 + 1e-9 and math.fsum(p for _, p in s["items"]) <= 1 + 1e-9
         assert s["sets"] == sorted(s["sets"], key=lambda x: (-x["w"], x["item"], x["ability"], x["moves"]))
         for x in s["sets"]:
             assert set(x) == {"item", "ability", "moves", "w"} and x["moves"] == sorted(x["moves"]) and x["w"] > 0
@@ -257,25 +261,54 @@ def test_set_odds_are_probabilities_of_legal_options(known, universe):
 
 
 def test_set_odds_follow_the_formula(known, pack, universe):
-    """Recomputed here from the packed text: the mass of a set is its team's draw chance, one team counting 1 on average."""
+    """Recomputed here from the packed text: the mass of a set is its team's draw chance, one team counting 1 on average.
+    10 made-up teams and the random legal teams hold unknown sets, which may be of any legal option."""
     teams = [t for t in pack["teams"] if t["split"] == "train" and t["section"] in ("top", "mutant")]
     scale = len(teams) / math.fsum(MIX[t["section"]] * t["weight"] for t in teams)
     ident = lambda s: "".join(c for c in s.lower() if c.isascii() and c.isalnum())     # noqa: E731
-    total, items, whole = Counter(), defaultdict(Counter), defaultdict(Counter)
+    total, whole, rand = Counter(), defaultdict(Counter), Counter()
+    seen = {k: defaultdict(Counter) for k in ("items", "abilities", "moves")}
+    for t in pack["teams"]:
+        if t["split"] == "train" and t["section"] == "legal":
+            rand.update({form: scale * MIX["legal"] * t["weight"] for form in t["forms"]})
     for t in teams:
         w = scale * MIX[t["section"]] * t["weight"]
         for form, text in zip(t["forms"], t["packed"].split("]"), strict=True):
             f = text.split("|")
+            moves = sorted(map(ident, f[4].split(",")))
             total[form] += w
-            items[form][ident(f[2])] += w
-            whole[form][ident(f[2]), ident(f[3]), tuple(sorted(map(ident, f[4].split(","))))] += w
-    assert math.isclose(sum(total.values()), 6 * len(teams))
+            seen["items"][form][ident(f[2])] += w
+            seen["abilities"][form][ident(f[3])] += w
+            for m in moves:
+                seen["moves"][form][m] += w
+            whole[form][ident(f[2]), ident(f[3]), tuple(moves)] += w
+    assert math.isclose(sum(total.values()), 6 * len(teams)) and sum(rand.values()) > 0
     for i, s in known["species"].items():
-        n = len(universe.items) + len(universe.species[i]["stones"])
-        assert math.isclose(s["total"], total[i], rel_tol=1e-9)
-        assert {k: pytest.approx(v / (total[i] + n), rel=1e-9) for k, v in items[i].items()} == dict(s["items"])
-        top = s["sets"][0]
-        assert math.isclose(top["w"], max(whole[i].values()) / total[i], rel_tol=1e-9)
+        legal = universe.species[i]
+        n = {"items": len(universe.items) + len(legal["stones"]), "abilities": len(legal["abilities"]), "moves": len(legal["moves"])}
+        assert math.isclose(s["total"], total[i], rel_tol=1e-9) and math.isclose(s["random"], rand[i], rel_tol=1e-9, abs_tol=1e-12)
+        unknown = 10 + rand[i]
+        for kind, share in (("items", 1), ("abilities", 1), ("moves", 4)):
+            if n[kind] <= share:
+                assert dict(s[kind]) == dict.fromkeys(legal[kind], 1.0)
+                continue
+            assert {k: pytest.approx((v + unknown * share / n[kind]) / (total[i] + unknown), rel=1e-9)
+                    for k, v in seen[kind][i].items()} == dict(s[kind]), (i, kind)
+        want = sorted(whole[i].values(), reverse=True)[:64]
+        assert [x["w"] for x in s["sets"]] == [pytest.approx(v / (total[i] + unknown), rel=1e-9) for v in want]
+
+
+def test_only_the_heaviest_sets_are_kept_and_the_others_count_as_not_listed(universe):
+    legal = universe.species["garchomp"]
+    items = sorted(universe.items)[:70]
+    found = [odds.Set("garchomp", item, legal["abilities"][0], tuple(legal["moves"][:4]), "", 1.0 + k / 100)
+             for k, item in enumerate(items)]
+    s = sets.build(found, universe, {"aliases": {}}, "0", MIX, 5.0, {"garchomp": 3.0})["species"]["garchomp"]
+    mean = 1.0 + 69 / 200
+    assert len(s["sets"]) == 64 and s["sets"][0]["item"] == items[-1] and len(s["items"]) == 70
+    assert math.isclose(s["random"], 3 / mean) and math.isclose(s["total"], 70)
+    lost = sum(x.mass for x in found[:6]) / mean
+    assert math.isclose(s["outside"], (lost + 5 + 3 / mean) / (75 + 3 / mean))
 
 
 def test_other_forms_lead_to_a_listed_one(known, universe):
@@ -320,6 +353,7 @@ def test_only_train_teams_of_top_and_mutant_count(pack, tmp_path, made):
     for t in p["teams"]:
         if t["split"] == "heldout" or t["section"] == "legal":
             t["packed"] = t["packed"].replace("Bashful", "Docile")
+        if t["split"] == "heldout":     # of a random legal train team, its forms and weight count and nothing else
             t["weight"] = 1.0
     odds.build(write_pack(p, tmp_path), tmp_path)
     for name in ("buckets.json.gz", "sets.json.gz"):
@@ -356,6 +390,7 @@ def test_check_finds_nothing_in_a_good_folder_and_names_what_is_wrong(made, tmp_
     assert "pack" in broken("buckets.json.gz", lambda d: d.update(stats_table_sha256="pack:0"))
     assert "gengar" in broken("sets.json.gz", lambda d: d["species"]["gengar"]["items"].reverse())
     assert "gengar" in broken("sets.json.gz", lambda d: d["species"]["gengar"]["moves"][0].__setitem__(1, 1.0))
+    assert "outside" in broken("sets.json.gz", lambda d: d["species"]["gengar"].update(outside=0.0))
     assert "pack" in broken("sets.json.gz", lambda d: d.update(pack_sha256="0"))
     assert "not what the pack gives" in broken("sets.json.gz", lambda d: d["species"]["gengar"].update(total=1.0))
     for f in made.iterdir():
