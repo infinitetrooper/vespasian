@@ -1,0 +1,89 @@
+{
+ "check": "4.20",
+ "attempt_status": "pass",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "pass",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 99610,
+   "truthRuledOut": 0,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5873,
+   "phase3_passed_all_shards": true,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "builds": [
+    "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+   ],
+   "processes": 4,
+   "hit_skipped": {},
+   "illusion_hits": {
+    "observations": 202,
+    "leftOut": 202,
+    "shownTruthRuledOut": 0,
+    "identified": 8
+   },
+   "teams": {
+    "byPart": {
+     "random": 2818,
+     "archetype": 1182
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 8766844700055889386,
+   "narrow": 1563139630
+  },
+  "run_seed": 8766844700055889386,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 41,
+    "all_on_ac": false,
+    "on_battery": true,
+    "thermal_states": {
+     "unknown": 41
+    },
+    "first": {
+     "at": "2026-12-24T13:15:29.094+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "last": {
+     "at": "2026-12-24T13:35:26.619+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "log": "/home/user/scratch/sw/b2/.cache/worktrees/recheck/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-24T13:15:29+00:00",
+  "finished": "2026-12-24T13:35:26+00:00",
+  "seconds": 1197.53,
+  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+ },
+ "git": {
+  "head": "815fab76bcbf7ed73c62ae82aa07069e605f8988",
+  "branch": "recheck",
+  "dirty": true,
+  "status_lines": 1
+ }
+}
