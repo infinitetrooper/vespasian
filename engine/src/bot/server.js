@@ -100,7 +100,8 @@ function redirectWrites(psDir, root) {
 		set(v) { this._p = remap(v); },
 		configurable: true,
 	});
-	for (const d of ['config/chat-plugins', 'logs', 'databases']) fs.mkdirSync(path.join(psDir, d), {recursive: true});
+	// config/ladders: the local ratings of rated games (the server's own copy of the folder is not in the package)
+	for (const d of ['config/chat-plugins', 'config/ladders', 'logs', 'databases']) fs.mkdirSync(path.join(psDir, d), {recursive: true});
 }
 
 // The server never calls out (8.11): outgoing requests to any address but this Mac are refused inside the server's

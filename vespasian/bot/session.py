@@ -4,7 +4,8 @@
     start_server(runtime, login_stub=None) -> Server      the pinned server on 127.0.0.1, a free port
         .host .port .pid .runtime .settings() .stop()
     LocalSession(runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
-                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False)
+                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False,
+                 model_file=None)      model_file: a model file to play instead of model and league
         .start(timeout=60) -> info      the server, the page server, the brain (in this process, on the CPU) and the bot
         .info .games_dir .server_log(room) .pids() .bot_online() .stop() -> {"left": [pid, ...]}
     probe_online(server_port, name) -> bool       asks the server (/cmd userdetails) whether a name is connected
@@ -199,9 +200,11 @@ class _UniformBrain:
 
 class LocalSession:
     def __init__(self, runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
-                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False, record_inputs=False):
+                 calc_mode="production", page=True, chat=True, mode="trimmed", standin=False, record_inputs=False,
+                 model_file=None):
         self.runtime = Path(runtime).resolve()
         self.model_spec, self.seed, self.league, self.team = model, int(seed), league, team
+        self.model_file = model_file
         self.games_dir = Path(games_dir).resolve() if games_dir else self.runtime / "games"
         self.calc_mode, self.page, self.chat, self.mode = calc_mode, bool(page), bool(chat), mode
         self.record_inputs = bool(record_inputs)   # development / verify: each decision's full inputs, for 8.4a
@@ -235,7 +238,8 @@ class LocalSession:
                     "note": "test helper: the uniform stand-in brain and pipeline"}
             the_brain = _UniformBrain(self.seed, self.games_dir)
         else:
-            model, meta = models.load(self.model_spec, self.league, self.seed)
+            model, meta = (models.from_file(self.model_file) if self.model_file
+                           else models.load(self.model_spec, self.league, self.seed))
             meta = dict(meta, device=next(model.parameters()).device.type)   # the model runs in this process, on the CPU
             the_brain = brain_mod.Brain(model, mode=self.mode, games_dir=self.games_dir, chat=self.chat, seed=self.seed)
         self.brain_server = brain_mod.serve(the_brain, HOST, 0)

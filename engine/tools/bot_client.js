@@ -5,6 +5,7 @@
 //        [--brain-port N | --random-brain] [--standin-pipeline] [--calc-mode production|verify]
 //        [--team FILE | --team-seed N] [--no-chat] [--no-warn] [--sheet-wait-ms N] [--login-server URL]
 //        [--use-password-env] [--max-games N] [--parent PID] [--login-only] [--record-inputs]
+//        [--ladder FORMAT --max-games N --team FILE [--stop-grace-s S] [--search-delay-ms N]]
 //
 //   --brain-port       the model, a TCP server on 127.0.0.1 answering VESB frames with VESP frames
 //   --random-brain, --standin-pipeline   the uniform stand-ins, for tests only
@@ -17,13 +18,18 @@
 //                      also go to <game>/inputs.jsonl, so 8.4a can name a differing field (the bot's own private view:
 //                      local files only, never sent)
 //
+//   --ladder FORMAT    rated ladder games instead of challenges: exactly --max-games games (Bo3: sets), one at a time
+//                      (engine/src/bot/ladder.js). The first SIGINT or SIGTERM cancels the search and finishes the
+//                      open game within --stop-grace-s; the second ends at once. A lost connection exits 1.
+//
 // Prints one JSON line per event: {"event": "online", "name"}, {"event": "game", ...result.json}, {"event": "stats",
-// ...}. It connects only to the addresses it is given (127.0.0.1 for every local session).
+// ...}, with --ladder also {"event": "ladder", ...a line of ladder.jsonl} and {"event": "ladder_end", "code",
+// "error", "games"}. It connects only to the addresses it is given (127.0.0.1 for every local session).
 
-const fs = require('node:fs');
 const {Teams} = require('pokemon-showdown');
 const {BotClient, tcpBrain} = require('../src/bot/client');
 const standin = require('../src/bot/standin');
+const {readTeamFile} = require('../src/bot/team');
 
 function arg(name, def = null) {
 	const i = process.argv.indexOf(`--${name}`);
@@ -35,8 +41,7 @@ const emit = o => process.stdout.write(JSON.stringify(o) + '\n');
 function teamProvider() {
 	const file = arg('team');
 	if (file) {
-		const text = fs.readFileSync(file, 'utf8').trim();
-		const team = file.endsWith('.json') ? [].concat(JSON.parse(text))[0].team : text.split('\n')[0];
+		const team = readTeamFile(file);
 		return () => ({team, meta: {fixed: file}});
 	}
 	const tg = require('../src/teamgen');
@@ -56,8 +61,9 @@ async function pipelineFactory() {
 	return productionFactory({calcMode: arg('calc-mode', 'production')});
 }
 
+let parentGone = () => process.exit(0);
 const parent = arg('parent');
-if (parent) setInterval(() => { try { process.kill(+parent, 0); } catch { process.exit(0); } }, 2000);
+if (parent) setInterval(() => { try { process.kill(+parent, 0); } catch { parentGone(); } }, 2000);
 
 async function main() {
 	const url = arg('url') || `ws://127.0.0.1:${arg('port')}/showdown/websocket`;
@@ -72,16 +78,18 @@ async function main() {
 	const password = flag('use-password-env') ? process.env.VESPASIAN_BOT_PASSWORD || null : null;
 	if (flag('use-password-env') && !password) throw new Error('--use-password-env needs VESPASIAN_BOT_PASSWORD');
 	delete process.env.VESPASIAN_BOT_PASSWORD;
+	const maxGames = arg('max-games') ? +arg('max-games') : null;
+	const ladder = arg('ladder') && {format: arg('ladder'), maxGames, searchDelayMs: +arg('search-delay-ms', 15000)};
+	if (ladder && !arg('team')) throw new Error('--ladder needs --team FILE');
 	const client = new BotClient({url, name, password, loginServer: arg('login-server'), brain,
 		pipelineFactory: loginOnly ? null : await pipelineFactory(), teams: teamProvider(), chat: !flag('no-chat'),
 		warn: !flag('no-warn'), gamesDir: arg('games-dir'), sheetWaitMs: +arg('sheet-wait-ms', 60000),
-		recordInputs: flag('record-inputs'),
+		recordInputs: flag('record-inputs'), ladder,
 		log: m => process.stderr.write(m + '\n')});
-	const maxGames = arg('max-games') ? +arg('max-games') : null;
 	let finished = 0;
 	client.onGameEnd = result => {
 		emit({event: 'game', ...result});
-		if (maxGames && ++finished >= maxGames) shutdown(0);
+		if (!ladder && maxGames && ++finished >= maxGames) shutdown(0);
 	};
 	const shutdown = code => {
 		emit({event: 'stats', ...client.stats});
@@ -89,11 +97,29 @@ async function main() {
 		if (brain && brain.close) brain.close();
 		setTimeout(() => process.exit(code), 50);
 	};
-	for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => shutdown(0));
+	if (ladder) {
+		client.onLadderGame = line => emit({event: 'ladder', ...line});
+		client.onLadderEnd = end => {
+			emit({event: 'ladder_end', ...end});
+			if (end.error) process.stderr.write(`${end.error}\n`);
+			shutdown(end.code);
+		};
+		parentGone = () => client.ladder.force('the process that started the bot is gone');
+	}
+	let signals = 0;
+	for (const sig of ['SIGTERM', 'SIGINT']) {
+		process.on(sig, () => {
+			if (!ladder) return shutdown(0);
+			if (++signals > 1) return client.ladder.force('stopped at once by a second signal');
+			client.ladder.stop();
+			setTimeout(() => client.ladder.force('the open game did not end within the time given'),
+				1000 * arg('stop-grace-s', 3600)).unref();
+		});
+	}
 	await client.connect();
 	emit({event: 'online', name});
 	if (loginOnly) return shutdown(0);
-	client.ws.onclose = () => shutdown(1);
+	client.ws.onclose = () => { if (ladder) client.ladder.dropped(); else shutdown(1); };
 }
 
 main().catch(e => { console.error(e && e.message || e); process.exit(1); });

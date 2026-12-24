@@ -9,6 +9,8 @@
 //   loadTeams(file) -> [{name, team (packed)}]       a .json array, or a .txt of one packed team per line (a missing
 //       .txt falls back to the .json of the same name)
 //   runStandin({port, bot, games, seed, teams, format, denySheets, forfeitAt, leaveAt, timer, name, onGame}) -> [game]
+//   runLadderStandin({port, games, seed, teams, format, denySheets, forfeitAt, name, onGame}) -> [game]
+//       the same player, found through the local server's rated search instead of a challenge (phase 10)
 //   validateTeams({port, teams, format, name}) -> [{name, accepted, message}]   through the server's own /vtm
 //   game = {room, format, winner, ended: 'win'|'tie'|'forfeit'|'left', errors, invalid, refused, timeouts, turns,
 //           kinds: {preview, both_slots, target, switch, mega, forced_switch}, chat: [lines the bot said]}
@@ -119,10 +121,30 @@ async function runStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, 
 	return out;
 }
 
-function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt, timer, name, gameTimeoutMs}) {
+async function runLadderStandin({port, bot = 'Vespasian', games = 1, seed = 1, teams, format = DEFAULT_FORMAT, denySheets = false,
+	forfeitAt = null, name = 'LadderStandIn', onGame = null, gameTimeoutMs = 300000}) {
+	const rng = new Rng(seed);
+	const wire = new Wire(port, name);
+	await wire.login();
+	const out = [];
+	try {
+		for (let g = 0; g < games; g++) {
+			const t = teams[rng.int(teams.length)];
+			const res = await playOne({wire, rng, bot, team: t.team, format, denySheets, forfeitAt, name, gameTimeoutMs,
+				opening: `|/search ${format}`, foreign: new Set(out.map(r => r.room))});   // their rating lines still come
+			for (const r of res) { out.push(r); if (onGame) onGame(r); }
+		}
+	} finally {
+		wire.close();
+	}
+	return out;
+}
+
+function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt = null, timer = false, name, gameTimeoutMs,
+	opening = `|/challenge ${bot}, ${format}`, foreign = new Set()}) {
 	return new Promise((resolve, reject) => {
 		const rooms = new Map();    // battle room -> state
-		const foreign = new Set();  // battle rooms that were already under way (not this game's)
+		// foreign: battle rooms that are over or were already under way (not this game's)
 		const results = [];
 		let setRoom = null;          // the best-of room (Bo3)
 		const bo3 = /bo3$/.test(format);
@@ -257,7 +279,7 @@ function playOne({wire, rng, bot, team, format, denySheets, forfeitAt, leaveAt, 
 		};
 		const off = wire.on(handle);
 		wire.send(`|/utm ${team}`);
-		wire.send(`|/challenge ${bot}, ${format}`);
+		wire.send(opening);
 	});
 }
 
@@ -313,4 +335,4 @@ function randomBrain(seed = 1) {
 	};
 }
 
-module.exports = {chooseFor, loadTeams, runStandin, validateTeams, standinPipelineFactory, randomBrain, DEFAULT_FORMAT};
+module.exports = {chooseFor, loadTeams, runStandin, runLadderStandin, validateTeams, standinPipelineFactory, randomBrain, DEFAULT_FORMAT};

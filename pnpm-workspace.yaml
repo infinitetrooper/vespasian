@@ -6,3 +6,12 @@ allowBuilds:
   esbuild: true
   better-sqlite3: false
   sqlite3: false
+# Security updates to packages that Showdown pulls in; Showdown itself stays pinned (docs/verification/phase-10.md, E).
+# sqlite3 (and through it tar) and nodemailer are optional extras of a public server; nothing here uses them.
+ignoredOptionalDependencies:
+  - sqlite3
+  - nodemailer
+# Both come in through sockjs, which only the local server on 127.0.0.1 uses.
+overrides:
+  websocket-driver: ^0.8.3
+  uuid: ^11.1.1

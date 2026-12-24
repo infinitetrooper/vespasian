@@ -1,0 +1,19 @@
+# Testing the release on the Mac
+
+Do this only after the training run has ended. Pulling these changes while it runs can stop it.
+
+1. **Check that training has ended and nothing of it is running:** `.venv/bin/python -m vespasian.ops.status runs/final`
+2. **Keep a copy of `runs/final` somewhere else.** There is no other backup of the model.
+3. **Merge the pull request, then pull `main`.**
+4. **Set up again:** `uv sync`, then `uv run python -m vespasian.ops.bootstrap --with-page`, then the same command with `--check --with-page`.
+5. **Run the tests:** `uv run python -m vespasian.verify fast`. This includes the Apple GPU tests that the cloud could not run.
+6. **Export the best version:** `uv run python -m vespasian.league.export`
+7. **Play it from the file:** `uv run python -m vespasian.bot play --model-file .cache/models/<file>`
+8. **Copy its results:** its last self-test in `runs/final` already holds 1,000 games each against the random and max-damage bots.
+9. **Try the bot on Showdown with challenges first,** then 1 to 3 rated sets. Watch the first ones. See [play.md](../play.md).
+10. **Play the full rated session,** then fill in the [model card](model-card.md).
+11. **Publish the model on Hugging Face,** with the model card as its page. Then replace "Coming soon" in the README's models table with the link. The model file itself never goes into this repository.
+
+If the bot refuses the real server because its version or rules changed, stop there. That needs a decision, not a workaround.
+
+**Resuming the old training run after the merge is refused,** because `pnpm-lock.yaml` changed and is part of the run's fingerprint. To continue that run, check out commit `8feb1cd` and reinstall its packages first.
