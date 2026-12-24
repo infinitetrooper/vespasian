@@ -1,10 +1,11 @@
 # Testing the release on the Mac
 
-Do this only after the training run has ended. Pulling these changes while it runs can stop it.
+A run pinned to its own copy of the code (`runs/<name>/pin.json` exists) is not affected by merging or pulling. Setup and tests use
+the same processor, though, and would slow it down, so do the steps below once training has ended.
 
 1. **Check that training has ended and nothing of it is running:** `.venv/bin/python -m vespasian.ops.status runs/final`
 2. **Keep a copy of `runs/final` somewhere else.** There is no other backup of the model.
-3. **Merge the pull request, then pull `main`.**
+3. **Pull `main`,** if you have not already.
 4. **Set up again:** `uv sync`, then `uv run python -m vespasian.ops.bootstrap --with-page`, then the same command with `--check --with-page`.
 5. **Run the tests:** `uv run python -m vespasian.verify fast`. This includes the Apple GPU tests that the cloud could not run.
 6. **Export the best version:** `uv run python -m vespasian.league.export`
@@ -16,4 +17,6 @@ Do this only after the training run has ended. Pulling these changes while it ru
 
 If the bot refuses the real server because its version or rules changed, stop there. That needs a decision, not a workaround.
 
-**Resuming the old training run after the merge is refused,** because `pnpm-lock.yaml` changed and is part of the run's fingerprint. To continue that run, check out commit `8feb1cd` and reinstall its packages first.
+**A pinned run can still be resumed** with `./start.sh`, because it uses its own copy. `python -m vespasian.ops.pin update` refuses to move a
+run from before this release to the newer code, because `pnpm-lock.yaml` changed and is part of the run's fingerprint. A fix for
+such a run must be made on top of the commit it is pinned to.

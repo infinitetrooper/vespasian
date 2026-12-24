@@ -44,7 +44,8 @@ before you run the tests: one of them gives `play` 60 seconds to start, which is
 Showdown's web client is licensed under the AGPLv3. It is downloaded to your computer from its own repository, and
 is not part of this one.
 
-If a training run is using this checkout, don't run setup in it. Use a second clone.
+A training run that is pinned to its own copy of the code is not changed by running setup here, only slowed down while it builds. If
+a run without a pin is using this checkout, use a second clone.
 
 ## Check
 
