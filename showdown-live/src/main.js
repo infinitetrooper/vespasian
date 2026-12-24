@@ -21,7 +21,7 @@
 //   --model-label, --model-sha   which model plays; written with every game
 //
 //   --quiet-ms         after so long without a word from the server it is asked for one (default 60000); without an answer
-//                      a quarter of that later the connection counts as lost
+//                      half of that later the connection counts as lost. In a game both are a third as long
 //
 //   --ladder FORMAT    rated games in FORMAT and challenges in both formats, one game at a time, until --max-games games
 //                      or sets are over (default: no limit) (ladder.js). The first SIGINT or SIGTERM, or a SIGHUP, cancels
@@ -112,7 +112,7 @@ async function main() {
 		pipelineFactory: loginOnly ? null : await pipelineFactory(), teams: teamProvider(), chat: !flag('no-chat'),
 		warn: !flag('no-warn'), gamesDir: arg('games-dir'), sheetWaitMs: +arg('sheet-wait-ms', 60000),
 		recordInputs: flag('record-inputs'), ladder, model: arg('model-label'), modelSha: arg('model-sha'),
-		quietMs: +arg('quiet-ms', 60000), probeWaitMs: +arg('quiet-ms', 60000) / 4,
+		quietMs: +arg('quiet-ms', 60000), probeWaitMs: +arg('quiet-ms', 60000) / 2,
 		log: m => process.stderr.write(m + '\n')});
 	let finished = 0;
 	client.onGameEnd = result => {

@@ -30,7 +30,8 @@ be legal in best of one and best of three.
 5. For each turn it rebuilds the model's inputs from Showdown's messages, asks the model, and sends the choice.
 6. When the connection is lost, the client ends. `start` waits, checks the server again and starts a new client, which takes
    up the open game. A connection can die without being closed (Wi-Fi gone, a Mac that slept): after 60 seconds without a word
-   the client asks the server for its own user details, and 15 seconds later without an answer it is lost.
+   the client asks the server for its own user details, and 30 seconds later without an answer it is lost. In a game that is
+   20 and 10 seconds.
 7. The first Ctrl-C, or closing the terminal, finishes the open game and stops. A second Ctrl-C leaves at once.
 
 Chat, names and private messages come from strangers. What they write is never sent back or run: the client builds every

@@ -46,6 +46,15 @@ test('nothing heard for a while: the server is asked; with an answer it goes on,
 	assert.equal(probes(), n, 'asked on after the end');
 });
 
+test('a silent connection is noticed three times as fast in a game: a turn lasts at most 55 seconds', async t => {
+	const {ws, ends, srv, room} = online(t, {}, {quietMs: 1200, probeWaitMs: 600});
+	ws.onmessage({data: '|updateuser| Vespasian|1|1|{}'});
+	ws.answers = false;
+	srv.start(room(1));
+	await wait(1100);                   // 400 + 200 in a game, 1200 + 600 outside one
+	assert.deepEqual(ends.map(e => e.lost), [true]);
+});
+
 test('a server that talks is not asked', async t => {
 	const {ws, probes, ends} = online(t);
 	ws.onmessage({data: '|updateuser| Vespasian|1|1|{}'});

@@ -21,7 +21,7 @@
 //   .stats -> {games, errors, invalid, refusedUnavailable, timeouts, chatLines, sheetsDenied, sheetsNoAnswer,
 //              decisions, defaults}
 //   .onLost()        called once when the connection is lost after the login: closed, or silent for quietMs (60000) and
-//       still silent probeWaitMs (15000) after a question. The ladder is told first (its .dropped)
+//       still silent probeWaitMs (30000) after a question; in a game a third of both. The ladder is told first (its .dropped)
 //   .idle() -> Promise that settles when no decision is in flight and no game is open
 //   parseMessage(text) -> {room, lines}
 //   tcpBrain({host, port}) -> Promise<brain function with .close()>   VESB frames out, VESP replies in
@@ -168,7 +168,7 @@ class Game {
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
 		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false,
-		ladder = null, model = null, modelSha = null, quietMs = 60000, probeWaitMs = 15000}) {
+		ladder = null, model = null, modelSha = null, quietMs = 60000, probeWaitMs = 30000}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -227,20 +227,22 @@ class BotClient {
 	/**
 	 * Notices a connection that died without a word (Wi-Fi gone, laptop asleep): when nothing was heard for quietMs, or
 	 * the clock jumped, it asks the server for the bot's own details, which Showdown answers outside its chat limits;
-	 * with nothing heard probeWaitMs later, the connection is given up.
+	 * with nothing heard probeWaitMs later, the connection is given up. In a game both waits are a third as long: a turn
+	 * lasts at most 55 seconds, and one that passes unnoticed is played by Showdown.
 	 */
 	_watch() {
 		if (this._watching) return;
-		const every = Math.max(10, Math.min(5000, this.quietMs / 4, this.probeWaitMs / 4));
+		const every = Math.max(10, Math.min(5000, this.quietMs / 12, this.probeWaitMs / 12));
 		let last = this._heard = Date.now();
 		this._probed = null;
 		this._watching = setInterval(() => {
 			const now = Date.now();
 			const slept = now - last > every + 30000;
 			last = now;
+			const share = [...this.games.values()].some(g => !g.finished) ? 1 / 3 : 1;
 			if (this._probed !== null && !slept) {
-				if (now - this._probed >= this.probeWaitMs) this.lost('it stopped answering');
-			} else if (slept || now - this._heard >= this.quietMs) {
+				if (now - this._probed >= this.probeWaitMs * share) this.lost('it stopped answering');
+			} else if (slept || now - this._heard >= this.quietMs * share) {
 				this._probed = now;
 				if (this.ws && this.ws.readyState === 1) this.ws.send(`|/cmd userdetails ${toID(this.name)}`);
 			}

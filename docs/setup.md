@@ -38,7 +38,8 @@ The second command does these steps in order and skips whatever is already in pl
 
 It took about 3 minutes in the Linux container.
 
-If a training run is using this checkout, don't run setup in it. Use a second clone.
+A training run that is pinned to its own copy of the code is not changed by running setup here, only slowed down while it builds. If
+a run without a pin is using this checkout, use a second clone.
 
 ## Check
 
