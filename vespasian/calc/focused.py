@@ -9,6 +9,10 @@ exactly that build. The marks are the judges below and engine/src/harness/focuse
 evidence: it cannot shorten the list, set a mark or leave an attempt out. Once written, the manifest holds the new build,
 so the approval is used up.
 
+A second entry, SPEED_BASIS (2026-12-24): the faster calculator in place of the build above. It adds four checks of the new
+build against the old one (oldnew-*, marks in engine/src/harness/speed_marks.json) to the same nine. The user has not said
+yes: its reviewed_commit is None, so nothing can be written from it.
+
 DIRECTORY/attempts.json, the ledger: one entry per run of a check, written BEFORE the run starts and finished after it:
     {check, n, build_hash, seed, started, finished, status: "started" | "finished" | "error", error, evidence: "<id>-<n>.json",
      classifications: [{class, reason, reviewer, test_fault, at}]}
@@ -33,9 +37,11 @@ from pathlib import Path
 
 from vespasian.calc.buildhash import planted_hash
 from vespasian.calc.manifest import _HEX64, ManifestRefused, put_manifest
+from vespasian.calc.seeds import derive
 
 FORMAT = "vespasian-focused-recheck/2"
 BASIS = "focused re-check, user decision 2026-12-22"
+SPEED_BASIS = "speed re-check, waiting for the user's approval"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -70,6 +76,37 @@ REVIEWED_FILES = ("engine/src/harness/electroshot_check.js", "engine/src/harness
                   "engine/src/calc/ingame.js", "engine/src/calc/state.js", "engine/src/bot/protocol_narrowing.js")
 TABLE, REVIEW = "calc/data/handler-table.json", "calc/data/handler-review.json"
 MARKS = json.loads((Path(__file__).resolve().parents[2] / "engine/src/harness/focused_marks.json").read_text())
+
+_M = json.loads((Path(__file__).resolve().parents[2] / "engine/src/harness/speed_marks.json").read_text())
+SPEED_MARKS = _M
+APPROVED[SPEED_BASIS] = {
+    "from_build": APPROVED[BASIS]["to_build"],
+    # the code the old build came with, V1's (exported by git for oldnew-games)
+    "old_commit": "b08c1b7f8ce4e2b388d74d764076568b9f9871c1",
+    # None until the user's yes: nothing can be written
+    "reviewed_commit": None,
+    "to_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+    "checks": {
+        "oldnew-legal": f"Old against new, call by call: every species, ability, item and move legal in Reg M-D, at least {_M['minLegalCalls']:,} calls, all equal",
+        "oldnew-diff": f"Old against new on generated situations: {_M['minGenerated']['damage']:,} damage, {_M['minGenerated']['speed']:,} speed, all equal",
+        "oldnew-games": f"The old tree's narrowing and calculator against the new one's after every action: {_M['minGames']:,} games, all equal",
+        "oldnew-control": "The same comparisons catch a planted calculator error and two planted narrowing errors",
+        **APPROVED[BASIS]["checks"],
+    },
+    "reviewed_files": (*REVIEWED_FILES, "engine/src/harness/speed_marks.json", "engine/src/harness/speed_shadow.js",
+                       "engine/src/harness/speed_legal.js", "engine/src/harness/speed_situations.js",
+                       "engine/src/harness/speed_recheck.js", "engine/src/harness/speed_games.js",
+                       "engine/src/harness/bot_calc.js", "engine/src/calc", "engine/src/bot"),
+    "notes": (*NOTES,
+              "The oldnew-* checks compare two builds: an error both share is not seen by them. Showdown itself is the measure in "
+              "oldnew-diff's generated situations, the six game checks and 4.20.",
+              "narrow_order, the move-order walk in one call, exists only in the new build: oldnew-games compares its answers with "
+              "the old tree's JavaScript walk."),
+}
+
+
+def reviewed_files(basis: str) -> tuple:
+    return tuple(APPROVED[basis].get("reviewed_files", REVIEWED_FILES))
 
 
 def _sha(b: bytes) -> str:
@@ -170,6 +207,117 @@ def _narrow420(ev: dict, bh: str, root: Path) -> str | None:
     return f"not zero: {bad}" if bad else None
 
 
+# ---- the speed re-check: evidence {"check", "build", "old_build", "seed", "parts": [one harness's result with its "name"]}
+def _parts(ev: dict, bh: str, basis: str, planted: bool = False) -> str | None:
+    """What every part must show: the two builds, a seed made from the check's own, one part per name."""
+    if ev["build"] != bh or ev["old_build"] != APPROVED[basis]["from_build"]:
+        return f"it compared build {ev['build']} with {ev['old_build']}"
+    names = [p["name"] for p in ev["parts"]]
+    if not names or len(set(names)) != len(names):
+        return "no parts, or two under one name"
+    for p in ev["parts"]:
+        if p["seed"] != derive(ev["seed"], p["name"]):
+            return f"part {p['name']} ran with seed {p['seed']}, not one made from the check's"
+        want = planted_hash(bh) if p.get("plant_build") else bh
+        if p["newBuild"] != want or p["oldBuild"] != ev["old_build"]:
+            return f"part {p['name']} compared build {p['newBuild']} with {p['oldBuild']}"
+        if not planted and (p["plant"] is not None or p.get("plant_build")):
+            return f"part {p['name']} ran with a planted error"
+    return None
+
+
+def _calls(parts: list, legal: bool = False) -> str | None:
+    """Every compared call was equal, and nothing was left out but what the marks file names."""
+    for p in parts:
+        if p["mismatches"] != 0 or any(x["mismatches"] for x in p["per"].values()):
+            return f"part {p['name']}: {p['mismatches']} calls with another answer"
+        if p["compared"] < 1 or p["compared"] != sum(x["calls"] for x in p["per"].values()):
+            return f"part {p['name']}: {p['compared']} calls do not add up"
+        odd = (set(p["onlyNew"]) - set(_M["onlyNewAllowed"])) | (set(p["notCompared"]) - set(_M["notComparedAllowed"]))
+        if odd:
+            return f"part {p['name']}: not compared, and not named in the marks: {sorted(odd)}"
+        if legal:
+            odd = set(p["counts"]["jsErrors"]) - set(_M["errorsAllowed"])
+            if odd:
+                return f"part {p['name']}: calls ended in an error the marks do not name: {sorted(odd)[:3]}"
+    return None
+
+
+def _oldnew(basis: str, check: str):
+    def legal(ev):
+        bad = _calls(ev["parts"], legal=True)
+        if bad:
+            return bad
+        n = sum(p["compared"] for p in ev["parts"])
+        if n < _M["minLegalCalls"]:
+            return f"{n} calls, {_M['minLegalCalls']} needed"
+        for kind, want in _M["legal"].items():
+            all_ = set(ev["legal"][kind])
+            if len(all_) != want:
+                return f"{len(all_)} legal {kind}, {want} expected"
+            missing = all_ - {x for p in ev["parts"] for x in p["reached"][kind]}
+            if missing:
+                return f"{len(missing)} legal {kind} not reached by a compared call: {sorted(missing)[:10]}"
+        return None
+
+    def diff(ev):
+        bad = _calls(ev["parts"])
+        if bad:
+            return bad
+        for kind, want in _M["minGenerated"].items():
+            mine = [p for p in ev["parts"] if p["part"] == kind]
+            n = sum(p["showdown"]["n"] for p in mine)
+            if n < want:
+                return f"{n} {kind} situations, {want} needed"
+            for p in mine:
+                w = p["showdown"]
+                if w["passed"] is not True or w["mismatches"] != 0 or w["errors"] != 0:
+                    return f"part {p['name']}: against Showdown {w['mismatches']} differ, {w['errors']} errors"
+        return None
+
+    def games(ev):
+        if ev["old_commit"] != APPROVED[basis]["old_commit"]:
+            return f"the old tree was {ev['old_commit']}"
+        for p in ev["parts"]:
+            if p["passed"] is not True or p["diff"] is not None or p["totals"]["games"] != p["games"]:
+                return f"part {p['name']}: a difference: {json.dumps([p['where'], p['diff']])[:300]}"
+        by = {}
+        for p in ev["parts"]:
+            by[p["source"]] = by.get(p["source"], 0) + p["totals"]["games"]
+        if sum(by.values()) < _M["minGames"]:
+            return f"{sum(by.values())} games, {_M['minGames']} needed"
+        for source, want in _M["minGamesBySource"].items():
+            if by.get(source, 0) < want:
+                return f"{by.get(source, 0)} games of {source}, {want} needed"
+        for key, want in (("actions", _M["minActions"]), ("observations", _M["minObservations"])):
+            n = sum(p["totals"][key] for p in ev["parts"])
+            if n < want:
+                return f"{n} {key}, {want} needed"
+        return None
+
+    def control(ev):
+        p = {x["name"].split(":")[0]: x for x in ev["parts"]}
+        if set(p) != {"calc-clean", "calc-planted", "games-clean", "games-buckets", "games-order"}:
+            return f"the parts are {sorted(p)}"
+        bad = _calls([p["calc-clean"]])
+        if bad or p["calc-clean"]["plant"] != 0 or p["games-clean"]["passed"] is not True or p["games-clean"]["plant"] is not None:
+            return f"without the planted error the same comparison does not pass: {bad}"
+        if not p["calc-planted"]["plant"] or p["calc-planted"]["mismatches"] < 1:
+            return "the planted calculator error was not caught"
+        for k, plant in (("games-buckets", "kept"), ("games-order", "skip")):
+            if p[k]["plant"] != plant or p[k]["passed"] is not False or p[k]["diff"] is None:
+                return f"the planted narrowing error {plant!r} was not caught"
+        return None
+
+    inner = {"oldnew-legal": legal, "oldnew-diff": diff, "oldnew-games": games, "oldnew-control": control}[check]
+
+    def judge(ev: dict, bh: str, root: Path) -> str | None:
+        if ev["check"] != check:
+            return "the evidence is of another check"
+        return _parts(ev, bh, basis, planted=check == "oldnew-control") or inner(ev)
+    return judge
+
+
 JUDGES = {
     BASIS: {
         "electroshot": _games("electroshot", "fired", "charged", 5000, "electroshot"),
@@ -183,6 +331,8 @@ JUDGES = {
         "4.20": _narrow420,
     },
 }
+JUDGES[SPEED_BASIS] = {**{c: _oldnew(SPEED_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")},
+                       **JUDGES[BASIS]}
 
 
 def judge(basis: str, check: str, evidence: bytes, build_hash: str, root, seed=None) -> str | None:
@@ -208,6 +358,9 @@ def wrong_values(check: str, evidence: bytes) -> bool:
                 return ev["attempt_status"] == "fail"
             m = ev["row"]["measured"] or {}
             return bool(m.get("truthRuledOut") or m.get("unusualNotContained"))
+        if check.startswith("oldnew-"):
+            return check != "oldnew-control" and any(p.get("mismatches") or p.get("diff") is not None or
+                                                     (p.get("showdown") or {}).get("mismatches") for p in ev["parts"])
         if ev.get("plant") != 0:
             return False
         return bool(ev["narrowing"]["truthRuledOut"] or any(
@@ -285,7 +438,7 @@ def make_record(directory, build_hash: str, basis: str, root) -> dict:
     return {"format": FORMAT, "name": d.name, "directory": _rel(d, root), "basis": basis, "previous_build": approved["from_build"],
             "reviewed": {"commit": approved["reviewed_commit"], "calc_source_hash": approved["to_build"]},
             "build_hash": build_hash, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "ledger_sha256": _sha(p.read_bytes()) if p.exists() else None, "checks": checks, "notes": list(NOTES)}
+            "ledger_sha256": _sha(p.read_bytes()) if p.exists() else None, "checks": checks, "notes": list(approved.get("notes", NOTES))}
 
 
 def refusal(record, build_hash, current_manifest, root) -> str | None:
