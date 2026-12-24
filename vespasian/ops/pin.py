@@ -17,7 +17,8 @@ worktree: it needs no branch, and it is deleted with the run folder.
     check(run_dir, code, want) asks the copy itself whether it can run this run's configuration
     update(run_dir, root)      moves a stopped run to the project folder's present commit (a bug fix), or pins one that
                                was launched without a pin; refused when it would change the run's configuration hash
-                               (settings and lock files)
+                               (settings and lock files). The record keeps naming the folder the run was launched from.
+                               ops.switch moves a run whose calculator build changes, which this refuses
     commit(root), project_root(root)    of the code at root: the pin's when root is a copy, else git's and root
 
     python -m vespasian.ops.pin update RUN_DIR
@@ -45,6 +46,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = "vespasian-pin/1"
+SWITCHING = "vespasian-switch/1"        # pin.json while ops.switch moves the run: nothing starts, in any version of this file
 CODE = "code"
 RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
@@ -74,6 +76,8 @@ def record(run_dir) -> dict | None:
         return None
     except (OSError, ValueError) as e:
         raise PinError(f"{p}: unreadable ({e})") from None
+    if isinstance(rec, dict) and rec.get("format") == SWITCHING:
+        raise PinError(rec["why"])
     if not isinstance(rec, dict) or rec.get("format") != FORMAT:
         raise PinError(f"{p}: not a pin of this format ({FORMAT})")
     return rec
@@ -221,8 +225,9 @@ def _own_python(root: Path, code: Path) -> None:
                            for x in cfg.read_text().splitlines(keepends=True)))
 
 
-def _build(root: Path, code: Path) -> dict:
-    """The copy at `code`, and its record (not written)."""
+def _build(root: Path, code: Path, old: dict | None = None) -> dict:
+    """The copy at `code`, and its record (not written). `old`: the pin it follows. The run stays the project folder's it
+    was launched from: its records may name files relative to that one, and the disk limits measure it."""
     why = problems(root)
     if why:
         raise PinError("; ".join(why))
@@ -237,8 +242,9 @@ def _build(root: Path, code: Path) -> dict:
         _copy(root / rel, code / rel)
     _own_links(root, code)
     _own_python(root, code)
-    return {"format": FORMAT, "commit": head, "project_root": str(root), "created": time.time(),
-            "tree_sha256": _tree_sha256(code), "earlier": []}
+    return {"format": FORMAT, "commit": head, "project_root": old["project_root"] if old else str(root),
+            "created": time.time(), "tree_sha256": _tree_sha256(code),
+            "earlier": [*old["earlier"], {k: old[k] for k in ("commit", "created")}] if old else []}
 
 
 def _write_record(run_dir: Path, rec: dict) -> None:
@@ -328,13 +334,11 @@ def update(run_dir, root=ROOT) -> dict:
     for d in (new, gone):
         shutil.rmtree(d, ignore_errors=True)
     try:
-        rec = _build(Path(root).resolve(), new)
+        rec = _build(Path(root).resolve(), new, old)
         check(run_dir, new, _run_hash(run_dir))
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
-    if old:
-        rec["earlier"] = [*old["earlier"], {k: old[k] for k in ("commit", "created")}]
     if code.exists():
         code.rename(gone)
     new.rename(code)
