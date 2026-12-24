@@ -17,6 +17,7 @@ The pieces that keep a multi-week training run alive and visible, built around P
     status.py      7.5, 7.8  the one-screen `status` command
     monitor.py     7.8   the metrics series and the per-minute sampler (memory, heat)
     launchd.py     7.10  the reboot helper file and its one-line install command (never installed)
+    ctl.py               ./start.sh, ./stop.sh and ./status.sh: resume or launch a run, stop it, show how it is doing
     run.py         (after the parts) the production run command that wires everything together
 
 File formats shared between the parts (each part reads the others' files only in these formats; no part imports
