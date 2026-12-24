@@ -11,7 +11,7 @@ one kernel per operation over all 5M numbers, one to gather the gradients, one t
 the parameters. The operations are torch.optim.adam._multi_tensor_adam's, in its order.
 
 What others see is plain Adam: state[p] holds "step", "exp_avg" and "exp_avg_sq" (the last two are views of the flat
-tensors, so writing into them in place is writing the moments), and state_dict() is the plain kind's, with tensors of
+tensors, so writing into them in place is writing the moments), and state_dict() is that of Adam(foreach=True), with tensors of
 their own, so a file never holds a flat tensor once per parameter. Either kind loads the other's state.
 """
 from __future__ import annotations

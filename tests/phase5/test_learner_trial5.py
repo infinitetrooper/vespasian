@@ -128,7 +128,8 @@ def test_the_smoke_trial_trains_every_arm_and_puts_everything_back(nobody, tmp_p
     def said(**update_s):
         x = copy.deepcopy(s)
         for r in x["arms"]:
-            r["update_s"] = [update_s.get(r["arm"].replace("default+", ""), 10.0)]
+            v = update_s.get(r["arm"].replace("default+", ""), 10.0)
+            r["update_s"] = v if isinstance(v, list) else [v]
         x["arms"][2]["fallbacks"] = {"why": 1} if update_s.get("fell") else {}
         return "\n".join(T._says(x))
 
@@ -139,6 +140,13 @@ def test_the_smoke_trial_trains_every_arm_and_puts_everything_back(nobody, tmp_p
     assert "all against default: +6.7% time per update, slower" in t
     t = said(today=20.0, default=15.0, flat_adam=12.0, fell=1, **{T.AGAIN: 20.5})
     assert "default+flat_adam against default: -20.0% time per update, no difference shown (but see above)" in t
+    # two equal arms may agree by luck: updates that vary more than the arms differ, or a hair's difference, show nothing
+    t = said(today=[20.0, 26.0, 14.0], default=[19.0, 25.0, 13.0], **{T.AGAIN: [20.0, 27.0, 13.0]})
+    assert "default against today: -5.0% time per update, no difference shown" in t
+    t = said(today=[20.0] * 3, default=[19.99] * 3, **{T.AGAIN: [20.0] * 3})
+    assert "default against today: -0.1% time per update, no difference shown" in t
+    t = said(today=[20.0, 20.4, 20.2], default=[18.0, 18.3, 18.1], **{T.AGAIN: [20.1, 20.3, 20.2]})
+    assert "default against today: -10.4% time per update, faster" in t
 
 
 def test_a_run_that_starts_meanwhile_stops_it(tmp_path, monkeypatch, capsys):

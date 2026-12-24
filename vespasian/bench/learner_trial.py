@@ -9,7 +9,7 @@ docs/decisions.md, "Learner speed work"). chooser_trial --learner measures them 
     python -m vespasian.bench.learner_trial alone --out DIR [--updates 3] [--arms today,default,...] [--facts verify]
         The real trainer (final configuration: full model, batch 8,192, the learner's 2 CPU threads) on real positions,
         one arm after the other from the same fresh weights on the same data:
-            today                 every speed switch off (what the code does without a switch stays: the kept constants)
+            today                 every speed switch off (what has no switch stays: the kept constants, net.option_used)
             default               the code's defaults
             default+flat_adam, default+joint_gather, all    with the switches that wait for this trial
             today again           the first arm once more: how far two equal arms differ on this machine
@@ -17,8 +17,10 @@ docs/decisions.md, "Learner speed work"). chooser_trial --learner measures them 
         times) and one with it drained around every section (the split; draining makes it slower, so read its shares).
     python -m vespasian.bench.learner_trial compare DIR ...     what alone measured, side by side, and what it says
 
-The rule for a switch: it is worth turning on only if its updates are faster than the default's by more than "today" and
-"today again" differ, and nothing went wrong. Turning one on is a decision, not this tool's.
+The rule for a switch: it is worth turning on only if its median update is faster than the default's by more than "today"
+and "today again" differ (and than 1%), each of its updates beats each of the default's, and nothing went wrong. The arms
+run in one fixed order, so a machine that heats up slows the later ones: read the heat column, and confirm a winner in the
+whole system. Turning one on is a decision, not this tool's.
 
 It refuses as chooser_trial does: exit 2 while anything of this project trains, checks or benches on this machine, for an
 --out that is not empty or lies in a run's folder, and when such a process appears meanwhile.
@@ -47,6 +49,7 @@ from vespasian.bench.chooser_trial import CONFIG, EXIT_REFUSED, GB, Refused, _re
 SEED = 90_418
 AGAIN = "today again"
 ARMS = ("today", "default", "default+flat_adam", "default+joint_gather", "all", AGAIN)
+LEAST = 0.01      # a smaller share of the update's time is never called a difference
 SECTIONS = ("plan", "batch", "forward", "loss", "backward", "clip", "adam", "rest")
 
 
@@ -411,13 +414,17 @@ def _says(s: dict) -> list:
             out.append(f"! {k}: the flat Adam fell back: {r['fallbacks']}")
     if "today" not in med or AGAIN not in med:
         return out + ["No verdict: it takes both \"today\" arms to know what this machine's noise is."]
-    noise = abs(med[AGAIN] - med["today"])
-    out.append(f"Two equal arms differ by {noise:.2f} s per update: a difference no larger says nothing.")
+    gap = abs(med[AGAIN] - med["today"])
+    noise = max(gap, LEAST * med["today"])
+    out.append(f"Two equal arms differ by {gap:.2f} s per update. A difference counts when it is larger than that and than "
+               f"{LEAST:.0%}, and every counted update of one arm beats every one of the other.")
     for name, base in [("default", "today")] + [(k, "default") for k in ARMS[2:5]]:
         if name in med and base in med:
             gain = med[base] - med[name]
             bad = arms[name]["skipped"] or arms[name]["fallbacks"]
-            word = "faster" if gain > noise and not bad else "slower" if -gain > noise else "no difference shown"
+            new, old = arms[name]["update_s"], arms[base]["update_s"]
+            word = ("faster" if gain > noise and max(new) < min(old) and not bad else
+                    "slower" if -gain > noise and min(new) > max(old) else "no difference shown")
             out.append(f"{name} against {base}: {-100 * gain / med[base]:+.1f}% time per update, {word}"
                        f"{' (but see above)' if bad else ''}")
     if s["device"] != "cpu":
