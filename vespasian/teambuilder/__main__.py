@@ -8,6 +8,7 @@
     tournament simulated tournaments between the top teams -> DIR/tournament
     report     DIR/report.md, report.json and the teams in Showdown's export format
     all        search, finalists, games, tournament and report, in this order
+    pack       the last generation, mutations of it and random teams as one checked file -> OUT/pack.json.gz
     verify     the cloud checks -> runs/teambuilder/verify.json; exit 0 only if all pass
 """
 from __future__ import annotations
@@ -22,7 +23,11 @@ from pathlib import Path
 from vespasian.teambuilder.team import LEVELS
 
 JUDGE_HELP = "a version file, golden, fresh:<seed> or synthetic:<seed>"
-SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles")
+SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles",
+                "niche_keep", "niche_children")
+
+SIZE_HELP = {"niche_keep": "each form's best teams that stay beside the global best (default 0: no niches)",
+             "niche_children": "children a generation for each form, made from those teams (default 0)"}
 
 
 def ids(text: str) -> list[str]:
@@ -39,7 +44,7 @@ def search_options(p) -> None:
     p.add_argument("--pool", choices=("all", "judge"), default=None, help="which Pokemon to use (default all)")
     p.add_argument("--judge-pool", default=None, help="which Pokemon the judge trained on: default, all or a file")
     for name in SEARCH_SIZES:
-        p.add_argument(f"--{name}", type=int, default=None)
+        p.add_argument(f"--{name.replace('_', '-')}", type=int, default=None, help=SIZE_HELP.get(name))
 
 
 def finalist_options(p, shuffles: str) -> None:
@@ -87,6 +92,15 @@ def parser() -> argparse.ArgumentParser:
     game_options(a)
     tournament_options(a)
     a.set_defaults(source="both")
+
+    k = of_run("pack", "the team pack for training")
+    k.add_argument("--out", required=True, help="the pack's folder; its name is the pack's name")
+    k.add_argument("--top", type=int, default=2000, help="how many of the best teams, beside each form's best")
+    k.add_argument("--coverage", type=int, default=8, help="each form's best teams (never fewer than 2)")
+    k.add_argument("--mutants", type=int, default=16000)
+    k.add_argument("--legal", type=int, default=8000, help="random legal teams")
+    k.add_argument("--heldout-share", type=float, default=0.1, help="one in a whole number")
+    k.add_argument("--seed", type=int, default=1)
 
     c = sub.add_parser("calibrate", help="measure the preview estimate against real games")
     c.add_argument("--judge", required=True, help=JUDGE_HELP)
@@ -186,6 +200,31 @@ def run_calibrate(a) -> None:
     print((Path(a.out) / "calibration.md").read_text())
 
 
+def run_pack(a) -> int:
+    import tempfile
+
+    from vespasian.teambuilder import pack as pk
+    from vespasian.teambuilder import universe as un
+    from vespasian.teambuilder.nodeproc import NodePool
+    file = Path(a.run) / "universe.json"
+    universe = un.load(file)
+    with tempfile.TemporaryDirectory() as d:
+        now = un.load(un.build(Path(d) / "universe.json")).sha256
+    if universe.sha256 != now:
+        raise ValueError(f"{file} is not today's legal list ({now}): made-up, or from another Showdown")
+    with NodePool() as pool:
+        made = pk.build(a.run, universe, pool.validate, top=a.top, coverage=a.coverage, mutants=a.mutants, legal=a.legal,
+                        heldout_share=a.heldout_share, seed=a.seed, name=Path(a.out).resolve().name)
+        problems = pk.check(made, universe, pool.import_texts)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        print(f"pack: {len(problems)} problems; nothing was written", file=sys.stderr)
+        return 1
+    out = pk.write(made, a.out, file)
+    print(json.dumps({"out": str(out), "sha256": pk.sha256_of(out), "bytes": out.stat().st_size, "counts": made["counts"]}))
+    return 0
+
+
 STEPS = {"search": run_search, "finalists": run_finalists, "games": run_games, "tournament": run_tournament}
 
 
@@ -218,6 +257,8 @@ def command(a) -> int:
         for name in STEPS:
             run_step(name, a)
         run_report(a)
+    elif a.cmd == "pack":
+        return run_pack(a)
     elif a.cmd == "calibrate":
         run_calibrate(a)
     elif a.cmd == "universe":
