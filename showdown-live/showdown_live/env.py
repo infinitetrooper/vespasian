@@ -2,7 +2,8 @@
 
     read_env(path) -> (username, password, warnings)      Refused when the file or one of the two values is missing
 
-The file holds KEY=VALUE lines, `#` comment lines, and values with or without quotes. Nothing in a value is expanded.
+The file holds KEY=VALUE lines, whole lines of comment that begin with `#`, and values with or without quotes. A `#` inside
+a value belongs to it (passwords may hold one), so there are no comments behind a value. Nothing in a value is expanded.
 The process environment is never read for these two, so a password left there by another program is never used.
 """
 from __future__ import annotations

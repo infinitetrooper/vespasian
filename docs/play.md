@@ -4,12 +4,22 @@ You play it on Pokémon Showdown: the bot goes online there with its own account
 
 ## Before the first time
 
+The project has to be set up on this computer first: [setup.md](setup.md).
+
 1. **Register the bot with Showdown.** Showdown requires every bot to be registered with its staff, and running an unregistered
    one [can get you banned](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/). Type `/ht` in Showdown's
    chat, then choose *Something else* and *I want to register my bot*.
-2. **Give it the account.** Copy `showdown-live/.env.example` to `showdown-live/.env` and fill in the bot's name and password.
-   Then run `chmod 600 showdown-live/.env`, so that other users of the computer cannot read it.
-3. **Give it a team.** Paste one team, as text from Showdown's **Import/Export** button, into `showdown-live/team.txt`.
+2. **Give it the account.** Make the account file, which only you can read:
+
+   ```sh
+   cp showdown-live/.env.example showdown-live/.env
+   chmod 600 showdown-live/.env
+   ```
+
+   Then open `showdown-live/.env` and fill in the bot's name and password. Everything after `=` is the value, so do not write a
+   comment behind it.
+3. **Give it a team.** Paste one team, as text from Showdown's **Import/Export** button, into `showdown-live/team.txt`. It must be
+   legal in both formats the bot plays, best of one and best of three.
 
 Git ignores both files. The password is read from `.env` and from nowhere else, and it is never printed or saved.
 
@@ -31,7 +41,8 @@ It then does two things, one game or set at a time:
 - **It plays rated games**, best of one. `--format bo3` makes them best of three. The bot never plays unsuspecting people:
   Showdown matches a registered bot only with other bots and with people who chose to play bots. If Showdown does not list
   the account as a bot, it says so and plays challenges only.
-- **It accepts challenges** in both formats. A challenge that comes during the search is played first. During a game, every
+- **It accepts challenges** in both formats. In Showdown's list they are **[Gen 9 Champions] VGC 2026 Reg M-D** and
+  **[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)**. A challenge that comes during the search is played first. During a game, every
   challenge is turned down.
 
 Useful options:
@@ -50,10 +61,19 @@ it sees, and those games are reported apart. In best of three the sheets are alw
 
 - The first Ctrl-C finishes the open game or set and stops. It waits at most 20 minutes, or an hour for a set.
 - A second Ctrl-C leaves at once, which can lose the game.
+- Closing the terminal window works like the first Ctrl-C: the bot finishes the open game without a window and stops.
 
 If the connection is lost, the bot connects again by itself, after 5 seconds at first and at most about 6 minutes between
-tries, and finishes the game that was open. The game's timer keeps running meanwhile. If the bot itself fails to choose
-a move, it finishes that game and stops.
+tries, and finishes the game that was open. The game's timer keeps running meanwhile. It also notices a connection that has
+gone silent, after a little more than a minute. If the bot itself fails to choose a move, it finishes that game and stops.
+
+**A Mac that sleeps takes the bot offline**, and an open game can be lost on time. When the Mac wakes up, the bot connects
+again. To keep the Mac awake while the bot runs, put `caffeinate -i` in front. Closing the lid still puts a laptop to
+sleep, unless it is on power with a screen connected.
+
+```sh
+caffeinate -i uv run python showdown-live start
+```
 
 ## Results
 
@@ -61,7 +81,8 @@ a move, it finishes that game and stops.
 uv run python showdown-live results
 ```
 
-This shows, for each model that played, its rated games with the rating before and after, and its challenges apart. It reads
+This shows, for each model that played, its rated games with the rating before and after, and its challenges apart. A game
+that one model began and another finished counts for the first, and the line says so. It reads
 the saved games in `showdown-live/games/` and connects to nothing. Showdown shows the present rating at
 `https://pokemonshowdown.com/users/<bot name>`. That rating is one among bots and people who chose to play them, not a
 rank on the normal ladder.

@@ -3,9 +3,14 @@
 The bot on Pokémon Showdown. It is the only way to play against Vespasian. How to use it: [docs/play.md](../docs/play.md).
 
 ```sh
+cp showdown-live/.env.example showdown-live/.env      # once: then fill in the name and the password
+chmod 600 showdown-live/.env
 uv run python showdown-live start
 uv run python showdown-live results
 ```
+
+The project has to be set up first ([docs/setup.md](../docs/setup.md)). `showdown-live/team.txt` holds the bot's team, which must
+be legal in best of one and best of three.
 
 ## How it works
 
@@ -24,7 +29,12 @@ uv run python showdown-live results
 4. The client searches for a rated game and listens for challenges, one game at a time (`src/ladder.js`).
 5. For each turn it rebuilds the model's inputs from Showdown's messages, asks the model, and sends the choice.
 6. When the connection is lost, the client ends. `start` waits, checks the server again and starts a new client, which takes
-   up the open game.
+   up the open game. A connection can die without being closed (Wi-Fi gone, a Mac that slept): after 60 seconds without a word
+   the client asks the server for its own user details, and 15 seconds later without an answer it is lost.
+7. The first Ctrl-C, or closing the terminal, finishes the open game and stops. A second Ctrl-C leaves at once.
+
+Chat, names and private messages come from strangers. What they write is never sent back or run: the client builds every
+command itself, from checked room ids and plain user ids, and reads the server's sentences only where the server writes them.
 
 No Showdown server and no web page run on this computer.
 

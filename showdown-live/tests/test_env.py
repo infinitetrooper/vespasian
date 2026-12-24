@@ -24,6 +24,7 @@ def test_values_quotes_comments_and_no_expansion(tmp_path):
                        "SHOWDOWN_PASSWORD='p#a$HOME=\"b\" c'\n")
     assert read_env(f) == ("Vespasianus", 'p#a$HOME="b" c', [])
     assert read_env(_env(tmp_path, "SHOWDOWN_USERNAME=a\nSHOWDOWN_PASSWORD=x#y z\n"))[1] == "x#y z"
+    assert read_env(_env(tmp_path, "SHOWDOWN_USERNAME=a\nSHOWDOWN_PASSWORD=x # y\n"))[1] == "x # y"   # no comments there
 
 
 @pytest.mark.parametrize("text, says", [
@@ -65,4 +66,5 @@ def test_git_ignores_the_private_files_and_keeps_the_example():
     assert not [f for f in tracked if f.endswith(("/.env", "/team.txt")) or f == ".env"
                 or f.startswith("showdown-live/games/")]
     example = (ROOT / "showdown-live" / ".env.example").read_text()
+    assert "write comments on lines of their own" in example
     assert "SHOWDOWN_USERNAME=Vespasianus\n" in example and example.endswith("SHOWDOWN_PASSWORD=\n")
