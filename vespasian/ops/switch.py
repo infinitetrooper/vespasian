@@ -291,7 +291,8 @@ def survey(rd: Path, commit: str, snapshots=None) -> tuple:
         refuse_if(pin.changed(rd), "its copy of the code was changed after it was made")
         f["old"], f["project"] = rec, rec["project_root"]
         refuse_if(not Path(f["project"]).is_dir(), f"the folder it was launched from is gone ({f['project']})")
-        return f"commit {rec['commit'][:12]}, launched from {f['project']}"
+        note = pin.finder_note(rd)
+        return f"commit {rec['commit'][:12]}, launched from {f['project']}" + (f"\n    ! {note}" if note else "")
 
     def stopped():
         _refuse_live(rd)
@@ -696,6 +697,8 @@ def undo(rd: Path) -> int:
     else:
         say(f"Done. There was no save since the switch: the run folder is exactly as it was before it (save {d['save']['seq']}). "
             f"Lost: only what ran since then without reaching a save; its files are in {snap / 'after-switch'}, if any.")
+    if note := pin.finder_note(rd):
+        say(f"! Before the start: {note}")
     say(f"Start it:  cd {shlex.quote(old['project_root'])} && ./start.sh {shlex.quote(str(rd))}")
     return 0
 

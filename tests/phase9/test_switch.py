@@ -431,6 +431,46 @@ def test_undo_after_new_training_keeps_it(world):
     assert len(world.segments()) == 4
 
 
+def _update(w: World) -> str:
+    """A bug fix that leaves the calculator alone, taken by the usual `pin update`. -> the commit"""
+    _commit_new(w, "package.json", (w.new / "package.json").read_text() + "\n")
+    p = subprocess.run([str(w.new / ".venv/bin/python"), "-m", "vespasian.ops.pin", "update", str(w.rd)], cwd=w.new, capture_output=True,
+                       text=True, env={k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")})
+    assert p.returncode == 0, p.stdout + p.stderr
+    return w.commit(w.new)
+
+
+@pytest.mark.parametrize("trained", [False, True])
+def test_undo_still_works_after_a_pin_update(world, trained):
+    before, first = _files(world.rd), world.pin()["commit"]
+    assert world.to().returncode == 0
+    switched = world.pin()
+    if trained:
+        world.train()
+    fixed = _update(world)
+    assert world.pin()["switch"] == switched["switch"] and world.pin()["commit"] == fixed != switched["commit"]
+    if trained:
+        world.train()
+    seq = world.seq()
+    p = world.undo()
+    assert p.returncode == 0, p.stdout + p.stderr
+    if trained:
+        assert "Kept: all training" in p.stdout and world.seq() == seq
+        assert [x["commit"] for x in world.pin()["earlier"]] == [first, switched["commit"], fixed]
+    else:
+        assert _files(world.rd) == before
+    _on_the_old_code(world)
+    world.train()
+
+
+def test_the_finders_files_in_the_runs_code_are_told_not_refused(world):
+    pin = world.rd / "code/vespasian/ops/pin.py"
+    assert "DS_Store" in pin.read_text()                                         # (the planted old code is today's)
+    (world.rd / "code/vespasian/.DS_Store").write_text("x")
+    p = world.plan()
+    assert p.returncode == 0 and "Finder" not in p.stdout, p.stdout + p.stderr
+
+
 def test_undo_after_a_start_that_reached_no_save(world):
     before = _files(world.rd)
     assert world.to().returncode == 0
