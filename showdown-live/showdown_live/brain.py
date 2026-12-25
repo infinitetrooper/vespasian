@@ -19,6 +19,7 @@ Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
         Writes one line per decision to <games_dir>/<g>/odds.jsonl: {"q", "n", "kind", "turn", "probs" (the policy's
         probabilities over the legal options), "value", "mode", "i", "passes"}. The odds go nowhere else: the reply
         carries only the index, the value and the chat text; nothing else is written.
+        .use(model)   plays with another model from now on (run.py: only between games)
         .counter (the PassCounter), .played ([{"key", "n", "action", "mode"}], for one_pass_report), .model
     serve(brain, host="127.0.0.1", port=0) -> BrainServer (.host, .port, .close())
         answers each VESB frame (bridge protocol) with a VESP reply, over TCP on the loopback address only (any other
@@ -58,11 +59,11 @@ class BrainError(RuntimeError):
 
 class Brain:
     def __init__(self, model, *, mode: str = "trimmed", games_dir, chat: bool = True, seed: int = 0):
+        self._lock = threading.Lock()
         if mode not in PLAY_MODES:
             raise ValueError(f"unknown play mode {mode!r} (expected one of {PLAY_MODES})")
         assert mode in MODES
-        self.model = model
-        self.counter = PassCounter(model).eval()
+        self.use(model)
         self.mode = mode
         self.choose = choose
         self.chat = bool(chat)
@@ -70,7 +71,12 @@ class Brain:
         self.gen = torch.Generator().manual_seed(int(seed))
         self.played: list[dict] = []
         self._chatted: dict[str, set] = {}
-        self._lock = threading.Lock()
+
+    def use(self, model) -> None:
+        """Every decision from now on is this model's. For between games."""
+        with self._lock:
+            self.model = model
+            self.counter = PassCounter(model).eval()
 
     # ------------------------------------------------------------------------------------------------ one decision
     def _head(self, head: dict):

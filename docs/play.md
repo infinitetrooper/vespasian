@@ -33,9 +33,22 @@ showdown-live/start.command
 
 It opens a window that shows what the bot does. It passes options on, such as `showdown-live/start.command --challenges-only`.
 
-This plays the best version of the training run in `runs/final`. Use `--league <run folder>` for another run, `--model 6` for its
-version 6, or `--model-file .cache/models/<name>.safetensors` for a downloaded model. The model is chosen once, at the
-start: to play a newer version, stop the bot and start it again.
+### Choose the model
+
+Name the model, then a version of it:
+
+```sh
+showdown-live/start.command MD-V1 --latest     # the newest promoted version; also what a double click plays
+showdown-live/start.command MD-V1 V7           # version 7, and it stays with it
+```
+
+- **`--latest`** goes on with a newer version by itself when training promotes one. It finishes the open game or set first, then
+  logs in again with the new version, which takes a few seconds. A version that cannot be played is reported, and the bot stays with the one it has.
+- Capitals and hyphens do not matter: `mdv1 v7`, `MD-V1-V7` and `MD-V1 --v7` are the same. Without a name it is the first model of the list, without a
+  version its latest one.
+- **The list of models is `showdown-live/models.json`**: each model's name and its training run's folder, the default first. A new
+  model needs one more line there, such as `"MD-V2": "runs/md-v2"`.
+- `--model-file .cache/models/<name>.safetensors` plays a downloaded model instead.
 
 Before it connects, it checks the account file, the team and the model, and says what is wrong if something is. It also
 refuses to play when the server's version or rules differ from the ones it was built for.
