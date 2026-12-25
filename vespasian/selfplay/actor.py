@@ -71,6 +71,9 @@ the answers of every model asked in one call come back together (one_read): the 
 numbers either way; each is on by default and none matters on the CPU. Option past_device="cpu" (default None, off): the past
 versions ("snap:...") play on the processor while the learner's copy stays on the GPU. Their scores then differ from the GPU's
 in the last bits, so it is for a trial and the user's to decide.
+
+GPU work that macOS drops is computed again, with the same weights and before anything is sampled (gpufault.py): the answers,
+the random draws and the records are those of a pass that was not dropped.
 """
 from __future__ import annotations
 
@@ -86,6 +89,7 @@ import torch
 from vespasian.model.encoder import EncodeError
 from vespasian.model.sampling import choose, full_probs, mode_for
 from vespasian.rsenc.wire import WireError
+from vespasian.selfplay import gpufault
 from vespasian.selfplay.learner import pack_samples
 from vespasian.selfplay.trajectory import FINISH_REASONS, TrajectoryBuilder, reward_for
 
@@ -211,6 +215,7 @@ class Actor:
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
         self.models: dict = {}
+        self.retry = gpufault.Retry(self.device)
         self.games: dict[str, _Game] = {}
         self.program = None
         self.sampling = {t: set() for t in SAMPLING_TAGS}
@@ -384,38 +389,53 @@ class Actor:
     def _answers(self, groups: dict):
         """The models' answers to every group, in the groups' order: (rows, real mask, logits, value), the last two fp32 on
         the CPU. one_read: every group is computed first, the GPU's before the CPU's, so that the GPU works while the CPU does,
-        and all the GPU's answers come back in one copy. The sampling that follows sees the same numbers in the same order."""
+        and all the GPU's answers come back in one copy. The sampling that follows sees the same numbers in the same order.
+        A drop of GPU work computes everything that waited in the same read again (gpufault.Retry)."""
         def ask(key, rows):
             batch, mask = self._batch([r[4] for r in rows], key)
             if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
                 batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
             with torch.inference_mode() if self.inference else torch.no_grad():
                 out = self.models[key](batch, predict=False)
-            self.c["forward_passes"] += 1
             nr = len(rows)
+            return mask, out.logits.detach()[:nr, :mask.shape[1]].float(), out.value.detach()[:nr].float()
+
+        def asked(key, rows):
+            self.c["forward_passes"] += 1
             done = self.passes.setdefault(key, [0, 0])
             done[0] += 1
-            done[1] += nr
-            return mask, out.logits.detach()[:nr, :mask.shape[1]].float(), out.value.detach()[:nr].float()
+            done[1] += len(rows)
 
         gpu = {key for key in groups if self._gpu(self._device(key))}
         if not (self.one_read and gpu):
             for key, rows in groups.items():
-                mask, logits, value = ask(key, rows)
+                def one():
+                    mask, logits, value = ask(key, rows)
+                    return mask, logits.cpu(), value.cpu()
+
+                got = self.retry.run(one, [self.models[key]])
+                asked(key, rows)
                 if key in gpu:
                     self.c["gpu_copies"] += 2
                     self.c["gpu_waits"] += 2
-                yield rows, mask, logits.cpu(), value.cpu()
+                yield (rows, *got)
             return
-        got = {key: ask(key, groups[key]) for key in groups if key in gpu}
         rest = [key for key in groups if key not in gpu]
-        with torch.inference_mode() if self.inference else torch.no_grad():
-            flat = torch.cat([x.reshape(-1) for _, logits, value in got.values() for x in (logits, value)])
-        # with models on the CPU to ask too, the copy is only started here: that sends the GPU its work
-        flat = flat.to("cpu", non_blocking=bool(rest))
-        got.update({key: ask(key, groups[key]) for key in rest})
-        if rest and self.device.type == "mps":
-            torch.mps.synchronize()
+
+        def together():
+            got = {key: ask(key, groups[key]) for key in groups if key in gpu}
+            with torch.inference_mode() if self.inference else torch.no_grad():
+                flat = torch.cat([x.reshape(-1) for _, logits, value in got.values() for x in (logits, value)])
+            # with models on the CPU to ask too, the copy is only started here: that sends the GPU its work
+            flat = flat.to("cpu", non_blocking=bool(rest))
+            got.update({key: ask(key, groups[key]) for key in rest})
+            if rest and self.device.type == "mps":
+                torch.mps.synchronize()
+            return got, flat
+
+        got, flat = self.retry.run(together, [self.models[key] for key in groups if key in gpu])
+        for key in groups:
+            asked(key, groups[key])
         self.c["gpu_copies"] += 1
         self.c["gpu_waits"] += 1
         at = 0
