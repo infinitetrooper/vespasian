@@ -274,6 +274,61 @@ def test_the_learners_save_and_load_carry_the_rate_and_training_goes_on_identica
     assert not bad["ok"] and b.current_lr() == q["lr"] and b.cfg.entropy_coef == 0.01
 
 
+@pytest.mark.parametrize("which", ["reference", "fast"])
+@pytest.mark.parametrize("shuffle", [True, False])                  # a restart; a rollback
+def test_the_first_update_after_a_load_cannot_raise_the_rate(tmp_path, which, shuffle):
+    """After a load every sample was played by the loaded weights, so the first update's KL lacks the part that older
+    weights' samples normally bring and reads low. That update may lower the rate, not raise it; a skipped one does not
+    use this up; the update after it follows the rule as always."""
+    import types
+
+    from tests.phase5.test_adaptive_lr5 import _rollout
+    from vespasian.model.net import ThinNet
+    from vespasian.selfplay.learner import _command
+    from vespasian.train.ppo import PPOConfig, PPOTrainer
+    from vespasian.train.ppo5 import FastPPOTrainer
+
+    torch.manual_seed(3)
+    m = ThinNet(width=32)
+    t = {"reference": PPOTrainer, "fast": FastPPOTrainer}[which](m, PPOConfig(batch_size=512, **ADAPTIVE), seed=5)
+    ctl = {"version": types.SimpleNamespace(value=0)}
+    inner, kl = t._update, [0.0]
+
+    def scripted(*a, **kw):                                         # the real update, with the KL we want it to read
+        return dict(inner(*a, **kw), approx_kl=kl[0])
+    t._update = scripted
+
+    def up(value, nan=False):
+        kl[0] = value
+        ro = _rollout(512, 40)
+        if nan:
+            ro.returns[0] = float("nan")
+        st = t.update(ro)
+        return st["lr_change"], st["lr_next"]
+
+    def load():
+        assert _command({"t": "load", "path": str(p)}, m, t, tmp_path / "w.pt", ctl, [], 0)["ok"]
+
+    p = tmp_path / "s.pt"
+    assert up(0.0074) == ("up", pytest.approx(4.5e-4))              # an uninterrupted run: the rule as it was
+    assert up(0.05) == ("down", pytest.approx(3e-4))
+    assert _command({"t": "save", "path": str(p)}, m, t, tmp_path / "w.pt", ctl, [], 2)["ok"]
+    if not shuffle:
+        raw = torch.load(p, weights_only=True)
+        del raw["shuffle"]
+        torch.save(raw, p)
+    load()
+    assert up(0.0074) == ("hold", pytest.approx(3e-4))
+    assert up(0.0074) == ("up", pytest.approx(4.5e-4))
+    load()
+    assert up(0.05) == ("down", pytest.approx(2e-4))
+    assert up(0.0074) == ("up", pytest.approx(3e-4))
+    load()
+    assert up(0.0074, nan=True) == ("hold", pytest.approx(3e-4))
+    assert up(0.0074) == ("hold", pytest.approx(3e-4))
+    assert up(0.0074) == ("up", pytest.approx(4.5e-4))
+
+
 # ------------------------------------------------------------------------------------------------ the shuffle generator
 class _Shuffles(ScriptedTrainer7):
     """A trainer with a minibatch-shuffle generator of its own, as Phase 5's (it draws once per update)."""
