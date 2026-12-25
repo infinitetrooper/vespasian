@@ -110,10 +110,10 @@ def test_start_up_within_60_s_at_nice_10_and_a_stop_leaves_nothing(local, tmp_pa
 
 
 def test_latest_is_the_default_model():
-    from showdown_live import cli
+    from showdown_live import cli, models
 
     args = cli.parser().parse_args(["start"])
-    assert args.model == "latest"
+    assert args.model is None and models.pick(args.which, models.read_models()) == ("MD-V1", "latest")
     assert args.calc_mode == "production"
     assert args.top is False
     assert (args.format, args.challenges_only, args.max_games, args.chat_win_chance) == ("bo1", False, None, False)

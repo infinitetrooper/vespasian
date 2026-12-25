@@ -140,6 +140,7 @@ async function main() {
 		};
 		parentGone = () => client.ladder.force('the process that started the bot is gone');
 	}
+	if (ladder) process.on('SIGUSR2', () => client.ladder.stop());       // end between games, however long the open one takes
 	let signals = 0;
 	for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 		process.on(sig, () => {

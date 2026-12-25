@@ -322,6 +322,8 @@ The export runs only when the check says PASS. Then follow [release/mac-checklis
 [V1's](release/model-card.md), and upload the model. Whoever plays it needs this repository at this commit or later, because the odds in `data/packs/md-v2` belong
 to the model. The bot refuses the file when they are missing or changed.
 
+To let the Showdown bot play it by name, add a line to `showdown-live/models.json`: `"MD-V2": "runs/md-v2"`. The first model in that file is the default.
+
 ## Making V3
 
 A new model is a settings file and data. No code changes. `tests/v2/test_next_model.py` takes a stand-in `md-v3` through the odds, the stamp, a real configuration, a
@@ -334,6 +336,7 @@ small training run and a benchmark against a stand-in V2.
 | `models/md-v3.json` | a copy of `models/md-v2.json` with the changes below |
 | `data/packs/md-v3/` | the new pack and its odds, made by steps 2 to 5 with V2's best version as `$JUDGE` |
 | `config/md-v3-run-config.json` and its hash file | written by `launch --finalize` |
+| `showdown-live/models.json` | one line, so that the bot can play it |
 
 **In the settings file:**
 

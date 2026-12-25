@@ -1,12 +1,13 @@
 """The bot on Showdown: everything `python showdown-live start` does after its arguments are read (cli.py).
 
 One Python process holds the model (on the CPU) and answers the Node client (src/main.js) on 127.0.0.1. The client is
-one connection: when the connection is lost it ends, and a new one is started here after a pause.
+one connection: when the connection is lost it ends, and a new one is started here after a pause. A newer version of the
+model (models.py Follow) is taken between games: the client ends, and the next one plays with the new version.
 
     addresses(server, login_server, env) -> (server, login_server)      the real ones when neither is given; the two
         test addresses go together and must be on this computer; with SHOWDOWN_LIVE_LOOPBACK_ONLY=1 nothing else is
     check_team(path)                           Refused unless the pinned validator finds the team legal in both formats
-    load_model(model, model_file, league, seed) -> (model, label, hash)      Refused with the store's own words
+    load_model(model, model_file, league, seed, name) -> (model, label, hash)      Refused with the store's own words
     LiveConfig(server, login_server, account, chat_win_chance=False)         bot_args(config) -> the client's arguments
     start_client(args, password, log) -> the client's process: the password goes in on its standard input, and nowhere
         else (not an argument, not the environment, not a file, not a line of output)
@@ -61,6 +62,7 @@ BACKOFF_S = (5, 10, 20, 40, 80, 160, 300)              # the last one again and 
 SPREAD = 0.2                                           # each pause is up to this much longer, at random
 GOOD_S = 60                                            # a connection that held this long starts the pauses again
 ONLINE_WITHIN_S = 90
+NEWER_EVERY_S = 30                                     # how often an idle bot looks for a newer version
 LEAVE_S = 10                                           # what the second stop signal leaves the client
 UNFINISHED = ("dropped", "stopped", "unknown")         # units that do not count towards --max-games
 MAY_BE_LOST = "Stopped while not connected: a game that was open may be lost on time."
@@ -169,7 +171,7 @@ def check_team(path) -> None:
             raise Refused(f"the team in {path} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
 
 
-def load_model(model, model_file, league, seed) -> tuple:
+def load_model(model, model_file, league, seed, name=None) -> tuple:
     """(model, label, the first 12 digits of its weights' hash). The label is written with every game."""
     from vespasian.league import model_api, sources, versions
     from vespasian.ops import pin
@@ -189,7 +191,7 @@ def load_model(model, model_file, league, seed) -> tuple:
                          "versions with that code. This folder's code reads other model inputs, so it cannot play this "
                          "version. Nothing was connected.")
         raise Refused(text) from None
-    return mdl, f"V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
+    return mdl, f"{name + ' ' if name else ''}V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
 
 
 class Lock:
@@ -438,12 +440,25 @@ def _events(proc, log, redact=str) -> queue.Queue:
 class _Session:
     """The connections of one `start`: the guard, then one client process, each time."""
 
-    def __init__(self, config, password, args, expected, max_games, stop, logfile, log):
+    def __init__(self, config, password, args, expected, max_games, stop, logfile, log, brain=None, follow=None):
         self.config, self.password, self.args, self.expected = config, password, args, expected
         self.left, self.stop, self.logfile, self.log = max_games, stop, logfile, log
         self.redact = redactor(password)
+        self.brain, self.follow, self.next = brain, follow, None       # next: the version to play once no game is open
 
     def attempt(self) -> tuple[int, float]:
+        while True:
+            code, up = self._connection()
+            # a lost connection may have left a game open: the version that began it finishes it
+            if code or self.next is None or self.stop.count or self.left == 0:
+                return code, up
+            model, label, sha = self.next
+            self.brain.use(model)
+            for flag, value in (("--model-label", label), ("--model-sha", sha)):
+                self.args[self.args.index(flag) + 1] = value
+            self.next = None
+
+    def _connection(self) -> tuple[int, float]:
         code = self._guard()
         if code is not None:
             return code, 0.0
@@ -489,6 +504,7 @@ class _Session:
         the second ends at once."""
         events, t0 = _events(proc, self.logfile, self.redact), time.monotonic()
         online, sent, leave_by, error, playing, unanswered = None, 0, None, None, False, False
+        look_at, switching = None, False
         while True:
             now = time.monotonic()
             if online is None and (self.stop.count or now - t0 > ONLINE_WITHIN_S):
@@ -505,6 +521,13 @@ class _Session:
                 proc.send_signal(signal.SIGTERM if sent == 1 else signal.SIGINT)
             if leave_by is not None and now > leave_by:
                 return 1, now - online
+            if self.follow and online is not None and not (playing or switching or sent) and now >= look_at:
+                look_at = now + NEWER_EVERY_S
+                self.next = self.next or self.follow.newer()
+                if self.next:
+                    switching = True
+                    self.log(f"{self.next[1]} was promoted: the bot goes on with it, and logs in again for that.")
+                    proc.send_signal(signal.SIGUSR2)          # ends once no game is open, one that starts now included
             try:
                 e = events.get(timeout=0.2)
             except queue.Empty:
@@ -513,10 +536,11 @@ class _Session:
                 break
             if e.get("event") == "online":
                 online = time.monotonic()
+                look_at = online + NEWER_EVERY_S
             elif e.get("event") == "battle":
                 playing = True
             elif e.get("event") == "unit":
-                playing = False
+                playing, look_at = False, 0.0
                 if e["ended"] not in UNFINISHED and self.left is not None:
                     self.left -= 1
             elif e.get("event") == "end":
@@ -536,7 +560,7 @@ class _Session:
 
 def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, quiet_s=None, log=print) -> int:
+        steps=BACKOFF_S, quiet_s=None, log=print, follow=None) -> int:
     from showdown_live import brain as brain_mod
 
     _refuse_unapproved(config.server, config.login_server)
@@ -550,8 +574,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
         handlers[signal.SIGHUP] = stop.hangup
     before = {s: signal.signal(s, h) for s, h in handlers.items()}
     try:
-        brain = brain_mod.serve(brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance,
-                                                seed=seed), HOST, 0)
+        player = brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance, seed=seed)
+        brain = brain_mod.serve(player, HOST, 0)
         try:
             args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
                     calc_mode, "--parent", str(os.getpid()), "--team", str(team), "--ladder", FORMATS[fmt],
@@ -564,8 +588,10 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
                 args += ["--quiet-ms", str(round(1000 * quiet_s))]
             what = f"rated {fmt} + challenges" if rated else "challenges only"
             log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
+            if follow:
+                log("It goes on with a newer version by itself when one is promoted, between games.")
             with open(games / "bot.log", "a") as logfile:
-                s = _Session(config, password, args, expected, max_games, stop, logfile, log)
+                s = _Session(config, password, args, expected, max_games, stop, logfile, log, player, follow)
                 return keep_connected(s.attempt, stop, steps=steps, log=log)
         finally:
             brain.close()

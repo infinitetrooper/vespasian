@@ -169,13 +169,21 @@ def format_ladder_summary(s: dict) -> list[str]:
     return out
 
 
-def _label(line: dict) -> str:
-    return f"{line['model']} ({str(line.get('model_sha'))[:12]})" if line.get("model") else "unknown"
+def _labels(games_dir):
+    """line -> its model's label. The same weights are one model: games saved as "V7" go with those of "MD-V1 V7"."""
+    lines = [x for f in ("ladder.jsonl", "results.jsonl") for x in _read(Path(games_dir) / f) if x.get("model")]
+    named = {x.get("model_sha"): x["model"] for x in lines if " " in x["model"]}
+
+    def label(line: dict) -> str:
+        sha = line.get("model_sha")
+        return f"{named.get(sha, line['model'])} ({str(sha)[:12]})" if line.get("model") else "unknown"
+
+    return label
 
 
 def _finished_by_another(games_dir) -> dict:
     """{(label, "bo1" | "bo3" | "challenges"): games or sets begun by that model and finished by another one}"""
-    out: dict = {}
+    out, _label = {}, _labels(games_dir)
     rated = [("bo3" if x["set"] else "bo1", x) for x in _read(Path(games_dir) / "ladder.jsonl")
              if x["ended"] not in ("stopped", "dropped", "unknown")]
     rest = [("challenges", x) for x in _read(Path(games_dir) / "results.jsonl") if not x.get("rated")]
@@ -186,7 +194,7 @@ def _finished_by_another(games_dir) -> dict:
 
 
 def by_model(games_dir) -> dict:
-    games_dir = Path(games_dir)
+    games_dir, _label = Path(games_dir), _labels(games_dir)
     lines = _read(games_dir / "ladder.jsonl") + _read(games_dir / "results.jsonl")
     lines.sort(key=lambda x: x.get("t", 0))
     labels = dict.fromkeys(sorted((_label(x) for x in lines), key="unknown".__ne__))      # "unknown" is the oldest
