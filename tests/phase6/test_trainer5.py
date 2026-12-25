@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from vespasian.league import model_api, schedule, versions
+from vespasian.selfplay import gpufault
 
 SEED = 6061
 
@@ -145,6 +146,8 @@ def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
         assert st["trajectories_by_kind"]["train_past"] == st["feed_counts"]["train_past"]
         assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
         assert [model_api.weights_sha256(m) for m in frozen.values()] == [meta["weights_sha256"]]
+        # every model the actor plays is noted, the learner's after each refresh: dropped GPU work can be computed again
+        assert tr.loaded_version > 0 and all(gpufault.intact(m) for m in (tr.model, *frozen.values()))
     finally:
         tr.close()
 

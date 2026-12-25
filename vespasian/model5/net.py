@@ -226,6 +226,12 @@ def _const(name, device: torch.device, make) -> torch.Tensor:
     return _CONSTS[key]
 
 
+def forget_consts(device) -> None:
+    """Lets go of the kept tensors of one device: the GPU work that made one may have been dropped (gpufault.py)."""
+    for key in [k for k in _CONSTS if torch.device(k[1]).type == torch.device(device).type]:
+        del _CONSTS[key]
+
+
 def _arange(n: int, device: torch.device) -> torch.Tensor:
     return _const(int(n), device, lambda d: torch.arange(int(n), device=d))
 

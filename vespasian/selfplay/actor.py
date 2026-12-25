@@ -63,6 +63,9 @@ held frame is None: the bridge offers the same frame again on its next pass, bef
 games of a program that still issues games ever wait; evaluation and hold-out games and a program that is draining
 (pause()) never do. Nothing of a forward pass is kept for a held row, only its decoded position: it is computed, sampled
 and recorded once, by the weights loaded when it is answered.
+
+GPU work that macOS drops is computed again, with the same weights and before anything is sampled (gpufault.py): the answers,
+the random draws and the records are those of a pass that was not dropped.
 """
 from __future__ import annotations
 
@@ -78,6 +81,7 @@ import torch
 from vespasian.model.encoder import EncodeError
 from vespasian.model.sampling import choose, full_probs, mode_for
 from vespasian.rsenc.wire import WireError
+from vespasian.selfplay import gpufault
 from vespasian.selfplay.learner import pack_samples
 from vespasian.selfplay.trajectory import FINISH_REASONS, TrajectoryBuilder, reward_for
 
@@ -193,6 +197,7 @@ class Actor:
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
         self.models: dict = {}
+        self.retry = gpufault.Retry(self.device)
         self.games: dict[str, _Game] = {}
         self.program = None
         self.sampling = {t: set() for t in SAMPLING_TAGS}
@@ -315,19 +320,12 @@ class Actor:
         if groups and (self.hold_rows or self.min_rows):
             groups = self._hold(groups)
         for key, rows in groups.items():
-            model = self.models[key]
-            batch, mask = self._batch([r[4] for r in rows])
-            if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
-                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
-            with torch.inference_mode() if self.inference else torch.no_grad():
-                out = model(batch, predict=False)
-            self.c["forward_passes"] += 1
+            mask, logits, value = self.retry.run(lambda: self._compute(key, rows), [self.models[key]])
             nr = len(rows)
+            self.c["forward_passes"] += 1
             done = self.passes.setdefault(key, [0, 0])
             done[0] += 1
             done[1] += nr
-            logits = out.logits.detach()[:nr, :mask.shape[1]].float().cpu()
-            value = out.value.detach()[:nr].float().cpu()
             # 2.7a: every legal option's score and the win chance must be finite
             ok = (torch.isfinite(value) & mask.any(-1)
                   & torch.isfinite(torch.where(mask, logits, torch.zeros_like(logits))).all(-1))
@@ -363,6 +361,17 @@ class Actor:
         self.c["infer_s"] += time.perf_counter() - t1
         self.c["decisions"] += sum(a is not None for a in answers)
         return answers
+
+    def _compute(self, key, rows):
+        """(real mask, logits, value) of one model for its rows, the last two fp32 on the CPU. It changes nothing that lasts
+        and draws nothing at random, so gpufault.Retry may call it again."""
+        batch, mask = self._batch([r[4] for r in rows])
+        if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
+            batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
+        with torch.inference_mode() if self.inference else torch.no_grad():
+            out = self.models[key](batch, predict=False)
+        nr = len(rows)
+        return mask, out.logits.detach()[:nr, :mask.shape[1]].float().cpu(), out.value.detach()[:nr].float().cpu()
 
     def _batch(self, positions):
         """Collates for inference. On the GPU the batch is padded (rows to a multiple of 32 with copies of

@@ -202,7 +202,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Open question for the user.** The plan's check 4.5 (at least 99% of 100,000 generated teams distinct; teammates go together more often than chance) was written for the old stats-based sampler. C15 replaced that sampler and C18 did not rewrite the check. With 30% of teams drawn from 100 fixed archetype teams it can't pass as written unless spreads count as a difference, and Showdown's random generator doesn't use teammate data. The build may not loosen a check, so it will stop in Phase 4 and ask unless the user answers first. The options are in [implementation-plan.md](implementation-plan.md), Phase 4.
 
 ### 12. Operations
-- **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes.
+- **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes. GPU work that macOS drops in the move chooser is computed again without a restart (`vespasian/selfplay/gpufault.py`).
 - **Disk [A13]:** every promoted version, the last 3 rolling checkpoints, the best version's optimiser state, all results and metrics, and a sample of game logs are kept; failed snapshots are deleted. The run pauses cleanly at 50 GB of project disk use, or if the Mac's free disk falls under 10 GB.
 - **Monitoring:** a one-screen `status` command shows the current version and rating, the last gate result, counts, throughput, the weekly report and any alert.
 - **Sleep, alerts, backup [A12, C26]:** nothing is built. The user keeps the Mac awake and charging; stops and alerts are files shown in `status`; there is no backup.

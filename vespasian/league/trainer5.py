@@ -79,6 +79,7 @@ import torch
 
 from vespasian.config import FROZEN
 from vespasian.league import guard, mix, model_api, purity, schedule, teamsupply, versions
+from vespasian.selfplay import gpufault
 
 MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
@@ -284,7 +285,9 @@ class Trainer5:
         self.learner.set_until(0)
         try:
             self.learner.start()
-            self.model = model_api.build(self.config, seed=0).to(self.actor_device)
+            self.model = model_api.build(self.config, seed=0)
+            gpufault.mark(self.model)                # before it goes to the GPU: dropped work there can be computed again
+            self.model = self.model.to(self.actor_device)
             self.loaded_version = -1
             self._refresh()
         except BaseException:
@@ -297,8 +300,11 @@ class Trainer5:
 
         v = self.learner.version()
         if v != self.loaded_version and v >= 0:
-            self.model.load_state_dict(load_weights(self.wpath))
+            state = load_weights(self.wpath)
+            gpufault.unmark_weights(self.model)
+            self.model.load_state_dict(state)
             self.model.eval()
+            gpufault.mark_weights(self.model, state)
             self.loaded_version = v
 
     def _make_teams(self, seeds) -> dict:
