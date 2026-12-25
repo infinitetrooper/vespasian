@@ -129,6 +129,24 @@ def test_next_lr(kl, lr, want, change):
     assert 1e-5 <= got <= 1e-3
 
 
+@pytest.mark.parametrize("kl,lr,want,change", [
+    (0.0074, 2.63e-5, 2.63e-5, "hold"),     # the real run on 2026-12-25, update 4023: this reading raised the rate
+    (0.0, 3e-4, 3e-4, "hold"),
+    (0.0075, 3e-4, 3e-4, "keep"),           # inside the band: as always
+    (0.015, 3e-4, 3e-4, "keep"),
+    (0.031, 3e-4, 2e-4, "down"),            # too high although it reads low: the rate still falls
+    (0.05, 1e-5, 1e-5, "floor"),
+    (0.001, 1e-3, 1e-3, "ceiling"),
+    (float("nan"), 3e-4, 3e-4, "hold"),
+])
+def test_next_lr_does_not_rise_on_a_fresh_batch(kl, lr, want, change):
+    from vespasian.train.ppo import next_lr
+
+    got, ch = next_lr(lr, kl, _cfg(**ADAPT), fresh=True)
+    assert ch == change and got == pytest.approx(want, rel=1e-12)
+    assert next_lr(lr, kl, _cfg(), fresh=True) == (lr, "fixed")
+
+
 def test_next_lr_fixed_never_changes():
     from vespasian.train.ppo import next_lr
 
