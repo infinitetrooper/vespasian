@@ -2,9 +2,11 @@
 // The look-ahead's leak checks (engine/src/harness/lookahead_leak.js; docs/think-ahead-plan.md, LA2). One JSON line.
 //   node engine/tools/lookahead_leak.js --check producers|twins|shadow|restores|plants|run-twins|run-inplace|run-plants|leaves
 //        |closed-twins|closed-plants|closed-worlds|closed-leaves|worker-twins  [--decisions N] [--games N] [--seed S] [--plant NAME] [--rules open|closed]
+//        [--holds ability id] (producers and the twins: one team of every game holds it)
 //        [--teams pack|legal] (closed-worlds; default both)  [--kinds item,sheet,...] (closed-twins)
 // worker-twins: twin games in a real worker, `--decisions` is then the number of pairs (harness/lookahead_worker.js).
 // The run- checks compare the complete result of the look-ahead engine (LA3) with a fake model, depths 1 to 3.
+// closed-plants (all of them, or --plant NAME,NAME; about two minutes each): the closed twins and the change in place must each report every plant. run-inplace takes --rules too.
 // `plants` runs producers and twins with every planted leak (each must be reported). Needs VESPASIAN_CALC_VERIFY=1 only
 // where the calculator build is not the approved one. Exit code 1 when a check does not hold.
 
@@ -12,7 +14,7 @@ const {main} = require('../src/harness/cli');
 const leak = require('../src/harness/lookahead_leak');
 
 async function run(a) {
-	const o = {seed: a.seed === undefined ? 1 : a.seed, ...(a.decisions ? {decisions: a.decisions} : {})};
+	const o = {seed: a.seed === undefined ? 1 : a.seed, ...(a.decisions ? {decisions: a.decisions} : {}), ...(a.holds ? {holds: a.holds} : {})};
 	let r, ok;
 	if (a.check === 'producers') {
 		r = leak.producers({...o, plant: a.plant || null});
@@ -42,8 +44,8 @@ async function run(a) {
 		r = {...await leak.twins({...o, compare: [run]}), runs: run.stats};
 		ok = !r.different;
 	} else if (a.check === 'run-inplace') {
-		const run = leak.runCompare();
-		r = {...await leak.inPlace({...o, compare: [run]}), runs: run.stats};
+		const rules = a.rules || 'open', run = leak.runCompare({rules});
+		r = {...await leak.inPlace({...o, rules, compare: [{name: 'root', of: x => x}, run]}), runs: run.stats};
 		ok = !r.different && !r.touched;
 	} else if (a.check === 'run-plants') { // what the engine reads: the remaining spreads, the opponent-seat observer, the seed
 		r = {};
@@ -62,11 +64,13 @@ async function run(a) {
 	} else if (a.check === 'closed-plants') {
 		r = {};
 		ok = true;
-		for (const plant of Object.keys(leak.CLOSED_PLANTS)) {
+		for (const plant of a.plant ? a.plant.split(',') : Object.keys(leak.CLOSED_PLANTS)) {
 			const run = leak.runCompare({rules: 'closed', plantSeed: plant === 'prng'});
 			const t = await leak.twins({decisions: 150, ...o, rules: 'closed', plant, compare: [{name: 'root', of: x => x}, run]});
-			r[plant] = {twins: t.different, by: t.differentBy, of: t.decisions, kinds: t.differentKind, hiddenCheck: t.revealedLeaks};
-			if (!t.differentBy.root || !t.differentBy.run) ok = false;
+			const p = await leak.inPlace({decisions: 60, ...o, rules: 'closed', plant, compare: [{name: 'root', of: x => x}, run]});
+			r[plant] = {twins: t.different, by: t.differentBy, of: t.decisions, kinds: t.differentKind, hiddenCheck: t.revealedLeaks,
+				inPlace: p.differentBy, inPlaceOf: p.decisions};
+			for (const x of [t, p]) if (!x.differentBy.root || !x.differentBy.run) ok = false; // (each of the two checks, in the text and in the run)
 		}
 	} else if (a.check === 'worker-twins') {
 		r = await require('../src/harness/lookahead_worker').twins({seed: o.seed, pairs: a.decisions || 40, rules: a.rules || 'closed', plant: a.plant || null});

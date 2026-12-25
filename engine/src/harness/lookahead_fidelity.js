@@ -19,6 +19,11 @@
 //     forward: {worlds, turns, refused, crashes: [...]}; a crash or a side left with no accepted choice is a crash.
 //     With rare: true two moves of every Pokémon are replaced by moves the generator's teams hardly ever hold (RARE_MOVES),
 //     and some items by the Metronome, to reach rules no ordinary game reaches. Not part of a mark.
+//     With holds: '<ability id>' one team of every game (p1 and p2 in turn) holds a Pokémon with that ability, taken from
+//     random legal teams (harness/legal_teams.js); for commander two games in three also give it the partner it needs, a Dondozo; for opportunist the other
+//     team gets Pokémon that raise their stats. The counts of
+//     such a run are about turns with the ability on the field: covered 'ability:<id>', and `shown`, the turns in which a
+//     line names the ability at work.
 //   summary: {games, turns, decisions, oneOption, illusion: {games, decisions}, unsupported: {total, byName, examples},
 //     view: {checked, different, fields, examples}, legal: {checked, different, examples},
 //     support: {checked, outside, byName, examples}   the true counters and HP must be among what sampleHidden can draw
@@ -46,6 +51,7 @@ const {MaxDamageBot} = require('../bots/maxdamage');
 const {forBots} = require('./bot_calc');
 const {spreads} = require('../spreads');
 const {Rng} = require('../rng');
+const {validateTeam} = require('../teams');
 const {readTimers} = require('../lookahead/timers');
 const {sampleHidden, hpValues, HiddenError} = require('../lookahead/world');
 const {buildWorld} = require('../lookahead/build');
@@ -54,6 +60,7 @@ const SIDES = ['p1', 'p2'];
 const OPP = {p1: 'p2', p2: 'p1'};
 const SOURCES = ['random', 'maxdamage', 'mixed'];
 
+const DEX = Dex.mod('champions');
 const RARE_MOVES = ['outrage', 'thrash', 'petaldance', 'focusenergy', 'charge', 'curse', 'aquaring', 'ingrain', 'magnetrise',
 	'saltcure', 'syrupbomb', 'attract', 'destinybond', 'gastroacid', 'minimize', 'smackdown', 'torment', 'uproar', 'substitute',
 	'leechseed', 'safeguard', 'spikes', 'gravity', 'magicroom', 'wonderroom', 'mistyterrain', 'perishsong', 'yawn', 'rest', 'sleeptalk',
@@ -68,6 +75,46 @@ function withRareMoves(team, rng) {
 		for (let i = 0; i < 2 && moves.length > i + 1; i++) moves[moves.length - 1 - i] = spare.splice(rng.int(spare.length), 1)[0];
 		return {...m, moves, item: /ite( [XY])?$/.test(m.item) || rng.int(6) ? m.item : 'Metronome'};
 	});
+}
+
+const abilityId = s => Dex.toID(s.ability);
+const pools = new Map();
+/** `n` sets that satisfy `ok`, from random legal teams (the generator gives none of these three abilities). */
+function poolOf(name, ok, n = 24) {
+	if (!pools.has(name)) {
+		const legal = require('./legal_teams');
+		const universe = legal.load(), rng = new Rng(1), out = [];
+		for (let i = 0; out.length < n; i++) {
+			if (i > 400000) throw new Error(`no ${n} legal sets with ${name}`);
+			out.push(...legal.randomTeam(universe, rng).filter(ok));
+		}
+		pools.set(name, out.slice(0, n));
+	}
+	return pools.get(name);
+}
+
+const raises = m => m.moves.some(x => /^(self|adjacentAllyOrSelf|allies)$/.test(DEX.moves.get(x).target) && Object.values(DEX.moves.get(x).boosts || {}).some(n => n > 0));
+
+/** Both teams of a game, `s`'s with a holder of the ability. Opportunist's foe gets something to copy: two Pokémon that raise their
+ *  own stats, or now and then a Tatsugiri with its Dondozo, which can raise them after the end of a turn. */
+function holding(teams, id, s, rng) {
+	const o = OPP[s];
+	const foe = id !== 'opportunist' ? null : rng.int(4) ? withHolder(teams[o], 'raises', rng, [poolOf('raises', raises), poolOf('raises', raises)]) :
+		withHolder(teams[o], 'commander', rng);
+	return {...teams, [s]: withHolder(teams[s], id, rng) || teams[s], ...(foe && {[o]: foe})};
+}
+
+/** The team with a holder of the ability (and for Commander, in two games of three, a Dondozo) put in; always legal. */
+function withHolder(team, id, rng, need = [poolOf(id, m => abilityId(m) === id)]) {
+	if (id === 'commander' && rng.int(3)) need.push(poolOf('Dondozo', m => /^dondozo$/i.test(m.species)));
+	for (let t = 0; t < 500; t++) {
+		const out = team.slice();
+		const at = rng.int(out.length);
+		need.forEach((pool, i) => { out[(at + i) % out.length] = rng.pick(pool); });
+		const v = validateTeam(out);
+		if (v.ok) return v.team;
+	}
+	return null;
 }
 
 class MixedBot {
@@ -123,6 +170,8 @@ function truthHidden(battle, side) {
 	return {order, sets: null, spreads: sp, hp, maxhp, counters};
 }
 
+const WATCHED = new Set(['opportunist', 'commander', 'battlebond']); // the abilities a run with `holds` is about
+
 /** What a state holds, by name, for the coverage count. */
 function inThe(input) {
 	const out = new Set();
@@ -132,6 +181,7 @@ function inThe(input) {
 		for (const m of side.mons) {
 			if (m.status && m.inPlay && !m.fainted) out.add(`status:${m.status}`);
 			for (const v of m.volatiles) out.add(`volatile:${v.id}`);
+			if (side.active.includes(side.mons.indexOf(m)) && !m.fainted && WATCHED.has(m.ability)) out.add(`ability:${m.ability}`);
 			if (m.inPlay && m.baseSpeciesId !== m.sheetSpecies) out.add('mega');
 		}
 	}
@@ -201,7 +251,7 @@ class Tally {
 }
 
 function run(opts = {}) {
-	const {games = 10, seed = 1, source = null, faithful = true, view = true, maxExamples = 2, state = false, only = null, first = 0, turns = 1, forward = 0, rare = false,
+	const {games = 10, seed = 1, source = null, faithful = true, view = true, maxExamples = 2, state = false, only = null, first = 0, turns = 1, forward = 0, rare = false, holds = null,
 		calc: given = null} = opts;
 	const calc = given || require('../calc/binding').load({mode: 'verify'});
 	const botCalc = forBots(!!given, calc);
@@ -211,7 +261,7 @@ function run(opts = {}) {
 	const unsupported = new Tally(maxExamples), fields = new Tally(maxExamples), faith = new Tally(maxExamples), states = new Tally(maxExamples);
 	const V = {checked: 0, different: 0}, L = {checked: 0, different: 0, examples: []};
 	const F = {checked: 0, exact: 0, different: 0, refused: 0, unsupported: 0, later: {}};
-	const support = new Tally(maxExamples), covered = {};
+	const support = new Tally(maxExamples), covered = {}, shown = {};
 	const P = {checked: 0, outside: 0};
 	const W = {worlds: 0, turns: 0, refused: 0, crashes: []};
 	const buildMs = [], timersMs = [], sampleMs = [];
@@ -221,6 +271,9 @@ function run(opts = {}) {
 		const src = source || SOURCES[(first + g) % SOURCES.length];
 		const teams = {p1: teamFromSeed(rng.u32()).team, p2: teamFromSeed(rng.u32()).team};
 		if (rare) for (const s of SIDES) teams[s] = withRareMoves(teams[s], rng);
+		if (holds) {
+			Object.assign(teams, holding(teams, holds, SIDES[(first + g) % 2], rng));
+		}
 		const game = new Game({gameId: `la1.${first + g}`, seed: rng.u32(), teams});
 		const narrow = session.startGame(game);
 		const bots = {p1: makeBot(src, rng, botCalc), p2: makeBot(src, rng, botCalc)};
@@ -234,6 +287,10 @@ function run(opts = {}) {
 		const closeTurn = () => {
 			if (!open) return;
 			const real = linesOf(game.battle.log.slice(open.logFrom));
+			for (const id of WATCHED) {
+				const name = Dex.abilities.get(id).name;
+				if (real.some(l => l.includes(`ability: ${name}`) || l.startsWith('|-ability|') && l.includes(`|${name}|`))) shown[id] = (shown[id] || 0) + 1;
+			}
 			const next = [];
 			for (const w of open.worlds) {
 				const depth = w.depth || 1;
@@ -435,6 +492,7 @@ function run(opts = {}) {
 		view: {...V, fields: fields.sorted(), examples: fields.examples}, legal: L, ...(forward ? {forward: W} : {}),
 		support: {...P, byName: support.sorted(), examples: support.examples},
 		covered: Object.fromEntries(Object.entries(covered).sort((a, b) => b[1] - a[1])),
+		shown,
 		faithful: {...F, share: F.checked ? F.exact / F.checked : null, byClass: faith.sorted(), examples: faith.examples},
 		...(state ? {state: {byPath: states.sorted(), examples: states.examples}} : {}),
 		buildMs: stats(buildMs), sampleMs: stats(sampleMs), timersMs: stats(timersMs)};
@@ -493,4 +551,4 @@ function merge(parts) {
 	return Object.assign(out, cost, {seed: parts[0].seed, first: parts[0].first, seconds: Math.max(...parts.map(p => p.seconds))});
 }
 
-module.exports = {run, merge, makeRoot, truthHidden, playOn, differences, stateDiff, makeBot, SOURCES};
+module.exports = {run, holding, merge, makeRoot, truthHidden, playOn, differences, stateDiff, makeBot, SOURCES};

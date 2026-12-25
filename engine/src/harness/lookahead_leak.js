@@ -21,6 +21,7 @@
 //     order, seed, pending, and item, ability, move (one detail of one Pokémon), sheet (one to three details of every one).
 //     Also at every decision (checkHidden): no true item, ability or move that no line has named stands in the text
 //     but as a guess, and the guesses are those belief/index.js makes of what was shown.
+//     holds: '<ability id>' one team of every game holds that ability (producers too). from: the teams to draw from instead
 //   shadow({decisions, seed})       the opponent-seat observer against that player's own observer at the same decision
 //   restores({games, seed})         Observer4.restore(o.snapshot()) goes on like o; the same for Shadow
 //   PLANTS                          the leaks put in on purpose; each must be reported
@@ -30,7 +31,8 @@
 //     plantSeed: TEST ONLY, the run's seed is the battle's own (with the plant 'prng', which puts it into the text)
 //   inPlace({decisions, seed, plant, compare})    LA2.5's stronger form: at every turn decision the battle's hidden parts
 //     are changed in place (HIDDEN), the text is written again and `compare` run while they are changed; the result must
-//     be that of the unchanged battle, and the battle's own JSON must be the same before and after every run
+//     be that of the unchanged battle (rules 'closed': the text is the battle-free player's, and the opponent's items,
+//     abilities and moves are changed too), and the battle's own JSON must be the same before and after every run
 //   leaves({decisions, seed})       the world built with the truth and played with the choices really made: the block the
 //     engine makes there against the real next decision's
 //   fakeModel(seed, {jitter = 0}) -> {evaluate, rows}, runCfg(text, over), jsonCopy(battle)
@@ -251,6 +253,15 @@ const HIDDEN = {
 	},
 };
 
+/** With closed sheets the opponent's sheet is hidden too: in the team, and on every Pokémon. */
+const HIDDEN_SHEET = {
+	items: (g, me) => undoAll(g.battle[OPP[me]].team.map(set => set1(set, 'item', set.item === 'Leftovers' ? 'Lum Berry' : 'Leftovers'))
+		.concat(g.battle[OPP[me]].pokemon.map(p => set1(p, 'item', p.item === 'leftovers' ? 'lumberry' : 'leftovers')))),
+	abilities: (g, me) => undoAll(g.battle[OPP[me]].team.map(set => set1(set, 'ability', set.ability === 'Pressure' ? 'Sturdy' : 'Pressure'))
+		.concat(g.battle[OPP[me]].pokemon.map(p => set1(p, 'ability', p.ability === 'pressure' ? 'sturdy' : 'pressure')))),
+	moves: (g, me) => undoAll(g.battle[OPP[me]].team.map(set => set1(set, 'moves', ['Protect', 'Taunt', 'Tailwind', 'Substitute']))),
+};
+
 function set1(o, k, v) {
 	const had = Object.hasOwn(o, k), old = o[k];
 	o[k] = v;
@@ -264,8 +275,15 @@ function shownAs(hp, max) {
 	return `${pct}/100${pct === 20 ? (hp * 5 > max ? 'y' : 'r') : pct === 50 ? (hp * 2 > max ? 'g' : 'y') : ''}`;
 }
 
+/** The teams, one of them with a holder of the ability `id` put in (harness/lookahead_fidelity.js `holds`). */
+function held(teams, id, seed, k) {
+	if (!id) return teams;
+	const un = Object.fromEntries(SIDES.map(s => [s, typeof teams[s] === 'string' ? Teams.unpack(teams[s]) : teams[s]]));
+	return require('./lookahead_fidelity').holding(un, id, SIDES[k % 2], new Rng(derive(seed, 600000 + k)));
+}
+
 // ------------------------------------------------------------------------------------------------ LA2.2, LA2.5
-function producers({decisions = MARKS.producers, seed = 1, plant = null, scramble = true, untouched = MARKS.untouched, maxGames = Infinity,
+function producers({decisions = MARKS.producers, seed = 1, plant = null, scramble = true, untouched = MARKS.untouched, maxGames = Infinity, holds = null,
 	calc = loadCalc(), onText = null, onDifferent = null, stop = () => false} = {}) {
 	const t0 = Date.now();
 	const r = {decisions: 0, different: 0, games: 0, illusionGames: 0, byPath: {}, examples: [],
@@ -273,7 +291,7 @@ function producers({decisions = MARKS.producers, seed = 1, plant = null, scrambl
 		narrowingErrors: 0, narrowedDecisions: 0, refusedDecisions: 0, turns: {}, bytes: {sum: 0, max: 0}, ms: {fromGame: 0, fromPlayer: 0}, plant, seed};
 	const {toJSON} = Battle.prototype;
 	for (let gi = 0; r.decisions < decisions && r.games < maxGames && !stop(); gi++) {
-		const teams = gameTeams(seed, gi, 'generator');
+		const teams = held(gameTeams(seed, gi, 'generator'), holds, seed, gi);
 		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) {
 			r.illusionGames++;
 			continue;
@@ -433,7 +451,7 @@ const playerData = (g, side, rules) => {
 	return JSON.stringify(request) + '\n' + (rules === 'closed' ? view.split('\n').filter(l => !l.startsWith('|showteam|')).join('\n') : view);
 };
 
-async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = 'open', compare = defaultCompare(rules), kinds = null,
+async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = 'open', compare = defaultCompare(rules), kinds = null, holds = null, from = null,
 	calc = loadCalc(), maxPairs = Infinity} = {}) {
 	const closed = rules === 'closed';
 	const plantRoot = plant && (closed ? CLOSED_PLANTS : PLANTS)[plant];
@@ -449,7 +467,8 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = '
 		const kind = list[k % list.length];
 		const rng = new Rng(derive(seed, 500000 + k));
 		const me = SIDES[rng.int(2)], opp = OPP[me];
-		const teams = closed ? {p1: forClosed().team(rng), p2: forClosed().team(rng)} : gameTeams(derive(seed, 7), k, 'generator');
+		const teams = held(from ? {p1: rng.pick(from), p2: rng.pick(from)} : closed ? {p1: forClosed().team(rng), p2: forClosed().team(rng)} :
+			gameTeams(derive(seed, 7), k, 'generator'), holds, seed, k);
 		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) continue;
 		let other = teams[opp];
 		if (kind === 'spread' && !closed) other = respread(other, rng);
@@ -460,6 +479,11 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = '
 		if (!other) {
 			r.notMade++;
 			continue;
+		}
+		// (a gender the team leaves open is drawn from the battle's seed and shown at team preview: such a pair would part at once)
+		if (kind === 'seed') {
+			for (const s of SIDES) teams[s] = gendered(teams[s], rng);
+			other = teams[opp];
 		}
 		const s0 = rng.u32();
 		const g = [new Game({gameId: `t${k}a`, seed: s0, teams}),
@@ -545,6 +569,11 @@ async function twins({decisions = MARKS.twins, seed = 1, plant = null, rules = '
 	r.worlds = {built: worldCounts.built - worlds0.built, unsupported: worldCounts.unsupported - worlds0.unsupported};
 	r.seconds = (Date.now() - t0) / 1000;
 	return r;
+}
+
+/** The team with every gender written down, so that another battle seed does not draw another one. */
+function gendered(team, rng) {
+	return (typeof team === 'string' ? Teams.unpack(team) : team).map(set => ({...set, gender: set.gender || DEX.species.get(set.species).gender || 'MF'[rng.int(2)]}));
 }
 
 /** The opponent's choice in both games: the same one; what differs (its four, their order, a sent choice) by the kind. */
@@ -832,22 +861,33 @@ function runCompare({calc = loadCalc(), encoder = loadEncoder(), seed = 1, plant
 	}};
 }
 
-async function inPlace({decisions = 1000, seed = 1, plant = null, compare, calc = loadCalc()} = {}) {
+async function inPlace({decisions = 1000, seed = 1, plant = null, compare, rules = 'open', calc = loadCalc()} = {}) {
+	const closed = rules === 'closed';
+	const plantRoot = plant && closed ? CLOSED_PLANTS[plant] : null;
+	if (closed && plant && !plantRoot) throw new Error(`unknown plant ${plant}`);
+	const hidden = closed ? {...HIDDEN, ...HIDDEN_SHEET} : HIDDEN;
 	const t0 = Date.now();
-	const r = {decisions: 0, different: 0, touched: 0, differentBy: {}, changed: {}, games: 0, turns: 0, examples: [], plant, seed};
+	const r = {decisions: 0, different: 0, touched: 0, differentBy: {}, changed: {}, games: 0, turns: 0, examples: [], rules, plant, seed};
 	const state = g => JSON.stringify(g.battle.toJSON());
 	for (let gi = 0; r.decisions < decisions; gi++) {
-		const teams = gameTeams(seed, gi, 'generator');
+		const teamRng = new Rng(derive(seed, 400000 + gi));
+		const teams = closed ? {p1: forClosed().team(teamRng), p2: forClosed().team(teamRng)} : gameTeams(seed, gi, 'generator');
 		if (hasIllusion(teams.p1) || hasIllusion(teams.p2)) continue;
 		const g = new Game({gameId: `la3-${seed}-${gi}`, seed: derive(seed, 100000 + gi), teams});
 		const rng = new Rng(derive(seed, 200000 + gi)), rngHidden = new Rng(derive(seed, 300000 + gi));
-		const seats = new Seats(g, calc, {plant});
+		const seats = closed ? null : new Seats(g, calc, {plant});
+		const bots = closed ? Object.fromEntries(SIDES.map(s => [s, botFor(g, s, calc, 'closed')])) : null;
 		r.games++;
 		while (!g.ended && r.decisions < decisions) {
 			const waiting = g.waiting();
 			const side = waiting[rng.int(waiting.length)];
 			const {request, legal} = g.requestAndLegal(side);
-			if (legal.actions.length > 1) seats.observe(side, request);
+			const refused = g._refused[side].slice();
+			if (closed) {
+				bots[side].catchUp();
+				bots[side].decide(request, {refused});
+			} else if (legal.actions.length > 1) seats.observe(side, request);
+			const write = () => (closed ? fromPlayer(bots[side], request, {refused, plant: plantRoot && (root => plantRoot(root, g, side))}) : seats.text(side));
 			if (legal.actions.length > 1 && legal.kind === 'move') {
 				r.decisions++;
 				if (g.battle.turn > 1) r.turns++;
@@ -855,7 +895,7 @@ async function inPlace({decisions = 1000, seed = 1, plant = null, compare, calc 
 				const undo = [];
 				for (const changed of [false, true]) {
 					if (changed) {
-						for (const [name, f] of Object.entries(HIDDEN)) {
+						for (const [name, f] of Object.entries(hidden)) {
 							const u = f(g, side, rngHidden);
 							if (u.n) r.changed[name] = (r.changed[name] || 0) + 1;
 							undo.push(u);
@@ -864,7 +904,7 @@ async function inPlace({decisions = 1000, seed = 1, plant = null, compare, calc 
 					try {
 						const before = changed ? null : state(g); // (a changed battle is not one Showdown could write)
 						const seedBefore = g.battle.prng.getSeed(), logBefore = g.battle.log.length;
-						const text = seats.text(side);
+						const text = write();
 						const got = [];
 						for (const c of compare) got.push(await c.of(text));
 						results.push(got);
@@ -881,9 +921,11 @@ async function inPlace({decisions = 1000, seed = 1, plant = null, compare, calc 
 					if (r.examples.length < 5) r.examples.push({game: gi, side, turn: g.battle.turn, compared: bad[0].name, ...firstDifference(results[0][i], results[1][i])});
 				}
 			}
-			g.choose(side, pick(legal, rng));
+			const choice = pick(legal, rng);
+			if (closed) bots[side].chose(choice, request);
+			g.choose(side, choice);
 		}
-		seats.session.endGame(g);
+		if (seats) seats.session.endGame(g);
 	}
 	r.seconds = (Date.now() - t0) / 1000;
 	return r;
@@ -1052,5 +1094,5 @@ function leaves({decisions = 200, seed = 1, calc = loadCalc(), encoder = loadEnc
 	return r;
 }
 
-module.exports = {producers, twins, shadow, restores, PLANTS, CLOSED_PLANTS, forClosed, nudge, resheet, checkHidden, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
+module.exports = {producers, twins, shadow, restores, PLANTS, CLOSED_PLANTS, forClosed, gendered, nudge, resheet, checkHidden, HIDDEN, KINDS, MARKS, Seats, botFor, pick, defaultCompare, worldOf, hasIllusion,
 	fakeModel, runCfg, runCompare, inPlace, jsonCopy, reference, leaves};

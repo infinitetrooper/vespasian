@@ -8,8 +8,17 @@ and with closed sheets items, abilities and moves) is filled with likely guesses
 
 **Depth** is the number of turns played out: 0 (off), 1, 2 or 3.
 
-**Does it help?** For a small test model, yes: at depth 1 it scored 72% against itself without look-ahead (between 66% and 78%). Depth 2 was not better than depth 1. For V1 or V2 nobody knows yet.
-The Mac list below decides.
+**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The Mac list below decides.
+
+| Small test model against itself | Score | 95% interval |
+|---|---|---|
+| open sheets, depth 1 against no look-ahead | 69.4% | 66.7 to 72.1 |
+| open sheets, depth 2 against depth 1 | 48.0% | 45.3 to 50.7: no gain |
+| open sheets, depth 3 against depth 1 | 45.8% | 42.3 to 49.4: **worse** |
+| open sheets, depth 1 with one answer of the opponent (`opp_width` 1) against three | 50.9% | 48.1 to 53.7: no difference seen in 500 pairs, and about twice as fast |
+| closed sheets, depth 1 against no look-ahead | 57.5% | 54.3 to 60.7 |
+
+The closed result comes from a model that was never trained on closed sheets, on a small set of teams. It says little about V2.
 
 ## Two ways to use it
 
@@ -68,23 +77,26 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
 ## What to try on the Mac, in this order
 
 1. V1 at depth 1 against V1 at depth 0, 500 pairs (first command). **Worth using only with at least 55% and the lower end of the interval above 50%.** If it fails, stop here and leave it off.
-2. If it passes: `--look-ahead-a depth=2` against depth 0, then depth 2 against depth 1 (`--look-ahead-b depth=1`). Use depth 2 only if it beats depth 1 directly, lower end above 50%.
-   Try depth 3 only after that.
-3. Time per move: the first command with `--pairs 20 --in-flight 1`, plugged in, and again after 30 minutes of load. If the slowest tenth takes more than 2 seconds, go down one depth.
-4. Play five games against the bot by hand at the depth you chose.
-5. When V2 exists: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
-6. A 30-minute training trial with `"train": {"depth": 1}` and one without. Compare decisions per second and heat.
-7. Only if you want training with advice judged: two runs of at least 12 hours from the same seed, with and without, then their last versions against each other at depth 0. Same 55% rule.
+2. If it passes: `--look-ahead-a depth=1,opp_width=1` against `--look-ahead-b depth=1`, 500 pairs. If the interval still holds 50%, use `opp_width` 1: it takes about half the time.
+3. Time per move: the first command with `--pairs 20 --in-flight 1` and the setting you chose, plugged in, and again after 30 minutes of load. If the slowest tenth takes more than 2 seconds, leave it off or use
+   `opp_width` 1.
+4. Depth 2 only if you are curious: `--look-ahead-a depth=2` against `--look-ahead-b depth=1`. The small model gained nothing from it. Use it only if the lower end is above 50%. Skip depth 3 unless depth 2 wins:
+   it was the slowest and scored worse than depth 1.
+5. Play five games against the bot by hand at the setting you chose.
+6. When V2 exists: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
+7. A 30-minute training trial with `"train": {"depth": 1}` and one without. Compare decisions per second and heat.
+8. Only if you want training with advice judged: two runs of at least 12 hours from the same seed, with and without, then their last versions against each other at depth 0. Same 55% rule.
 
 ## What it costs
 
 Measured on a cloud computer with a small model, one game at a time. The full model will be slower, and the Mac's numbers are not known.
 
-| Depth | Time per move |
-|---|---|
-| 1 | about 0.2 to 0.3 seconds |
-| 2 | about 0.4 seconds |
-| 3 | about 0.6 seconds |
+| Setting | Open sheets, average | Slowest tenth from | Closed sheets, average | Slowest tenth from |
+|---|---|---|---|---|
+| depth 1, `opp_width` 1 | 0.08 s | 0.11 s | 0.08 s | 0.10 s |
+| depth 1 | 0.18 s | 0.23 s | 0.18 s | 0.24 s |
+| depth 2 | 0.33 s | 0.49 s | 0.40 s | 0.54 s |
+| depth 3 | 0.47 s | 0.72 s | 0.55 s | 0.79 s |
 
 - Training with 5% advice ran 1.3 times slower there, with 25% it ran 2.8 times slower. On the Mac the graphics chip does the learning, so 5% may cost less. Not measured.
 - With depth 0 nothing of this is loaded and nothing is slower.
@@ -92,6 +104,6 @@ Measured on a cloud computer with a small model, one game at a time. The full mo
 ## When it does not look ahead
 
 Some positions cannot be rebuilt safely, for example with an Illusion user on a team, a transformed Pokémon, Future Sight on its way, or stats mixed by Power Split. Then the model plays its first idea, as at depth 0,
-and the reason is counted in the result. On the small test pack about one decision in five was skipped this way in closed games. V2's real pack must be counted.
+and the reason is counted in the result. On the small test pack the test model looked ahead on 85% of its closed decisions, and most of the rest had an Illusion user. V2's real pack must be counted.
 
-The design is in [think-ahead-plan.md](think-ahead-plan.md), the checks are in [verification/look-ahead](verification/look-ahead/LA7.md).
+The design is in [think-ahead-plan.md](think-ahead-plan.md), the checks are in [verification/look-ahead](verification/look-ahead/final.md).

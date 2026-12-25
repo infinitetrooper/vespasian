@@ -18,6 +18,8 @@
 //     field: {weather: {by} | null, terrain: {by} | null, pseudo: {<id>: {seq, by}}},
 //     slots: [<name>, ...]                             pending effects of a slot nothing in the input shows (Wish, Future
 //                                                      Sight, Healing Wish ...); the builder refuses them by name
+//     raised: ['p1' | 'p2', ...]                       sides with a Pokémon whose stats rose after the end of the last turn and
+//                                                      that no Opportunist or Mirror Herb has copied since
 //     statsMixed: bool                                 Power Split, Guard Split or Speed Swap made the stats of a Pokémon in
 //                                                      play from another's. The player is told no number, so the builder
 //                                                      refuses it (`stats`)
@@ -32,6 +34,7 @@
 //                                                      from the user (own side negative); 1 when none was shown. A
 //                                                      move that goes on by itself (recharge, a rampage) keeps it.
 //     lastAbility: '<ability id>' | '',                an ability shown since the sheet's (Mega, Trace, ...)
+//     bond: true                                       its Battle Bond has worked (only then; for the whole game)
 //     status: null | {id, seen, fixed, stage, by},     seen: turns it could not move because of this sleep / freeze;
 //                                                      fixed: a sleep of known length (Rest: 3) or null;
 //                                                      stage: badly poisoned: the residual ticks in this stay
@@ -102,6 +105,7 @@ class Reader {
 		this.sides = {p1: {conditions: {}, faints: [], shiny: [], shown: 0}, p2: {conditions: {}, faints: [], shiny: [], shown: 0}};
 		this.field = {weather: null, terrain: null, pseudo: {}};
 		this.slots = [];
+		this.raised = new Set();
 		for (const s of SIDES) input.sides[s].mons.forEach((m, k) => this.names[s].set(m.name.slice(0, 20), k));
 	}
 
@@ -230,7 +234,7 @@ class Reader {
 			this.acted.clear();
 			this.mover = null;
 			break;
-		case 'upkeep': this.upkeep(); break;
+		case 'upkeep': this.raised.clear(); this.upkeep(); break;
 		case '': this.mover = null; break;
 		case 'move': this.move(p); break;
 		case 'cant': {
@@ -253,6 +257,12 @@ class Reader {
 		case '-curestatus': {
 			const m = this.mon(this.who(p[2]));
 			if (m) m.status = null;
+			break;
+		}
+		case '-boost': {
+			const s = p[2].slice(0, 2), from = tagsOf(p, 5).from || '';
+			if (from === 'item: Mirror Herb') this.raised.delete(s === 'p1' ? 'p2' : 'p1');
+			else if (Number(p[4]) > 0) this.raised.add(s);
 			break;
 		}
 		case '-start': this.start(p); break;
@@ -310,6 +320,7 @@ class Reader {
 			break;
 		}
 		case '-ability': {
+			if (p[3] === 'Opportunist' && p[4] === 'boost') this.raised.delete(p[2].slice(0, 2) === 'p1' ? 'p2' : 'p1'); // (its copy)
 			const m = this.mon(this.who(p[2]));
 			if (!m || !/^(move|ability): /.test(tagsOf(p, 5).from || '')) break;
 			m.ability = m.lastAbility = toID(p[3]);
@@ -436,6 +447,16 @@ class Reader {
 		if (!m) return;
 		const id = effectId(p[3]);
 		const tags = tagsOf(p, 4);
+		if (id === 'commander') { // (Order Up asks which Tatsugiri is inside)
+			this.vol(who, 'commanding', {by: who, effect: ''});
+			const host = this.who(tags.of);
+			if (host) this.vol(host, 'commanded', {by: who, effect: ''});
+			return;
+		}
+		if (p[3] === 'ability: Battle Bond') {
+			m.bond = true;
+			return;
+		}
 		if (STAT_MIXES.test(p[3])) {
 			const other = this.mon(this.who(tags.of));
 			if (other) m.mixed = other.mixed = true;
@@ -488,12 +509,13 @@ class Reader {
 				}
 				const pp = {};
 				for (const id of Object.keys(m.pp).sort()) pp[id] = m.pp[id];
-				mons[s][k] = {came: m.came, pp, used: [...m.used].sort(), lastMove: m.lastMove, lastAim: m.lastAim, lastAbility: m.lastAbility, status: m.status, vol};
+				mons[s][k] = {came: m.came, pp, used: [...m.used].sort(), lastMove: m.lastMove, lastAim: m.lastAim, lastAbility: m.lastAbility, status: m.status, vol,
+					...(m.bond && {bond: true})};
 			}
 		}
 		const slots = this.slots.filter(x => x.name !== 'wish' || x.turn >= this.turn - 1)
 			.filter(x => x.name !== 'futuremove' || x.turn >= this.turn - 2).map(x => x.name);
-		return {v: 1, mons, sides: this.sides, field: this.field, slots: [...new Set(slots)].sort(),
+		return {v: 1, mons, sides: this.sides, field: this.field, slots: [...new Set(slots)].sort(), raised: [...this.raised].sort(),
 			statsMixed: SIDES.some(s => [...this.mons[s].values()].some(m => m.on && m.mixed))};
 	}
 }

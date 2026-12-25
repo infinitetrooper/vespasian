@@ -205,3 +205,11 @@ def test_the_owners_page_names_every_setting_with_its_default():
     want = {f"`{k}`": (v[0] if la.TRAIN[k][0] == v[0] else f"{v[0]} (train: {la.TRAIN[k][0]})", v[1]) for k, v in la.BOTH.items()}
     want |= {f"`{k}` ({part})": v for part, table in la.PARTS.items() for k, v in table.items() if k not in la.BOTH}
     assert rows == {k: str(default) for k, (default, _) in want.items()}
+
+
+def test_the_fewer_workers_of_these_tests_stay_out_of_the_configuration():
+    """conftest.py starts 2 workers; a module first imported in one of these tests must still read the real 8."""
+    from vespasian import config
+    from vespasian.bridge import server
+
+    assert server.FROZEN["workers"] == 2 and config.FROZEN["workers"] == 8 and config.run_config(seed=1)["workers"] == 8

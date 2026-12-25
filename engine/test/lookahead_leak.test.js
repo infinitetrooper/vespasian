@@ -4,7 +4,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {Teams} = require('pokemon-showdown');
 const leak = require('../src/harness/lookahead_leak');
+
+// (its own teams: how many twins with another sheet stay alike depends on who plays, and the tiny pack changes with V2)
+const TEAMS = require('./fixtures/lookahead-teams.json').teams.map(t => Teams.unpack(t));
 
 const rootOnly = [{name: 'root', of: text => text}];
 
@@ -43,7 +47,7 @@ test('LA2.4 a leak in a later stage is caught there: the comparison is pluggable
 });
 
 test('LA2.6 (small): closed sheets, a battle-free player: no unrevealed item or move, twins with other sheets agree', async () => {
-	const r = await leak.twins({decisions: 100, seed: 8, rules: 'closed'});
+	const r = await leak.twins({decisions: 200, seed: 8, rules: 'closed', from: TEAMS});
 	assert.deepEqual([r.different, r.revealedLeaks], [0, 0], JSON.stringify(r.examples));
 	const {item, ability, move, sheet} = r.byKind;
 	assert.ok(item + ability + move + sheet > 40 && r.revealedChecked === 2 * r.decisions && r.hiddenDetails > 1000);

@@ -4,7 +4,7 @@
 //
 //   run(games, {look, val, onDone, advice, config, env}) -> {frames, err}      look(decide) -> how many candidates (0: act at once)
 //   PROFILES, withProfiles     the inputs of version 1 and of the tiny pack, and the worker's configuration for them
-//   packGame(g, seed, {rules, inputs, la, ...})   a game frame with two teams of the tiny pack
+//   packGame(g, seed, {rules, inputs, la, ...})   a game frame with two of the fixed teams (test/fixtures/lookahead-teams.json)
 //   results(frames, record's game id) -> [{s, rq, n, result, rows}]     what a game's look-aheads asked and answered, without
 //                               running numbers and times
 //   alone(record, wanted, {rules, views, inputs, cfg}) -> the same list, made without a worker: the game is replayed, each player
@@ -12,6 +12,7 @@
 //   twins({pairs, seed, rules, plant}) -> report       pairs of games in one worker that differ in what p1 is not shown of p2; as long
 //                               as p1's lines and requests are the same (harness/lookahead_spy.js), so must be every row its
 //                               look-aheads ask and every table they report. plant: a leak on purpose; it must be reported
+//                               (one that the rows or the tables show: 'prng' stands in the text only)
 
 const crypto = require('node:crypto');
 const net = require('node:net');
@@ -85,8 +86,9 @@ function run(games, {look = () => 0, val = model, onDone = null, advice = false,
 	});
 }
 
-let pack = null;
-const teams = () => pack || (pack = require('./closed_play').packTeams().filter(t => !t.some(s => /illusion/i.test(s.ability))));
+// Teams of its own, not the tiny pack's: that one is rebuilt with V2, and then nobody knows what these checks still look at.
+let fixed = null;
+const teams = () => fixed || (fixed = require('../../test/fixtures/lookahead-teams.json').teams.map(t => Teams.unpack(t)));
 
 function packGame(g, seed, more = {}) {
 	const rng = new Rng(seed);
@@ -151,7 +153,7 @@ async function alone(record, wanted, {rules, inputs, cfg = CFG, name = record.ga
 }
 
 async function twins({pairs = 12, seed = 1, rules = 'closed', plant = null, cfg = {}, advice = false} = {}) {
-	const {forClosed, nudge, resheet} = require('./lookahead_leak');
+	const {forClosed, gendered, nudge, resheet} = require('./lookahead_leak');
 	const {changed} = require('./leak');
 	const {respread} = require('./botpairs');
 	const kinds = rules === 'closed' ? ['item', 'ability', 'move', 'spread', 'sheet', 'nudge', 'seed'] : ['spread', 'nudge', 'seed'];
@@ -160,6 +162,10 @@ async function twins({pairs = 12, seed = 1, rules = 'closed', plant = null, cfg 
 	for (let k = 0; made.length < pairs; k++) {
 		const kind = kinds[k % kinds.length], rng = new Rng(seed * 1000 + k), id = `t${seed}.${k}`;
 		const a = packGame(`${id}#a`, rng.u32(), {rules, la});
+		if (kind === 'seed') { // (genders left open and the order of the sheets come from the seed and are shown: the pair would part at once)
+			for (const s of ['p1', 'p2']) a.teams[s] = Teams.pack(gendered(a.teams[s], rng));
+			a.shuffle = false;
+		}
 		const team = Teams.unpack(a.teams.p2);
 		const other = kind === 'seed' ? team : kind === 'nudge' ? nudge(team, rng) : kind === 'sheet' ? resheet(team, rng) :
 			rules === 'open' ? respread(team, rng) : changed(team, rng.int(6), kind, forClosed().universe, rng);
@@ -192,4 +198,4 @@ async function twins({pairs = 12, seed = 1, rules = 'closed', plant = null, cfg 
 	return r;
 }
 
-module.exports = {run, model, results, alone, twins, packGame, withProfiles, PROFILES, CFG, SPY};
+module.exports = {teams, run, model, results, alone, twins, packGame, withProfiles, PROFILES, CFG, SPY};

@@ -59,7 +59,8 @@ Each class had one cause and was mended there; no comparison was loosened. Only 
   the game once used, also after it has worked.
 - Volatiles without a rule: `volatile:stockpile`, `volatile:syrupbomb`, and any not named in `build.js`; `volatile:<id>:start` and `status:<id>:start` when the
   lines never showed the start.
-- Abilities: Commander, Battle Bond, Neutralizing Gas, Gorilla Tactics, Truant, Opportunist; Cud Chew after a berry was eaten.
+- Abilities: Neutralizing Gas, Gorilla Tactics, Truant (no Pokémon of the format has them); Cud Chew after a berry was eaten. Commander, Battle Bond and Opportunist were refused here and have rules since 2026-12-25
+  ([final.md](final.md), "After the fixes").
 - Any weather, terrain, field or side condition not named in `build.js`.
 
 With the rare moves the causes were Future Sight 699, Healing Wish 543, Stockpile 368, Syrup Bomb 254 and Wish 168 of 11,159 decisions.

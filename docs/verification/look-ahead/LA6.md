@@ -59,7 +59,7 @@ in every turn row, 8 updates bring targets of positions never trained on closer 
 | Depth 1, share 0.25 | 35.6 | 3.6 times slower | 10 | 1.6 cores |
 
 - The plan expects no slowdown at 5% on the M1. This cannot confirm it: here the learner competes with the simulators for the same 4 cores. On the Mac the learner is
-  on the GPU. Step 6 of the Mac list decides.
+  on the GPU. Step 7 of the Mac list decides.
 - The learner had almost no idle time left at share 0.05 on the quiet machine: the simulators had become the limit.
 - A look-ahead's answer took 13 s on average at share 0.05 and 21 s at 0.25 (quiet; 30 and 54 s contended), almost all of it waiting. Games are not held up, but a
   finished game keeps its place until its last advice is in.

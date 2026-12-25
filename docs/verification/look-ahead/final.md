@@ -23,7 +23,7 @@ Every command: from the repo root, `VESPASIAN_CALC_VERIFY=1 OMP_NUM_THREADS=1`, 
 | Strength S1: snap-009 depth 1 v 0 | at least 58%, lower end above 53% | 64.8% (61.5 to 68.2) | pass |
 | Strength S2: snap-009 depth 2 v 0 | at least 58% | 65.0% (61.6 to 68.4) | pass |
 | Strength S3 to S7 | no mark | table below | report |
-| Determinism (V8) | identical tables | same choices and moves; tables differ by up to 1.2e-7 | **FAIL** as written |
+| Determinism (V8) | identical tables | same choices and moves; tables differ by up to 1.2e-7. Guaranteed: the same rows are asked, and a row in the same model pass gets the same bits. Not guaranteed: which rows share a pass, and with it the last digit of a cell | **FAIL** as written |
 | Depth 0 identity (V1) | every hash equal | equal (one intended new result key `depth`) | pass |
 
 ## 1. Regression
@@ -160,3 +160,96 @@ that is the likely source. V8 says "identical tables", so it is reported as not 
 ## Not run
 
 Plan V6 (training smoke), the worker twins and closed world and leaf checks, strength with a model trained for closed sheets or V2's inputs, and anything on a Mac.
+
+## After the fixes
+
+2026-12-25, same machine, on 6fea633 (V2 at 705cf35 merged in) with the fixes in the working tree. The tables above stay as they were measured. No mark was changed. Raw results: `/home/user/ta/fix`.
+The whole regression was not run again.
+
+### 1. The seven tests
+
+At 6fea633 all seven pass again without a change, because V2 had rebuilt its tiny pack once more (256 teams). So they did depend on the pack. They now play fixed teams of their own
+(`engine/test/fixtures/lookahead-teams.json`). LA2.6 compares 200 twin decisions, not 100, so that its count of more than 40 does not hang on luck; the number itself is unchanged.
+
+The refused abilities, one by one:
+
+| Ability | What it holds between turns | Now |
+|---|---|---|
+| Opportunist | A foe's raises, used up at the next move, switch-in or end of turn. Only a raise after the end of a turn can still wait | Supported. A decision with such a raise waiting is refused by name; the same now holds for Mirror Herb |
+| Commander | Who is inside which Dondozo (Order Up reads it). A line shows it | Supported |
+| Battle Bond | Whether it has worked this game. A line shows it | Supported |
+| Gorilla Tactics, Neutralizing Gas, Truant | Not looked into further: no Pokémon of the format has them, so no game can check a rule | Still refused |
+
+`node engine/tools/lookahead_fidelity.js --games 300 --seed 7 --turns 3 --forward 1 --holds ABILITY` (new option: one team of every game has the ability; Opportunist's foes raise their stats):
+
+| Ability | Turns with it on the field, counted once for each player | Turns in which it worked | LA1.1 differences | LA1.3 exact |
+|---|---|---|---|---|
+| Opportunist | 1,216 | 50 | 0 of 4,211 | 4,240 of 4,240 |
+| Commander | 1,316 | 35 started; inside a Dondozo in 438 | 0 of 4,525 | 4,604 of 4,604 |
+| Battle Bond | 980 | 31 | 0 of 4,204 | 4,218 of 4,218 |
+
+An earlier run (seed 6) had 4 wrong turns of 2,788: Order Up without its Tatsugiri. That was mended before the runs above. Ordinary teams, 500 games, seed 906340: 0 differences in 6,502, 6,516 of 6,516 exact.
+With the Illusion games counted, 6.1% are not supported: the 5% mark is **still missed**, by Illusion alone.
+
+Not supported on V2's tiny pack, the same 200 random games before and after (5,687 decisions, seed 7001):
+
+| Sheets | Before | After | After, Illusion games left out |
+|---|---|---|---|
+| open | 18.8% | 13.0% | 7.2% (before 13.4%) |
+| closed | 17.9% | 12.4% | 6.6% (before 12.4%) |
+
+Played by `M17` with closed sheets (guard off as in S7, new pack, 100 pairs, seed 906350): 1,498 of 1,771 decisions looked ahead, 85% (S7: 78%). It scored 64.0% (58.6 to 69.4) against depth 0. S7's 57.5% is over
+more pairs and on the older pack; the two are not the same test.
+
+**Found on the way, in V2's reader of the lines** (`engine/src/bot/protocol_state.js`, closed sheets and the bot; two tests added). Mended: a Dondozo with a Tatsugiri inside was not marked; the Tatsugiri
+stayed "inside" after the Dondozo fell or left; a fall by Perish Song after the end of the turn left the wrong status. **Open:** Dragon Darts against a Fairy type writes no line, and the reader then does not
+know that the move failed (2 of 3,000 decisions in one run, seed 906323; the other two runs of 3,000 had none).
+
+### 2. The configuration that leaked
+
+`tests/lookahead/conftest.py` had changed `config.FROZEN` itself, and `ops/runcfg.py`, first imported during such a test, kept the changed copy. Now only the server that starts the workers is told.
+`pytest tests/lookahead tests/v2/test_models.py` in one process passes, with a new test that the configuration still says 8.
+
+### 3. The closed plant `prng`
+
+The plant was in the text all along; the twins were blind to it. Closed teams leave genders open, Showdown draws them from the battle's seed and shows them at team preview, so every pair of kind `seed` parted
+before its first decision: 60 of 60. This kind had never compared anything with closed sheets. Genders are now written down (57 of 60 pairs compare). The worker twins had the same gap, there also from the
+shuffled sheets, and are mended too. Added: the change in place for closed seats (`--check run-inplace --rules closed`), which also changes the opponent's items, abilities and moves.
+
+`--check closed-plants --seed 905107`, the seed that failed. Each plant must now be reported by both checks, in the text and in the run:
+
+| Plant | Twins, text / run, of 150 | In place, text / run, of 60 |
+|---|---|---|
+| `prng` | 2 / 2 | 60 / 60 |
+| believed item | 5 / 5 | 60 / 60 |
+| believed moves | 33 / 32 | 60 / 60 |
+| believed ability | 15 / 15 | 60 / 60 |
+| input item | 5 / 1 | 60 / 40 |
+| true spread bucket | 46 / 40 | 60 / 60 |
+
+**All six reported: pass.**
+
+### 4. Determinism
+
+The run of section 5 three times more, with every model row and its pass written down. All three ask the same 672 rows. A row whose pass held the same rows in the same order had bit-equal answers in 1,223 of 1,223
+comparisons. Of the 121 whose pass was made up differently, 82 differ. 9 and 13 of 198 cells differ, by at most 1.2e-7; moves and tables rounded to 5 decimals are equal. So the source is which rows share a pass, which
+hangs on when frames arrive. V8 stays **FAIL as written**.
+
+### 5. Reruns
+
+| Check | Result |
+|---|---|
+| `engine/test/lookahead_*` (8 files) | 86 of 86 |
+| `tests/lookahead` with `tests/v2/test_models.py` | 246 of 246 |
+| `showdown-live` look-ahead and profile tests | 18 of 18 in Node; the Python ones pass |
+| V2 and bot tests of the touched files (11 files) | 168 of 168 |
+| Producers, seed 906311; Opportunist and Battle Bond held, 906312 | 0 of 2,000; 0 of 1,500 each |
+| Producers, Commander held, seeds 906321 to 906323 | 0, 0 and 2 of 3,000 (Dragon Darts, above) |
+| Open: complete twins 906313, in place 906314 | 0 of 302, 0 of 150 |
+| Closed: complete twins 906315, and with Commander held 906341 | 0 of 307, 0 of 302; 0 leaks |
+| Closed: in place 905204 and 906344 | 0 of 300, 0 of 150 |
+| Worker twins, closed 906342, open 906343 | 0 of 93, 0 of 60 |
+| Depth 0 against V2 at 705cf35 | every hash equal but one, without a setting and with both depths 0; the result key `depth` as before |
+
+The one: the frames of V2's closed games differed in one of V2's own five recordings and in one of this branch's eight; all others are equal to each other, and the games always are. In this branch's odd recording one frame of 711 differs, in the count `f` of
+decisions the worker answered alone, which goes out with whichever frame leaves next. That is the open question 5 of LA7.md: timing, not play.

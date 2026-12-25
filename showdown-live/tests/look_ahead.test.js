@@ -8,14 +8,15 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {LookAhead} = require('../src/look_ahead');
 const {fakeModel} = require('../../engine/src/harness/lookahead_leak');
-const {Seat, setup, packTeams} = require('../../engine/src/harness/closed_play');
+const {Teams} = require('pokemon-showdown');
+const {Seat, setup} = require('../../engine/src/harness/closed_play');
+const {teams: TEAMS} = require('../../engine/test/fixtures/lookahead-teams.json'); // (fixed: the tiny pack changes with V2)
 const {Game} = require('../../engine/src/game');
 
 /** A real player at its first turn with a choice. */
 function atTurn(rules = 'open') {
 	const kit = setup();
-	const teams = packTeams().filter(t => !t.some(s => /illusion/i.test(s.ability)));
-	const game = new Game({gameId: 'la', seed: 11, teams: {p1: teams[0], p2: teams[1]}});
+	const game = new Game({gameId: 'la', seed: 11, teams: {p1: Teams.unpack(TEAMS[0]), p2: Teams.unpack(TEAMS[1])}});
 	const two = {p1: new Seat(kit, game, 'p1', {rules}), p2: new Seat(kit, game, 'p2', {rules})};
 	for (;;) {
 		const out = Object.fromEntries(game.waiting().map(s => [s, two[s].look()]));

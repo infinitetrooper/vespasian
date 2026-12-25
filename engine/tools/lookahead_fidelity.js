@@ -1,7 +1,7 @@
 'use strict';
 // Checks LA1.1 and LA1.3 of the look-ahead's world builder (engine/src/harness/lookahead_fidelity.js).
 //   node engine/tools/lookahead_fidelity.js --games 500 --seed 1 [--workers 2] [--source random|maxdamage|mixed] [--first N]
-//        [--state] [--turns 3] [--forward 3] [--rare] [--maxExamples 2] [--out file.json] [--noFaithful] [--noView]
+//        [--state] [--turns 3] [--forward 3] [--rare] [--holds ability id] [--maxExamples 2] [--out file.json] [--noFaithful] [--noView]
 //        --turns: LA1.3 worlds are played on this many real turns; --forward: sampled worlds are played on with random choices
 // Prints a JSON summary; exit 1 when a mark is missed: 0 differences (LA1.1), unsupported at most 5% of all turn
 // decisions, games with an Illusion user included (their share alone can miss it), LA1.3 at least 97%.
@@ -12,7 +12,7 @@ const {parseArgs} = require('../src/harness/cli');
 const {run, merge} = require('../src/harness/lookahead_fidelity');
 
 function options(a) {
-	return {games: a.games || 10, seed: a.seed || 1, first: a.first || 0, source: a.source || null, state: !!a.state, turns: a.turns || 1, forward: a.forward || 0, rare: !!a.rare,
+	return {games: a.games || 10, seed: a.seed || 1, first: a.first || 0, source: a.source || null, state: !!a.state, turns: a.turns || 1, forward: a.forward || 0, rare: !!a.rare, holds: a.holds || null,
 		maxExamples: a.maxExamples || 2, faithful: !a.noFaithful, view: !a.noView, only: a.only === undefined ? null : a.only};
 }
 

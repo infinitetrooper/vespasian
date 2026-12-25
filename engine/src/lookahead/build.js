@@ -59,12 +59,12 @@ function seedOf(seed) {
 // ------------------------------------------------------------------------------------------------ volatiles
 // Volatiles with no state but themselves.
 const PLAIN = new Set(['glaiverush', 'unburden', 'flashfire', 'focusenergy', 'aquaring', 'ingrain', 'curse', 'torment', 'smackdown',
-	'minimize', 'charge', 'saltcure', 'destinybond', 'gastroacid', 'rage', 'nightmare']);
+	'minimize', 'charge', 'saltcure', 'destinybond', 'gastroacid', 'rage', 'nightmare', 'commanding']);
 // Volatiles whose only state is the turns they have left, fixed by the lines.
 const TIMED = new Set(['encore', 'taunt', 'disable', 'throatchop', 'healblock', 'yawn', 'perishsong', 'magnetrise', 'mustrecharge',
 	'uproar', 'stall', 'twoturnmove']);
 // Volatiles whose handlers read who caused them.
-const SOURCED = new Set(['leechseed', 'yawn', 'octolock', 'partiallytrapped', 'attract', 'syrupbomb']);
+const SOURCED = new Set(['commanded', 'leechseed', 'yawn', 'octolock', 'partiallytrapped', 'attract', 'syrupbomb']);
 
 /** The rule's own fields of one volatile's state ({} when it has none); throws Unsupported. */
 function volatileFields(ctx, side, k, v, rec) {
@@ -80,7 +80,7 @@ function volatileFields(ctx, side, k, v, rec) {
 	case 'stall': return {counter: Math.min(729, 3 ** hiddenValue(rec && rec.count))};
 	case 'encore': case 'disable': return {move: v.move};
 	case 'taunt': case 'throatchop': case 'healblock': case 'yawn': case 'perishsong': case 'magnetrise': case 'mustrecharge':
-	case 'uproar': case 'leechseed': case 'octolock': case 'attract': return {};
+	case 'uproar': case 'commanded': case 'leechseed': case 'octolock': case 'attract': return {};
 	case 'confusion': return {time: hiddenValue(c.confusion)};
 	case 'substitute': return {hp: hiddenValue(c.sub)};
 	case 'lockedmove': return {move: v.move, trueDuration: hiddenValue(c.rampage), duration: 1};
@@ -120,8 +120,9 @@ function applyVolatiles(ctx, side, k, p, m) {
 }
 
 // ------------------------------------------------------------------------------------------------ Pokémon
-// Abilities whose state outlives the moment and is not in the input or shown clearly enough.
-const ABILITY_REFUSED = new Set(['illusion', 'commander', 'battlebond', 'neutralizinggas', 'gorillatactics', 'truant', 'opportunist']);
+// Illusion hides who stands there. Of the other three no Pokémon of the format has the ability, so no game can show
+// whether a rule for them is right.
+const ABILITY_REFUSED = new Set(['illusion', 'neutralizinggas', 'gorillatactics', 'truant']);
 const STATUSES = new Set(['', 'brn', 'par', 'psn', 'tox', 'slp', 'frz', 'fnt']);
 
 function setOf(m, spread, sheet, shiny) {
@@ -216,6 +217,13 @@ function applyMon(ctx, side, k, p, m) {
 
 function applyAbility(ctx, p, m, t) {
 	if (ABILITY_REFUSED.has(m.ability)) throw new Unsupported(`ability:${m.ability}`);
+	// Both keep the raises of a foe until the next move, switch-in or end of turn, where they are used up. Only a raise
+	// after the end of a turn can still wait at a decision; it is not in the input, so that decision is refused.
+	if (p.isActive && ctx.timers.raised.includes(p.side.id === 'p1' ? 'p2' : 'p1')) {
+		if (m.ability === 'opportunist') throw new Unsupported('ability:opportunist');
+		if (m.item === 'mirrorherb') throw new Unsupported('item:mirrorherb');
+	}
+	if (t && t.bond) p.bondTriggered = true; // Battle Bond works once a game, and its line says when
 	p.ability = m.ability;
 	const st = ctx.battle.initEffectState({id: p.ability, target: p});
 	p.abilityState = st;
