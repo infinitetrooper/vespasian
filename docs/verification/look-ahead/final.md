@@ -164,7 +164,11 @@ Plan V6 (training smoke), the worker twins and closed world and leaf checks, str
 ## After the fixes
 
 2026-12-25, same machine, on 6fea633 (V2 at 705cf35 merged in) with the fixes in the working tree. The tables above stay as they were measured. No mark was changed. Raw results: `/home/user/ta/fix`.
-The whole regression was not run again.
+
+### 0. The whole regression, once more
+
+On a06bce1, the final code: `tools/v2/regress.sh --jobs 3 --retry`, 3,440 s. **3,790 passed, 30 skipped, 15 failed: all 15 are in the baseline list, 0 new, 0 flaky.**
+The six names that also failed on V2 at 81ce988 pass here, `tests/phase9/test_switch.py` included (38 passed, 1,200 s).
 
 ### 1. The seven tests
 
