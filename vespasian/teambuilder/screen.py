@@ -85,6 +85,8 @@ class Bank:
         self.sets, self.packed = sets, packed
         self.bases = numbers([universe.species[m["species"]]["base"] for m in sets])
         self.items = numbers([m["item"] for m in sets])
+        self.stones = np.array([universe.stones([m["item"]]) for m in sets])
+        self.max_stones = universe.max_stones
 
     def draw(self, count: int, rng) -> np.ndarray:
         """`count` random teams without a repeated Pokemon or item."""
@@ -94,6 +96,7 @@ class Bank:
             for kind in (self.bases, self.items):
                 k = np.sort(kind[t], axis=1)
                 t = t[(k[:, 1:] != k[:, :-1]).all(1)]
+            t = t[self.stones[t].sum(1) <= self.max_stones]
             out.append(t)
             have += len(t)
         return np.concatenate(out)[:count]

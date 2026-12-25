@@ -42,7 +42,7 @@ def search_options(p) -> None:
     p.add_argument("--dedup", choices=LEVELS, default=None, help="what counts as the same team (default stats)")
     p.add_argument("--pool", choices=("all", "judge"), default=None, help="which Pokemon to use (default all)")
     p.add_argument("--uncounted", action="store_true",
-                   help="also use what the calculator can't work out, such as Illusion (see the guide)")
+                   help="also use what the builder avoids, such as Illusion (see the guide)")
     p.add_argument("--judge-pool", default=None, help="which Pokemon the judge trained on: default, all or a file")
     for name in SEARCH_SIZES:
         p.add_argument(f"--{name}", type=int, default=None)
@@ -88,7 +88,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--resume", action="store_true", help="go on from the last finished batch")
     s.add_argument("--pool", choices=("all", "judge"), default="all", help="which Pokemon to use (default all)")
     s.add_argument("--uncounted", action="store_true",
-                   help="also use what the calculator can't work out, such as Illusion (see the guide)")
+                   help="also use what the builder avoids, such as Illusion (see the guide)")
     for name in SCREEN_SIZES:
         s.add_argument(f"--{name.replace('_', '-')}", type=int, default=None)
     search_options(of_run("search", "make, rate and improve teams"))

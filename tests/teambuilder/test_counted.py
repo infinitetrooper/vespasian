@@ -1,4 +1,5 @@
-"""No team the builder makes holds something the judge's calculator can't work out (universe.UNCOUNTED). The checks
+"""No team the builder makes holds something the judge's calculator can't work out, or something that can't help it
+(universe.LEFT_OUT, HOLDERS, MAX_STONES). The checks
 against the calculator itself need the engine: VESPASIAN_TB_ENGINE=1."""
 import json
 import os
@@ -23,9 +24,10 @@ def made_up(counted: bool = True) -> Universe:
     data = SyntheticUniverse(1, 30, 12, 8, 14).data
     for s in data["species"]:
         s["abilities"] = ["a0", "illusion"]
-        s["moves"] = sorted([*s["moves"], *un.UNCOUNTED["moves"]])
+        s["moves"] = sorted([*s["moves"], *un.LEFT_OUT["moves"]])
+        s["stones"] = [f"stone-{s['id']}"]
     data["species"][0]["abilities"] = ["illusion"]
-    data["items"] = sorted([*data["items"], *un.UNCOUNTED["items"]])
+    data["items"] = sorted([*data["items"], *un.LEFT_OUT["items"], *un.HOLDERS])
     for s in data["species"][24:]:
         s["in_default_judge_pool"] = False
     return Universe(data, counted=counted)
@@ -35,24 +37,39 @@ def test_random_teams_and_every_change_stay_clean():
     u = made_up()
     assert len(u.ids()) == 23 and len(u.ids("judge")) == 23
     teams = [random_team(u, rng_for(1, "t", i)) for i in range(150)]
-    assert [u.uncounted(t) for t in teams] == [[]] * 150
+    assert [u.unwanted(t) for t in teams] == [[]] * 150
     for op in SHARES:
         for i, t in enumerate(teams):
             child, _ = mutate(t, u, rng_for(2, op, i), teams, op=op)
-            assert u.uncounted(child) == [], op
+            assert u.unwanted(child) == [], op
+
+
+def test_at_most_two_mega_stones():
+    u = made_up()
+    teams = [random_team(u, rng_for(1, "t", i)) for i in range(150)]
+    seen = set()
+    for i in range(3000):
+        t, _ = mutate(teams[i % 150], u, rng_for(2, "m", i), teams, op=("item", "import", "species")[i % 3])
+        teams[i % 150] = t
+        seen.add(u.stones(m["item"] for m in t["mons"]))
+    assert seen == {0, 1, 2}
 
 
 def test_the_old_behaviour_is_still_there():
     u = made_up(counted=False)
     assert len(u.ids()) == 30
-    assert sum(bool(u.uncounted(random_team(u, rng_for(1, "t", i)))) for i in range(50)) > 40
+    assert sum(bool(u.unwanted(random_team(u, rng_for(1, "t", i)))) for i in range(50)) > 40
 
 
 def test_what_is_wrong_with_a_team_is_named():
     u = made_up(counted=False)
+    assert u.unwanted({"mons": [{"species": f"s00{i}", "item": f"stone-s00{i}", "ability": "a0", "moves": []} for i in (1, 2, 3)]}) \
+        == ["3 Mega Stones"]
+    assert u.unwanted({"mons": [{"species": "s001", "item": "leek", "ability": "a0", "moves": ["reflecttype"]}]}) == \
+        ["reflecttype", "leek on S001"]
     good = {"species": "s001", "item": "i000", "ability": "a0", "moves": ["m000"]}
     bad = {"species": "s029", "item": "focusband", "ability": "illusion", "moves": ["m000", "speedswap"]}
-    assert u.uncounted({"mons": [good, bad]}) == ["S029", "focusband", "illusion", "speedswap"]
+    assert u.unwanted({"mons": [good, bad]}) == ["S029", "focusband", "illusion", "speedswap"]
 
 
 def test_a_search_drops_start_teams_that_do_not_count(tmp_path):
@@ -65,7 +82,7 @@ def test_a_search_drops_start_teams_that_do_not_count(tmp_path):
     assert any("start teams left out" in x for x in said)
     for f in tmp_path.glob("gen-*/population.jsonl"):
         for line in f.read_text().splitlines():
-            assert u.uncounted(json.loads(line)["team"]) == []
+            assert u.unwanted(json.loads(line)["team"]) == []
 
 
 def test_a_screen_is_clean(tmp_path):
@@ -75,9 +92,9 @@ def test_a_screen_is_clean(tmp_path):
     top = screen(tmp_path, u, SyntheticMatchups(judge), accept_all, sizes, 1, log=lambda x: None)
     for name in ("panel.jsonl", top.name):
         for line in (tmp_path / name).read_text().splitlines():
-            assert u.uncounted(json.loads(line)["team"]) == []
+            assert u.unwanted(json.loads(line)["team"]) == []
     for line in (tmp_path / "bank.jsonl").read_text().splitlines():
-        assert u.uncounted({"mons": [json.loads(line)["set"]]}) == []
+        assert u.unwanted({"mons": [json.loads(line)["set"]]}) == []
 
 
 PLAIN = ("Garchomp||LifeOrb|RoughSkin|Earthquake,DragonClaw,Protect,RockSlide|Jolly|11,11,11,11,11,11||||50|",
@@ -121,10 +138,12 @@ def test_real_teams_are_clean(tmp_path):
     un.build(tmp_path / "universe.json")
     u = un.load(tmp_path / "universe.json", counted=True)
     assert "pidgeot" not in u.ids() and "zoroarkhisui" not in u.ids() and "garchomp" in u.ids()
+    assert "alakazam" in u.ids() and u.species["alakazam"]["stones"] == []
+    assert "leek" in u.items_for("sirfetchd") and "leek" not in u.items_for("garchomp")
     teams = [random_team(u, rng_for(5, "real", i)) for i in range(400)]
     with NodePool() as pool:
         packed = [x["packed"] for x in pool.validate(teams)]
         assert all(packed)
         left_out = pool.not_computed(list(zip(packed[::2], packed[1::2])))
-    assert [u.uncounted(t) for t in teams] == [[]] * 400
+    assert [u.unwanted(t) for t in teams] == [[]] * 400
     assert sum(left_out) == 0

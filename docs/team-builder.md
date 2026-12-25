@@ -23,13 +23,15 @@ So the builder never uses these:
 | Kind | Left out |
 |---|---|
 | Pokémon | Every one with no row in the usage statistics (186 of 289 today), and Aegislash |
-| Abilities | Illusion and Stance Change |
-| Items | Focus Band |
-| Moves | Crush Grip, Dragon Energy, Electro Ball, Endeavor, Eruption, Fickle Beam, Final Gambit, Fissure, Flail, Guard Split, Guillotine, Gyro Ball, Hard Press, Horn Drill, Power Split, Reversal, Round, Sheer Cold, Shell Side Arm, Speed Swap, Super Fang, and Water Spout |
+| Abilities | Illusion, Stance Change, Cloud Nine, Opportunist, and Trace |
+| Items | Focus Band, Metronome, Mirror Herb, and Alakazite (Mega Alakazam has Trace) |
+| Moves | Crush Grip, Dragon Energy, Electro Ball, Endeavor, Eruption, Fickle Beam, Final Gambit, Fissure, Flail, Guard Split, Guillotine, Gyro Ball, Hard Press, Horn Drill, Power Split, Reflect Type, Reversal, Round, Sheer Cold, Shell Side Arm, Speed Swap, Super Fang, and Water Spout |
 
-The Pokémon come back by themselves when `data/stats-table.json.gz` has a row for them. The rest is `UNCOUNTED` in `vespasian/teambuilder/universe.py`, and a test checks it against the calculator, one legal thing at a time. `--uncounted` on `screen`, `search`, and `all` turns the rule off.
+The Pokémon come back by themselves when `data/stats-table.json.gz` has a row for them. A team also holds at most two Mega Stones, and Leek and Light Ball go only to Pokémon they work for.
 
-A few rare moments inside a game can still leave a fact out, such as Trace copying one of two abilities. The list covers what is missing from the first turn on.
+The rest is `LEFT_OUT` in `vespasian/teambuilder/universe.py`, and a test checks the part that matters from the first turn on against the calculator, one legal thing at a time. `--uncounted` on `screen`, `search`, and `all` turns the rule off.
+
+Rare moments inside a game can still leave a fact out, in under 1% of cases.
 
 ## Before you start
 

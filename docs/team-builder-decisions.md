@@ -62,7 +62,10 @@ Asked for by the owner on 2026-12-26, after V8's first full search. It replaces 
 | The list was found by trying every legal item, ability, move, and Pokémon alone | 289 Pokémon, 178 items, 213 abilities, and 520 moves. `test_counted.py` repeats this, so a changed calculator fails the test until the list is right again. |
 | 200 matchups between random teams made this way leave out 0 values | The same test file. |
 | Start teams that break the rule are dropped, with a message | Older runs can still be read and reported. |
-| Things that leave out a value only in some later position stay in | Over 1,200 random games they touched about 2% of the facts, and each only for a moment (the Metronome item, Mirror Herb with a Mega Evolution, Trace, and Cloud Nine leaving). |
+| Cloud Nine, Opportunist, Trace, Mega Alakazam (it has Trace), the Metronome item, and Mirror Herb are left out too | They leave values out later in a game, and often. Without them it falls from 2% of the facts to under 1% over 1,200 random games. |
+| Reflect Type is left out | It crashes the game (see "Engine faults found"). |
+| Leek and Light Ball only on the Pokémon they work for, and at most 2 Mega Stones a team | They do nothing for anyone else, and only one Pokémon can Mega Evolve in a game. V8 gave its old top teams Light Balls and up to five stones. |
+| Other things that leave out a value only in some later position stay in | They are rare and last a moment, such as Regenerator healing a hidden HP or a hit into a Substitute with drain. |
 
 ## One expected answer corrected
 
@@ -77,4 +80,4 @@ Both are in existing code that this PR does not touch. In 6,000 games between ra
 | Reflect Type | `engine/src/tracker.js`, `-start` with `typechange` | Showdown sends `-start / typechange / [from] move: Reflect Type / [of] ...` without a type list. The tracker takes the `[from]` text for a type, and the encoder refuses the position: `types "frommovereflecttype" is not in the dictionary`. |
 | Reflect's turns | the observation's `own_reflect_turns_left` | One game in 6,000: `history: own_reflect_turns_left has no known/unknown marker but is unknown`. Not traced further. |
 
-C13 asks for 200 finished games of 200. Its fixed teams include a Latias with Reflect Type, so 2 games are unplayable and C13 reads FAIL. Reflect Type stays on the legal list, because the owner asked for every legal move.
+C13 asks for 200 finished games of 200. Its fixed teams include a Latias with Reflect Type, so 2 games are unplayable and C13 reads FAIL. The builder has left Reflect Type out since 2026-12-26 (see above).

@@ -70,7 +70,7 @@ class Settings:
     trialled: int = 0
     trial: int = 3
     per_six: int = 0
-    uncounted: bool = False         # also use what the calculator can't work out (universe.UNCOUNTED)
+    uncounted: bool = False         # also use what the builder avoids (universe.LEFT_OUT)
 
     @classmethod
     def for_mode(cls, matchups: str = "preview", **changes) -> Settings:
@@ -245,9 +245,9 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
     run = Path(run)
     start = None if start is None else [canonical(t) for t in start]
     if start is not None and not settings.uncounted:
-        clean = [t for t in start if not universe.uncounted(t)]
+        clean = [t for t in start if not universe.unwanted(t)]
         if len(clean) < len(start):
-            log(f"{len(start) - len(clean)} of {len(start)} start teams left out: the calculator can't work them out")
+            log(f"{len(start) - len(clean)} of {len(start)} start teams left out: they hold something the builder avoids")
         start = clean
     config = make_config(universe, provider.judge, settings, seed, start)
     if (run / "config.json").exists():
