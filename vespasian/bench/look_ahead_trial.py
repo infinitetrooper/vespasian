@@ -314,7 +314,7 @@ def arm_blocks(steps, arm: str, until: str | None = None) -> list:
 def _score(s: dict) -> str:
     if s["score"] is None:
         return "nothing yet"
-    return f"{100 * s['score']:.1f}%" + ("" if s["low"] is None else f" ({100 * s['low']:.1f} to {100 * s['high']:.1f})")
+    return f"{100 * s['score']:.1f}%" + ("" if s["low"] is None else f" ({max(0.0, 100 * s['low']):.1f} to {min(100.0, 100 * s['high']):.1f})")
 
 
 def _play_part(steps, t: dict) -> list:
@@ -359,7 +359,8 @@ def _play_part(steps, t: dict) -> list:
     lot = lots_of(steps, "first")
     looked, all_ = (sum(x["look"][k] or 0 for x in lot) for k in ("looked", "decisions"))
     if all_:
-        out += [f"It looked ahead on {looked / all_:.0%} of its turns. On the others the position could not be rebuilt safely, and it played as without.", ""]
+        out += [f"It looked ahead on {looked / all_:.0%} of its turns."
+                + (" On the others the position could not be rebuilt safely, and it played as without." if looked < all_ else ""), ""]
     bots = [(n, steps.result(f"bot-{k}")) for k, n in (("off", "without"), ("on", "with")) if steps.done(f"bot-{k}")]
     if bots:
         out += ["Against max-damage: " + ", ".join(f"{_score(pooled([{int(i): v for i, v in r['games'].items()}]))} {n} looking ahead" for n, r in bots) + ".", ""]
