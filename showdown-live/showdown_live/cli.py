@@ -1,6 +1,8 @@
-"""python showdown-live start | results        (showdown-live/README.md)
+"""python showdown-live start [MODEL] [VERSION] | results        (showdown-live/README.md)
 
-    start     the bot on Pokemon Showdown, from this folder's .env and team.txt: it plays rated games and takes
+    start     the bot on Pokemon Showdown, from this folder's .env and team.txt. `start MD-V1 latest` plays the newest
+              promoted version and changes to a newer one by itself, between games; `start MD-V1 V7` stays with that
+              version; without a name it is the first model in models.json, latest. It plays rated games and takes
               challenges, one game at a time, until Ctrl-C (or --max-games). A lost connection is made again.
               The first Ctrl-C, or closing the terminal, finishes the open game; the second Ctrl-C leaves at once
     results   the saved games' results, per model
@@ -10,6 +12,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -23,9 +26,11 @@ def parser() -> argparse.ArgumentParser:
     home = {"default": str(HOME), "help": "the folder with .env, team.txt and games/ (default: showdown-live)"}
 
     st = sub.add_parser("start", help="put the bot online")
+    st.add_argument("which", nargs="*", metavar="MODEL VERSION",
+                    help="a model in models.json and `latest` (default) or a version: MD-V1 latest, MD-V1 V7")
     which = st.add_mutually_exclusive_group()
-    which.add_argument("--model", default="latest",
-                       help="latest (default: the latest promoted version), v0 (random weights), golden (Phase 6's "
+    which.add_argument("--model", default=None,
+                       help="for development: latest, v0 (random weights), golden (Phase 6's "
                             "golden fixture) or a stored version number")
     which.add_argument("--model-file", default=None,
                        help="a model file (.safetensors) to play instead; --league is then not used")
@@ -53,6 +58,12 @@ def parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("results", help="results so far, per model")
     rs.add_argument("--home", **home)
     return p
+
+
+def parse(argv=None) -> argparse.Namespace:
+    """A version may be written like an option: `--latest`, `-latest`, `--v7`."""
+    argv = sys.argv[1:] if argv is None else argv
+    return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|v\d+)$)", "", x) for x in argv])
 
 
 def _say(text, err: bool = False) -> None:
@@ -96,7 +107,7 @@ def _nice() -> None:
 
 
 def cmd_start(a) -> int:
-    from showdown_live import Refused, run
+    from showdown_live import Refused, models, run
     from showdown_live.env import read_env
     from vespasian.league.sources import DEFAULT_LEAGUE
 
@@ -109,19 +120,28 @@ def cmd_start(a) -> int:
         if a.stop_grace_s is not None and not a.stop_grace_s >= 0:
             raise Refused("--stop-grace-s is a number of seconds, 0 or more")
         steps = _pauses(a.backoff_s) if a.backoff_s is not None else run.BACKOFF_S
-        league = Path(a.league or DEFAULT_LEAGUE).resolve()
+        dev = a.model is not None or a.model_file or a.league
+        if a.which and dev:
+            raise Refused("a model's name goes without --model, --model-file and --league")
+        release, version, folder = None, a.model or "latest", a.league or str(DEFAULT_LEAGUE)
+        if not dev:
+            listed = models.read_models()
+            release, version = models.pick(a.which, listed)
+            folder = listed[release]
+        league = Path(folder).resolve()
         if home.is_relative_to(league):
             raise Refused(f"--home {home} is inside the league folder {league}, which the bot never writes to")
         name, password, warnings = read_env(home / ".env")
         for w in warnings:
             _say(f"warning: {w}", err=True)
         run.check_team(team)
-        model, label, sha = run.load_model(a.model, a.model_file, a.league, a.seed)
+        follow = models.Follow(folder, release, _say) if version == "latest" and not a.model_file else None
+        model, label, sha = follow.first() if follow else run.load_model(version, a.model_file, folder, a.seed, release)
         code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
                        label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
                        max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
                        mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
-                       quiet_s=a.quiet_s, log=_say)
+                       quiet_s=a.quiet_s, log=_say, follow=follow)
     except Refused as e:
         _say(f"refused: {e}", err=True)
         return 2
@@ -136,5 +156,5 @@ def cmd_results(a) -> int:
 
 
 def main(argv=None) -> int:
-    a = parser().parse_args(argv)
+    a = parse(argv)
     return {"start": cmd_start, "results": cmd_results}[a.cmd](a)
