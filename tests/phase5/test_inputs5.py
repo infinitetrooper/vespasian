@@ -292,6 +292,9 @@ def test_mps_the_inputs_are_the_same_bits(tbatch, monkeypatch):
         cpu, gpu = inputs.make_inputs(b, "mps"), inputs.make_inputs(there)
         assert set(cpu) == set(gpu)
         for k, v in gpu.items():
+            if k == "no_pre":   # a shortcut flag, not data: only set when the inputs are made on the CPU (inputs.py)
+                assert cpu[k] or not v, (n, k)
+                continue
             assert torch.equal(v.cpu(), cpu[k]) if torch.is_tensor(v) else v == cpu[k], (n, k)
         perms = _perms(n, 1)
         which = perms.reshape(-1)[64:128] if n > 64 else perms[0]
