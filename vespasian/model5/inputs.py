@@ -6,7 +6,9 @@ the Mac's GPU each is a job of its own. Here they are few, and a rollout's are d
 
     make_inputs(b, device=None) -> Inputs     one batch's (on b's device, for a pass on `device`, default the same). The model
                                               calls it itself on a plain Batch5. Called on the CPU before the batch goes to a
-                                              GPU (.to(gpu) copies it), it leaves that GPU none of this work.
+                                              GPU, it leaves that GPU none of this work: the move chooser does (selfplay.actor,
+                                              cpu_inputs).
+    one_copy(d, device) -> (same mapping, copies)     d's tensors on a GPU by one copy per number type, waiting for none
     RolloutInputs(batch, perms, minibatch, device)     a whole rollout's, for the minibatches perms names:
         .minibatch(i, idx) -> Inputs          the i-th one's (idx: its rows, on the device): only reads by index
 
@@ -19,6 +21,8 @@ Inputs, a dict (B positions, U move rows, Pf fact rows, P options, T = 12 tokens
     mon_desc, mon_in, hmon_in, turn_in, act_in, act_to, field_in, hfield_in, mv_w, mv_n     the tokens' inputs
     mv_in, mv_vec, mv_inv      the move rows' inputs and which row each of the B * 48 moves is (None: its own)
     f_in, f_move, f_vec, f_who [2 * Pf], f_key, f_cnt, f_cnt1      the fact rows' inputs, places read, fact token, counts
+    mon_off, mv_off    where each summing lookup's rows start in the flat lists (one batch's inputs only)
+    no_pre             True: known on the CPU that no position is a team preview (one batch's inputs only)
     pre, and per head (HEADS) h_at (table place; the padding's is B * 2S), h_in, h_move, h_vec, h_of (position), h_b (slot b),
     h_tok [3 * P], h_mv [P] or [P, 4], h_f1, h_f2, h_ix [2, B, N], h_no (not an option), h_pv
 Places are counted with a zero row in front, so "none" is a plain 0 and needs no masking: row 0 of each position's tokens
@@ -46,6 +50,36 @@ class Inputs(dict):
 
     def to(self, device, non_blocking: bool = False) -> "Inputs":
         return Inputs({k: v.to(device, non_blocking=non_blocking) if torch.is_tensor(v) else v for k, v in self.items()})
+
+
+_ALIGN = 256                            # bytes: where each window starts, more than any Metal buffer offset asks for
+
+
+def one_copy(d, device) -> tuple:
+    """(d's tensors on `device` in a mapping of d's type, how many copies that took). In torch 2.15 every plain
+    .to("mps") ends the GPU's current work package and waits until the GPU is done with it, behind whatever the learner has
+    queued there: some 40 waits per batch. Here all tensors of one type are laid side by side in a new CPU tensor, that goes
+    over in one copy nobody waits for (torch holds its memory until the GPU has read it, and nothing writes into it; what is
+    queued later runs later), and each tensor is a window on it. Values, types and shapes are d's own."""
+    dev = torch.device(device)
+    groups: dict = {}
+    for k, v in d.items():
+        if torch.is_tensor(v):
+            groups.setdefault(v.dtype, []).append((k, v))
+    out = {k: v for k, v in d.items()}
+    for dtype, items in groups.items():
+        step = max(1, _ALIGN // items[0][1].element_size())
+        at, n = [], 0
+        for _, v in items:
+            at.append(n)
+            n += -(-v.numel() // step) * step
+        flat = torch.zeros(max(n, 1), dtype=dtype)
+        for (_, v), a in zip(items, at):
+            flat[a:a + v.numel()].view(v.shape).copy_(v)
+        there = flat.to(dev, non_blocking=True)
+        for (k, v), a in zip(items, at):
+            out[k] = there[a:a + v.numel()].view(v.shape)
+    return type(d)(out), len(groups)
 
 
 # ---------------------------------------------------------------------------------------------- constants of the schema
@@ -193,6 +227,7 @@ def make_inputs(b, device=None) -> Inputs:
     here = b["mon_cat"].device
     dev = here if device is None else torch.device(device)
     B = b["mon_cat"].shape[0]
+    looks = N._checks_itself(here) or (device is not None and here.type == "cpu")     # reading a value here stops no GPU
     pack = N.packs(dev, B) or N.ROWS_FACT in b
     pad = N.pads(dev)
     out = Inputs(B=B, pack=pack)
@@ -207,6 +242,9 @@ def make_inputs(b, device=None) -> Inputs:
         first = N.pad_index(rows_of[0], R, pad).clamp(max=R - 1)
         vc, vn, out["mv_inv"] = vc.index_select(0, first), vn.index_select(0, first), rows_of[1]
     out.update(move_inputs(vc, vn))
+    for k in ("mon", "mv"):                      # (what embedding_bag would make on the pass's device)
+        n = out[f"{k}_names"]
+        out[f"{k}_off"] = torch.arange(0, n.numel(), n.shape[1], device=here)
     # fact rows
     fc, fn = b["fact_cat"], b["fact_num"]
     Fr = fc.shape[1]
@@ -237,6 +275,7 @@ def make_inputs(b, device=None) -> Inputs:
     if pack:
         pre = b[N.ROWS_PRE] if N.ROWS_PRE in b else N._which(b["preview"], True, pad)
     out["pre"] = b["preview"] if pre is None else pre
+    out["no_pre"] = looks and not bool(b["preview"].any())
     for h, o, listed in HEADS:
         if f"{o}sopt_cat" not in b:
             continue
@@ -254,7 +293,7 @@ def make_inputs(b, device=None) -> Inputs:
         q = option_inputs(cat, num, g - of * M >= S, of, codes, Fr)
         mv4 = q["mv4"]
         one = N.PROPS_SINGLE and (bool(b.get(N.PROPS_ONE, False))
-                                  or (N._checks_itself(here) and not bool(((mv4 > 0).sum(-1) > 1).any())))
+                                  or (looks and not bool(((mv4 > 0).sum(-1) > 1).any())))
         links = {}
         for f in ("l1", "l2"):
             l = q[f]
@@ -469,4 +508,4 @@ class RolloutInputs:
         return out
 
 
-__all__ = ["Inputs", "make_inputs", "RolloutInputs"]
+__all__ = ["Inputs", "make_inputs", "one_copy", "RolloutInputs"]

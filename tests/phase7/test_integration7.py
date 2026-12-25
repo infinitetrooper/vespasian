@@ -191,22 +191,26 @@ def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_r
     def with_(cfg, **kw):
         return dict(cfg, trainer=dict(cfg["trainer"], **kw))
 
-    hold = {"hold_rows": 4, "hold_ms": 20}
+    hold = {"hold_rows": 4, "hold_ms": 20, "past_device": "cpu"}
     dev = with_(run.dev_config(5), actor_device="cpu", actor=hold)
     run.check_settings(dev, ROOT)
     o = run.trainer_options(dev)
     assert o["actor_device"] == "cpu" and o["actor_options"] == hold
     assert runcfg.config_hash(dev, ROOT) != runcfg.config_hash(run.dev_config(5), ROOT)
     # the defaults, spelled out, are what a real run does anyway
-    run.check_actor_settings(with_(real, actor_device="mps", actor={"inference": True, "vector": True, "hold_rows": 0,
-                                                                  "hold_ms": 0, "min_rows": 0, "min_ms": 0}))
+    run.check_actor_settings(with_(real, actor_device="mps", actor={
+        "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True, "one_read": True, "past_device": None,
+        "hold_rows": 0, "hold_ms": 0, "min_rows": 0, "min_ms": 0}))
     for kw, match in (({"actor_device": "cpu"}, "actor_device"), ({"actor": hold}, "hold_rows"),
                       ({"actor": {"min_rows": 48, "min_ms": 10}}, "min_rows"), ({"actor": {"vector": False}}, "vector"),
-                      ({"actor": {"inference": False}}, "inference")):
+                      ({"actor": {"inference": False}}, "inference"), ({"actor": {"past_device": "cpu"}}, "past_device"),
+                      ({"actor": {"cpu_inputs": False}}, "cpu_inputs"), ({"actor": {"one_copy": False}}, "one_copy"),
+                      ({"actor": {"one_read": False}}, "one_read")):
         with pytest.raises(run.Refused, match=match):
             run.check_settings(with_(real, **kw), ROOT)
     for kw, match in (({"actor_device": "cuda"}, "actor_device"), ({"actor": {"hold": 3}}, "unknown"),
-                      ({"actor": {"hold_rows": 3}}, "hold_ms"), ({"actor": [1]}, "object")):
+                      ({"actor": {"hold_rows": 3}}, "hold_ms"), ({"actor": [1]}, "object"),
+                      ({"actor": {"past_device": "mps"}}, "past_device"), ({"actor": {"past_device": True}}, "past_device")):
         for cfg in (real, run.dev_config(5)):
             with pytest.raises(run.Refused, match=match):
                 run.check_settings(with_(cfg, **kw), ROOT)

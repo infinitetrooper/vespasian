@@ -455,6 +455,11 @@ JOINT_GATHER = False
 # under torch.compile: the old path, which stays the reference. **A change to the model goes into both.**
 MERGE_INPUTS = True
 
+# A pass without gradients leaves out what it would throw away (switch, default on; decisions.md "Fewer GPU waits and
+# operations per chooser call"): the team-preview scorer when the CPU has seen that no position is a preview (its rows were
+# computed and none was read), and the summing over the single name of a history action. Same outputs. Only on worked-out inputs.
+LEAN_PLAY = True
+
 
 def _sum0(x: torch.Tensor) -> torch.Tensor:
     """x[0] + x[1] (+ x[2]), added in that order, in x's own precision."""
@@ -836,6 +841,8 @@ class PreviewScorer(nn.Module):
 
 # ---------------------------------------------------------------------------------------------- the model
 class FullNet(nn.Module):
+    reads_inputs = True             # forward takes inputs.make_inputs' result as well as a batch
+
     def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"]):
         super().__init__()
         if width <= 0 or width % HEAD_DIM:
@@ -1055,8 +1062,12 @@ class FullNet(nn.Module):
         # Pokémon, moves and actions read different gains' rows of the table: each its own part, so that each one's gradient
         # is as large as its part and they are joined instead of added
         with torch.autocast(device_type=names.device.type, enabled=False):
-            mon_n, mv_n, act_n = (F.embedding_bag(i[k], part, mode="sum") for k, part in zip(
-                ("mon_names", "mv_names", "act_names"), names.split(self._name_parts)))
+            mon_t, mv_t, act_t = names.split(self._name_parts)
+            mon_n, mv_n = (F.embedding_bag(i[k], t, mode="sum") if i.get(o) is None else
+                           F.embedding_bag(i[k].reshape(-1), t, i[o], mode="sum")
+                           for k, o, t in (("mon_names", "mon_off", mon_t), ("mv_names", "mv_off", mv_t)))
+            act_n = (F.embedding(i["act_names"].reshape(-1), act_t) if LEAN_PLAY and not torch.is_grad_enabled() else
+                     F.embedding_bag(i["act_names"], act_t, mode="sum"))
         x = (mon_n.view(B, T, D)
              + torch.einsum("btck,ckd->btd", F.embedding(i["mon_desc"], desc), self.mon_desc)
              + self.mon_small.lin(i["mon_in"]) + self.hmon_num.lin(i["hmon_in"]))
@@ -1098,6 +1109,8 @@ class FullNet(nn.Module):
     def _parts_in(turn, preview, i: dict, p: dict, k: str) -> torch.Tensor:
         """_parts for worked-out inputs i, head k: [3, B, N], soft-capped (once, after the preview rows are put in)."""
         t = turn.forward_in(p, i, k)
+        if LEAN_PLAY and i.get("no_pre") and not torch.is_grad_enabled():
+            return soft_cap(t)
         pre, pv = i["pre"], i[k + "_pv"]
         if not i["pack"]:                           # every row: the preview scorer's where the position is a team preview
             return soft_cap(torch.where(pre.unsqueeze(-1), torch.stack(preview.parts(p, pv)), t))

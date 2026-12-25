@@ -143,7 +143,7 @@ def _ask(model, batch, repeats: int) -> dict:
             model(batch, predict=False)
         out["operations"] = sum(c.n.values())
         if net.MERGE_INPUTS:
-            ready = inputs.make_inputs(batch)
+            ready = inputs.make_inputs(batch, "cpu")                        # as the actor does (Actor.cpu_inputs)
             with Count() as c:
                 model(ready, predict=False)
             out["operations, inputs ready"] = sum(c.n.values())

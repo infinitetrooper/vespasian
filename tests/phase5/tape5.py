@@ -3,8 +3,10 @@
 
     record(seed, games=5, past=1) -> Tape    past: how many past versions are loaded (0: every game is against itself)
     replay(tape, **switches) -> Replay   the same calls on a new Actor with the same seeds and weights; a switch is an
-                                         attribute of Actor, keep_tables (net.KEEP_TABLES), or from_blocks / fast_end
-                                         (frames.FROM_BLOCKS / FAST_END); batches=True also keeps every model input
+                                         attribute of Actor, keep_tables (net.KEEP_TABLES), merge_inputs / lean_play (net's),
+                                         or from_blocks / fast_end (frames.FROM_BLOCKS / FAST_END); batches=True also
+                                         keeps every model input; gpu=True: the GPU's path through the actor and the model,
+                                         on the CPU ("learner": only for the actor's own device, not a past_device)
 """
 from __future__ import annotations
 
@@ -143,6 +145,28 @@ def keeping_tables(on):
 
 
 @contextlib.contextmanager
+def merging(merge_inputs, lean_play, gpu):
+    from vespasian.bench.step_ops import as_on_a_gpu
+
+    was = net.MERGE_INPUTS, net.LEAN_PLAY
+    net.MERGE_INPUTS, net.LEAN_PLAY = bool(merge_inputs), bool(lean_play)
+    try:
+        with as_on_a_gpu() if gpu else contextlib.nullcontext():
+            yield
+    finally:
+        net.MERGE_INPUTS, net.LEAN_PLAY = was
+
+
+def as_if_on_a_gpu(actor):
+    """The actor takes its GPU's path; "cpu:0" stands for the GPU, so that a past_device ("cpu") is another device."""
+    import torch
+
+    actor.device = torch.device("cpu", 0)
+    actor._gpu = lambda device: device.index is not None
+    return actor
+
+
+@contextlib.contextmanager
 def reading_blocks(from_blocks, fast_end):
     was = frames.FROM_BLOCKS, frames.FAST_END
     frames.FROM_BLOCKS, frames.FAST_END = bool(from_blocks), bool(fast_end)
@@ -153,10 +177,12 @@ def reading_blocks(from_blocks, fast_end):
 
 
 def _bytes_of(batch) -> dict:
-    return {k: (str(v.dtype), tuple(v.shape), v.contiguous().numpy().tobytes()) for k, v in batch.items() if k != "_keys"}
+    return {k: (str(v.dtype), tuple(v.shape), v.contiguous().numpy().tobytes()) for k, v in batch.items()
+            if hasattr(v, "dtype")}
 
 
-def replay(tape, keep_tables=True, from_blocks=True, fast_end=True, batches=False, **switches) -> Replay:
+def replay(tape, keep_tables=True, from_blocks=True, fast_end=True, batches=False, merge_inputs=True, lean_play=True,
+           gpu=False, **switches) -> Replay:
     from vespasian.selfplay.actor import SideRole, TrainProgram
 
     ring, queue, records, answers, inputs = ListRing(), [], [], [], []
@@ -167,10 +193,12 @@ def replay(tape, keep_tables=True, from_blocks=True, fast_end=True, batches=Fals
 
     prog = Program("selfplay", [], tape.seed, 0.95, ring)
     a = new_actor(tape.seed, prog, tape.past, **switches)
+    if gpu:
+        as_if_on_a_gpu(a)
     keep, make = a._record, a._batch
 
-    def batch_of(positions):
-        b, mask = make(positions)
+    def batch_of(positions, key="learner"):
+        b, mask = make(positions, key)
         inputs.append(dict(_bytes_of(b), **{"the real mask": _bytes_of({"m": mask})["m"]}))
         return b, mask
 
@@ -181,7 +209,7 @@ def replay(tape, keep_tables=True, from_blocks=True, fast_end=True, batches=Fals
     a._record = rec
     if batches:
         a._batch = batch_of
-    with keeping_tables(keep_tables), reading_blocks(from_blocks, fast_end):
+    with keeping_tables(keep_tables), reading_blocks(from_blocks, fast_end), merging(merge_inputs, lean_play, gpu):
         for kind, *ev in tape.events:
             if kind == "game":
                 sides, meta, track = ev

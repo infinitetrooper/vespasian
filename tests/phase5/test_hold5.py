@@ -195,7 +195,7 @@ def test_held_rows_keep_the_sampling_rule(frames):
 @pytest.mark.parametrize("bad", [{"hold_row": 3}, {"hold_rows": 3}, {"hold_ms": 5.0}, {"min_rows": 3, "min_ms": 0},
                                  {"hold_rows": -1, "hold_ms": 1.0}, {"hold_rows": 2.5, "hold_ms": 1.0},
                                  {"hold_rows": 2, "hold_ms": float("inf")}, {"hold_rows": True, "hold_ms": 1.0},
-                                 {"inference": 1}, {"hold_rows": 2, "hold_ms": 1.0, "min_rows": 2, "min_ms": 1.0}])
+                                 {"inference": 1}, {"past_device": "mps"}, {"past_device": True}, {"one_copy": 1}, {"hold_rows": 2, "hold_ms": 1.0, "min_rows": 2, "min_ms": 1.0}])
 def test_wrong_options_are_refused(bad):
     with pytest.raises(ValueError, match="actor option"):
         check_options(bad)
@@ -203,7 +203,7 @@ def test_wrong_options_are_refused(bad):
 
 def test_holding_is_off_by_default():
     assert (Actor.hold_rows, Actor.hold_ms, Actor.min_rows, Actor.min_ms) == (0, 0.0, 0, 0.0)
-    assert check_options(None) == {} and Actor.inference is True and Actor.vector is True
+    assert check_options(None) == {} and Actor.inference is True and Actor.vector is True and Actor.past_device is None
 
 
 # ------------------------------------------------------------------------------------------------ the bridge

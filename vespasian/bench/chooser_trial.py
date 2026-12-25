@@ -12,9 +12,11 @@ version file; its optimiser state too when it lies beside it) and plays 1 game i
 come from a seed of the trial's own, so every arm gets the same teams and battle seeds in the same order.
 
 The arm's switches (none = the code's defaults):
-    --no-keep-tables --no-inference --no-vector --no-from-blocks --no-fast-end
-                                                   the five speed-ups off; all five = the chooser before them
+    --no-keep-tables --no-inference --no-vector --no-from-blocks --no-fast-end --no-merge-inputs --no-lean-play
+    --no-cpu-inputs --no-one-copy --no-one-read    the ten speed-ups off; all ten = the chooser before them
+    --event-shortcut on|off|check                  the Node workers' event lookup (engine/src/eventshortcut.js)
     --actor-device cpu|mps                         the actor and its models there; the learner stays where it is
+    --past-device cpu                              only the past versions there (the actor's option past_device)
     --hold-rows N --hold-ms T | --min-rows N --min-ms T    rows held for larger batches
     --pack-small                                   small GPU batches compute only the rows that matter (net.PACK_SMALL_GPU)
     --learner k=on,k=off,...                       the learner's speed switches (selfplay.learner.LEARNER_OPTIONS), such as
@@ -52,6 +54,7 @@ SEED = 90_417
 RUN_MARKS = ("run-config.json", "league.json", "heartbeat.json", "run-history.json", "supervisor.jsonl", "rolling")
 GB = 1024 ** 3
 EXIT_REFUSED = 2
+EVENT_ENV = "VESPASIAN_EVENT_SHORTCUT"
 
 
 class Refused(RuntimeError):
@@ -131,6 +134,11 @@ def arm_options(a) -> dict:
         out["inference"] = False
     if a.no_vector:
         out["vector"] = False
+    for k in ("cpu_inputs", "one_copy", "one_read"):
+        if getattr(a, f"no_{k}"):
+            out[k] = False
+    if a.past_device:
+        out["past_device"] = a.past_device
     for k in ("hold_rows", "hold_ms", "min_rows", "min_ms"):
         if getattr(a, k):
             out[k] = getattr(a, k)
@@ -291,7 +299,8 @@ class Recorder:
              "decisions": c["decisions"], "decisions_forced_too": new["all"] - old["all"], "games": new["games"] - old["games"],
              "updates": new["updates"] - old["updates"], "update_s": [u["update_s"] for u in ups],
              "learner_wait_s": round(new["wait"] - old["wait"], 3), "passes": passes, "infer_s": round(c["infer_s"], 3),
-             "encode_s": round(c["encode_s"], 3), "bridge_batches": new["bridge_batches"] - old["bridge_batches"],
+             "encode_s": round(c["encode_s"], 3), "gpu_copies": c["gpu_copies"], "gpu_waits": c["gpu_waits"],
+             "update_at": [u["wall_s"] for u in ups], "bridge_batches": new["bridge_batches"] - old["bridge_batches"],
              "held": c["held"], "released_full": c["released_full"], "released_late": c["released_late"],
              "cpu_main_s": round(new["main_cpu"] - old["main_cpu"], 2),
              "cpu_learner_s": round(new["learner_cpu"] - old["learner_cpu"], 2), "cpu_workers_s": round(workers, 2),
@@ -324,7 +333,7 @@ def summarise(rows: list, settings: dict, *, complete: bool, error: str | None =
     for name, mine in (("learner", lambda k: k == "learner"), ("past", lambda k: k != "learner")):
         n = [sum(v[i] for r in rows for k, v in r["passes"].items() if mine(k)) for i in (0, 1)]
         kinds[name] = {"forwards": n[0], "rows": n[1], "rows_per_forward": n[1] / n[0] if n[0] else None}
-    upd = [x for r in rows for x in r["update_s"]]
+    upd, at = [x for r in rows for x in r["update_s"]], [x for r in rows for x in r.get("update_at", ())]
     order = ("nominal", "fair", "serious", "critical")
     seen = [r["thermal"] for r in rows if r["thermal"] in order]
     s.update({
@@ -334,9 +343,12 @@ def summarise(rows: list, settings: dict, *, complete: bool, error: str | None =
         "per_row_while_playing": {"min": min(per), "max": max(per), "sd": statistics.pstdev(per)},
         "learner_wait_share": wait / secs, "updates": tot("updates"),
         "update_s": statistics.mean(upd) if upd else None,
+        # from the end of one update to the end of the next
+        "wall_s_per_update": (at[-1] - at[0]) / (len(at) - 1) if len(at) > 1 else None,
         "learner_busy_share": min(1.0, sum(upd) / secs), "passes": kinds,
         "infer_us_per_decision": 1e6 * tot("infer_s") / max(1, dec),
         "encode_us_per_decision": 1e6 * tot("encode_s") / max(1, dec),
+        "gpu_waits_per_pump": tot("gpu_waits") / max(1, tot("bridge_batches")),
         "held": tot("held"), "released_full": tot("released_full"), "released_late": tot("released_late"),
         "cores_main": tot("cpu_main_s") / secs, "cores_learner": tot("cpu_learner_s") / secs,
         "cores_workers": tot("cpu_workers_s") / secs, "memory_gb_max": max(r["memory_gb"] for r in rows),
@@ -348,7 +360,6 @@ def summarise(rows: list, settings: dict, *, complete: bool, error: str | None =
 
 def run(a, say=lambda m: print(m, flush=True)) -> dict:
     """One arm -> its summary (also DIR/summary.json)."""
-    from vespasian import envlog
     from vespasian.league import model_api, versions
     from vespasian.model5 import frames, net
     from vespasian.ops import runcfg
@@ -384,10 +395,14 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
             raise Refused("stopped: a run of this project started meanwhile:\n  " + "\n  ".join(live))
 
     out.mkdir(parents=True, exist_ok=True)
-    was = net.KEEP_TABLES, net.PACK_SMALL_GPU, model_api.facts_option
-    was_frames = frames.FROM_BLOCKS, frames.FAST_END
+    was = net.KEEP_TABLES, net.PACK_SMALL_GPU, net.MERGE_INPUTS, net.LEAN_PLAY, model_api.facts_option
+    was_frames, was_event = (frames.FROM_BLOCKS, frames.FAST_END), os.environ.get(EVENT_ENV)
     net.KEEP_TABLES, net.PACK_SMALL_GPU = not a.no_keep_tables, bool(a.pack_small)
     frames.FROM_BLOCKS, frames.FAST_END = not a.no_from_blocks, not a.no_fast_end
+    # (the learner's process has its own copy of these two: --learner merge_inputs=off)
+    net.MERGE_INPUTS, net.LEAN_PLAY = not a.no_merge_inputs, not a.no_lean_play
+    if a.event_shortcut:
+        os.environ[EVENT_ENV] = a.event_shortcut            # (Trainer5's bridge reads it when it starts)
     model_api.facts_option = lambda: {"mode": a.facts}
     tr = rec = None
     settings = {
@@ -396,7 +411,8 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
         "past": {str(v): str(f) for v, f in past.items()}, "device": opts["device"],
         "actor": {"device": a.actor_device or opts["device"], **option_defaults(), **opts["actor_options"],
                   "keep_tables": net.KEEP_TABLES, "pack_small": net.PACK_SMALL_GPU,
-                  "from_blocks": frames.FROM_BLOCKS, "fast_end": frames.FAST_END},
+                  "from_blocks": frames.FROM_BLOCKS, "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS,
+                  "lean_play": net.LEAN_PLAY},
         "learner": {**learner_options(), **opts.get("learner_options", {})},
         "max_in_flight": opts["max_in_flight"], "ppo": dataclasses.asdict(opts["ppo"]),
         "model_config": opts["model_config"], "pool": opts["pool"] or "full", "builds": runcfg.live_builds(ROOT),
@@ -405,7 +421,6 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
     try:
         settings["rest"] = _rest(a.wait_cool, say)
         watch()
-        settings["environment"] = envlog.snapshot() if sys.platform == "darwin" else None
         atomic_json(out / "settings.json", settings)
         tr = _trial_class()(out / "run", a.seed, **opts)
         if start:
@@ -416,7 +431,8 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
             tr.add_opponent(v, f)
         tr.resume()
         live = tr.live_settings()
-        settings["live"] = {k: live[k] for k in ("workers", "learner", "actor")}
+        settings["live"] = {k: live[k] for k in ("workers", "learner", "actor", "event_shortcut")}
+        settings["event_shortcut"] = live["event_shortcut"]
         atomic_json(out / "settings.json", settings)
         rec = Recorder(tr, out, a, say, watch)
         tr.tick = rec.tick
@@ -433,7 +449,11 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
                 tr.tick = None
                 tr.close()
         finally:
-            net.KEEP_TABLES, net.PACK_SMALL_GPU, model_api.facts_option = was
+            net.KEEP_TABLES, net.PACK_SMALL_GPU, net.MERGE_INPUTS, net.LEAN_PLAY, model_api.facts_option = was
+            if was_event is None:
+                os.environ.pop(EVENT_ENV, None)
+            else:
+                os.environ[EVENT_ENV] = was_event
             frames.FROM_BLOCKS, frames.FAST_END = was_frames
             if rec is not None:
                 rec.close()
@@ -451,11 +471,12 @@ def _get(s: dict, path: str):
 
 LINES = (("decisions/s", "decisions_per_s", 1), ("  while playing", "decisions_per_s_while_playing", 1),
          ("  its spread by minute", "per_row_while_playing.sd", 1), ("waiting for learner %", "learner_wait_share", -1),
-         ("updates", "updates", 0), ("seconds per update", "update_s", 1), ("learner busy %", "learner_busy_share", -1),
+         ("updates", "updates", 0), ("seconds per update", "wall_s_per_update", 1),
+         ("learner's own s/update", "update_s", 1), ("learner busy %", "learner_busy_share", -1),
          ("rows/forward, learner", "passes.learner.rows_per_forward", 1),
          ("rows/forward, past", "passes.past.rows_per_forward", 1), ("forwards, learner", "passes.learner.forwards", 0),
          ("forwards, past", "passes.past.forwards", 0), ("chooser us/decision", "infer_us_per_decision", 0),
-         ("decoding us/decision", "encode_us_per_decision", 0), ("rows held (passes)", "held", 0),
+         ("GPU waits per answer", "gpu_waits_per_pump", 1), ("decoding us/decision", "encode_us_per_decision", 0), ("rows held (passes)", "held", 0),
          ("cores, main", "cores_main", 2), ("cores, workers", "cores_workers", 2), ("cores, learner", "cores_learner", 2),
          ("memory GB, most", "memory_gb_max", 1), ("heat, worst", "thermal_worst", None))
 
@@ -501,8 +522,14 @@ def compare(dirs) -> str:
         if mine != first:
             out.append(f"{s['arm']}'s learner: " + ", ".join(f"{k} {'on' if v else 'off'}" for k, v in mine.items()
                                                              if v != first.get(k)))
+    for s in S[1:]:
+        mine, first = ({**(x["settings"].get("actor") or {}), "event_shortcut": x["settings"].get("event_shortcut")}
+                       for x in (s, S[0]))
+        if mine != first:
+            say = lambda v: "on" if v is True else "off" if v is False or v is None else v                # noqa: E731
+            out.append(f"{s['arm']}'s chooser: " + ", ".join(f"{k} {say(v)}" for k, v in mine.items() if v != first.get(k)))
     a, b = (_get(x, "decisions_per_s_while_playing") for x in (S[0], S[-1]))
-    if len(S) > 1 and a and b and all(S[0]["settings"].get(k) == S[-1]["settings"].get(k) for k in ("actor", "learner")):
+    if len(S) > 1 and a and b and all(S[0]["settings"].get(k) == S[-1]["settings"].get(k) for k in ("actor", "learner", "event_shortcut")):
         out.append(f"The first and the last arm are the same chooser and differ by {100 * (b / a - 1):+.1f}%: a "
                    f"difference no larger than that says nothing.")
     return "\n".join(out)
@@ -528,6 +555,13 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--no-vector", action="store_true")
     r.add_argument("--no-from-blocks", action="store_true")
     r.add_argument("--no-fast-end", action="store_true")
+    r.add_argument("--no-merge-inputs", action="store_true")
+    r.add_argument("--no-lean-play", action="store_true")
+    r.add_argument("--no-cpu-inputs", action="store_true")
+    r.add_argument("--no-one-copy", action="store_true")
+    r.add_argument("--no-one-read", action="store_true")
+    r.add_argument("--event-shortcut", choices=("on", "off", "check"))
+    r.add_argument("--past-device", choices=("cpu",))
     r.add_argument("--pack-small", action="store_true")
     r.add_argument("--actor-device", choices=("cpu", "mps"))
     r.add_argument("--hold-rows", type=int, default=0)
