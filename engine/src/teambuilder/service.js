@@ -7,13 +7,14 @@
 //   {op: 'validate', id, teams: [team]}  -> {id, results: [{ok, packed, problems, outside_judge_pool}]}
 //        team is the plain form of vespasian/teambuilder/team.py; packed is Teams.pack of the validator's output
 //   {op: 'export', id, teams: [packed]}  -> {id, results: [Showdown export text]}
-//   {op: 'preview', id, pairs: [{a, b, shuffle}], seed, sides, repeats}  -> {id, n: [90, ...], blocks: [bytes, ...], not_computed}
+//   {op: 'preview', id, pairs: [{a, b, shuffle}], seed, sides, repeats, causes}  -> {id, n: [90, ...], blocks: [bytes, ...], not_computed}
 //        the team-preview decision of packed team a (as p1) against b (as p2): two wire blocks a pair, a's view then
 //        b's, made exactly as engine/src/worker.js makes them in a real evaluation game (open sheets, names never
 //        hidden). shuffle: null (teams as given) or a battle seed (team and move order as that game would have
 //        them); seed: the battle seed of the pairs without a shuffle (default 0). sides: whose views are wanted
 //        (default both). repeats: a "team" may hold a Pokemon twice (fast.py asks about sets, not teams), so
-//        each gets a name of its own. not_computed: facts per block.
+//        each gets a name of its own. not_computed: facts per block; with causes, every value the
+//        calculator left out of the block, also one part of a fact.
 //        The fact calculator and the Rust encoder load at the first preview; without them the process exits with
 //        code 4.
 //   {op: 'import', id, texts: [text]}    -> {id, results: [{ok, packed, problems, team}]}
@@ -74,7 +75,7 @@ function loadEngine() {
 	}
 }
 
-function preview({pairs, seed, sides = ['p1', 'p2'], repeats = false}) {
+function preview({pairs, seed, sides = ['p1', 'p2'], repeats = false, causes = false}) {
 	engine ||= loadEngine();
 	const {encoder, session, Game, gameShuffle, Observer4, options4} = engine;
 	const n = [], blocks = [], notComputed = [];
@@ -95,7 +96,7 @@ function preview({pairs, seed, sides = ['p1', 'p2'], repeats = false}) {
 			blocks.push(encoder.encodeText(JSON.stringify(seen),
 				JSON.stringify(options4(legal)), facts.text, false));
 			n.push(legal.actions.length);
-			notComputed.push(facts.notComputed);
+			notComputed.push(causes ? facts.text.split('"cause":').length - 1 : facts.notComputed);
 		}
 		session.endGame(g);
 	}

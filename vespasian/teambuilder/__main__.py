@@ -41,6 +41,8 @@ def search_options(p) -> None:
                    help="rate teams by the preview estimate, or by real games when that fails its calibration")
     p.add_argument("--dedup", choices=LEVELS, default=None, help="what counts as the same team (default stats)")
     p.add_argument("--pool", choices=("all", "judge"), default=None, help="which Pokemon to use (default all)")
+    p.add_argument("--uncounted", action="store_true",
+                   help="also use what the calculator can't work out, such as Illusion (see the guide)")
     p.add_argument("--judge-pool", default=None, help="which Pokemon the judge trained on: default, all or a file")
     for name in SEARCH_SIZES:
         p.add_argument(f"--{name}", type=int, default=None)
@@ -85,6 +87,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, default=1)
     s.add_argument("--resume", action="store_true", help="go on from the last finished batch")
     s.add_argument("--pool", choices=("all", "judge"), default="all", help="which Pokemon to use (default all)")
+    s.add_argument("--uncounted", action="store_true",
+                   help="also use what the calculator can't work out, such as Illusion (see the guide)")
     for name in SCREEN_SIZES:
         s.add_argument(f"--{name.replace('_', '-')}", type=int, default=None)
     search_options(of_run("search", "make, rate and improve teams"))
@@ -140,7 +144,7 @@ def tools(spec: str, settings, stage: str = "search"):
         return
     judge = load_judge(spec)
     with tempfile.TemporaryDirectory() as d:
-        universe = un.load(un.build(Path(d) / "universe.json"), settings.judge_pool)
+        universe = un.load(un.build(Path(d) / "universe.json"), settings.judge_pool, counted=not settings.uncounted)
     with NodePool() as pool:
         yield universe, (GameMatchups(judge, games_per_pair=settings.games_per_pair, stage=stage)
                          if settings.matchups == "games" else FastPreview(judge, pool, exact=stage == "final")
@@ -166,7 +170,7 @@ def run_screen(a) -> None:
     from vespasian.teambuilder.evolve import Settings
     from vespasian.teambuilder.screen import Sizes, screen
     sizes = Sizes(**{k: getattr(a, k) for k in SCREEN_SIZES if getattr(a, k) is not None})
-    with tools(a.judge, Settings(pool=a.pool, fast=True)) as (universe, provider, validate, _):
+    with tools(a.judge, Settings(pool=a.pool, fast=True, uncounted=a.uncounted)) as (universe, provider, validate, _):
         print(screen(a.run, universe, provider, validate, sizes, a.seed, pool=a.pool, resume=a.resume))
 
 
@@ -175,7 +179,7 @@ def run_search(a) -> None:
     k, n = map(int, a.part.split("/"))
     start = None if a.start is None else start_teams(a.start, (k, n))
     settings = Settings.for_mode(a.matchups, dedup=a.dedup, pool=a.pool, judge_pool=a.judge_pool,
-                                 per_six=a.per_six, **({"fast": True, "share": 24} if a.matchups == "preview" and not a.slow else {}),
+                                 per_six=a.per_six, uncounted=a.uncounted, **({"fast": True, "share": 24} if a.matchups == "preview" and not a.slow else {}),
                                  **{k: getattr(a, k) for k in SEARCH_SIZES})
     with tools(a.judge, settings) as (universe, provider, validate, _):
         search(a.run, universe, provider, settings, a.seed, validate, resume=a.resume, start=start)

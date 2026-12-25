@@ -118,7 +118,8 @@ def _npz(**arrays) -> bytes:
 def screen(out, universe, provider, validate, sizes: Sizes, seed: int, *, pool: str = "all", resume: bool = False,
            log=print) -> Path:
     out = Path(out)
-    settings = Settings(pool=pool, judge_pool=getattr(universe, "judge_pool_spec", "default"), share=24)
+    settings = Settings(pool=pool, judge_pool=getattr(universe, "judge_pool_spec", "default"), share=24,
+                        uncounted=not universe.counted)
     config = {**make_config(universe, provider.judge, settings, seed), "sizes": json.loads(json.dumps(asdict(sizes)))}
     if (out / "config.json").exists():
         if not resume:

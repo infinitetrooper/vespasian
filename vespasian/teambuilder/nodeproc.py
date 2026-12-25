@@ -124,6 +124,15 @@ class NodePool:
         while waiting:
             yield self._blocks(*waiting.popleft().result())
 
+    def not_computed(self, pairs: list[tuple[str, str]]) -> list[int]:
+        """Per pair, how many values the calculator leaves out at team preview, both sides' views together."""
+        out: list[int] = []
+        asked = [{"a": a, "b": b, "shuffle": None} for a, b in pairs]
+        for header, _ in self._threads.map(self._ask, self._requests("preview", "pairs", asked, repeats=True, causes=True)):
+            n = header["not_computed"]
+            out += [x + y for x, y in zip(n[0::2], n[1::2], strict=True)]
+        return out
+
     @staticmethod
     def _blocks(header: dict, raw: bytes) -> list[bytes]:
         blocks, at = [], 0

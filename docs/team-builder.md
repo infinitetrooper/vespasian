@@ -4,7 +4,7 @@
 
 The team builder makes Regulation M-D teams. It is code, not a trained model. The player model is the judge.
 
-1. It makes random legal teams from every legal Pokémon, item, ability, and move.
+1. It makes random legal teams from every legal Pokémon, item, ability, and move that the judge can fully account for (see below).
 2. It asks the judge how likely each team is to beat other teams. This uses the team preview only, so no game is played.
 3. It gives every team an Elo rating.
 4. It keeps the best teams, makes small changes to them, and repeats.
@@ -13,6 +13,23 @@ The team builder makes Regulation M-D teams. It is code, not a trained model. Th
 7. It writes a report and the 100 teams in Showdown's export format.
 
 Teams that differ only in stat points or nature count as one team. Only the best of them stays.
+
+## What is left out, and why
+
+The judge reads a list of damage facts that a calculator works out. Some things leave holes in that list just by being on a team. The judge then plays partly blind, and the search finds that blind spot instead of a good team. V8's first search did exactly that: all of its top 100 teams had Zoroark-Hisui and Pidgeot.
+
+So the builder never uses these:
+
+| Kind | Left out |
+|---|---|
+| Pokémon | Every one with no row in the usage statistics (186 of 289 today), and Aegislash |
+| Abilities | Illusion and Stance Change |
+| Items | Focus Band |
+| Moves | Crush Grip, Dragon Energy, Electro Ball, Endeavor, Eruption, Fickle Beam, Final Gambit, Fissure, Flail, Guard Split, Guillotine, Gyro Ball, Hard Press, Horn Drill, Power Split, Reversal, Round, Sheer Cold, Shell Side Arm, Speed Swap, Super Fang, and Water Spout |
+
+The Pokémon come back by themselves when `data/stats-table.json.gz` has a row for them. The rest is `UNCOUNTED` in `vespasian/teambuilder/universe.py`, and a test checks it against the calculator, one legal thing at a time. `--uncounted` on `screen`, `search`, and `all` turns the rule off.
+
+A few rare moments inside a game can still leave a fact out, such as Trace copying one of two abilities. The list covers what is missing from the first turn on.
 
 ## Before you start
 

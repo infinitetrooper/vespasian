@@ -52,6 +52,18 @@ Asked for on 2026-12-25: look at millions of teams, and make that fast first. Me
 | `--trialled`, `--trial`, `--per-six`, `--start`, `--part` | Many children get a short trial and only the best join. A cap keeps one six from filling a run. Separate searches can start from different parts of a screen. |
 | The final round uses 1 shuffle, not 4 | Order changes nothing (see "4.2, shuffles"), and the fast judge does not shuffle. |
 
+## Only what the calculator can count
+
+Asked for by the owner on 2026-12-26, after V8's first full search. It replaces "every legal Pokémon" for as long as the statistics table has rows for only some of them.
+
+| Decision | Why |
+|---|---|
+| Nothing that leaves a value out of the position at team preview is used, on by default | V8's top 100 all had Zoroark-Hisui (Illusion hides every damage fact) and Pidgeot (no usage statistics, so no knock-out chances and no speed odds). |
+| The list was found by trying every legal item, ability, move, and Pokémon alone | 289 Pokémon, 178 items, 213 abilities, and 520 moves. `test_counted.py` repeats this, so a changed calculator fails the test until the list is right again. |
+| 200 matchups between random teams made this way leave out 0 values | The same test file. |
+| Start teams that break the rule are dropped, with a message | Older runs can still be read and reported. |
+| Things that leave out a value only in some later position stay in | Over 1,200 random games they touched about 2% of the facts, and each only for a moment (the Metronome item, Mirror Herb with a Mega Evolution, Trace, and Cloud Nine leaving). |
+
 ## One expected answer corrected
 
 C15's rock-paper-scissors case first asked for top-cut rates in the order paper, scissors, rock. That order is right for round 1 only. After that, paper knocks rock out of the top score groups, and scissors then meet mostly paper, which they beat. Two separate calculations for a very large field, neither using the simulator, give scissors 11.3%, paper 1.5%, and rock 1.0%. The simulator gives 11.7%, 1.6%, and 0.9%. So the plan's expected answer was wrong, not the simulator. The check now asks for the calculated order and for each rate within 1 point, which is stricter than an order alone.
