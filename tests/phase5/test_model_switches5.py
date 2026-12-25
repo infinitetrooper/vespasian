@@ -63,7 +63,9 @@ def _run(m, b, amp=False, seed=SEED + 1):
 
 
 def _paths(monkeypatch):
-    """Counts which way each scorer reads its matched move rows: the shape of the row index tells."""
+    """Counts which way each scorer reads its matched move rows: the shape of the row index tells. On the path without
+    MERGE_INPUTS (the other one: tests/phase5/test_inputs5.py)."""
+    monkeypatch.setattr(net, "MERGE_INPUTS", False)
     seen = {"one": 0, "four": 0}
     real = net._rows
 

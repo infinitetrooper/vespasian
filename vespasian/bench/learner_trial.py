@@ -118,10 +118,12 @@ class Clock:
     def on(self, trainer):
         """The trainer's parts wrapped, and put back."""
         from vespasian.model5.batch import Batch5
+        from vespasian.model5.inputs import RolloutInputs
         from vespasian.train import ppo, ppo5
 
         opt, model = trainer.opt, trainer.model
-        places = [(Batch5, "index", "batch"), (ppo, "ppo_losses", "loss"), (torch.Tensor, "backward", "backward"),
+        places = [(Batch5, "index", "batch"), (RolloutInputs, "minibatch", "batch"), (ppo, "ppo_losses", "loss"),
+                  (ppo5, "lean_losses", "loss"), (torch.Tensor, "backward", "backward"),
                   (ppo5, "_clip_and_step", "clip")]
         was = [(o, a, getattr(o, a)) for o, a, _ in places]
         own = [(model, "forward", "forward"), (opt, "step", "adam")]

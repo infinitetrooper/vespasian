@@ -91,6 +91,24 @@ def _expand(t) -> dict:
             "o_n": np.array(on, dtype=np.int64), "o_opt_mask": np.ones(on, dtype=bool)}
 
 
+def numbers(cols: dict, m: int) -> dict:
+    """A record's numbers, one array per name, checked."""
+    nums = {}
+    for name, dt in _NUMS:
+        a = np.asarray(cols[name], dtype=dt)
+        if a.shape != (m,):
+            raise PackError(f"{name} must be one number per step")
+        if dt is np.float32 and not np.isfinite(a).all():
+            raise PackError(f"{name} holds a non-finite number")
+        nums[name] = a
+    return nums
+
+
+def payload(steps: list, nums: dict) -> bytes:
+    """The record's bytes; steps: (block, n, opponent rows or None) each, already checked."""
+    return pickle.dumps(({"version": RING_VERSION, "steps": len(steps)}, steps, nums), protocol=5)
+
+
 def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) -> bytes:
     cols = {"action": action, "logp": logp, "value": value, "adv": adv, "ret": ret, "opp_label": opp_label,
             "entropy": entropy}
@@ -100,14 +118,7 @@ def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) ->
     for name, v in (("ns", ns), ("opp", opp), *cols.items()):
         if len(v) != m:
             raise PackError(f"{name} has {len(v)} entries for {m} steps")
-    nums = {}
-    for name, dt in _NUMS:
-        a = np.asarray(cols[name], dtype=dt)
-        if a.shape != (m,):
-            raise PackError(f"{name} must be one number per step")
-        if dt is np.float32 and not np.isfinite(a).all():
-            raise PackError(f"{name} holds a non-finite number")
-        nums[name] = a
+    nums = numbers(cols, m)
     steps = []
     for i in range(m):
         b = blocks[i]
@@ -124,7 +135,7 @@ def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) ->
             steps.append((bytes(b), n, None))
         else:
             steps.append((bytes(b), n, _compact(opp[i], lab, i)))
-    return pickle.dumps(({"version": RING_VERSION, "steps": m}, steps, nums), protocol=5)
+    return payload(steps, nums)
 
 
 def unpack5_raw(payload):

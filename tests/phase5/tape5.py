@@ -1,9 +1,10 @@
 """A tape of the self-play actor for the Phase 5 fast tests: every call the bridge made on it in a short real self-play
 (one worker, the tiny full model, a past version in half of the games), and a replay of it through a new Actor.
 
-    record(seed, games=5) -> Tape
+    record(seed, games=5, past=1) -> Tape    past: how many past versions are loaded (0: every game is against itself)
     replay(tape, **switches) -> Replay   the same calls on a new Actor with the same seeds and weights; a switch is an
-                                         attribute of Actor, or keep_tables (net.KEEP_TABLES)
+                                         attribute of Actor, keep_tables (net.KEEP_TABLES), or from_blocks / fast_end
+                                         (frames.FROM_BLOCKS / FAST_END); batches=True also keeps every model input
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import contextlib
 import dataclasses
 
 from vespasian.league import model_api
-from vespasian.model5 import net
+from vespasian.model5 import frames, net
 
 PAST = "snap:V0"
 
@@ -26,14 +27,21 @@ class ListRing:
 
 
 class _Snapshots:
+    """The past versions in turn: V0, V1, ..."""
+
+    def __init__(self, past=1):
+        self.past, self.i = past, -1
+
     def pick(self):
-        return PAST.split(":")[1]
+        self.i += 1
+        return f"V{self.i % self.past}"
 
 
 @dataclasses.dataclass
 class Tape:
     seed: int
     events: list
+    past: int = 1
 
 
 @dataclasses.dataclass
@@ -43,6 +51,7 @@ class Replay:
     answers: list          # one per decision, in the order answered
     records: list          # (game, side, q, action, log-prob, value, entropy) of every decision
     ring: list             # (record bytes, decisions)
+    batches: list = dataclasses.field(default_factory=list)    # per forward pass: {tensor: (dtype, shape, bytes)}
 
 
 def models(seed):
@@ -50,12 +59,14 @@ def models(seed):
     return {"learner": model_api.build(cfg, seed=seed), PAST: model_api.build(cfg, seed=seed + 1)}
 
 
-def new_actor(seed, program, **switches):
+def new_actor(seed, program, past=1, **switches):
     from vespasian.selfplay.actor import Actor
 
     a = Actor(model_api.play_encoder(), "cpu", seed)
     for k, m in models(seed).items():
         a.set_model(k, m)
+    for v in range(1, past):
+        a.set_model(f"snap:V{v}", model_api.build(model_api.tiny_config(), seed=seed + 1 + v))
     for k, v in switches.items():
         assert hasattr(a, k), k
         setattr(a, k, v)
@@ -71,15 +82,15 @@ def one_worker(srv):
     return srv
 
 
-def self_play(seed, games, actor_of, games_per_worker=8):
+def self_play(seed, games, actor_of, games_per_worker=8, past=1):
     """Real self-play on one worker until `games` games are over -> (actor, program, server)."""
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
     from vespasian.rsenc import match_identity
     from vespasian.selfplay.actor import TrainProgram
 
-    prog = TrainProgram("selfplay", match_identity.gen_teams(12, seed), seed, 0.95, ListRing(), snapshot_share=0.5,
-                        snapshots=_Snapshots())
+    prog = TrainProgram("selfplay", match_identity.gen_teams(12, seed), seed, 0.95, ListRing(),
+                        snapshot_share=0.5 if past else 0.0, snapshots=_Snapshots(past) if past else None)
     actor = actor_of(prog)
     srv = one_worker(BridgeServer(run_config(seed=seed), mode="match", batch_policy=actor, scheduler=actor,
                                   games_per_worker=games_per_worker, **model_api.bridge_options("training")))
@@ -92,7 +103,7 @@ def self_play(seed, games, actor_of, games_per_worker=8):
     return actor, prog, srv
 
 
-def record(seed, games=5) -> Tape:
+def record(seed, games=5, past=1) -> Tape:
     from vespasian.selfplay.actor import Actor
 
     events = []
@@ -114,12 +125,12 @@ def record(seed, games=5) -> Tape:
             return super().on_end(msg)
 
     def make(prog):
-        a = new_actor(seed, prog)
+        a = new_actor(seed, prog, past)
         a.__class__ = Recorder
         return a
 
-    self_play(seed, games, make)
-    return Tape(seed, events)
+    self_play(seed, games, make, past=past)
+    return Tape(seed, events, past)
 
 
 @contextlib.contextmanager
@@ -131,25 +142,46 @@ def keeping_tables(on):
         net.KEEP_TABLES = was
 
 
-def replay(tape, keep_tables=True, **switches) -> Replay:
+@contextlib.contextmanager
+def reading_blocks(from_blocks, fast_end):
+    was = frames.FROM_BLOCKS, frames.FAST_END
+    frames.FROM_BLOCKS, frames.FAST_END = bool(from_blocks), bool(fast_end)
+    try:
+        yield
+    finally:
+        frames.FROM_BLOCKS, frames.FAST_END = was
+
+
+def _bytes_of(batch) -> dict:
+    return {k: (str(v.dtype), tuple(v.shape), v.contiguous().numpy().tobytes()) for k, v in batch.items() if k != "_keys"}
+
+
+def replay(tape, keep_tables=True, from_blocks=True, fast_end=True, batches=False, **switches) -> Replay:
     from vespasian.selfplay.actor import SideRole, TrainProgram
 
-    ring, queue, records, answers = ListRing(), [], [], []
+    ring, queue, records, answers, inputs = ListRing(), [], [], [], []
 
     class Program(TrainProgram):
         def next_game(self):
             return queue.pop(0)
 
     prog = Program("selfplay", [], tape.seed, 0.95, ring)
-    a = new_actor(tape.seed, prog, **switches)
-    keep = a._record
+    a = new_actor(tape.seed, prog, tape.past, **switches)
+    keep, make = a._record, a._batch
+
+    def batch_of(positions):
+        b, mask = make(positions)
+        inputs.append(dict(_bytes_of(b), **{"the real mask": _bytes_of({"m": mask})["m"]}))
+        return b, mask
 
     def rec(G, m, role, pos, act, lp, v, ent):
         records.append((G.g, m["s"], int(m["q"]), act, lp, v, ent))
         return keep(G, m, role, pos, act, lp, v, ent)
 
     a._record = rec
-    with keeping_tables(keep_tables):
+    if batches:
+        a._batch = batch_of
+    with keeping_tables(keep_tables), reading_blocks(from_blocks, fast_end):
         for kind, *ev in tape.events:
             if kind == "game":
                 sides, meta, track = ev
@@ -159,4 +191,4 @@ def replay(tape, keep_tables=True, **switches) -> Replay:
                 answers.extend(a([dict(m) for m in ev[0]]))
             else:
                 a.on_end(ev[0])
-    return Replay(a, prog, answers, records, ring.records)
+    return Replay(a, prog, answers, records, ring.records, inputs)

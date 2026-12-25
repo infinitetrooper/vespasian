@@ -225,11 +225,13 @@ def test_shapes_are_fixed_over_many_minibatches(tbatch, monkeypatch):
 
 def test_fast_trainer_hands_the_model_padded_lists(model, tbatch, monkeypatch):
     """FastPPOTrainer gives every minibatch its padded lists (and padded distinct move rows), and the model uses
-    them (no list is found inside the forward pass)."""
+    them (no list is found inside the forward pass). Without ppo5.INPUTS_ONCE, which hands it other lists of the same
+    lengths (tests/phase5/test_inputs5.py)."""
     import vespasian.model5.net as net
     from vespasian.train import ppo, ppo5
     from vespasian.train.ppo import PPOConfig, Rollout
 
+    monkeypatch.setattr(ppo5, "INPUTS_ONCE", False)
     _switch(monkeypatch, True)
     monkeypatch.setattr(ppo, "MINIBATCH", 48)
     monkeypatch.setattr(ppo5, "MINIBATCH", 48)

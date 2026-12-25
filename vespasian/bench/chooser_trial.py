@@ -12,7 +12,8 @@ version file; its optimiser state too when it lies beside it) and plays 1 game i
 come from a seed of the trial's own, so every arm gets the same teams and battle seeds in the same order.
 
 The arm's switches (none = the code's defaults):
-    --no-keep-tables --no-inference --no-vector    the three speed-ups off; all three = the chooser before them
+    --no-keep-tables --no-inference --no-vector --no-from-blocks --no-fast-end
+                                                   the five speed-ups off; all five = the chooser before them
     --actor-device cpu|mps                         the actor and its models there; the learner stays where it is
     --hold-rows N --hold-ms T | --min-rows N --min-ms T    rows held for larger batches
     --pack-small                                   small GPU batches compute only the rows that matter (net.PACK_SMALL_GPU)
@@ -349,7 +350,7 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
     """One arm -> its summary (also DIR/summary.json)."""
     from vespasian import envlog
     from vespasian.league import model_api, versions
-    from vespasian.model5 import net
+    from vespasian.model5 import frames, net
     from vespasian.ops import runcfg
     from vespasian.ops.procs import atomic_json
     from vespasian.selfplay.actor import check_options, option_defaults
@@ -384,7 +385,9 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
 
     out.mkdir(parents=True, exist_ok=True)
     was = net.KEEP_TABLES, net.PACK_SMALL_GPU, model_api.facts_option
+    was_frames = frames.FROM_BLOCKS, frames.FAST_END
     net.KEEP_TABLES, net.PACK_SMALL_GPU = not a.no_keep_tables, bool(a.pack_small)
+    frames.FROM_BLOCKS, frames.FAST_END = not a.no_from_blocks, not a.no_fast_end
     model_api.facts_option = lambda: {"mode": a.facts}
     tr = rec = None
     settings = {
@@ -392,7 +395,8 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
         "facts": a.facts, "seed": a.seed, "weights": str(files[0]) if a.weights else None,
         "past": {str(v): str(f) for v, f in past.items()}, "device": opts["device"],
         "actor": {"device": a.actor_device or opts["device"], **option_defaults(), **opts["actor_options"],
-                  "keep_tables": net.KEEP_TABLES, "pack_small": net.PACK_SMALL_GPU},
+                  "keep_tables": net.KEEP_TABLES, "pack_small": net.PACK_SMALL_GPU,
+                  "from_blocks": frames.FROM_BLOCKS, "fast_end": frames.FAST_END},
         "learner": {**learner_options(), **opts.get("learner_options", {})},
         "max_in_flight": opts["max_in_flight"], "ppo": dataclasses.asdict(opts["ppo"]),
         "model_config": opts["model_config"], "pool": opts["pool"] or "full", "builds": runcfg.live_builds(ROOT),
@@ -430,6 +434,7 @@ def run(a, say=lambda m: print(m, flush=True)) -> dict:
                 tr.close()
         finally:
             net.KEEP_TABLES, net.PACK_SMALL_GPU, model_api.facts_option = was
+            frames.FROM_BLOCKS, frames.FAST_END = was_frames
             if rec is not None:
                 rec.close()
             s = summarise(rec.rows if rec is not None else [], settings, complete=complete, error=error)
@@ -521,6 +526,8 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--no-keep-tables", action="store_true")
     r.add_argument("--no-inference", action="store_true")
     r.add_argument("--no-vector", action="store_true")
+    r.add_argument("--no-from-blocks", action="store_true")
+    r.add_argument("--no-fast-end", action="store_true")
     r.add_argument("--pack-small", action="store_true")
     r.add_argument("--actor-device", choices=("cpu", "mps"))
     r.add_argument("--hold-rows", type=int, default=0)

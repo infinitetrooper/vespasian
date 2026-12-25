@@ -54,7 +54,9 @@ the packed index lists are padded to a few fixed sizes (FIXED_SHAPES; padding ro
 unchanged) and may be found ahead of time on the CPU (plan_rows; the batch keys ROW_KEYS). Bounded scores (Phase 2's fix): every scorer's output
 step (LayerNorm, score and interaction projections, the pair selection, the interaction product) runs in fp32 under
 fp16 autocast, and each part is soft-capped at 30. A model that only plays keeps the four tables it makes from its
-weights alone between forward passes (KEEP_TABLES).
+weights alone between forward passes (KEEP_TABLES). What depends on the batch alone is worked out first, in few operations
+(MERGE_INPUTS, vespasian/model5/inputs.py; the learner does it once per rollout): _trunk_in and the like then run, and trunk
+and the scorers' forward are the reference they must equal.
 """
 from __future__ import annotations
 
@@ -446,6 +448,22 @@ PROPS_ONE = "_props_one"      # optional batch key (a plain True): props_one hel
 JOINT_GATHER = False
 
 
+# Model inputs apart from the weights (switch, default on; decisions.md "Model inputs worked out once"). A pass on a plain batch
+# first works out everything that depends on no weight (vespasian/model5/inputs.py: few operations instead of some 330), then
+# runs _trunk_in and _parts_in below on it: the same reads, products and sums as trunk and the scorers' forward, with fewer
+# operations around them. The same outputs and gradients, bit for bit on the CPU (tests/phase5/test_inputs5.py). Off, or
+# under torch.compile: the old path, which stays the reference. **A change to the model goes into both.**
+MERGE_INPUTS = True
+
+
+def _sum0(x: torch.Tensor) -> torch.Tensor:
+    """x[0] + x[1] (+ x[2]), added in that order, in x's own precision."""
+    if x.dtype == torch.float32:
+        return x.sum(0)
+    a, b, *c = x.unbind(0)
+    return a + b + c[0] if c else a + b
+
+
 def props_one(b) -> bool:
     """Whether every slot option of the batch (both heads) matches at most one of its actor's moves (match_moves)."""
     c, v = _cols("sopt_cat"), _cols("move_cat")
@@ -594,6 +612,16 @@ def plan_rows(b, device=None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- the scorers
+def _by_index(sa: torch.Tensor, sb: torch.Tensor, q: torch.Tensor, ia: torch.Tensor, ib: torch.Tensor) -> tuple:
+    """JOINT_GATHER: each joint row's slot-a score, slot-b score and q (sa, sb [B, S], q [B, S, S], ia, ib [B, N]), read by
+    index (0 for an index outside 0..S-1)."""
+    B, S = sa.shape
+    oka, okb = (ia >= 0) & (ia < S), (ib >= 0) & (ib < S)
+    ia, ib = ia.clamp(0, S - 1), ib.clamp(0, S - 1)
+    return (sa.gather(1, ia).masked_fill(~oka, 0.0), sb.gather(1, ib).masked_fill(~okb, 0.0),
+            q.reshape(B, S * S).gather(1, ia * S + ib).masked_fill(~(oka & okb), 0.0))
+
+
 class OptionScorer(nn.Module):
     """Scores a decision's joint options by what each slot option is [A5, C6].
 
@@ -690,6 +718,47 @@ class OptionScorer(nn.Module):
              + (p["ctx"] * self.ctx).index_select(0, b_of))
         return self.mlp(self.in_ln(e))
 
+    def forward_in(self, p: dict, i: dict, k: str) -> torch.Tensor:
+        """forward for a batch's worked-out inputs i, head k (inputs.HEADS): [3, B, N], the three parts before their soft
+        cap."""
+        h, S, ix = p["h"], i[k + "_S"], i[k + "_ix"]
+        B, _, D = h.shape
+        # the actor's, target's and switch-in's tokens and the linked fact rows, each "none" a row of zeros
+        actor = self.actor(h)
+        toks = torch.cat([actor.new_zeros(B, 1, D), actor, self.target(h), self.switch(h)], dim=1)
+        e_tok = _sum0(toks.reshape(-1, D).index_select(0, i[k + "_tok"]).view(3, -1, D))
+        with torch.autocast(device_type=h.device.type, enabled=False):
+            at = i[k + "_mv"]
+            mrow = p["mv_z"].index_select(0, at.reshape(-1))
+            if at.dim() == 2:
+                mrow = mrow.view(-1, 4, D).sum(1)
+            e_tok = e_tok + self.props(mrow.float())
+        e_fact = p["rows_z"].index_select(0, i[k + "_f1"]) + p["rows_z"].index_select(0, i[k + "_f2"])
+        e = (self.small.lin(i[k + "_in"])
+             + e_tok
+             + self.fact(e_fact)
+             + F.embedding(i[k + "_move"], p["move_table"]) * self.move_gain
+             + self.desc(F.embedding(i[k + "_vec"], p["desc"]))
+             + (p["ctx"] * self.ctx).index_select(0, i[k + "_of"]))
+        e = self.mlp(self.in_ln(e)).float()
+        with torch.autocast(device_type=e.device.type, enabled=False):
+            e = self.out_ln(e)
+            suv = torch.cat([self.score(e), torch.where(i[k + "_b"], self.v(e), self.u(e))], dim=-1)
+            n = B * 2 * S
+            if i["pack"]:
+                suv = suv.new_zeros(n + 1, suv.shape[-1]).index_copy(0, i[k + "_at"], suv)[:n]
+            a, b = suv.reshape(B, 2, S, -1).unbind(1)
+            (sa, ua), (sb, vb) = a.split([1, self.rank], dim=-1), b.split([1, self.rank], dim=-1)
+            q = torch.bmm(ua, vb.transpose(1, 2))
+            if JOINT_GATHER:
+                s1, s2, inter = _by_index(sa.squeeze(-1), sb.squeeze(-1), q, *ix.unbind(0))
+            else:
+                ha, hb = _onehot(ix, S, e.dtype).unbind(0)                                             # [B, N, S]
+                s1 = torch.bmm(ha, sa).squeeze(-1)
+                s2 = torch.bmm(hb, sb).squeeze(-1)
+                inter = (torch.bmm(ha, q) * hb).sum(-1)
+            return torch.stack([s1, s2, inter / self.rank ** 0.5])
+
     def forward(self, p: dict, cat, num, ix, pidx: Optional[torch.Tensor] = None):
         """Only the slot options some joint row names are embedded (each joint row reads its slot-a and slot-b option;
         an option no row names changes no output); the others' rows of the per-option table stay zero. pidx: the
@@ -716,12 +785,7 @@ class OptionScorer(nn.Module):
             q = torch.bmm(a[..., 1:], b[..., 1:].transpose(1, 2))  # [B, S, S]: u(slot-a option) . v(slot-b option)
             # row i's parts [B, N]: its slot-a option's score, its slot-b option's, their q (0 for an index outside 0..S-1)
             if JOINT_GATHER:
-                ia, ib = ix.unbind(-1)
-                oka, okb = (ia >= 0) & (ia < S), (ib >= 0) & (ib < S)
-                ia, ib = ia.clamp(0, S - 1), ib.clamp(0, S - 1)
-                s1 = a[..., 0].gather(1, ia).masked_fill(~oka, 0.0)
-                s2 = b[..., 0].gather(1, ib).masked_fill(~okb, 0.0)
-                inter = q.reshape(B, S * S).gather(1, ia * S + ib).masked_fill(~(oka & okb), 0.0)
+                s1, s2, inter = _by_index(a[..., 0], b[..., 0], q, *ix.unbind(-1))
             else:
                 ha, hb = _onehot(ix[..., 0], S, e.dtype), _onehot(ix[..., 1], S, e.dtype)            # [B, N, S]
                 s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)
@@ -749,6 +813,12 @@ class PreviewScorer(nn.Module):
         self.rank = rank
 
     def forward(self, p: dict, pv: torch.Tensor):
+        s1, s2, inter = self.parts(p, pv)
+        with torch.autocast(device_type=s1.device.type, enabled=False):
+            return soft_cap(s1), soft_cap(s2), soft_cap(inter)
+
+    def parts(self, p: dict, pv: torch.Tensor):
+        """The three parts before their soft cap."""
         z = self.mlp(p["h"] + (p["ctx"] * self.ctx).unsqueeze(1)).float()      # [B, 12, D]
         with torch.autocast(device_type=z.device.type, enabled=False):
             z = self.out_ln(z)
@@ -761,7 +831,7 @@ class PreviewScorer(nn.Module):
             q = torch.bmm(u, v.transpose(1, 2))                     # q[i, j] = u_i . v_j
             q = q + q.transpose(1, 2)                               # u_i . v_j + u_j . v_i
             inter = (torch.bmm(h0, q) * h1).sum(-1) / (2 * r ** 0.5)   # lead 1 with lead 2, both ways
-            return soft_cap(s1), soft_cap(s2), soft_cap(inter)
+            return s1, s2, inter
 
 
 # ---------------------------------------------------------------------------------------------- the model
@@ -853,6 +923,7 @@ class FullNet(nn.Module):
         self.pred_preview = PreviewScorer(D)
         self.has_pred = True
         self._c = {t: _cols(t) for t in ("move_cat", "hist_act_cat", "fact_cat")}
+        self._name_parts = [n * len({g for _, _, g, _ in spec}) for spec in (MON_NAMES, MOVE_NAMES, ACT_NAMES)]
         self._group_active = _schema()["vocabs"]["fact_group"].index("active")
         self._link_cols = (_cols("sopt_cat")["fact_link1"], _cols("sopt_cat")["fact_link2"])
 
@@ -963,6 +1034,92 @@ class FullNet(nn.Module):
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
                 "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
                 "props_one": bool(b.get(PROPS_ONE, False)), "move_table": self._move_table()}
+
+    def _inputs(self, b):
+        """b's worked-out inputs (MERGE_INPUTS), or None for the old path. A batch may be them already."""
+        from vespasian.model5 import inputs
+
+        if isinstance(b, inputs.Inputs):
+            return b
+        if not MERGE_INPUTS or torch.compiler.is_compiling():
+            return None
+        return inputs.make_inputs(b)
+
+    def _trunk_in(self, i: dict) -> dict:
+        """trunk for worked-out inputs i: each line does what trunk's does, in its order (gradients are summed in it)."""
+        kept = self._tables()
+        desc = self.desc_squeeze(self.desc_table) if kept is None else kept[0]
+        B, D = i["B"], self.width
+        T, K = N_TOKENS, N_FACT_TOKENS
+        names = self._name_table() if kept is None else kept[1]
+        # Pokémon, moves and actions read different gains' rows of the table: each its own part, so that each one's gradient
+        # is as large as its part and they are joined instead of added
+        with torch.autocast(device_type=names.device.type, enabled=False):
+            mon_n, mv_n, act_n = (F.embedding_bag(i[k], part, mode="sum") for k, part in zip(
+                ("mon_names", "mv_names", "act_names"), names.split(self._name_parts)))
+        x = (mon_n.view(B, T, D)
+             + torch.einsum("btck,ckd->btd", F.embedding(i["mon_desc"], desc), self.mon_desc)
+             + self.mon_small.lin(i["mon_in"]) + self.hmon_num.lin(i["hmon_in"]))
+        mv = mv_n + self.move_desc(F.embedding(i["mv_vec"], desc)) + self.mv_small.lin(i["mv_in"])
+        mv = self.mv_out_ln(self.mv_mlp(self.mv_ln(mv)))
+        if i["mv_inv"] is not None:
+            mv = mv.index_select(0, i["mv_inv"])
+        mv = mv.reshape(B, T, 4, D)
+        x = x + self.mv_pool((mv * i["mv_w"].to(mv.dtype)).sum(2) / i["mv_n"].to(mv.dtype))
+        turn = self.turn_small.lin(i["turn_in"])
+        act = self.act_small.lin(i["act_in"]) + act_n.view(B, 2, 4, D) + turn.unsqueeze(2)
+        act = act.reshape(B, 8, D)
+        x = x + self.act_to_mon(torch.bmm(i["act_to"].to(act.dtype), act))
+        x = self.mon_ln(x)
+        f = self.field_small.lin(i["field_in"]) + self.hfield_num.lin(i["hfield_in"]) + self.act_to_field(act.sum(1))
+        f = self.field_ln(f).unsqueeze(1)
+        att = self.fact_att(x)
+        who = torch.cat([att.new_zeros(B, 1, FACT_WIDTH), att, self.fact_tgt(x)], dim=1).reshape(-1, FACT_WIDTH)
+        rows = (self.fact_small.lin(i["f_in"])
+                + F.embedding(i["f_move"], self.fact_move(self._move_table()) if kept is None else kept[2])
+                + F.embedding(i["f_vec"], self.fact_desc(desc) if kept is None else kept[3])
+                + _sum0(who.index_select(0, i["f_who"]).view(2, -1, FACT_WIDTH)))
+        rows = self.fact_mlp(self.fact_ln(rows))
+        acc = torch.zeros(B * K + 1, FACT_WIDTH, dtype=torch.float32, device=rows.device).index_add(0, i["f_key"], rows.float())
+        pooled = (acc[:B * K].view(B, K, -1) / i["f_cnt1"]).to(rows.dtype)
+        ft = self.ftok_ln(self.ftok_lin(pooled) + self.ftok_type + torch.log1p(i["f_cnt"].to(rows.dtype)) * self.ftok_count)
+        z = torch.cat([x, f, ft], dim=1)
+        for blk in self.blocks:
+            z = blk(z)
+        h, f, ft = self.norm(z).split([T, 1, K], dim=1)
+        own, opp = h.split(6, dim=1)
+        ctx = self.ctx_proj(torch.cat([own.mean(1), opp.mean(1), f.squeeze(1), ft.mean(1)], dim=-1))
+        # the moves and the fact rows with a row of zeros in front: what "none" reads
+        return {"h": h, "ctx": ctx, "desc": desc, "move_table": self._move_table(),
+                "mv_z": torch.cat([mv.new_zeros(B, 1, D), mv.view(B, T * 4, D)], dim=1).reshape(-1, D),
+                "rows_z": torch.cat([rows.new_zeros(1, FACT_WIDTH), rows])}
+
+    @staticmethod
+    def _parts_in(turn, preview, i: dict, p: dict, k: str) -> torch.Tensor:
+        """_parts for worked-out inputs i, head k: [3, B, N], soft-capped (once, after the preview rows are put in)."""
+        t = turn.forward_in(p, i, k)
+        pre, pv = i["pre"], i[k + "_pv"]
+        if not i["pack"]:                           # every row: the preview scorer's where the position is a team preview
+            return soft_cap(torch.where(pre.unsqueeze(-1), torch.stack(preview.parts(p, pv)), t))
+        if pre.shape[0] == 0:                       # (its parameters still get their zero gradients)
+            q = preview({"h": p["h"][:1], "ctx": p["ctx"][:1]}, pv)
+            return soft_cap(t) + 0.0 * torch.stack(q).sum()
+        B, N = t.shape[1:]
+        g = p.get("pre_g")
+        if g is None:
+            g = p["pre_g"] = pre.clamp(max=B - 1)   # (each head reads its own rows: their gradients are summed as before)
+        q = torch.stack(preview.parts({"h": p["h"].index_select(0, g), "ctx": p["ctx"].index_select(0, g)}, pv))
+        return soft_cap(torch.cat([t, t.new_zeros(3, 1, N)], dim=1).index_copy(1, pre, q)[:, :B])
+
+    def _forward_in(self, i: dict, predict: bool) -> NetOut5:
+        p = self._trunk_in(i)
+        inf = float("-inf")
+        logits = self._parts_in(self.policy, self.preview_head, i, p, "p").sum(0).masked_fill(i["p_no"], inf)
+        value = torch.sigmoid(self.value_head(p["ctx"]).float().squeeze(-1))
+        pred = None
+        if predict and self.has_pred and "o_ix" in i:
+            pred = self._parts_in(self.pred_turn, self.pred_preview, i, p, "o").sum(0).masked_fill(i["o_no"], inf)
+        return NetOut5(logits, value, pred)
 
     # ---- the tables made from the weights alone (KEEP_TABLES) ----
     def _make_tables(self) -> tuple:
@@ -1087,9 +1244,15 @@ class FullNet(nn.Module):
 
     def pair_parts(self, b):
         """(s1, s2, inter), each Float[B, N]; logits of legal options = s1 + s2 + inter."""
+        i = self._inputs(b)
+        if i is not None:
+            return self._parts_in(self.policy, self.preview_head, i, self._trunk_in(i), "p").unbind(0)
         return self._policy_parts(b, self.trunk(b))
 
     def forward(self, b, predict: bool = True) -> NetOut5:
+        i = self._inputs(b)
+        if i is not None:
+            return self._forward_in(i, predict)
         p = self.trunk(b)
         logits = self._mask(self._policy_parts(b, p), b["opt_mask"])
         value = torch.sigmoid(self.value_head(p["ctx"]).float().squeeze(-1))

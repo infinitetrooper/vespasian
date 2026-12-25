@@ -12,7 +12,7 @@ import pytest
 
 from vespasian.bench import chooser_trial as T
 from vespasian.league import model_api, versions
-from vespasian.model5 import net
+from vespasian.model5 import frames, net
 
 
 @pytest.fixture
@@ -138,16 +138,17 @@ def test_the_smoke_mode_plays_trains_and_compares(alone, tmp_path, capsys, monke
 
     def spy():
         cls = real()
-        monkey.append((net.KEEP_TABLES, model_api.facts_option()))
+        monkey.append((net.KEEP_TABLES, frames.FROM_BLOCKS, frames.FAST_END, model_api.facts_option()))
         return cls
 
     monkeypatch.setattr(T, "_trial_class", spy)
     today, new = tmp_path / "today", tmp_path / "new"
     common = ("--weights", files[0], "--past", files[1], files[2])
-    assert T.main(_args("--out", today, *common, "--no-keep-tables", "--no-inference", "--no-vector")) == 0
+    assert T.main(_args("--out", today, *common, "--no-keep-tables", "--no-inference", "--no-vector",
+                        "--no-from-blocks", "--no-fast-end")) == 0
     assert T.main(_args("--out", new, *common, "--hold-rows", 3, "--hold-ms", 20, "--actor-device", "cpu")) == 0
-    assert monkey == [(False, {"mode": "verify"}), (True, {"mode": "verify"})]
-    assert net.KEEP_TABLES is True and model_api.facts_option is facts                 # put back
+    assert monkey == [(False, False, False, {"mode": "verify"}), (True, True, True, {"mode": "verify"})]
+    assert net.KEEP_TABLES is frames.FROM_BLOCKS is frames.FAST_END is True and model_api.facts_option is facts                 # put back
     assert [f.read_bytes() for f in files] == before
     capsys.readouterr()
     for d in (today, new):
@@ -164,7 +165,7 @@ def test_the_smoke_mode_plays_trains_and_compares(alone, tmp_path, capsys, monke
     one, two = (json.loads((d / "summary.json").read_text()) for d in (today, new))
     assert one["settings"]["live"]["actor"] | {"pack_small": False} == one["settings"]["actor"] == {
         "device": "cpu", "inference": False, "vector": False, "hold_rows": 0, "hold_ms": 0.0, "min_rows": 0,
-        "min_ms": 0.0, "keep_tables": False, "pack_small": False}
+        "min_ms": 0.0, "keep_tables": False, "pack_small": False, "from_blocks": False, "fast_end": False}
     assert two["settings"]["live"]["actor"] | {"pack_small": False} == two["settings"]["actor"]
     assert one["held"] == 0 and two["held"] > 0
     # the comparison: one screen, a column per arm, and what must be said about these

@@ -1,4 +1,5 @@
-"""The move chooser's faster paths (vespasian/selfplay/actor.py; vespasian/model5/net.py KEEP_TABLES) change no answer
+"""The move chooser's faster paths (vespasian/selfplay/actor.py; vespasian/model5/net.py KEEP_TABLES; vespasian/model5/
+frames.py FROM_BLOCKS and FAST_END, more in test_chooser_blocks5.py) change no answer
 and no recorded byte: real self-play against a past version is recorded once per seed and replayed the old way (every
 switch off) and the new way.
 """
@@ -11,7 +12,7 @@ import torch
 from tests.phase5 import tape5
 
 SEEDS = (51601, 51602)
-OLD = {"keep_tables": False, "inference": False, "vector": False}
+OLD = {"keep_tables": False, "inference": False, "vector": False, "from_blocks": False, "fast_end": False}
 
 
 @pytest.fixture(scope="module", params=SEEDS)
@@ -42,7 +43,7 @@ def test_the_tape_holds_what_the_tests_need(old):
     assert not c["tainted"] and old.actor.c["rows_nonfinite"] == old.actor.c["encode_errors"] == 0
 
 
-@pytest.mark.parametrize("on", ["keep_tables", "inference", "vector"])
+@pytest.mark.parametrize("on", list(OLD))
 def test_each_switch_alone_changes_nothing(tape, old, on):
     same(tape5.replay(tape, **dict(OLD, **{on: True})), old)
 

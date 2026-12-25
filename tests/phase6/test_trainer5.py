@@ -170,7 +170,7 @@ def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
         tr.resume()
         live = tr.live_settings()["actor"]
         assert live == {"device": "cpu", "inference": True, "vector": True, "min_rows": 0, "min_ms": 0.0, **hold,
-                        "keep_tables": True}
+                        "keep_tables": True, "from_blocks": True, "fast_end": True}
         while tr.state()["feed_counts"].get("train_past", 0) < 2:
             tr.train_updates(1)
         actor, srv, waiting = tr.actor, tr.srv, 0

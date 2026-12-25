@@ -544,7 +544,7 @@ class Trainer5:
         """The settings the live training bridge and learner run under (7.8c), or None while paused."""
         if self.srv is None:
             return None
-        from vespasian.model5 import net
+        from vespasian.model5 import frames, net
         from vespasian.selfplay.actor import option_defaults
         from vespasian.train.ppo import PPO_PASSES
 
@@ -557,7 +557,8 @@ class Trainer5:
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
                           "params": info.get("params"), "options": info.get("options")}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
-                        "keep_tables": net.KEEP_TABLES}
+                        "keep_tables": net.KEEP_TABLES, "from_blocks": frames.FROM_BLOCKS,
+                        "fast_end": frames.FAST_END}
         out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"
         return out
 

@@ -41,8 +41,9 @@ as a small record (its wire block, n, token keys tk and the few arrays the predi
 until the game ends. TrainProgram then builds each labelled step's opponent-prediction arrays [C9] from the
 opponent's frame of the same round (Frames5.opp_from: the opponent's options moved into the learner's tokens by the
 keys; a key the learner cannot see raises OppMapError and stops the run) and writes one pack5 record per trajectory
-(the wire blocks exactly as sent, the opponent arrays and the numbers) to the ring. A plain Arrays4 (Phase 4) cannot
-train: TrainProgram refuses with a message. With arrays every game spec also says its purpose ('training' for
+(the wire blocks exactly as sent, the opponent arrays and the numbers) to the ring; Frames5.record makes the same record
+in one go from the blocks (frames.FAST_END) and leaves whatever it does not take to the steps above. A plain Arrays4
+(Phase 4) cannot train: TrainProgram refuses with a message. With arrays every game spec also says its purpose ('training' for
 training games, 'evaluation' otherwise, unless the program set one) so evaluation never hides names, and every
 batch given to a model carries batch["_keys"], the (game, side, q) of each row (the one-pass counter of 5.12 reads it).
 
@@ -122,7 +123,7 @@ class _Lite:
     n: int
     tk: list
     block: bytes
-    slim: dict
+    slim: object                     # Frames5.slim: what the opponent arrays need (FAST_END: the block itself)
 
 
 def n_options(m) -> int:
@@ -584,6 +585,13 @@ class TrainProgram:
         out = []
         for t in trajs:
             if not t.steps:
+                continue
+            made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent) if hasattr(enc, "record") else None
+            if made is not None:
+                labels, payload = made
+                if self.audit is not None:
+                    self.audit.append((G.g, t.side, labels))
+                out.append((len(labels), payload))
                 continue
             blocks, ns, opp, labels = [], [], [], []
             for s in t.steps:

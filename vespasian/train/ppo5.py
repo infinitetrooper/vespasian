@@ -37,6 +37,10 @@ What is faster (none of it changes a number the reference computes, except where
   - FLAT_ADAM (off, waiting for a trial on the M1): the clip's scaling and Adam's step run on flat tensors, one GPU kernel
     per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on x86 and the M1's GPU;
     there is nothing to gain there.
+  - INPUTS_ONCE (on): everything the model computes from the batch alone (one-hot rows, scaled numbers, masks, index
+    arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
+    minibatch reads its rows of it, in both passes. The rollout's own tensors then stay on the CPU.
+  - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -47,7 +51,9 @@ more batch ahead, so training data would be one weight version older).
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 
+from vespasian.model5 import inputs as _inputs
 from vespasian.model5 import net as _net
 from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
@@ -91,6 +97,45 @@ def _clip_and_step(params, opt, max_norm: float) -> torch.Tensor:
 PLAN_AHEAD = True
 DEFER_STATS = True
 FLAT_ADAM = False
+INPUTS_ONCE = True      # needs net.MERGE_INPUTS, PLAN_AHEAD, an eager trainer and a FullNet; else the batch goes the old way
+LEAN_LOSS = True
+
+
+def lean_losses(out, actions, old_logp, adv, ret, label):
+    """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
+    masked twice or multiplied by one."""
+    logits = out.logits.float()
+    zero = _net._const("zero", logits.device, lambda d: torch.zeros((), device=d))
+    logp_all = F.log_softmax(logits, dim=-1)
+    diff = logp_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
+    safe = torch.where(logits - logits == 0, logp_all, zero)            # (x - x is 0 exactly when x is finite)
+    entropy = -(safe.exp() * safe).sum(-1).mean()
+    ratio = torch.exp(diff)
+    pg = -torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv).mean()
+    value_loss = (out.value.float() - ret).pow(2).mean()
+    with torch.no_grad():
+        off = ratio - 1.0
+        approx_kl = (off - diff).mean()
+        clip_frac = (off.abs() > CLIP).float().mean()
+    pl = out.pred_logits
+    if pl is None or pl.shape[-1] == 0:
+        z = value_loss.new_zeros(())
+        return pg, entropy, value_loss, z, z, z, approx_kl, clip_frac
+    pl = pl.float()
+    has = label >= 0
+    ce = F.cross_entropy(torch.where(has.unsqueeze(-1), pl, zero), label.clamp(min=0), reduction="none")
+    n_lab = has.sum().float()
+    pred_loss = torch.where(has, ce, zero).sum() / n_lab.clamp(min=1.0)
+    with torch.no_grad():
+        correct = (pl.argmax(-1) == label).sum().float()                # (no row's best option is a missing label's -1)
+    return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
+
+
+def _lean_total(parts, entropy_coef):
+    """ppo._total without the products with a weight of 1."""
+    if (POLICY_WEIGHT, VALUE_WEIGHT) != (1.0, 1.0):
+        return ppo._total(parts, entropy_coef)[0]
+    return parts[0] - entropy_coef * parts[1] + parts[2] + PRED_WEIGHT * parts[3]
 
 
 def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
@@ -145,6 +190,17 @@ class FastPPOTrainer(PPOTrainer):
             self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
         self._saved_params = None   # the guard's buffers, allocated at the first update
         self._saved_state = None
+        self._eager = not compile
+
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef):
+        if not LEAN_LOSS:
+            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef)
+        parts = lean_losses(self.model(batch), actions, old_logp, adv, ret, label)
+        return _lean_total(parts, entropy_coef), parts
+
+    def _inputs_once(self, batch) -> bool:
+        return bool(INPUTS_ONCE and _net.MERGE_INPUTS and PLAN_AHEAD and self._eager
+                    and isinstance(self.model, _net.FullNet) and _cpu_move_rows(batch) is not None)
 
     # ---- the not-a-number guard's snapshot, without new allocations after the first update
     def _snapshot(self) -> None:
@@ -204,7 +260,8 @@ class FastPPOTrainer(PPOTrainer):
         if n == 0:
             raise ValueError("empty rollout")
         dev = self.device
-        batch = rollout.batch.to(dev)
+        once = self._inputs_once(rollout.batch)
+        batch = None if once else rollout.batch.to(dev)
         fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
                           rollout.returns.to(torch.float32)]).to(dev)
         lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
@@ -212,19 +269,27 @@ class FastPPOTrainer(PPOTrainer):
         actions, label = lo[0], lo[1]
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch (as the reference)
         t = (actions, old_logp, adv, ret, label)
+        floats, whole = torch.stack([old_logp, adv, ret]), lo         # (one read by index each per minibatch)
 
         # the generator is drawn in the reference's order: the share's sample first, then one order per pass
         grad_share = None
         if measure_share:
-            idx = torch.randperm(n, generator=self.gen)[:MINIBATCH].to(dev)
-            grad_share = self._measure_share(batch, t, idx)
+            idx = torch.randperm(n, generator=self.gen)[:MINIBATCH]
+            if once:                                                     # (only these rows of the batch go to the device)
+                few = rollout.batch.index(idx).to(dev)
+                idx = idx.to(dev)
+                grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
+            else:
+                grad_share = self._measure_share(batch, t, idx.to(dev))
         perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
         # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
-        plans = plans_ahead(rollout.batch, perms_cpu, dev) if PLAN_AHEAD and moves is not None else None
-        masks = _net.row_masks(rollout.batch) if moves is not None and plans is None else None
+        ready = _inputs.RolloutInputs(rollout.batch, perms_cpu, MINIBATCH, dev) if once else None
+        look = moves is not None and not once
+        plans = plans_ahead(rollout.batch, perms_cpu, dev) if look and PLAN_AHEAD else None
+        masks = _net.row_masks(rollout.batch) if look and plans is None else None
 
         self._snapshot()
         self.model.train()
@@ -237,10 +302,10 @@ class FastPPOTrainer(PPOTrainer):
             perm = perms[pass_no]
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH]
-                mb = batch.index(idx)
+                mb = ready.minibatch(minibatches, idx) if once else batch.index(idx)
                 if plans is not None:
                     mb.update(plans[minibatches])
-                elif moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
+                elif masks is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
                     ic = perms_cpu[pass_no, start:start + MINIBATCH]
                     mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
                     mv_first = _net.pad_index(mv_first, mv_inv.shape[0], _net.pads(dev))
@@ -249,7 +314,9 @@ class FastPPOTrainer(PPOTrainer):
                         mb[k] = v.to(dev)
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
+                    act, lab = whole.index_select(1, idx).unbind(0)
+                    total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
+                                                   self.cfg.entropy_coef)
                 total.backward()
                 gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts
