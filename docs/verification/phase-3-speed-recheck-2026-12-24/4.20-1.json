@@ -1,0 +1,56 @@
+{
+ "check": "4.20",
+ "attempt_status": "error",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "error",
+  "not_built": null,
+  "measured": null,
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {},
+  "seeds": {
+   "run_seed": 1434649058655309060,
+   "narrow": 3460786949
+  },
+  "run_seed": 1434649058655309060,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 38,
+    "all_on_ac": false,
+    "on_battery": true,
+    "thermal_states": {
+     "unknown": 38
+    },
+    "first": {
+     "at": "2026-12-24T12:22:20.707+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "last": {
+     "at": "2026-12-24T12:40:23.873+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "log": "/home/user/scratch/sw/b2/.cache/worktrees/recheck/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-24T12:22:20+00:00",
+  "finished": "2026-12-24T12:40:23+00:00",
+  "seconds": 1083.18,
+  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+  "error": "RuntimeError: gen_narrow.js shard 2 failed (exit -9): ",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/user/scratch/sw/b2/.cache/worktrees/recheck/vespasian/verify/phase4.py\", line 1069, in run\n    r = p4.fn_for(cid)()\n  File \"/home/user/scratch/sw/b2/.cache/worktrees/recheck/vespasian/verify/phase4_checks.py\", line 641, in c_4_20\n    parts = self.run_parallel([lambda i=i, g=g: one(i, g) for i, g in shards], max_workers=procs)\n  File \"/home/user/scratch/sw/b2/.cache/worktrees/recheck/vespasian/verify/phase4_checks.py\", line 189, in run_parallel\n    return [f.result() for f in [ex.submit(c) for c in calls]]\n            ~~~~~~~~^^\n  File \"/usr/local/lib/python3.13/concurrent/futures/_base.py\", line 453, in result\n    return self.__get_result()\n           ~~~~~~~~~~~~~~~~~^^\n  File \"/usr/local/lib/python3.13/concurrent/futures/_base.py\", line 402, in __get_result\n    raise self._exception\n  File \"/usr/local/lib/python3.13/concurrent/futures/thread.py\", line 59, in run\n    result = self.fn(*self.args, **self.kwargs)\n  File \"/home/user/scratch/sw/b2/.cache/worktrees/recheck/vespasian/verify/phase4_checks.py\", line 641, in <lambda>\n    parts = self.run_parallel([lambda i=i, g=g: one(i, g) for i, g in shards], max_workers=procs)\n                                                ~~~^^^^^^\n  File \"/home/user/scratch/sw/b2/.cache/worktrees/recheck/vespasian/verify/phase4_checks.py\", line 638, in one\n    raise RuntimeError(f\"gen_narrow.js shard {i} failed (exit {p.returncode}): {p.stderr[-1500:]}\")\nRuntimeError: gen_narrow.js shard 2 failed (exit -9): \n"
+ },
+ "git": {
+  "head": "815fab76bcbf7ed73c62ae82aa07069e605f8988",
+  "branch": "recheck",
+  "dirty": true,
+  "status_lines": 1
+ }
+}

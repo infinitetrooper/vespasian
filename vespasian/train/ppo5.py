@@ -29,6 +29,18 @@ What is faster (none of it changes a number the reference computes, except where
     them (the model embeds each distinct move row once; same numbers). So are its packed index lists (the options,
     fact rows and preview rows the model computes: net.row_masks once per update, net.plan_from_masks per minibatch),
     padded to the fixed-shape grid (net.FIXED_SHAPES; same numbers, tests/phase5/test_fixed_shapes5.py).
+  - PLAN_AHEAD (on): all of an update's minibatches get these lists before the first step (plans_ahead) and they reach the
+    device in one copy, so no copy makes the CPU wait for the GPU between two steps. The same lists
+    (tests/phase5/test_plan_ahead5.py).
+  - DEFER_STATS (on): a minibatch's statistics stay on the device as one row; the rows are read once, with the finite
+    check of the weights, and added up on the CPU: the same float32 sums in the same order.
+  - FLAT_ADAM (off, waiting for a trial on the M1): the clip's scaling and Adam's step run on flat tensors, one GPU kernel
+    per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on x86 and the M1's GPU;
+    there is nothing to gain there.
+  - INPUTS_ONCE (on): everything the model computes from the batch alone (one-hot rows, scaled numbers, masks, index
+    arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
+    minibatch reads its rows of it, in both passes. The rollout's own tensors then stay on the CPU.
+  - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -39,25 +51,125 @@ more batch ahead, so training data would be one weight version older).
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 
+from vespasian.model5 import inputs as _inputs
 from vespasian.model5 import net as _net
 from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
+from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
                                  VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout)
 
 
+def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """torch.nn.utils.clip_grad_norm_'s total norm and factor, from the same per-parameter 2-norms (grouped kernels): the
+    2-norm of their stack, and max_norm / (total + 1e-6) clamped at 1."""
+    norms = torch._foreach_norm(grads, 2.0)
+    total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
+    return total, torch.clamp(max_norm / (total + 1e-6), max=1.0)
+
+
 def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
-    """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same per-parameter 2-norms, the same
-    total (the 2-norm of their stack), the same coefficient max_norm / (total + 1e-6) clamped at 1."""
+    """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same norms, total and factor."""
     grads = [p.grad for p in params if p.grad is not None]
     if not grads:
         return torch.tensor(0.0)
-    norms = torch._foreach_norm(grads, 2.0)
-    total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
-    coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
+    total, coef = _clip_scale(grads, max_norm)
     torch._foreach_mul_(grads, coef.to(grads[0].device))
     return total
+
+
+def _clip_and_step(params, opt, max_norm: float) -> torch.Tensor:
+    """The gradient clip and the optimiser's step -> the total norm. A FlatAdam gets the scaled gradients as one tensor and
+    the parameters' own .grad stay as backward left them (nothing reads them after this)."""
+    grad = opt.flat_grad() if isinstance(opt, FlatAdam) else None
+    if grad is None:
+        total = _clip_grad_norm(params, max_norm)
+        opt.step()
+        return total
+    total, coef = _clip_scale([p.grad for p in params], max_norm)
+    opt.step_flat(grad.mul_(coef))
+    return total
+
+
+# Switches (module level: the trainer takes no setting the reference does not take). See the module docstring.
+PLAN_AHEAD = True
+DEFER_STATS = True
+FLAT_ADAM = False
+INPUTS_ONCE = True      # needs net.MERGE_INPUTS, PLAN_AHEAD, an eager trainer and a FullNet; else the batch goes the old way
+LEAN_LOSS = True
+
+
+def lean_losses(out, actions, old_logp, adv, ret, label):
+    """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
+    masked twice or multiplied by one."""
+    logits = out.logits.float()
+    zero = _net._const("zero", logits.device, lambda d: torch.zeros((), device=d))
+    logp_all = F.log_softmax(logits, dim=-1)
+    diff = logp_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
+    safe = torch.where(logits - logits == 0, logp_all, zero)            # (x - x is 0 exactly when x is finite)
+    entropy = -(safe.exp() * safe).sum(-1).mean()
+    ratio = torch.exp(diff)
+    pg = -torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv).mean()
+    value_loss = (out.value.float() - ret).pow(2).mean()
+    with torch.no_grad():
+        off = ratio - 1.0
+        approx_kl = (off - diff).mean()
+        clip_frac = (off.abs() > CLIP).float().mean()
+    pl = out.pred_logits
+    if pl is None or pl.shape[-1] == 0:
+        z = value_loss.new_zeros(())
+        return pg, entropy, value_loss, z, z, z, approx_kl, clip_frac
+    pl = pl.float()
+    has = label >= 0
+    ce = F.cross_entropy(torch.where(has.unsqueeze(-1), pl, zero), label.clamp(min=0), reduction="none")
+    n_lab = has.sum().float()
+    pred_loss = torch.where(has, ce, zero).sum() / n_lab.clamp(min=1.0)
+    with torch.no_grad():
+        correct = (pl.argmax(-1) == label).sum().float()                # (no row's best option is a missing label's -1)
+    return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
+
+
+def _lean_total(parts, entropy_coef):
+    """ppo._total without the products with a weight of 1."""
+    if (POLICY_WEIGHT, VALUE_WEIGHT) != (1.0, 1.0):
+        return ppo._total(parts, entropy_coef)[0]
+    return parts[0] - entropy_coef * parts[1] + parts[2] + PRED_WEIGHT * parts[3]
+
+
+def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
+    """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each (and
+    net.PROPS_ONE when it holds for the whole rollout), the same lists as unique_move_rows, pad_index and plan_from_masks
+    give one minibatch at a time. batch: the rollout's on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move
+    rows get their ids once (one pass over them in Python instead of one per minibatch); all lists go to dev in one copy and
+    are cut there."""
+    ids, count = _net.move_row_ids(batch["move_cat"], batch["move_num"])
+    masks = _net.row_masks(batch)
+    pad = _net.pads(dev)
+    plans = []
+    for perm in perms:
+        for ic in perm.split(MINIBATCH):
+            first, inv = _net.first_inv(ids[ic.numpy()].reshape(-1), count)
+            plans.append({MOVE_FIRST: _net.pad_index(first, inv.shape[0], pad), MOVE_INV: inv,
+                          **_net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev)})
+    lists = [v for p in plans for v in p.values()]
+    cut = iter(torch.cat(lists).to(dev).split([v.shape[0] for v in lists]))
+    says = {_net.PROPS_ONE: True} if _net.PROPS_SINGLE and _net.props_one(batch) else {}
+    return [{**{k: next(cut).clone() for k in p}, **says} for p in plans]
+
+
+def _add_up(rows: torch.Tensor) -> tuple[list, float, list]:
+    """The sums the trainer keeps when it adds up on the device, from the minibatches' rows [M, 10] (total loss, pg, vl, pr,
+    ent, correct, nlab, kl, clip, gnorm) read to the CPU: the nine statistics, how many minibatches had a non-finite loss or
+    gradient, and correct and nlab over the first pass. float32, one row after the other, as there."""
+    acc, first = torch.zeros(9, dtype=torch.float32), torch.zeros(2, dtype=torch.float32)
+    for i, r in enumerate(rows):
+        acc += r[1:]
+        if i < len(rows) // PPO_PASSES:
+            first += r[5:7]
+    bad = (~torch.isfinite(rows[:, 0]) | ~torch.isfinite(rows[:, 9])).sum().float()
+    return acc.tolist(), float(bad), first.tolist()
 
 
 def _cpu_move_rows(batch):
@@ -72,10 +184,23 @@ class FastPPOTrainer(PPOTrainer):
     def __init__(self, model, cfg: PPOConfig, device="cpu", amp: bool = False, compile: bool = False,
                  seed: int | None = None):
         super().__init__(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
-        if self.device.type == "mps":
+        if FLAT_ADAM:
+            self.opt = FlatAdam(self.params, lr=cfg.lr)
+        elif self.device.type == "mps":
             self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
         self._saved_params = None   # the guard's buffers, allocated at the first update
         self._saved_state = None
+        self._eager = not compile
+
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef):
+        if not LEAN_LOSS:
+            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef)
+        parts = lean_losses(self.model(batch), actions, old_logp, adv, ret, label)
+        return _lean_total(parts, entropy_coef), parts
+
+    def _inputs_once(self, batch) -> bool:
+        return bool(INPUTS_ONCE and _net.MERGE_INPUTS and PLAN_AHEAD and self._eager
+                    and isinstance(self.model, _net.FullNet) and _cpu_move_rows(batch) is not None)
 
     # ---- the not-a-number guard's snapshot, without new allocations after the first update
     def _snapshot(self) -> None:
@@ -111,6 +236,9 @@ class FastPPOTrainer(PPOTrainer):
     def _restore(self) -> None:
         with torch.no_grad():
             torch._foreach_copy_([p.data for p in self.params], self._saved_params)
+            clear = getattr(self.model, "clear_tables", None)   # torch does not count a write through .data
+            if clear is not None:
+                clear()
             if self._saved_state is None:
                 self.opt.state.clear()
                 return
@@ -132,7 +260,8 @@ class FastPPOTrainer(PPOTrainer):
         if n == 0:
             raise ValueError("empty rollout")
         dev = self.device
-        batch = rollout.batch.to(dev)
+        once = self._inputs_once(rollout.batch)
+        batch = None if once else rollout.batch.to(dev)
         fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
                           rollout.returns.to(torch.float32)]).to(dev)
         lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
@@ -140,31 +269,43 @@ class FastPPOTrainer(PPOTrainer):
         actions, label = lo[0], lo[1]
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch (as the reference)
         t = (actions, old_logp, adv, ret, label)
+        floats, whole = torch.stack([old_logp, adv, ret]), lo         # (one read by index each per minibatch)
 
         # the generator is drawn in the reference's order: the share's sample first, then one order per pass
         grad_share = None
         if measure_share:
-            idx = torch.randperm(n, generator=self.gen)[:MINIBATCH].to(dev)
-            grad_share = self._measure_share(batch, t, idx)
+            idx = torch.randperm(n, generator=self.gen)[:MINIBATCH]
+            if once:                                                     # (only these rows of the batch go to the device)
+                few = rollout.batch.index(idx).to(dev)
+                idx = idx.to(dev)
+                grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
+            else:
+                grad_share = self._measure_share(batch, t, idx.to(dev))
         perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
-        # the packed index lists' masks for the whole rollout, on the CPU, once (net.row_masks); each minibatch's
-        # lists (padded to the fixed-shape grid) are its rows of them, so the model never stops the GPU to find them
-        masks = _net.row_masks(rollout.batch) if moves is not None else None
+        # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
+        # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
+        ready = _inputs.RolloutInputs(rollout.batch, perms_cpu, MINIBATCH, dev) if once else None
+        look = moves is not None and not once
+        plans = plans_ahead(rollout.batch, perms_cpu, dev) if look and PLAN_AHEAD else None
+        masks = _net.row_masks(rollout.batch) if look and plans is None else None
 
         self._snapshot()
         self.model.train()
         acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
         first = torch.zeros(2, dtype=torch.float32, device=dev)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
+        rows = []            # DEFER_STATS: one row per minibatch instead of the three sums
         minibatches = 0
         for pass_no in range(PPO_PASSES):
             perm = perms[pass_no]
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH]
-                mb = batch.index(idx)
-                if moves is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
+                mb = ready.minibatch(minibatches, idx) if once else batch.index(idx)
+                if plans is not None:
+                    mb.update(plans[minibatches])
+                elif masks is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
                     ic = perms_cpu[pass_no, start:start + MINIBATCH]
                     mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
                     mv_first = _net.pad_index(mv_first, mv_inv.shape[0], _net.pads(dev))
@@ -173,20 +314,30 @@ class FastPPOTrainer(PPOTrainer):
                         mb[k] = v.to(dev)
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef)
+                    act, lab = whole.index_select(1, idx).unbind(0)
+                    total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
+                                                   self.cfg.entropy_coef)
                 total.backward()
-                gnorm = _clip_grad_norm(self.params, MAX_GRAD_NORM)
-                bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
-                self.opt.step()
+                gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts
-                acc += torch.stack([pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab,
-                                    kl, clip, gnorm.detach().float()]).float()
-                if pass_no == 0:
-                    first += torch.stack([correct, nlab]).float()
+                stats = [pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab, kl, clip,
+                         gnorm.detach().float()]
+                if DEFER_STATS:
+                    rows.append(torch.stack([total.detach().float(), *stats]).float())
+                else:
+                    bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
+                    acc += torch.stack(stats).float()
+                    if pass_no == 0:
+                        first += torch.stack([correct, nlab]).float()
                 minibatches += 1
         with torch.no_grad():
             params_ok = torch.isfinite(torch.cat([p.detach().reshape(-1) for p in self.params])).all()
-        vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()   # one sync
+        if DEFER_STATS:
+            got = torch.cat([*rows, params_ok.float().reshape(1)]).cpu()                                 # one sync
+            sums, n_bad, sums_first = _add_up(got[:-1].reshape(minibatches, -1))
+            vals = [*sums, n_bad, float(got[-1]), *sums_first]
+        else:
+            vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()        # one sync
         nonfinite = int(round(vals[9]))
         if vals[10] < 1.0 and nonfinite == 0:
             nonfinite = 1

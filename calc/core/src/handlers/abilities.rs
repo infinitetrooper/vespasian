@@ -43,12 +43,13 @@
 
 use super::{Ev, Ported, H};
 use crate::arith::{modify_f, trunc_f, Chain};
-use crate::battle::{self, has_type, has_volatile, types_of};
+use crate::battle::{self, full_hp, has_hp, has_type, has_volatile, types_of};
 use crate::damage::{Ctx, StatId};
 use crate::dex::{self, ability_flags, move_flags, move_traits, PHYSICAL, STATUS};
 use crate::events::{Key, Ret, SUB_ABILITY, SUB_VOLATILE};
-use crate::input::{self, ids, Mon, Sym};
+use crate::input::{ids, opt_sym, type_idx, Mon, Sym};
 use crate::planted::on as plant;
+use crate::track;
 
 const AB: &str = "data/abilities.ts";
 const CH: &str = "data/mods/champions/abilities.ts";
@@ -318,25 +319,13 @@ pub struct MoveState {
 // ---------------------------------------------------------------------------------------------------------
 // Helpers
 
-fn ty(name: &str) -> Sym {
-    input::sym_of(name).unwrap_or_else(|| panic!("type {} is in the dictionary", name))
-}
-
-/// The ActiveMove's type is `name`.
-fn move_is(ctx: &Ctx, name: &str) -> bool {
-    ctx.mv.type_idx >= 0 && dex::TYPE_NAMES[ctx.mv.type_idx as usize] == name
+/// The ActiveMove's type is the one with this type chart index (`type_idx!`).
+fn move_is(ctx: &Ctx, type_idx: i32) -> bool {
+    ctx.mv.type_idx == type_idx
 }
 
 fn flag(ctx: &Ctx, f: u64) -> bool {
     ctx.mv.flags & f != 0
-}
-
-/// Showdown's `!!pokemon.hp` (the exact HP when known, else the HP shown, which is 0 exactly when the HP is 0).
-fn has_hp(m: &Mon) -> bool {
-    match m.hp {
-        Some(h) => h > 0,
-        None => m.hp_percent.unwrap_or(0) > 0,
-    }
 }
 
 /// The Pokémon in a slot as this computation sees it: the attacker and the target as changed by the move's
@@ -352,21 +341,19 @@ fn mon_at<'a>(ctx: &'a Ctx, slot: (usize, usize)) -> Option<&'a Mon> {
 }
 
 /// Every Pokémon on the field, as this computation sees it.
-fn field_mons<'a>(ctx: &'a Ctx) -> Vec<((usize, usize), &'a Mon)> {
-    let mut out = Vec::new();
-    for s in 0..2 {
-        for p in 0..battle::side(ctx.input, s).active.len() {
-            if let Some(m) = mon_at(ctx, (s, p)) {
-                out.push(((s, p), m));
-            }
-        }
-    }
-    out
+fn field_mons<'a>(ctx: &'a Ctx) -> impl Iterator<Item = ((usize, usize), &'a Mon)> {
+    battle::slots(ctx.input).filter_map(move |slot| mon_at(ctx, slot).map(|m| (slot, m)))
 }
 
 /// The holder's ability is `id` and its handlers run (see the module comment: not ignored, and a breakable
 /// ability not suppressed by the move's ignoreAbility unless the holder is the attacker).
+#[inline]
 fn active(ctx: &Ctx, holder: (usize, usize), m: &Mon, id: Sym) -> bool {
+    m.ability == id && active_holder(ctx, holder, m, id)
+}
+
+/// `active` for a Pokémon whose ability is `id` (asked for every handler of every event; few hold it).
+fn active_holder(ctx: &Ctx, holder: (usize, usize), m: &Mon, id: Sym) -> bool {
     if !battle::has_ability(m, id) {
         return false;
     }
@@ -374,7 +361,7 @@ fn active(ctx: &Ctx, holder: (usize, usize), m: &Mon, id: Sym) -> bool {
     // abilities and the holder has no Ability Shield
     let breakable = dex::ability_bits(id) & ability_flags::BREAKABLE != 0;
     if breakable && ctx.mv.ignore_ability && holder != ctx.att && !plant(303) {
-        let shield = battle::opt_sym("abilityshield").is_some_and(|s| battle::has_item(ctx.input, m, s));
+        let shield = opt_sym!("abilityshield").is_some_and(|s| battle::has_item(ctx.input, m, s));
         if !shield {
             return false;
         }
@@ -391,14 +378,14 @@ fn tgt_has(ctx: &Ctx, id: Sym) -> bool {
 }
 
 /// The Pokémon on the field with HP holding `id` and running it (onAny / onAlly handlers: Side.allies).
-fn holders(ctx: &Ctx, id: Sym) -> Vec<(usize, usize)> {
-    field_mons(ctx).into_iter().filter(|(slot, m)| has_hp(m) && active(ctx, *slot, m, id)).map(|(s, _)| s).collect()
+fn holders<'a>(ctx: &'a Ctx, id: Sym) -> impl Iterator<Item = (usize, usize)> + 'a {
+    field_mons(ctx).filter(move |(slot, m)| active(ctx, *slot, m, id) && has_hp(m)).map(|(s, _)| s)
 }
 
 /// `pokemon.hp <= pokemon.maxhp / 3` (Blaze and the like) for the attacker; Err when the HP is not known exactly
 /// and the percentage shown does not decide it.
 fn at_most_third(m: &Mon) -> Result<bool, String> {
-    if let (Some(hp), Some(maxhp)) = (m.hp, m.maxhp) {
+    if let (Some(hp), Some(maxhp)) = (track::exact_hp(m), track::exact_maxhp(m)) {
         return Ok(hp as f64 <= maxhp as f64 / 3.0);
     }
     match m.hp_percent {
@@ -406,14 +393,6 @@ fn at_most_third(m: &Mon) -> Result<bool, String> {
         Some(p) if p <= 32 => Ok(true),
         Some(p) if p >= 34 => Ok(false),
         _ => Err("the attacker's HP is not known exactly (a third of its HP)".to_string()),
-    }
-}
-
-/// `target.hp >= target.maxhp` (Multiscale): exactly when the shown percentage is 100 (floor(100 hp / maxhp)).
-fn full_hp(m: &Mon) -> bool {
-    match (m.hp, m.maxhp) {
-        (Some(hp), Some(maxhp)) => hp >= maxhp,
-        _ => m.hp_percent == Some(100),
     }
 }
 
@@ -443,23 +422,23 @@ pub fn disguise_up(ctx: &Ctx) -> bool {
 /// move's own ModifyType (U8). No Z / Max moves or Terastallization in Champions.
 pub fn modify_type(ctx: &mut Ctx) {
     let ates = [
-        (ids::AERILATE, "Flying"),
-        (ids::PIXILATE, "Fairy"),
-        (ids::REFRIGERATE, "Ice"),
-        (ids::DRAGONIZE, "Dragon"),
+        (ids::AERILATE, type_idx!("Flying")),
+        (ids::PIXILATE, type_idx!("Fairy")),
+        (ids::REFRIGERATE, type_idx!("Ice")),
+        (ids::DRAGONIZE, type_idx!("Dragon")),
     ];
     let no_modify = ["judgment", "multiattack", "naturalgift", "revelationdance", "technoblast", "terrainpulse", "weatherball"];
     for (id, t) in ates {
-        if att_has(ctx, id) && move_is(ctx, "Normal") {
+        if att_has(ctx, id) && move_is(ctx, type_idx!("Normal")) {
             let excluded = no_modify.iter().any(|x| battle::opt_sym(x) == Some(ctx.mv.id));
             if !excluded {
-                ctx.mv.type_idx = dex::type_index(ty(t)).expect("a chart type") as i32;
+                ctx.mv.type_idx = t;
                 ctx.mv.abil.type_changer_boosted = !plant(302);
             }
         }
     }
     if att_has(ctx, ids::LIQUIDVOICE) && flag(ctx, move_flags::SOUND) && !has_volatile(ctx.attacker, ids::DYNAMAX) {
-        ctx.mv.type_idx = dex::type_index(ty("Water")).expect("Water") as i32;
+        ctx.mv.type_idx = type_idx!("Water");
     }
 }
 
@@ -511,7 +490,7 @@ fn stance_change(ctx: &Ctx) -> Result<Option<Mon>, String> {
     let now = dex::species_data(a.species_id).ok_or_else(|| "Stance Change: the species is not in the pinned data".to_string())?;
     let spread = a.spread.as_ref().ok_or_else(|| crate::damage::CAUSE_STATS_UNKNOWN.to_string())?;
     let stats = a.stats.as_ref().ok_or_else(|| crate::damage::CAUSE_STATS_UNKNOWN.to_string())?;
-    crate::track::note_all(stats); // (U11) the spread is read: every stat (track.rs)
+    track::note_all(stats); // (U11) the spread is read: every stat (track.rs)
     // Dex.natures.get: an unknown name is a nature with no raised or lowered stat
     let (plus, minus) = dex::nature(spread.nature).unwrap_or((-1, -1));
     let evs = [spread.evs.hp, spread.evs.atk, spread.evs.def, spread.evs.spa, spread.evs.spd, spread.evs.spe];
@@ -568,8 +547,8 @@ pub fn prepare_hit(ctx: &mut Ctx, spread: bool) -> Option<Mon> {
         return None;
     }
     let t = dex::type_sym(ctx.mv.type_idx as usize);
-    let now = types_of(a, true, false);
-    if now.len() == 1 && now[0] == t {
+    let mut now = types_of(a, true, false);
+    if now.next() == Some(t) && now.next().is_none() {
         return None;
     }
     // setType: refused for Arceus / Silvally and a Terastallized Pokémon, none of which is in Champions
@@ -632,11 +611,11 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         // given by Psychic Noise) returns false for an ability's heal, so nothing is healed (found by the clean
         // formal run formal-r4, check 3.14d: Double Shock into a Volt Absorb Kangaskhan under Heal Block; the
         // same rule as Cheek Pouch's heal in damage.rs dealt_lists)
-        let (hp, maxhp) = (t.hp?, t.maxhp?);
+        let (hp, maxhp) = (track::exact_hp(t)?, track::exact_maxhp(t)?);
         if hp <= 0 || hp >= maxhp {
             return None;
         }
-        if battle::opt_sym("healblock").map_or(false, |h| battle::has_volatile(t, h)) {
+        if opt_sym!("healblock").map_or(false, |h| battle::has_volatile(t, h)) {
             return None;
         }
         let amount = (trunc_f(maxhp as f64 / 4.0, 0) as i32).max(1);
@@ -647,7 +626,7 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         Some(m)
     };
     if tgt_has(ctx, ids::SAPSIPPER) {
-        if move_is(ctx, "Grass") && !super::conditions::try_hit_stopped_before(ctx, 1) {
+        if move_is(ctx, type_idx!("Grass")) && !super::conditions::try_hit_stopped_before(ctx, 1) {
             return Ok(boost(StatId::Atk));
         }
         return Ok(None);
@@ -655,21 +634,21 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
     if super::conditions::try_hit_stopped_before(ctx, 0) {
         return Ok(None);
     }
-    if tgt_has(ctx, ids::FLASHFIRE) && move_is(ctx, "Fire") {
+    if tgt_has(ctx, ids::FLASHFIRE) && move_is(ctx, type_idx!("Fire")) {
         ctx.mv.abil.accuracy_true = !plant(314);
         return Ok(None);
     }
-    if (tgt_has(ctx, ids::VOLTABSORB) && move_is(ctx, "Electric"))
-        || (tgt_has(ctx, ids::WATERABSORB) && move_is(ctx, "Water"))
-        || (tgt_has(ctx, ids::DRYSKIN) && move_is(ctx, "Water"))
-        || (tgt_has(ctx, ids::EARTHEATER) && move_is(ctx, "Ground"))
+    if (tgt_has(ctx, ids::VOLTABSORB) && move_is(ctx, type_idx!("Electric")))
+        || (tgt_has(ctx, ids::WATERABSORB) && move_is(ctx, type_idx!("Water")))
+        || (tgt_has(ctx, ids::DRYSKIN) && move_is(ctx, type_idx!("Water")))
+        || (tgt_has(ctx, ids::EARTHEATER) && move_is(ctx, type_idx!("Ground")))
     {
         return Ok(heal());
     }
-    if (tgt_has(ctx, ids::LIGHTNINGROD) && move_is(ctx, "Electric")) || (tgt_has(ctx, ids::STORMDRAIN) && move_is(ctx, "Water")) {
+    if (tgt_has(ctx, ids::LIGHTNINGROD) && move_is(ctx, type_idx!("Electric"))) || (tgt_has(ctx, ids::STORMDRAIN) && move_is(ctx, type_idx!("Water"))) {
         return Ok(boost(StatId::Spa));
     }
-    if tgt_has(ctx, ids::MOTORDRIVE) && move_is(ctx, "Electric") {
+    if tgt_has(ctx, ids::MOTORDRIVE) && move_is(ctx, type_idx!("Electric")) {
         return Ok(boost(StatId::Spe));
     }
     // Bulletproof, Good as Gold, Oblivious, Overcoat, Soundproof, Telepathy, Sturdy: block the move only
@@ -678,7 +657,7 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
 
 /// Scrappy's move.ignoreImmunity for the move's type (Pokemon.runImmunity: `move.ignoreImmunity[type]`).
 pub fn ignores_immunity(ctx: &Ctx) -> bool {
-    ctx.mv.abil.ignore_immunity_fighting_normal && (move_is(ctx, "Fighting") || move_is(ctx, "Normal"))
+    ctx.mv.abil.ignore_immunity_fighting_normal && (move_is(ctx, type_idx!("Fighting")) || move_is(ctx, type_idx!("Normal")))
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -769,27 +748,20 @@ pub fn mega_sol_weather(ctx: &Ctx, damage: i64) -> Option<i64> {
     let mut chain = Chain::new();
     if ctx.mv.id == ids::HYDROSTEAM {
         chain.chain_f(1.5, 1.0);
-    } else if move_is(ctx, "Fire") {
+    } else if move_is(ctx, type_idx!("Fire")) {
         chain.chain_f(1.5, 1.0);
-    } else if move_is(ctx, "Water") {
+    } else if move_is(ctx, type_idx!("Water")) {
         chain.chain_f(0.5, 1.0);
     }
     Some(chain.apply(damage))
 }
 
-/// The Damage event of a move's hit on the target (Battle.spreadDamage), for the values after Showdown's damage
-/// step (3.2c, U8): Disguise (priority 1) takes the hit (0) while up; Sturdy (priority -30) leaves 1 HP from full
-/// HP. Heatproof's onDamage acts on burn damage only. `hp` / `maxhp`: the target's exact HP.
-pub fn damage_event(ctx: &Ctx, damage: i64, hp: i64, maxhp: i64) -> i64 {
-    let t = ctx.target;
-    let mut d = damage;
-    if tgt_has(ctx, ids::DISGUISE) && is_species(t, &[ids::MIMIKYU, ids::MIMIKYUTOTEM]) {
-        return 0;
-    }
-    if tgt_has(ctx, ids::STURDY) && hp == maxhp && d >= hp {
-        d = hp - 1;
-    }
-    d
+/// What the target's ability does in the Damage event of a move's hit (Battle.spreadDamage), for the values after
+/// Showdown's damage step (3.2c, U8): (Disguise (priority 1) takes the hit: 0, Sturdy (priority -30) leaves 1 HP from
+/// full HP). Heatproof's onDamage acts on burn damage only.
+pub fn damage_event(ctx: &Ctx) -> (bool, bool) {
+    let disguise = tgt_has(ctx, ids::DISGUISE) && is_species(ctx.target, &[ids::MIMIKYU, ids::MIMIKYUTOTEM]);
+    (disguise, tgt_has(ctx, ids::STURDY))
 }
 
 /// Pokemon.getWeight's ModifyWeight event for the holder's ability (U8's weight-based moves): Heavy Metal
@@ -856,7 +828,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 push(out, 23, A::Chain(4915, 4096));
             }
             for holder in holders(ctx, ids::STEELYSPIRIT) {
-                if holder.0 == ctx.att.0 && move_is(ctx, "Steel") {
+                if holder.0 == ctx.att.0 && move_is(ctx, type_idx!("Steel")) {
                     push(out, 22, A::ChainF(1.5));
                 }
             }
@@ -880,7 +852,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 }
             }
             let sand = battle::field_effective_weather(ctx.input) == ids::SANDSTORM;
-            if att_has(ctx, ids::SANDFORCE) && sand && (move_is(ctx, "Rock") || move_is(ctx, "Ground") || move_is(ctx, "Steel")) {
+            if att_has(ctx, ids::SANDFORCE) && sand && (move_is(ctx, type_idx!("Rock")) || move_is(ctx, type_idx!("Ground")) || move_is(ctx, type_idx!("Steel"))) {
                 push(out, 21, A::Chain(5325, 4096));
             }
             let sf = ctx.mv.abil.has_sheer_force || dex::move_traits_of(ctx.mv.id) & move_traits::SHEER_FORCE_BOOST != 0;
@@ -896,7 +868,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 push(out, 21, A::Chain(5325, 4096));
             }
             // Fairy Aura: the first holder to run sets move.auraBooster; the others then do nothing (one 5448)
-            if ctx.att != ctx.tgt && ctx.mv.category != STATUS && move_is(ctx, "Fairy") && !holders(ctx, ids::FAIRYAURA).is_empty() {
+            if ctx.att != ctx.tgt && ctx.mv.category != STATUS && move_is(ctx, type_idx!("Fairy")) && holders(ctx, ids::FAIRYAURA).next().is_some() {
                 push(out, 20, A::Chain(5448, 4096));
             }
             if att_has(ctx, ids::MEGALAUNCHER) && flag(ctx, move_flags::PULSE) {
@@ -912,7 +884,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if att_has(ctx, ids::TOXICBOOST) && poisoned && ctx.mv.category == PHYSICAL {
                 push(out, 19, A::ChainF(2.0));
             }
-            if tgt_has(ctx, ids::DRYSKIN) && move_is(ctx, "Fire") {
+            if tgt_has(ctx, ids::DRYSKIN) && move_is(ctx, type_idx!("Fire")) {
                 push(out, 17, A::ChainF(1.25));
             }
             if att_has(ctx, ids::PUNKROCK) && flag(ctx, move_flags::SOUND) {
@@ -921,17 +893,18 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
         }
         Ev::ModifyAtk | Ev::ModifySpA => {
             let atk = ev == Ev::ModifyAtk;
-            let fire = move_is(ctx, "Fire");
+            let fire = move_is(ctx, type_idx!("Fire"));
             // the attacker's own (priority 5 unless noted)
-            for (id, ty_name) in [(ids::BLAZE, "Fire"), (ids::OVERGROW, "Grass"), (ids::TORRENT, "Water"), (ids::SWARM, "Bug")] {
-                if att_has(ctx, id) && move_is(ctx, ty_name) && at_most_third(a)? {
+            for (id, type_i) in [(ids::BLAZE, type_idx!("Fire")), (ids::OVERGROW, type_idx!("Grass")), (ids::TORRENT, type_idx!("Water")),
+                (ids::SWARM, type_idx!("Bug"))] {
+                if att_has(ctx, id) && move_is(ctx, type_i) && at_most_third(a)? {
                     push(out, 5, A::ChainF(1.5));
                 }
             }
-            if (att_has(ctx, ids::DRAGONSMAW) && move_is(ctx, "Dragon")) || (att_has(ctx, ids::FIREMANE) && fire) {
+            if (att_has(ctx, ids::DRAGONSMAW) && move_is(ctx, type_idx!("Dragon"))) || (att_has(ctx, ids::FIREMANE) && fire) {
                 push(out, 5, A::ChainF(1.5));
             }
-            if att_has(ctx, ids::TRANSISTOR) && move_is(ctx, "Electric") {
+            if att_has(ctx, ids::TRANSISTOR) && move_is(ctx, type_idx!("Electric")) {
                 push(out, 5, A::Chain(5325, 4096));
             }
             if att_has(ctx, ids::STAKEOUT) && t.active_turns == 0 {
@@ -940,7 +913,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if has_volatile(a, ids::FLASHFIRE) && fire {
                 out.push((Key::new(5, true, SUB_VOLATILE), H::Abil(A::ChainF(1.5))));
             }
-            if att_has(ctx, ids::WATERBUBBLE) && move_is(ctx, "Water") {
+            if att_has(ctx, ids::WATERBUBBLE) && move_is(ctx, type_idx!("Water")) {
                 push(out, 0, A::ChainF(2.0));
             }
             if atk || plant(308) {
@@ -960,7 +933,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 }
             } else {
                 if att_has(ctx, ids::MINUS) || att_has(ctx, ids::PLUS) {
-                    let ally = field_mons(ctx).into_iter().any(|(slot, m)| {
+                    let ally = field_mons(ctx).any(|(slot, m)| {
                         slot.0 == ctx.att.0 && slot != ctx.att && has_hp(m) && !m.fainted
                             && (battle::has_ability(m, ids::MINUS) || battle::has_ability(m, ids::PLUS))
                     });
@@ -974,7 +947,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                 }
             }
             // the defender's onSource handlers
-            let ice = move_is(ctx, "Ice");
+            let ice = move_is(ctx, type_idx!("Ice"));
             let source_prio = if atk { 6 } else { 5 };
             if tgt_has(ctx, ids::THICKFAT) && (ice || fire) && !plant(309) {
                 push(out, source_prio, A::ChainF(0.5));
@@ -982,7 +955,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if tgt_has(ctx, ids::HEATPROOF) && fire {
                 push(out, source_prio, A::ChainF(0.5));
             }
-            if tgt_has(ctx, ids::PURIFYINGSALT) && move_is(ctx, "Ghost") {
+            if tgt_has(ctx, ids::PURIFYINGSALT) && move_is(ctx, type_idx!("Ghost")) {
                 push(out, source_prio, A::ChainF(0.5));
             }
             if tgt_has(ctx, ids::WATERBUBBLE) && fire {
@@ -1019,7 +992,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             }
             if tgt_has(ctx, ids::FLUFFY) {
                 let mut m = 1.0;
-                if move_is(ctx, "Fire") {
+                if move_is(ctx, type_idx!("Fire")) {
                     m *= 2.0;
                 }
                 if flag(ctx, move_flags::CONTACT) {
@@ -1044,7 +1017,7 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if tgt_has(ctx, ids::SANDVEIL) && w == ids::SANDSTORM {
                 push(out, -1, A::Chain(3277, 4096));
             }
-            if tgt_has(ctx, ids::SNOWCLOAK) && (w == ids::SNOWSCAPE || battle::opt_sym("hail") == Some(w)) {
+            if tgt_has(ctx, ids::SNOWCLOAK) && (w == ids::SNOWSCAPE || opt_sym!("hail") == Some(w)) {
                 push(out, -1, A::Chain(3277, 4096));
             }
             if tgt_has(ctx, ids::TANGLEDFEET) && has_volatile(t, ids::CONFUSION) {

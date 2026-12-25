@@ -25,6 +25,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from vespasian.ops import pin
 from vespasian.verify.thresholds7 import THRESHOLDS
 
 _T = THRESHOLDS["7.7"]
@@ -125,9 +126,12 @@ def _rel(run_dir: Path, p) -> str:
 
 
 def _files(run_dir: Path) -> list:
-    """Every regular file (and symbolic link, not followed) under run_dir, as relative POSIX paths."""
+    """Every regular file (and symbolic link, not followed) under run_dir, as relative POSIX paths; not the run's own
+    copy of the code (ops/pin.py)."""
     out = []
     for dirpath, dirnames, filenames in os.walk(run_dir, followlinks=False):
+        if Path(dirpath) == run_dir:
+            dirnames[:] = [d for d in dirnames if d != pin.CODE]
         for name in filenames:
             full = Path(dirpath) / name
             out.append(full.relative_to(run_dir).as_posix())

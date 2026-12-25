@@ -17,7 +17,9 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
 
     srv = BridgeServer(cfg, mode="match", batch_policy=..., scheduler=..., games_per_worker=G)
     batch_policy(msgs) -> list of indices, one per decide frame; called once per loop pass with every
-        decide frame that has arrived (many games share one call)
+        decide frame that has arrived (many games share one call). An answer of None holds its frame: it is not
+        answered or counted now and is offered again on the next pass, before the frames that arrive meanwhile
+        (self.held counts these; a frame whose worker is gone or whose game has ended is dropped)
     scheduler.next_game(worker) -> game spec or None; spec {g, seed, teams: {p1, p2} (packed), players:
         {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; each worker
         keeps up to G games in flight; None means "nothing to start now" (asked again on the next pass)
@@ -56,6 +58,11 @@ frame then carries steps (engine steps the worker process made during that game)
 (engine/src/stepcount.js). In match mode with the encoder every decide head also carries tk, the deciding player's 12
 token keys (vespasian/model5/opp.py).
 
+`event_shortcut="on" | "off" | "check"` (play and match modes) is passed to every worker as eventShortcut: whether
+Showdown finds an event's handlers through engine/src/eventshortcut.js (the same handlers either way; docs/decisions.md,
+"Showdown event lookup speed work"). Without it: the environment variable VESPASIAN_EVENT_SHORTCUT, else
+EVENT_SHORTCUT below.
+
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
 (single-option) decisions in the 'f' field of its next frame, so totals()["decisions"] is exact and
@@ -84,6 +91,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKER_JS = ROOT / "engine" / "src" / "worker.js"
 SOCK_BUF = 4 * 1024 * 1024
 MAX_RESPAWNS_PER_MIN = 10
+EVENT_SHORTCUT = "on"  # the workers' eventShortcut when neither the caller nor VESPASIAN_EVENT_SHORTCUT names one
+EVENT_SHORTCUT_MODES = ("on", "off", "check")
 
 
 def worker_seed(seed: int, w: int, gen: int) -> int:
@@ -153,7 +162,7 @@ class BridgeServer:
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
                  facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
-                 count_steps: bool = False) -> None:
+                 count_steps: bool = False, event_shortcut: str | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -172,6 +181,7 @@ class BridgeServer:
         self.scheduler = scheduler
         self._decides: list[tuple[_Conn, dict]] = []  # match mode: decide frames waiting for the batch
         self.batch_sizes: list[int] = []
+        self.held = 0                                 # match mode: frames the policy held, once per pass
         self.n_workers = cfg["workers"]
         self.seed = int(cfg.get("seed", 0) or 0)
         self.games_per_worker = games_per_worker
@@ -199,6 +209,9 @@ class BridgeServer:
         self.count_steps = bool(count_steps)  # Phase 5 (5.12b/c): end frames carry steps, copies and record
         if self.count_steps and (mode != "match" or games_per_worker != 1):
             raise ValueError("count_steps counts one game at a time: it needs mode 'match' and games_per_worker=1")
+        self.event_shortcut = event_shortcut or os.environ.get("VESPASIAN_EVENT_SHORTCUT") or EVENT_SHORTCUT
+        if self.event_shortcut not in EVENT_SHORTCUT_MODES:
+            raise ValueError(f"the event shortcut must be one of {EVENT_SHORTCUT_MODES}, got {self.event_shortcut!r}")
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -261,6 +274,8 @@ class BridgeServer:
                                "echo": bool(self.encoder.get("echo", False))}
         if self.count_steps:
             wcfg["countSteps"] = True
+        if self.mode != "echo":
+            wcfg["eventShortcut"] = self.event_shortcut
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
@@ -383,9 +398,13 @@ class BridgeServer:
         idx = list(self.batch_policy(msgs))
         if len(idx) != len(msgs):
             raise RuntimeError(f"batch_policy returned {len(idx)} answers for {len(msgs)} decide frames")
-        self.batch_sizes.append(len(msgs))
+        held = [x for x, a in zip(batch, idx) if a is None]
+        if len(held) < len(msgs):
+            self.batch_sizes.append(len(msgs) - len(held))
+        self._decides = [(conn, m) for conn, m in held if not conn.closed]
+        self.held += len(self._decides)
         for (conn, m), a in zip(batch, idx):
-            if conn.closed:
+            if a is None or conn.closed:
                 continue
             conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": m["q"], "a": int(a)})
             self.c["replies"] += 1
@@ -558,6 +577,8 @@ class BridgeServer:
                 slot.games_finished += 1
             if self.mode == "match":
                 slot.issued.discard(str(m["g"]))
+                # a frame of this game that is still held has no game to answer
+                self._decides = [(c, d) for c, d in self._decides if c is not conn or d["g"] != m["g"]]
                 self.scheduler.on_end(m)
         elif t == "stats":
             slot.last_stats = m

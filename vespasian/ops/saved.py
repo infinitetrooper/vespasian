@@ -34,12 +34,14 @@ import shutil
 import time
 from pathlib import Path
 
+from vespasian.ops import pin
+
 FORMAT = "vespasian-saved-copy/1"
 IDENTITY = "saved-copy.json"
 STARTED_FROM = "started-from.json"
-# files that belong to the process that wrote them, not to the run's state
+# files that belong to the process that wrote them, or to the launch (the pinned code), not to the run's state
 PROCESS_FILES = frozenset({"heartbeat.json", "roles.json", "pids.jsonl", "start-record.json", "trainer/ring.json",
-                           "supervisor.jsonl", "supervisor.stderr.log"})
+                           "supervisor.jsonl", "supervisor.stderr.log", pin.CODE, pin.RECORD})
 
 
 class SavedCopyError(RuntimeError):

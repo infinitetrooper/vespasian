@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from vespasian.league import model_api, schedule, versions
+from vespasian.selfplay import gpufault
 
 SEED = 6061
 
@@ -145,5 +146,95 @@ def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
         assert st["trajectories_by_kind"]["train_past"] == st["feed_counts"]["train_past"]
         assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
         assert [model_api.weights_sha256(m) for m in frozen.values()] == [meta["weights_sha256"]]
+        # every model the actor plays is noted, the learner's after each refresh: dropped GPU work can be computed again
+        assert tr.loaded_version > 0 and all(gpufault.intact(m) for m in (tr.model, *frozen.values()))
+    finally:
+        tr.close()
+
+
+def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
+    """actor_device puts the actor and every model it plays there and leaves the learner where it was; with past versions'
+    rows held for larger batches the games still finish, both kinds are trained on, and pause() lets go of every held row
+    at once, so it drains as fast as the games end."""
+    import time
+
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    cfg = model_api.tiny_config()
+    hold = {"hold_rows": 3, "hold_ms": 60.0, "past_device": "cpu"}
+    tr = Trainer5(tmp_path, SEED + 3, model_config=cfg, pool="top25", max_in_flight=8, device="cpu",
+                  ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=160, gae_lambda=0.95), actor_device="cpu",
+                  actor_options=hold)
+    try:
+        assert "actor" not in str(sorted(tr.state())) and tr.live_settings() is None
+        versions.save_version(tmp_path / "V0.pt", model_api.build(cfg, seed=5), version=0, training_step=0)
+        tr.add_opponent(0, tmp_path / "V0.pt")
+        tr.resume()
+        live = tr.live_settings()["actor"]
+        assert live == {"device": "cpu", "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True,
+                        "one_read": True, "past_device": "cpu", "min_rows": 0, "min_ms": 0.0, **hold,
+                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True,
+                        "pack_small": False}
+        assert tr.live_settings()["event_shortcut"] == "on"
+        while tr.state()["feed_counts"].get("train_past", 0) < 2:
+            tr.train_updates(1)
+        actor, srv, waiting = tr.actor, tr.srv, 0
+        assert all(p.device.type == "cpu" for m in actor.models.values() for p in m.parameters())
+        assert actor.c["held"] > 0 and actor.c["released_late"] + actor.c["released_full"] > 0
+        until = time.monotonic() + 60
+        while not waiting and time.monotonic() < until:          # pause while a row is held
+            tr._pump()
+            waiting = len(srv._decides)
+        held = actor.c["held"]
+        t0 = time.monotonic()
+        tr.pause()
+        assert waiting and time.monotonic() - t0 < 120 and actor.c["held"] == held
+        st = tr.state()
+        assert not actor.games and not srv._decides and st["discarded"] == 0 and srv.c["deaths"] == 0
+        assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
+    finally:
+        tr.close()
+
+
+def test_trainer5_refuses_actor_options_it_does_not_know(tmp_path):
+    from vespasian.league.trainer5 import Trainer5
+
+    with pytest.raises(ValueError, match="hold_ms"):
+        Trainer5(tmp_path, SEED, model_config=model_api.tiny_config(), device="cpu", actor_options={"hold_rows": 3})
+    assert not (tmp_path / "trainer" / "ring.json").exists()
+
+
+def test_trainer5_hands_the_learner_its_speed_switches(tmp_path):
+    """learner_options holds in the learner's own process, whose start message says so, and nowhere else; its flat Adam's
+    state is saved by the league and goes on in a trainer without the switch."""
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.selfplay.learner import learner_options
+    from vespasian.train.ppo import PPOConfig
+
+    here = learner_options()
+    opts = {"flat_adam": True, "joint_gather": True, "plan_ahead": False}
+    kw = dict(model_config=model_api.tiny_config(), pool="top25", max_in_flight=4, device="cpu",
+              ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=96, gae_lambda=0.95))
+    with pytest.raises(ValueError, match="flat_adan"):
+        Trainer5(tmp_path / "no", SEED, learner_options={"flat_adan": True}, **kw)
+    assert not (tmp_path / "no" / "trainer" / "ring.json").exists()
+    tr = Trainer5(tmp_path / "a", SEED + 4, learner_options=opts, **kw)
+    try:
+        tr.resume()
+        assert tr.live_settings()["learner"]["options"] == {**here, **opts} and learner_options() == here
+        assert tr.train_updates(1)["updates"] == 1
+        tr.pause()
+        st = tr.snapshot()
+    finally:
+        tr.close()
+    assert {len(s) for s in st["optimizer"]["state"].values()} == {3}
+    tr = Trainer5(tmp_path / "b", SEED + 5, **kw)
+    try:
+        assert tr.learner.info["options"] == here
+        tr.load(st["weights"], st["optimizer"])
+        tr.resume()
+        assert tr.train_updates(1)["updates"] == 1 and tr.state()["skipped"] == 0
+        tr.pause()
     finally:
         tr.close()

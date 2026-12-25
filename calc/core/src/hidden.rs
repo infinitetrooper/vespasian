@@ -28,12 +28,12 @@
 //! has Power Trick or Power Shift, or a sheet holds Power Split, Guard Split or Speed Swap (they change stored
 //! stats in battle, and the input does not record it).
 
-use crate::arith::trunc_f;
 use crate::damage;
-use crate::input::{self, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
-use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request};
+use crate::input::{self, opt_sym, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
+use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 // ---------------------------------------------------------------------------------------------------------
@@ -46,13 +46,10 @@ pub fn stat_value(base: i32, sp: i32, i: usize, plus: i8, minus: i8) -> i32 {
     if i == 0 {
         return base + sp + 75;
     }
-    let mut s = (base + sp + 20) as f64;
-    if plus >= 0 && plus as usize == i {
-        s = trunc_f(trunc_f(s * 110.0, 16) as f64 / 100.0, 0) as f64;
-    } else if minus >= 0 && minus as usize == i {
-        s = trunc_f(trunc_f(s * 90.0, 16) as f64 / 100.0, 0) as f64;
-    }
-    s as i32
+    // a base stat and Stat Points are never negative, so whole numbers give what the doubles give
+    let s = (base + sp + 20) as u32;
+    let percent = if plus as usize == i { 110 } else if minus as usize == i { 90 } else { return s as i32 };
+    ((s * percent) % (1 << 16) / 100) as i32
 }
 
 /// Every stat (hp atk def spa spd spe) of a species with a spread; None for an unknown species or nature.
@@ -63,7 +60,7 @@ pub fn spread_stats(species: Sym, nature: Sym, sp: &[i32; 6]) -> Option<[i32; 6]
     for i in 0..6 {
         out[i] = stat_value(data.base[i], sp[i], i, plus, minus);
     }
-    if Some(species) == battle::opt_sym("shedinja") {
+    if Some(species) == opt_sym!("shedinja") {
         out[0] = 1; // species.maxHP
     }
     Some(out)
@@ -113,14 +110,28 @@ pub fn shown(hp: i64, maxhp: i64) -> (i64, u8) {
     (pct, mark)
 }
 
-/// Every HP a Pokémon with this max HP can have while the shown percentage and mark are these.
-pub fn band(maxhp: i64, pct: i64, mark: u8) -> Vec<i64> {
+/// The HPs a Pokémon with this max HP can have while the shown percentage and mark are these (`shown` turned round;
+/// they lie next to each other).
+pub fn band(maxhp: i64, pct: i64, mark: u8) -> std::ops::RangeInclusive<i64> {
+    const NONE: std::ops::RangeInclusive<i64> = 1..=0;
     if pct <= 0 || maxhp <= 0 {
-        return Vec::new();
+        return NONE;
     }
-    let lo = ((pct * maxhp) as f64 / 100.0).floor() as i64 - 1;
-    let hi = (((pct + 1) * maxhp) as f64 / 100.0).ceil() as i64 + 1;
-    (lo.max(1)..=hi.min(maxhp)).filter(|&h| shown(h, maxhp) == (pct, mark)).collect()
+    // floor(100 hp / maxhp) == pct, or 0 shown as 1. From 300 max HP on, 1% leaves out the lowest HPs (HP 1 at 300 to
+    // 399, Regidrago's), as the approved calculator does: its search starts at floor(pct maxhp / 100) - 1.
+    let first = |p: i64| (p * maxhp + 99) / 100;
+    let mut lo = if pct == 1 { (maxhp / 100 - 1).max(1) } else { first(pct) };
+    let mut hi = (first(pct + 1) - 1).min(maxhp);
+    match (pct, mark) {
+        (20, 1) => lo = lo.max(maxhp / 5 + 1),
+        (20, 2) => hi = hi.min(maxhp / 5),
+        (50, 3) => lo = lo.max(maxhp / 2 + 1),
+        (50, 1) => hi = hi.min(maxhp / 2),
+        (20 | 50, _) => return NONE,
+        (_, 0) => {}
+        _ => return NONE,
+    }
+    lo..=hi
 }
 
 pub fn mark_code(sym: Sym) -> u8 {
@@ -286,8 +297,8 @@ pub fn find_hidden(input: &Input, req: &Request) -> Result<Option<Hidden>, Strin
 }
 
 fn stat_moves_on_sheets(input: &Input) -> bool {
-    let ids: Vec<Sym> = ["powersplit", "guardsplit", "speedswap"].iter().filter_map(|s| battle::opt_sym(s)).collect();
-    [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(x))))
+    let ids = [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")];
+    [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(&Some(*x)))))
 }
 
 /// Why the hidden Pokémon's stats cannot be derived from a spread, if they cannot.
@@ -296,8 +307,8 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
     if m.transformed {
         return Some(CAUSE_TRANSFORMED);
     }
-    for v in ["powertrick", "powershift"] {
-        if battle::opt_sym(v).map_or(false, |id| battle::has_volatile(m, id)) {
+    for v in [opt_sym!("powertrick"), opt_sym!("powershift")] {
+        if v.map_or(false, |id| battle::has_volatile(m, id)) {
             return Some(CAUSE_STAT_SWAP);
         }
     }
@@ -310,7 +321,8 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
     None
 }
 
-/// An input whose hidden Pokémon takes one guessed spread at a time.
+/// An input whose hidden Pokémon takes one guessed spread at a time. `set` writes every field a guess can have, so one
+/// Guesser serves any number of requests on its input (`aim` for each).
 pub struct Guesser {
     pub input: Input,
     pub hidden: Hidden,
@@ -325,6 +337,12 @@ impl Guesser {
     pub fn new(input: &Input, hidden: Hidden) -> Self {
         let species = stats_species(mon(input, hidden.side, hidden.index));
         Guesser { input: input.clone(), hidden, species }
+    }
+
+    /// The next request's hidden Pokémon: the same one, as the attacker or as the target.
+    pub fn aim(&mut self, h: Hidden) {
+        assert_eq!((h.side, h.index), (self.hidden.side, self.hidden.index), "a Guesser is for one Pokemon");
+        self.hidden = h;
     }
 
     /// The stats of a spread on this Pokémon (hp atk def spa spd spe), or None for an unknown nature.
@@ -350,20 +368,31 @@ impl Guesser {
         }
     }
 
-    /// One computation under the current guess: the answer and the stats it read (track.rs).
+    /// One computation under the current guess: the answer and the stats it read (`eval_reads`).
     pub fn eval(&self, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
+        self.eval_reads(extra, req).map(|(o, reads)| (o, reads.mask))
+    }
+
+    /// One computation under the current guess: the answer and what it read (track.rs). The answer keeps its
+    /// `dealt_plan` only when nothing before the damage step read the guessed Pokémon's exact HP: its values before that
+    /// step are then the same for every HP the shown percentage allows, and the plan gives the values after it.
+    pub fn eval_reads(&self, extra: &[String], req: &Request) -> Result<(DamageOut, track::Reads), InputError> {
         let m = mon(&self.input, self.hidden.side, self.hidden.index);
         let guess = m.stats.clone().expect("a guess is set");
         track::begin(&guess);
         let out = damage::damage(&self.input, extra, req);
-        let mask = track::end();
-        Ok((out?, mask))
+        let reads = track::end();
+        let mut out = out?;
+        if reads.exact_hp {
+            out.dealt_plan = None;
+        }
+        Ok((out, reads))
     }
 
     /// Sets stats only (the guaranteed range's corners): the spread is a neutral one with no Stat Points, which
     /// nothing reads unless it reads the spread whole (recorded as ALL, which makes the range 'not computed').
     pub fn set_stats(&mut self, all: &[i32; 6]) {
-        let neutral = input::sym_of("Serious").unwrap_or(Sym::EMPTY);
+        let neutral = opt_sym!("Serious").unwrap_or(Sym::EMPTY);
         self.set(neutral, &[0; 6], all, None);
     }
 }
@@ -379,7 +408,7 @@ impl Guesser {
 /// that read the spread whole (Stance Change: `track::ALL`) is never reused. Lives only for one call (one pair of
 /// one decision): nothing is kept from one call or decision to the next.
 pub struct Memo {
-    entries: Vec<(u8, HashMap<MemoKey, (DamageOut, u8)>)>,
+    entries: Vec<(u8, HashMap<MemoKey, Rc<DamageOut>, FxBuild>)>,
     pub computed: usize,
     pub reused: usize,
 }
@@ -402,7 +431,7 @@ impl Memo {
     }
 
     /// g.eval(extra, req) for the guess set on `g`, computed or reused (see above).
-    pub fn eval(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(DamageOut, u8), InputError> {
+    pub fn eval(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(Rc<DamageOut>, u8), InputError> {
         let m = mon(&g.input, g.hidden.side, g.hidden.index);
         let s = m.stats.as_ref().expect("a guess is set");
         let five = [s.atk, s.def, s.spa, s.spd, s.spe];
@@ -410,20 +439,21 @@ impl Memo {
         for (mask, map) in &self.entries {
             if let Some(v) = map.get(&(masked5(*mask, &five), hp, maxhp)) {
                 self.reused += 1;
-                return Ok(v.clone());
+                return Ok((v.clone(), *mask));
             }
         }
         let (o, mask) = g.eval(extra, req)?;
+        let o = Rc::new(o);
         self.computed += 1;
         if mask & track::ALL == 0 {
             let key = (masked5(mask, &five), hp, maxhp);
             match self.entries.iter_mut().find(|(mk, _)| *mk == mask) {
                 Some((_, map)) => {
-                    map.insert(key, (o.clone(), mask));
+                    map.insert(key, o.clone());
                 }
                 None => {
-                    let mut map = HashMap::new();
-                    map.insert(key, (o.clone(), mask));
+                    let mut map = HashMap::default();
+                    map.insert(key, o.clone());
                     self.entries.push((mask, map));
                 }
             }
@@ -465,7 +495,7 @@ fn bits_to_stats(mask: u8) -> Vec<usize> {
 }
 
 struct Acc {
-    outs: Vec<DamageOut>,
+    outs: Vec<Rc<DamageOut>>,
     mask: u8,
 }
 
@@ -485,11 +515,11 @@ fn summarize(acc: &Acc, method: String) -> Result<Range, String> {
     let mut r = Range { kind: first.kind, lo: 0, hi: 0, crit_lo: 0, crit_hi: 0, dealt: None, type_mod: first.type_mod,
         accuracy: first.accuracy, method, evaluations: acc.outs.len() };
     if first.kind == Kind::Damage {
-        let all = |f: &dyn Fn(&DamageOut) -> &Vec<i64>| -> (i64, i64) {
+        let all = |f: &dyn Fn(&DamageOut) -> &Rolls| -> (i64, i64) {
             let mut lo = i64::MAX;
             let mut hi = i64::MIN;
             for o in &acc.outs {
-                for &v in f(o) {
+                for &v in f(o).iter() {
                     lo = lo.min(v);
                     hi = hi.max(v);
                 }
@@ -511,19 +541,19 @@ fn summarize(acc: &Acc, method: String) -> Result<Range, String> {
 /// the hidden Pokémon's exact HP (a base power from the user's or the target's HP), every legal max HP is tried
 /// with every HP its shown percentage allows, at each corner.
 pub fn range(input: &Input, extra: &[String], req: &Request, h: Hidden) -> Result<Range, String> {
-    range_with(input, extra, req, h, &mut Memo::new())
+    range_with(&mut Guesser::new(input, h), extra, req, &mut Memo::new())
 }
 
-/// `range` with the call's Memo (pair_json shares one between the range and the bucket values).
-pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, memo: &mut Memo) -> Result<Range, String> {
-    if let Some(c) = guess_blocker(input, &h) {
+/// `range` with the call's Guesser and Memo (the range and the bucket values of one pair share them).
+pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut Memo) -> Result<Range, String> {
+    let h = g.hidden;
+    if let Some(c) = guess_blocker(&g.input, &h) {
         return Err(c.to_string());
     }
-    let mut g = Guesser::new(input, h);
     let base = dex::species_data(g.species).ok_or(CAUSE_NO_SPECIES)?.base;
     let ext: Vec<(i32, i32)> = (0..6).map(|i| legal_extremes(base[i], i)).collect();
     let lows: [i32; 6] = [ext[0].0, ext[1].0, ext[2].0, ext[3].0, ext[4].0, ext[5].0];
-    let hm = mon(input, h.side, h.index);
+    let hm = mon(&g.input, h.side, h.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let hp_cause = if h.role == Role::Attacker { crate::handlers::moves::CAUSE_ATTACKER_HP } else { crate::handlers::moves::CAUSE_TARGET_HP };
     let mut hp_pairs: Vec<Option<(i64, i64)>> = vec![None];
@@ -571,9 +601,9 @@ pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, mem
                 if let Some((_, m)) = hp {
                     s2[0] = *m as i32;
                 }
-                let neutral = input::sym_of("Serious").unwrap_or(Sym::EMPTY);
+                let neutral = opt_sym!("Serious").unwrap_or(Sym::EMPTY);
                 g.set(neutral, &[0; 6], &s2, *hp);
-                let (o, m) = memo.eval(&g, extra, req).map_err(|e| e.to_string())?;
+                let (o, m) = memo.eval(g, extra, req).map_err(|e| e.to_string())?;
                 if hp_pairs.len() == 1 && hp_pairs[0].is_none() && o.not_computed.as_deref() == Some(hp_cause) {
                     // the exact HP is needed: every legal max HP, every HP the shown percentage allows
                     let mut pairs = Vec::new();
@@ -607,32 +637,31 @@ pub fn range_with(input: &Input, extra: &[String], req: &Request, h: Hidden, mem
 // Bucket values
 
 pub struct BucketValues {
-    pub out: DamageOut,
+    pub out: Rc<DamageOut>,
     pub stats: [i32; 6],
     /// for a hidden target: (hp, dealt, crit dealt) at every HP its shown percentage allows with this spread
-    pub band: Vec<(i64, Vec<i64>, Vec<i64>)>,
+    pub band: Vec<(i64, Rolls, Rolls)>,
 }
 
 /// Each listed bucket's representative under the batch (or every bucket when `which` is empty).
 pub fn bucket_values(input: &Input, extra: &[String], req: &Request, h: Hidden, row: &str, which: &[usize],
     with_band: bool) -> Result<Vec<Result<BucketValues, String>>, String> {
-    bucket_values_with(input, extra, req, h, row, which, with_band, &mut Memo::new())
+    bucket_values_with(&mut Guesser::new(input, h), extra, req, row, which, with_band, &mut Memo::new())
 }
 
-/// `bucket_values` with the call's Memo.
-#[allow(clippy::too_many_arguments)]
-pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hidden, row: &str, which: &[usize],
-    with_band: bool, memo: &mut Memo) -> Result<Vec<Result<BucketValues, String>>, String> {
-    if let Some(c) = guess_blocker(input, &h) {
+/// `bucket_values` with the call's Guesser and Memo.
+pub fn bucket_values_with(g: &mut Guesser, extra: &[String], req: &Request, row: &str, which: &[usize], with_band: bool,
+    memo: &mut Memo) -> Result<Vec<Result<BucketValues, String>>, String> {
+    let h = g.hidden;
+    if let Some(c) = guess_blocker(&g.input, &h) {
         return Err(c.to_string());
     }
     let t = table()?;
     let buckets = t.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
-    let mut g = Guesser::new(input, h);
     let all: Vec<usize> = if which.is_empty() { (0..buckets.len()).collect() } else { which.to_vec() };
-    let hm = mon(input, h.side, h.index);
+    let hm = mon(&g.input, h.side, h.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
-    let mut res = Vec::new();
+    let mut res = Vec::with_capacity(all.len());
     for b in all {
         let bucket = buckets.get(b).ok_or_else(|| format!("row {row} has no bucket {b}"))?;
         let rep = &bucket.members[bucket.rep];
@@ -644,14 +673,23 @@ pub fn bucket_values_with(input: &Input, extra: &[String], req: &Request, h: Hid
             }
         };
         g.set(rep.nature, &rep.sp, &stats, None);
-        let out = memo.eval(&g, extra, req).map_err(|e| e.to_string())?.0;
+        let out = memo.eval(g, extra, req).map_err(|e| e.to_string())?.0;
         let mut bandv = Vec::new();
         if with_band && h.role == Role::Target && out.kind == Kind::Damage {
-            for hp in band(stats[0] as i64, pct, mark) {
+            let hps = band(stats[0] as i64, pct, mark);
+            bandv.reserve_exact(hps.clone().count());
+            for hp in hps {
+                if let Some(plan) = &out.dealt_plan {
+                    match plan.dealt(&out.rolls, &out.crit_rolls, hp, Some(stats[0] as i64)) {
+                        Ok((dealt, crit_dealt)) => bandv.push((hp, dealt, crit_dealt)),
+                        Err(c) => return Ok(vec![Err(c)]),
+                    }
+                    continue;
+                }
                 g.set(rep.nature, &rep.sp, &stats, Some((hp, stats[0] as i64)));
-                let o = memo.eval(&g, extra, req).map_err(|e| e.to_string())?.0;
-                if let Some(c) = o.not_computed {
-                    return Ok(vec![Err(c)]);
+                let o = memo.eval(g, extra, req).map_err(|e| e.to_string())?.0;
+                if let Some(c) = &o.not_computed {
+                    return Ok(vec![Err(c.clone())]);
                 }
                 bandv.push((hp, o.dealt, o.crit_dealt));
             }
@@ -676,7 +714,7 @@ pub enum Observation {
 pub struct NarrowOut {
     /// per bucket of `remaining`: kept (some member is consistent or not computed)
     pub kept: Vec<bool>,
-    /// computations made (distinct cases after the read-tracking keys)
+    /// distinct cases after the read-tracking keys (some of them one computation: `Shared`)
     pub evaluations: usize,
     pub members_checked: usize,
     /// members kept only because a computation for them was 'not computed'
@@ -690,6 +728,83 @@ fn agrees(obs: Observation, plain: &[i64], crit: &[i64], h: i64, m: i64) -> bool
         Observation::Shown { after, crit: c, .. } => {
             (if c { crit } else { plain }).iter().any(|&v| v >= 0 && v <= h && shown(h - v, m) == after)
         }
+    }
+}
+
+/// One case's values after the damage step (without and with a critical hit), or None when it is 'not computed'. A move
+/// that deals no damage has none: an observed hit contradicts it.
+type Dealt = Option<Rc<(Rolls, Rolls)>>;
+
+/// The computations of one `narrow_hit` that stand for more than one case: the values before the damage step do not
+/// depend on the hidden Pokémon's HP or max HP when nothing before that step read them (`track::Reads::exact_hp`; the
+/// observed percentage is one for every case of the call), so the members that agree on every stat the computation
+/// read share it, and only the damage step runs for each HP.
+///
+/// `find` also gives the read mask a computation of its own would have recorded (narrow_hit's keys, so its count of
+/// `evaluations`, stay the same). The computation takes the same path, so it reads the same stats of the hidden
+/// Pokémon. The mask can only differ through another Pokémon that has the guess's five stats and is taken for it
+/// (track.rs), so nothing is shared to or from a guess whose five stats another Pokémon of the input has, nor from a
+/// computation that gave a Pokémon stats the input does not hold (`track::Reads::derived`).
+struct Shared {
+    role: Role,
+    others: Vec<[i32; 5]>,
+    cases: Vec<(u8, HashMap<[i32; 5], DamageOut, FxBuild>)>,
+}
+
+impl Shared {
+    fn new(input: &Input, h: &Hidden) -> Self {
+        let mut others = Vec::new();
+        for s in 0..2 {
+            for (k, m) in battle::side(input, s).mons.iter().enumerate() {
+                if let (false, Some(st)) = ((s, k) == (h.side, h.index), &m.stats) {
+                    others.push([st.atk, st.def, st.spa, st.spd, st.spe]);
+                }
+            }
+        }
+        Shared { role: h.role, others, cases: Vec::new() }
+    }
+
+    fn put(&mut self, five: &[i32; 5], o: DamageOut, reads: track::Reads) {
+        // a 'not computed' answer may come from the damage step, which reads the HP
+        let whole = reads.mask & track::ALL != 0 || reads.exact_hp || reads.derived;
+        if whole || o.not_computed.is_some() || self.others.contains(five) {
+            return;
+        }
+        let key = masked5(reads.mask, five);
+        match self.cases.iter_mut().find(|(mk, _)| *mk == reads.mask) {
+            Some((_, map)) => {
+                map.insert(key, o);
+            }
+            None => self.cases.push((reads.mask, HashMap::from_iter([(key, o)]))),
+        }
+    }
+
+    /// The values after the damage step for a guess at `hp` of `maxhp`, and the read mask, when a computation already
+    /// made stands for it.
+    fn find(&self, five: &[i32; 5], hp: i64, maxhp: i64) -> Option<(Dealt, u8)> {
+        let (mask, o) = self.cases.iter().find_map(|(mask, map)| map.get(&masked5(*mask, five)).map(|o| (*mask, o)))?;
+        if self.others.contains(five) {
+            return None;
+        }
+        let v = match (self.role, &o.dealt_plan) {
+            // the hidden Pokémon is hit: the damage step at its HP
+            (Role::Target, Some(plan)) => plan.dealt(&o.rolls, &o.crit_rolls, hp, Some(maxhp)).ok().map(Rc::new),
+            // it attacks (the target's HP is the same in every case), or deals no damage
+            _ => dealt_of(o),
+        };
+        Some((v, mask))
+    }
+}
+
+fn dealt_of(o: &DamageOut) -> Dealt {
+    if o.not_computed.is_some() {
+        None
+    } else if o.kind != Kind::Damage {
+        Some(Rc::new((Rolls::NONE, Rolls::NONE))) // no damage: contradicted by an observed hit
+    } else if o.dealt.is_empty() {
+        None // no values after the damage step: nothing to compare
+    } else {
+        Some(Rc::new((o.dealt, o.crit_dealt)))
     }
 }
 
@@ -715,9 +830,10 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
         Observation::Exact { .. } => (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark)),
     };
     let mut g = Guesser::new(input, h);
-    // per read mask: (masked stats, max HP, HP) -> Some((values, crit values)) or None (not computed)
+    // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
-    let mut cache: Vec<(u8, HashMap<Key, Option<(Vec<i64>, Vec<i64>)>>)> = Vec::new();
+    let mut cache: Vec<(u8, HashMap<Key, Dealt, FxBuild>)> = Vec::new();
+    let mut shared = Shared::new(input, &h);
     let mut evaluations = 0;
     let mut members_checked = 0;
     let mut nc_members = 0;
@@ -751,7 +867,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
             let mut consistent = false;
             let mut nc = false;
             for hp in band(maxhp, pct, mark) {
-                let mut values: Option<Option<(Vec<i64>, Vec<i64>)>> = None;
+                let mut values: Option<Dealt> = None;
                 for (mask, map) in &cache {
                     if let Some(v) = map.get(&(masked(*mask), maxhp, hp)) {
                         values = Some(v.clone());
@@ -761,17 +877,16 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                 let values = match values {
                     Some(v) => v,
                     None => {
-                        g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
-                        let (o, mask) = g.eval(extra, req).map_err(|e| e.to_string())?;
                         evaluations += 1;
-                        let v = if o.not_computed.is_some() {
-                            None
-                        } else if o.kind != Kind::Damage {
-                            Some((Vec::new(), Vec::new())) // no damage: contradicted by an observed hit
-                        } else if o.dealt.is_empty() {
-                            None // no values after the damage step: nothing to compare
-                        } else {
-                            Some((o.dealt.clone(), o.crit_dealt.clone()))
+                        let (v, mask) = match shared.find(&five, hp, maxhp) {
+                            Some(x) => x,
+                            None => {
+                                g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
+                                let (o, reads) = g.eval_reads(extra, req).map_err(|e| e.to_string())?;
+                                let v = dealt_of(&o);
+                                shared.put(&five, o, reads);
+                                (v, reads.mask)
+                            }
                         };
                         let key = (masked(mask), maxhp, hp);
                         match cache.iter_mut().find(|(mk, _)| *mk == mask) {
@@ -779,7 +894,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                                 map.insert(key, v.clone());
                             }
                             None => {
-                                let mut map = HashMap::new();
+                                let mut map = HashMap::default();
                                 map.insert(key, v.clone());
                                 cache.push((mask, map));
                             }
@@ -792,8 +907,8 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                         nc = true;
                         break;
                     }
-                    Some((plain, critv)) => {
-                        if agrees(obs, &plain, &critv, hp, maxhp) {
+                    Some(v) => {
+                        if agrees(obs, &v.0, &v.1, hp, maxhp) {
                             consistent = true;
                             break;
                         }
@@ -832,10 +947,10 @@ pub fn out_json(o: &DamageOut) -> Value {
     let lists = o.kind == Kind::Damage;
     json!({
         "kind": o.kind.as_str(),
-        "rolls": if lists { json!(o.rolls) } else { Value::Null },
-        "critRolls": if lists { json!(o.crit_rolls) } else { Value::Null },
-        "dealt": if lists && !o.dealt.is_empty() { json!(o.dealt) } else { Value::Null },
-        "critDealt": if lists && !o.crit_dealt.is_empty() { json!(o.crit_dealt) } else { Value::Null },
+        "rolls": if lists { json!(o.rolls[..]) } else { Value::Null },
+        "critRolls": if lists { json!(o.crit_rolls[..]) } else { Value::Null },
+        "dealt": if lists && !o.dealt.is_empty() { json!(o.dealt[..]) } else { Value::Null },
+        "critDealt": if lists && !o.crit_dealt.is_empty() { json!(o.crit_dealt[..]) } else { Value::Null },
         "typeMod": o.type_mod,
         "accuracy": acc_json(&o.accuracy),
         "notComputed": false,
@@ -876,19 +991,20 @@ pub fn pair_json(input: &Input, extra: &[String], req: &Request, row: Option<&st
         out["notComputed"] = json!({"cause": c});
     }
     let mut memo = Memo::new();
+    let mut g = Guesser::new(input, h);
     if with_range {
-        out["range"] = range_json(&range_with(input, extra, req, h, &mut memo));
+        out["range"] = range_json(&range_with(&mut g, extra, req, &mut memo));
     }
     if let Some(row) = row {
-        out["buckets"] = match bucket_values_with(input, extra, req, h, row, which, with_band, &mut memo) {
+        out["buckets"] = match bucket_values_with(&mut g, extra, req, row, which, with_band, &mut memo) {
             Err(c) => json!({"notComputed": {"cause": c}}),
             Ok(v) => Value::Array(v.iter().map(|x| match x {
                 Err(c) => json!({"values": {"notComputed": {"cause": c}}}),
                 Ok(bv) => {
                     let mut o = json!({"stats": bv.stats, "values": out_json(&bv.out)});
                     if !bv.band.is_empty() {
-                        o["band"] = Value::Array(bv.band.iter().map(|(hp, d, cd)| json!({"hp": hp, "dealt": d,
-                            "critDealt": cd})).collect());
+                        o["band"] = Value::Array(bv.band.iter().map(|(hp, d, cd)| json!({"hp": hp, "dealt": d[..],
+                            "critDealt": cd[..]})).collect());
                     }
                     o
                 }
@@ -971,56 +1087,151 @@ pub fn spread_stats_text(species: &str, nature: &str, sp: &[i32]) -> Option<Vec<
 
 /// The speed answer (crate::speed::speeds) of the input with the Pokémon at sheet `index` of side `side` (0 = p1)
 /// given each guess's stats (hp atk def spa spd spe; only atk..spe are set, as engine/src/calc/speedsource.js
-/// withGuess sets them), in order: the same answers as one call per guess on the input with that guess set. The
-/// input is decoded once; a guess that agrees with an earlier one on every stat the earlier computation read
-/// (track.rs's rule; Speed alone for the speed code) reuses its answer within this call. Nothing is kept after it.
-pub fn speeds_guesses(input: &Input, extra: &[String], side: usize, index: usize, guesses: &[[i32; 6]])
-    -> Result<Vec<Value>, InputError> {
-    let mut state = input.clone();
+/// withGuess sets them), in order, as the JSON text of their list: the same answers as one call per guess on the
+/// input with that guess set. The input is decoded once; a guess that agrees with an earlier one on every stat the
+/// earlier computation read (track.rs's rule; Speed alone for the speed code) reuses its answer within this call.
+/// Nothing is kept after it.
+pub fn speeds_guesses(mut state: Input, extra: &[String], side: usize, index: usize, guesses: &[[i32; 6]])
+    -> Result<String, InputError> {
     let n = battle::side(&state, side).mons.len();
     if side > 1 || index >= n {
         return Err(InputError(format!("speeds_guesses: no Pokemon {index} on side {side}")));
     }
-    let mut memo: Vec<(u8, HashMap<[i32; 5], Value>)> = Vec::new();
-    let mut out = Vec::with_capacity(guesses.len());
-    'guess: for g in guesses {
+    let mut out = String::from("[");
+    if guesses.is_empty() {
+        out.push(']');
+        return Ok(out);
+    }
+    let priority = crate::speed::priority_text(&state, extra)?;
+    // per read mask: the masked stats -> where in `out` their answer is
+    let mut memo: Vec<(u8, HashMap<[i32; 5], std::ops::Range<usize>, FxBuild>)> = Vec::new();
+    for (i, g) in guesses.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
         let five = [g[1], g[2], g[3], g[4], g[5]];
-        for (mask, map) in &memo {
-            if let Some(v) = map.get(&masked5(*mask, &five)) {
-                out.push(v.clone());
-                continue 'guess;
-            }
+        if let Some(at) = memo.iter().find_map(|(mask, map)| map.get(&masked5(*mask, &five))) {
+            out.extend_from_within(at.clone());
+            continue;
         }
         let st = stats_of(g);
         mon_mut(&mut state, side, index).stats = Some(st.clone());
+        let start = out.len();
         track::begin(&st);
-        let r = crate::speed::speeds(&state, extra);
-        let mask = track::end();
-        let v = r?;
+        let r = crate::speed::speeds_text(&state, extra, &priority, &mut out);
+        let mask = track::end().mask;
+        r?;
         if mask & track::ALL == 0 {
-            let key = masked5(mask, &five);
+            let entry = (masked5(mask, &five), start..out.len());
             match memo.iter_mut().find(|(mk, _)| *mk == mask) {
                 Some((_, map)) => {
-                    map.insert(key, v.clone());
+                    map.insert(entry.0, entry.1);
                 }
-                None => {
-                    let mut map = HashMap::new();
-                    map.insert(key, v.clone());
-                    memo.push((mask, map));
-                }
+                None => memo.push((mask, HashMap::from_iter([entry]))),
             }
         }
-        out.push(v);
     }
+    out.push(']');
     Ok(out)
 }
 
 pub fn speeds_guesses_packed(input: &[i32], extra: &[String], side: usize, index: usize, flat: &[i32])
-    -> Result<Value, InputError> {
+    -> Result<String, InputError> {
     if flat.len() % 6 != 0 {
         return Err(InputError(format!("speeds_guesses: {} stats, not a multiple of 6", flat.len())));
     }
     let state = input::decode(input, extra)?;
     let guesses: Vec<[i32; 6]> = flat.chunks(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
-    Ok(Value::Array(speeds_guesses(&state, extra, side, index, &guesses)?))
+    speeds_guesses(state, extra, side, index, &guesses)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Narrowing by the order two moves ran in, in one call
+
+/// Two move actions of equal order and priority seen to run one after the other. A slot is (side, position).
+pub struct SeenOrder<'a> {
+    pub hidden_slot: (usize, usize),
+    pub hidden_move: &'a str,
+    /// the hidden Pokémon's sheet index (a member's stats are set there)
+    pub hidden_index: usize,
+    pub my_slot: (usize, usize),
+    pub my_move: &'a str,
+    pub hidden_first: bool,
+}
+
+/// Which remaining buckets keep a member consistent with an observed order: the walk of engine/src/calc/narrow.js
+/// observeOrder with engine/src/calc/speedsource.js orderKeys as its speed source. Buckets in order, each one's members
+/// in order until one is consistent; each distinct Speed is asked once. A member is consistent when the Pokémon that
+/// moved first has an action speed at least the other's, and always when orderKeys' answer is 'not computed': a slot
+/// without a Speed answer, or a queued move without a priority there. `lens`: how many members each bucket of the row
+/// has; `flat`: their stats (hp atk def spa spd spe) one after the other. Returns the number of distinct Speeds asked
+/// and one answer per remaining bucket; the errors are `speeds_guesses`'.
+pub fn narrow_order(mut state: Input, extra: &[String], seen: &SeenOrder, lens: &[u32], flat: &[i32], remaining: &[u32])
+    -> Result<(u32, Vec<bool>), InputError> {
+    if flat.len() % 6 != 0 {
+        return Err(InputError(format!("speeds_guesses: {} stats, not a multiple of 6", flat.len())));
+    }
+    let mut members: Vec<&[i32]> = Vec::with_capacity(lens.len());
+    let mut rest = flat;
+    for &n in lens {
+        let (bucket, after) = rest.split_at_checked(n as usize * 6)
+            .ok_or_else(|| InputError("narrow_order: fewer members than the buckets' lengths".to_string()))?;
+        members.push(bucket);
+        rest = after;
+    }
+    let (side, index) = (seen.hidden_slot.0, seen.hidden_index);
+    if side > 1 || index >= battle::side(&state, side).mons.len() {
+        return Err(InputError(format!("speeds_guesses: no Pokemon {index} on side {side}")));
+    }
+    // no move priority reads a stat (`speed::speeds_text`), so whether there is one is asked once for every guess
+    let known = queued_priority_known(&state, extra, seen.hidden_slot, seen.hidden_move)?
+        && queued_priority_known(&state, extra, seen.my_slot, seen.my_move)?;
+    let mut asked: Vec<(i32, bool)> = Vec::new(); // Speed -> consistent
+    let mut kept = Vec::with_capacity(remaining.len());
+    for &b in remaining {
+        let bucket = members.get(b as usize).ok_or_else(|| InputError(format!("narrow_order: no bucket {b}")))?;
+        let mut keep = false;
+        for g in bucket.chunks_exact(6) {
+            keep = match asked.iter().find(|(spe, _)| *spe == g[5]) {
+                Some(&(_, ok)) => ok,
+                None => {
+                    let st = stats_of(&[g[0], g[1], g[2], g[3], g[4], g[5]]);
+                    mon_mut(&mut state, side, index).stats = Some(st.clone());
+                    track::begin(&st);
+                    let slots = crate::speed::slot_speeds(&state, extra);
+                    track::end();
+                    let slots = slots?;
+                    let action_speed = |slot: (usize, usize)| {
+                        slots.iter().find(|x| (x.side, x.pos) == slot).and_then(|x| x.speed.as_ref().ok()).map(|&(_, a)| a)
+                    };
+                    let ok = match (action_speed(seen.hidden_slot), action_speed(seen.my_slot)) {
+                        (Some(hidden), Some(mine)) if known => if seen.hidden_first { hidden >= mine } else { mine >= hidden },
+                        _ => true, // not computed: never ruled out
+                    };
+                    asked.push((g[5], ok));
+                    ok
+                }
+            };
+            if keep {
+                break;
+            }
+        }
+        kept.push(keep);
+    }
+    Ok((asked.len() as u32, kept))
+}
+
+pub fn narrow_order_packed(input: &[i32], extra: &[String], seen: &SeenOrder, lens: &[u32], flat: &[i32], remaining: &[u32])
+    -> Result<(u32, Vec<bool>), InputError> {
+    narrow_order(input::decode(input, extra)?, extra, seen, lens, flat, remaining)
+}
+
+/// Whether `speed::speeds` gives the slot's queued move a priority: the slot has an active Pokémon that is not possibly
+/// disguised, every move of it has a priority, and the queued one is among them.
+fn queued_priority_known(state: &Input, extra: &[String], slot: (usize, usize), queued: &str) -> Result<bool, InputError> {
+    let slots = crate::speed::slot_speeds(state, extra)?;
+    let Some(x) = slots.iter().find(|x| (x.side, x.pos) == slot && !x.illusion) else { return Ok(false) };
+    let m = mon(state, x.side, x.index);
+    let mut moves = m.moves.iter().filter(|mv| !mv.is_empty());
+    Ok(moves.clone().all(|&mv| crate::speed::priority(state, m, mv).is_ok()) && moves.any(|mv| mv.text(extra) == queued))
 }

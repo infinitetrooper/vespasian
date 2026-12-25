@@ -103,6 +103,73 @@ pub fn blocking_cause(kind: RowKind, id: Sym) -> Option<String> {
     }
 }
 
+/// Per dictionary code, one bit per row kind: `blocking_cause` gives a cause (bits 0-3), `is_speed_only` (bits 4-7);
+/// and `move_reads_speed_ref` (bit 8). Fixed data of the build, worked out once per process from those definitions
+/// themselves (calc/core/tests/rows.rs compares every code), so the usual case (nothing blocks) builds no text.
+fn flags(id: Sym) -> u16 {
+    use std::sync::OnceLock;
+    static FLAGS: OnceLock<Vec<u16>> = OnceLock::new();
+    if id.0 <= 0 {
+        return 0;
+    }
+    let t = FLAGS.get_or_init(|| {
+        let of = |code: usize| -> u16 {
+            let id = Sym(code as i32);
+            let mut f = 0;
+            for kind in KINDS {
+                f |= (blocking_cause(kind, id).is_some() as u16) << kind as u16;
+                f |= (is_speed_only(kind, id) as u16) << (SPEED_ONLY + kind as u16);
+            }
+            f | (move_reads_speed_ref(id) as u16) << READS_SPEED
+        };
+        (0..=crate::input::DICT.len()).map(of).collect()
+    });
+    t[id.0 as usize]
+}
+
+const KINDS: [RowKind; 4] = [RowKind::Condition, RowKind::Item, RowKind::Ability, RowKind::Move];
+const SPEED_ONLY: u16 = 4;
+const READS_SPEED: u16 = 8;
+
+/// The kinds of `id`'s rows that block a computation (bits 0-3): those with a blocking cause, without the rows about
+/// speed only when speed cannot matter.
+fn blocking_kinds(id: Sym, speed_matters: bool) -> u16 {
+    let f = flags(id);
+    f & 0xf & if speed_matters { 0xf } else { !(f >> SPEED_ONLY) }
+}
+
+/// Whether the row `kind:id` blocks a computation (`blocking_cause` gives its cause), a row about speed only
+/// (`is_speed_only`) only when `speed_matters`.
+pub fn may_block(kind: RowKind, id: Sym, speed_matters: bool) -> bool {
+    blocking_kinds(id, speed_matters) & 1 << kind as u16 != 0
+}
+
+/// `may_block` for a row of any kind with this id (see `condition_blocking_cause`).
+pub fn may_block_condition(id: Sym, speed_matters: bool) -> bool {
+    blocking_kinds(id, speed_matters) != 0
+}
+
+/// Whether the move's own port reads speed (Gyro Ball, Electro Ball and the like read getStat('spe')), so rows
+/// about speed only can change its damage.
+pub fn move_reads_speed(move_id: Sym) -> bool {
+    flags(move_id) & 1 << READS_SPEED != 0
+}
+
+/// The definition of `move_reads_speed`: the registry's reads of the move.
+pub fn move_reads_speed_ref(move_id: Sym) -> bool {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| {
+        crate::handlers::registry()
+            .iter()
+            .filter(|p| p.kind == "move" && p.reads.iter().any(|r| r.ends_with(".spe") || r.contains("speed")))
+            .map(|p| p.id)
+            .collect()
+    })
+    .contains(move_id.text(&[]))
+}
+
 /// For a condition id (a status, volatile, weather, terrain, pseudo-weather, side condition or species
 /// condition): the blocking cause of every row with that id, of any kind. Showdown resolves such an id to
 /// data/conditions.ts, else to the move, ability or item whose embedded condition it is; the calculator checks

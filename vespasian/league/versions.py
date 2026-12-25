@@ -48,12 +48,9 @@ def optim_path(path) -> Path:
 
 
 def _git_commit() -> str | None:
-    try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=model_api.ROOT, capture_output=True, text=True,
-                             timeout=10)
-        return out.stdout.strip() or None
-    except (OSError, subprocess.SubprocessError):
-        return None
+    from vespasian.ops import pin
+
+    return pin.commit(model_api.ROOT)
 
 
 def _software() -> dict:
@@ -132,6 +129,8 @@ def check_meta(meta: dict, name: str) -> None:
 
 
 def load_version(path):
+    from vespasian.selfplay import gpufault
+
     path = Path(path)
     raw = _raw(path)
     meta = raw["meta"]
@@ -140,6 +139,7 @@ def load_version(path):
     model = model_api.build(meta["model_config"], seed=0)
     model.load_state_dict(raw["weights"])
     model.eval()
+    gpufault.mark(model)             # still on the CPU: what a check of it on the GPU compares with
     return model, meta
 
 

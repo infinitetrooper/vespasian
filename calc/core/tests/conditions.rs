@@ -49,3 +49,33 @@ fn tied_handlers_are_tried_in_every_order() {
     let differ = run_numeric(&[(side, 1i64), (side, 2i64)], 100, |h, v, _| Ret::Value(if *h == 1 { v + 1 } else { v * 2 }));
     assert!(differ.is_err());
 }
+
+/// Handlers that only chain modifiers, worked out once (`Chained`), give every value what running them on it gives, a tie
+/// whose orders differ included.
+#[test]
+fn chained_modifiers_are_the_event_run_on_each_value() {
+    use vespasian_calc::events::{handler_orders, Chained};
+    let tied = Key::new(0, true, 7);
+    let sets: [&[(Key, f64)]; 6] = [
+        &[],
+        &[(tied, 1.5)],
+        &[(Key::new(5, false, 5), 1.3), (tied, 0.5)],
+        &[(tied, 1.3), (tied, 0.75)],
+        &[(tied, 2732.0 / 4096.0), (tied, 4915.0 / 4096.0), (tied, 4915.0 / 4096.0)],
+        &[(tied, 1.2), (tied, 1.1), (tied, 0.33), (Key::new(-1, true, 7), 0.9)],
+    ];
+    let mut differ = 0;
+    for set in sets {
+        let all = if set.is_empty() { Vec::new() } else { handler_orders(set).unwrap() };
+        let chained = Chained::new(set, &all, |m, c| c.chain_f(*m, 1.0));
+        for value in (0..3000).chain([65535, 1 << 20]) {
+            let want = run_numeric(set, value, |m, _, c| {
+                c.chain_f(*m, 1.0);
+                Ret::Same
+            });
+            differ += want.is_err() as i32;
+            assert_eq!(chained.apply(value), want, "{value} by {set:?}");
+        }
+    }
+    assert!(differ > 0, "no tie gave different values");
+}

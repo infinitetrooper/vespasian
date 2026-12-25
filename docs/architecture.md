@@ -189,7 +189,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
   - Random bot: uniform over the legal list.
   - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
 - **Strength rating [C23]:** an Elo-style number per version, from gate games plus 1,000 games against each of 3 fixed reference versions at every promotion (V0, V5 and V15: the build's choice, listed for the user). All versions are fitted together and refreshed at each promotion, so they share one scale. The rating is shown in `status`, the weekly report and the plateau summary. This is the progress measure once both bots are beaten nearly every game.
-- **Learning rate (user decision 2026-12-22, replaces C21's step-down):** the KL-adaptive rule is the only thing that changes it, once per update. Failed checks change neither the learning rate nor the exploration bonus. A resume continues from the adapted rate; a rollback restores the rate saved with the best version.
+- **Learning rate (user decision 2026-12-22, replaces C21's step-down):** the KL-adaptive rule is the only thing that changes it, once per update. Failed checks change neither the learning rate nor the exploration bonus. A resume continues from the adapted rate; a rollback restores the rate saved with the best version. The first update after either may lower the rate but not raise it: its KL reads low, because no sample in its batch was played by older weights.
 - **Rollback [C22]:** if the learner scores below 45% against the current best at two checks in a row, the best version (weights and optimiser state) is reloaded and training continues from it. These still count as failed checks.
 - **Stop [A9]:** 12 failed checks in a row. The run halts cleanly, deletes nothing and can be resumed. A promotion resets the count. There is no time limit; a weekly progress report is written.
 
@@ -202,16 +202,18 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Open question for the user.** The plan's check 4.5 (at least 99% of 100,000 generated teams distinct; teammates go together more often than chance) was written for the old stats-based sampler. C15 replaced that sampler and C18 did not rewrite the check. With 30% of teams drawn from 100 fixed archetype teams it can't pass as written unless spreads count as a difference, and Showdown's random generator doesn't use teammate data. The build may not loosen a check, so it will stop in Phase 4 and ask unless the user answers first. The options are in [implementation-plan.md](implementation-plan.md), Phase 4.
 
 ### 12. Operations
-- **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes.
+- **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes. GPU work that macOS drops in the move chooser is computed again without a restart (`vespasian/selfplay/gpufault.py`).
 - **Disk [A13]:** every promoted version, the last 3 rolling checkpoints, the best version's optimiser state, all results and metrics, and a sample of game logs are kept; failed snapshots are deleted. The run pauses cleanly at 50 GB of project disk use, or if the Mac's free disk falls under 10 GB.
 - **Monitoring:** a one-screen `status` command shows the current version and rating, the last gate result, counts, throughput, the weekly report and any alert.
 - **Sleep, alerts, backup [A12, C26]:** nothing is built. The user keeps the Mac awake and charging; stops and alerts are files shown in `status`; there is no backup.
 
-### 13. Showdown bot, with a one-command local mode [user decision 2026-12-15; replaces the A15 test page]
-- A bot client that plays on a Showdown server as an ordinary user, over Showdown's own protocol. It uses the same encoder, facts and single forward pass as training, with trimmed sampling and a "top choice only" switch **[C4]**.
-- **Local mode:** one command starts the pinned Showdown server (this Mac only), its browser client and the bot with the latest promoted version (any version by flag). You open the browser, pick a name, use Showdown's team builder and challenge the bot. Each turn the bot posts "I think I win X%" in the battle chat. Its odds for its own options go only to the game's log.
-- Accepts **any legal team** (Showdown's validator decides). At team preview the bot posts a warning listing anything outside the training pool or rarely or never seen in training. Facts that can't be computed are 'not computed'.
-- **Live mode:** the same client on the real Showdown server with the bot account you register, for the ladder at the end and for each release. It is started only by you, and the password is never stored. The build never connects to the real server.
+### 13. Showdown bot [user decisions 2026-12-15 and 2026-12-24; replaces the A15 test page]
+- A bot client that plays on Pokémon Showdown as an ordinary user, over Showdown's own protocol (`showdown-live/`). It uses the same encoder, facts and single forward pass as training, with trimmed sampling and a "top choice only" switch **[C4]**.
+- **One way to play it:** `python showdown-live start` logs the bot's registered account in on the real server. It plays rated games and takes challenges, one game or set at a time, with one team. It is started only by you. The password is read from a `.env` file git ignores. There is no local mode: a local server, a login stub and a scripted opponent exist as test tools only, and no test or build step connects to the real server.
+- **Two processes:** Python holds the model on the CPU; a Node client holds the connection. When the connection is lost the client ends, and a new one is started after a pause and takes up the open game. Both run at low priority, so a training run beside them goes first.
+- An opponent's team can be **any legal team**. At team preview the bot can warn about anything outside the training pool or rarely or never seen in training, and post "I think I win X%" each turn (both off unless asked for). Its odds for its own options go only to the game's log. Facts that can't be computed are 'not computed'.
+- **Results** are kept per model, rated games (`ladder.jsonl`) apart from challenges, and open team sheets apart from closed.
+- **Any version, or a model file:** the bot plays the training run's best version, another one by number, or one safetensors file written by `vespasian/league/export.py`. It only reads the run's folder, and always runs the project folder's code.
 
 ## Key architectural decisions
 
@@ -257,7 +259,7 @@ The phases, their checks and their pass marks are in [implementation-plan.md](im
 | 5 | Full model and PPO; second learning proof; 3-hour full-pool check; K fixed |
 | 6 | League, gate, yardsticks, rating, plateau, rollback |
 | 7 | Around-the-clock robustness |
-| 8 | Showdown bot, with a one-command local mode |
+| 8 | Showdown bot |
 | 9 | 8-hour soak test and launch readiness |
 
 The build ends with a verified, ready-to-launch configuration. Every model trained during the build is deleted; the final run starts from random weights on the full 100-Pokémon pool, and launching it is the user's step **[C19, C25]**.

@@ -16,7 +16,8 @@ How it behaves (docs/verification/phase-7.md, reading 3):
 Every event is kept in .events and appended to run_dir/supervisor.jsonl.
 
 The command line (`python -m vespasian.ops.supervisor RUN_DIR`) is added by the run step, which also binds the
-alert callable to the run's alert folder.
+alert callable to the run's alert folder. For a pinned run (ops/pin.py) it goes on as the supervisor of the run's own
+copy of the code, wherever it was started from, so every restart runs the launched commit.
 """
 from __future__ import annotations
 
@@ -177,7 +178,7 @@ def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Superv
     project folder, in the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a).
     run_args: verify's run limits (--witness, --save-before-gate DIR, ...), passed to every run it starts (the Phase 9
     soak); the final run passes none."""
-    from vespasian.ops import alerts
+    from vespasian.ops import alerts, pin
 
     rd = Path(run_dir)
 
@@ -185,7 +186,10 @@ def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Superv
         return alerts.write_alert(rd / "alerts", kind, message, **data)
 
     def launch(argv, env=None):
-        return subprocess.Popen(list(argv), env=env, cwd=str(ROOT), start_new_session=True)
+        # a pinned run still works in the project folder: its records may name files relative to it (`runs/final/...`)
+        if pin.project_root(ROOT) != ROOT:
+            env = pin.environment(ROOT)
+        return subprocess.Popen(list(argv), env=env, cwd=str(pin.project_root(ROOT)), start_new_session=True)
 
     kw.setdefault("launch", launch)
     return Supervisor([python, "-m", "vespasian.ops.run", str(rd), *[str(x) for x in run_args]], rd, alert=alert, **kw)
@@ -211,7 +215,14 @@ def parse_args(argv) -> tuple:
 
 
 def main(argv=None) -> int:
+    from vespasian.ops import pin
+
     run_dir, run_args = parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        pin.hand_over(run_dir, "vespasian.ops.supervisor", [run_dir, "--", *run_args], verify=True)
+    except pin.PinError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return procs.EXIT_STOP
     return build(run_dir, run_args=run_args).run()
 
 

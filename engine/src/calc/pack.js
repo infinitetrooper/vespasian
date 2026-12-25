@@ -98,101 +98,115 @@ function packStateChecked(input) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// The fast packer (U12, check 3.7): the same walk compiled once from SCHEMA into closures, with no path strings.
-// It writes exactly what packStateChecked writes (same ints, same extra strings in the same order); any input
-// that does not fit is handed to packStateChecked, which throws its own message. It also records where each
+// The fast packer (U12, check 3.7): the same walk with no path strings, generated once from SCHEMA as one function
+// per object, list and nullable type, so that every field is read by its own name and every call goes to one known
+// function. It writes exactly what packStateChecked writes (same ints, same extra strings in the same order); any
+// input that does not fit is handed to packStateChecked, which throws its own message. It also records where each
 // Pokémon's `stats` field starts (statsAt: {p1: [...], p2: [...]}, by sheet index), so a speed guess can be set
 // on the packed input directly (withGuessPacked).
 
 const UNFIT = Symbol('unfit');
 const STATS_PATH = /^sides\.(p[12])\.mons\[\]\.stats$/;
 
-function compile(type, at) {
-	if (type === 'int') {
-		return (v, c) => {
-			if (!Number.isInteger(v) || v <= NULL_INT || v > 2147483647) throw UNFIT;
-			c.out.push(v);
-		};
+// The ints are written here and copied out at the end. It grows when an input needs more and carries nothing from
+// one call to the next: every call writes from 0 and copies only what it wrote.
+let scratch = new Int32Array(4096);
+
+function put(c, x) {
+	if (c.n === c.buf.length) {
+		scratch = new Int32Array(c.buf.length * 2);
+		scratch.set(c.buf);
+		c.buf = scratch;
 	}
-	if (type === 'int?') {
-		return (v, c) => {
-			if (v === null) { c.out.push(NULL_INT); return; }
-			if (!Number.isInteger(v) || v <= NULL_INT || v > 2147483647) throw UNFIT;
-			c.out.push(v);
-		};
-	}
-	if (type === 'bool') {
-		return (v, c) => {
-			if (typeof v !== 'boolean') throw UNFIT;
-			c.out.push(v ? 1 : 0);
-		};
-	}
-	if (type === 'str') {
-		return (v, c) => {
-			if (typeof v !== 'string') throw UNFIT;
-			if (v === '') { c.out.push(0); return; }
-			const i = DICT_INDEX.get(v);
-			if (i !== undefined) { c.out.push(i + 1); return; }
-			let k = c.extra.get(v);
-			if (k === undefined) {
-				k = c.strings.length;
-				c.strings.push(v);
-				c.extra.set(v, k);
-			}
-			c.out.push(-(1 + k));
-		};
-	}
-	if (type.nullable) {
-		const sub = compile(type.nullable, at);
-		const m = STATS_PATH.exec(at);
-		if (m) {
-			const side = m[1];
-			return (v, c) => {
-				c.statsAt[side].push(c.out.length);
-				if (v === null) { c.out.push(0); return; }
-				c.out.push(1);
-				sub(v, c);
-			};
-		}
-		return (v, c) => {
-			if (v === null) { c.out.push(0); return; }
-			c.out.push(1);
-			sub(v, c);
-		};
-	}
-	if (type.list) {
-		const sub = compile(type.list, `${at}[]`);
-		return (v, c) => {
-			if (!Array.isArray(v)) throw UNFIT;
-			c.out.push(v.length);
-			for (let i = 0; i < v.length; i++) sub(v[i], c);
-		};
-	}
-	const keys = type.obj.map(x => x[0]);
-	const keySet = new Set(keys);
-	const subs = type.obj.map(([k, t]) => compile(t, at ? `${at}.${k}` : k));
-	const n = keys.length;
-	return (v, c) => {
-		if (!v || typeof v !== 'object') throw UNFIT;
-		let own = 0;
-		for (const k in v) {
-			if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
-			if (!keySet.has(k)) throw UNFIT;
-			own++;
-		}
-		for (let i = 0; i < n; i++) {
-			const k = keys[i];
-			if (!(k in v)) throw UNFIT;
-			subs[i](v[k], c);
-		}
-		if (own > n) throw UNFIT;
-	};
+	c.buf[c.n++] = x;
 }
 
-const PACK = compile(SCHEMA, '');
+// one writer per leaf type
+const LEAVES = {
+	'int': function int(v, c) {
+		if (!Number.isInteger(v) || v <= NULL_INT || v > 2147483647) throw UNFIT;
+		put(c, v);
+	},
+	'int?': function intOrNull(v, c) {
+		if (v === null) { put(c, NULL_INT); return; }
+		if (!Number.isInteger(v) || v <= NULL_INT || v > 2147483647) throw UNFIT;
+		put(c, v);
+	},
+	'bool': function bool(v, c) {
+		if (typeof v !== 'boolean') throw UNFIT;
+		put(c, v ? 1 : 0);
+	},
+	'str': function str(v, c) {
+		if (typeof v !== 'string') throw UNFIT;
+		if (v === '') { put(c, 0); return; }
+		const i = DICT_INDEX.get(v);
+		if (i !== undefined) { put(c, i + 1); return; }
+		let k = c.strings.indexOf(v);
+		if (k < 0) k = c.strings.push(v) - 1;
+		put(c, -(1 + k));
+	},
+};
+
+/**
+ * Refuses an object that lacks one of its type's fields or has another of its own. When the object has exactly the
+ * type's fields, their order is remembered (`shape.order`): the generated writer skips this check for an object whose
+ * keys come in exactly the order of the last one that passed, which has the same keys, so it would pass. The order says
+ * how the state reader writes its objects, nothing about a battle.
+ */
+function checkKeys(v, shape) {
+	const own = [];
+	let inherited = false;
+	for (const k in v) {
+		if (!Object.prototype.hasOwnProperty.call(v, k)) { inherited = true; continue; }
+		if (!shape.known.has(k)) throw UNFIT;
+		own.push(k);
+	}
+	for (const k of shape.keys) if (!(k in v)) throw UNFIT;
+	if (own.length === shape.keys.length && !inherited) shape.order = own;
+}
+
+function generate() {
+	const shapes = [];
+	const source = [];
+	const define = body => {
+		const name = `f${source.length}`;
+		source.push(`function ${name}(v, c) {\n${body}\n}`);
+		return name;
+	};
+	function writer(type, at) {
+		if (typeof type === 'string') return `LEAVES_${Object.keys(LEAVES).indexOf(type)}`;
+		if (type.nullable) {
+			const sub = writer(type.nullable, at);
+			const m = STATS_PATH.exec(at);
+			return define(`${m ? `c.statsAt.${m[1]}.push(c.n);\n` : ''}if (v === null) { put(c, 0); return; }\nput(c, 1);\n${sub}(v, c);`);
+		}
+		if (type.list) {
+			const sub = writer(type.list, `${at}[]`);
+			return define(`if (!Array.isArray(v)) throw UNFIT;\nput(c, v.length);\nfor (let i = 0; i < v.length; i++) ${sub}(v[i], c);`);
+		}
+		const keys = type.obj.map(x => x[0]);
+		const subs = type.obj.map(([k, sub]) => writer(sub, at ? `${at}.${k}` : k));
+		const shape = shapes.push({keys, known: new Set(keys), order: []}) - 1;
+		return define(`if (!v || typeof v !== 'object') throw UNFIT;
+			const {order} = shapes[${shape}];
+			let n = 0;
+			for (const k in v) {
+				if (k !== order[n]) { n = -1; break; }
+				n++;
+			}
+			if (n !== ${keys.length}) checkKeys(v, shapes[${shape}]);
+			${keys.map((k, i) => `${subs[i]}(v.${k}, c);`).join('\n\t\t\t')}`);
+	}
+	const top = writer(SCHEMA, '');
+	const leaves = Object.values(LEAVES);
+	return new Function('put', 'checkKeys', 'shapes', 'UNFIT', ...leaves.map((_, i) => `LEAVES_${i}`),
+		`'use strict';\n${source.join('\n')}\nreturn ${top};`)(put, checkKeys, shapes, UNFIT, ...leaves);
+}
+
+const PACK = generate();
 
 function packState(input) {
-	const c = {out: [], strings: [], extra: new Map(), statsAt: {p1: [], p2: []}};
+	const c = {buf: scratch, n: 0, strings: [], statsAt: {p1: [], p2: []}};
 	try {
 		PACK(input, c);
 	} catch (e) {
@@ -200,7 +214,7 @@ function packState(input) {
 		packStateChecked(input); // throws the reason
 		throw new Error('packState: the fast packer refused an input the checked packer accepts');
 	}
-	const packed = {ints: Int32Array.from(c.out), strings: c.strings, dictSha256: DICT_SHA256};
+	const packed = {ints: c.buf.slice(0, c.n), strings: c.strings, dictSha256: DICT_SHA256};
 	Object.defineProperty(packed, 'statsAt', {value: c.statsAt, enumerable: false});
 	return packed;
 }

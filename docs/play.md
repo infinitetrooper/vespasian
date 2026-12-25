@@ -1,0 +1,109 @@
+# Playing against Vespasian
+
+You play it on Pokémon Showdown: the bot goes online there with its own account, and you or anyone else challenges it.
+
+## Before the first time
+
+The project has to be set up on this computer first: [setup.md](setup.md).
+
+1. **Register the bot with Showdown.** Showdown requires every bot to be registered with its staff, and running an unregistered
+   one [can get you banned](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/). Type `/ht` in Showdown's
+   chat, then choose *Something else* and *I want to register my bot*.
+2. **Give it the account.** Make the account file, which only you can read:
+
+   ```sh
+   cp showdown-live/.env.example showdown-live/.env
+   chmod 600 showdown-live/.env
+   ```
+
+   Then open `showdown-live/.env` and fill in the bot's name and password. Everything after `=` is the value, so do not write a
+   comment behind it.
+3. **Give it a team.** Paste one team, as text from Showdown's **Import/Export** button, into `showdown-live/team.txt`. It must be
+   legal in both formats the bot plays, best of one and best of three.
+
+Git ignores both files. The password is read from `.env` and from nowhere else, and it is never printed or saved.
+
+## Start it
+
+Double-click `showdown-live/start.command` in Finder, or run it in a terminal:
+
+```sh
+showdown-live/start.command
+```
+
+It opens a window that shows what the bot does. It passes options on, such as `showdown-live/start.command --challenges-only`.
+
+### Choose the model
+
+Name the model, then a version of it:
+
+```sh
+showdown-live/start.command MD-V1 --latest     # the newest promoted version; also what a double click plays
+showdown-live/start.command MD-V1 V7           # version 7, and it stays with it
+```
+
+- **`--latest`** goes on with a newer version by itself when training promotes one. It finishes the open game or set first, then
+  logs in again with the new version, which takes a few seconds. A version that cannot be played is reported, and the bot stays with the one it has.
+- Capitals and hyphens do not matter: `mdv1 v7`, `MD-V1-V7` and `MD-V1 --v7` are the same. Without a name it is the first model of the list, without a
+  version its latest one.
+- **The list of models is `showdown-live/models.json`**: each model's name and its training run's folder, the default first. A new
+  model needs one more line there, such as `"MD-V2": "runs/md-v2"`.
+- `--model-file .cache/models/<name>.safetensors` plays a downloaded model instead.
+
+Before it connects, it checks the account file, the team and the model, and says what is wrong if something is. It also
+refuses to play when the server's version or rules differ from the ones it was built for.
+
+It then does two things, one game or set at a time:
+
+- **It plays rated games**, best of one. `--format bo3` makes them best of three. The bot never plays unsuspecting people:
+  Showdown matches a registered bot only with other bots and with people who chose to play bots. If Showdown does not list
+  the account as a bot, it says so and plays challenges only.
+- **It accepts challenges** in both formats. In Showdown's list they are **[Gen 9 Champions] VGC 2026 Reg M-D** and
+  **[Gen 9 Champions] VGC 2026 Reg M-D (Bo3)**. A challenge that comes during the search is played first. During a game, every
+  challenge is turned down.
+
+Useful options:
+
+| Option | What it does |
+|---|---|
+| `--challenges-only` | No rated games |
+| `--max-games 10` | Stops after 10 finished games or sets, rated or not |
+| `--chat-win-chance` | Says "I think I win X%" in the battle chat, and names anything in your team that it rarely saw in training |
+| `--top` | Always plays the move it likes best, instead of sometimes choosing another good one |
+
+It was trained with open team sheets only. In best of one an opponent can keep theirs closed: the bot then plays on what
+it sees, and those games are reported apart. In best of three the sheets are always open.
+
+## Stop it
+
+- Double-click `showdown-live/stop.command`. The bot finishes the open game or set and stops, and the window says when it has.
+  Doing it twice changes nothing. `showdown-live/stop.command --now` leaves at once, which can lose the game.
+- In the bot's own window, the first Ctrl-C finishes the open game or set and stops. It waits at most 20 minutes, or an hour for a set.
+- A second Ctrl-C leaves at once, which can lose the game.
+- Closing the terminal window works like the first Ctrl-C: the bot finishes the open game without a window and stops.
+
+If the connection is lost, the bot connects again by itself, after 5 seconds at first and at most about 6 minutes between
+tries, and finishes the game that was open. The game's timer keeps running meanwhile. It also notices a connection that has
+gone silent, after about 90 seconds, or 30 seconds in a game. If the bot itself fails to choose a move, it finishes that game and stops.
+
+**A Mac that sleeps takes the bot offline**, and an open game can be lost on time. When the Mac wakes up, the bot connects
+again.
+
+## Results
+
+```sh
+uv run python showdown-live results
+```
+
+This shows, for each model that played, its rated games with the rating before and after, and its challenges apart. A game
+that one model began and another finished counts for the first, and the line says so. It reads
+the saved games in `showdown-live/games/` and connects to nothing. Showdown shows the present rating at
+`https://pokemonshowdown.com/users/<bot name>`. That rating is one among bots and people who chose to play them, not a
+rank on the normal ladder.
+
+## Next to a training run
+
+The bot can run on the computer that is training. It runs at low priority, so training goes first, but it still takes some
+of the processor and memory, so training is a little slower while it plays. In a Linux container its two processes used
+about 0.6 GB together; this was not measured on a Mac. The bot only reads the training run's folder. It runs the code in
+this folder, also for a run that trains from its own copy: a version made with other model inputs is refused with the reason.

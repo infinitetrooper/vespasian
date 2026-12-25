@@ -19,10 +19,13 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
         2026-12-22): the learning rate never changes. "adaptive" (user decision 2026-12-22, decisions.md "Adaptive
         learning rate"): cfg.lr is the starting rate and after every update next_lr() sets the next one from the
         update's mean approx_kl, within [lr_min, lr_max].
-    next_lr(lr, kl, cfg) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
+    next_lr(lr, kl, cfg, fresh=False) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
         kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
         kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
         otherwise unchanged ("keep"); kl not finite or None -> unchanged ("hold"); the fixed schedule -> "fixed".
+        fresh=True: the batch is the first after a load, all of it played by the very weights being trained. approx_kl is
+        measured against the weights that played, and normally part of a batch was played by older ones, so this KL reads
+        low: it never raises the rate ("hold"); a KL above the band still lowers it.
     saved_lr(optimizer_state) -> the one learning rate a saved optimiser state holds (ValueError when its groups disagree)
     Rollout(batch, actions, old_logp, old_value, advantages, returns, opp_label)
         batch: any object with __len__, index(idx) and to(device); opp_label -1 = no label.
@@ -150,7 +153,7 @@ class PPOConfig:
                              f"{self.lr_min!r} <= {self.lr!r} <= {self.lr_max!r} fails")
 
 
-def next_lr(lr: float, kl, cfg: PPOConfig) -> tuple[float, str]:
+def next_lr(lr: float, kl, cfg: PPOConfig, fresh: bool = False) -> tuple[float, str]:
     """The next update's learning rate from this update's mean approx_kl (the module docstring has the rule)."""
     if cfg.lr_schedule != "adaptive":
         return lr, "fixed"
@@ -161,6 +164,8 @@ def next_lr(lr: float, kl, cfg: PPOConfig) -> tuple[float, str]:
         return new, ("down" if new < lr else "floor")
     if kl < KL_LOW * cfg.target_kl:
         new = min(cfg.lr_max, lr * LR_FACTOR)
+        if fresh and new > lr:
+            return lr, "hold"
         return new, ("up" if new > lr else "ceiling")
     return lr, "keep"
 
@@ -257,6 +262,7 @@ class PPOTrainer:
         self.gen.manual_seed(int(seed) if seed is not None else int(torch.randint(0, 2**62, (1,))))
         self.updates = 0
         self.skipped_updates = 0
+        self.fresh = False      # the next batch was all played by the present weights: set by the learner's load command
         self._step_loss = self._loss_eager
         if compile:
             self._step_loss = torch.compile(self._loss_eager)
@@ -297,7 +303,9 @@ class PPOTrainer:
             release_cache(self.device)
         # the adaptive learning rate: once per update, after it, from its mean approx_kl; a skipped update (the
         # not-a-number guard restored the weights and the optimiser) changes nothing. Both trainers pass here.
-        new, change = (lr, "hold") if st["skipped"] else next_lr(lr, st["approx_kl"], self.cfg)
+        new, change = (lr, "hold") if st["skipped"] else next_lr(lr, st["approx_kl"], self.cfg, self.fresh)
+        if not st["skipped"]:
+            self.fresh = False
         if change == "hold" and self.cfg.lr_schedule != "adaptive":
             change = "fixed"
         self.set_lr(new)

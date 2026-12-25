@@ -22,6 +22,8 @@ Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
                                              is collate5 of the decoded wire blocks with the opponent arrays [C9]
                                              (opp_label -1 where there is no label)
     rollout5_from_samples(samples)           the same from unpack5's samples (what learner_main carries over)
+    learner_main: spec["learner_options"] ({} default) turns the learner's speed switches on or off in its process
+        (LEARNER_OPTIONS, check_learner_options); the start message says which it runs with.
     learner_main: spec["model"] ("thin" default, or "full5" with spec["arch"]) picks the model and the record
         format (pack_samples or pack5); spec["trainer"] ("fast" default = vespasian.train.ppo5.FastPPOTrainer, the
         learner speed-up with the maths unchanged; "reference" = PPOTrainer) picks the trainer. Both trainers give
@@ -50,6 +52,7 @@ Additions that change nothing for a run that does not use them:
                                     the learning rate is part of the optimiser state, so it comes back with it -> "lr"
                                     "shuffle", when the file has it, continues the minibatch orders where the save left
                                     them (a resume); without it the generator runs on (a rollback)
+                                    the first update after a load may lower the rate but not raise it (ppo.next_lr, fresh)
         {"t": "hparams?"}           -> {"lr" (the current rate), "entropy_coef", "param_group_lrs", "lr_schedule",
                                     "target_kl", "lr_min", "lr_max"} as the trainer holds them
         No command sets the learning rate or the entropy bonus (user decision 2026-12-22): ppo.next_lr is the only thing
@@ -69,6 +72,7 @@ reason). One update that trains normally starts the count again.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -253,13 +257,17 @@ def rollout5_from_samples(samples):
     """unpack5 samples [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...] -> (Rollout with a
     Batch5 holding the opponent arrays, mean entropy). Positions without a label get no opponent rows (o_n = 0)."""
     from vespasian.model5.batch import collate5
-    from vespasian.train.ppo import Rollout
     if not samples:
         raise ValueError("no samples")
     arrays = [s[0] for s in samples]
     opp = [s[1] if s[7] >= 0 else None for s in samples]
-    batch = collate5(arrays, opp=opp)
-    col = list(zip(*[s[2:] for s in samples]))
+    return _rollout5(collate5(arrays, opp=opp), [s[2:] for s in samples])
+
+
+def _rollout5(batch, nums):
+    """A Batch5 and its rows' (action, logp, value, adv, ret, opp_label, entropy) -> (Rollout, mean entropy)."""
+    from vespasian.train.ppo import Rollout
+    col = list(zip(*nums))
     ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
                  old_logp=torch.tensor(col[1], dtype=torch.float32),
                  old_value=torch.tensor(col[2], dtype=torch.float32),
@@ -279,10 +287,22 @@ def raw_samples5(payload) -> list:
             for i in range(len(blocks))]
 
 
+# Switch (default on; decisions.md "Learner speed work"): the batch is made from the wire blocks in one pass
+# (vespasian.model5.fastbatch) instead of decoding each block and stacking the results. The same batch, and anything wrong is
+# refused by the old way, which stays the reference.
+FAST_COLLATE = True
+
+
 def rollout5_from_raw(raw):
     """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
-    decoder the actor used), then rollout5_from_samples."""
+    decoder the actor used), then rollout5_from_samples; or, the same, in one pass (FAST_COLLATE)."""
+    from vespasian.model5 import fastbatch
     from vespasian.rsenc import wire
+    if FAST_COLLATE and raw:
+        batch = fastbatch.batch_from_blocks([s[0] for s in raw], [s[1] for s in raw],
+                                            [s[2] if s[8] >= 0 else None for s in raw])
+        if batch is not None:
+            return _rollout5(batch, [s[3:] for s in raw])
     samples = []
     for b, n, *rest in raw:
         a = wire.decode(b)
@@ -295,6 +315,41 @@ def rollout5_from_raw(raw):
 def make_rollout5(payloads):
     """pack5 ring records -> (Rollout, mean entropy) (see rollout5_from_samples)."""
     return rollout5_from_raw([s for p in payloads for s in raw_samples5(p)])
+
+
+# ---------------------------------------------------------------------------------------------- the speed switches
+# The learner's speed switches by name: (module, attribute). None changes what is learned (decisions.md "Learner speed work").
+# They are module-level, so an option holds in the learner's own process and the move chooser's model is not touched.
+LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_stats": ("vespasian.train.ppo5", "DEFER_STATS"),
+                   "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
+                   "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
+                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER"),
+                   "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
+                   "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS")}
+
+
+def learner_options() -> dict:
+    """Every speed switch as this process has it: the code's defaults unless set_learner_options changed them."""
+    return {k: getattr(importlib.import_module(m), a) for k, (m, a) in LEARNER_OPTIONS.items()}
+
+
+def check_learner_options(options: dict | None) -> dict:
+    """{name: bool} for some of LEARNER_OPTIONS, checked."""
+    out = dict(options or {})
+    unknown = sorted(set(out) - set(LEARNER_OPTIONS))
+    if unknown:
+        raise ValueError(f"unknown learner options {unknown} (known: {sorted(LEARNER_OPTIONS)})")
+    for k, v in out.items():
+        if not isinstance(v, bool):
+            raise ValueError(f"learner option {k} must be true or false, got {v!r}")
+    return out
+
+
+def set_learner_options(options: dict | None) -> None:
+    """In this process, for models and trainers made from now on."""
+    for k, v in check_learner_options(options).items():
+        m, a = LEARNER_OPTIONS[k]
+        setattr(importlib.import_module(m), a, v)
 
 
 # ---------------------------------------------------------------------------------------------- the process
@@ -315,6 +370,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     try:
         torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
+        set_learner_options(spec.get("learner_options"))
         kind = spec.get("model", "thin")
         tname = spec.get("trainer", "fast")
         if tname not in TRAINERS:
@@ -338,7 +394,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
         msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
-                  "trainer": tname})
+                  "trainer": tname, "options": learner_options()})
         ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")
@@ -448,6 +504,7 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
                 trainer.load_shuffle_state(raw["shuffle"])
             dropped = len(carry)
             carry.clear()
+            trainer.fresh = True          # no sample of older weights is left: the next KL reads low (ppo.next_lr)
             save_weights(cpu_state(model), wpath)
             ctl["version"].value = int(ctl["version"].value) + 1
             return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,

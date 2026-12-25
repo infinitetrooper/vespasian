@@ -1,8 +1,8 @@
 """`verify fast`: the fast suite (standing rule "Regression"; check `reg`).
 
 Every earlier phase's fast tests, run one suite after another from the project root:
-    pytest                                   tests/ (Phase 1's Python fast tests)
-    node --test engine/test                  Phase 1's Node fast tests
+    pytest                                   tests/ and showdown-live/tests/ (the Python fast tests)
+    node --test engine/test showdown-live/tests    the Node fast tests
     python -I tools/phase0/verify_phase0.py  Phase 0's check script (its data checks read "skipped" after cleanup)
     cargo test --release --locked            Phase 3's Rust tests (calc/; CARGO_HOME=.cache/cargo,
                                              CARGO_TARGET_DIR=calc/target, as vespasian/calc/hygiene.py sets them)
@@ -34,8 +34,10 @@ DEFAULT_OUT = ROOT / "runs" / "phase-1" / "fast.json"
 
 # (name, command shown to the user, argv)
 SUITES = (
-    ("pytest", "pytest  (tests/, Python fast tests)", [sys.executable, "-m", "pytest", "tests"]),
-    ("node", "node --test engine/test  (Node fast tests)", ["node", "--test", "engine/test"]),
+    ("pytest", "pytest  (tests/ and showdown-live/tests/, Python fast tests)",
+     [sys.executable, "-m", "pytest", "tests", "showdown-live/tests"]),
+    ("node", "node --test engine/test showdown-live/tests  (Node fast tests)",
+     ["node", "--test", "engine/test", "showdown-live/tests"]),
     ("phase0", "python -I tools/phase0/verify_phase0.py  (Phase 0's check script)",
      [sys.executable, "-I", "tools/phase0/verify_phase0.py"]),
     ("cargo", "cargo test --release --locked  (calc/, the fact calculator's Rust tests)",
@@ -79,7 +81,8 @@ def run(out_path=DEFAULT_OUT, node_skip: str | None = None) -> dict:
         env = build_env(ROOT) if name == "cargo" else None
         if name == "node" and node_skip:
             argv = [argv[0], "--test", f"--test-skip-pattern={node_skip}", *argv[2:]]
-            cmd = f"node --test --test-skip-pattern='{node_skip}' engine/test  (Node fast tests; the skipped ones are run elsewhere)"
+            cmd = (f"node --test --test-skip-pattern='{node_skip}' {' '.join(argv[3:])}  (Node fast tests; the skipped "
+                   f"ones are run elsewhere)")
         p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=env)
         out = (p.stdout or "") + (p.stderr or "")
         suites.append({"name": name, "command": cmd, "returncode": p.returncode, "passed": p.returncode == 0,

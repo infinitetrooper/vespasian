@@ -41,8 +41,9 @@ as a small record (its wire block, n, token keys tk and the few arrays the predi
 until the game ends. TrainProgram then builds each labelled step's opponent-prediction arrays [C9] from the
 opponent's frame of the same round (Frames5.opp_from: the opponent's options moved into the learner's tokens by the
 keys; a key the learner cannot see raises OppMapError and stops the run) and writes one pack5 record per trajectory
-(the wire blocks exactly as sent, the opponent arrays and the numbers) to the ring. A plain Arrays4 (Phase 4) cannot
-train: TrainProgram refuses with a message. With arrays every game spec also says its purpose ('training' for
+(the wire blocks exactly as sent, the opponent arrays and the numbers) to the ring; Frames5.record makes the same record
+in one go from the blocks (frames.FAST_END) and leaves whatever it does not take to the steps above. A plain Arrays4
+(Phase 4) cannot train: TrainProgram refuses with a message. With arrays every game spec also says its purpose ('training' for
 training games, 'evaluation' otherwise, unless the program set one) so evaluation never hides names, and every
 batch given to a model carries batch["_keys"], the (game, side, q) of each row (the one-pass counter of 5.12 reads it).
 
@@ -55,6 +56,24 @@ For training games the opponent-prediction arrays are added afterwards from the 
 the same round (Encoder.opp_part), and full frames are dropped once their round is over, so memory stays
 small. Every model output is checked for NaN or infinity (2.7a); a bad row is answered uniformly at random,
 counted, and its game is not trained on.
+
+Holding rows for larger batches (off by default; decisions.md "Move chooser speed work"): Actor(..., options={...}) may
+name hold_rows / hold_ms (a past version's rows wait until that version has hold_rows of them or its oldest has waited
+hold_ms) and min_rows / min_ms (every row waits until min_rows are there or the oldest has waited min_ms). The answer to a
+held frame is None: the bridge offers the same frame again on its next pass, before newer ones. Only rows of training
+games of a program that still issues games ever wait; evaluation and hold-out games and a program that is draining
+(pause()) never do. Nothing of a forward pass is kept for a held row, only its decoded position: it is computed, sampled
+and recorded once, by the weights loaded when it is answered.
+
+On a GPU (decisions.md "Fewer GPU waits and operations per chooser call"): what a batch's inputs need that depends on no weight
+is worked out on the CPU (cpu_inputs), the batch goes over in one copy per number type that nobody waits for (one_copy), and
+the answers of every model asked in one call come back together (one_read): the CPU waits for the GPU once per call. The same
+numbers either way; each is on by default and none matters on the CPU. Option past_device="cpu" (default None, off): the past
+versions ("snap:...") play on the processor while the learner's copy stays on the GPU. Their scores then differ from the GPU's
+in the last bits, so it is for a trial and the user's to decide.
+
+GPU work that macOS drops is computed again, with the same weights and before anything is sampled (gpufault.py): the answers,
+the random draws and the records are those of a pass that was not dropped.
 """
 from __future__ import annotations
 
@@ -70,12 +89,14 @@ import torch
 from vespasian.model.encoder import EncodeError
 from vespasian.model.sampling import choose, full_probs, mode_for
 from vespasian.rsenc.wire import WireError
+from vespasian.selfplay import gpufault
 from vespasian.selfplay.learner import pack_samples
 from vespasian.selfplay.trajectory import FINISH_REASONS, TrajectoryBuilder, reward_for
 
 SAMPLING_TAGS = ("learner_train", "snapshot", "eval", "top_choice")
 _SLIM = ("t", "g", "s", "q", "rq", "kind", "actions", "n")
 PAD_ROWS = 32
+_HELD = "_held"          # on a held frame: (its decoded position, when it first came)
 
 
 @dataclasses.dataclass
@@ -113,7 +134,7 @@ class _Lite:
     n: int
     tk: list
     block: bytes
-    slim: dict
+    slim: object                     # Frames5.slim: what the opponent arrays need (FAST_END: the block itself)
 
 
 def n_options(m) -> int:
@@ -127,25 +148,100 @@ def subseed(seed: int, *names) -> int:
     return int.from_bytes(h[:4], "little")
 
 
+_SWITCHES = ("inference", "vector", "cpu_inputs", "one_copy", "one_read")
+_COUNTS, _TIMES = ("hold_rows", "min_rows"), ("hold_ms", "min_ms")
+
+
+def check_options(options: dict | None) -> dict:
+    """Actor's options, checked: {"inference", "vector", "cpu_inputs", "one_copy", "one_read": bool, "hold_rows",
+    "min_rows": int, "hold_ms", "min_ms": milliseconds, "past_device": None or "cpu"}. A count needs its time limit and the
+    other way round: a row must never wait for ever."""
+    out = dict(options or {})
+    unknown = sorted(set(out) - set(option_defaults()))
+    if unknown:
+        raise ValueError(f"unknown actor options {unknown} (known: {sorted(option_defaults())})")
+    for k, v in out.items():
+        if k in _COUNTS + _TIMES:
+            whole = isinstance(v, int) or (k in _TIMES and isinstance(v, float))
+            if isinstance(v, bool) or not whole or not 0 <= v < math.inf:
+                raise ValueError(f"actor option {k} must be a {'whole ' if k in _COUNTS else ''}number of 0 or more, "
+                                 f"got {v!r}")
+        elif k == "past_device":
+            if v is not None and v != "cpu":
+                raise ValueError(f"actor option past_device must be \"cpu\" or null (where the actor is), got {v!r}")
+        elif not isinstance(v, bool):
+            raise ValueError(f"actor option {k} must be true or false, got {v!r}")
+    for count, ms in zip(_COUNTS, _TIMES):
+        if bool(out.get(count)) != bool(out.get(ms)):
+            raise ValueError(f"actor options {count} and {ms} go together (0 and 0 = off), got {out.get(count, 0)!r} "
+                             f"and {out.get(ms, 0)!r}")
+    if out.get("hold_rows") and out.get("min_rows"):
+        raise ValueError("actor options hold_rows and min_rows are two ways to batch: use one (a past version's row held "
+                         "past min_ms would let every row go at once)")
+    return out
+
+
+def option_defaults() -> dict:
+    return {k: getattr(Actor, k) for k in _SWITCHES + _COUNTS + _TIMES + ("past_device",)}
+
+
 class Actor:
-    def __init__(self, encoder, device, seed: int):
+    # Switch (default on; decisions.md "Move chooser speed work"): the forward pass runs in torch.inference_mode(), which
+    # skips the bookkeeping torch.no_grad() still does; the same numbers. Nothing after it needs a gradient or writes
+    # into its outputs: they are read into new tensors and Python numbers below.
+    inference = True
+    # Switch (default on): a batch's log-probs, entropies and values are read with one tensor operation each instead of
+    # one row at a time. The sampling before it is untouched. The entropy's sum runs in another order, so its last
+    # float64 bit may differ; the ring holds float32.
+    vector = True
+    # A GPU's batches (default on; see the module docstring): inputs worked out on the CPU, one copy there, one read back.
+    cpu_inputs = True
+    one_copy = True
+    one_read = True
+    past_device = None            # "cpu": the past versions' models run on the processor (off by default: other last bits)
+    # Holding rows (see the module docstring); 0 = never, the default.
+    hold_rows = 0
+    hold_ms = 0.0
+    min_rows = 0
+    min_ms = 0.0
+    clock = staticmethod(time.monotonic)
+
+    def __init__(self, encoder, device, seed: int, options: dict | None = None):
+        for k, v in check_options(options).items():
+            setattr(self, k, v)
         self.enc = encoder
         self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
         self.device = torch.device(device)
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
         self.models: dict = {}
+        self.retry = gpufault.Retry(self.device)
         self.games: dict[str, _Game] = {}
         self.program = None
         self.sampling = {t: set() for t in SAMPLING_TAGS}
         self.c = {"decisions": 0, "forward_passes": 0, "rows_nonfinite": 0, "encode_errors": 0,
-                  "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0}
+                  "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0,
+                  # held frames, counted once per pass they wait; past versions' rows let go by count and by time
+                  "held": 0, "released_full": 0, "released_late": 0,
+                  # copies to and from the GPU, and how many of them the CPU waited for
+                  "gpu_copies": 0, "gpu_waits": 0}
+        self.passes: dict[str, list] = {}         # model key -> [forward passes, rows computed]
         self._n = 0
 
     # ---- models
     def set_model(self, key: str, model) -> None:
         model.eval()
+        if self._device(key) != self.device:
+            model.to(self._device(key))
         self.models[key] = model
+
+    def _device(self, key) -> torch.device:
+        """Where model `key` runs."""
+        return torch.device(self.past_device) if self.past_device and str(key).startswith("snap:") else self.device
+
+    @staticmethod
+    def _gpu(device: torch.device) -> bool:
+        return device.type != "cpu"
 
     def drop_model(self, key: str) -> None:
         self.models.pop(key, None)
@@ -196,8 +292,38 @@ class Actor:
         G.program.on_end(G, msg)
 
     # ---- batch policy
+    @staticmethod
+    def _may_wait(G: _Game) -> bool:
+        """Only a training game's rows may wait, and only while its program issues games (never while it drains)."""
+        return G.meta.get("purpose") == "train" and bool(getattr(G.program, "active", False))
+
+    def _hold(self, groups: dict) -> dict:
+        """Holding on: the rows to compute now, by model; the others wait (their position and the time they first came
+        stay on the frame)."""
+        now = self.clock()
+        waited = {}
+        for key, rows in groups.items():
+            waited[key] = 1000.0 * (now - min(r[1].setdefault(_HELD, (r[4], now))[1] for r in rows))
+        wait = set()
+        if (self.min_rows and sum(map(len, groups.values())) < self.min_rows and max(waited.values()) < self.min_ms
+                and all(self._may_wait(r[2]) for rows in groups.values() for r in rows)):
+            wait = set(groups)
+        elif self.hold_rows:
+            for key, rows in groups.items():
+                if not all(r[3].tag == "snapshot" and self._may_wait(r[2]) for r in rows):
+                    continue
+                if len(rows) >= self.hold_rows:
+                    self.c["released_full"] += len(rows)
+                elif waited[key] >= self.hold_ms:
+                    self.c["released_late"] += len(rows)
+                else:
+                    wait.add(key)
+        self.c["held"] += sum(len(groups[k]) for k in wait)
+        return {k: rows for k, rows in groups.items() if k not in wait}
+
     def __call__(self, msgs):
-        answers = [0] * len(msgs)
+        """The index to answer for every decide frame, or None for a frame that is held (holding on only)."""
+        answers = [None] * len(msgs)
         groups: dict[str, list] = defaultdict(list)
         t0 = time.perf_counter()
         for i, m in enumerate(msgs):
@@ -206,6 +332,9 @@ class Actor:
             if ("enc" in m) != self.arrays:
                 raise RuntimeError(f"game {m['g']}: a {'Rust-encoded' if 'enc' in m else 'observation'} decide frame "
                                    f"reached an actor whose encoder reads {'arrays' if self.arrays else 'observations'}")
+            if _HELD in m:                       # offered again: decoded when it first came
+                groups[role.model].append((i, m, G, role, m[_HELD][0]))
+                continue
             n = n_options(m)
             try:
                 pos = self.enc.position(m) if self.arrays else self.enc.encode(m["obs"], m["opts"], None)
@@ -218,17 +347,9 @@ class Actor:
             groups[role.model].append((i, m, G, role, pos))
         self.c["encode_s"] += time.perf_counter() - t0
         t1 = time.perf_counter()
-        for key, rows in groups.items():
-            model = self.models[key]
-            batch, mask = self._batch([r[4] for r in rows])
-            if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
-                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
-            with torch.no_grad():
-                out = model(batch, predict=False)
-            self.c["forward_passes"] += 1
-            nr = len(rows)
-            logits = out.logits.detach()[:nr, :mask.shape[1]].float().cpu()
-            value = out.value.detach()[:nr].float().cpu()
+        if groups and (self.hold_rows or self.min_rows):
+            groups = self._hold(groups)
+        for rows, mask, logits, value in self._answers(groups):
             # 2.7a: every legal option's score and the win chance must be finite
             ok = (torch.isfinite(value) & mask.any(-1)
                   & torch.isfinite(torch.where(mask, logits, torch.zeros_like(logits))).all(-1))
@@ -239,12 +360,19 @@ class Actor:
                 idx = [j for j, md in enumerate(modes) if md == mode and bool(ok[j])]
                 if idx:
                     acts[idx] = choose(probs[idx], mode, self.gen)
+            if self.vector:
+                # columns past a row's options hold exactly 0 (full_probs), and xlogy(0, 0) = 0
+                good, act = ok.tolist(), acts.tolist()
+                logps = torch.log(probs.gather(1, acts.unsqueeze(1)).squeeze(1)).tolist()
+                ents, vals = (-torch.xlogy(probs, probs).sum(-1)).tolist(), value.tolist()
             for j, (i, m, G, role, pos) in enumerate(rows):
                 n = n_options(m)
-                if not bool(ok[j]):
+                if not (good[j] if self.vector else bool(ok[j])):
                     self.c["rows_nonfinite"] += 1
                     G.tainted += 1
                     a, lp, v, ent = self.rng.randrange(n), -math.log(n), 0.5, math.log(n)
+                elif self.vector:
+                    a, lp, v, ent = act[j], logps[j], vals[j], ents[j]
                 else:
                     p = probs[j, :n]
                     a = int(acts[j])
@@ -255,33 +383,110 @@ class Actor:
                 answers[i] = a
                 self._record(G, m, role, pos, a, lp, v, ent)
         self.c["infer_s"] += time.perf_counter() - t1
-        self.c["decisions"] += len(msgs)
+        self.c["decisions"] += sum(a is not None for a in answers)
         return answers
 
-    def _batch(self, positions):
+    def _answers(self, groups: dict):
+        """The models' answers to every group, in the groups' order: (rows, real mask, logits, value), the last two fp32 on
+        the CPU. one_read: every group is computed first, the GPU's before the CPU's, so that the GPU works while the CPU does,
+        and all the GPU's answers come back in one copy. The sampling that follows sees the same numbers in the same order.
+        A drop of GPU work computes everything that waited in the same read again (gpufault.Retry)."""
+        def ask(key, rows):
+            batch, mask = self._batch([r[4] for r in rows], key)
+            if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
+                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
+            with torch.inference_mode() if self.inference else torch.no_grad():
+                out = self.models[key](batch, predict=False)
+            nr = len(rows)
+            return mask, out.logits.detach()[:nr, :mask.shape[1]].float(), out.value.detach()[:nr].float()
+
+        def asked(key, rows):
+            self.c["forward_passes"] += 1
+            done = self.passes.setdefault(key, [0, 0])
+            done[0] += 1
+            done[1] += len(rows)
+
+        gpu = {key for key in groups if self._gpu(self._device(key))}
+        if not (self.one_read and gpu):
+            for key, rows in groups.items():
+                def one():
+                    mask, logits, value = ask(key, rows)
+                    return mask, logits.cpu(), value.cpu()
+
+                got = self.retry.run(one, [self.models[key]])
+                asked(key, rows)
+                if key in gpu:
+                    self.c["gpu_copies"] += 2
+                    self.c["gpu_waits"] += 2
+                yield (rows, *got)
+            return
+        rest = [key for key in groups if key not in gpu]
+
+        def together():
+            got = {key: ask(key, groups[key]) for key in groups if key in gpu}
+            with torch.inference_mode() if self.inference else torch.no_grad():
+                flat = torch.cat([x.reshape(-1) for _, logits, value in got.values() for x in (logits, value)])
+            # with models on the CPU to ask too, the copy is only started here: that sends the GPU its work
+            flat = flat.to("cpu", non_blocking=bool(rest))
+            got.update({key: ask(key, groups[key]) for key in rest})
+            if rest and self.device.type == "mps":
+                torch.mps.synchronize()
+            return got, flat
+
+        got, flat = self.retry.run(together, [self.models[key] for key in groups if key in gpu])
+        for key in groups:
+            asked(key, groups[key])
+        self.c["gpu_copies"] += 1
+        self.c["gpu_waits"] += 1
+        at = 0
+        for key in got:
+            if key in gpu:
+                mask, logits, value = got[key]
+                n, k = logits.numel(), value.shape[0]
+                got[key] = mask, flat[at:at + n].view(logits.shape), flat[at + n:at + n + k]
+                at += n + k
+        for key, rows in groups.items():
+            yield (rows, *got[key])
+
+    def _batch(self, positions, key="learner"):
         """Collates for inference. On the GPU the batch is padded (rows to a multiple of 32 with copies of
         the first row, option lists to multiples of 64 / 16, masked out) so few distinct shapes reach the
-        MPS kernels; only the real rows and options are read back. -> (batch on the device, real mask)."""
+        MPS kernels; only the real rows and options are read back. -> (batch on model `key`'s device, real mask)."""
         batch = self.enc.collate(positions)
+        dev = self._device(key)
         if self.arrays:  # Rust-frame positions: no Phase 2 padding (the Phase 5 model sets its own shapes)
             from vespasian.model5.layout import OPT_MASK
             mask = batch[OPT_MASK] if OPT_MASK in batch else batch.opt_mask
-            if self.device.type != "cpu":
-                from vespasian.model5 import net as net5
-                from vespasian.model5.batch import Batch5
-                if isinstance(batch, Batch5) and net5.packs(self.device, len(positions)):
+            if not self._gpu(dev):
+                return batch.to(dev), mask
+            from vespasian.model5 import inputs, net as net5
+            from vespasian.model5.batch import Batch5
+            if isinstance(batch, Batch5):
+                if self.cpu_inputs and net5.MERGE_INPUTS and getattr(self.models.get(key), "reads_inputs", False):
+                    # everything that depends on no weight, the packed index lists too
+                    with torch.inference_mode() if self.inference else torch.no_grad():
+                        batch = inputs.make_inputs(batch, dev)
+                elif net5.packs(dev, len(positions)):
                     # the packed index lists, found on the CPU before the copy (no host sync in the forward pass)
-                    batch.update(net5.plan_rows(batch, self.device))
-            return batch.to(self.device), mask
+                    batch.update(net5.plan_rows(batch, dev))
+            if self.one_copy:
+                batch, n = inputs.one_copy(batch, dev)
+                self.c["gpu_copies"] += n
+            else:
+                n = sum(torch.is_tensor(v) for v in batch.values())
+                self.c["gpu_copies"] += n
+                self.c["gpu_waits"] += n
+                batch = batch.to(dev)
+            return batch, mask
         mask = batch.opt_mask
-        if self.device.type != "cpu":
+        if self._gpu(dev):
             from vespasian.selfplay.learner import pad_batch
             B = len(positions)
             extra = (-B) % PAD_ROWS
             if extra:
                 batch = self.enc.collate(list(positions) + [positions[0]] * extra)
             batch = pad_batch(batch)
-        return batch.to(self.device), mask
+        return batch.to(dev), mask
 
     def _record(self, G: _Game, m, role: SideRole, pos, a, lp, v, ent) -> None:
         self.sampling[role.tag].add(role.mode)
@@ -478,6 +683,13 @@ class TrainProgram:
         out = []
         for t in trajs:
             if not t.steps:
+                continue
+            made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent) if hasattr(enc, "record") else None
+            if made is not None:
+                labels, payload = made
+                if self.audit is not None:
+                    self.audit.append((G.g, t.side, labels))
+                out.append((len(labels), payload))
                 continue
             blocks, ns, opp, labels = [], [], [], []
             for s in t.steps:

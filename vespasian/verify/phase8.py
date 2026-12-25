@@ -6,9 +6,9 @@ check" and "Verify entry point").
         DEV: development counts, a registered development seed -> runs/phase-8/dev/verify.json ("formal": false).
         `only`: just those ids, merged into DIR/verify.json. With no `only`, 8.7a, 8.7b (timed) and exit are left out.
         Refused (Refused, exit 2, nothing run), in this order:
-          - a formal call while the model source is the stand-in (vespasian.bot.models.SOURCE == "standin"; Phase 6's
+          - a formal call while the model source is the stand-in (vespasian.league.sources.SOURCE == "standin"; Phase 6's
             version store not joined yet);
-          - a formal call without calc/manifest.json (Phase 3's formal pass writes it; the play command's production
+          - a formal call without calc/manifest.json (Phase 3's formal pass writes it; the bot's production
             fact path needs it);
           - a formal seed already used in development (Phase 8's register, the main checkout's, Phases 3-5's,
             VESPASIAN_DEV_SEED_REGISTER's) or by a fast test (8.0b);
@@ -21,12 +21,12 @@ check" and "Verify entry point").
     exit_check() -> (result, exit_code)   `exit`: runs/phase-8/ is gone and `git status` is clean
 
 How the checks reach the other parts (their documented interfaces; docs/verification/phase-8.md "Code layout"):
-    part B   vespasian.bot.session (LocalSession, probe_online, start_server, reply_time_report), vespasian.bot.live,
-             `python -m vespasian.bot play|stop`, `node engine/tools/bot_standin.js` (games and `validate`)
+    part B   livetest.session (LocalSession, probe_online, start_server, reply_time_report), showdown_live.run,
+             `python showdown-live start`, `node showdown-live/livetest/bot_standin.js` (games and `validate`)
     part A   `node engine/tools/bot_inputs.js server --log L --game DIR` (8.4a) and
              `node engine/tools/bot_inputs.js engine --positions N --seed S --rules open|closed` (8.4c), each printing
              a last JSON line {"positions", "identical", "differences"}
-    part C   vespasian.bot.brain, models, chat, leaks, safety (this part)
+    part C   showdown_live.brain, chat, leaks, safety, vespasian.league.sources (this part)
 A check whose part is not there yet is recorded as an error marked "not_built" (they become runnable when the parts
 are joined).
 
@@ -65,6 +65,9 @@ from vespasian.verify.thresholds8 import THRESHOLDS
 
 T = THRESHOLDS
 ROOT = Path(__file__).resolve().parents[2]
+LIVE = ROOT / "showdown-live"          # the bot (showdown_live) and its test tools (livetest)
+if str(LIVE) not in sys.path:
+    sys.path.append(str(LIVE))
 REPORT = ROOT / "docs" / "verification" / "phase-8.md"
 RUNS_DIR = ROOT / "runs" / "phase-8"
 DEV_DIR = RUNS_DIR / "dev"
@@ -76,6 +79,7 @@ FIXTURES = ROOT / "engine" / "test" / "fixtures" / "bot-teams"
 MAX_ATTEMPTS = 3
 ENV_EVERY_S = 30
 BOT = "Vespasian"
+STANDIN_JS = "showdown-live/livetest/bot_standin.js"
 
 
 def _main_checkout() -> Path:
@@ -124,7 +128,7 @@ SEED_NAMES = tuple(dict.fromkeys(
     + [f"standin:model:{s}" for s in ("latest", "v0", "golden")]
     + [f"standin:offpool:{k}" for k in range(5)] + [f"standin:bo3:{k}" for k in range(3)]
     + [f"8.1:{k}" for k in range(10)]))     # every name a call derives a seed for (8.0b checks them all again)
-FORMAL = {"starts": T["8.1a"]["starts"], "stops": T["8.1b"]["stops_ctrl_c"], "sources": T["8.1c"]["sources"],
+FORMAL = {"starts": T["8.1a"]["starts"], "stops": T["8.1b"]["stops_sigterm"], "sources": T["8.1c"]["sources"],
           "games": T["8.2a"]["games"], "offpool": T["8.2c"]["games"], "legal": T["8.3a"]["legal"],
           "illegal": T["8.3a"]["illegal"], "engine_positions": T["8.4c"]["positions"],
           "top_decisions": T["8.6b"]["decisions"], "bo3_sets": T["8.10a"]["sets"], "closed": T["8.10b"]["games"]}
@@ -140,9 +144,9 @@ GAME_FILES = ("battle.log", "odds.jsonl", "decisions.jsonl", "sent.jsonl", "resu
 FORBIDDEN_MODULES = ("vespasian.selfplay.learner", "vespasian.selfplay.ring", "vespasian.selfplay.run",
                      "vespasian.selfplay.run5", "vespasian.selfplay.actor", "vespasian.selfplay.trajectory",
                      "vespasian.train", "vespasian.selfplay.snapshots")
-BOT_MODULES = ("vespasian.bot.__main__", "vespasian.bot.session", "vespasian.bot.brain", "vespasian.bot.models",
-               "vespasian.bot.chat", "vespasian.bot.leaks", "vespasian.bot.safety", "vespasian.bot.live",
-               "vespasian.bot.webclient")
+BOT_MODULES = ("showdown_live.cli", "livetest.session", "showdown_live.brain", "vespasian.league.sources",
+               "showdown_live.chat", "showdown_live.leaks", "showdown_live.safety", "showdown_live.run",
+               "showdown_live.env")
 
 
 class Refused(RuntimeError):
@@ -241,7 +245,7 @@ def require_quiet(quiet_glob: str | None = None) -> None:
 def formal_guard(*, source: str, manifest: Path, run_seed: int | None, names=(), todo=(),
                  quiet_glob: str | None = None, registers=None) -> None:
     if source == "standin":
-        raise Refused("the model source is the stand-in (vespasian/bot/models.py SOURCE = 'standin'): Phase 6's "
+        raise Refused("the model source is the stand-in (vespasian/league/sources.py SOURCE = 'standin'): Phase 6's "
                       "version store is not joined yet, so a formal Phase 8 call waits for it")
     if not Path(manifest).exists():
         raise Refused(f"calc/manifest.json does not exist ({manifest}): Phase 3's formal suite has not passed and "
@@ -318,7 +322,7 @@ def read_game(d: Path) -> dict:
 
 
 def chat_lines(sent, room: str | None = None) -> list[str]:
-    from vespasian.bot.leaks import chat_text
+    from showdown_live.leaks import chat_text
     out = []
     for raw in sent:
         r, _, text = raw.partition("|") if "|" in raw else ("", "", raw)
@@ -334,7 +338,7 @@ def chat_lines(sent, room: str | None = None) -> list[str]:
 def expected_win_lines(odds) -> list[str]:
     """The win-chance lines the brain's rule gives for a game's odds (preview + the first model decision of each
     turn; never a forced decision)."""
-    from vespasian.bot.chat import win_chance_text
+    from showdown_live.chat import win_chance_text
     seen, out = set(), []
     for o in odds:
         if int(o.get("n", 0)) <= 1 or o.get("value") is None:
@@ -465,7 +469,7 @@ def _bot_import(name: str):
     try:
         return importlib.import_module(name)
     except ModuleNotFoundError as e:
-        if e.name and e.name.startswith("vespasian.bot"):
+        if e.name and e.name.split(".")[0] in ("showdown_live", "livetest"):
             raise NotBuilt(f"{e.name} is not built yet (part B)") from None
         raise
 
@@ -506,33 +510,33 @@ class Phase8:
         """The league folder the sessions load "latest" from: the real one in a formal call; in development a
         league holding one version (V1, Phase 5 weights from a seed, written by Phase 6's own
         versions.save_version) under the call's folder."""
-        from vespasian.bot import models
+        from vespasian.league import sources
         if self.formal:
-            return Path(models.DEFAULT_LEAGUE)
+            return Path(sources.DEFAULT_LEAGUE)
 
         def fn():
             from vespasian.league import versions
             d = self.out / "league"
             if not (d / "versions" / "V1.pt").exists():
-                m, _ = models.v0(self.seed("model"))
+                m, _ = sources.v0(self.seed("model"))
                 versions.save_version(d / "versions" / "V1.pt", m, version=1, training_step=0)
             return d
         return self.shared("league", fn)
 
     @contextmanager
-    def session(self, name: str, *, model: str | None = None, page: bool = False, top: bool = False):
-        from vespasian.bot import safety
-        sess = _bot_import("vespasian.bot.session")
+    def session(self, name: str, *, model: str | None = None, top: bool = False):
+        from showdown_live import safety
+        sess = _bot_import("livetest.session")
         model = model or ("latest" if self.formal else "v0")
         rt = self.out / "sessions" / name
         games = self.out / "games" / name
         s = sess.LocalSession(rt, model=model, seed=self.seed(f"session:{name}"), league=self._league(), team=None,
-                              games_dir=games, calc_mode=self.calc_mode, page=page, chat=True,
+                              games_dir=games, calc_mode=self.calc_mode, chat=True,
                               mode="top" if top else "trimmed",
                               # development calls: the main games also keep each decision's full inputs, so 8.4a can
                               # name a differing field (local files only; formal calls compare the hashes alone)
                               record_inputs=(not self.formal and name == "main"))
-        rec = {"name": name, "model": model, "page": page, "started": _now()}
+        rec = {"name": name, "model": model, "started": _now()}
         counter = None
         t0 = time.monotonic()
         try:
@@ -566,8 +570,8 @@ class Phase8:
 
     def standin(self, s, seed_name: str, *extra, games: int = 1, teams: Path | None = None) -> list[dict]:
         port = s.info["server_port"]
-        args = ["engine/tools/bot_standin.js", "--port", port, "--bot", s.info.get("bot", BOT), "--games", games,
-                "--seed", self.seed(seed_name), "--teams", teams or (FIXTURES / "legal.json"), *extra]
+        args = [STANDIN_JS, "--port", port, "--bot", s.info.get("bot", BOT), "--games", games, "--seed",
+                self.seed(seed_name), "--teams", teams or (FIXTURES / "legal.json"), *extra]
         lines = _node(args, timeout=max(600, 300 * int(games)))
         if not lines or lines[-1].get("done") is not True:
             raise RuntimeError(f"the stand-in did not finish ({lines[-1:] if lines else 'no output'})")
@@ -645,11 +649,9 @@ class Phase8:
         bo3 = Counter(g.get("format") for s in self.aux_games()["bo3"] for g in s)
         model_dev = {str((i.get("model") or {}).get("device", "?")) for i in infos}
         ok = (infos and all(i.get("server_commit") == want["showdown_commit"] for i in infos)
-              and all(i.get("client_commit") == want["client_commit"] for i in infos)
               and set(fmts) == {want["bo1_format"]} and set(bo3) == {want["bo3_format"]}
               and model_dev == {want["model_device"]})
         return _res(ok, {"server_commits": sorted({str(i.get("server_commit")) for i in infos}),
-                         "client_commits": sorted({str(i.get("client_commit")) for i in infos}),
                          "bo1_formats": dict(fmts), "bo3_formats": dict(bo3), "model_devices": sorted(model_dev)})
 
     def c_8_0b(self):
@@ -665,7 +667,7 @@ class Phase8:
     def c_8_0c(self):
         """Each refusal on planted inputs: the stand-in source, a missing manifest, a reused seed, a busy machine;
         and the real formal command refused with exit 2 while the source is the stand-in."""
-        from vespasian.bot import models
+        from vespasian.league import sources
         cases = {}
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -690,74 +692,67 @@ class Phase8:
             cases["control_passes"] = refused(source="league", manifest=man, run_seed=None, todo=("8.6b",),
                                               quiet_glob=str(td / "none-*"), registers=regs)
         cli = None
-        if models.SOURCE == "standin":   # only then can the real formal command not start anything
+        if sources.SOURCE == "standin":   # only then can the real formal command not start anything
             p = subprocess.run([sys.executable, "-m", "vespasian.verify", "phase-8", "--only", "8.6b"], cwd=ROOT,
                                capture_output=True, text=True, timeout=300)
             cli = {"returncode": p.returncode, "stderr": p.stderr.strip()[-300:]}
         ok = (all(cases[k] for k in ("standin", "manifest", "seed", "quiet")) and cases["control_passes"] is None
               and (cli is None or cli["returncode"] == T["8.0c"]["exit_code"]))
-        return _res(ok, {"refusals": cases, "formal_command_while_standin": cli, "source": models.SOURCE})
+        return _res(ok, {"refusals": cases, "formal_command_while_standin": cli, "source": sources.SOURCE})
 
     # ---- 8.1
-    def _play(self, rt: Path, k: int):
-        return subprocess.Popen([sys.executable, "-m", "vespasian.bot", "play", "--model",
-                                 "latest" if self.formal else "v0", "--seed", str(self.seed(f"8.1:{k}")),
-                                 "--runtime", str(rt), "--calc-mode", self.calc_mode,
-                                 *(["--league", str(self._league())] if self._league() else [])],
-                                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                start_new_session=True)
-
     def _starts(self):
-        """8.1a and 8.1b: N starts stopped with Ctrl-C and N stopped with the `stop` command."""
+        """8.1a and 8.1b: `python showdown-live start` on the pinned local server with the login stub, N times stopped
+        with Ctrl-C (SIGINT) and N times with SIGTERM."""
         def fn():
-            import urllib.request
-            _bot_import("vespasian.bot.__main__")
-            sess = _bot_import("vespasian.bot.session")
-            rows = []
-            for how in ("ctrl_c", "command"):
-                for k in range(self.n["starts"] if how == "ctrl_c" else self.n["stops"]):
-                    rt = self.out / "starts" / f"{how}-{k}"
-                    t0 = time.time()
-                    proc = self._play(rt, len(rows))
-                    row = {"how": how, "online": False, "page": False, "pids": []}
-                    try:
-                        f = rt / "session.json"
-                        while time.time() - t0 < T["8.1a"]["online_within_s"] and not f.exists():
-                            if proc.poll() is not None:
-                                row["error"] = (proc.stderr.read() or "")[-1000:]
-                                break
-                            time.sleep(0.2)
-                        info = json.loads(f.read_text()) if f.exists() else {}
-                        row["pids"] = info.get("pids", [])
-                        while info and time.time() - t0 < T["8.1a"]["online_within_s"]:
-                            if sess.probe_online(info["server_port"], info.get("bot", BOT)):
-                                row["online"] = True
-                                break
-                            time.sleep(0.5)
-                        if info:
-                            try:
-                                with urllib.request.urlopen(info["url"], timeout=10) as r:
-                                    row["page"] = r.status == 200 and b"<html" in r.read().lower()
-                            except OSError as e:
-                                row["page_error"] = str(e)
-                        row["up_s"] = round(time.time() - t0, 2)
-                        row["in_time"] = row["online"] and row["page"] and row["up_s"] <= T["8.1a"]["online_within_s"]
-                        if how == "ctrl_c":
-                            os.killpg(proc.pid, signal.SIGINT)
-                        else:
-                            r = subprocess.run([sys.executable, "-m", "vespasian.bot", "stop", "--runtime", str(rt)],
-                                               cwd=ROOT, capture_output=True, text=True, timeout=60)
-                            row["stop_rc"] = r.returncode
-                        try:
-                            proc.wait(timeout=30)
-                        except subprocess.TimeoutExpired:
-                            pass
-                        row["left"] = _wait_gone([proc.pid, *row["pids"]])
-                    finally:
-                        _kill_own([proc.pid, *row["pids"]])
-                    rows.append(row)
+            _bot_import("showdown_live.cli")
+            sess = _bot_import("livetest.session")
+            base, rows = self.out / "starts", []
+            stub = sess.LoginStub()
+            try:
+                srv = sess.start_server(base / "server", login_stub=stub)
+                try:
+                    for how, n in (("sigint", self.n["starts"]), ("sigterm", self.n["stops"])):
+                        for k in range(n):
+                            rows.append(self._one_start(sess, srv, stub, base / f"{how}-{k}", how, len(rows)))
+                finally:
+                    srv.stop()
+            finally:
+                stub.close()
             return rows
         return self.shared("starts", fn)
+
+    def _one_start(self, sess, srv, stub, home: Path, how: str, k: int) -> dict:
+        name, limit = f"vspstart{k}", T["8.1a"]["online_within_s"]
+        sess.make_home(home, name)
+        args = sess.start_command(home, srv, stub, "--model", "latest" if self.formal else "v0", "--league",
+                                  str(self._league()), "--seed", str(self.seed(f"8.1:{k}")), "--calc-mode",
+                                  self.calc_mode)
+        t0 = time.time()
+        with open(home / "start.log", "w") as log:
+            proc = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, text=True,
+                                    env={**os.environ, "SHOWDOWN_LIVE_LOOPBACK_ONLY": "1"}, start_new_session=True)
+        row = {"how": how, "online": False, "pids": []}
+        try:
+            while time.time() - t0 < limit and proc.poll() is None and not row["online"]:
+                row["online"] = sess.probe_online(srv.port, name)
+                time.sleep(0.3)
+            row["up_s"] = round(time.time() - t0, 2)
+            row["in_time"] = row["online"] and row["up_s"] <= limit
+            row["pids"] = sess.descendants(proc.pid)
+            os.killpg(proc.pid, signal.SIGINT if how == "sigint" else signal.SIGTERM)
+            try:
+                row["stop_rc"] = proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                row["stop_rc"] = None
+            row["left"] = _wait_gone([proc.pid, *row["pids"]])
+        except ProcessLookupError:                 # it ended by itself before the stop
+            row["left"] = _wait_gone(row["pids"])
+        finally:
+            _kill_own([proc.pid, *row["pids"]])
+        if not row["online"]:
+            row["error"] = (home / "start.log").read_text()[-1000:]
+        return row
 
     def c_8_1a(self):
         rows = self._starts()
@@ -767,17 +762,17 @@ class Phase8:
 
     def c_8_1b(self):
         rows = self._starts()
-        by = {h: [r for r in rows if r["how"] == h] for h in ("ctrl_c", "command")}
+        by = {h: [r for r in rows if r["how"] == h] for h in ("sigint", "sigterm")}
         left = sum(len(r.get("left", [])) for r in rows)
-        ok = (len(by["ctrl_c"]) >= self.n["starts"] and len(by["command"]) >= self.n["stops"]
-              and left <= T["8.1b"]["max_processes_left"] and all(r.get("stop_rc", 0) == 0 for r in by["command"]))
+        ok = (len(by["sigint"]) >= self.n["starts"] and len(by["sigterm"]) >= self.n["stops"]
+              and left <= T["8.1b"]["max_processes_left"] and all(r["pids"] and r.get("stop_rc") == 0 for r in rows))
         return _res(ok, {"left": left, "stops": {h: len(v) for h, v in by.items()},
-                         "stop_return_codes": [r.get("stop_rc") for r in by["command"]]})
+                         "stop_return_codes": [r.get("stop_rc") for r in rows]})
 
     def c_8_1c(self):
-        from vespasian.bot import models
-        cli = _bot_import("vespasian.bot.__main__")
-        default = cli.parser().parse_args(["play"]).model
+        from vespasian.league import sources
+        models = _bot_import("showdown_live.models")
+        _, default = models.pick([], models.read_models())       # what `start` plays when nothing is named
         rows = {}
         for src in self.n["sources"]:
             row = {}
@@ -788,16 +783,16 @@ class Phase8:
                     row["game"] = {k: g.get(k) for k in ("room", "ended", "errors", "invalid")}
                     row["ok"] = g.get("ended") in ("win", "tie") and g.get("errors") == 0 and g.get("invalid") == 0
                 if src == "latest":
-                    _, meta = models.latest(self._league())
+                    _, meta = sources.latest(self._league())
                     row["latest_version"] = meta["version"]
                     row["ok"] = row["ok"] and (row["model"] or {}).get("version") == meta["version"]
-            except models.ModelSourceError as e:
+            except sources.ModelSourceError as e:
                 row = {"ok": False, "error": str(e)}
             rows[src] = row
         ok = default == T["8.1c"]["default"] and all(r.get("ok") for r in rows.values()) \
             and set(rows) == set(T["8.1c"]["sources"])
         from vespasian.league import golden as golden_mod
-        return _res(ok, {"default": default, "sources": rows, "model_source": models.SOURCE, "store": models.STORE,
+        return _res(ok, {"default": default, "sources": rows, "model_source": sources.SOURCE, "store": sources.STORE,
                          "league": str(self._league()), "golden_file": str(golden_mod.GOLDEN)})
 
     # ---- 8.2
@@ -840,7 +835,7 @@ class Phase8:
         with self.session("validate") as s:
             for name, key, expect in (("legal.json", "legal", True), ("illegal.json", "illegal", False)):
                 fx = json.loads((FIXTURES / name).read_text())[: self.n[key]]
-                got = _node(["engine/tools/bot_standin.js", "validate", "--port", s.info["server_port"], "--teams",
+                got = _node([STANDIN_JS, "validate", "--port", s.info["server_port"], "--teams",
                              self._teams_file(f"validate-{key}", fx)], timeout=600)
                 rows[key] = [{"name": f["name"], "accepted": r.get("accepted"),
                               "ok": r.get("name") == f["name"] and r.get("accepted") is expect
@@ -853,7 +848,7 @@ class Phase8:
                     {"teams": need})
 
     def c_8_3b(self):
-        from vespasian.bot.chat import warning_entries
+        from showdown_live.chat import warning_entries
         m = self.main_games()
         rows = []
         for g in m["offpool"]:
@@ -959,7 +954,7 @@ class Phase8:
 
     # ---- 8.5
     def c_8_5a(self):
-        from vespasian.bot.chat import is_win_chance
+        from showdown_live.chat import is_win_chance
         rows = []
         for g in self.all_main():
             want = expected_win_lines(g["odds"])
@@ -971,7 +966,7 @@ class Phase8:
         return _res(ok, {"games": rows, "lines": sum(r["sent"] for r in rows)}, {"games": len(rows)})
 
     def c_8_5b(self):
-        from vespasian.bot import leaks
+        from showdown_live import leaks
         rows, bad = [], 0
         for g in self.all_main():
             rep = leaks.scan(g["sent"], team=g["team"] or "", odds=g["odds"])
@@ -989,11 +984,11 @@ class Phase8:
         return _res(ok, {"violations": bad, "games": rows, "odds_files_elsewhere": stray}, {"games": len(rows)})
 
     def c_8_5c(self):
-        live = _bot_import("vespasian.bot.live")
+        live = _bot_import("showdown_live.run")
         ws, login = "ws://127.0.0.1:1/showdown/websocket", "http://127.0.0.1:2/action.php"
         off = live.bot_args(live.LiveConfig(ws, login, "vbot"))
         on = live.bot_args(live.LiveConfig(ws, login, "vbot", chat_win_chance=True))
-        h = subprocess.run([sys.executable, "-m", "vespasian.bot", "live", "--help"], cwd=ROOT, capture_output=True,
+        h = subprocess.run([sys.executable, str(LIVE), "start", "--help"], cwd=ROOT, capture_output=True,
                            text=True, timeout=60)
         ok = "--no-chat" in off and "--no-chat" not in on and T["8.5c"]["flag"] in h.stdout
         return _res(ok, {"default_args_have_no_chat": "--no-chat" in off, "flag_args_have_no_chat": "--no-chat" in on,
@@ -1003,7 +998,7 @@ class Phase8:
     def c_8_6a(self):
         import torch
 
-        from vespasian.bot.brain import Brain
+        from showdown_live.brain import Brain
         from vespasian.model import sampling
         b = Brain(torch.nn.Identity(), games_dir=self.games_dir("inproc-8.6a"))
         modes = Counter(o.get("mode") for g in self.all_main() for o in g["odds"] if int(o.get("n", 0)) > 1)
@@ -1017,10 +1012,10 @@ class Phase8:
         return sample_rows(n, self.seed(seed_name))
 
     def c_8_6b(self):
-        from vespasian.bot import models
-        from vespasian.bot.brain import Brain
+        from vespasian.league import sources
+        from showdown_live.brain import Brain
         n = self.n["top_decisions"]
-        model, meta = models.latest(self._league()) if self.formal else models.v0(self.seed("model"))
+        model, meta = sources.latest(self._league()) if self.formal else sources.v0(self.seed("model"))
         rows = self._rows(n, "positions:8.6b")
         games = self.games_dir("inproc-8.6b")
         b = Brain(model, mode="top", games_dir=games, seed=self.seed("8.6b"))
@@ -1041,7 +1036,7 @@ class Phase8:
 
     def c_8_7a(self):
         require_quiet()
-        sess = _bot_import("vespasian.bot.session")
+        sess = _bot_import("livetest.session")
         with self.session("idle") as s:
             gs = self.standin(s, "8.7a", games=self.n["games"])
             saved = [read_game(Path(s.games_dir) / g["room"]) for g in gs]
@@ -1049,7 +1044,7 @@ class Phase8:
         return _res(rep["passed"], rep, {"replies": rep["count"]})
 
     def c_8_7b(self):
-        sess = _bot_import("vespasian.bot.session")
+        sess = _bot_import("livetest.session")
         load = _TrainingLoad(self.out / "load-8.7b", self.seed("8.7b:load"), formal=self.formal)
         with load:
             with self.session("loaded") as s:
@@ -1075,8 +1070,9 @@ class Phase8:
                     {"games": len(rows), "saved": saved, "incomplete": [r for r in rows if r["missing"]]})
 
     def c_8_8b(self):
-        present = [m for m in BOT_MODULES if (ROOT / (m.replace(".", "/") + ".py")).exists()]
-        code = ("import sys, importlib\n"
+        present = [m for m in BOT_MODULES
+                   if ((ROOT if m.startswith("vespasian.") else LIVE) / (m.replace(".", "/") + ".py")).exists()]
+        code = (f"import sys, importlib\nsys.path.append({str(LIVE)!r})\n"
                 f"for m in {present!r}: importlib.import_module(m)\n"
                 "print('\\n'.join(sorted(m for m in sys.modules if m.startswith('vespasian.'))))")
         p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=300)
@@ -1106,7 +1102,7 @@ class Phase8:
 
     # ---- 8.9
     def c_8_9a(self):
-        from vespasian.bot import leaks
+        from showdown_live import leaks
         rows, total = [], 0
         for g in self.all_main():
             if not g["team"]:
@@ -1173,7 +1169,7 @@ class Phase8:
         line in what the bot was sent, and no decision read a filtered sheet)."""
         a = self.aux_games()
         base = Path(a["games_dir"])
-        results = _bot_import("vespasian.bot.results")
+        results = _bot_import("showdown_live.results")
         summary = results.summarize(base)
         results_lines = []
         rf = base / "results.jsonl"
@@ -1213,11 +1209,11 @@ class Phase8:
     # ---- 8.11
     def _ensure_session(self):
         if not self.sessions:
-            with self.session("safety", page=True):
+            with self.session("safety"):
                 time.sleep(3)
 
     def c_8_11a(self):
-        from vespasian.bot import safety
+        from showdown_live import safety
         self._ensure_session()
         rows = []
         for r in self.sessions:
@@ -1239,7 +1235,7 @@ class Phase8:
         return _res(ok, {"sessions": rows, "connections_tried": len(tried)}, note=note)
 
     def c_8_11c(self):
-        from vespasian.bot import safety
+        from showdown_live import safety
         self._ensure_session()
         rows = [{"session": r["name"], **(r.get("connections") or {})} for r in self.sessions]
         outside = sum(len(r.get("outside", [])) for r in rows)
@@ -1254,53 +1250,53 @@ class Phase8:
             "seen": len(r.get("seen", []))} for r in rows], "negative_control": control["outside"]})
 
     def c_8_11d(self):
-        live = _bot_import("vespasian.bot.live")
+        env = _bot_import("showdown_live.env")
+        from showdown_live import Refused as LiveRefused
         cases = {}
         with tempfile.TemporaryDirectory() as td:
-            fail = Path(td) / "security-fail"
-            fail.write_text("#!/bin/sh\nexit 44\n")
-            fail.chmod(0o755)
-            ok_kc = Path(td) / "security-ok"
-            ok_kc.write_text("#!/bin/sh\necho from-keychain\n")
-            ok_kc.chmod(0o755)
+            f = Path(td) / ".env"
 
-            def refused(**kw):
+            def refused():
                 try:
-                    live.preflight(**kw)
+                    env.read_env(f)
                     return False
-                except live.LiveRefused:
+                except LiveRefused:
                     return True
-            cases["no_flag_refused"] = refused(confirm=False, account="vbot", env={live.PASSWORD_ENV: "x"},
-                                               keychain_cmd=[str(fail)])
-            cases["no_password_refused"] = refused(confirm=True, account="vbot", env={}, keychain_cmd=[str(fail)])
-            cases["environment"] = live.preflight(confirm=True, account="vbot", env={live.PASSWORD_ENV: "e"},
-                                                  keychain_cmd=[str(fail)]) == "e"
-            cases["keychain"] = live.preflight(confirm=True, account="vbot", env={},
-                                               keychain_cmd=[str(ok_kc)]) == "from-keychain"
-        p = subprocess.run([sys.executable, "-m", "vespasian.bot", "live", "--account", "vbot"], cwd=ROOT,
-                           capture_output=True, text=True, timeout=60,
-                           env={**os.environ, live.PASSWORD_ENV: "never-used-8.11d"})
-        cases["cli_without_flag_exit_2"] = p.returncode == 2 and "never-used-8.11d" not in p.stdout + p.stderr
-        refusals = sum(cases[k] for k in ("no_flag_refused", "no_password_refused", "cli_without_flag_exit_2"))
-        ok = refusals >= T["8.11d"]["cases"] and cases["environment"] and cases["keychain"]
+            cases["no_env_file_refused"] = refused()
+            f.write_text("SHOWDOWN_USERNAME=vbot\nSHOWDOWN_PASSWORD=\n")
+            cases["empty_password_refused"] = refused()
+            p = subprocess.run([sys.executable, str(LIVE), "start", "--home", td, "--server",
+                                "ws://127.0.0.1:1/showdown/websocket", "--login-server",
+                                "http://127.0.0.1:1/action.php"], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                               env={**os.environ, "SHOWDOWN_PASSWORD": "never-used-8.11d"})
+            cases["password_only_in_the_environment_refused"] = (
+                p.returncode == 2 and "SHOWDOWN_PASSWORD is empty" in p.stderr
+                and "never-used-8.11d" not in p.stdout + p.stderr)
+            refusals = sum(cases.values())
+            f.write_text("SHOWDOWN_USERNAME=vbot\nSHOWDOWN_PASSWORD=from-the-file\n")
+            cases[".env"] = env.read_env(f)[:2] == ("vbot", "from-the-file")
+        ok = refusals >= T["8.11d"]["cases"] and all(cases[k] for k in T["8.11d"]["password_sources"])
         return _res(ok, cases)
 
     def c_8_11e(self):
-        from vespasian.bot import safety
-        live = _bot_import("vespasian.bot.live")
-        sess = _bot_import("vespasian.bot.session")
+        from showdown_live import safety
+        live, env = _bot_import("showdown_live.run"), _bot_import("showdown_live.env")
+        sess = _bot_import("livetest.session")
         secret = "planted-test-password-" + os.urandom(8).hex()
         rt = self.out / "stub-login"
-        stub = live.LoginStub()
-        srv = sess.start_server(rt, login_stub=stub)
-        try:
-            cfg = live.LiveConfig(f"ws://127.0.0.1:{srv.port}/showdown/websocket", stub.url, "vbottest")
-            out = live.login_only(cfg, password=secret, runtime=rt, timeout=60)
-        finally:
-            srv.stop()
-            stub.close()
-        roots = [r for r in (rt, self.out, ROOT / "runs", ROOT / "games") if r.exists()]
-        hits = safety.find_secret(secret, roots)
+        with tempfile.TemporaryDirectory() as td:   # the home folder: the password stays in its .env and only there
+            home = sess.make_home(Path(td), "vbottest", password=secret)
+            name, password, _ = env.read_env(home / ".env")
+            stub = sess.LoginStub()
+            srv = sess.start_server(rt, login_stub=stub)
+            try:
+                out = live.login_only(live.LiveConfig(srv.url, stub.url, name), password=password, timeout=60)
+            finally:
+                srv.stop()
+                stub.close()
+            roots = [r for r in (rt, self.out, ROOT / "runs", LIVE / "games", home) if r.exists()]
+            found = [Path(h) for h in safety.find_secret(secret, roots)]
+            hits = [h for h in found if h != home / ".env"]
         in_output = secret in repr(out)
         with tempfile.TemporaryDirectory() as td:   # negative control: a planted copy is found
             (Path(td) / "deep").mkdir()
@@ -1313,7 +1309,7 @@ class Phase8:
 
     # ---- 8.12
     def _expected_facts(self):
-        live = _bot_import("vespasian.bot.live")
+        live = _bot_import("showdown_live.run")
         return live, live.local_facts()
 
     def c_8_12a(self):
@@ -1329,7 +1325,7 @@ class Phase8:
 
     def c_8_12b(self):
         live, exp = self._expected_facts()
-        sess = _bot_import("vespasian.bot.session")
+        sess = _bot_import("livetest.session")
         srv = sess.start_server(self.out / "guard-server")
         try:
             facts = live.server_facts(f"ws://127.0.0.1:{srv.port}/showdown/websocket")
@@ -1480,12 +1476,12 @@ def _order(todo: list[str]) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------- run
 def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None) -> tuple[dict, int]:
-    from vespasian.bot import models
+    from vespasian.league import sources
     ids = parse_only(only)
     formal = not dev
     todo = [c for c in CHECK_IDS if c not in TIMED and c != "exit"] if ids is None else list(ids)
     if formal:
-        formal_guard(source=models.SOURCE, manifest=Path(MANIFEST), run_seed=None)
+        formal_guard(source=sources.SOURCE, manifest=Path(MANIFEST), run_seed=None)
         att = load_attempts()
         done_for = [c for c in todo if attempts_used(att, c) >= MAX_ATTEMPTS]
         if done_for:
@@ -1493,7 +1489,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
                           "and ask")
         if run_seed is None:
             run_seed = seedlib.fresh_run_seed()
-        formal_guard(source=models.SOURCE, manifest=Path(MANIFEST), run_seed=run_seed, names=SEED_NAMES, todo=todo)
+        formal_guard(source=sources.SOURCE, manifest=Path(MANIFEST), run_seed=run_seed, names=SEED_NAMES, todo=todo)
     else:
         if "8.7a" in todo:
             require_quiet()
@@ -1507,7 +1503,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None)
     prev = _load(path)
     v = {"phase": 8, "started": _now(), "finished": None, "formal": formal, "full_call": formal and ids is None,
          "run_seed": run_seed, "seeds": {}, "git": _git_info(), "frozen": dict(FROZEN), "counts": _jsonable(p8.n),
-         "model_source": models.SOURCE, "calc_mode": p8.calc_mode,
+         "model_source": sources.SOURCE, "calc_mode": p8.calc_mode,
          "command": " ".join(["python -m vespasian.verify", *sys.argv[1:]]), "env": {"start": snapshot()},
          "checks": {cid: _blank(cid) for cid in CHECK_IDS}, "summary": None, "history": []}
     if prev:
