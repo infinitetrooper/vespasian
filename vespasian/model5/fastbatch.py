@@ -1,9 +1,10 @@
-"""A training batch straight from the wire blocks, in one pass (learner.FAST_COLLATE).
+"""A batch straight from the wire blocks, in one pass: the learner's (learner.FAST_COLLATE) and the move chooser's
+(frames.FROM_BLOCKS).
 
     batch_from_blocks(blocks, ns, opp) -> Batch5 or None
-        collate5([wire.decode(b) for b in blocks], ns=ns, opp=opp), tensor for tensor. None when any block or legal count is
-        not one those two accept: the caller then goes their way, which refuses it with its own words. A wrong opponent
-        entry is refused here, by the same function as there.
+        collate5([wire.decode(b) for b in blocks], ns=ns, opp=opp), tensor for tensor (opp None: an acting
+        batch). None when any block or legal count is not one those two accept: the caller then goes their way, which refuses
+        it with its own words. A wrong opponent entry is refused here, by the same function as there.
 
 wire.decode makes 24 small arrays per position and collate5 stacks them. Here every tensor of the batch is made once, at its
 padded size, and all blocks' bytes for it are copied in with one numpy call: a block is a header, then tensors in a fixed
@@ -90,7 +91,8 @@ def batch_from_blocks(blocks, ns, opp) -> Batch5 | None:
     batch[N_LEGAL] = torch.from_numpy(n)
     batch[OPT_MASK] = torch.from_numpy(first(n, N))
     batch[PREVIEW] = torch.from_numpy(c["preview"] > 0)
-    batch.update(_collate_opp(opp, B, True))
+    if opp is not None:
+        batch.update(_collate_opp(opp, B, True))
     return batch
 
 

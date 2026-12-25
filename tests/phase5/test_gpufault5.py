@@ -28,12 +28,18 @@ def drop(why=VICTIM):
 
 @pytest.fixture(scope="module")
 def tape():
-    return tape5.record(51701, games=3)
+    return tape5.record(51701, games=4, past=3)
+
+
+@pytest.fixture(scope="module", params=[False, True], ids=["cpu path", "gpu path"])
+def gpu(request):
+    """The gpu path (run on the CPU): every model asked in one call is computed first and read once, so a drop loses all."""
+    return request.param
 
 
 @pytest.fixture(scope="module")
-def clean(tape):
-    return tape5.replay(tape)
+def clean(tape, gpu):
+    return tape5.replay(tape, gpu=gpu)
 
 
 def planted(monkeypatch, bad, why=VICTIM, note=True, harm=None):
@@ -69,21 +75,21 @@ def planted(monkeypatch, bad, why=VICTIM, note=True, harm=None):
 
 
 @pytest.mark.parametrize("why", [VICTIM, DISPLAY])
-def test_a_drop_leaves_no_trace(tape, clean, monkeypatch, capfd, why):
+def test_a_drop_leaves_no_trace(tape, gpu, clean, monkeypatch, capfd, why):
     _, waits = planted(monkeypatch, {0, 7, 20, 21}, why)
-    r = tape5.replay(tape)
+    r = tape5.replay(tape, gpu=gpu)
     same(r, clean)
     assert r.actor.passes == clean.actor.passes
     assert r.actor.retry.drops == 4 and waits == [0.25, 0.25, 0.25, 1.0]
     assert capfd.readouterr().err.count("[gpu] macOS dropped") == 4
 
 
-def test_only_computing_again_would_be_wrong(tape, monkeypatch):
+def test_only_computing_again_would_be_wrong(tape, gpu, monkeypatch):
     """The planted drops do spoil what is kept: without letting go of it another move is answered than the game's."""
     planted(monkeypatch, {0, 7})
     monkeypatch.setattr(gpufault, "_forget", lambda device, models: None)
     with pytest.raises(TrajectoryError, match="is not the traced choice"):
-        tape5.replay(tape)
+        tape5.replay(tape, gpu=gpu)
 
 
 def _spoil_weight(m):
@@ -95,30 +101,30 @@ def _spoil_fixed(m):
 
 
 @pytest.mark.parametrize("harm", [_spoil_weight, _spoil_fixed])
-def test_a_model_that_is_not_whole_is_never_used(tape, monkeypatch, harm):
+def test_a_model_that_is_not_whole_is_never_used(tape, gpu, monkeypatch, harm):
     seen, _ = planted(monkeypatch, {5}, harm=harm)
     with pytest.raises(RuntimeError, match="no longer the one that was loaded"):
-        tape5.replay(tape)
+        tape5.replay(tape, gpu=gpu)
     assert seen["n"] == 6                                    # nothing was computed after the drop
 
 
-def test_a_model_without_a_note_is_not_used_again(tape, monkeypatch):
+def test_a_model_without_a_note_is_not_used_again(tape, gpu, monkeypatch):
     planted(monkeypatch, {5}, note=False)
     with pytest.raises(RuntimeError, match="never noted"):
-        tape5.replay(tape)
+        tape5.replay(tape, gpu=gpu)
 
 
-def test_the_third_drop_in_a_row_ends_the_run(tape, monkeypatch):
+def test_the_third_drop_in_a_row_ends_the_run(tape, gpu, monkeypatch):
     seen, waits = planted(monkeypatch, {5, 6, 7})
     with pytest.raises(torch.AcceleratorError, match="InnocentVictim"):
-        tape5.replay(tape)
+        tape5.replay(tape, gpu=gpu)
     assert seen["n"] == 8 and waits == [0.25, 1.0]
 
 
-def test_other_errors_end_the_run_at_once(tape, monkeypatch):
+def test_other_errors_end_the_run_at_once(tape, gpu, monkeypatch):
     seen, waits = planted(monkeypatch, {5}, HANG)
     with pytest.raises(torch.AcceleratorError, match="Timeout"):
-        tape5.replay(tape)
+        tape5.replay(tape, gpu=gpu)
     assert seen["n"] == 6 and not waits
 
 

@@ -26,7 +26,7 @@ def nobody(monkeypatch):
 def test_the_switches_are_the_modules_own_and_are_checked(monkeypatch):
     now = learner.learner_options()
     assert now == {"plan_ahead": True, "defer_stats": True, "flat_adam": False, "fast_collate": True, "props_single": True,
-                   "joint_gather": False}
+                   "joint_gather": False, "merge_inputs": True, "inputs_once": True, "lean_loss": True}
     for bad, match in (({"flat": True}, "unknown"), ({"flat_adam": 1}, "true or false"), ({"flat_adam": "on"}, "true or")):
         with pytest.raises(ValueError, match=match):
             learner.set_learner_options({"plan_ahead": False, **bad})

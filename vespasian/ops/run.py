@@ -196,8 +196,8 @@ def trainer_options(cfg: dict) -> dict:
 
 def check_actor_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "actor_device" and "actor" are ones the actor takes. A real
-    configuration may only name what a run without them does: another device for the actor, and holding rows for larger
-    batches, are open decisions of the user's (docs/decisions.md, "Move chooser speed work")."""
+    configuration may only name what a run without them does: another device for the actor or for its past versions
+    ("past_device"), and holding rows for larger batches, are open decisions of the user's (docs/decisions.md, "Move chooser speed work")."""
     from vespasian.selfplay.actor import check_options, option_defaults
 
     tb = cfg.get("trainer") or {}

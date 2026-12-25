@@ -323,7 +323,9 @@ def make_rollout5(payloads):
 LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_stats": ("vespasian.train.ppo5", "DEFER_STATS"),
                    "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
                    "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
-                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER")}
+                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER"),
+                   "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
+                   "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS")}
 
 
 def learner_options() -> dict:
