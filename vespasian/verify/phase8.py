@@ -771,8 +771,8 @@ class Phase8:
 
     def c_8_1c(self):
         from vespasian.league import sources
-        cli = _bot_import("showdown_live.cli")
-        default = cli.parser().parse_args(["start"]).model
+        models = _bot_import("showdown_live.models")
+        _, default = models.pick([], models.read_models())       # what `start` plays when nothing is named
         rows = {}
         for src in self.n["sources"]:
             row = {}
