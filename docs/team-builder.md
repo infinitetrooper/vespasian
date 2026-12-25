@@ -117,10 +117,10 @@ To see the final teams with tighter merging, you do not need a new search. Run `
 **Making the teams that V2 trains with** is in the [V2 runbook](v2-runbook.md), steps 3 to 5. It uses two things that V1's commands above do not:
 
 - `--settings models/md-v2.json` on `search` and `pack`: every value comes from the `builder` part of that file. The search then also keeps the best 8 teams of each of the 289 forms. Each
-  form gets 24 new teams in every generation. They meet 4 opponents, and the best 4 of them are rated in full. Without this a form that is never in a top team would be missing.
+  form gets 32 new teams in every generation. They meet 4 opponents, and the best 8 of them are rated in full. The 8 kept teams of a form must differ in at least two of the other Pokémon. Without this a form that is never in a top team would be missing.
   At most 4 of the global best teams may have the same six Pokémon. All of this is off unless the settings or a flag asks for it.
 - `pack --run $RUN --out data/packs/NAME`: writes the teams that the search kept, changed copies and random legal teams into one checked file, a tenth of them held out. It prints how varied each
-  group is and refuses a pack that is too narrow. The odds are made from it with `python -m vespasian.odds build`.
+  group is and refuses a pack that is too narrow, or in which one core of Pokémon is everywhere. The odds are made from it with `python -m vespasian.odds build`.
 
 **Rating teams with V2 as the judge:** use the commands of this page with V2's file and a new run name. Add `--judge-settings models/md-v2.json` to `calibrate`, `search`, `verify` and `all`, because
 V2 reads other inputs than V1, and `--judge-pool all` to `calibrate`, `search` and `all`, because it trained on every Pokémon. `--judge-sheets closed` rates the teams with hidden sheets.

@@ -324,7 +324,7 @@ def test_stamp_fills_from_the_files_and_changes_nothing_else(stamped, tmp_path):
 @pytest.mark.parametrize("key, value", [
     ("judge", "md-v2"), ("judge_weights_sha256", "0" * 64), ("judge_pool", "all"), ("judge_sheets", "closed"), ("seed", 2),
     ("generations", 50), ("niche_keep", 9), ("niche_children", 25), ("niche_screen", 3), ("niche_pass", 3), ("six_keep", 5),
-    ("survivors", 600), ("shuffles", 2), ("pack.top", 400), ("pack.coverage", 6), ("pack.mutants", 1),
+    ("survivors", 600), ("shuffles", 2), ("pack.top", 400), ("pack.coverage", 6), ("pack.form_cap", 0.4), ("pack.mutants", 1),
     ("pack.legal", 1), ("pack.heldout_share", 0.2)])
 def test_settings_the_pack_was_not_made_with_are_refused_naming_the_key(stamped, key, value):
     from vespasian import models

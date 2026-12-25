@@ -8,13 +8,13 @@ import sys
 import pytest
 
 from tests.v2 import packs
-from tests.v2.test_benchmark import v2_settings
+from tests.v2.test_benchmark import make_run, v2_settings
 from vespasian import models
-from vespasian.league import model_api
-from vespasian.v2 import standin
+from vespasian.league import model_api, versions
 
 ROOT = model_api.ROOT
 TINY = ROOT / "tests" / "v2" / "fixtures" / "tiny-pack"
+BEST = "md-v2-run/versions/V0.pt"
 
 
 def command(*args, code=0) -> str:
@@ -33,18 +33,19 @@ def v3(tmp_path_factory):
     pack.mkdir()
     v2 = v2_settings()
     (d / "md-v2.json").write_text(models.dumps(v2))
-    standin.make(d / "v2-best.pt", 21)
+    best, = make_run(d / "md-v2-run", seeds=(21,), settings=v2)
+    judge = versions.read_meta(best)["weights_sha256"]                  # `stamp --judge` writes it; it takes no random weights
 
     s = json.loads((ROOT / "models" / "md-v2.json").read_text())
-    s.update(name="md-v3", release="Vespasian MD V3", start_from=str(d / "v2-best.pt"))
+    s.update(name="md-v3", release="Vespasian MD V3", start_from=str(best))
     s["pool"]["universe"] = str(pack / "universe.json")
     s["teams"].update(pack=str(pack / "pack.json.gz"), mix={"top": 0.5, "mutant": 0.3, "legal": 0.2})
     s["odds"].update(buckets=str(pack / "buckets.json.gz"), sets=str(pack / "sets.json.gz"))
-    s["builder"].update(judge="md-v2", judge_pool="all")
-    packs.as_if_real(TINY / "pack.json.gz", pack, s["builder"])
+    s["builder"].update(judge="md-v2", judge_weights_sha256=judge, judge_pool="all")
+    packs.as_if_real(TINY / "pack.json.gz", pack, s["builder"], judge)
     s["benchmark"].update(opponent="md-v2", teams=models.team_source(v2))
     (d / "md-v3.json").write_text(models.dumps(s))
-    command("vespasian.league.benchmark", "--pin-opponent", "--settings", d / "md-v3.json", "--opponent", d / "v2-best.pt",
+    command("vespasian.league.benchmark", "--pin-opponent", "--settings", d / "md-v3.json", "--opponent", best,
             "--opponent-settings", d / "md-v2.json")
     command("vespasian.odds", "build", "--pack", pack / "pack.json.gz", "--out", pack, "--settings", d / "md-v3.json")
     assert "not stamped yet" in command("vespasian.models", "check", d / "md-v3.json")
@@ -78,13 +79,13 @@ def test_it_trains_and_is_held_against_v2(v3):
     command("vespasian.ops.run", run)
     league = json.loads((run / "league.json").read_text())
     assert league["trainer"]["updates"] >= 2 and min(league["trainer"]["games_by_sheets"].values()) > 0
-    assert league["records"][0]["weights_sha256"] == model_api.weights_sha256(_weights(v3 / "v2-best.pt"))
+    assert league["records"][0]["weights_sha256"] == model_api.weights_sha256(_weights(v3 / BEST))
     assert "md-v3" in command("vespasian.ops.status", run)
 
     newest = f"V{league['records'][-1]['version']}.pt"                    # V0 when the one gate check was not passed
     # its settings.json is the development one ("model": tiny); the benchmark takes the settings the run was made with
     out = command("vespasian.league.benchmark", "--model", run / "versions" / newest, "--settings", run / "settings.json",
-                  "--opponent", v3 / "v2-best.pt", "--opponent-settings", v3 / "md-v2.json", "--pairs", 4, "--seed", 7,
+                  "--opponent", v3 / BEST, "--opponent-settings", v3 / "md-v2.json", "--pairs", 4, "--seed", 7,
                   "--out", v3 / "bench", "--also", "pack")
     r = json.loads((v3 / "bench" / "benchmark.json").read_text())
     assert "VERDICT: NOT VALID" in out and r["games"] == r["pack"]["games"] == 8

@@ -17,7 +17,9 @@
 // prior: what they rest on was worked out with the wrong one. (A changed guess of its moves alone does not reset them:
 // an observation is of a move that was seen.)
 //
-// No observation is made of a transformed Pokémon, with open or closed sheets (_copied).
+// No observation is made of a transformed Pokémon, with open or closed sheets (_copied). With beliefs, none of one whose stats
+// Speed Swap, Power Split, Guard Split or Power Trick changed either: they are not those of its spread. (With open sheets it is
+// still made, as in training: V1's narrowing stays as V1 learned with it.)
 //
 // factPath is the fact path's own modules, passed in by the caller so that the bot's require graph holds no part of
 // the Battle-reading training path (engine/test/bot_pipeline.test.js): {Narrowing, pack, odds}
@@ -255,10 +257,12 @@ class ProtocolNarrowing {
 		const st = this.state;
 		if (!this.turnLines) this.turnLines = [];
 		this.narrowing._rows(input);
-		const active = [];
+		const active = [], moved = [];
 		for (const s of ['p1', 'p2']) {
 			st.sides[s].active.forEach((k, pos) => {
-				if (k !== null && k !== undefined) active.push(s + SLOTS[pos]);
+				if (k === null || k === undefined) return;
+				active.push(s + SLOTS[pos]);
+				if (st.sides[s].mons.get(k).statsMoved) moved.push(s + SLOTS[pos]);
 			});
 		}
 		const parts = line.split('|');
@@ -266,7 +270,7 @@ class ProtocolNarrowing {
 		const aSide = slot.slice(0, 2);
 		const aMove = shownMove || (aSide === this.viewer ? this.ownMoves.get(slot) || null : null);
 		const aCtx = priorityContext(st, slot);
-		const pend = {slot, k: ev.k, input, active, lines: [], aMove};
+		const pend = {slot, k: ev.k, input, active, moved, lines: [], aMove};
 		this.pend = pend;
 		// order: the other side's Pokémon still to move this turn
 		for (const ySlot of active) {
@@ -375,18 +379,18 @@ class ProtocolNarrowing {
 	/**
 	 * One of these slots holds a transformed Pokémon: it has the stats of the one it copied, not those of its own spread, and
 	 * a copy of an opponent has stats that the player is not shown. Such an observation would rule out true spreads, with open
-	 * and with closed sheets.
+	 * and with closed sheets. The same goes for stats that a move changed (header: with beliefs only).
 	 */
-	_copied(input, slots) {
+	_copied(pend, slots) {
 		return slots.some(slot => {
-			const m = this.fp.odds.slotMonOf(input, slot);
-			return !!m && m.transformed;
+			const m = this.fp.odds.slotMonOf(pend.input, slot);
+			return !!m && (m.transformed || (!!this.beliefs && pend.moved.includes(slot)));
 		});
 	}
 
 	_orderObservation(o) {
 		const n = this.narrowing;
-		if (!n.rowOf(o.hiddenIndex) || this._copied(o.first.input, [o.hSlot, o.mSlot])) return;
+		if (!n.rowOf(o.hiddenIndex) || this._copied(o.first, [o.hSlot, o.mSlot])) return;
 		const {input, packed} = this._known(o.first);
 		n.observeOrder({input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst,
 			order: {packed, hiddenSlot: o.hSlot, hiddenMove: o.moves[o.hSlot], mySlot: o.mSlot, myMove: o.moves[o.mSlot]}});
@@ -434,7 +438,7 @@ class ProtocolNarrowing {
 		const sd = this.state.sides[hiddenSlot.slice(0, 2)];
 		const k = sd.active[SLOTS.indexOf(hiddenSlot[2])];
 		if (k === null || k === undefined) return;
-		if (!this.narrowing.rowOf(k) || this._copied(pend.input, [pend.slot, tSlot])) return;
+		if (!this.narrowing.rowOf(k) || this._copied(pend, [pend.slot, tSlot])) return;
 		this.narrowing.observeHit({input: this._known(pend).input, observation, packed: () => this._known(pend).packed,
 			request: {attacker: pend.slot, target: tSlot, move: pend.move, hit: 1}});
 	}

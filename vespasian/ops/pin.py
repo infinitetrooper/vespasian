@@ -110,7 +110,8 @@ def commit(root) -> str | None:
 
 def _git(root, *args) -> str:
     try:
-        p = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=120)
+        # without the option `git status` may write its index again, and these commands only look
+        p = subprocess.run(["git", "--no-optional-locks", *args], cwd=root, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
         raise PinError(f"git {args[0]} could not run: {e}") from None
     if p.returncode != 0:
@@ -333,8 +334,8 @@ def _bot_of(words: list, whole: Path) -> bool:
     return any(_names(w.removeprefix("--league="), whole) for w in words)
 
 
-def running(run_dir) -> list:
-    """The pids of the supervisor, run and bot processes of this run. A pinned run's always name its whole path; one
+def running(run_dir, bots: bool = True) -> list:
+    """The pids of the supervisor, run and (unless bots is False) bot processes of this run. A pinned run's always name its whole path; one
     started by hand without a pin may name it as `runs/final`, so the end of the path is enough."""
     whole = Path(run_dir).resolve()
     out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=60).stdout
@@ -343,7 +344,7 @@ def running(run_dir) -> list:
         pid, _, cmd = line.strip().partition(" ")
         words = cmd.split()
         ours = any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words)
-        if (ours or _bot_of(words, whole)) and int(pid) != os.getpid():
+        if (ours or bots and _bot_of(words, whole)) and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 

@@ -196,6 +196,33 @@ def test_every_bad_end_of_a_part_is_a_failure():
     assert not judge("t.py", '{"id": "t.py", "outcome": "skipped", "why": ""}\n', 5, False)["failed"]
 
 
+def test_a_long_file_has_a_limit_of_its_own_and_starts_first(monkeypatch, tmp_path):
+    """test_switch.py needs 18 minutes: at the common limit of 570 s most of its tests never ran."""
+    regress = _regress()
+    assert set(regress.LONG) <= set(regress.all_parts()) and regress.limit_of("tests/phase9/test_switch.py::test_x") == 3600
+    assert regress.limit_of("tests/v2/test_w0.py") == regress.PART_TIMEOUT_S == 570
+    order = []
+    monkeypatch.setattr(regress, "run_part", lambda part, out: order.append(part) or {
+        "part": part, "seconds": 0, "failed": {}, "passed": 1, "skipped": 0})
+    regress.run_all(["a.py", "tests/phase1/test_bridge.py", "b.py", "tests/phase9/test_switch.py"], tmp_path, 1)
+    assert order == ["tests/phase9/test_switch.py", "a.py", "b.py", "tests/phase1/test_bridge.py"]
+    quick = tmp_path / "test_slow.py"
+    quick.write_text("import time\ndef test_a(): time.sleep(30)\n")
+    monkeypatch.undo()
+    monkeypatch.setitem(regress.LONG, str(quick), 2)
+    r = regress.run_part(str(quick), tmp_path)
+    assert list(r["failed"]) == [f"{quick} [part timed out]"] and "no end after 2 s" in r["failed"][f"{quick} [part timed out]"]
+
+
+def test_a_regression_in_the_background_gives_its_tests_the_usual_signals():
+    """`nohup ... &` starts it with SIGHUP and SIGINT ignored, and a program under test then never hears that its terminal closed."""
+    show = "import signal, subprocess, sys\nimport regress\nregress.usual_signals()\n" \
+           "subprocess.run([sys.executable, '-c', 'import signal; print(signal.getsignal(1).name, signal.getsignal(2).__name__)'])"
+    start = "import os, signal, sys\nfor s in (1, 2): signal.signal(s, signal.SIG_IGN)\nos.execv(sys.executable, [sys.executable, '-c', sys.argv[1]])"
+    r = subprocess.run([sys.executable, "-c", start, show], cwd=ROOT / "tools" / "v2", capture_output=True, text=True)
+    assert r.stdout.split() == ["SIG_DFL", "default_int_handler"], r.stderr
+
+
 def test_the_bot_has_its_place_in_the_regression():
     """The tests under showdown-live/ run with the others, and no name in the serial list has gone stale."""
     regress = _regress()

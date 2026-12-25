@@ -8,11 +8,14 @@
     last_generation(run), read_rows(path)              for the steps after the search
 
 Niches (docs/v2-plan.md 1.2): with niche_keep above 0, every form of the pool keeps its best niche_keep teams beside the
-global best `survivors` (at most NICHE_SIX of one six), gets niche_children children of those teams, and new teams that
-hold it while it has too few. Of the children GRAFT_SHARE put the form's set into one of the global best teams, OWN_SHARE
-change the form's own set, and the rest change anything but the form. With niche_screen above 0 the children of a form
-first meet the same niche_screen opponents, and only the best niche_pass of them are rated and join the population. The
-global best breed among themselves only. six_keep above 0: at most that many of the global best have the same six. A run
+global best `survivors`. They must be different teams, not one good team with small changes: any two of them share at most
+NICHE_ALIKE forms (the niche's own one is among them), and at most NICHE_MATE of them hold the same other form. A form
+gets niche_children children of those teams, each of its teams in turn, and new teams while it has too few. A new team is
+JOIN_SHARE of the time the form in one of the global best teams, else the form with five others drawn evenly from the
+pool, each with a set that some kept team plays. Of each team's children the first takes the form's set from another team
+of the niche; of the others OWN_SHARE change the form's own set, and the rest change anything but the form. With niche_screen above 0 the
+children of a form first meet the same niche_screen opponents, and only niche_pass of them, the best of each parent, are
+rated and join the population. The global best breed among themselves only. six_keep above 0: at most that many of the global best have the same six. A run
 with niches always goes on to its last generation. With all of these at 0 a run is what it was before.
 
 A run is a pure function of (seed, judge, universe, settings): every draw comes from rng_for, so nothing but the
@@ -35,7 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from vespasian.teambuilder.elo import bt_fit
-from vespasian.teambuilder.generate import Row, fill, fill_each, random_mon, random_team
+from vespasian.teambuilder.generate import Row, fill, fill_each, gather, random_mon, random_team
 from vespasian.teambuilder.matchups import Cache, Matchup
 from vespasian.teambuilder.mutate import graft, mutate
 from vespasian.teambuilder.team import LEVELS, merge_key
@@ -46,9 +49,10 @@ PROGRESS_TOP = 100
 PROGRESS_PAIRS = 2000
 STOP_AT = 0.52              # 4.7: stop when the progress number is at most this ...
 STOP_CHECKS = 3             # ... at this many checks in a row
-NICHE_SIX = 2               # of a form's kept teams, at most this many with the same six Pokemon
-OWN_SHARE = 0.5             # of a form's children: a change to its own set ...
-GRAFT_SHARE = 0.2           # ... and its set in one of the global best teams
+NICHE_ALIKE = 4             # two kept teams of one form have at most this many forms in common ...
+NICHE_MATE = 2              # ... and at most this many of its kept teams hold the same other form
+OWN_SHARE = 0.65            # of a form's children that do not take a set from another team: a change to its own set
+JOIN_SHARE = 0.25           # of a form's new teams: the form in one of the global best teams
 ELO_PLACES = 6
 MAY_CHANGE_ON_RESUME = {"settings.generations", "software.python", "software.torch", "git_commit"}
 
@@ -199,19 +203,24 @@ def select(rows: list[Row], elo, level: str, count: int, forms=(), niche_keep: i
     return best + [r for r in rest if r.id in niche]
 
 
-def form_teams(ranked: list, forms, count: int, species=None, six=None) -> dict[str, list]:
-    """{form: the first `count` of the ranked teams that hold it, at most NICHE_SIX of them with one six}."""
+def own_set(row: Row, form: str) -> dict:
+    return next(m for m in row.team["mons"] if m["species"] == form)
+
+
+def form_teams(ranked: list, forms, count: int, species=None) -> dict[str, list]:
+    """{form: the first `count` of the ranked teams that hold it and are different enough from those before them}."""
     species = species or (lambda r: [m["species"] for m in r.team["mons"]])
-    six = six or (lambda r: merge_key(r.team, "six"))
     out: dict[str, list] = {f: [] for f in forms}
-    held: Counter = Counter()
+    kept: dict[str, list[frozenset]] = {f: [] for f in forms}
+    mates: dict[str, Counter] = {f: Counter() for f in forms}
     for r in ranked:
-        open_ = [s for s in species(r) if s in out and len(out[s]) < count]
-        name = six(r) if open_ else None
-        for s in open_:
-            if held[s, name] < NICHE_SIX:
-                held[s, name] += 1
-                out[s].append(r)
+        mine = frozenset(species(r))
+        for f in mine:
+            if f in out and len(out[f]) < count and all(mates[f][o] < NICHE_MATE for o in mine if o != f) and \
+                    all(len(mine & other) <= NICHE_ALIKE for other in kept[f]):
+                kept[f].append(mine)
+                mates[f].update(mine)
+                out[f].append(r)
     return out
 
 
@@ -296,31 +305,37 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
             team, how = mutate(parent.team, universe, rng, donors, pool=settings.pool)
             return team, origin(how, parent)
 
-        def origin(how, parent, g=g):
-            donor = None if how["donor"] is None else leaders[how["donor"]].id
+        def origin(how, parent, donors_of=None, g=g):
+            donor = None if how["donor"] is None else (donors_of or leaders)[how["donor"]].id
             return {"op": how["op"], "generation": g, "parent": parent.id, "donor": donor}
 
         def niche_newcomer(form, i, g=g):
             rng = rng_for(seed, "niche-random", g, form, i)
-            if leaders:
+            if not leaders:
+                return random_team(universe, rng, pool=settings.pool, must_include=form), {"op": "random", "generation": g, "niche": form}
+            own = rng.choice(sets[form]) if sets[form] else random_mon(universe, rng, form, set())
+            origin = {"generation": g, "parent": None, "niche": form}
+            if rng.random() < JOIN_SHARE:
                 other = rng.choice(leaders)
-                team, how = graft(other.team, random_mon(universe, rng, form, set()), universe, rng)
-                return team, {"op": how["op"], "generation": g, "parent": None, "donor": other.id, "niche": form}
-            team = random_team(universe, rng, pool=settings.pool, must_include=form)
-            return team, {"op": "random", "generation": g, "niche": form}
+                team, how = graft(other.team, own, universe, rng)
+                return team, {"op": how["op"], **origin, "donor": other.id}
+            return gather(own, sets, universe, rng, settings.pool), {"op": "gather", **origin}
 
         def niche_child(form, i, g=g):
             rng = rng_for(seed, "niche-child", g, form, i)
-            mine, kind = niches[form], rng.random()
-            parent = mine[min(rng.randrange(len(mine)), rng.randrange(len(mine)))]
-            if kind < GRAFT_SHARE:
-                other = rng.choice(leaders)
-                mon = next(m for m in parent.team["mons"] if m["species"] == form)
-                team, how = graft(other.team, mon, universe, rng)
+            mine = niches[form]
+            # as many parents as children that stay, and all of the niche's teams in turn
+            some = settings.niche_pass or settings.niche_children
+            parent = mine[(g * some + i % some) % len(mine)]
+            has = own_set(parent, form)
+            others = [r for r in mine if own_set(r, form) != has] if i < some < settings.niche_children else []
+            if others:
+                other = rng.choice(others)
+                team, how = graft(parent.team, own_set(other, form), universe, rng)
                 return team, {"op": how["op"], "generation": g, "parent": parent.id, "donor": other.id, "niche": form}
-            team, how = mutate(parent.team, universe, rng, donors, pool=settings.pool, lock=form,
-                               own=kind < GRAFT_SHARE + OWN_SHARE)
-            return team, {**origin(how, parent), "niche": form}
+            team, how = mutate(parent.team, universe, rng, all_donors, pool=settings.pool, lock=form,
+                               own=rng.random() < OWN_SHARE)
+            return team, {**origin(how, parent, survivors), "niche": form}
 
         leaders = survivors[:settings.survivors]        # the global best; the rest of the survivors are niche teams
         donors = [r.team for r in leaders]
@@ -333,6 +348,10 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
         screened: dict[str, list] = {}          # {id of a niche child that stays: the pairs it was chosen by}
         if settings.niche_keep:
             niches = form_teams(survivors or new, forms, settings.niche_keep)
+            all_donors, sets = [r.team for r in survivors], defaultdict(list)
+            for team in all_donors:
+                for m in team["mons"]:
+                    sets[m["species"]].append(m)
             wants = [f for f in forms for _ in range(settings.niche_children)] if g else []
             for draw, asked in ((niche_child, [f for f in wants if niches[f]]),
                                 (niche_newcomer, [f for f in forms for _ in range(settings.niche_keep - len(niches[f]))])):
@@ -372,8 +391,9 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
                 "judge_self_gap": round(sum(gaps) / len(gaps), 6) if gaps else None,
                 "seconds": round(time.monotonic() - t0, 1)}
         if forms:
-            held = Counter(m["species"] for r in survivors for m in r.team["mons"])
-            info["niches"] = {"teams": max(0, len(survivors) - settings.survivors), "fewest": min(held[f] for f in forms)}
+            sizes = [len(x) for x in form_teams(survivors, forms, settings.niche_keep).values()]
+            info["niches"] = {"teams": max(0, len(survivors) - settings.survivors), "fewest": min(sizes),
+                              "full": sum(n == settings.niche_keep for n in sizes)}
         write(out / "progress.json", json.dumps(info, indent=1) + "\n")
         write(out / "DONE", "")
         log(json.dumps(info))
@@ -381,8 +401,9 @@ def search(run, universe, provider, settings: Settings, seed: int, validate, *, 
 
 
 def screen(children: list[Row], survivors: list[Row], settings: Settings, cache: Cache, seed: int, generation: int):
-    """Each form's best niche_pass children, in the order drawn, and {id: the pairs it met here}. The children of one form
-    all meet the same niche_screen opponents: half from the panel, the rest from all survivors."""
+    """niche_pass children of each form, in the order drawn, and {id: the pairs it met here}: the best of each parent first
+    (a niche's weaker teams get better too, not only its best), then the best of the others. The children of one form all
+    meet the same niche_screen opponents: half from the panel, the rest from all survivors."""
     of_form = defaultdict(list)
     for r in children:
         of_form[r.origin["niche"]].append(r)
@@ -399,7 +420,12 @@ def screen(children: list[Row], survivors: list[Row], settings: Settings, cache:
     found = iter(cache.estimate([p for r in children for p in met[r.id]], store=False))
     results = {r.id: [next(found) for _ in met[r.id]] for r in children}
     mean = {i: round(sum(m.score for m in ms) / len(ms), ELO_PLACES) for i, ms in results.items()}
-    passed = {r.id for mine in of_form.values() for r in sorted(mine, key=lambda r: (-mean[r.id], r.id))[:settings.niche_pass]}
+    passed = set()
+    for mine in of_form.values():
+        mine = sorted(mine, key=lambda r: (-mean[r.id], r.id))
+        first = {r.origin.get("parent"): r.id for r in reversed(mine)}
+        mine.sort(key=lambda r: r.id != first[r.origin.get("parent")])          # stable: by the mean inside each part
+        passed |= {r.id for r in mine[:settings.niche_pass]}
     pairs = {}
     for r in children:
         if r.id in passed:

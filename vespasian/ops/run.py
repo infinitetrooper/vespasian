@@ -999,7 +999,7 @@ class Run:
     # ---- driving ------------------------------------------------------------------------------------------------
     def go(self) -> int:
         from vespasian.league.loop import PauseRun
-        from vespasian.league.state import Halted
+        from vespasian.league.state import SLICE_STOP, Halted
 
         try:
             lg = self.league
@@ -1029,6 +1029,14 @@ class Run:
                                       f"is V{out['best']} (summary.md in the run folder; `python -m "
                                       f"vespasian.league.loop continue {self.rd} --reason ...` continues it)",
                            checks=out["checks"], best=out["best"])
+                self.beat("stopped")
+                return EXIT_STOP
+            if out["ended_by"] == SLICE_STOP:
+                last = self.league.state.history[-1]["failed_rule"]
+                self.alert(SLICE_STOP, f"the run stopped at check {out['checks']}: its last {self.league.state.slice_failures()} checks "
+                                       f"all beat V{out['best']} overall and failed on one kind of sheets ({last}). This is no "
+                                       f"plateau: look at the rates by sheets before `python -m vespasian.league.loop continue "
+                                       f"{self.rd} --reason ...`", checks=out["checks"], best=out["best"], failed_rule=last)
                 self.beat("stopped")
                 return EXIT_STOP
             self.beat("stopped")

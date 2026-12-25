@@ -191,7 +191,7 @@ def test_the_committed_draft_final_configuration():
     assert cfg["frozen"]["format_id"] == "gen9championsvgc2026regmd" and cfg["frozen"]["workers"] == 8
     assert cfg["frozen"]["transport"] == "tcp-loopback" and cfg["frozen"]["operating_point"] == "full-load"
     assert cfg["frozen"]["ppo_passes"] == 2 and cfg["trainer"]["compile"] is False
-    assert cfg["calculator_build_hash"] == "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+    assert cfg["calculator_build_hash"] == "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
     assert cfg["pool"]["name"] == "full" and cfg["opponent_mix"]["past_share"] == 0.2 and cfg["caching"] == "off"
     assert cfg["dev"] is False
     if not w["final"]:

@@ -53,6 +53,7 @@ Additions that change nothing for a run that does not use them:
                                     the learning rate is part of the optimiser state, so it comes back with it -> "lr"
                                     "shuffle", when the file has it, continues the minibatch orders where the save left
                                     them (a resume); without it the generator runs on (a rollback)
+                                    the first update after a load may lower the rate but not raise it (ppo.next_lr, fresh)
         {"t": "hparams?"}           -> {"lr" (the current rate), "entropy_coef", "param_group_lrs", "lr_schedule",
                                     "target_kl", "lr_min", "lr_max"} as the trainer holds them
         No command sets the learning rate or the entropy bonus (user decision 2026-12-22): ppo.next_lr is the only thing
@@ -522,6 +523,7 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
                 trainer.load_shuffle_state(raw["shuffle"])
             dropped = len(carry)
             carry.clear()
+            trainer.fresh = True          # no sample of older weights is left: the next KL reads low (ppo.next_lr)
             save_weights(cpu_state(model), wpath)
             ctl["version"].value = int(ctl["version"].value) + 1
             return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,

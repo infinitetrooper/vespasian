@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-H = "731bab52526f0878004727fddd8c8a77d878ce0e50b171031b3cfc013de8e9da"
+H = "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
 F = "gen9championsvgc2026regmd"
 
 

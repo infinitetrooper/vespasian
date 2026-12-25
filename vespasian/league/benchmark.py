@@ -1,9 +1,11 @@
 """The benchmark match that decides whether a new model is published (docs/v2-plan.md 1.10 and 2.8).
 
     python -m vespasian.league.benchmark --pin-opponent --opponent B.pt --opponent-settings models/md-v1.json
-        --settings models/md-v2.json       once, when the opponent is chosen: writes benchmark.opponent_weights_sha256
+        --settings models/md-v2.json [--opponent-run RUN]      once, when the opponent is chosen: writes
+        benchmark.opponent_weights_sha256
     python -m vespasian.league.benchmark --model RUN/versions/V<n>.pt --settings models/md-v2.json --opponent B.pt
-        --opponent-settings models/md-v1.json --out DIR [--run RUN] [--pairs N] [--seed S] [--also pack] [--in-flight N]
+        --opponent-settings models/md-v1.json --out DIR [--run RUN] [--opponent-run RUN] [--pairs N] [--seed S]
+        [--also pack] [--in-flight N]
     python -m vespasian.league.benchmark --check DIR        judges a finished folder again from its saved games
 
 Side A is the new model, side B the published one it must beat. Each plays with its own inputs, 500 team-swapped pairs, on
@@ -16,16 +18,19 @@ the same settings beside DIR, because every further version that is tried gets a
 
 A PASS needs all of: score / games >= the bar, exactly (550 of 1,000 passes, 549.5 fails); every scheduled game there once,
 with the scheduled teams, seeds and seats, the sheets and inputs asked for, none tainted; and the agreed match itself (RULE
-and SHEETS, the opponent the settings name by its weights, the current best version of A's training run, the approved
+and SHEETS, the opponent the settings name by its weights, the best version of each side's own training run, the approved
 calculator, committed code, both models' own settings files from models/, stamped). Anything else is NOT VALID, whatever
 the score. FAIL is a valid match below the bar.
 
-    run(model_path, opponent_path, settings, opponent_settings, *, out, seed=None, run_dir=None, pairs=None, also=None,
-        player=None, in_flight=IN_FLIGHT, say=print) -> the result, also in DIR/benchmark.json and DIR/report.txt
-        settings: the objects (models.load). run_dir: A's training run (default: the folder above A's versions folder).
+    run(model_path, opponent_path, settings, opponent_settings, *, out, seed=None, run_dir=None, opponent_run=None, pairs=None,
+        also=None, player=None, in_flight=IN_FLIGHT, say=print) -> the result, also in DIR/benchmark.json and DIR/report.txt
+        settings: the objects (models.load). run_dir, opponent_run: the training runs of A and B (default: the folder
+        above each one's versions folder).
         pairs, seed: for a rehearsal, which is never valid. also="pack": a second,
         report-only match on the held-out teams of A's pack, half the pairs with closed sheets if both models play them
-    pin_opponent(settings_path, opponent_path, opponent_settings) -> the settings, with the opponent's weights
+    pin_opponent(settings_path, opponent_path, opponent_settings, opponent_run=None) -> the settings, with the opponent's
+        weights. Refused unless it is the best version of its own run, that run has ended, and it is the teams' judge when
+        builder.judge names the same model. The pin a training run was launched with can't be changed after it either.
     match_seed(seats, benchmark block, pairs) -> int
     check(DIR) -> the result, computed again; Refused when the folder's files do not belong together
     report(result) -> text          interval(pairs) -> [low, high]          takes_profiles(player) -> bool
@@ -124,27 +129,65 @@ def _unpinned(settings: dict) -> dict:
     return settings if b is None else {**settings, "benchmark": {**b, "opponent_weights_sha256": None}}
 
 
-def _training_run(path, run_dir, weights: str, settings: dict) -> tuple[dict, list[str]]:
-    """(what the plan says of A's training run, why A is not shown to be its current best version)"""
+def _best_of_run(path, run_dir, weights: str, option: str) -> tuple[dict, list[str]]:
+    """(what the plan says of the model's training run, why it is not shown to be the run's best version)"""
     folder = Path(run_dir) if run_dir is not None else Path(path).resolve().parent.parent
     try:
         league = json.loads((folder / "league.json").read_text())
         best, mine = league["best"], [r["version"] for r in league["records"] if r["weights_sha256"] == weights]
     except (OSError, ValueError, KeyError, TypeError):
         return {"folder": None, "version": None, "best": None}, [
-            "not shown to be the best version of its training run: no readable league.json (give the run folder, --run)"]
+            f"not shown to be the best version of its training run: no readable league.json (give the run folder, {option})"]
     out, name = [], folder.resolve().name
     if not mine:
         out.append(f"the weights are those of no version of the training run {name}")
     elif best not in mine:
         out.append(f"V{mine[-1]} is not the current best version of the training run {name}, which is V{best}")
-    try:
-        same = _unpinned(models.load(folder / "settings.json")) == _unpinned(settings)
-    except models.SettingsError:
-        same = False
-    if not same:
-        out.append(f"the settings are not those the training run {name} was made with (its settings.json)")
     return {"folder": name, "version": best if best in mine else mine[-1] if mine else None, "best": best}, out
+
+
+def _training_run(path, run_dir, weights: str, settings: dict) -> tuple[dict, list[str]]:
+    """_best_of_run for side A, whose run must also have been made with these settings. Refused when the run was launched
+    with another opponent pinned: a weaker one chosen after the training would make the match easier."""
+    run, out = _best_of_run(path, run_dir, weights, "--run")
+    if run["folder"] is None:
+        return run, out
+    folder = Path(run_dir) if run_dir is not None else Path(path).resolve().parent.parent
+    try:
+        given = models.load(folder / "settings.json")
+    except models.SettingsError:
+        given = None
+    was, now = ((s and s["benchmark"] or {}).get("opponent_weights_sha256") for s in (given, settings))
+    if was is not None and was != now:
+        raise Refused(f"the training run {run['folder']} was launched with benchmark.opponent_weights_sha256 {was}, and the "
+                      f"settings now say {now}. The opponent can't be changed after the launch")
+    if given is None or _unpinned(given) != _unpinned(settings):
+        out.append(f"the settings are not those the training run {run['folder']} was made with (its settings.json)")
+    return run, out
+
+
+def _opponent_run(path, run_dir, weights: str) -> tuple[dict, list[str]]:
+    """_best_of_run for side B, whose run must have ended: its best version could still change."""
+    from vespasian.ops import pin
+
+    run, out = _best_of_run(path, run_dir, weights, "--opponent-run")
+    if run["folder"] is not None and pin.running(
+            run_dir if run_dir is not None else Path(path).resolve().parent.parent, bots=False):
+        out.append(f"the training run {run['folder']} is still going")
+    return run, [f"the opponent: {x}" for x in out]
+
+
+def _judge_is_opponent(settings: dict, sha) -> str | None:
+    """Why the opponent is not the model that judged the teams, when builder.judge and benchmark.opponent name one model."""
+    builder, name = settings["builder"], settings["benchmark"]["opponent"]
+    if builder is None or builder["judge"] != name:
+        return None
+    judge = builder["judge_weights_sha256"]
+    if judge is None:
+        return (f"builder.judge is {name} too, but builder.judge_weights_sha256 is null: write the judge's weights first "
+                "(python -m vespasian.models stamp SETTINGS --judge FILE)")
+    return None if judge == sha else (f"builder.judge and benchmark.opponent both name {name}, but the judge's weights are "
+                                      f"{judge[:12]} and the opponent's {str(sha)[:12]}")
 
 
 def match_seed(seats: dict, rule: dict, pairs: int) -> int:
@@ -169,6 +212,8 @@ def _not_the_agreed_match(settings: dict, opponent_settings: dict, seats: dict, 
     elif pinned != got:
         out.append(f"the opponent is not the one the settings name: its weights are {got[:12]}, "
                    f"benchmark.opponent_weights_sha256 is {pinned[:12]}")
+    if pinned is not None and (why := _judge_is_opponent(settings, got)):
+        out.append(why)
     wanted = {**RULE, "sheets": SHEETS.get(settings["name"], rule["sheets"]), "teams": models.team_source(opponent_settings)}
     for k, want in wanted.items():
         if rule[k] != want:
@@ -358,6 +403,7 @@ def _result(plan: dict, played: dict) -> dict:
     verdict = "NOT VALID" if problems else "PASS" if enough else "FAIL"
     return {"format": FORMAT, "verdict": verdict, "pass": verdict == "PASS", "valid": not problems, "problems": problems,
             "min_rate": plan["min_rate"], **main, "seed": plan["seed"], "seed_given": plan["seed_given"], "run": plan["run"],
+            "opponent_run": plan["opponent_run"],
             "opponent_weights_sha256": plan["opponent_weights_sha256"], "seats": plan["seats"], "commit": plan["commit"],
             "calculator": plan["calculator"], "builds": plan["builds"], "plan_sha256": _sha(plan),
             "pack": judged("pack") if "pack" in played else None}
@@ -410,7 +456,10 @@ def report(r: dict) -> str:
     where = "no training run was found for it" if k["folder"] is None else (
         f"from the training run {k['folder']}: " + ("none of its versions" if k["version"] is None else f"V{k['version']}")
         + (", its current best version" if k["version"] == k["best"] else f"; its current best version is V{k['best']}"))
-    out = [f"VERDICT: {r['verdict']}", f"  {seat(a)}", f"    {where}", f"  against {seat(b)}",
+    k = r["opponent_run"]
+    theirs = "    no training run was found for it" if k["folder"] is None else (
+        f"    from the training run {k['folder']}, whose best version is V{k['best']}")
+    out = [f"VERDICT: {r['verdict']}", f"  {seat(a)}", f"    {where}", f"  against {seat(b)}", theirs,
            "    the opponent the settings name" if r["opponent_weights_sha256"] == b["weights_sha256"]
            else "    NOT shown to be the opponent the settings name", _line("score", r),
            f"  the bar        {100 * r['min_rate']:g}%",
@@ -480,8 +529,9 @@ def _held_against(settings: dict, opponent_settings: dict) -> dict:
     return rule
 
 
-def pin_opponent(settings_path, opponent_path, opponent_settings: dict) -> dict:
-    """Writes the weights of the opponent's chosen version into the settings file. Once: another opponent is refused."""
+def pin_opponent(settings_path, opponent_path, opponent_settings: dict, opponent_run=None) -> dict:
+    """Writes the weights of the opponent, the best version of its own finished run, into the settings file. Once: another
+    opponent is refused."""
     from vespasian.ops import runcfg
 
     settings = models.load(settings_path)
@@ -490,13 +540,19 @@ def pin_opponent(settings_path, opponent_path, opponent_settings: dict) -> dict:
     if was not in (None, sha):
         raise Refused(f"{settings['name']} already names its opponent: benchmark.opponent_weights_sha256 is {was}, and this "
                       f"file has {sha}. To change the opponent on purpose, set it back to null first, by hand")
+    wrong = _opponent_run(opponent_path, opponent_run, sha)[1]
+    if why := _judge_is_opponent(settings, sha):
+        wrong.append(why)
+    if wrong:
+        raise Refused("; ".join(wrong))
     rule["opponent_weights_sha256"] = sha
     runcfg._atomic_text(Path(settings_path), models.dumps(models.check(settings)))
     return settings
 
 
 def run(model_path, opponent_path, settings: dict, opponent_settings: dict, *, out, seed: int | None = None, run_dir=None,
-        pairs: int | None = None, also: str | None = None, player=None, in_flight: int = IN_FLIGHT, say=print) -> dict:
+        opponent_run=None, pairs: int | None = None, also: str | None = None, player=None, in_flight: int = IN_FLIGHT,
+        say=print) -> dict:
     from vespasian.ops import runcfg
     from vespasian.ops.procs import atomic_json
 
@@ -522,12 +578,14 @@ def run(model_path, opponent_path, settings: dict, opponent_settings: dict, *, o
     given = seed
     seed = match_seed(seats, rule, pairs) if given is None else given
     trained, not_best = _training_run(model_path, run_dir, seats["A"]["weights_sha256"], settings)
+    theirs, not_theirs = _opponent_run(opponent_path, opponent_run, seats["B"]["weights_sha256"])
     plan = json.loads(json.dumps({
-        "format": FORMAT, "seed": seed, "seed_given": given is not None, "run": trained,
+        "format": FORMAT, "seed": seed, "seed_given": given is not None, "run": trained, "opponent_run": theirs,
         "opponent_weights_sha256": rule["opponent_weights_sha256"], "pairs": pairs, "min_rate": rule["min_rate"], "seats": seats,
         "matches": _matches(settings, seats, seed, pairs, also), "calculator": facts, "commit": code["commit"],
         "builds": runcfg.live_builds(ROOT),
-        "not_the_agreed_match": _not_the_agreed_match(settings, opponent_settings, seats, pairs, facts, code, given) + not_best}))
+        "not_the_agreed_match": _not_the_agreed_match(settings, opponent_settings, seats, pairs, facts, code, given)
+        + not_best + not_theirs}))
 
     if not (out / "plan.json").exists() and out.exists() and (not out.is_dir() or any(p.name != "lock" for p in out.iterdir())):
         raise Refused(f"{out} is not empty and holds no benchmark: give a new folder")
@@ -567,6 +625,7 @@ def main(argv=None) -> int:
               ap.add_argument("--opponent-settings", help="that model's settings"),
               ap.add_argument("--out", help="a new folder, or the one of the same match to go on with")]
     ap.add_argument("--run", help="the new model's training run (default: the run folder its version file lies in)")
+    ap.add_argument("--opponent-run", help="the opponent's training run (default: the run folder its version file lies in)")
     ap.add_argument("--pairs", type=int, help="fewer pairs, for a rehearsal (never valid)")
     ap.add_argument("--seed", type=int, help="other games, for a rehearsal (never valid); a benchmark's seed is worked out "
                                              "from the two models")
@@ -582,14 +641,14 @@ def main(argv=None) -> int:
         ap.error(f"missing: {', '.join(missing)}")
     try:
         if a.pin_opponent:
-            s = pin_opponent(a.settings, a.opponent, models.load(a.opponent_settings))
+            s = pin_opponent(a.settings, a.opponent, models.load(a.opponent_settings), a.opponent_run)
             print(f"{a.settings}: benchmark.opponent_weights_sha256 is {s['benchmark']['opponent_weights_sha256']}. Commit it")
             return 0
         if a.check:
             r = check(a.check)
         else:
             r = run(a.model, a.opponent, models.load(a.settings), models.load(a.opponent_settings), seed=a.seed,
-                    run_dir=a.run, out=a.out, pairs=a.pairs, also=a.also, in_flight=a.in_flight)
+                    run_dir=a.run, opponent_run=a.opponent_run, out=a.out, pairs=a.pairs, also=a.also, in_flight=a.in_flight)
     except (Refused, models.SettingsError) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2

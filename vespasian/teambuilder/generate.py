@@ -2,6 +2,8 @@
 
     random_mon(universe, rng, species, held) -> one random Pokemon; `held` is the items its teammates hold
     random_team(universe, rng, pool="all", must_include=None) -> team      must_include: a species it always holds
+    gather(mon, sets, universe, rng, pool="all") -> team      `mon` with five species drawn evenly from the pool, each with
+        one of its known sets ({species: [mon]}); an item a teammate already holds is replaced by a random free one
     fill(count, draw, validate, seen) -> ([Row], {"invalid": n, "repeated": n})
         `count` new valid teams: draw(index) -> (team, origin) for index 0, 1, 2, ...; a team the validator refuses,
         or one already in `seen`, is redrawn with the next index and counted. `seen` gains every team returned.
@@ -58,6 +60,19 @@ def random_team(universe, rng, *, pool: str = "all", must_include: str | None = 
             rng.choice([i for i in universe.ids(pool) if universe.species[i]["base"] not in bases])
         bases.add(universe.species[species]["base"])
         mons.append(random_mon(universe, rng, species, {m["item"] for m in mons}))
+    return canonical({"mons": mons})
+
+
+def gather(mon: dict, sets: dict, universe, rng, pool: str = "all") -> dict:
+    mons, bases = [mon], {universe.species[mon["species"]]["base"]}
+    while len(mons) < 6:
+        species = rng.choice([i for i in universe.ids(pool) if universe.species[i]["base"] not in bases])
+        bases.add(universe.species[species]["base"])
+        held = {m["item"] for m in mons}
+        new = {**rng.choice(sets[species])} if sets.get(species) else random_mon(universe, rng, species, held)
+        if new["item"] in held:
+            new["item"] = rng.choice([i for i in universe.items if i not in held])
+        mons.append(new)
     return canonical({"mons": mons})
 
 

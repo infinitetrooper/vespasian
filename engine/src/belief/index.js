@@ -21,9 +21,11 @@
 // The probabilities (Bayes over two kinds of cases):
 //   - the Pokemon runs a listed set: one of the species' `sets` that agree with everything shown, each by its weight w;
 //   - it runs a set that is not listed: `outside` is that chance before anything is shown. Its details are taken as
-//     independent draws from the species' lists, so the chance falls with each shown detail by how likely that detail is.
-// The p of a guess is its share of the two together. So a reveal that rules listed sets out makes the rest less sure, and
-// when no listed set is left, the lists alone give the guesses.
+//     independent draws from what the species' lists hold beyond the listed sets (restOf), so the chance falls with each
+//     shown detail by how likely that detail is. (The whole lists would count the listed sets twice: every guess was then
+//     too sure, docs/verification/v2/w13.md.)
+// The p of a guess is its share of the two together; before anything is shown it is the option's p in the lists. A reveal
+// that rules listed sets out makes the rest less sure, and when no listed set is left, only a set like none before is.
 // The guess itself is the heaviest listed set that agrees; without one, the likeliest options of the lists.
 
 const crypto = require('node:crypto');
@@ -64,9 +66,23 @@ function rowOf(odds, id) {
 	if (!rows.has(id)) {
 		const s = odds.species[id] || odds.species[(odds.aliases || {})[id]];
 		rows.set(id, s ? {sets: s.sets, outside: s.outside, items: new Map(s.items), abilities: new Map(s.abilities),
-			moves: new Map(s.moves)} : null);
+			moves: new Map(s.moves), rest: restOf(s)} : null);
 	}
 	return rows.get(id);
+}
+
+/** The chance of each option in a set that is not listed: what is left of its p when the listed sets are taken away. */
+function restOf(s) {
+	const listed = {items: new Map(), abilities: new Map(), moves: new Map()};
+	const add = (map, id, w) => map.set(id, (map.get(id) || 0) + w);
+	for (const {item, ability, moves, w} of s.sets) {
+		add(listed.items, item, w);
+		add(listed.abilities, ability, w);
+		for (const m of moves) add(listed.moves, m, w);
+	}
+	const left = kind => new Map(s[kind].map(([id, p]) => [id,
+		Math.max(RARE, (p - (listed[kind].get(id) || 0)) / Math.max(s.outside, RARE))]));
+	return {items: left('items'), abilities: left('abilities'), moves: left('moves')};
 }
 
 const legal = new Map(); // species id -> its legal abilities
@@ -102,10 +118,10 @@ function believe(odds, speciesId, shown, {teamShown = [], taken = [], ruledOut =
 
 	// the chance of what is shown for a set that is not listed
 	const left = (options, out) => 1 - [...out].reduce((x, id) => x + (options.get(id) || 0), 0);
-	const items = Math.max(RARE, left(row.items, banned)), abilities = Math.max(RARE, left(row.abilities, cannot));
-	let seen = itemHidden ? items : shown.item ? row.items.get(shown.item) || RARE : 1;
-	seen *= abilityHidden ? abilities : row.abilities.get(shown.ability) || RARE;
-	for (const m of moves) seen *= row.moves.get(m) || RARE;
+	const items = Math.max(RARE, left(row.rest.items, banned)), abilities = Math.max(RARE, left(row.rest.abilities, cannot));
+	let seen = itemHidden ? items : shown.item ? row.rest.items.get(shown.item) || RARE : 1;
+	seen *= abilityHidden ? abilities : row.rest.abilities.get(shown.ability) || RARE;
+	for (const m of moves) seen *= row.rest.moves.get(m) || RARE;
 	const other = Math.max(row.outside, RARE) * seen;
 	const all = agree.reduce((x, {s}) => x + s.w, 0) + other;
 	const share = (has, alone) => clamp((agree.reduce((x, {s}) => x + (has(s) ? s.w : 0), 0) + other * alone) / all);
@@ -115,18 +131,18 @@ function believe(odds, speciesId, shown, {teamShown = [], taken = [], ruledOut =
 	const out = {item: shown.item, itemP: 1, ability: shown.ability, abilityP: 1, moves: known, set: best ? best.i : -1};
 	if (itemHidden) {
 		out.item = best && free(best.s.item) ? best.s.item : first(row.items, free) || '';
-		out.itemP = out.item ? share(s => s.item === out.item, (row.items.get(out.item) || 0) / items) : 0;
+		out.itemP = out.item ? share(s => s.item === out.item, (row.rest.items.get(out.item) || 0) / items) : 0;
 	}
 	if (abilityHidden) {
 		out.ability = best ? best.s.ability : first(row.abilities, a => !cannot.has(a));
-		out.abilityP = onlyAbility ? 1 : share(s => s.ability === out.ability, (row.abilities.get(out.ability) || 0) / abilities);
+		out.abilityP = onlyAbility ? 1 : share(s => s.ability === out.ability, (row.rest.abilities.get(out.ability) || 0) / abilities);
 	}
 	const rest = best ? best.s.moves.filter(m => !moves.includes(m)) : [];
 	for (const id of row.moves.keys()) {
 		if (rest.length >= MOVES - moves.length) break;
 		if (!best && !moves.includes(id)) rest.push(id);
 	}
-	out.moves = [...known, ...rest.map(id => ({id, p: share(s => s.moves.includes(id), row.moves.get(id) || 0)}))
+	out.moves = [...known, ...rest.map(id => ({id, p: share(s => s.moves.includes(id), row.rest.moves.get(id) || 0)}))
 		.sort((a, b) => b.p - a.p || (a.id < b.id ? -1 : 1))];
 	return out;
 }

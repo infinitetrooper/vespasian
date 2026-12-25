@@ -103,7 +103,7 @@ def test_every_form_has_a_row_of_its_own_spreads(table, pack, universe):
         mine = own[names[name]]
         assert set(members) == set(mine) | set(added) and not set(mine) & set(added), name
         assert bool(added) == (len(mine) < 10), name
-        share = 0.05 if added else 0.0
+        share = spreads.GENERIC_SHARE if added else 0.0
         total = math.fsum(mine.values())
         for b in row:
             want = math.fsum((1 - share) * mine[m] / total if m in mine else share / len(added) for m in b["members"])
@@ -143,7 +143,7 @@ def test_a_form_with_enough_spreads_is_not_topped_up_and_one_below_is():
     full, added = row(10)
     assert added == [] and len(full) == 10
     nine, added = row(9)
-    assert len(added) == 5 and math.isclose(sum(nine[t] for t in added) / sum(nine.values()), 0.05)
+    assert len(added) == 5 and math.isclose(sum(nine[t] for t in added) / sum(nine.values()), spreads.GENERIC_SHARE)
     # a generic spread that the teams already use keeps its own weight and is not added again
     got, added = spreads.with_generic({"Adamant:2/32/0/0/0/32": 3.0}, ["atk"])
     assert got["Adamant:2/32/0/0/0/32"] == 3.0 and len(added) == 4
@@ -538,7 +538,7 @@ def test_calibration_from_the_packs_weights(varied, universe):
 
 
 def after_top_up(table, universe):
-    """What the own and species draws of a topped-up row must come to: the generic 5% is in the row, never in a team."""
+    """What the own and species draws of a topped-up row must come to: the generic share is in the row, never in a team."""
     def expected(form):
         name = universe.species[form]["name"]
         added = table["method"]["topped_up"].get(name, [])
@@ -553,12 +553,13 @@ def after_top_up(table, universe):
 
 
 def test_calibration_of_the_tiny_pack_with_its_topped_up_rows(pack, table, universe):
-    """Nearly every tiny row is topped up. A topped-up row is off its teams by at most 0.05 x 0.7 / 0.9 by the plan's own
-    rule, so the draws are held against the weights with that part worked out, at the same 0.02."""
+    """Nearly every tiny row is topped up. A topped-up row is off its draws by at most the generic share x 0.7 / 0.9, which must
+    stay below 1 point; the draws are held against the weights with that part worked out, at the same 0.02."""
+    assert spreads.GENERIC_SHARE * SHARES["own"] / (SHARES["own"] + SHARES["species"]) < 0.01
     expected = after_top_up(table, universe)
     for i in universe.species:
         row = table["rows"][universe.species[i]["name"]]
-        assert max(abs(b["weight"] - w) for b, w in zip(row, expected(i), strict=True)) <= 0.05 * 0.7 / 0.9 + 1e-12
+        assert max(abs(b["weight"] - w) for b, w in zip(row, expected(i), strict=True)) <= spreads.GENERIC_SHARE * 0.7 / 0.9 + 1e-12
     got = gaps(draws_from_weights(pack, table, universe, DRAWS, 1), table, universe, expected)
     assert len(got) == 30 and max(got.values()) <= 0.02, got
 

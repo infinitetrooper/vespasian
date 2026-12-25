@@ -189,7 +189,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
   - Random bot: uniform over the legal list.
   - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
 - **Strength rating [C23]:** an Elo-style number per version, from gate games plus 1,000 games against each of 3 fixed reference versions at every promotion (V0, V5 and V15: the build's choice, listed for the user). All versions are fitted together and refreshed at each promotion, so they share one scale. The rating is shown in `status`, the weekly report and the plateau summary. This is the progress measure once both bots are beaten nearly every game.
-- **Learning rate (user decision 2026-12-22, replaces C21's step-down):** the KL-adaptive rule is the only thing that changes it, once per update. Failed checks change neither the learning rate nor the exploration bonus. A resume continues from the adapted rate; a rollback restores the rate saved with the best version.
+- **Learning rate (user decision 2026-12-22, replaces C21's step-down):** the KL-adaptive rule is the only thing that changes it, once per update. Failed checks change neither the learning rate nor the exploration bonus. A resume continues from the adapted rate; a rollback restores the rate saved with the best version. The first update after either may lower the rate but not raise it: its KL reads low, because no sample in its batch was played by older weights.
 - **Rollback [C22]:** if the learner scores below 45% against the current best at two checks in a row, the best version (weights and optimiser state) is reloaded and training continues from it. These still count as failed checks.
 - **Stop [A9]:** 12 failed checks in a row. The run halts cleanly, deletes nothing and can be resumed. A promotion resets the count. There is no time limit; a weekly progress report is written.
 
@@ -231,7 +231,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
   "known" columns. This is input schema version 2. Open sheets give the same bytes as version 1.
 - **Input profiles:** each model gets the odds and inputs it was trained with, also when V1 and V2 play each other in one game.
 - **Gate:** the rules above, and at least 50% in the open and in the closed games of the check.
-- **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with one seed fixed beforehand. The verdict is PASS, FAIL or NOT VALID, and only a
+- **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with a seed worked out from the two models. The verdict is PASS, FAIL or NOT VALID, and only a
   PASS is published.
 - **A later model** is a new settings file and data: "Making V3" in the [runbook](v2-runbook.md#making-v3).
 

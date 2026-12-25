@@ -16,7 +16,8 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
         measured against both yardsticks and fixed as the first rating reference. A folder holding league.json resumes
         the run: the trainer gets its checkpoint and state back, and a check that was interrupted is played
         again from the first game of its schedule with the same challenger (6.15e).
-        .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau", "checks", "versions"}
+        .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau" | "slice_floor", "checks",
+            "versions"}
             raises state.Halted on a run that has stopped on the plateau rule (continue_after_plateau first).
         .continue_after_plateau(reason)
         .records / .checks / .state / .ratings / .best / .run_dir
@@ -107,7 +108,7 @@ import torch
 
 from vespasian.league import gate, guard, mix_rules, model_api, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
-from vespasian.league.state import Halted, LeagueState
+from vespasian.league.state import SLICE_STOP, Halted, LeagueState
 from vespasian.train.ppo import saved_lr
 
 FORMAT = "vespasian-league/1"
@@ -915,7 +916,10 @@ class League:
         ratings_now = [latest.get(r["version"], 0.0) for r in self.records]
         info = {
             "reason": (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
-                       f"run after 12 [A9]); the best version is V{self.best}"),
+                       f"run after 12 [A9]); the best version is V{self.best}") if self.state.stopped != SLICE_STOP else
+                      (f"{SLICE_STOP}: {self.state.slice_failures()} gate checks in a row beat V{self.best} overall and had less "
+                       f"than the floor with one kind of sheets ({self.state.history[-1]['failed_rule']}); this is no plateau: "
+                       f"the run learns one kind at the cost of the other"),
             "versions": [{"version": r["version"], "rating": latest.get(r["version"]),
                           "promoted_at_check": r["promoted_at_check"], "path": r["path"]} for r in self.records],
             "yardsticks": [{"version": r["version"], "random": r["yardsticks"]["random"],

@@ -1,6 +1,7 @@
 """The work behind tools/v2/regress.sh (see there for the options).
 
-Each test file is one part: its own process, its own log, its own time limit (PART_TIMEOUT_S). Parts run JOBS at a time;
+Each test file is one part: its own process, its own log, its own time limit (PART_TIMEOUT_S, or the one LONG names for it).
+Parts run JOBS at a time, those in LONG first, so that nothing waits for them at the end;
 the files in SERIAL run one at a time after them, because they use ports, start and stop other processes, or measure
 time. A part that runs out of time or dies counts as a failure of its own: `<file> [part timed out]` (with the test that
 was running) or `<file> [part exited N]`, never as a pass.
@@ -21,6 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "docs" / "verification" / "v2" / "baseline-failing.txt"
 PART_TIMEOUT_S = 570
+LONG = {
+    # 46 real switches of a planted run, each ended and gone on with: 18 minutes alone on the cloud machine, one test 340 s
+    "tests/phase9/test_switch.py": 3600,
+}
 PY_TESTS = ("tests", "showdown-live/tests")
 JS_TESTS = ("engine/test", "showdown-live/tests")
 SERIAL = frozenset({
@@ -71,6 +76,10 @@ def parts_of(paths: list[str]) -> list[str]:
     return out
 
 
+def limit_of(part: str) -> int:
+    return LONG.get(part.partition("::")[0], PART_TIMEOUT_S)
+
+
 def run_part(part: str, out: Path) -> dict:
     """{"part", "seconds", "failed": {name: why}, "passed", "skipped"}"""
     stem = part.replace("/", "__").replace("::", "--")[:180]
@@ -91,7 +100,7 @@ def run_part(part: str, out: Path) -> dict:
         p = subprocess.Popen(argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
                              start_new_session=True)
         try:
-            code = p.wait(PART_TIMEOUT_S)
+            code = p.wait(limit_of(part))
         except subprocess.TimeoutExpired:
             timed_out = True
             os.killpg(p.pid, signal.SIGKILL)   # this part's own process group, started just above
@@ -124,7 +133,7 @@ def judge(part: str, text: str, code: int, timed_out: bool) -> dict:
         else:
             seen[e["outcome"]] += 1
     if timed_out:
-        failed[f"{file} [part timed out]"] = f"no end after {PART_TIMEOUT_S} s; running: {running}"
+        failed[f"{file} [part timed out]"] = f"no end after {limit_of(part)} s; running: {running}"
     elif code != 0 and not failed and not (code == 5 and seen["skipped"]):   # 5: pytest ran nothing (all skipped)
         failed[f"{file} [part exited {code}]"] = f"exit code {code} with no failing test; running: {running}"
     elif code == 0 and not (seen["passed"] or seen["skipped"]):
@@ -160,12 +169,21 @@ def run_all(parts: list[str], out: Path, jobs: int) -> list[dict]:
 
     both = [p for p in parts if p.partition("::")[0] not in SERIAL], [p for p in parts if p.partition("::")[0] in SERIAL]
     for queue, n in zip(both, (jobs, 1)):
+        queue.sort(key=lambda p: -limit_of(p))          # stable: the rest keep their order
         threads = [threading.Thread(target=drain, args=(queue, len(parts))) for _ in range(n)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
     return results
+
+
+def usual_signals() -> None:
+    """Started with `nohup ... &`, this process ignores SIGHUP and SIGINT, and every program it starts would too. A signal that
+    is caught here, to no effect, has its default again in them."""
+    for s in (signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(s) == signal.SIG_IGN:
+            signal.signal(s, lambda *_: None)
 
 
 def main(argv=None) -> int:
@@ -178,6 +196,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error("--jobs must be at least 1")
+    usual_signals()
     parts = parts_of(a.paths)
     out = a.out.resolve() if a.out else Path(tempfile.mkdtemp(prefix="vespasian-regress-"))
     out.mkdir(parents=True, exist_ok=True)
