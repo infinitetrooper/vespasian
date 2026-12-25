@@ -12,6 +12,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
+| [look-ahead-mac-test.md](look-ahead-mac-test.md) | Testing look-ahead on a copy of V1, in play and in training: one command, its rules and its report |
 | [release/model-card.md](release/model-card.md) | The draft page for the released model |
 | [release/mac-checklist.md](release/mac-checklist.md) | What to test on the training Mac before a release |
 

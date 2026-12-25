@@ -8,7 +8,7 @@ and with closed sheets items, abilities and moves) is filled with likely guesses
 
 **Depth** is the number of turns played out: 0 (off), 1, 2 or 3.
 
-**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The Mac list below decides.
+**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The [test on a copy of V1](look-ahead-mac-test.md) decides.
 
 | Small test model against itself | Score | 95% interval |
 |---|---|---|
@@ -76,16 +76,12 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
 
 ## What to try on the Mac, in this order
 
-1. V1 at depth 1 against V1 at depth 0, 500 pairs (first command). **Worth using only with at least 55% and the lower end of the interval above 50%.** If it fails, stop here and leave it off.
-2. If it passes: `--look-ahead-a depth=1,opp_width=1` against `--look-ahead-b depth=1`, 500 pairs. If the interval still holds 50%, use `opp_width` 1: it takes about half the time.
-3. Time per move: the first command with `--pairs 20 --in-flight 1` and the setting you chose, plugged in, and again after 30 minutes of load. If the slowest tenth takes more than 2 seconds, leave it off or use
-   `opp_width` 1.
-4. Depth 2 only if you are curious: `--look-ahead-a depth=2` against `--look-ahead-b depth=1`. The small model gained nothing from it. Use it only if the lower end is above 50%. Skip depth 3 unless depth 2 wins:
-   it was the slowest and scored worse than depth 1.
-5. Play five games against the bot by hand at the setting you chose.
-6. When V2 exists: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
-7. A 30-minute training trial with `"train": {"depth": 1}` and one without. Compare decisions per second and heat.
-8. Only if you want training with advice judged: two runs of at least 12 hours from the same seed, with and without, then their last versions against each other at depth 0. Same 55% rule.
+1. **V1, playing and learning:** `tools/look-ahead/mac-test.sh`, one command on copies of V1. Steps and rules: [look-ahead-mac-test.md](look-ahead-mac-test.md). Worth using in play only when its report says WORTH IT (at least 55%, and the
+   lower end of the interval above 50%). It also picks `opp_width`, times a move, and tries depth 2 and 3 when they have a chance.
+2. If it is worth it: time a move again after 30 minutes of load (the first command above with `--pairs 20 --in-flight 1`). If the slowest tenth takes more than 2 seconds, use `opp_width` 1 or leave it off. Then play five games against the
+   bot by hand.
+3. When V2 exists: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
+4. Training V2 with advice: only if the test of step 1 says LEARNS MORE, and says it again from a later save.
 
 ## What it costs
 
