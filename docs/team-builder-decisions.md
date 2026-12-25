@@ -27,7 +27,7 @@ One row each. The plan is [team-builder-plan.md](team-builder-plan.md). `docs/de
 | 3.7, rounding | A model value is rounded to 6 decimals, a score (the mean of two values) to 7 | Otherwise `p(A, B) + p(B, A)` can miss 1 by a rounding step. |
 | 3.7, reproducibility | Guaranteed on the same machine with the same settings | Rounding makes it very unlikely, not impossible, that another thread count or GPU changes the last digit of a value. The batches themselves are the same on every run. |
 | 4.2, speed | Torch runs on one CPU thread beside the Node processes | Measured on 1,500 pairs: 174 a second against 114 with four threads. Over 3 minutes: 136 to 180 a second. |
-| 4.2, shuffles | The default stays 4 in the final round, but it changes nothing | The wire block changes with team and move order; the model's value does not (0.0 difference over 200 pairs with 8 shuffles each, and the model has no notion of list position). The guide tells the owner to use `--final-shuffles 1`, which makes the final round four times shorter. |
+| 4.2, shuffles | The default was 4 in the final round (now 1, see "Going wide"), but it changes nothing | The wire block changes with team and move order; the model's value does not (0.0 difference over 200 pairs with 8 shuffles each, and the model has no notion of list position). The guide tells the owner to use `--final-shuffles 1`, which makes the final round four times shorter. |
 | 5.1, games | A game that crashes the engine all 4 times it is tried is recorded as `unplayable`, without a score | `LeaguePlayer` would stop the whole run. See "Engine faults" below. |
 | 5.3, tournaments | A run with `--matchups games` has no preview tournaments | Its final round robin is made of real games already. |
 | 5.6, bad matchup case | X against Y is 0.5 | The plan gives X 0.62 against everyone and Y 0.58 against everyone, which cannot both hold for their own game. |
@@ -36,6 +36,21 @@ One row each. The plan is [team-builder-plan.md](team-builder-plan.md). `docs/de
 | 3.2, Node tests | Run with `node --test tests/teambuilder/node/*.test.js` | Node 22 does not accept a folder there. |
 | 3.2, a file name | The evolution loop is in `evolve.py`, not `search.py` | An existing test (5.12, `scan_for_search`) refuses any import of a module named search, because the player must not look ahead. This loop picks teams and never a move, so only its name clashed. |
 | C16 | A small `calibrate` runs into the same folder first | So that `calibration.json` and its part of the report are checked too. |
+
+## Going wide
+
+Asked for on 2026-12-25: look at millions of teams, and make that fast first. Measured with V8 on four cloud cores (Xeon with AMX).
+
+| Decision | Why |
+|---|---|
+| `fast.py` reuses the parts of a team preview position | A Pokémon's vector depends on its own set only. A damage fact depends on one Pokémon of each side, and on whether the other team has Illusion. Checked on 1,600 positions: 42,770 facts, none ever differed. Everything else (moves, policy) is not read by the estimate. |
+| It gives the slow judge's values | Within 0.000001 with 32-bit maths (the final round), within 0.0014 with 16-bit maths (the search), where scores spread by 0.17. Rivalry is the one exception: the battle draws unnamed genders per seat, so the slow judge also gives two answers. |
+| Speed | About 3,300 matchups a second when the sets are known, from 205. In a search generation, where a third of the work is on new sets, about 850 a second. |
+| `screen` builds its teams from a bank of 20,000 random sets | The engine meets each set once against the panel of 32 teams, then a million teams need no engine. |
+| 50 million more teams are looked at by a guess | What each set was worth in the judged teams is fitted. On teams it had not seen, the guess agreed 0.87 with V8. Only the best 1 in 250 by the guess are then judged by V8, so the guess never ranks anything. |
+| 24 teams in a row meet the same opponents | The engine works on six sets against six, so shared opponents fill its blocks. On by default with the fast judge. |
+| `--trialled`, `--trial`, `--per-six`, `--start`, `--part` | Many children get a short trial and only the best join. A cap keeps one six from filling a run. Separate searches can start from different parts of a screen. |
+| The final round uses 1 shuffle, not 4 | Order changes nothing (see "4.2, shuffles"), and the fast judge does not shuffle. |
 
 ## One expected answer corrected
 

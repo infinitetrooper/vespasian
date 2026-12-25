@@ -92,6 +92,21 @@ The `games` command does not play its games again. It only uses the new verdict.
 - `runs/teambuilder/v1/teams/` holds one file for each team, and `all-teams.txt` with all of them.
 - Paste one team into the teambuilder of your local Showdown. It should be valid for `[Gen 9 Champions] VGC 2026 Reg M-D`.
 
+## Going wide
+
+To look at millions of teams, screen first, then run a few separate searches from different parts of the screen, and one more from their survivors:
+
+```
+python -m vespasian.teambuilder screen --judge V1.pt --run runs/teambuilder/screen
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/a --seed 1 --start runs/teambuilder/screen/top.jsonl --part 0/2 \
+    --survivors 800 --children 1200 --trialled 8000 --per-six 20
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/b --seed 2 --start runs/teambuilder/screen/top.jsonl --part 1/2 \
+    --survivors 800 --children 1200 --trialled 8000 --per-six 20
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/final --seed 3 --start runs/teambuilder/a,runs/teambuilder/b
+```
+
+Then `finalists`, `games`, `tournament` and `report` on the last run as above. If separate searches end at the same teams, that is a good sign. `--slow` judges every matchup from scratch.
+
 ## If it stops
 
 Run the same command again with `--resume`. A finished generation is never lost, and finished games are not played again.
