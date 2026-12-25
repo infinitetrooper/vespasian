@@ -149,6 +149,8 @@ def test_training_goes_on_after_a_stop_and_can_be_made_longer(tmp_path):
     assert names(t, "train") == ["train-03-normal", "train-03-advised", "train-04-advised", "train-04-normal"]
     assert len(names(t, "4h-equal-time")) == 10 and not names(t, "2h")
     page = (out / "REPORT.md").read_text()
+    assert page.count("**the verdict**") == 1 and page.index("- copies:") < page.index("- train-01-normal:") < page.index("- 2h-equal-time-01:") < page.index("- 4h-equal-time-01:")
+    assert "Nothing was changed" not in page and "Nothing was changed" in t.page(None, [])
     assert "**LEARNS LESS.**" in page and "after a first look, at 2 hours" in page and "**LEARNS MORE.**" not in page
 
 

@@ -337,7 +337,9 @@ def _play_part(steps, t: dict) -> list:
     if done and len(lots_of(steps, "narrow")) >= t["look"]:
         out += [f"**Use {'1 answer' if narrow['high'] >= 0.5 else '3 answers'} of the opponent** (`opp_width` {1 if narrow['high'] >= 0.5 else 3}). "
                 f"One answer scored {_score(narrow)} against three"
-                + (f": at worst it costs about {max(0.0, 50 - 100 * narrow['low']):.1f} points." if narrow["high"] >= 0.5 else ": it is weaker."), ""]
+                + (". It is not shown to be weaker, and it is faster." + (f" A loss of up to about {50 - 100 * narrow['low']:.0f} points is not ruled out."
+                                                                          if narrow["low"] < 0.495 else "")
+                   if narrow["high"] >= 0.5 else ": it is weaker."), ""]
     two, three = match_score(steps, "two"), match_score(steps, "three")
     if two["pairs"]:
         over = deeper_stop(two, len(lots_of(steps, "two")), t)
@@ -363,7 +365,8 @@ def _play_part(steps, t: dict) -> list:
                 + (" On the others the position could not be rebuilt safely, and it played as without." if looked < all_ else ""), ""]
     bots = [(n, steps.result(f"bot-{k}")) for k, n in (("off", "without"), ("on", "with")) if steps.done(f"bot-{k}")]
     if bots:
-        out += ["Against max-damage: " + ", ".join(f"{_score(pooled([{int(i): v for i, v in r['games'].items()}]))} {n} looking ahead" for n, r in bots) + ".", ""]
+        out += ["Against max-damage: " + ", ".join(f"{_score(pooled([{int(i): v for i, v in r['games'].items()}]))} {n} looking ahead" for n, r in bots)
+                + f", over {len(bots[0][1]['games'])} games each. Too few to judge by.", ""]
     return out
 
 
@@ -395,7 +398,7 @@ def _learn_part(steps, t: dict) -> list:
     rows = []
     for k in tags:
         near = steps.result(f"{k}h-same").get("updates")
-        for name, text in (("equal-time", "with look-ahead against normal, after equal time (**the verdict**)"),
+        for name, text in (("equal-time", "with look-ahead against normal, after equal time" + (" (**the verdict**)" if k == last else "")),
                            ("equal-updates", f"with look-ahead against normal at the same number of updates ({near})"),
                            ("advised-start", "with look-ahead against V1 before the test"), ("normal-start", "normal against V1 before the test")):
             m = match_score(steps, f"{k}h-{name}")
@@ -436,8 +439,8 @@ def report(steps, t: dict, stopped: str | None, changed: list | None = None) -> 
     out += [*_play_part(steps, t), *_learn_part(steps, t), "## What this does not say", "",
             "- Only open team sheets were played, because V1 knows no others.",
             "- Every game was V1 against V1 or a copy of it, except those against max-damage.",
-            "- Nothing was changed in V1. All of it ran on copies.", "", "## The steps", ""]
-    for name, s in steps.d["steps"].items():
+            *([] if changed or changed is None else ["- Nothing was changed in V1. All of it ran on copies."]), "", "## The steps", ""]
+    for name, s in sorted(steps.d["steps"].items(), key=lambda x: x[1]["started"]):
         why = f": {s['why'].splitlines()[0]}" if s.get("why") and s["status"] != "done" else ""
         out.append(f"- {name}: {s['status']}, {s.get('minutes', 0)} min{why}")
     out += ["", f"V1's best version V{v1.get('version', '?')}, code {v1.get('commit', '?')[:12]}; this code: {st['commit'][:12]}."]
