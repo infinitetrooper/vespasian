@@ -1,7 +1,6 @@
 # Making MD V2 on the Mac
 
-Every command from the end of V1's training to the published V2, in order. Run everything from the project folder, in one Terminal window, with
-the Mac plugged in and the lid open. Each step says what it decides and what to do when it fails. A time is given only where something was
+Every command from the end of V1's training to the published V2, in order. Run everything from the project folder, in one Terminal window. Each step says what it decides and what to do when it fails. A time is given only where something was
 measured. The plan behind this is [v2-plan.md](v2-plan.md); what was and was not tested is in [verification/v2/report.md](verification/v2/report.md).
 
 Do not set `VESPASIAN_CALC_VERIFY` on the Mac. It is a development switch: a real run, a real benchmark and the bot refuse to work with it.
@@ -232,11 +231,14 @@ Use the number from step 8 in place of `196`:
 .venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --finalize --k 196
 git add config/md-v2-run-config.json config/md-v2-run-config.hash.json
 git commit -m "MD V2: the final run configuration"
+git push origin main
+git tag MD-V2
+git push origin MD-V2
 .venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --dry-run
 .venv/bin/python -m vespasian.ops.launch --model models/md-v2.json
 ```
 
-The dry run must say `valid`. It starts nothing. The last command makes `runs/md-v2` and copies the committed code into it, so you can change the project
+A run only trains on code that is on `main`, so push and tag it first: the run is pinned to the tagged commit. The dry run must say `valid`. It starts nothing. The last command makes `runs/md-v2` and copies the committed code into it, so you can change the project
 folder afterwards.
 
 | It says | Do |

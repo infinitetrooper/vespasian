@@ -231,7 +231,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
   "known" columns. This is input schema version 2. Open sheets give the same bytes as version 1.
 - **Input profiles:** each model gets the odds and inputs it was trained with, also when V1 and V2 play each other in one game.
 - **Gate:** the rules above, and at least 50% in the open and in the closed games of the check.
-- **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with one seed fixed beforehand. The verdict is PASS, FAIL or NOT VALID, and only a
+- **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with a seed worked out from the two models. The verdict is PASS, FAIL or NOT VALID, and only a
   PASS is published.
 - **A later model** is a new settings file and data: "Making V3" in the [runbook](v2-runbook.md#making-v3).
 
