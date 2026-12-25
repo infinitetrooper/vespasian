@@ -1,7 +1,8 @@
 # MD V2: what was proved, and what was not
 
 Everything V2 needs before training has been built and joined. This page is the summary; each package's own record is beside it (`w0.md` to `w13.md`). All runs were on a cloud Linux machine without
-a GPU, on 2026-12-24, with random-weight models and with the calculator build in its development mode, because that build is not approved yet.
+a GPU, on 2026-12-24 and 25, with random-weight models. The packages ran with the calculator in its development mode. After its build was approved, everything was run again on the joined code the way a real
+run works: 3,528 tests passed, 30 were skipped and 13 failed, all 13 for reasons of the machine (`baseline.md`). The smoke check passed too, and 2,000 closed and 1,000 open games finished with 0 unplayable.
 
 **Nothing here says that V2 will play well.** That is decided by the benchmark after training.
 
@@ -37,7 +38,7 @@ a GPU, on 2026-12-24, with random-weight models and with the calculator build in
 
 | What | When it is settled |
 | --- | --- |
-| The approved calculator build in production mode, and that `write-manifest` works on pull request 3's code | [runbook](../../v2-runbook.md), step 1 |
+| The builds and the tests on the Mac itself | [runbook](../../v2-runbook.md), step 1 |
 | V1's real weights as a judge | step 3 |
 | The real team pack: how strong and how varied its teams are, and how good the guesses made from it are. All numbers here are from made-up judges | steps 4 and 5 |
 | The real launch: pinning, the Apple GPU, the full-size model, many games at once, the Mac's Python and Rust | steps 8 and 9. Here the launch was tried up to its refusals |

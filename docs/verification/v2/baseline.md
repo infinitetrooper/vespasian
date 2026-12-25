@@ -23,9 +23,10 @@ checks and pass.
 
 ## What the variable changes, and what it does not
 
-- `VESPASIAN_CALC_VERIFY= tools/v2/regress.sh` (set, but empty) runs the suites as production does. Until the build is approved, the 466 fail again.
+- `VESPASIAN_CALC_VERIFY= tools/v2/regress.sh` (set, but empty) runs the suites as production does. **The build has since been approved** (2026-12-24), and that run then gave 3,528 passed, 30 skipped and 13
+  failed on the joined code. All 13 are in the list; the other 2 names pass once the planted-errors add-on is built.
 - Verify mode uses the same add-on and gives the same answers. It also checks that the add-on is the build of the source tree. What it leaves out is the approval in `calc/manifest.json`.
-- So a regression run here says nothing about the approval. That stays a step on the M1: approve the build, then run the suites there without the variable.
+- So a regression run with the variable says nothing about the approval.
 - 12 of the 29 skipped tests are the team builder's tests on the real engine. They run only with `VESPASIAN_TB_ENGINE=1`.
   By their names, 15 of the others need the Mac's GPU, 1 a library and 1 archetype labels. W0b ran the team builder's four files with the variable: 18 of 18 passed.
 
