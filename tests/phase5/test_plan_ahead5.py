@@ -165,7 +165,8 @@ def test_training_with_plans_ahead_is_bit_for_bit_the_same(tbatch, monkeypatch, 
 
 def test_nothing_is_copied_to_the_device_between_the_first_and_the_last_forward(tbatch, monkeypatch):
     """Every Tensor.to that names a device is counted; the first forward pass starts the count and the last ends it. The
-    lists found one minibatch at a time are the control: six copies per minibatch."""
+    lists found one minibatch at a time are the control: six copies per minibatch. With the inputs worked out once
+    (ppo5.INPUTS_ONCE, which needs PLAN_AHEAD) as without."""
     copies, marks = [], []
     real_to, real_fwd = torch.Tensor.to, net.FullNet.forward
 
@@ -181,7 +182,8 @@ def test_nothing_is_copied_to_the_device_between_the_first_and_the_last_forward(
     monkeypatch.setattr(torch.Tensor, "to", to)
     monkeypatch.setattr(net.FullNet, "forward", fwd)
     b = _repeat(tbatch, 150, 5)
-    for on in (False, True):
+    for on, once in ((False, True), (True, False), (True, True)):
+        monkeypatch.setattr(ppo5, "INPUTS_ONCE", once)
         copies.clear(), marks.clear()
         _train(b, monkeypatch, PLAN_AHEAD=on, updates=1)
         steps = marks[-8:]                                          # (the share's measurement runs forward once before)

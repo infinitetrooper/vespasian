@@ -6,6 +6,11 @@
                                             and .dropped_illusion (facts left out, Illusion). Refuses (WireError) a
                                             block with another magic, wire version, schema version or schema id, or
                                             whose length does not match its counts.
+    check(block) -> tuple                   refuses what decode refuses, with the same words, without making the arrays:
+                                            (names hidden, facts left out, (rows of slot a, slot b, preview, facts,
+                                            joint), moves per token)
+    offset(name, rows) -> int               where tensor `name` starts in a block with these row counts (check's order);
+                                            offset(None, rows) = the block's length
     expected() -> dict                      {"schema_sha256", "schema_version", "wire_version"}: what a worker's
                                             encoder must report in its hello frame (the bridge refuses any other);
                                             raises WireError if schema.json is stale (schema.load() != schema.build())
@@ -77,9 +82,9 @@ def expected() -> dict:
     return {"schema_sha256": p["schema_sha256"], "schema_version": schema.SCHEMA_VERSION, "wire_version": WIRE_VERSION}
 
 
-def decode(block) -> Arrays:
-    p = _plan()
-    buf = memoryview(block)
+def _header(buf, p: dict) -> tuple:
+    """The header's fields after the schema id, or WireError. decode and check share it, so a new check here holds for
+    both (model5/fastbatch.py has its own, for many blocks at a time)."""
     if len(buf) < HEADER_LEN:
         raise WireError(f"block of {len(buf)} bytes, shorter than the header")
     magic, wv, sv, sid, flags, na, nb, npv, nf, nj, dropped, moves, zero = _HEAD.unpack_from(buf, 0)
@@ -92,10 +97,58 @@ def decode(block) -> Arrays:
     if sid != p["schema_id"]:
         raise WireError("the block was written for another schema.json")
     lim = p["limits"]
-    counts = {"slot": (na, nb), "preview": npv, "facts": nf, "joint": nj, "moves": tuple(moves)}
     if (na > lim["slot"] or nb > lim["slot"] or npv > lim["preview"] or nf > lim["facts"] or nj > lim["joint"]
             or any(m > lim["moves"] for m in moves) or zero != 0 or flags & ~1):
-        raise WireError(f"counts out of range: {counts}")
+        raise WireError(f"counts out of range: {counts_of((na, nb, npv, nf, nj), moves)}")
+    return flags, na, nb, npv, nf, nj, dropped, moves
+
+
+def counts_of(rows, moves) -> dict:
+    """Arrays.counts from check's row counts and moves."""
+    na, nb, npv, nf, nj = rows
+    return {"slot": (na, nb), "preview": npv, "facts": nf, "joint": nj, "moves": tuple(moves)}
+
+
+@lru_cache(maxsize=None)
+def _line(name) -> tuple:
+    """(bytes before tensor `name` whatever the counts, and per slot option, preview, fact and joint row)."""
+    p = _plan()
+    fixed, per = HEADER_LEN, {"slot": 0, "preview": 0, "facts": 0, "joint": 0}
+    for t, dtype, shape in p["order"]:
+        if t == name:
+            break
+        b = p["width"][t] * (2 if dtype == "int64" else 4)
+        if t in SLOT_PADDED:
+            per["slot"] += b
+        elif t in PADDED:
+            per[PADDED[t]] += b
+        else:
+            fixed += b * shape[0]
+    return fixed, per["slot"], per["preview"], per["facts"], per["joint"]
+
+
+def offset(name, rows) -> int:
+    na, nb, npv, nf, nj = rows
+    fixed, s, v, f, j = _line(name)
+    return fixed + s * (na + nb) + v * npv + f * nf + j * nj
+
+
+def check(block) -> tuple:
+    buf = memoryview(block)
+    flags, na, nb, npv, nf, nj, dropped, moves = _header(buf, _plan())
+    rows = (na, nb, npv, nf, nj)
+    size = offset(None, rows)
+    if len(buf) < size:
+        raise WireError("block shorter than its counts")
+    if len(buf) > size:
+        raise WireError(f"block of {len(buf)} bytes, its counts give {size}")
+    return bool(flags & 1), dropped, rows, moves
+
+
+def decode(block) -> Arrays:
+    p = _plan()
+    buf = memoryview(block)
+    flags, na, nb, npv, nf, nj, dropped, moves = _header(buf, p)
     out = Arrays()
     off = HEADER_LEN
     for name, dtype, shape in p["order"]:
@@ -148,5 +201,5 @@ def decode(block) -> Arrays:
     out["preview_mask"] = pm
     out.hidden = bool(flags & 1)
     out.dropped_illusion = int(dropped)
-    out.counts = counts
+    out.counts = counts_of((na, nb, npv, nf, nj), moves)
     return out

@@ -12,7 +12,7 @@ import pytest
 
 from vespasian.bench import chooser_trial as T
 from vespasian.league import model_api, versions
-from vespasian.model5 import net
+from vespasian.model5 import frames, net
 
 
 @pytest.fixture
@@ -103,9 +103,11 @@ def test_the_arm_runs_the_final_configurations_settings():
     from vespasian.ops import run
 
     a = T.parser().parse_args(["run", "--out", "x", "--smoke", "--no-inference", "--no-vector", "--min-rows", "48",
-                               "--min-ms", "12", "--actor-device", "cpu"])
+                               "--min-ms", "12", "--actor-device", "cpu", "--past-device", "cpu", "--no-cpu-inputs", "--no-one-copy",
+                               "--no-one-read"])
     o = T.trainer_settings(a)
-    assert o["actor_options"] == {"inference": False, "vector": False, "min_rows": 48, "min_ms": 12.0}
+    assert o["actor_options"] == {"inference": False, "vector": False, "min_rows": 48, "min_ms": 12.0, "past_device": "cpu",
+                                  "cpu_inputs": False, "one_copy": False, "one_read": False}
     assert o["actor_device"] == "cpu"
     real = run.trainer_options(json.loads(T.CONFIG.read_text())["config"])
     assert real["max_in_flight"] == 256 and real["pool"] is None and real["ppo"].batch_size == 8192
@@ -138,16 +140,22 @@ def test_the_smoke_mode_plays_trains_and_compares(alone, tmp_path, capsys, monke
 
     def spy():
         cls = real()
-        monkey.append((net.KEEP_TABLES, model_api.facts_option()))
+        monkey.append((net.KEEP_TABLES, frames.FROM_BLOCKS, frames.FAST_END, net.MERGE_INPUTS, net.LEAN_PLAY,
+                       os.environ.get(T.EVENT_ENV), model_api.facts_option()))
         return cls
 
     monkeypatch.setattr(T, "_trial_class", spy)
+    monkeypatch.delenv(T.EVENT_ENV, raising=False)
     today, new = tmp_path / "today", tmp_path / "new"
     common = ("--weights", files[0], "--past", files[1], files[2])
-    assert T.main(_args("--out", today, *common, "--no-keep-tables", "--no-inference", "--no-vector")) == 0
-    assert T.main(_args("--out", new, *common, "--hold-rows", 3, "--hold-ms", 20, "--actor-device", "cpu")) == 0
-    assert monkey == [(False, {"mode": "verify"}), (True, {"mode": "verify"})]
-    assert net.KEEP_TABLES is True and model_api.facts_option is facts                 # put back
+    assert T.main(_args("--out", today, *common, "--no-keep-tables", "--no-inference", "--no-vector",
+                        "--no-from-blocks", "--no-fast-end", "--no-merge-inputs", "--no-lean-play", "--no-cpu-inputs",
+                        "--no-one-copy", "--no-one-read", "--event-shortcut", "off")) == 0
+    assert T.main(_args("--out", new, *common, "--hold-rows", 3, "--hold-ms", 20, "--actor-device", "cpu",
+                        "--past-device", "cpu")) == 0
+    assert monkey == [(False,) * 5 + ("off", {"mode": "verify"}), (True,) * 5 + (None, {"mode": "verify"})]
+    assert T.EVENT_ENV not in os.environ and net.MERGE_INPUTS is net.LEAN_PLAY is True
+    assert net.KEEP_TABLES is frames.FROM_BLOCKS is frames.FAST_END is True and model_api.facts_option is facts                 # put back
     assert [f.read_bytes() for f in files] == before
     capsys.readouterr()
     for d in (today, new):
@@ -162,10 +170,14 @@ def test_the_smoke_mode_plays_trains_and_compares(alone, tmp_path, capsys, monke
         assert s["passes"]["past"]["rows"] > 0
         assert s["cores_main"] > 0 and s["memory_gb_max"] > 0
     one, two = (json.loads((d / "summary.json").read_text()) for d in (today, new))
-    assert one["settings"]["live"]["actor"] | {"pack_small": False} == one["settings"]["actor"] == {
+    assert [s["settings"]["live"]["event_shortcut"] for s in (one, two)] == ["off", "on"]
+    assert one["wall_s_per_update"] is None or one["wall_s_per_update"] > 0
+    assert one["settings"]["live"]["actor"] == one["settings"]["actor"] == {
         "device": "cpu", "inference": False, "vector": False, "hold_rows": 0, "hold_ms": 0.0, "min_rows": 0,
-        "min_ms": 0.0, "keep_tables": False, "pack_small": False}
-    assert two["settings"]["live"]["actor"] | {"pack_small": False} == two["settings"]["actor"]
+        "min_ms": 0.0, "keep_tables": False, "pack_small": False, "from_blocks": False, "fast_end": False,
+        "cpu_inputs": False, "one_copy": False, "one_read": False, "past_device": None, "merge_inputs": False,
+        "lean_play": False}
+    assert two["settings"]["live"]["actor"] == two["settings"]["actor"] and two["settings"]["actor"]["past_device"] == "cpu"
     assert one["held"] == 0 and two["held"] > 0
     # the comparison: one screen, a column per arm, and what must be said about these
     assert T.main(["compare", str(today), str(new), str(today)]) == 0
@@ -173,6 +185,7 @@ def test_the_smoke_mode_plays_trains_and_compares(alone, tmp_path, capsys, monke
     lines = text.splitlines()
     assert len(lines) <= 40 and max(map(len, lines[:24])) <= 100
     assert lines[0].split() == ["today", "new", "today"]
+    assert "new's chooser: " in text and "past_device cpu" in text and "event_shortcut on" in text
     assert "smoke run" in text and "same chooser and differ by +0.0%" in text and "not comparable" not in text
     assert T.main(["compare", str(tmp_path / "nothing")]) == T.EXIT_REFUSED
 

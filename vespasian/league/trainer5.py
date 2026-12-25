@@ -60,8 +60,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
         nan_updates   learner update numbers given a NaN (6.12's checks and tests only)
         actor_device  where the actor and its models (the learner's copy, the past versions) run; None = `device`. The
                       learner stays on `device`
-        actor_options selfplay.actor.Actor's options (check_options): its two reading switches and the holding of rows
-                      for larger batches; None = its defaults, no holding
+        actor_options selfplay.actor.Actor's options (check_options): its reading switches, the holding of rows for larger
+                      batches and past_device, the past versions' own device; None = its defaults, neither of these
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
@@ -325,7 +325,7 @@ class Trainer5:
                     self.actor.drop_model(k)
             if key not in self.actor.models:
                 m = self.frozen.load(key, self.paths[v], finishing=finishing)
-                self.actor.set_model(key, m.to(self.actor_device))
+                self.actor.set_model(key, m.to(getattr(self.actor, "past_device", None) or self.actor_device))
         return key
 
     def frozen_models(self) -> dict:
@@ -544,7 +544,7 @@ class Trainer5:
         """The settings the live training bridge and learner run under (7.8c), or None while paused."""
         if self.srv is None:
             return None
-        from vespasian.model5 import net
+        from vespasian.model5 import frames, net
         from vespasian.selfplay.actor import option_defaults
         from vespasian.train.ppo import PPO_PASSES
 
@@ -557,7 +557,10 @@ class Trainer5:
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
                           "params": info.get("params"), "options": info.get("options")}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
-                        "keep_tables": net.KEEP_TABLES}
+                        "keep_tables": net.KEEP_TABLES, "from_blocks": frames.FROM_BLOCKS,
+                        "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY,
+                        "pack_small": net.PACK_SMALL_GPU}
+        out["event_shortcut"] = self.srv.event_shortcut
         out["source"] = "Phase 5's trainer (Trainer5): the live bridge of its training games and its live learner"
         return out
 
