@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.v2 import packs
 from vespasian import models
 from vespasian.league import benchmark, export, model_api, play, schedule, versions
 from vespasian.v2 import standin
@@ -25,7 +26,7 @@ def v2_settings(**odds) -> dict:
     """models/md-v2.json on the tiny pack, stamped, for the input schema this build has."""
     from vespasian.encoder import schema
 
-    s = models.load(ROOT / "models" / "md-v2.json")
+    s = packs.judged_v2()
     s["pool"]["universe"] = f"{TINY}/universe.json"
     s["teams"]["pack"] = f"{TINY}/pack.json.gz"
     s["odds"] = {"buckets": f"{TINY}/buckets.json.gz", "buckets_sha256": None, "sets": f"{TINY}/sets.json.gz",

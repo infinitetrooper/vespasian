@@ -40,8 +40,8 @@ def get(d: dict, key: str):
 
 
 def raw(path=V2) -> dict:
-    s = json.loads(path.read_text())
-    return packs.unstamped(s) if path == V2 else s
+    """The file's settings; md-v2's with a judged search in `builder` (an imported pack: test_import_pack.py)."""
+    return packs.judged_v2() if path == V2 else json.loads(path.read_text())
 
 
 def save(path: Path, s) -> Path:
@@ -180,7 +180,7 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
     ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", []),
     ("speed", None), ("speed.actor_device", "mps"), ("speed.actor_device", None), ("speed.past_device", "cpu"),
-    ("speed.learner.flat_adam", 1), ("speed.learner.lean_loss", True)])
+    ("speed.learner.flat_adam", 1), ("speed.learner.joint_gather", True)])
 def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     from vespasian import models
 
@@ -288,7 +288,9 @@ def test_validate_accepts_a_configuration_with_and_without_settings(stamped):
         named = "settings.slice_floor.closed" if key.endswith("slice_floor") else named
         with pytest.raises(runcfg.ConfigError, match=f"{named}: "):
             runcfg.validate(bad)
-    dev = models.render(models.load(V2), run_seed=1, k_updates=1, dev=True)      # unstamped is fine only in development
+    s = models.load(stamped)
+    s["teams"]["pack_sha256"] = None
+    dev = models.render(s, run_seed=1, k_updates=1, dev=True)                    # unstamped is fine only in development
     runcfg.validate(dev)
     with pytest.raises(runcfg.ConfigError, match="sha256: "):
         runcfg.validate(dict(dev, dev=False))
@@ -302,7 +304,9 @@ def test_a_dev_render_is_one_the_run_command_takes(stamped):
     cfg = models.render(s, run_seed=1, k_updates=2, dev=True, dev_run={"max_in_flight": 4, "batch": 512})
     run.check_settings(cfg)
     assert run.max_in_flight_of(cfg) == 4 and run.trainer_options(cfg)["ppo"].batch_size == 512
-    assert run.pool_of(cfg) == models.team_source(s)
+    s["teams"]["mix"] = {"top": 0.9, "mutant": 0.1, "legal": 0.0}
+    pool = run.pool_of(models.render(s, run_seed=1, k_updates=2, dev=True))
+    assert pool["source"] == models.team_source(s) and pool["settings"]["teams"]["mix"] == s["teams"]["mix"]
     with pytest.raises(models.SettingsError, match="dev_run.*nope"):
         models.render(s, run_seed=1, k_updates=2, dev=True, dev_run={"nope": 1})
     with pytest.raises(models.SettingsError, match="dev_run"):
@@ -419,11 +423,11 @@ def test_stamp_writes_the_judge_before_the_search(tmp_path, capsys):
 
     (good, sha), (other, _), (untrained, _), (wrong, _) = (judge("a.pt", 1, "v1", 5), judge("b.pt", 2, "v1", 5),
                                                           judge("c.pt", 3, "v1", 0), judge("d.pt", 4, None, 5))
-    start = models.dumps(raw())
-    f = save(tmp_path / "s.json", start)
+    f = save(tmp_path / "s.json", raw())
+    text = f.read_text()
     assert main(["stamp", str(f), "--judge", untrained]) == 2 and "stand-in" in capsys.readouterr().err
     assert main(["stamp", str(f), "--judge", wrong]) == 2 and "schema 2" in capsys.readouterr().err
-    assert f.read_text() == start
+    assert f.read_text() == text
     assert main(["stamp", str(f), "--judge", good]) == 0 and sha in capsys.readouterr().out
     want = raw()
     want["builder"]["judge_weights_sha256"] = sha
@@ -470,10 +474,12 @@ def test_cli_render_dev_with_paths(stamped, tmp_path, capsys):
     assert main(argv) == 2 and "teams.pack: " in capsys.readouterr().err
 
 
-def test_cli_check_and_stamp(stamped, capsys):
+def test_cli_check_and_stamp(stamped, tmp_path, capsys):
     from vespasian.models.__main__ import main
 
-    assert main(["check", str(V2)]) == 0
+    s = raw(stamped)
+    s["teams"]["pack_sha256"] = None
+    assert main(["check", str(save(tmp_path / "unstamped.json", s))]) == 0
     assert "teams.pack" in capsys.readouterr().out                   # says what still has to be stamped
     assert main(["check", str(stamped)]) == 0 and "ready" in capsys.readouterr().out
     assert main(["stamp", str(stamped)]) == 0
@@ -541,13 +547,13 @@ def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped
         with pytest.raises(run.Refused, match="flat_adam"):
             run.check_settings(with_(c, learner_options={"flat_adam": True}))
     # what the settings do not ask for stays refused beside what they do
-    for kw, match in (({"actor": {"one_read": False}}, "one_read"), ({"learner_options": {"flat_adam": True, "plan_ahead": False}}, "plan_ahead")):
+    for kw, match in (({"actor": {"past_device": "cpu"}}, "past_device"), ({"actor": {"hold_rows": 4, "hold_ms": 20}}, "hold_rows")):
         with pytest.raises(run.Refused, match=match):
             run.check_settings(with_(cfg, **kw))
     # and a configuration that does not do what its settings say is no configuration
     for kw, match in (({"actor_device": "mps"}, "trainer.actor_device: "), ({"actor_device": None}, "trainer.actor_device: "),
                       ({"learner_options": {"flat_adam": False}}, "trainer.learner_options: "),
-                      ({"learner_options": {"flat_adam": True, "lean_loss": True}}, "trainer.learner_options: ")):
+                      ({"learner_options": {"flat_adam": True, "joint_gather": True}}, "trainer.learner_options: ")):
         with pytest.raises(runcfg.ConfigError, match=match):
             runcfg.validate(with_(cfg, **kw))
     assert len({runcfg.config_hash(c, ROOT) for c in (cfg, plain, with_(cfg, actor_device="mps"),

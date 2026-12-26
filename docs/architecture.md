@@ -225,6 +225,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
 - **Pool:** all 289 legal forms of the team builder's list, not 100 Pokémon.
 - **Teams (`engine/src/teamgen/pack.js`):** drawn from a frozen team pack made by the team builder with V1 as judge: 70% builder teams, 20% changed ones, 10% random legal ones. A tenth of the
   teams is held out. Checks and ratings use only those, chosen by bit 31 of the seed.
+- **Added teams (`vespasian/league/teampool.py`):** more teams can be given to a run while it trains. They lie in the run's folder, are read from the disk one by one, and join at a batch of games that is written down.
 - **Odds (`vespasian/odds/`):** the likely spreads and the likely items, abilities and moves of each form, counted from the same pack.
 - **Both kinds of team sheets:** half of the training games are closed. In a closed game the model's inputs are built from the player's own lines and requests by the code the Showdown bot uses
   (`engine/src/bot/`), and what the opponent has not shown is filled in with the most likely set (`engine/src/belief/`). Each guess carries its probability, which the encoder puts in the
