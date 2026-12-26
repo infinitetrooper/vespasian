@@ -852,7 +852,8 @@ class Run:
                 kw["progress"] = lambda done, total: self.beat(eval_done=base + int(done))
                 kw["progress_every_s"] = GATE_PROGRESS_EVERY_S
         out = self.player(a, b, sched, **kw)
-        self.eval_discarded += int(out.get("replays", 0) or 0)
+        if label.get("purpose") != "benchmark":             # for the record only: its games are in no count, so in no alert
+            self.eval_discarded += int(out.get("replays", 0) or 0)
         if in_check:
             self.beat(eval_done=base + len(sched))
         if label.get("purpose") == "gate" and label.get("role") == "best":

@@ -107,6 +107,15 @@ def test_the_match_is_the_benchmarks_own_and_the_record_is_kept(tmp_path, projec
     assert "against V1: 60.0% of 20 games" in said[-1]
 
 
+def test_its_replayed_games_raise_no_alert():
+    job = object.__new__(run.Run)
+    vars(job).update(league=None, fields={}, eval_discarded=0, player=lambda a, b, sched, **kw: {"replays": 3})
+    job._play(None, None, [], label={"purpose": "benchmark", "role": "published"})
+    assert job.eval_discarded == 0
+    job._play(None, None, [], label={"purpose": "rating", "role": "reference"})
+    assert job.eval_discarded == 3
+
+
 def test_an_interrupted_self_test_plays_v1_in_the_same_games(tmp_path, project):
     lg, _, p = league(tmp_path / "run", BLOCK, v1=KeyboardInterrupt())      # a stop is a stop, not a skipped match
     with pytest.raises(KeyboardInterrupt):
