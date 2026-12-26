@@ -194,10 +194,11 @@ SPEC = _object({
     "start_from": _or_null(PATH),
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},
-                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False)}),
+                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False), "plateau": _whole(1)}),
     "benchmark": _or_null(_object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
-                                   "sheets": _one_of("open", "closed", "mixed")})),
+                                   "sheets": _one_of("open", "closed", "mixed")},
+                                  {"gate_pairs": _whole(0)})),        # pairs at every gate check too, for the record only
     "builder": _or_null(_object({
         "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
         "judge_sheets": _one_of("open", "closed"), "uncounted": _one_of(True, False), "seed": _whole(0),
@@ -212,7 +213,7 @@ SPEC = _object({
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None, "look_ahead": None, "quizzes": None}
+             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None, "quizzes": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
 # (or refuses another value), so another value would only look as if it did something.
@@ -513,6 +514,12 @@ def _run_block(settings: dict) -> dict:
         out["look_ahead"] = filled(settings["look_ahead"])
     if "quizzes" in settings:
         out["quizzes"] = settings["quizzes"]
+    if "plateau" in settings["gate"]:
+        out["plateau"] = settings["gate"]["plateau"]
+    b = settings["benchmark"]
+    if b is not None and b.get("gate_pairs"):
+        out["gate_benchmark"] = {**{k: b[k] for k in ("opponent", "opponent_weights_sha256", "teams", "sheets")},
+                                 "pairs": b["gate_pairs"]}
     return copy.deepcopy(out)
 
 
@@ -524,7 +531,9 @@ def check_run_block(cfg: dict) -> None:
                                  "sets": _or_null(PATH), "sets_sha256": _or_null(SHA256),
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
-            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes})(b, "settings")
+            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "plateau": _whole(1),
+             "gate_benchmark": _object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS,
+                                        "sheets": _one_of("open", "closed", "mixed"), "pairs": _whole(1)})})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
         _fail("settings.profile.closed", f"is {b['profile']['closed']!r}, but settings.sheets.closed_facts is "
                                          f"{b['sheets']['closed_facts']!r}")
@@ -558,7 +567,7 @@ def render(settings: dict, *, run_seed: int, k_updates: int, dev: bool = False, 
     cfg["model"] = {"width": None, "layers": None, **settings["model"]}
     cfg["ppo"] = dict(settings["ppo"])
     cfg["opponent_mix"] = dict(settings["opponent_mix"])
-    cfg["gate"] = {k: copy.copy(v) for k, v in settings["gate"].items() if k != "slice_floor"}
+    cfg["gate"] = {k: copy.copy(v) for k, v in settings["gate"].items() if k not in ("slice_floor", "plateau")}
     cfg["pool"] = {"name": team_source(settings), "species": _species(settings, root, dev),
                    "names_hidden_share": settings["inputs"]["names_hidden_share"]}
     if v2:

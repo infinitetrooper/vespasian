@@ -11,6 +11,7 @@ keeps its key, "version", so every stored file still reads.
     of_file(path) -> its name, "I8" or "V8", or None when the file is not named like one
     of_meta(meta)                        a loaded model's name: from the file it was read from, else its stored "name" (an
                                          exported model file), else "V<n>"
+    published_line(record) -> "against V1: 61.2% of 500 games (56.8 to 65.4)", a gate check's "benchmark" record in words
     number(text) -> int | None           "I8", "v8" and "8" are all 8
 """
 from __future__ import annotations
@@ -60,9 +61,16 @@ def of_meta(meta: dict) -> str:
     return (of_file(meta["file"]) if meta.get("file") else None) or meta.get("name") or VERSIONS.name(meta["version"])
 
 
+def published_line(r: dict) -> str:
+    who = f"against {r['opponent'].removeprefix('md-').upper()}"
+    if "skipped" in r:
+        return f"{who}: skipped, {r['skipped']}"
+    return f"{who}: {100 * r['rate']:.1f}% of {r['games']} games ({100 * r['low']:.1f} to {100 * r['high']:.1f})"
+
+
 def number(text) -> int | None:
     m = _TEXT.fullmatch(str(text).strip())
     return int(m[1]) if m else None
 
 
-__all__ = ["Names", "ITERATIONS", "VERSIONS", "of_run", "of_file", "of_meta", "number"]
+__all__ = ["Names", "ITERATIONS", "VERSIONS", "of_run", "of_file", "of_meta", "published_line", "number"]

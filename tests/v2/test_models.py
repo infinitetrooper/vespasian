@@ -80,7 +80,7 @@ def test_v1_settings_render_the_live_runs_configuration():
 
 @pytest.mark.parametrize("key, value", [
     ("sheets.closed_share", 0.5), ("start_from", "runs/x/V1.pt"), ("gate.slice_floor", {"open": 0.5, "closed": 0.5}),
-    ("odds.buckets", "data/other.json.gz"), ("inputs.schema_version", 2)])
+    ("odds.buckets", "data/other.json.gz"), ("inputs.schema_version", 2), ("gate.plateau", 20)])
 def test_layout_v1_refuses_what_it_would_silently_drop(tmp_path, key, value):
     from vespasian import models
 
@@ -103,7 +103,9 @@ def test_v2_renders_the_plans_shape(stamped):
     assert cfg["gate"] == {"pairs": 500, "eval_pairs": 500, "rating_pairs": 500, "references": [0, 5, 15]}
     assert cfg["settings"] == {
         "name": "md-v2", "sha256": models.settings_sha256(s), "profile": models.profile(s), "sheets": s["sheets"],
-        "teams": s["teams"], "start_from": None, "slice_floor": {"open": 0.45, "closed": 0.45}}
+        "teams": s["teams"], "start_from": None, "slice_floor": {"open": 0.45, "closed": 0.45}, "plateau": 20,
+        "gate_benchmark": {"opponent": "md-v1", "opponent_weights_sha256": s["benchmark"]["opponent_weights_sha256"],
+                           "teams": "full", "sheets": "open", "pairs": 250}}
     assert models.profile(s) == {
         "name": "md-v2", "buckets": s["odds"]["buckets"], "buckets_sha256": s["odds"]["buckets_sha256"],
         "sets": s["odds"]["sets"], "sets_sha256": s["odds"]["sets_sha256"], "closed": "believed"}
@@ -170,7 +172,7 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("odds.buckets_sha256", "abc"), ("odds.buckets", 3), ("format", "vespasian-model-settings/2"), ("name", "MD V2"),
     ("run_config_layout", "v3"), ("regulation.format_id", "gen9ou"), ("regulation.showdown_commit", "0" * 40),
     ("inputs.schema_version", 0), ("model.config", "huge"), ("model.params_min", 6000000), ("model.width", 0),
-    ("ppo.lr", 0), ("ppo.batch_size", 81.5), ("gate.pairs", 0), ("gate.slice_floor.open", 2),
+    ("ppo.lr", 0), ("ppo.batch_size", 81.5), ("gate.pairs", 0), ("gate.slice_floor.open", 2), ("gate.plateau", 0), ("benchmark.gate_pairs", -1),
     ("gate.references", [0, -1]), ("benchmark.min_rate", 0), ("benchmark.sheets", "both"),
     ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
     ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", [])])
@@ -207,6 +209,8 @@ def test_each_missing_key_is_refused_naming_it(tmp_path):
 
     for path in (V1, V2):
         for key in keys(raw(path)):
+            if key in ("gate.plateau", "benchmark.gate_pairs"):         # left out: 12, and no games
+                continue
             s = raw(path)
             *parent, last = key.split(".")
             del (get(s, ".".join(parent)) if parent else s)[last]

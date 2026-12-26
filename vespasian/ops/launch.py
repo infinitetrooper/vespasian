@@ -193,6 +193,21 @@ def check_model(model, cfg: dict, root=ROOT) -> dict:
     return s
 
 
+def published_line(cfg: dict, root=ROOT) -> str | None:
+    """Whether the published model that every self-test also plays is there; None for a run without one. Not a refusal: the
+    match is for the record only, and a run without the file trains the same."""
+    from vespasian.league import benchmark
+
+    block = (cfg.get("settings") or {}).get("gate_benchmark")
+    if block is None:
+        return None
+    try:
+        path = benchmark.published(block, root)[0]
+    except Exception as e:  # noqa: BLE001
+        return f"WARNING: every self-test will skip its games against {block['opponent']}: {e}"
+    return f"every self-test also plays {2 * block['pairs']} games against {block['opponent']}, for the record only: {path}"
+
+
 def _start(run_dir: Path, cfg: dict, settings: dict | None = None) -> int:
     from vespasian.ops import pin, runcfg
 
@@ -272,6 +287,8 @@ def main(argv=None) -> int:
     if why:
         print(f"refused: the run cannot be pinned to a commit: {'; '.join(why)}", file=sys.stderr)
         return 2
+    if line := published_line(cfg):
+        print(line)
     if a.dry_run:
         print(f"valid: would start the supervisor on {rd} with run seed {cfg['run_seed']}, K {cfg['k_updates']}; "
               "nothing started")

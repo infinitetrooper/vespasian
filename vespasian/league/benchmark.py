@@ -35,6 +35,13 @@ the score. FAIL is a valid match below the bar.
     check(DIR) -> the result, computed again; Refused when the folder's files do not belong together
     report(result) -> text          interval(pairs) -> [low, high]          takes_profiles(player) -> bool
 
+A training run also plays the published model at every gate check, with benchmark.gate_pairs pairs, for the record only:
+    at_gate(model, profile, block, *, run_seed, check, player, max_in_flight, log_dir) -> {"opponent", "pairs", "games",
+        "wins", "draws", "rate", "low", "high", "seconds"}. block: the run configuration's settings.gate_benchmark. Raises
+        when the match can't be played; the league loop records why and goes on
+    published(block, root=ROOT) -> (the opponent's file, its model, its input profile), its weights checked. Refused otherwise
+        (names.published_line says the record in one line)
+
 DIR holds one match for good: plan.json (what is played, written before the first game), <match>-games.json (every finished
 game, tied to the plan by its sha256) and both settings. The same command again goes on where it stopped, or only prints a
 finished result; anything different (seed, weights, settings, code, builds) is refused. benchmark.json is always
@@ -55,6 +62,7 @@ import math
 import statistics
 import subprocess
 import sys
+import time
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
@@ -68,6 +76,7 @@ RULE = {"pairs": 500, "min_rate": 0.55}                       # what every model
 SHEETS = {"md-v2": "open"}                                    # decided for this model; a later one's settings choose
 CHUNK = 50                                                    # pairs between two saves
 IN_FLIGHT = 64
+GATE_INDEX0 = 1000            # a gate check's games against the published model: "final" schedule 1000 + the check's number
 Z95 = 1.959964
 EXIT = {"PASS": 0, "FAIL": 1, "NOT VALID": 3}
 
@@ -323,6 +332,57 @@ def _play(name: str, plan: dict, games: list, sides: dict, player, out: Path, in
         r = save()
         r = r if name == "benchmark" else r[name]
         say(f"{name}: {min(at + step, len(games))} of {len(games)} games, score {r['score']:g} of {r['games']}")
+
+
+# ------------------------------------------------------------------------------------ at every gate check of a run
+def published(block: dict, root=ROOT) -> tuple:
+    """Found by its weights among the versions of its own training run in the project folder: runs/<name>, for MD V1
+    runs/final."""
+    from vespasian.ops import pin
+
+    name, want = block["opponent"], block["opponent_weights_sha256"]
+    if want is None:
+        raise Refused(f"the settings do not say which version of {name} it is (benchmark.opponent_weights_sha256 is null; "
+                      f"--pin-opponent writes it)")
+    run = pin.project_root(root) / "runs" / ("final" if name == "md-v1" else name)
+    files = names.of_run(run).files(run)
+    if not files:
+        raise Refused(f"no version files of {name} in {run}")
+    for _, path in sorted(files.items(), reverse=True):
+        try:
+            if versions.read_meta(path).get("weights_sha256") != want:
+                continue
+        except Exception:  # noqa: BLE001  a file that can't be read is not the one
+            continue
+        model, seat = _seat(path, models.load(Path(root) / "models" / f"{name}.json"))      # checks the weights themselves
+        return path, model, seat["profile"]
+    raise Refused(f"none of the {len(files)} version files in {run} has the weights {want[:12]} "
+                  f"(benchmark.opponent_weights_sha256)")
+
+
+def at_gate(model, profile: dict, block: dict, *, run_seed: int, check: int, player, max_in_flight: int, log_dir) -> dict:
+    from vespasian.league import loop
+
+    _, opponent, theirs = published(block)
+    games = schedule.schedule(run_seed, "final", GATE_INDEX0 + check, block["pairs"])
+
+    def rules(g):
+        return sheets_of(g, block["sheets"])
+    t0 = time.monotonic()
+    got = player(model, opponent, games, sampling_a="trimmed", sampling_b="trimmed", max_in_flight=max_in_flight,
+                 pool=block["teams"], record=True, label={"a": f"C{check}", "b": block["opponent"], "role": "published",
+                                                          "purpose": "benchmark"},
+                 log_dir=log_dir, rules=rules, inputs={"A": profile, "B": theirs})
+    loop.check_games_against(games, got["games"], f"check {check} against {block['opponent']}", rules)
+    if any((got.get("depth") or {}).values()):
+        raise Refused("a side looked ahead: the benchmark is played without")
+    if got.get("tainted"):
+        raise Refused(f"{got['tainted']} games are tainted (a model could not judge a position)")
+    xs = got["scores"]
+    rate = gate.rate(gate.score(xs), len(xs))
+    low, high = interval([xs[i:i + 2] for i in range(0, len(xs), 2)])
+    return {"opponent": block["opponent"], "pairs": block["pairs"], "games": len(xs), "wins": xs.count(1), "draws": xs.count(0.5),
+            "rate": rate, "low": low, "high": high, "seconds": round(time.monotonic() - t0, 1)}
 
 
 # ------------------------------------------------------------------------------------------------------ the result
@@ -666,7 +726,8 @@ def main(argv=None) -> int:
     return 0 if rehearsed else EXIT[r["verdict"]]
 
 
-__all__ = ["FORMAT", "RULE", "SHEETS", "Refused", "run", "check", "pin_opponent", "match_seed", "earlier", "report", "interval", "sheets_of", "takes_profiles"]
+__all__ = ["FORMAT", "RULE", "SHEETS", "Refused", "run", "check", "pin_opponent", "match_seed", "earlier", "report", "interval", "sheets_of", "takes_profiles",
+           "at_gate", "published"]
 
 
 if __name__ == "__main__":

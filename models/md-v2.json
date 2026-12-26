@@ -78,7 +78,8 @@
     "slice_floor": {
       "open": 0.45,
       "closed": 0.45
-    }
+    },
+    "plateau": 20
   },
   "benchmark": {
     "opponent": "md-v1",
@@ -86,7 +87,8 @@
     "pairs": 500,
     "min_rate": 0.55,
     "teams": "full",
-    "sheets": "open"
+    "sheets": "open",
+    "gate_pairs": 250
   },
   "builder": {
     "judge": "md-v1",

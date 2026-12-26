@@ -188,7 +188,8 @@ def league_options(cfg: dict) -> dict:
     if not s:
         return {}
     return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
-            "start_from": None if s["start_from"] is None else str(_file(s["start_from"]))}
+            "start_from": None if s["start_from"] is None else str(_file(s["start_from"])),
+            **{k: s[k] for k in ("plateau", "gate_benchmark") if k in s}}
 
 
 def evaluation_options(cfg: dict) -> dict:
@@ -851,7 +852,8 @@ class Run:
                 kw["progress"] = lambda done, total: self.beat(eval_done=base + int(done))
                 kw["progress_every_s"] = GATE_PROGRESS_EVERY_S
         out = self.player(a, b, sched, **kw)
-        self.eval_discarded += int(out.get("replays", 0) or 0)
+        if label.get("purpose") != "benchmark":             # for the record only: its games are in no count, so in no alert
+            self.eval_discarded += int(out.get("replays", 0) or 0)
         if in_check:
             self.beat(eval_done=base + len(sched))
         if label.get("purpose") == "gate" and label.get("role") == "best":
