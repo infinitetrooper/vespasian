@@ -57,9 +57,9 @@ def test_the_teams_a_niche_makes_stay_clean_too():
 
 
 def test_v2_searches_every_legal_pokemon():
-    """The user's decision of 2026-12-26: V2 trains on all of them, also those V1's calculator can't work out."""
+    """The user's decision of 2026-12-26 for a search at V2's sizes: all of them, also those V1's calculator can't work out."""
+    from tests.v2.packs import SEARCH as builder
     from vespasian import models
-    builder = models.load(models.ROOT / "models" / "md-v2.json")["builder"]
     assert models.search_settings(builder).uncounted is True
 
 

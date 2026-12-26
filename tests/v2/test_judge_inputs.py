@@ -127,7 +127,7 @@ def test_a_model_that_does_not_read_v1s_inputs_must_be_named(tmp_path, v2_file, 
 def test_the_command_takes_its_values_and_the_judges_inputs_from_the_settings(tmp_path, v2_file, capsys):
     """V3 as the runbook makes it: its settings name md-v2 as the judge, and md-v2.json beside them says what that reads."""
     judge = trained(tmp_path / "v2-best.pt", 1)
-    s = models.load(ROOT / "models/md-v2.json")
+    s = packs.judged_v2()
     s["name"] = "md-v3"
     s["builder"].update(judge="md-v2", judge_pool="all", judge_sheets="closed", seed=5, generations=1, survivors=8, children=8,
                         immigrants=2, opponents=4, refresh=2, panel=4, niche_keep=0, niche_children=0, niche_screen=0,

@@ -11,6 +11,20 @@ from vespasian import models
 from vespasian.teambuilder import pack as pk
 
 JUDGE = "ab" * 32       # the weights of a judge that does not exist
+V2 = models.ROOT / "models" / "md-v2.json"
+# a search that V1 judges, at V2's sizes: the other form of the block. md-v2.json itself takes its teams from a file
+SEARCH = {
+    "judge": "md-v1", "judge_weights_sha256": None, "judge_pool": "default", "judge_sheets": "open", "uncounted": True,
+    "seed": 1, "generations": 40, "niche_keep": 8, "niche_children": 32, "niche_screen": 4, "niche_pass": 8, "six_keep": 4,
+    "pack": {"top": 500, "coverage": 8, "mutants": 16000, "legal": 8000, "heldout_share": 0.1, "form_cap": 0.5}}
+
+
+def judged_v2() -> dict:
+    """models/md-v2.json with teams from a search that V1 judges, which the settings of a later model may ask for, before the
+    judge and the opponent are stamped: the tests have stand-ins for both."""
+    s = {**models.load(V2), "builder": copy.deepcopy(SEARCH)}
+    s["benchmark"]["opponent_weights_sha256"] = None
+    return s
 
 
 def made_for(builder: dict, weights: str = JUDGE) -> dict:

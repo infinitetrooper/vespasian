@@ -91,21 +91,10 @@
     "gate_pairs": 250
   },
   "builder": {
-    "judge": "md-v1",
-    "judge_weights_sha256": "5ba0f8209bfc622dc8efbbb73d2ffeaaef9d205fc7914340d76d20702fa3a3b5",
-    "judge_pool": "default",
-    "judge_sheets": "open",
-    "uncounted": true,
+    "origin": "import",
+    "teams_sha256": null,
     "seed": 1,
-    "generations": 40,
-    "niche_keep": 8,
-    "niche_children": 32,
-    "niche_screen": 4,
-    "niche_pass": 8,
-    "six_keep": 4,
     "pack": {
-      "top": 500,
-      "coverage": 8,
       "mutants": 16000,
       "legal": 8000,
       "heldout_share": 0.1,
