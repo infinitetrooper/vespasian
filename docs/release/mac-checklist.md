@@ -22,7 +22,7 @@ Do this once training has ended. It changes nothing in the training run. The bot
 
 Whatever was public once may have been copied, so making it private again does not take it back.
 
-1. **The one-line start:** in `get/md-v1.sh`, set `REF` to the newest commit of `main`, so later changes cannot break this model for people.
+1. **The one-line start:** in `get/md-v1.sh`, set `REF` to the newest commit of `main`, so later changes cannot break this model for people. Done for MD V1.
 2. **The code:** on GitHub, Settings > General > Danger Zone > Change visibility. Every branch, pull request and the whole history become public with it.
 3. **Problem reports:** Settings > Advanced Security > turn on private vulnerability reporting. `SECURITY.md` points people there.
 4. **The model:** `uv run --with huggingface_hub python tools/release/upload.py --make-public`

@@ -9,7 +9,7 @@
 set -eu
 
 MODEL=MD-V1
-REF=main                  # the code this model is played with; a commit once the model is released
+REF=77e609762c1e9c693e727a1f23a46807caaa209e   # the code this model is played with
 
 REPO=${VESPASIAN_REPO:-https://github.com/infinitetrooper/vespasian.git}
 BASE=${VESPASIAN_HOME:-$HOME/.vespasian}
