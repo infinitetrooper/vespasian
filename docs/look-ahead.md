@@ -67,7 +67,7 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
   --look-ahead-a depth=1 --look-ahead-b depth=0 --rules closed --teams pack --pairs 500 --seed 1002 --out runs/look/v2-d1-closed
 
 # the Showdown bot
-.venv/bin/python showdown-live start --look-ahead 1
+.venv/bin/python showdown-live start --look-ahead
 ```
 
 - `--rules` is `open` or `closed`. Closed sheets with look-ahead need `--settings-a` and `--settings-b`, and a model that guesses what is hidden (V2, not V1).
