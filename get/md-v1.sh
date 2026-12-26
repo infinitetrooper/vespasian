@@ -47,6 +47,7 @@ get_tools() {
 	mkdir -p "$TOOLS"
 	export UV_CACHE_DIR="$BASE/cache/uv" UV_PYTHON_INSTALL_DIR="$BASE/tools/python"
 	export npm_config_cache="$BASE/cache/npm" npm_config_store_dir="$BASE/cache/pnpm"
+	export NODE_COMPILE_CACHE="$BASE/cache/node"
 	export XDG_STATE_HOME="$BASE/cache/state"            # where pnpm notes its last look for an update
 	PATH=$TOOLS/uv:$TOOLS/node/bin:$TOOLS/pnpm/bin:$PATH
 	if [ -x "$TOOLS/cargo/bin/cargo" ] || ! has cargo || ! has rustc; then

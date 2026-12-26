@@ -139,11 +139,12 @@ def test_the_command_starts_a_game_server_and_stops_all_of_it(golden_file, sig):
             out += line
             if "Ctrl-C here" in line:
                 break
-        port = re.search(r"http://localhost:(\d+)", out)
-        assert port, out
-        assert "Import from text" in out and "Ability: " in out
+        assert re.search(r"http://localhost:\d+", out), out
         kids = descendants(p.pid)
-        assert len(kids) >= 2
+        assert len(kids) >= 3
+        args = [subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(k)], capture_output=True, text=True).stdout for k in kids]
+        port = re.search(r"play_page\.js --server-port (\d+)", "\n".join(args))      # the page serves, and to the right server
+        assert port, args
         if sig == signal.SIGINT:
             r = subprocess.run(["node", "showdown-live/livetest/bot_standin.js", "--port", port[1], "--bot", "Vespasian",
                                 "--games", "1", "--seed", "7", "--teams", str(TEAMS)], cwd=ROOT, capture_output=True,

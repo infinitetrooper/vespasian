@@ -18,12 +18,14 @@ With the project on your computer:
 ```
 
 It does what is missing of the [setup](setup.md), downloads the published model, starts the pinned Showdown server on this computer
-only, and opens Showdown's page in your browser. The terminal says what to click, and has a team to paste if you have none. Ctrl-C stops it.
+only, and opens Showdown's page in your browser. You have a name and a lent team already, and the challenge is open: click **Challenge**.
+Ctrl-C in the terminal stops it.
 
 - `--model-file FILE` plays a file you already have, and `--team FILE` gives the bot a team. Without one it takes a new team every game, of
   Pokémon it trained with.
-- Use Chrome. Safari may not let a web page talk to your own computer; it has not been tried.
-- The page and its pictures come from Showdown's site, so you need the internet. The games stay on your computer, in `.cache/play/games`.
+- For your own team, open the **Teambuilder** in that page first. The browser keeps it for next time; the lent team changes with each start.
+- The page and its pictures come from Showdown's site, so you need the internet. Its login service is never asked. The games stay on your
+  computer, in `.cache/play/games`.
 
 The rest of this page is about the online bot.
 

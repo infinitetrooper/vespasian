@@ -57,12 +57,12 @@ curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/
 ```
 
 It gets everything it needs, downloads this model, starts a private Pokémon Showdown server on your computer, and opens Showdown's
-page in your browser. Challenge **Vespasian** there. You need no account, and it gives you a team to paste if you have none.
+page in your browser. Click **Challenge** there. You need no account, and it lends you a team.
 
 - **The first time takes several minutes** and, on Linux, about 7 GB of disk. After that the same line starts it in seconds.
 - **Everything goes into one folder,** `~/.vespasian`. It never uses `sudo`. Delete the folder to remove it all. You can
   [read the script](https://github.com/infinitetrooper/vespasian/blob/main/get/md-v1.sh) first.
-- **Use Chrome if you can.** Ctrl-C in the terminal stops the game. It needs no graphics card.
+- Ctrl-C in the terminal stops the game. It needs no graphics card.
 
 With your own copy of the [code](https://github.com/infinitetrooper/vespasian), it is `./play.sh MD-V1`:
 
