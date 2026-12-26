@@ -34,7 +34,7 @@
     15
    ]
   },
-  "k_updates": 320,
+  "k_updates": 200,
   "model": {
    "config": "standard",
    "kind": "full5",
@@ -66,7 +66,7 @@
    "opp_pred_weight": 0.1,
    "target_kl": 0.015
   },
-  "run_seed": 2105362419839068840,
+  "run_seed": 4798213516394935978,
   "settings": {
    "gate_benchmark": {
     "opponent": "md-v1",
