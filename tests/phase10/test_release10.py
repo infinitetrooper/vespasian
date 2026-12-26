@@ -91,6 +91,7 @@ class Hub:
 
     def __init__(self, name="infinitetrooper", private=None, sha=None):
         self.name, self.private, self.sha, self.files, self.calls = name, private, sha, {}, []
+        self.tags = {}
 
     def whoami(self):
         return {"name": self.name}
@@ -105,6 +106,16 @@ class Hub:
 
     def get_paths_info(self, repo, paths):
         return [NS(lfs=NS(sha256=self.sha or self.files[p])) for p in paths]
+
+    def list_repo_refs(self, repo):
+        return NS(tags=[NS(name=t) for t in self.tags])
+
+    def delete_tag(self, repo, tag):
+        del self.tags[tag]
+
+    def create_tag(self, repo, tag):
+        assert tag not in self.tags
+        self.tags[tag] = dict(self.files)
 
     def repo_info(self, repo):
         return NS(private=self.private, siblings=[NS(rfilename=n) for n in self.files])
@@ -129,11 +140,15 @@ def test_an_upload_is_private_and_public_is_its_own_step(folder):
         u.make_public(hub, REPO)
     assert "(private)" in u.upload(hub, folder, REPO)
     assert hub.calls == ["create", "upload"] and hub.private is True
+    assert hub.tags == {"MD-V1": hub.files}
+    (folder / "README.md").write_text((folder / "README.md").read_text() + "more\n")
+    u.upload(hub, folder, REPO)
+    assert hub.tags == {"MD-V1": hub.files}                       # an updated page moves the tag along
     u.make_public(hub, REPO)
     assert hub.private is False
     with pytest.raises(u.UploadError, match="public already"):
         u.upload(hub, folder, REPO)
-    assert hub.calls.count("upload") == 1
+    assert hub.calls.count("upload") == 2
 
 
 def test_another_account_or_a_changed_folder_sends_nothing(folder):

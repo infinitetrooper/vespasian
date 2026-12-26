@@ -75,23 +75,23 @@ def hub(monkeypatch):
 def test_the_model_is_downloaded_once_and_again_when_it_changed(hub, tmp_path):
     hub.publish(b"one")
     say = []
-    file = local.fetch(REPO, tmp_path, say.append)
+    file = local.fetch(REPO, "V9", tmp_path, say.append)
     assert file == tmp_path / "m.safetensors" and file.read_bytes() == b"one" and "Downloading" in say[0]
     hub.seen.clear()
-    assert local.fetch(REPO, tmp_path, say.append) == file and [p for p, _ in hub.seen] == [f"/{REPO}/resolve/main/config.json"]
+    assert local.fetch(REPO, "V9", tmp_path, say.append) == file and [p for p, _ in hub.seen] == [f"/{REPO}/resolve/V9/config.json"]
     hub.publish(b"two")
-    assert local.fetch(REPO, tmp_path, say.append).read_bytes() == b"two"
+    assert local.fetch(REPO, "V9", tmp_path, say.append).read_bytes() == b"two"
     assert not list(tmp_path.glob("*.partial"))
 
 
 def test_without_a_connection_the_last_model_is_used(hub, tmp_path):
     hub.publish(b"one")
-    file = local.fetch(REPO, tmp_path, print)
+    file = local.fetch(REPO, "V9", tmp_path, print)
     hub.files = {}
     say = []
-    assert local.fetch(REPO, tmp_path, say.append) == file and "cannot be reached" in say[0]
+    assert local.fetch(REPO, "V9", tmp_path, say.append) == file and "cannot be reached" in say[0]
     with pytest.raises(Refused, match="private"):
-        local.fetch(REPO, tmp_path / "new", print)
+        local.fetch(REPO, "V9", tmp_path / "new", print)
 
 
 @pytest.mark.parametrize("name, sha, why", [("m.safetensors", "0" * 64, "damaged"), ("../m.safetensors", None, "does not name"),
@@ -99,13 +99,13 @@ def test_without_a_connection_the_last_model_is_used(hub, tmp_path):
 def test_a_file_that_is_not_the_named_one_is_not_kept(hub, tmp_path, name, sha, why):
     hub.publish(b"one", name, sha)
     with pytest.raises(Refused, match=why):
-        local.fetch(REPO, tmp_path / "models", print)
+        local.fetch(REPO, "V9", tmp_path / "models", print)
     assert not list((tmp_path / "models").glob("*"))
 
 
 def test_the_token_goes_to_hugging_face_and_not_to_its_storage(hub, tmp_path):
     hub.publish(b"one")
-    local.fetch(REPO, tmp_path, print, token="hf_x")
+    local.fetch(REPO, "V9", tmp_path, print, token="hf_x")
     assert [(p.split("/")[1], a) for p, a in hub.seen] == [("someone", "Bearer hf_x")] * 2 + [("storage", None)]
 
 
@@ -119,7 +119,7 @@ def test_a_lent_team_is_legal_in_both_formats(tmp_path):
 
 
 @pytest.mark.parametrize("args, why", [(["--model-file", "none.safetensors"], "no such file"),
-                                       (["--model-file", "a", "--repo", "b/c"], "two different models")])
+                                       (["MD-V1", "--model-file", "a"], "goes without"), (["MD-V77"], "no published model")])
 def test_wrong_options_are_refused(args, why, capsys):
     from showdown_live import cli
 
@@ -168,3 +168,9 @@ def test_play_sh_is_the_same_command():
     for page in ("README.md", "docs/play.md", "docs/release/model-card.md"):
         used = set(re.findall(r"\./play\.sh (--[a-z-]+)", (ROOT / page).read_text()))
         assert "./play.sh" in (ROOT / page).read_text() and all(f in r.stdout for f in used)
+
+
+def test_a_model_is_found_by_its_name():
+    first = local.published()
+    assert first[0] == "MD-V1" and first == local.published("md-v1") == local.published("mdv1")
+    assert first[1:] == ("infinitetrooper/vespasian-md", "MD-V1")

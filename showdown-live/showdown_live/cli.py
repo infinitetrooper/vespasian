@@ -28,8 +28,8 @@ def parser() -> argparse.ArgumentParser:
     home = {"default": str(HOME), "help": "the folder with .env, team.txt and games/ (default: showdown-live)"}
 
     pl = sub.add_parser("play", help="play against a published model on this computer; no account needed")
+    pl.add_argument("which", nargs="?", metavar="MODEL", help="a model in published.json, such as MD-V1 (default: the first)")
     pl.add_argument("--model-file", default=None, help="a model file (.safetensors) you already have; nothing is downloaded")
-    pl.add_argument("--repo", default=None, help="another Hugging Face repository made for this project")
     pl.add_argument("--team", default=None, help="a file with the bot's team, as Showdown's export text (default: a new "
                                                  "one for every game, from Pokémon it knows)")
     pl.add_argument("--no-browser", action="store_true", help="only print the address")
@@ -164,15 +164,16 @@ def cmd_play(a) -> int:
     from vespasian.ops import bootstrap
 
     try:
-        if a.model_file and a.repo:
-            raise Refused("--model-file and --repo are two different models")
+        if a.model_file and a.which:
+            raise Refused("--model-file goes without a model's name")
+        _, repo, revision = local.published(a.which)
         if a.model_file and not Path(a.model_file).is_file():
             raise Refused(f"no such file: {a.model_file}")
         if not bootstrap.check()["ok"] and bootstrap.setup(log=_say):
             return 1
         if a.team:
             run.check_team(a.team)
-        file = a.model_file or local.fetch(a.repo or local.REPO, log=_say, token=os.environ.get("HF_TOKEN"))
+        file = a.model_file or local.fetch(repo, revision, log=_say, token=os.environ.get("HF_TOKEN"))
         return local.play(file, team=a.team, browser=not a.no_browser, seed=int.from_bytes(os.urandom(4)), log=_say)
     except (Refused, ValueError) as e:                      # ValueError: the model file's own words
         _say(f"refused: {e}", err=True)

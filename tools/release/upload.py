@@ -1,6 +1,8 @@
 """Puts the folder package.py made on Hugging Face: private first, public only when asked.
 
-    uv run --with huggingface_hub python tools/release/upload.py                  makes the private repository, or updates it
+    uv run --with huggingface_hub python tools/release/upload.py                  makes the private repository, or updates it, and
+        puts the tag --tag (MD-V1) on what was uploaded: `play.sh MD-V1` downloads that tag, so a later model in the same
+        repository changes nothing for it
     uv run --with huggingface_hub python tools/release/upload.py --make-public    makes that repository public; uploads nothing
 
 The token is read from HF_TOKEN, or from the line HF_TOKEN=... in the project's .env, which git ignores. It is never
@@ -58,7 +60,7 @@ def check_folder(folder) -> tuple[Path, str]:
     return folder / files[0], sha
 
 
-def upload(api, folder, repo: str, public_ok: bool = False) -> str:
+def upload(api, folder, repo: str, public_ok: bool = False, tag: str = "MD-V1") -> str:
     file, sha = check_folder(folder)
     _account(api, repo)
     api.create_repo(repo, private=True, exist_ok=True)
@@ -68,6 +70,9 @@ def upload(api, folder, repo: str, public_ok: bool = False) -> str:
     there = api.get_paths_info(repo, [file.name])
     if len(there) != 1 or there[0].lfs is None or there[0].lfs.sha256 != sha:
         raise UploadError(f"uploaded, but {repo} does not show the same checksum for {file.name}: look at it before going on")
+    if any(t.name == tag for t in api.list_repo_refs(repo).tags):
+        api.delete_tag(repo, tag=tag)
+    api.create_tag(repo, tag=tag)
     return f"uploaded and checked: https://huggingface.co/{repo} ({'private' if api.repo_info(repo).private else 'PUBLIC'})"
 
 
@@ -84,6 +89,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--folder", default=str(ROOT / ".cache" / "release" / "vespasian-md-v1"))
     ap.add_argument("--repo", default=REPO)
+    ap.add_argument("--tag", default="MD-V1", help="the release's name in showdown-live/published.json")
     ap.add_argument("--update-public", action="store_true", help="upload even though the repository is public already")
     ap.add_argument("--make-public", action="store_true", help="make the repository public; nothing is uploaded")
     a = ap.parse_args(argv)
@@ -92,7 +98,7 @@ def main(argv=None) -> int:
         from huggingface_hub import HfApi
 
         api = HfApi(token=t)
-        print(make_public(api, a.repo) if a.make_public else upload(api, a.folder, a.repo, a.update_public))
+        print(make_public(api, a.repo) if a.make_public else upload(api, a.folder, a.repo, a.update_public, a.tag))
     except (UploadError, OSError) as e:                  # the library's own errors are OSErrors and name no token
         print(f"stopped: {e}", file=sys.stderr)
         return 2

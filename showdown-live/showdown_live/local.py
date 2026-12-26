@@ -1,8 +1,9 @@
 """`python showdown-live play`: a published model against a person, on this computer only. For whoever downloads a model:
 no bot account, no password, no team of their own. The bot that goes online on Showdown is `start` (run.py).
 
-    fetch(repo, folder, log=print, token=None) -> Path      the repository's model file, downloaded once. config.json there
-        names it: {"file", "sha256", ...}. A file already here with that checksum is kept, and when Hugging Face cannot be
+    published(name=None, file=PUBLISHED) -> (name, repo, revision)      a model of published.json, the first without a name
+    fetch(repo, revision, folder, log=print, token=None) -> Path      the model file of that revision (a tag, or main) of the
+        Hugging Face repository, downloaded once. config.json there names it: {"file", "sha256", ...}. A file already here with that checksum is kept, and when Hugging Face cannot be
         reached the last one is used. Refused when the bytes are not the ones config.json names
     lend_team(seed) -> text                                 a legal team to import, from Pokémon the model knows
     guide(port, team) -> text                               what the person does next
@@ -32,14 +33,23 @@ from showdown_live import Refused
 from showdown_live.run import NODE, ROOT, SRC, alive
 
 HUB = "https://huggingface.co"
-REPO = "infinitetrooper/vespasian-md"
+PUBLISHED = ROOT / "showdown-live" / "published.json"
 MODELS = ROOT / ".cache" / "models"
 GAMES = ROOT / ".cache" / "play" / "games"
 FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.safetensors")
 
 
-def _open(repo: str, name: str, token: str | None):
-    req = urllib.request.Request(f"{HUB}/{repo}/resolve/main/{name}", headers={"User-Agent": "vespasian"})
+def published(name: str | None = None, file=PUBLISHED) -> tuple[str, str, str]:
+    models = json.loads(Path(file).read_text())
+    plain = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    found = next((k for k in models if name is None or plain(k) == plain(name)), None)
+    if found is None:
+        raise Refused(f"no published model {name!r}. There is: {', '.join(models)}")
+    return found, models[found]["repo"], models[found]["revision"]
+
+
+def _open(repo: str, revision: str, name: str, token: str | None):
+    req = urllib.request.Request(f"{HUB}/{repo}/resolve/{revision}/{name}", headers={"User-Agent": "vespasian"})
     if token:
         req.add_unredirected_header("Authorization", f"Bearer {token}")     # not for the storage it redirects to
     return urllib.request.urlopen(req, timeout=60)
@@ -61,11 +71,11 @@ def _named(text: bytes, repo: str) -> tuple[str, str]:
     raise Refused(f"config.json of {repo} does not name a model file and its checksum")
 
 
-def fetch(repo: str = REPO, folder=MODELS, log=print, token: str | None = None) -> Path:
+def fetch(repo: str, revision: str = "main", folder=MODELS, log=print, token: str | None = None) -> Path:
     folder = Path(folder)
-    known = folder / (repo.replace("/", "--") + ".json")
+    known = folder / (f"{repo}/{revision}".replace("/", "--") + ".json")
     try:
-        with _open(repo, "config.json", token) as r:
+        with _open(repo, revision, "config.json", token) as r:
             text = r.read(1_000_000)
     except OSError as e:                                    # URLError and HTTPError are OSErrors
         if not known.is_file():
@@ -80,7 +90,7 @@ def fetch(repo: str = REPO, folder=MODELS, log=print, token: str | None = None) 
         folder.mkdir(parents=True, exist_ok=True)
         part = folder / f"{name}.{os.getpid()}.partial"
         try:
-            with _open(repo, name, token) as r, part.open("wb") as f:
+            with _open(repo, revision, name, token) as r, part.open("wb") as f:
                 while block := r.read(1 << 20):
                     f.write(block)
             if _sha256(part) != sha:
