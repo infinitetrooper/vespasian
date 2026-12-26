@@ -550,10 +550,10 @@ def test_v0_has_the_weights_of_start_from_and_this_builds_stamp(tmp_path):
     fresh = tr.snapshot()["optimizer"]
     lg = loop.League(tmp_path / "run", config(start_from=str(tmp_path / "v1.pt")), tr, player=Player(tr))
     assert lg.records[0]["weights_sha256"] == want
-    model, meta = versions.load_version(tmp_path / "run" / "versions" / "V0.pt")
+    model, meta = versions.load_version(tmp_path / "run" / "iterations" / "I0.pt")
     assert meta["weights_sha256"] == want and meta["schema_version"] == model_api.schema_stamp()["schema_version"]
     assert model.open_only is False                                       # a V1 start may play closed sheets from here on
-    assert versions.load_optimizer_state(tmp_path / "run" / "versions" / "V0.pt")["state"] == fresh["state"] == {}
+    assert versions.load_optimizer_state(tmp_path / "run" / "iterations" / "I0.pt")["state"] == fresh["state"] == {}
     (tmp_path / "v1.pt").unlink()                                         # a resume does not need the file any more
     tr2 = ScriptedTrainer(seed=1)
     loop.League(tmp_path / "run", config(start_from=str(tmp_path / "v1.pt")), tr2, player=Player(tr2))

@@ -99,7 +99,7 @@ def test_render_fits_one_screen_and_shows_every_alert_kind(run_dir):
     for k in alerts.KINDS:
         assert k in text, k
     assert "caching off" in text.lower() or "caching: off" in text.lower()
-    for word in ("version", "rating", "gate", "plateau", "learning rate", "last update 20: kl 0.0412", "target 0.015", "floor 1e-05", "rollback", "throughput", "report", "alert"):
+    for word in ("best iteration: i2", "rating", "gate", "plateau", "learning rate", "last update 20: kl 0.0412", "target 0.015", "floor 1e-05", "rollback", "throughput", "report", "alert"):
         assert word in text.lower(), word
 
 

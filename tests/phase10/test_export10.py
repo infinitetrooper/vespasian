@@ -305,4 +305,4 @@ def test_a_stored_version_whose_weights_do_not_match_its_checksum_is_not_exporte
 def test_the_default_place_is_not_one_that_clean_up_wipes():
     from vespasian.league import export
 
-    assert export.default_out(4) == ROOT / ".cache" / "models" / "vespasian-V4.safetensors"
+    assert export.default_out("I4") == ROOT / ".cache" / "models" / "vespasian-I4.safetensors"

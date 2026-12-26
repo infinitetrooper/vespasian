@@ -261,11 +261,11 @@ It goes on from the last save, at most about 10 minutes back, with the same team
 - `./status.sh runs/md-v2` lists the alerts. They are files in `runs/md-v2/alerts`.
 - **After a crash** the supervisor starts the run again by itself. After 5 crashes in 10 minutes it stops and writes an alert.
 - **A stop on purpose** (plateau, full disk, a safety check) is never restarted by itself. Read the alert first.
-- **A "plateau" stop is the normal end:** 12 gate checks in a row without a new best version.
-- **`slice:open` or `slice:closed` in a failed check:** the version beat the best one overall, but had less than 45% with that kind of sheets. It does
+- **A "plateau" stop is the normal end:** 12 gate checks in a row without a new best iteration.
+- **`slice:open` or `slice:closed` in a failed check:** the iteration beat the best one overall, but had less than 45% with that kind of sheets. It does
   not count towards the 12 misses of a plateau.
 - **A `slice_floor` stop:** 12 checks in a row failed on a kind of sheets only. The run stops and writes an alert. V2 learns one kind at the cost of the other.
-  Read the checks in `league.json`, and decide whether to change the share of closed games (`sheets`) or the floor (`gate.slice_floor`), or to take the best version as it is.
+  Read the checks in `league.json`, and decide whether to change the share of closed games (`sheets`) or the floor (`gate.slice_floor`), or to take the best iteration as it is.
   Starting the same run again only gives it one more check.
 - **A `crash_loop` alert that says "an evaluation game could not be played":** one game failed 4 times. Do not start the run again, it would stop at the
   same game. The alert names the game's record. Keep that file: the fix needs it.
@@ -286,10 +286,10 @@ positions.
   opponent, and write the number and the decision down.
 - **`refused`** (exit code 2): it names the reason. Play nothing before it works.
 
-**Nobody chooses the games.** The match's seed is worked out from the two models. Play it once, when the run has ended, with the run's best version. Another
-version is another try, and the report lists the earlier ones. Give each version its own folder in `runs/benchmark`, and keep them all.
+**Nobody chooses the games.** The match's seed is worked out from the two models. Play it once, when the run has ended, with the run's best iteration. Another
+iteration is another try, and the report lists the earlier ones. Give each its own folder in `runs/benchmark`, and keep them all.
 
-This prints the number of V2's best version:
+This prints the number of V2's best iteration:
 
 ```sh
 .venv/bin/python -c "import json; print(json.load(open('runs/md-v2/league.json'))['best'])"
@@ -298,9 +298,9 @@ This prints the number of V2's best version:
 Put it in place of `M`, make sure `git status` shows no changes, and play the match:
 
 ```sh
-MODEL=runs/md-v2/versions/VM.pt
-.venv/bin/python -m vespasian.league.benchmark --model $MODEL --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json --out runs/benchmark/md-v2-VM --also pack
-.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-VM
+MODEL=runs/md-v2/iterations/IM.pt
+.venv/bin/python -m vespasian.league.benchmark --model $MODEL --settings models/md-v2.json --opponent $JUDGE --opponent-settings models/md-v1.json --out runs/benchmark/md-v2-IM --also pack
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-IM
 ```
 
 If it stops, the same command goes on where it was. `--also pack` plays a second match on V2's own held-out teams. It helps to understand a result and decides nothing.
@@ -315,7 +315,7 @@ If it stops, the same command goes on where it was. `--also pack` plays a second
 ## 11. Publish, only after a PASS
 
 ```sh
-.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-VM && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
+.venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-IM && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
 ```
 
 The export runs only when the check says PASS. Then follow [release/mac-checklist.md](release/mac-checklist.md) from its step 7 with this file: play it, fill in a model card like
@@ -334,7 +334,7 @@ small training run and a benchmark against a stand-in V2.
 | File | What |
 | --- | --- |
 | `models/md-v3.json` | a copy of `models/md-v2.json` with the changes below |
-| `data/packs/md-v3/` | the new pack and its odds, made by steps 2 to 5 with V2's best version as `$JUDGE` |
+| `data/packs/md-v3/` | the new pack and its odds, made by steps 2 to 5 with V2's best iteration as `$JUDGE` |
 | `config/md-v3-run-config.json` and its hash file | written by `launch --finalize` |
 | `showdown-live/models.json` | one line, so that the bot can play it |
 
@@ -351,7 +351,7 @@ small training run and a benchmark against a stand-in V2.
 | `benchmark.opponent`, `benchmark.teams` | `md-v2`, `pack:data/packs/md-v2/pack.json.gz` (the opponent's own teams) |
 | `benchmark.opponent_weights_sha256` | `null`; step 2's `--pin-opponent` fills it |
 | `benchmark.sheets` | `open`, `closed` or `mixed` |
-| `start_from` | `null` for random weights, or V2's best version file to go on from it |
+| `start_from` | `null` for random weights, or V2's best iteration's file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
 Then use this page with `md-v3` for `md-v2`, and `md-v2` for `md-v1`. In step 3 the `verify` command also needs

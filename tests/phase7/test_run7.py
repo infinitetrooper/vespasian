@@ -132,7 +132,7 @@ def test_7_7a_retention_on_the_real_loop_with_50_snapshots_and_10_promotions(tmp
     # planted files A13 does not keep: a failed snapshot left behind, the old best's optimiser state, a gate log
     # past the first 20, an unselected training log, an empty worker log
     unselected = next(g for g in range(games) if not disk.keep_full_log(seed, g))
-    planted = ["checks/check-0003.pt", "versions/V9.pt.optim.pt", "gamelogs/gate/check-0001/game-0020.log",
+    planted = ["checks/check-0003.pt", "iterations/I9.pt.optim.pt", "gamelogs/gate/check-0001/game-0020.log",
                f"gamelogs/train/game-{unselected:09d}.log", "workers/empty.log"]
     for p in planted:
         (rd / p).parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +141,7 @@ def test_7_7a_retention_on_the_real_loop_with_50_snapshots_and_10_promotions(tmp
     assert sorted(out["deleted"]) == sorted(planted)
     have = _files(rd)
     # ---- the independent list
-    keep = {f"versions/V{v}.pt" for v in range(11)} | {f"versions/V{best}.pt.optim.pt"}
+    keep = {f"iterations/I{v}.pt" for v in range(11)} | {f"iterations/I{best}.pt.optim.pt"}
     gate_logs = {f"gamelogs/gate/check-{c:04d}/game-{i:04d}.log" for c in range(1, 51) for i in range(20)}
     train_logs = {f"gamelogs/train/game-{g:09d}.log" for g in range(games) if disk.keep_full_log(seed, g)}
     assert train_logs
@@ -158,7 +158,7 @@ def test_7_7a_retention_on_the_real_loop_with_50_snapshots_and_10_promotions(tmp
     assert disk.expected_files(rd) == expect
     # every check's gate logs are the first 20 games of its schedule against the best, with the replay record
     g = json.loads((rd / "gamelogs/gate/check-0007/game-0003.log").read_text())
-    assert g["check"] == 7 and g["game"] == 3 and g["opponent"] == f"V{g['best']}" and "replay" in g
+    assert g["check"] == 7 and g["game"] == 3 and g["opponent"] == f"I{g['best']}" and "replay" in g
 
 
 # ---------------------------------------------------------------------------------------------------- 7.7b / 7.7c
@@ -195,7 +195,7 @@ def test_7_7bc_disk_pause_is_clean_and_resumable(tmp_path, kind, inject):
     assert len(after["checks"]) == 8
     vs = [x["version"] for x in after["records"]]
     assert vs == list(range(len(vs)))
-    assert {f for f in before if f.startswith(("versions/", "alerts/", "metrics/"))} <= _files(rd)
+    assert {f for f in before if f.startswith(("iterations/", "alerts/", "metrics/"))} <= _files(rd)
 
 
 # ---------------------------------------------------------------------------------------------------- 7.5a

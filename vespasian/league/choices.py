@@ -161,10 +161,12 @@ def compare(old: list, new: list) -> dict:
 
 
 def run(version_file, old, *, positions: int | None = None) -> dict:
+    from vespasian.league import names                       # not at the top: the old code, which runs this file too, has none
+
     fx = json.loads(gzip.decompress(FIXTURE.read_bytes()))
     n, seed = positions or len(fx["positions"]), fx["source"]["seed"]
     new = collect(version_file, ROOT, positions=n, seed=seed)
-    out = {"format": FORMAT, "positions": n, "fixture_seed": seed, "new": new["info"], "old": None}
+    out = {"format": FORMAT, "name": names.of_file(version_file) or f"V{new['info']['version']}", "positions": n, "fixture_seed": seed, "new": new["info"], "old": None}
     if old is None:
         return out
     before = collect(version_file, old, positions=n, seed=seed)
@@ -177,7 +179,7 @@ def report(r: dict) -> str:
     def code(what, i):
         return (f"  {what:<9} commit {str(i['commit'])[:12]}, calculator {i['calculator_build'][:12]}, "
                 f"encoder {i['encoder_build'][:12]}")
-    out = [f"V{r['new']['version']} (weights {r['new']['weights_sha256'][:12]}), the {r['positions']} fixture positions",
+    out = [f"{r['name']} (weights {r['new']['weights_sha256'][:12]}), the {r['positions']} fixture positions",
            code("this code", r["new"])]
     if r["old"] is None:
         return "\n".join(out + ["NOT COMPARED: give the code it was trained with as --old"])

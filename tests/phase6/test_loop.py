@@ -432,7 +432,7 @@ def test_an_interrupted_check_replays_its_schedule_from_the_start(tmp_path):
     assert lg2.checks[-1]["challenger_sha256"] == sha_1        # the same challenger
     sched = schedule.schedule(SEED, "gate", 2, pairs=5)
     replay = [g for g in loop.games_log(lg2.run_dir) if g["check"] == 2 and g["attempt"] == 2 and g["kind"] == "gate"
-              and g["b"] == "V1"]
+              and g["b"] == "I1"]
     assert [g["battle_seed"] for g in replay] == [s["battle_seed"] for s in sched]
     assert pl2.calls[0]["first_seed"] == sched[0]["battle_seed"]
     assert [r["version"] for r in lg2.records] == [0, 1, 2]

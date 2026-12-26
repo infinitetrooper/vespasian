@@ -35,17 +35,18 @@ It opens a window that shows what the bot does. It passes options on, such as `s
 
 ### Choose the model
 
-Name the model, then a version of it:
+Name the model, then one of the iterations its training made, such as I8. V1's training run calls them V7 or V8:
 
 ```sh
-showdown-live/start.command MD-V1 --latest     # the newest promoted version; also what a double click plays
-showdown-live/start.command MD-V1 V7           # version 7, and it stays with it
+showdown-live/start.command MD-V1 --latest     # the newest promoted one; also what a double click plays
+showdown-live/start.command MD-V1 V7           # number 7, and it stays with it
+showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2 (once it is in the list of models)
 ```
 
-- **`--latest`** goes on with a newer version by itself when training promotes one. It finishes the open game or set first, then
-  logs in again with the new version, which takes a few seconds. A version that cannot be played is reported, and the bot stays with the one it has.
+- **`--latest`** goes on with a newer iteration by itself when training promotes one. It finishes the open game or set first, then
+  logs in again with the new one, which takes a few seconds. An iteration that cannot be played is reported, and the bot stays with the one it has.
 - Capitals and hyphens do not matter: `mdv1 v7`, `MD-V1-V7` and `MD-V1 --v7` are the same. Without a name it is the first model of the list, without a
-  version its latest one.
+  number its latest one.
 - **The list of models is `showdown-live/models.json`**: each model's name and its training run's folder, the default first. A new
   model needs one more line there, such as `"MD-V2": "runs/md-v2"`.
 - `--model-file .cache/models/<name>.safetensors` plays a downloaded model instead.
