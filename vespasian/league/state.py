@@ -6,12 +6,12 @@ Fed one gate outcome per check, it decides what the loop must do, in this order 
             below): reload the best version's weights and optimiser state. The count of checks below 45% is not reset
             by a rollback (the plan: a rollback "doesn't reset any count"; reading 8), so a third such check in a row
             rolls back again. Both checks still count as failed for the plateau rule.
-  stop      12 failed checks in a row: the run halts cleanly (state "plateau"); nothing is deleted and it can be
+  stop      12 failed checks in a row (or the run's own number, MD V2's gate.plateau: 20): the run halts cleanly (state "plateau"); nothing is deleted and it can be
             continued (continue_after_plateau resets the failed-check count, not the rollback
-            count; reading 10). A rollback on the 12th failure comes before the stop, so a continued run starts from
+            count; reading 10). A rollback on the last failure comes before the stop, so a continued run starts from
             the best version.
 A check that failed on a slice only (MD V2: at least 55% in all, but too little with one kind of sheets) is left out of the
-count of the 12: it neither adds to it nor sets it back. The learner did improve, so it says nothing of a plateau; and a run
+count of those: it neither adds to it nor sets it back. The learner did improve, so it says nothing of a plateau; and a run
 that goes on failing its other checks still ends (simulation: docs/verification/v2/w12b.md). But a run whose checks fail on a
 slice every time would never end: at 12 of them in a row it stops with a reason of its own, "slice_floor". Any other check, a
 promotion or a continue begins that count again. It is read from the history, so a run without slices saves what it always did.
@@ -151,8 +151,9 @@ class LeagueState:
                 raise ValueError(f"check {c}: a failed check needs its rule ('best', 'slice:<sheets>' or 'older:<versions>'), "
                                  f"got {rule!r}")
 
-    def on_gate(self, outcome: dict) -> list:
-        """Apply one check's outcome; return the actions for the loop, in ACTION_ORDER."""
+    def on_gate(self, outcome: dict, plateau: int = PLATEAU) -> list:
+        """Apply one check's outcome; return the actions for the loop, in ACTION_ORDER. plateau: the failed checks in a row
+        that stop the run. SLICES_IN_A_ROW does not move with it."""
         if self.stopped is not None:
             raise Halted(f"the run stopped ({self.stopped}) after check {self.last_check}; continue it first")
         self._validate(outcome)
@@ -171,7 +172,7 @@ class LeagueState:
             if self.below45_streak >= IN_A_ROW:
                 self.rollbacks += 1
                 actions.append("rollback")
-            if self.consecutive_failures >= PLATEAU:
+            if self.consecutive_failures >= plateau:
                 self.stopped = "plateau"
                 actions.append("stop")
             if outcome["failed_rule"].startswith("slice:") and self.slice_failures() + 1 >= SLICES_IN_A_ROW:

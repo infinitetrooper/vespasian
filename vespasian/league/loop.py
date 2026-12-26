@@ -79,6 +79,12 @@ MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files in
             and the three must match when a folder is resumed.
         start_from: a version file whose weights become I0's, with a fresh optimiser. Read at a fresh start only. I0 is a
             new version of this build, so it may play closed sheets even when the file is V1's.
+    LoopConfig(..., plateau=12, gate_benchmark=None)
+        plateau: the failed checks in a row that stop the run. gate_benchmark {"opponent", "opponent_weights_sha256", "teams",
+            "sheets", "pairs"}: every check's challenger also plays that published model, as the benchmark plays it
+            (benchmark.at_gate), and the check's record gains "benchmark". For the record only: nothing reads it but
+            the progress line and `status`, and a match that can't be played is recorded as {"skipped": why}. Its games are not
+            in games.jsonl or eval_games.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
 
@@ -108,7 +114,7 @@ import torch
 
 from vespasian.league import gate, guard, mix_rules, model_api, names, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
-from vespasian.league.state import SLICE_STOP, Halted, LeagueState
+from vespasian.league.state import PLATEAU, SLICE_STOP, Halted, LeagueState
 from vespasian.train.ppo import saved_lr
 
 FORMAT = "vespasian-league/1"
@@ -201,11 +207,13 @@ class LoopConfig:
     slice_floor: dict | None = None
     profile: dict | None = None          # vespasian.models.profile: the inputs of every model in the run
     start_from: str | None = None
+    plateau: int = PLATEAU               # failed checks in a row that stop the run
+    gate_benchmark: dict | None = None   # a published model to play at every check, for the record only
 
     def __post_init__(self):
         if self.model_config is None:
             self.model_config = model_api.standard_config()
-        for name in ("k_updates", "pairs", "eval_pairs", "rating_pairs", "max_in_flight"):
+        for name in ("k_updates", "pairs", "eval_pairs", "rating_pairs", "max_in_flight", "plateau"):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ValueError(f"{name} must be a positive integer, got {v!r}")
@@ -767,13 +775,15 @@ class League:
         res = gate.run_check(c, self.best, league, sched, play, pause=lambda: None, resume=lambda: None,
                              pairs=self.cfg.pairs, rules_of=self.cfg.rules_of, slice_floor=self.cfg.slice_floor)
         yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS}
-        actions = self.state.on_gate(res)
+        published = self._against_published(cand, c)         # before anything of this check counts, and it counts for nothing
+        actions = self.state.on_gate(res, plateau=self.cfg.plateau)
         rec = {"check": c, "attempt": attempt, "session": self.session, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
                "vs_best": res["vs_best"], "vs_older": res["vs_older"], "older_selected": res["older_selected"],
                "promoted": res["promoted"], "failed_rule": res["failed_rule"], "best": self.best,
                "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
                "actions": actions,
-               "schedule_fingerprint": schedule.fingerprint(sched)}
+               "schedule_fingerprint": schedule.fingerprint(sched),
+               **({} if published is None else {"benchmark": published})}
         keep_candidate = False
         if "promote" in actions:
             self._promote(c, attempt, cand, cand_opt, ip, res, yard)
@@ -808,8 +818,23 @@ class League:
         for p in drop:
             p.unlink(missing_ok=True)
         self.hooks.on_check(self, rec)
-        self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}")
+        self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}"
+                      + ("" if published is None else f"; {names.published_line(published)}"))
         return actions
+
+    def _against_published(self, cand, c: int) -> dict | None:
+        """The challenger against the published model of cfg.gate_benchmark, or None without one. Never raises for a match
+        that fails: a self-test must not stop a run over a number nobody decides by."""
+        block = self.cfg.gate_benchmark
+        if block is None:
+            return None
+        from vespasian.league import benchmark
+
+        try:
+            return benchmark.at_gate(cand, self.cfg.profile, block, run_seed=self.cfg.run_seed, check=c, player=self.player,
+                                     max_in_flight=self.cfg.max_in_flight, log_dir=self.run_dir / "workers")
+        except Exception as e:  # noqa: BLE001
+            return {"opponent": block["opponent"], "skipped": f"{type(e).__name__}: {e}"[:500]}
 
     def _promote(self, c, attempt, cand, cand_opt, ip, res, yard) -> None:
         n = len(self.records)
@@ -916,7 +941,7 @@ class League:
         ratings_now = [latest.get(r["version"], 0.0) for r in self.records]
         info = {
             "reason": (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
-                       f"run after 12 [A9]); the best {self.names.word} is {self.names.name(self.best)}") if self.state.stopped != SLICE_STOP else
+                       f"run after {self.cfg.plateau} [A9]); the best {self.names.word} is {self.names.name(self.best)}") if self.state.stopped != SLICE_STOP else
                       (f"{SLICE_STOP}: {self.state.slice_failures()} gate checks in a row beat {self.names.name(self.best)} overall "
                        f"and had less than the floor with one kind of sheets ({self.state.history[-1]['failed_rule']}); this is no plateau: "
                        f"the run learns one kind at the cost of the other"),

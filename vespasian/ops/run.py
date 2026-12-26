@@ -188,7 +188,8 @@ def league_options(cfg: dict) -> dict:
     if not s:
         return {}
     return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
-            "start_from": None if s["start_from"] is None else str(_file(s["start_from"]))}
+            "start_from": None if s["start_from"] is None else str(_file(s["start_from"])),
+            **{k: s[k] for k in ("plateau", "gate_benchmark") if k in s}}
 
 
 def evaluation_options(cfg: dict) -> dict:

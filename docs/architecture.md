@@ -229,6 +229,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
 - **Both kinds of team sheets:** half of the training games are closed. In a closed game the model's inputs are built from the player's own lines and requests by the code the Showdown bot uses
   (`engine/src/bot/`), and what the opponent has not shown is filled in with the most likely set (`engine/src/belief/`). Each guess carries its probability, which the encoder puts in the
   "known" columns. This is input schema version 2. Open sheets give the same bytes as version 1.
+- **Stop and self-tests [user decisions 2026-12-26]:** 20 failed checks in a row stop the run, not 12. Every check also plays 500 games against the final V1, for the record only.
 - **Input profiles:** each model gets the odds and inputs it was trained with, also when V1 and V2 play each other in one game.
 - **Gate:** the rules above, and at least 50% in the open and in the closed games of the check.
 - **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with a seed worked out from the two models. The verdict is PASS, FAIL or NOT VALID, and only a

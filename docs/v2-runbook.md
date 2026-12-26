@@ -250,6 +250,11 @@ folder afterwards.
 | `sha256 ... is not the file` | the pack or the odds changed after the stamp. Take the committed ones back |
 | `exists; a stopped final run resumes with` | the run is already there. Restart it as below |
 
+At every self-test V2 also plays 500 games against the final V1 (`benchmark.gate_pairs`, 250 pairs): open sheets, V1's own teams. It is for the record only and
+decides nothing. The run finds V1's file by the weights pinned in step 2, among the versions in `runs/final/versions`, so leave that folder where it is. The dry run names the file,
+or says `WARNING` when it is not there or not the pinned one. Without it the run trains the same, and each self-test records why the match was skipped.
+`./status.sh` shows the last three, for example `Check 7 against V1: 61.2% of 500 games (56.8 to 65.4)`. All of them are in `league.json`, under `checks`, as `benchmark`.
+
 **To see how it is doing:** `./status.sh runs/md-v2`. **To stop it:** `./stop.sh runs/md-v2`. **To go on after a stop, a crash or a restart of the Mac:**
 
 ```sh
@@ -263,9 +268,9 @@ It goes on from the last save, at most about 10 minutes back, with the same team
 - `./status.sh runs/md-v2` lists the alerts. They are files in `runs/md-v2/alerts`.
 - **After a crash** the supervisor starts the run again by itself. After 5 crashes in 10 minutes it stops and writes an alert.
 - **A stop on purpose** (plateau, full disk, a safety check) is never restarted by itself. Read the alert first.
-- **A "plateau" stop is the normal end:** 12 gate checks in a row without a new best iteration.
+- **A "plateau" stop is the normal end:** 20 self-tests (gate checks) in a row without a new best iteration (`gate.plateau`).
 - **`slice:open` or `slice:closed` in a failed check:** the iteration beat the best one overall, but had less than 45% with that kind of sheets. It does
-  not count towards the 12 misses of a plateau.
+  not count towards the 20 misses of a plateau.
 - **A `slice_floor` stop:** 12 checks in a row failed on a kind of sheets only. The run stops and writes an alert. V2 learns one kind at the cost of the other.
   Read the checks in `league.json`, and decide whether to change the share of closed games (`sheets`) or the floor (`gate.slice_floor`), or to take the best iteration as it is.
   Starting the same run again only gives it one more check.
@@ -353,6 +358,8 @@ small training run and a benchmark against a stand-in V2.
 | `benchmark.opponent`, `benchmark.teams` | `md-v2`, `pack:data/packs/md-v2/pack.json.gz` (the opponent's own teams) |
 | `benchmark.opponent_weights_sha256` | `null`; step 2's `--pin-opponent` fills it |
 | `benchmark.sheets` | `open`, `closed` or `mixed` |
+| `benchmark.gate_pairs` | pairs that every self-test also plays against the opponent, for the record only. Its file is looked for in `runs/<opponent>`. `0` or left out: none |
+| `gate.plateau` | misses in a row that stop the run. Left out: 12 |
 | `start_from` | `null` for random weights, or V2's best iteration's file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
