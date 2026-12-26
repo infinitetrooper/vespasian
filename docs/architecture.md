@@ -159,7 +159,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Value** (win chance): one number between 0 and 1 for the position. There is no separate win chance per option in the first run **[C8]**.
 - **Opponent-action prediction [C9]:** the model also predicts the opponent's joint action each turn and is graded against what the opponent actually did. It is extra training signal only: small weight, never used to pick moves, not shown on the test page. There are no other side tasks.
 - Description vectors are squeezed by a small learned layer inside the model **[C5]**.
-- No look-ahead: every action comes straight from one forward pass of the model, in training, in gate and yardstick games and on the test page. No search is built, and the build checks this.
+- Look-ahead is a setting. Depth 0 is the default for training, gates, yardsticks, rating and the benchmark, and at depth 0 every action comes straight from one forward pass and no battle is copied or stepped, checked as before. Depth 1 to 3 is the look-ahead of [think-ahead-plan.md](think-ahead-plan.md), for the bot, for comparison matches and as advice in training. *(Amended 2026-12-24; before: no look-ahead at all.)*
 
 ### 7. Batched inference
 - One Python process answers move requests from all running games in batches, so one model call serves many games at once.
@@ -252,7 +252,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
 | 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
 | 12 | League + two-part gate + yardsticks + rating | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers that keep moving. |
 | 13 | Adaptive learning rate and rollback | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
-| 14 | No look-ahead at decision time | Instant answers. DeepNash also played without search. |
+| 14 | Look-ahead at decision time is a setting, off by default *(amended 2026-12-24; before: none)* | Off: instant answers; DeepNash also played without search. On (1 to 3 turns): a small test model scored 72% against itself; V1 and V2 are to be measured ([look-ahead.md](look-ahead.md)). |
 
 ## Throughput budget
 

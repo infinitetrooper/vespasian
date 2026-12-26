@@ -11,7 +11,8 @@
 //                 'believed' (engine/src/bot/pipeline.js with the likeliest sets filled in; needs sets)
 //       buckets_sha256, sets_sha256 (optional): the file must have this sha256
 //     defaultProfile: for the players a game names none for; the only profile when there is one
-//   .forGame({players, inputs, rules}) -> {tables: {p1, p2}, viewers, believed: {p1, p2}}
+//   .forGame({players, inputs, rules}) -> {of: {p1, p2}, tables: {p1, p2}, viewers, believed: {p1, p2}}
+//     of        each player's profile {name, closed, table, odds}, or null
 //     tables    each player's view of the spread odds
 //     viewers   the 'py' players who take training's path (FactSession.startGame's options are these two)
 //     believed  the profile of each 'py' player who takes the bot's path, or null
@@ -76,7 +77,7 @@ class Profiles {
 			of[s] = name ? this.byName[name] : null;
 			if (players[s] === 'py' && rules === 'closed' && of[s].closed === 'believed') believed[s] = of[s];
 		}
-		return {tables: {p1: (of.p1 || of.p2 || this).table, p2: (of.p2 || of.p1 || this).table}, believed,
+		return {of, tables: {p1: (of.p1 || of.p2 || this).table, p2: (of.p2 || of.p1 || this).table}, believed,
 			viewers: SIDES.filter(s => players[s] === 'py' && !believed[s])};
 	}
 }

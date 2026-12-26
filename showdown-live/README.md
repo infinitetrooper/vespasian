@@ -29,7 +29,8 @@ be legal in best of one and best of three.
 3. It starts the Node client and gives it the password on standard input. The client sends it once, to Showdown's login
    server, which answers with a signed text that logs the bot in.
 4. The client searches for a rated game and listens for challenges, one game at a time (`src/ladder.js`).
-5. For each turn it rebuilds the model's inputs from Showdown's messages, asks the model, and sends the choice.
+5. For each turn it rebuilds the model's inputs from Showdown's messages, asks the model, and sends the choice (with a
+   look-ahead it first plays the best choices out, `src/look_ahead.js`).
 6. When the connection is lost, the client ends. `start` waits, checks the server again and starts a new client, which takes
    up the open game. A connection can die without being closed (Wi-Fi gone, a Mac that slept): after 60 seconds without a word
    the client asks the server for its own user details, and 30 seconds later without an answer it is lost. In a game that is
@@ -37,6 +38,18 @@ be legal in best of one and best of three.
 7. With `latest`, `start` looks for a newer promoted version after each game, and every 30 seconds while none is open. For one, the client
    ends between games as in step 6, and the next one plays with the new version. An open game always keeps its version.
 8. `stop.command`, the first Ctrl-C, or closing the terminal finishes the open game and stops. A second Ctrl-C leaves at once.
+
+## Looking ahead
+
+`start --look-ahead 2` plays each good choice out two turns deep before choosing (1 to 3; `off` for none). Settings go in the same
+way: `--look-ahead depth=2,worlds=2,budget_ms=3000`; the names are those of `look_ahead.play` in
+[docs/think-ahead-plan.md](../docs/think-ahead-plan.md), section 4.1. Without the flag the bot does what the model's own settings
+say, and nothing for a model that says nothing.
+
+A move is sent within `budget_ms` (5000 when it is not given), counted from the server's request. When the time is short, or the
+position is one the simulation does not support, the bot plays the move it had without looking ahead. The win chance it says and
+saves is always the model's own, from before looking ahead. Each turn's table is in the game's `odds.jsonl`. With closed team
+sheets only a model that plays them by guesses can look ahead.
 
 Chat, names and private messages come from strangers. What they write is never sent back or run: the client builds every
 command itself, from checked room ids and plain user ids, and reads the server's sentences only where the server writes them.

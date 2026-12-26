@@ -35,7 +35,8 @@ batch's moves, over its decisions, all of which are non-forced: 2.7b), train_ent
 (minibatches with NaN or infinity: 2.7a), skipped, the losses, pred_acc (pass 1 only: each minibatch scored
 by weights that haven't trained on it yet), pred_acc_train (both passes), grad_share (every 100 updates,
 counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, lr (this update's learning rate),
-lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version.
+lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version. An update
+with look-ahead targets adds la_*: ppo.PPOTrainer.update's "la" (docs/think-ahead-plan.md 3.7; spec["advice_weight"]).
 
 Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
 Additions that change nothing for a run that does not use them:
@@ -84,6 +85,8 @@ from pathlib import Path
 
 import numpy as np
 import torch
+
+from vespasian.model5.layout import LA_WIDTH
 
 GRAD_SHARE_EVERY = 100   # thresholds2 "2.9d" every_updates
 HEALTH_SKIP_S = 30 * 60  # health watch: stop after this much training time in a row of skipped updates
@@ -264,27 +267,42 @@ def rollout5_from_samples(samples):
     return _rollout5(collate5(arrays, opp=opp), [s[2:] for s in samples])
 
 
+def advice_tensors(targets):
+    """Per row a look-ahead's target (option indices, probabilities) or None -> (Long[B, LA_WIDTH], -1 past the last option,
+    Float[B, LA_WIDTH]): Rollout.la."""
+    idx, p = np.full((len(targets), LA_WIDTH), -1, dtype=np.int64), np.zeros((len(targets), LA_WIDTH), dtype=np.float32)
+    for i, t in enumerate(targets):
+        if t is not None:
+            idx[i, :len(t[0])], p[i, :len(t[1])] = t
+    return torch.from_numpy(idx), torch.from_numpy(p)
+
+
 def _rollout5(batch, nums):
-    """A Batch5 and its rows' (action, logp, value, adv, ret, opp_label, entropy) -> (Rollout, mean entropy)."""
+    """A Batch5 and its rows' (action, logp, value, adv, ret, opp_label, entropy, and a look-ahead's target or None when
+    the sample has that place) -> (Rollout, mean entropy)."""
     from vespasian.train.ppo import Rollout
+    targets = [x[7] if len(x) > 7 else None for x in nums]
     col = list(zip(*nums))
     ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
                  old_logp=torch.tensor(col[1], dtype=torch.float32),
                  old_value=torch.tensor(col[2], dtype=torch.float32),
                  advantages=torch.tensor(col[3], dtype=torch.float32),
                  returns=torch.tensor(col[4], dtype=torch.float32),
-                 opp_label=torch.tensor(col[5], dtype=torch.long))
+                 opp_label=torch.tensor(col[5], dtype=torch.long),
+                 la=advice_tensors(targets) if any(t is not None for t in targets) else None)
     return ro, float(np.mean(col[6]))
 
 
 def raw_samples5(payload) -> list:
-    """One pack5 record -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy), ...] without decoding
-    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays)."""
+    """One pack5 record -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy, target), ...] without decoding
+    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays). target: a
+    look-ahead's (option indices, probabilities) or None."""
     from vespasian.model5.pack import unpack5_raw
     blocks, ns, opp, nums = unpack5_raw(payload)
+    la = nums.get("la", {})
     return [(blocks[i], ns[i], opp[i], int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
-             float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]))
-            for i in range(len(blocks))]
+             float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]),
+             la.get(i)) for i in range(len(blocks))]
 
 
 # Switch (default on; decisions.md "Learner speed work"): the batch is made from the wire blocks in one pass
@@ -393,6 +411,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             Trainer = PPOTrainer
         trainer = Trainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
                           compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
+        trainer.advice_weight = float(spec.get("advice_weight", trainer.advice_weight))
         if kind == "full5":
             unpack = raw_samples5
         else:
@@ -466,6 +485,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "lr": st["lr"],
                    "lr_next": st["lr_next"], "lr_change": st["lr_change"], "update_s": round(dt, 4),
                    "version": ctl["version"].value}
+            if "la" in st:                 # the update had rows with a look-ahead's target
+                row.update({f"la_{k}": v for k, v in st["la"].items()})
             mfh.write(json.dumps(_finite_json(row)) + "\n")
             mfh.flush()
             update += 1

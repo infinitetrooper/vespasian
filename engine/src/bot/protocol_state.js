@@ -1120,6 +1120,10 @@ class ProtocolState {
 
 	/** Champions clearVolatile. */
 	_clearVolatile(m) {
+		if (m.volatiles.has('commanded')) { // a Dondozo falls or leaves: the Tatsugiri comes out of it, and no line says so
+			const at = this.sides[this._sideOf(m)];
+			if (at) for (const o of at.mons.values()) o.volatiles.delete('commanding');
+		}
 		this._letGo(m);
 		m.boosts = zeroBoosts();
 		m.lostItem = false;
@@ -1302,6 +1306,7 @@ class ProtocolState {
 			sd.active[id.pos] = null;
 			sd.fallenAs = {k: m.k, m, pos: id.pos};
 		}
+		if (this.afterUpkeep) this._checkFainted(); // (Perish Song: a line after the turn's end, and maybe no request to me before the next)
 	}
 
 	// HP and status ---------------------------------------------------------------------------
@@ -1523,7 +1528,9 @@ class ProtocolState {
 		m.itemKnown = true;
 		m.lostItem = false;
 		m.itemLine = true;
-		// setItem runs the new item's Start: a Metronome item adds its volatile (kept as it is when already there)
+		// setItem runs the new item's Start: a Choice item forgets the move that another Choice item locked in;
+		// a Metronome item adds its volatile (kept as it is when already there)
+		if (CHOICE.has(m.item)) m.volatiles.delete('choicelock');
 		if (m.item === 'metronome' && m.onField && !m.volatiles.has('metronome')) {
 			m.volatiles.set('metronome', {id: 'metronome', layers: null, stat: '', move: '', count: 0, multiplier: null});
 		}
@@ -1863,7 +1870,10 @@ class ProtocolState {
 			for (const v of PROTECT_SIDE) this.sides[parseIdent(p[2]).side].conditions.delete(v);
 			return;
 		}
-		if (id === 'commander') m.volatiles.set('commanding', vol('commanding'));
+		if (id === 'commander') { // the Dondozo it went into is marked too, for as long as that one stays
+			m.volatiles.set('commanding', vol('commanding'));
+			if (other) other.volatiles.set('commanded', vol('commanded'));
+		}
 	}
 
 	_x_prepare(p) {

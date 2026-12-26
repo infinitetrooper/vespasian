@@ -45,6 +45,9 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--chat-win-chance", action="store_true", help="say 'I think I win X%%' (off by default)")
     st.add_argument("--top", action="store_true",
                     help="play the favourite move instead of drawing from the trimmed distribution")
+    st.add_argument("--look-ahead", default=None, metavar="DEPTH|KEY=VALUE,...|off",
+                    help="play a few turns of each choice out before choosing: a depth from 1 to 3, or settings such as "
+                         "depth=2,worlds=2,budget_ms=5000 (default: what the model's own settings say, else off)")
     st.add_argument("--seed", type=int, default=0)
     st.add_argument("--calc-mode", default="production", choices=("production", "verify"))
     st.add_argument("--stop-grace-s", type=float, default=None,
@@ -137,11 +140,16 @@ def cmd_start(a) -> int:
         run.check_team(team)
         follow = models.Follow(folder, release, _say) if version == "latest" and not a.model_file else None
         model, label, sha = follow.first() if follow else run.load_model(version, a.model_file, folder, a.seed, release)
+        look = None
+        if a.look_ahead is not None or getattr(model, "look_ahead", None):
+            from showdown_live import look_ahead
+
+            look = look_ahead.settings(a.look_ahead, getattr(model, "look_ahead", None), model)
         code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
                        label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
                        max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
                        mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
-                       quiet_s=a.quiet_s, log=_say, follow=follow)
+                       quiet_s=a.quiet_s, look_ahead=look, log=_say, follow=follow)
     except Refused as e:
         _say(f"refused: {e}", err=True)
         return 2

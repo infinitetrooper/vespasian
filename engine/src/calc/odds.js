@@ -30,6 +30,8 @@
 //       the calculator holds, the same for every view, so going from one view to another loads nothing. Names of the
 //       same file have the same view, and a single file is the plain table
 //   attach(calc, table = loadTable()) -> calc        loads the table into the calculator unless it holds it already
+//   identity(table) -> what names the table the calculator holds for it: the same for every view of a combined table and for
+//       every reading of one file
 //   holder(calc) -> the key for what a calculator holds: handles of one add-on share one table
 //   memberStatsFlat(calc, row, species) -> the same members as calc.narrowOrderPacked takes them
 //   memberStats(calc, row, species) -> calc.bucketMemberStats(row, species), read once per calculator handle (fixed
@@ -98,6 +100,7 @@ function loadTables(profiles) {
 			const parts = [...files].map(([at, name]) => ({at, prefix: `${name}/`, table: loadTable(at)}));
 			const shared = {stats_table_sha256: `views:${sha256(JSON.stringify(parts.map(p => [p.prefix, p.table.id])))}`, rows: {}};
 			// (a getter: only the calculator reads the text, once, and it is as long as the files together)
+			own(shared, 'id', shared.stats_table_sha256);
 			Object.defineProperty(shared, 'text', {get: () => JSON.stringify(shared), enumerable: false});
 			for (const {at, prefix, table} of parts) {
 				const rows = {};
@@ -119,12 +122,18 @@ function holder(calc) {
 	return addons.get(calc.addonPath);
 }
 
+/** By content: two readings of one file, or two sets of views of the same files, are one table to the calculator. */
+function identity(table) {
+	const held = table.shared || table;
+	return held.id || held;
+}
+
 const attached = new WeakMap();
 function attach(calc, table = loadTable()) {
 	const key = holder(calc), held = table.shared || table;
-	if (attached.get(key) !== held) {
+	if (attached.get(key) !== identity(held)) {
 		calc.loadBuckets(held.text);
-		attached.set(key, held);
+		attached.set(key, identity(held));
 		memberTables.delete(key); // the rows' members were the other table's
 	}
 	return calc;
@@ -397,5 +406,5 @@ function speedOdds(speedSource, input, {mine, theirs, row, remaining = null, tab
 	};
 }
 
-module.exports = {TABLE_PATH, loadTable, loadTables, attach, holder, rowOf, prior, weightsOf, probability, koStatements, rangeSays, pairOdds,
+module.exports = {TABLE_PATH, loadTable, loadTables, attach, identity, holder, rowOf, prior, weightsOf, probability, koStatements, rangeSays, pairOdds,
 	speedOdds, shown, band, fsum, slotMonOf, sideIdx, memberStats, memberStatsFlat, findHidden, CAUSE_BOTH_HIDDEN};

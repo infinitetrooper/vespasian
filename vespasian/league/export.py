@@ -14,7 +14,7 @@ run's fingerprint), in the published format: 8 bytes, the header's length (littl
 every tensor's bytes, one after the other. __metadata__ holds "format" (FORMAT) and "meta", the stored version's
 metadata as JSON (versions.META_FIELDS and the rest, unchanged) and, when the model's settings are known, two more:
 "input_profile" (models.profile: its name, its spread odds and set odds files with their sha256, how it plays closed
-sheets) and "settings_sha256". An iteration's file also holds its "name", such as "I8" (names.py). The settings are
+sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. An iteration's file also holds its "name", such as "I8" (names.py). The settings are
 those of --settings, else the settings.json of the run folder that the version lies in. A file without the two is
 V1's, which was made before them, if it carries V1's own schema stamp (V1_STAMP, all of it and not only its number);
 any other is refused.
@@ -164,6 +164,8 @@ def export_version(version_path, dest, settings: dict | None = None) -> dict:
                                  f"{settings['name']} say schema version {settings['inputs']['schema_version']}")
         meta = {**meta, "input_profile": checked_profile(model_settings.profile(settings)),
                 "settings_sha256": model_settings.settings_sha256(settings)}
+        if "look_ahead" in settings:
+            meta["look_ahead"] = settings["look_ahead"]
     name = names.of_file(version_path)
     if name and name.startswith(names.ITERATIONS.letter):
         meta = {**meta, "name": name}

@@ -70,7 +70,8 @@ def test_a_module_accepts_its_command(cmd, monkeypatch):
 
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parse)
     monkeypatch.setattr(sys, "argv", w[2:])
-    monkeypatch.delitem(sys.modules, w[2], raising=False)
+    if not hasattr(sys.modules.get(w[2]), "__path__"):                     # (a package would be imported a second time and stay)
+        monkeypatch.delitem(sys.modules, w[2], raising=False)
     with pytest.raises(Accepted):
         runpy.run_module(w[2], run_name="__main__", alter_sys=True)
 

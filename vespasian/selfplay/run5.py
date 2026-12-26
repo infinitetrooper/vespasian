@@ -553,6 +553,10 @@ class _Run5:
         self._threads = None
         self._metrics_seen = 0
         self.progress = None
+        self.advice = None      # look-ahead in training, for experiments: cfg5["look_ahead"], a settings.train() block;
+        if cfg5.get("look_ahead"):                          # the caller gives it to Train5(advice=R.advice)
+            from vespasian.lookahead.advice import Advice
+            self.advice = Advice(cfg5["look_ahead"], self.seed, log=self.d / "look-ahead.jsonl")
 
     # ---- life cycle
     def start(self) -> None:
@@ -593,7 +597,8 @@ class _Run5:
                 "trainer_seed": subseed(self.seed, "trainer"), "ppo": dataclasses.asdict(ppo), "batch_size": self.bs,
                 "device": self.device, "amp": self.P["amp"], "compile": self.P["compile"],
                 "weights_path": str(self.wpath), "metrics_path": str(self.d / "metrics.jsonl"), "threads": 2,
-                "health_skip_s": self.P["health_skip_s"]}
+                "health_skip_s": self.P["health_skip_s"],
+                **({"advice_weight": self.advice.cfg["weight"]} if self.advice else {})}
         self.learner = LearnerProc(spec, self.ring, self.ctx)
         self.enc = Frames5()
         self.actor = Actor(self.enc, self.device, self.seed)
