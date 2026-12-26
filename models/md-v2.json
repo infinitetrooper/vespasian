@@ -83,7 +83,7 @@
   },
   "benchmark": {
     "opponent": "md-v1",
-    "opponent_weights_sha256": null,
+    "opponent_weights_sha256": "5ba0f8209bfc622dc8efbbb73d2ffeaaef9d205fc7914340d76d20702fa3a3b5",
     "pairs": 500,
     "min_rate": 0.55,
     "teams": "full",
@@ -92,7 +92,7 @@
   },
   "builder": {
     "judge": "md-v1",
-    "judge_weights_sha256": null,
+    "judge_weights_sha256": "5ba0f8209bfc622dc8efbbb73d2ffeaaef9d205fc7914340d76d20702fa3a3b5",
     "judge_pool": "default",
     "judge_sheets": "open",
     "uncounted": true,
