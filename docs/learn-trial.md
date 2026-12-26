@@ -49,6 +49,8 @@ If you ask for many more games, you can also see `MORE, UNDER 53%`. That is a re
 4. Start it: `tools/learn/mac-trial.sh`
 5. Leave the Mac alone until it ends. Do not start a run or another trial meanwhile.
 
+The Showdown bot may play while the trial runs. The trial does not refuse it. Keep the bot on for every arm, or off for every arm, so all arms share the Mac in the same way. The `dec/s` column shows an arm that was slowed down more than the others.
+
 To stop it early, press Ctrl-C once and wait. It prints the table so far, and the command to go on later. That command looks like this:
 
 `tools/learn/mac-trial.sh --resume .cache/learn-trial/DATE-TIME`
