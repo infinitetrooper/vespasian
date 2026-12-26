@@ -69,10 +69,13 @@ def showdown(games_dir, weights_sha256: str, look_ahead: bool = False) -> dict:
                            + (", with look-ahead" if look_ahead else ""))
     rows = [json.loads(x) for x in (Path(games_dir) / "ladder.jsonl").read_text().splitlines() if x.strip()]
     say = lambda g: f"{g['won']:,} won, {g['lost']:,} lost" + (f", {g['tied']:,} drawn" if g["tied"] else "")
+    best = max((x for x in rows if not x["set"] and mine(x) and x["rating_after"] is not None), key=lambda x: x["rating_after"])
     total = {k: sum(s[kind][k] for kind in kinds) for k in ("games", "won", "lost", "tied")}
     out = {"RATING": s["last_rating"], "ALL": f"{total['games']:,}: {say(total)}",
-           "PEAK": max(x["rating_after"] for x in rows if not x["set"] and mine(x) and x["rating_after"] is not None)}
+           "PEAK": best["rating_after"]}
     out |= {k.upper(): say(s[k]) for k in kinds}
+    if look_ahead:
+        out["PEAK_SHEETS"] = best["sheets"]         # look-ahead works with open sheets only, so the page says which it was
     return {("LOOKAHEAD_" if look_ahead else "SHOWDOWN_") + k: v for k, v in out.items()}
 
 
