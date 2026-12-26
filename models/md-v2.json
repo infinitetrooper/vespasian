@@ -93,6 +93,7 @@
     "judge_weights_sha256": null,
     "judge_pool": "default",
     "judge_sheets": "open",
+    "uncounted": true,
     "seed": 1,
     "generations": 40,
     "niche_keep": 8,

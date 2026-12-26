@@ -57,6 +57,7 @@ def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = No
     m = mons[slot]
     own = universe.species[m["species"]]
     held = {x["item"] for i, x in enumerate(mons) if i != slot}
+    room = universe.stones(held) < universe.max_stones
     if op == "stats":
         if rng.random() < NATURE_SHARE:
             m["nature"] = _other(rng, universe.natures, m["nature"])
@@ -72,7 +73,7 @@ def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = No
         if free:
             m["moves"][rng.randrange(len(m["moves"]))] = rng.choice(free)
     elif op == "item":
-        m["item"] = _other(rng, [i for i in (*universe.items, *own["stones"]) if i not in held], m["item"])
+        m["item"] = _other(rng, [i for i in (*universe.items_for(m["species"]), *(own["stones"] if room else ())) if i not in held], m["item"])
     elif op == "ability":
         m["ability"] = _other(rng, own["abilities"], m["ability"])
     elif op == "species":
@@ -80,8 +81,8 @@ def mutate(team: dict, universe, rng, donors: list[dict], *, op: str | None = No
         species = _other(rng, [i for i in universe.ids(pool) if universe.species[i]["base"] not in bases], m["species"])
         mons[slot] = random_mon(universe, rng, species, held)
     elif op == "import":
-        if new["item"] in held:
-            new["item"] = rng.choice([i for i in universe.items if i not in held])
+        if new["item"] in held or (universe.stones([new["item"]]) and not room):
+            new["item"] = rng.choice([i for i in universe.items_for(new["species"]) if i not in held])
         mons[slot] = new
     else:
         raise ValueError(f"unknown operator {op!r}")
@@ -96,8 +97,12 @@ def graft(team: dict, mon: dict, universe, rng) -> tuple[dict, dict]:
     held = {m["item"] for i, m in enumerate(mons) if i != slot} | {mon["item"]}
     for i in clash:             # the newcomer keeps its item, so the teammate takes another one
         if i != slot:
-            mons[i]["item"] = rng.choice([x for x in universe.items if x not in held])
+            mons[i]["item"] = rng.choice([x for x in universe.items_for(mons[i]["species"]) if x not in held])
     mons[slot] = {**mon}
+    while universe.stones(m["item"] for m in mons) > universe.max_stones and universe.stones([mon["item"]]):
+        held = {m["item"] for m in mons}
+        other = rng.choice([m for i, m in enumerate(mons) if i != slot and universe.stones([m["item"]])])
+        other["item"] = rng.choice([x for x in universe.items_for(other["species"]) if x not in held])
     return canonical({"mons": mons}), {"op": "graft", "slot": slot}
 
 

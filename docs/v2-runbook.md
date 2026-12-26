@@ -90,6 +90,8 @@ about 15,600 real games and prints a verdict for two groups. Only `random` count
 **The settings file decides, not the command line.** `search` and `pack` read the `builder` part of `models/md-v2.json`, and a pack made with other values is
 refused in step 6. So a change goes into that file, before step 4:
 
+- Leave `"uncounted": true` as it is. The team builder normally leaves out what V1's calculator can't work out, which is 187 of the 289 Pokémon. V2 trains on all 289, so
+  that filter is off for it (the user's decision of 2026-12-26). V1 then rates teams with those Pokémon partly blind.
 - The report advises `--shuffles` with a number: add `"shuffles": NUMBER` to `builder`.
 - FAIL: add `"matchups": "games"`, and set `niche_keep` 4, `niche_children` 4, `niche_screen` 0, `niche_pass` 0, `pack.top` 150 and `pack.coverage` 4. Real games are far
   slower than guesses, so this search is smaller: about 30,000 games in each generation. Divide that by the games a second of the first command before you start.

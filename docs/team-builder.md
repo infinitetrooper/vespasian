@@ -4,7 +4,7 @@
 
 The team builder makes Regulation M-D teams. It is code, not a trained model. The player model is the judge.
 
-1. It makes random legal teams from every legal Pokémon, item, ability, and move.
+1. It makes random legal teams from every legal Pokémon, item, ability, and move that the judge can fully account for (see below).
 2. It asks the judge how likely each team is to beat other teams. This uses the team preview only, so no game is played.
 3. It gives every team an Elo rating.
 4. It keeps the best teams, makes small changes to them, and repeats.
@@ -13,6 +13,25 @@ The team builder makes Regulation M-D teams. It is code, not a trained model. Th
 7. It writes a report and the 100 teams in Showdown's export format.
 
 Teams that differ only in stat points or nature count as one team. Only the best of them stays.
+
+## What is left out, and why
+
+The judge reads a list of damage facts that a calculator works out. Some things leave holes in that list just by being on a team. The judge then plays partly blind, and the search finds that blind spot instead of a good team. V8's first search did exactly that: all of its top 100 teams had Zoroark-Hisui and Pidgeot.
+
+So the builder never uses these:
+
+| Kind | Left out |
+|---|---|
+| Pokémon | Every one with no row in the usage statistics (186 of 289 today), and Aegislash |
+| Abilities | Illusion, Stance Change, Cloud Nine, Opportunist, and Trace |
+| Items | Focus Band, Metronome, Mirror Herb, and Alakazite (Mega Alakazam has Trace) |
+| Moves | Crush Grip, Dragon Energy, Electro Ball, Endeavor, Eruption, Fickle Beam, Final Gambit, Fissure, Flail, Guard Split, Guillotine, Gyro Ball, Hard Press, Horn Drill, Power Split, Reflect Type, Reversal, Round, Sheer Cold, Shell Side Arm, Speed Swap, Super Fang, and Water Spout |
+
+The Pokémon come back by themselves when `data/stats-table.json.gz` has a row for them. A team also holds at most two Mega Stones, and Leek and Light Ball go only to Pokémon they work for.
+
+The rest is `LEFT_OUT` in `vespasian/teambuilder/universe.py`, and a test checks the part that matters from the first turn on against the calculator, one legal thing at a time. `--uncounted` on `screen`, `search`, and `all` turns the rule off.
+
+Rare moments inside a game can still leave a fact out, in under 1% of cases.
 
 ## Before you start
 
@@ -91,6 +110,30 @@ The `games` command does not play its games again. It only uses the new verdict.
 - `runs/teambuilder/v1/report.md` is the report. Read "Verdicts first" before anything else.
 - `runs/teambuilder/v1/teams/` holds one file for each team, and `all-teams.txt` with all of them.
 - Paste one team into the teambuilder of your local Showdown. It should be valid for `[Gen 9 Champions] VGC 2026 Reg M-D`.
+
+## Going wide
+
+To look at millions of teams, screen first, then run a few separate searches from different parts of the screen, and one more from their survivors:
+
+```
+python -m vespasian.teambuilder screen --judge V1.pt --run runs/teambuilder/screen
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/a --seed 1 --start runs/teambuilder/screen/top.jsonl --part 0/2 \
+    --survivors 800 --children 1200 --trialled 8000 --per-six 20
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/b --seed 2 --start runs/teambuilder/screen/top.jsonl --part 1/2 \
+    --survivors 800 --children 1200 --trialled 8000 --per-six 20
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/final --seed 3 --start runs/teambuilder/a,runs/teambuilder/b
+```
+
+Then improve the best teams with real games. This helped V8's teams more than anything before it. It took about an hour in the cloud:
+
+```
+python -m vespasian.teambuilder finalists --run runs/teambuilder/final
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/real --seed 4 --matchups games \
+    --start runs/teambuilder/final/final/top.jsonl --survivors 80 --children 80 --trialled 240 --trial 4 --immigrants 0 \
+    --opponents 10 --per-six 8 --generations 12
+```
+
+Then `finalists`, `games`, `tournament` and `report` on the last run as above. If separate searches end at the same teams, that is a good sign. `--slow` judges every matchup from scratch.
 
 ## If it stops
 

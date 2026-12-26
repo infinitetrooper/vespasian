@@ -183,8 +183,9 @@ SPEC = _object({
                                    "sheets": _one_of("open", "closed", "mixed")})),
     "builder": _or_null(_object({
         "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
-        "judge_sheets": _one_of("open", "closed"), "seed": _whole(0), "generations": _whole(1), "niche_keep": _whole(0),
-        "niche_children": _whole(0), "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
+        "judge_sheets": _one_of("open", "closed"), "uncounted": _one_of(True, False), "seed": _whole(0),
+        "generations": _whole(1), "niche_keep": _whole(0), "niche_children": _whole(0),
+        "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
         "pack": _object({"top": _whole(1), "coverage": _whole(1), "mutants": _whole(0), "legal": _whole(0),
                          "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
         {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),

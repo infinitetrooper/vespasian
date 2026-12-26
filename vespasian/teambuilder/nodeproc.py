@@ -7,6 +7,8 @@
             at team preview; pairs are (packed A, packed B, shuffle seed or None). A generator, so the reader can work
             while the processes do and the blocks of a million pairs are never in memory together. inputs: the judge's own
             (judge.inputs_of); None: V1's, open sheets
+        pool.first_views(pairs) -> yields lists of A's blocks only, for pairs of (packed A, packed B);
+            here a team may be any four to six sets, also with the same Pokemon twice
         pool.import_texts(texts) -> [{"ok", "packed", "problems", "team"}]
 
 Work is cut into chunks and shared out; results come back in the order asked. A failed request, or a process that
@@ -108,23 +110,38 @@ class NodePool:
         return self._results("validate", "teams", teams)
 
     def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0, inputs: dict | None = None):
+        for blocks in self._previews([{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed,
+                                     **({"inputs": inputs} if inputs else {})):
+            yield list(zip(blocks[0::2], blocks[1::2], strict=True))
+
+    def first_views(self, pairs: list[tuple[str, str]]):
+        return self._previews([{"a": a, "b": b, "shuffle": None} for a, b in pairs], sides=["p1"], repeats=True)
+
+    def _previews(self, pairs: list[dict], **more):
         waiting: deque = deque()
-        asked = self._requests("preview", "pairs", [{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed,
-                               **({"inputs": inputs} if inputs else {}))
-        for request in asked:
+        for request in self._requests("preview", "pairs", pairs, **more):
             waiting.append(self._threads.submit(self._ask, request))
             if len(waiting) >= AHEAD * len(self.processes):
                 yield self._blocks(*waiting.popleft().result())
         while waiting:
             yield self._blocks(*waiting.popleft().result())
 
+    def not_computed(self, pairs: list[tuple[str, str]]) -> list[int]:
+        """Per pair, how many values the calculator leaves out at team preview, both sides' views together."""
+        out: list[int] = []
+        asked = [{"a": a, "b": b, "shuffle": None} for a, b in pairs]
+        for header, _ in self._threads.map(self._ask, self._requests("preview", "pairs", asked, repeats=True, causes=True)):
+            n = header["not_computed"]
+            out += [x + y for x, y in zip(n[0::2], n[1::2], strict=True)]
+        return out
+
     @staticmethod
-    def _blocks(header: dict, raw: bytes) -> list[tuple[bytes, bytes]]:
+    def _blocks(header: dict, raw: bytes) -> list[bytes]:
         blocks, at = [], 0
         for size in header["blocks"]:
             blocks.append(raw[at:at + size])
             at += size
-        return list(zip(blocks[0::2], blocks[1::2], strict=True))
+        return blocks
 
     def export(self, packed: list[str]) -> list[str]:
         return self._results("export", "teams", packed)

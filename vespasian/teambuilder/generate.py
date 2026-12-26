@@ -44,7 +44,7 @@ def random_mon(universe, rng, species: str, held: set) -> dict:
     if s["stones"] and not has_stone and rng.random() < STONE_SHARE:
         item = rng.choice(s["stones"])
     else:
-        item = rng.choice([i for i in universe.items if i not in held])
+        item = rng.choice([i for i in universe.items_for(species) if i not in held])
     return {"species": species, "item": item, "ability": rng.choice(s["abilities"]),
             "moves": sorted(rng.sample(s["moves"], min(4, len(s["moves"])))),
             "nature": rng.choice(universe.natures), "sp": random_spread(universe, rng)}
@@ -70,8 +70,8 @@ def gather(mon: dict, sets: dict, universe, rng, pool: str = "all") -> dict:
         bases.add(universe.species[species]["base"])
         held = {m["item"] for m in mons}
         new = {**rng.choice(sets[species])} if sets.get(species) else random_mon(universe, rng, species, held)
-        if new["item"] in held:
-            new["item"] = rng.choice([i for i in universe.items if i not in held])
+        if new["item"] in held or (universe.stones([new["item"]]) and universe.stones(held) >= universe.max_stones):
+            new["item"] = rng.choice([i for i in universe.items_for(species) if i not in held])
         mons.append(new)
     return canonical({"mons": mons})
 

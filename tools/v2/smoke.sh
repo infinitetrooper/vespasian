@@ -50,7 +50,7 @@ step v1-standin "$PY" -m vespasian.v2.standin --out "$S/v1-standin.pt" --seed 2 
 
 # 3 to 5: teams, the pack, the odds
 step search "$PY" -m vespasian.teambuilder search --judge "$S/judge.pt" --judge-pool all --run "$S/tb" --generations 3 \
-	--survivors 60 --children 120 --immigrants 20 --niche-keep 3 --niche-children 4 --niche-screen 2 --niche-pass 1 --six-keep 4
+	--survivors 60 --children 120 --immigrants 20 --niche-keep 3 --niche-children 4 --niche-screen 2 --niche-pass 1 --six-keep 4 --uncounted
 # a stand-in judge rated these teams, so the pack can only be a test pack: the lower floors, and no real render takes it
 code=0
 "$PY" -m vespasian.teambuilder pack --run "$S/tb" --out "$S/not-a-pack" --top 60 --coverage 3 --mutants 300 --legal 200 \

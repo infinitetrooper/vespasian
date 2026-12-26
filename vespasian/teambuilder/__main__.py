@@ -1,6 +1,7 @@
 """python -m vespasian.teambuilder <command> (docs/team-builder-plan.md, 3.6)
 
     universe   write the legal list (universe.json)
+    screen     a quick look at a million random teams and more -> DIR/top.jsonl, for search --start
     search     make, rate and improve teams -> DIR/gen-*
     finalists  the final round robin and the top teams -> DIR/final
     games      real games between the top teams -> DIR/games
@@ -27,8 +28,8 @@ from pathlib import Path
 from vespasian.teambuilder.team import LEVELS
 
 JUDGE_HELP = "a version file, golden, fresh:<seed> or synthetic:<seed>"
-SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles",
-                "niche_keep", "niche_children", "niche_screen", "niche_pass", "six_keep")
+SEARCH_SIZES = ("survivors", "children", "immigrants", "opponents", "refresh", "panel", "generations", "shuffles", "trialled",
+                "trial", "per_six", "niche_keep", "niche_children", "niche_screen", "niche_pass", "six_keep")
 PACK_SIZES = ("top", "coverage", "mutants", "legal", "heldout_share", "form_cap")
 PACK_DEFAULTS = {"mutants": 16000, "legal": 8000, "heldout_share": 0.1}        # top and coverage: what the search kept
 
@@ -36,7 +37,10 @@ SIZE_HELP = {"niche_keep": "each form's best teams that stay beside the global b
              "niche_children": "children a generation for each form, made from those teams (default 0)",
              "niche_screen": "opponents a form's children meet before the best are chosen (default 0: no choice)",
              "niche_pass": "how many of a form's children are rated after that",
+             "per_six": "the same as --six-keep",
              "six_keep": "at most this many of the global best with the same six Pokemon (default 0: no limit)"}
+
+SCREEN_SIZES = ("teams", "guessed", "guess_ratio", "batch", "bank", "panel_from", "panel")
 
 
 def ids(text: str) -> list[str]:
@@ -59,15 +63,20 @@ def search_options(p) -> None:
                    help="rate teams by the preview estimate, or by real games when that fails its calibration")
     p.add_argument("--dedup", choices=LEVELS, default=None, help="what counts as the same team (default stats)")
     p.add_argument("--pool", choices=("all", "judge"), default=None, help="which Pokemon to use (default all)")
+    p.add_argument("--uncounted", action="store_true",
+                   help="also use what the builder avoids, such as Illusion (see the guide)")
     p.add_argument("--judge-pool", default=None, help="which Pokemon the judge trained on: default, all or a file")
     for name in SEARCH_SIZES:
         p.add_argument(f"--{name.replace('_', '-')}", type=int, default=None, help=SIZE_HELP.get(name))
+    p.add_argument("--start", type=ids, default=None, help="start from these files of teams or run folders, comma-separated")
+    p.add_argument("--part", default="0/1", help="with --start: k/n takes every n-th team from the k-th on")
+    p.add_argument("--slow", action="store_true", help="judge every matchup from scratch, without fast.py")
 
 
 def finalist_options(p, shuffles: str) -> None:
     p.add_argument("--finalists", type=int, default=None, help="default 300, or 150 with --matchups games")
     p.add_argument("--top", type=int, default=100)
-    p.add_argument(shuffles, dest="final_shuffles", type=int, default=4)
+    p.add_argument(shuffles, dest="final_shuffles", type=int, default=1)
 
 
 def game_options(p) -> None:
@@ -94,6 +103,16 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--run", required=True, help="the run's folder")
         return p
 
+    s = of_run("screen", "a quick look at very many random teams")
+    s.add_argument("--judge", required=True, help=JUDGE_HELP)
+    s.add_argument("--seed", type=int, default=1)
+    s.add_argument("--resume", action="store_true", help="go on from the last finished batch")
+    s.add_argument("--pool", choices=("all", "judge"), default="all", help="which Pokemon to use (default all)")
+    s.add_argument("--uncounted", action="store_true",
+                   help="also use what the builder avoids, such as Illusion (see the guide)")
+    for name in SCREEN_SIZES:
+        s.add_argument(f"--{name.replace('_', '-')}", type=int, default=None)
+    s.set_defaults(settings=None, judge_settings=None, judge_sheets=None)          # its judge reads V1's inputs
     search_options(of_run("search", "make, rate and improve teams"))
     f = of_run("finalists", "the final round robin and the top teams")
     finalist_options(f, "--shuffles")
@@ -149,6 +168,7 @@ def tools(spec: str, settings, stage: str = "search", judge=None):
     import tempfile
 
     from vespasian.teambuilder import universe as un
+    from vespasian.teambuilder.fast import FastPreview
     from vespasian.teambuilder.generate import accept_all
     from vespasian.teambuilder.judge import load_judge, synthetic_universe
     from vespasian.teambuilder.matchups import GameMatchups, PreviewMatchups, SyntheticMatchups
@@ -161,10 +181,12 @@ def tools(spec: str, settings, stage: str = "search", judge=None):
         return
     judge = judge or load_judge(spec)
     with tempfile.TemporaryDirectory() as d:
-        universe = un.load(un.build(Path(d) / "universe.json"), settings.judge_pool)
+        universe = un.load(un.build(Path(d) / "universe.json"), settings.judge_pool, counted=not settings.uncounted)
     with NodePool() as pool:
         yield universe, (GameMatchups(judge, games_per_pair=settings.games_per_pair, stage=stage)
-                         if settings.matchups == "games" else PreviewMatchups(judge, pool, shuffles=settings.shuffles)
+                         if settings.matchups == "games" else FastPreview(judge, pool, exact=stage == "final")
+                         if settings.fast and settings.shuffles == 1 else
+                         PreviewMatchups(judge, pool, shuffles=settings.shuffles)
                          ), pool.validate, pool
 
 
@@ -223,19 +245,32 @@ def builder_of(file) -> dict:
     return block
 
 
+def run_screen(a) -> None:
+    from vespasian.teambuilder.evolve import Settings
+    from vespasian.teambuilder.screen import Sizes, screen
+    sizes = Sizes(**{k: getattr(a, k) for k in SCREEN_SIZES if getattr(a, k) is not None})
+    with tools(a.judge, Settings(pool=a.pool, fast=True, uncounted=a.uncounted), judge=asked_judge(a, {})) as (universe, provider, validate, _):
+        print(screen(a.run, universe, provider, validate, sizes, a.seed, pool=a.pool, resume=a.resume))
+
+
 def run_search(a) -> None:
     from vespasian import models
-    from vespasian.teambuilder.evolve import Settings, search
+    from vespasian.teambuilder.evolve import Settings, search, start_teams
+    k, n = map(int, a.part.split("/"))
+    start = None if a.start is None else start_teams(a.start, (k, n))
     builder = builder_of(a.settings)
-    flags = {k: getattr(a, k) for k in ("dedup", "pool", "judge_pool", *SEARCH_SIZES)}
-    if builder:
+    judge = asked_judge(a, builder)
+    flags = {k: getattr(a, k) for k in ("dedup", "pool", "judge_pool", *SEARCH_SIZES)} | {"uncounted": a.uncounted or None}
+    if builder:             # as the settings say, also whether the fast judge is used
         base = models.search_settings(builder, a.matchups)
         settings = type(base)(**{**vars(base), **{k: v for k, v in flags.items() if v is not None}})
     else:
-        settings = Settings.for_mode(a.matchups or "preview", **flags)
+        matchups = a.matchups or "preview"
+        fast = matchups == "preview" and not a.slow and getattr(judge, "inputs", None) is None      # fast.py knows V1's inputs only
+        settings = Settings.for_mode(matchups, **({"fast": True, "share": 24} if fast else {}), **flags)
     seed = a.seed if a.seed is not None else builder.get("seed", 1)
-    with tools(a.judge, settings, judge=asked_judge(a, builder)) as (universe, provider, validate, _):
-        search(a.run, universe, provider, settings, seed, validate, resume=a.resume)
+    with tools(a.judge, settings, judge=judge) as (universe, provider, validate, _):
+        search(a.run, universe, provider, settings, seed, validate, resume=a.resume, start=start)
 
 
 def run_finalists(a) -> None:
@@ -267,7 +302,7 @@ def run_calibrate(a) -> None:
     from vespasian.teambuilder.calibrate import calibrate
     from vespasian.teambuilder.evolve import Settings
     builder = builder_of(a.settings)
-    settings = Settings(judge_pool=a.judge_pool or builder.get("judge_pool", "default"))
+    settings = Settings(judge_pool=a.judge_pool or builder.get("judge_pool", "default"), uncounted=builder.get("uncounted", False))
     with tools(a.judge, settings, judge=asked_judge(a, builder)) as (universe, provider, validate, _):
         calibrate(provider.judge, provider, universe, validate, a.out, teams=a.teams, games=a.games, strata=a.strata,
                   finalists_of=a.finalists_of, seed=a.seed, shuffle_spread=a.shuffle_spread)
@@ -311,7 +346,7 @@ def run_pack(a) -> int:
     return 0
 
 
-STEPS = {"search": run_search, "finalists": run_finalists, "games": run_games, "tournament": run_tournament}
+STEPS = {"screen": run_screen, "search": run_search, "finalists": run_finalists, "games": run_games, "tournament": run_tournament}
 
 
 def run_step(name: str, a) -> None:
@@ -321,7 +356,7 @@ def run_step(name: str, a) -> None:
     STEPS[name](a)
     file = Path(a.run) / "timings.json"
     times = json.loads(file.read_text()) if file.exists() else {}
-    before = times.get(name, 0) if name == "search" and a.resume else 0
+    before = times.get(name, 0) if name in ("screen", "search") and a.resume else 0
     write(file, json.dumps({**times, name: round(before + time.monotonic() - t0, 1)}) + "\n")
 
 
@@ -340,7 +375,7 @@ def command(a) -> int:
     elif a.cmd == "report":
         run_report(a)
     elif a.cmd == "all":
-        for name in STEPS:
+        for name in ("search", "finalists", "games", "tournament"):
             run_step(name, a)
         run_report(a)
     elif a.cmd == "pack":
