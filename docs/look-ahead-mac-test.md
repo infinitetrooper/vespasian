@@ -10,16 +10,18 @@ What look-ahead is, and its settings: [look-ahead.md](look-ahead.md).
 
 ## Steps
 
-**1. Make a second folder.** V1 may go on training. Until the pull request is merged:
+**Not planned at the moment** (Akhil, 2026-12-26): look-ahead is used for playing only, and the [Showdown bot](look-ahead-bot.md) measures that, from the main folder. This test needs a second folder.
+
+**1. Make a second folder.** V1 may go on training.
 
 ```sh
 cd /Users/akhilvarma/Developer
-git clone --branch claude/project-thread-tisvbn https://github.com/infinitetrooper/vespasian.git vespasian-look
+git clone https://github.com/infinitetrooper/vespasian.git vespasian-look
 cd vespasian-look
 tools/look-ahead/mac-prepare.sh
 ```
 
-After the merge, leave out `--branch claude/project-thread-tisvbn`. The last line it prints is the command for step 3.
+The last line it prints is the command for step 3.
 
 **2. Stop V1**, in the main folder: `./stop.sh`
 

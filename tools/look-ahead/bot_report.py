@@ -1,6 +1,6 @@
 """Does look-ahead lift the bot's rating? Reads the bot's saved games and nothing else (docs/look-ahead-bot.md).
 
-    .venv/bin/python tools/look-ahead/bot_report.py [GAMES_FOLDER]     (default /Users/akhilvarma/Developer/vespasian/showdown-live/games)
+    .venv/bin/python tools/look-ahead/bot_report.py [GAMES_FOLDER]     (default: this folder's showdown-live/games)
 
 For every model that has rated best-of-one games with look-ahead, those games beside the same model's games without it.
 
@@ -17,7 +17,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-GAMES = Path("/Users/akhilvarma/Developer/vespasian/showdown-live/games")
+GAMES = Path(__file__).resolve().parents[2] / "showdown-live" / "games"
 SKIP, LEAST = 50, 200
 SWING, MEMORY = 59.0, 34.0
 UNFINISHED = ("stopped", "dropped", "unknown")
