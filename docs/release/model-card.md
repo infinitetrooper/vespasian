@@ -63,7 +63,7 @@ same account, so the rating did not start fresh.
 - **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before, while
   Regulation M-D allows 289. Teams often hold one it has never seen, and it plays those worse.
 - **It never trained with closed team sheets,** and does clearly worse against them.
-- It chooses from the current turn alone, and does not remember earlier games of a set. The bot can also play each good choice out one
+- By itself it does not look ahead, and it does not remember earlier games of a set. The bot can also play each good choice out one
   turn further before it picks (`--look-ahead`). Results with that will be added here once it has played a few hundred games.
 - Do not use it for advice during tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
