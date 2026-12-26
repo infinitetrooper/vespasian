@@ -57,7 +57,7 @@ Chat, names and private messages come from strangers. What they write is never s
 command itself, from checked room ids and plain user ids, and reads the server's sentences only where the server writes them.
 
 No Showdown server and no web page run on this computer with `start`. `play` runs the pinned Showdown server on 127.0.0.1
-(`showdown_live/local.py`), and Showdown's own page, opened from it, is what you play in.
+(`showdown_live/local.py`) and serves Showdown's own page from this computer (`src/play_page.js`).
 
 ## Files
 
@@ -69,7 +69,7 @@ No Showdown server and no web page run on this computer with `start`. `play` run
 | `games/` | Saved games, one folder each; `results.jsonl`, `ladder.jsonl` (rated games), `messages.jsonl` (everything the bot sent), `bot.log`, `session.lock` while it runs. Git ignores it. |
 | `showdown_live/` | The Python side |
 | `src/` | The Node side |
-| `livetest/` | What the tests and `play` run on: a local Showdown server, a login server for it and a scripted opponent |
+| `livetest/` | Test tools, never loaded by the product: a login server and a scripted opponent for a local Showdown server |
 | `tests/` | The tests. They connect to this computer only. |
 
 The part that turns Showdown's messages into the model's inputs is `engine/src/bot/`, because training's own checks use it too.

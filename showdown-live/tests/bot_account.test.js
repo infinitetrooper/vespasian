@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {LoginStub} = require('../livetest/loginstub');
-const {startServer} = require('../livetest/server');
+const {startServer} = require('../src/local_server');
 const {loadTeams, runStandin, runLadderStandin, randomBrain, standinPipelineFactory} = require('../livetest/standin');
 
 const TEAMS = loadTeams(path.join(__dirname, '../../engine/test/fixtures/bot-teams/legal.json'));

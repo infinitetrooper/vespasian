@@ -12,7 +12,7 @@ no bot account, no password, no team of their own. The bot that goes online on S
         terminal. The person plays in Showdown's own page, served from this computer (src/play_page.js) so that every
         browser lets it reach the server. Its scripts and pictures come from Showdown's site
 
-Games are saved in .cache/play/games. The server and the session are the ones the tests use (livetest/).
+Games are saved in .cache/play/games. The server and the session are local_session.py's.
 """
 from __future__ import annotations
 
@@ -125,7 +125,7 @@ Ctrl-C here stops it."""
 
 
 def play(model_file, *, team=None, browser: bool = True, seed: int = 0, log=print) -> int:
-    from livetest.session import BOT_NAME, LocalSession
+    from showdown_live.local_session import BOT_NAME, LocalSession
 
     def closed(*_):
         for x in signals:                   # `uv run` passes a Ctrl-C on, so it can come twice: once is enough

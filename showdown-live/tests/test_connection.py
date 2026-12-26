@@ -243,6 +243,7 @@ def test_the_product_never_loads_the_test_tools():
                 found.add((f.name, line.strip()))
     assert found == allowed
     r = subprocess.run([sys.executable, "-c", f"import sys; sys.path[:0] = [{str(LIVE)!r}, {str(LIVE.parent)!r}]\n"
-                        "import showdown_live.cli, showdown_live.run, showdown_live.brain, showdown_live.results\n"
+                        "import showdown_live.cli, showdown_live.run, showdown_live.brain, showdown_live.results, showdown_live.local, \\\n"
+                        " showdown_live.local_session\n"
                         "print([m for m in sys.modules if m.split('.')[0] == 'livetest'])"], capture_output=True, text=True)
     assert r.stdout.strip() == "[]", r.stderr

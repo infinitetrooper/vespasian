@@ -1,12 +1,12 @@
 'use strict';
-// node showdown-live/livetest/bot_server.js --runtime DIR [--settings FILE] [--port N]
+// node showdown-live/src/bot_server.js --runtime DIR [--settings FILE] [--port N]
 //     [--login-url URL --login-key-id N --login-key-file PEM]
 // Starts the pinned Showdown on 127.0.0.1 and prints one JSON line {"ready": true, "port", "pid", "runtime", "commit"}
 // when it accepts connections. Stops on SIGTERM / SIGINT.
 
 const fs = require('node:fs');
 const path = require('node:path');
-const server = require('./server');
+const server = require('./local_server');
 
 function arg(name, def = null) {
 	const i = process.argv.indexOf(`--${name}`);

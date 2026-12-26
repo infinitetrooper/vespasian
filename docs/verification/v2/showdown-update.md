@@ -33,7 +33,7 @@ So the calculator (build `609b198a74e3`), the encoder, and `data/dictionary.json
 | The earlier checks of narrowing, with their planted errors, and check 4.20 | As in the re-checks of 22 and 24 December | Pass, planted errors caught |
 | The calculator's fast tests | 309 Node, 30 Rust, 281 Python | Pass, after two tests of the Mac's Rust were left out by name |
 | Look-ahead | 60 games, 812 decisions, its simulated turns on both Showdowns with the same seed | The same, apart from timings |
-| The full test suite, as production runs it | 360 files on Linux, then the failed ones and every test of the V2 packs again | Left: the known failures of a cloud machine, and one test that fails on `main` too (`test_connection.py`) |
+| The full test suite, as production runs it | 360 files on Linux, then the failed ones and every test of the V2 packs again | Left: 11 known failures of a cloud machine (`baseline.md`), and 3 tests of `play` that need Python 3.15, which the cloud doesn't have |
 
 Evidence: [phase-3-showdown-2026-12-24](../phase-3-showdown-2026-12-24/). In the first run the fast tests failed on the two tests that ask whether
 Rust came from the Mac's Homebrew. No cloud machine can pass them, and the calculator was not rebuilt, so this basis leaves them

@@ -90,7 +90,7 @@ that down to one fingerprint, and `data/showdown-rules.json` lists the commits t
 commit with the pin's fingerprint still load.
 
 1. Change the commit in `package.json`, `engine/src/config.js`, `vespasian/config.py`, `models/*.json`, and
-   `config/final-run-config.json`, then run `pnpm install`.
+   `config/final-run-config.json`, and `showdown-live/showdown_live/local_session.py`, then run `pnpm install`.
 2. Run `node engine/tools/showdown_rules.js`, and compare the fingerprint with the old pin's. **If it differs, stop.** The rules
    changed, so older models can't simply be carried over, and the calculator needs a full check.
 3. If it is the same, run it again with `--record`.
