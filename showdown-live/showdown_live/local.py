@@ -32,7 +32,7 @@ from pathlib import Path
 from showdown_live import Refused
 from showdown_live.run import NODE, ROOT, SRC, alive
 
-HUB = "https://huggingface.co"
+HUB = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 PUBLISHED = ROOT / "showdown-live" / "published.json"
 MODELS = ROOT / ".cache" / "models"
 GAMES = ROOT / ".cache" / "play" / "games"
