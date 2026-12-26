@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.v2 import packs
 from vespasian import models
 from vespasian.league import benchmark, export, model_api, play, schedule, versions
 from vespasian.v2 import standin

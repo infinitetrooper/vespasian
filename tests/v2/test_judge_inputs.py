@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.v2 import packs
 from tests.v2.test_benchmark import v2_settings
 from vespasian import models
 from vespasian.league import model_api, versions
