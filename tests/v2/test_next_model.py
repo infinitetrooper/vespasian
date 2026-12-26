@@ -36,7 +36,7 @@ def v3(tmp_path_factory):
     best, = make_run(d / "md-v2-run", seeds=(21,), settings=v2)
     judge = versions.read_meta(best)["weights_sha256"]                  # `stamp --judge` writes it; it takes no random weights
 
-    s = json.loads((ROOT / "models" / "md-v2.json").read_text())
+    s = packs.unstamped(json.loads((ROOT / "models" / "md-v2.json").read_text()))
     s.update(name="md-v3", release="Vespasian MD V3", start_from=str(best))
     s["pool"]["universe"] = str(pack / "universe.json")
     s["teams"].update(pack=str(pack / "pack.json.gz"), mix={"top": 0.5, "mutant": 0.3, "legal": 0.2})

@@ -41,3 +41,8 @@ def as_if_real(source: Path, out: Path, builder: dict, weights: str = JUDGE) -> 
     made = made_for(builder, weights)
     pack["judge"], pack["builder"] = made["judge"], {**pack["builder"], **made["builder"]}
     return pk.write(pack, out, source.with_name("universe.json"))
+
+
+def unstamped(settings: dict) -> dict:
+    """A copy of a model's settings with every hash `stamp` and `--pin-opponent` fill in back at null, as a new model starts."""
+    return {k: unstamped(v) if isinstance(v, dict) else None if k.endswith("_sha256") else v for k, v in settings.items()}
