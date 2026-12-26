@@ -859,6 +859,8 @@ class Run:
     def _gate_logs(self, sched, out, label) -> None:
         """A13: the full logs of the first 20 games of a gate check's schedule against the best (the replay record:
         seed, validated teams and every choice, from which `replay` prints the protocol log [A14])."""
+        from vespasian.league import names
+
         c = int(sched[0]["index"])
         d = self.rd / "gamelogs" / "gate" / f"check-{c:04d}"
         d.mkdir(parents=True, exist_ok=True)
@@ -866,7 +868,7 @@ class Run:
         for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
             if not self._disk.gate_full_log(i):
                 continue
-            doc = {"check": c, "game": i, "best": int(opp[1:]) if opp.startswith("V") else opp, "opponent": opp,
+            doc = {"check": c, "game": i, "best": opp if names.number(opp) is None else names.number(opp), "opponent": opp,
                    "challenger": label.get("a"), "session": self.session, "schedule": s, "score": sc,
                    "result": g.get("result"), "reason": g.get("reason"), "turns": g.get("turns"),
                    "replay": g.get("replay")}
@@ -1025,8 +1027,8 @@ class Run:
                 self.beat("stopped")
                 return EXIT_STOP
             if out["ended_by"] == "plateau":
-                self.alert("plateau", f"the run stopped on the plateau rule at check {out['checks']}; the best version "
-                                      f"is V{out['best']} (summary.md in the run folder; `python -m "
+                self.alert("plateau", f"the run stopped on the plateau rule at check {out['checks']}; the best "
+                                      f"{self.league.names.word} is {self.league.names.name(out['best'])} (summary.md in the run folder; `python -m "
                                       f"vespasian.league.loop continue {self.rd} --reason ...` continues it)",
                            checks=out["checks"], best=out["best"])
                 self.beat("stopped")
@@ -1034,7 +1036,7 @@ class Run:
             if out["ended_by"] == SLICE_STOP:
                 last = self.league.state.history[-1]["failed_rule"]
                 self.alert(SLICE_STOP, f"the run stopped at check {out['checks']}: its last {self.league.state.slice_failures()} checks "
-                                       f"all beat V{out['best']} overall and failed on one kind of sheets ({last}). This is no "
+                                       f"all beat {self.league.names.name(out['best'])} overall and failed on one kind of sheets ({last}). This is no "
                                        f"plateau: look at the rates by sheets before `python -m vespasian.league.loop continue "
                                        f"{self.rd} --reason ...`", checks=out["checks"], best=out["best"], failed_rule=last)
                 self.beat("stopped")

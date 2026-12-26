@@ -132,7 +132,7 @@ def test_the_loop_stops_and_keeps_the_check_open(tmp_path):
                           top_choice=False, model_config=model_api.tiny_config())
     tr = ScriptedTrainer(seed=1)
     lg = loop.League(tmp_path / "run", cfg, tr, player=Broken(tr))
-    with pytest.raises(loop.UnplayableGame, match="could not be played: check 1, gate, C1 against V0, game 3") as e:
+    with pytest.raises(loop.UnplayableGame, match="could not be played: check 1, gate, C1 against I0, game 3") as e:
         lg.run(checks=1)
     assert Path(e.value.data["record"]).is_file() and isinstance(e.value, loop.PauseRun)
     tr2 = ScriptedTrainer(seed=1)

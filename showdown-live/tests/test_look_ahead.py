@@ -47,6 +47,13 @@ def test_start_takes_the_flag_and_the_models_block(golden_file, tmp_path, monkey
     from vespasian.league import golden
 
     assert cli.parser().parse_args(["start"]).look_ahead is None
+    for argv, which, look in ((["MD-V1", "I8", "--look-ahead"], ["MD-V1", "I8"], "1"), (["--look-ahead", "MD-V1", "V8"], ["MD-V1", "V8"], "1"),
+                              (["MD-V1", "--look-ahead", "--i8"], ["MD-V1", "i8"], "1"), (["--look-ahead", "--top"], [], "1"),
+                              (["MD-V1", "--look-ahead", "2", "I8"], ["MD-V1", "I8"], "2"), (["--look-ahead=2"], [], "2"), (["MD-V1", "--look-ahead"], ["MD-V1"], "1"),
+                              (["MD-V1", "--latest", "--look-ahead"], ["MD-V1", "latest"], "1"),
+                              (["--look-ahead", "off"], [], "off"), (["--look-ahead", "depth=1,worlds=2"], [], "depth=1,worlds=2")):
+        a = cli.parse(["start", *argv])
+        assert (a.which, a.look_ahead) == (which, look), argv
     model, *_ = run.load_model("latest", golden_file, tmp_path, 0)
     assert model.look_ahead is None
     assert run._model_block({"source": "file", "file": "x", "look_ahead": {"play": {"depth": 1}}}) == {"play": {"depth": 1}}

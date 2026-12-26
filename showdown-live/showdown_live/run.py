@@ -183,7 +183,7 @@ def _model_block(meta: dict) -> dict | None:
 def load_model(model, model_file, league, seed, name=None) -> tuple:
     """(model, label, the first 12 digits of its weights' hash). The label is written with every game. model.look_ahead: its
     own look-ahead settings, or None."""
-    from vespasian.league import model_api, sources, versions
+    from vespasian.league import model_api, names, sources, versions
     from vespasian.ops import pin
 
     try:
@@ -202,7 +202,7 @@ def load_model(model, model_file, league, seed, name=None) -> tuple:
                          "version. Nothing was connected.")
         raise Refused(text) from None
     mdl.look_ahead = _model_block(meta)
-    return mdl, f"{name + ' ' if name else ''}V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
+    return mdl, f"{name + ' ' if name else ''}{names.of_meta(meta)}", model_api.weights_sha256(mdl)[:12]
 
 
 def named(label: str, sha: str, look_ahead: dict | None) -> tuple:

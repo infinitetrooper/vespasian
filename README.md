@@ -57,13 +57,13 @@ To run a bot of your own on Showdown with a downloaded model, see [docs/play.md]
 
 ## How it learns
 
-1. The first version plays at random.
-2. It plays against itself in the real [Pokémon Showdown](https://github.com/smogon/pokemon-showdown) simulator. One game in five is against a past version.
+1. The first iteration plays at random.
+2. It plays against itself in the real [Pokémon Showdown](https://github.com/smogon/pokemon-showdown) simulator. One game in five is against a past iteration.
 3. Moves that raised its chance of winning become more likely.
-4. About every two hours it plays 1,000 test games against its best version. It takes over if it wins about 55% and does not do badly against older versions.
-5. Training ends after 12 tests in a row without a new best version.
+4. About every two hours it plays 1,000 test games against its best iteration. It takes over if it wins about 55% and does not do badly against older ones.
+5. Training ends after 12 tests in a row without a new best iteration.
 
-The versions inside a training run are called V0, V1, V2 and so on. They are checkpoints, not releases. A release has a longer name, such as Vespasian MD V1.
+The models that a training run makes on the way are called iterations: I0, I1, I2 and so on. A version is a release, such as Vespasian MD V2. So "MD V2, I8" is iteration 8 of the training of MD V2. (MD V1's run was started before this, and calls its iterations V0, V1, V2.)
 
 ## What is in this repository
 

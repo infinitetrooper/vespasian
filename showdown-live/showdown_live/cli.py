@@ -27,7 +27,7 @@ def parser() -> argparse.ArgumentParser:
 
     st = sub.add_parser("start", help="put the bot online")
     st.add_argument("which", nargs="*", metavar="MODEL VERSION",
-                    help="a model in models.json and `latest` (default) or a version: MD-V1 latest, MD-V1 V7")
+                    help="a model in models.json and `latest` (default) or a version: MD-V1 latest, MD-V1 V7, MD-V2 I8")
     which = st.add_mutually_exclusive_group()
     which.add_argument("--model", default=None,
                        help="for development: latest, v0 (random weights), golden (Phase 6's "
@@ -35,7 +35,7 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--model-file", default=None,
                        help="a model file (.safetensors) to play instead; --league is then not used")
     st.add_argument("--league", default=None,
-                    help="the training run's folder, holding league.json and versions/V<n>.pt (default runs/final); it "
+                    help="the training run's folder, holding league.json and iterations/I<n>.pt (default runs/final); it "
                          "is only read")
     st.add_argument("--format", choices=("bo1", "bo3"), default="bo1",
                     help="the format of the rated games (default bo1); challenges are taken in both")
@@ -64,12 +64,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def parse(argv=None) -> argparse.Namespace:
-    """A version may be written like an option: `--latest`, `-latest`, `--v7`; `--look-ahead` needs no value."""
+    """A version may be written like an option: `--latest`, `-latest`, `--i8`, `--v7`; `--look-ahead` needs no value."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    for i, x in enumerate(argv):            # alone, --look-ahead is one turn; what follows may be the model's name
-        if x == "--look-ahead" and not re.fullmatch(r"\s*(\d+|off|.*=.*)\s*", (argv[i + 1:] or [""])[0]):
-            argv[i] = "--look-ahead=1"
-    return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|v\d+)$)", "", x) for x in argv])
+    if "--look-ahead" in argv:              # alone it is one turn. It goes last, so that it may stand before a version
+        i = argv.index("--look-ahead")
+        has = re.fullmatch(r"\d+|off|.*=.*", (argv[i + 1:] or [""])[0].strip())
+        argv = [*argv[:i], *argv[i + 1 + bool(has):], f"--look-ahead={argv[i + 1] if has else 1}"]
+    return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|[iv]\d+)$)", "", x) for x in argv])
 
 
 def _say(text, err: bool = False) -> None:

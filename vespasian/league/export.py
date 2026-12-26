@@ -1,10 +1,10 @@
 """One model file: a stored version as a single safetensors file that anyone can play against.
 
-    python -m vespasian.league.export [--model latest|golden|N] [--league DIR | --version-file V<n>.pt] [--out PATH]
+    python -m vespasian.league.export [--model latest|golden|N] [--league DIR | --version-file I<n>.pt] [--out PATH]
                                       [--settings models/<name>.json]
-    python -m vespasian.league.export V<n>.pt PATH       the same as --version-file V<n>.pt --out PATH
+    python -m vespasian.league.export I<n>.pt PATH       the same as --version-file I<n>.pt --out PATH
         writes the file and prints JSON {"file", "version", "bytes", "tensors", "weights_sha256"}; by default the
-        league's latest promoted version, to .cache/models/vespasian-V<n>.safetensors (git-ignored, and not in runs/,
+        league's latest promoted version, to .cache/models/vespasian-I<n>.safetensors (git-ignored, and not in runs/,
         which clean-up wipes). A file that is already there is never overwritten.
     python showdown-live start --model-file PATH          plays it on Showdown; no training folder is needed
 
@@ -14,9 +14,10 @@ run's fingerprint), in the published format: 8 bytes, the header's length (littl
 every tensor's bytes, one after the other. __metadata__ holds "format" (FORMAT) and "meta", the stored version's
 metadata as JSON (versions.META_FIELDS and the rest, unchanged) and, when the model's settings are known, two more:
 "input_profile" (models.profile: its name, its spread odds and set odds files with their sha256, how it plays closed
-sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. The settings are those
-of --settings, else the settings.json of the run folder that the version lies in. A file without the two is V1's, which was made
-before them, if it carries V1's own schema stamp (V1_STAMP, all of it and not only its number); any other is refused.
+sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. An
+iteration's file also holds its "name", such as "I8" (names.py). The settings are those of --settings, else the
+settings.json of the run folder that the version lies in. A file without the two is V1's, which was made before them, if
+it carries V1's own schema stamp (V1_STAMP, all of it and not only its number); any other is refused.
 
     FORMAT = "vespasian-model/1"; DTYPES; MAX_HEADER
     ModelFileError (a ValueError)              names the file and what is wrong with it
@@ -27,7 +28,7 @@ before them, if it carries V1's own schema stamp (V1_STAMP, all of it and not on
         (there, and with their sha256), then the tensors (known
         types, no gap, no overlap, no byte left over), every value finite, weights_sha256 recomputed, and the model
         built from it holding exactly those weights
-    default_out(version) -> Path
+    default_out(name) -> Path
     run_settings(version_path) -> the settings of the run folder it lies in, or None
     checked_profile(profile) -> a copy with every sha256; ModelFileError names a file that is missing or changed
     profile_of(meta, name) -> the checked input profile of a model's metadata, V1's when it has none
@@ -48,7 +49,7 @@ from pathlib import Path
 import torch
 
 from vespasian import models as model_settings
-from vespasian.league import guard, model_api, versions
+from vespasian.league import guard, model_api, names, versions
 
 FORMAT = "vespasian-model/1"
 MODELS = model_api.ROOT / ".cache" / "models"
@@ -64,8 +65,8 @@ class ModelFileError(ValueError):
     """The file is not a model file this build can play: damaged, altered or something else entirely."""
 
 
-def default_out(version: int) -> Path:
-    return MODELS / f"vespasian-V{int(version)}.safetensors"
+def default_out(name: str) -> Path:
+    return MODELS / f"vespasian-{name}.safetensors"
 
 
 # ------------------------------------------------------------------------------------------- the model's own inputs
@@ -75,7 +76,7 @@ def schema_number(meta: dict) -> int | None:
 
 
 def run_settings(version_path) -> dict | None:
-    f = Path(version_path).resolve().parents[1] / "settings.json"      # RUN/versions/V<n>.pt (ops/launch writes it)
+    f = Path(version_path).resolve().parents[1] / "settings.json"      # RUN/iterations/I<n>.pt (ops/launch writes it)
     return model_settings.load(f) if f.is_file() else None
 
 
@@ -165,6 +166,9 @@ def export_version(version_path, dest, settings: dict | None = None) -> dict:
                 "settings_sha256": model_settings.settings_sha256(settings)}
         if "look_ahead" in settings:
             meta["look_ahead"] = settings["look_ahead"]
+    name = names.of_file(version_path)
+    if name and name.startswith(names.ITERATIONS.letter):
+        meta = {**meta, "name": name}
     profile = profile_of(meta, version_path.name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(f"{dest.name}.tmp{os.getpid()}")
@@ -314,26 +318,26 @@ def main(argv=None) -> int:
     from vespasian.league import sources
 
     ap = argparse.ArgumentParser(prog="python -m vespasian.league.export", description=__doc__.split("\n\n")[0])
-    ap.add_argument("files", nargs="*", metavar="V<n>.pt PATH", help="the same as --version-file V<n>.pt --out PATH")
+    ap.add_argument("files", nargs="*", metavar="I<n>.pt PATH", help="the same as --version-file I<n>.pt --out PATH")
     ap.add_argument("--model", default="latest", help="latest (default: the latest promoted version), golden or a "
-                                                      "stored version number")
+                                                      "stored one: I8, V8 or 8")
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--league", default=None, help="the training run's folder (default runs/final)")
-    where.add_argument("--version-file", default=None, help="a stored version (V<n>.pt) to export, instead of --model")
-    ap.add_argument("--out", default=None, help="the file to write (default .cache/models/vespasian-V<n>.safetensors)")
+    where.add_argument("--version-file", default=None, help="a stored version (I<n>.pt) to export, instead of --model")
+    ap.add_argument("--out", default=None, help="the file to write (default .cache/models/vespasian-I<n>.safetensors)")
     ap.add_argument("--settings", default=None, help="the model's settings, models/<name>.json (default: the "
                                                      "settings.json of the version's run folder)")
     a = ap.parse_args(argv)
     if a.files:
         if len(a.files) != 2 or a.version_file or a.league or a.out or a.model != "latest":
-            ap.error("give V<n>.pt and PATH alone, or use the options")
+            ap.error("give I<n>.pt and PATH alone, or use the options")
         a.version_file, a.out = a.files
     try:
         settings = model_settings.load(a.settings) if a.settings else None
         src = a.version_file or sources.load(a.model, a.league)[1]["file"]
         if src is None:
             raise ModelFileError(f"{a.model} is not a stored version: there is no file to export")
-        out = export_version(src, a.out or default_out(versions.read_meta(src)["version"]), settings)
+        out = export_version(src, a.out or default_out(names.of_meta({**versions.read_meta(src), "file": src})), settings)
     except (ValueError, OSError) as e:          # ModelSourceError, VersionMismatch and NonFinite are ValueErrors
         print(f"not exported: {e}", file=sys.stderr)
         return 1

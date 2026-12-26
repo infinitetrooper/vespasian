@@ -8,15 +8,16 @@ dictionary, description table or Showdown commit before any weight is used.
     DEFAULT_LEAGUE                         <project>/runs/final (the final run's folder, plan "Rules for every
                                            phase"; a Phase 7 run keeps its league in its run folder: pass --league)
     latest(league_dir) -> (model, meta)    the latest promoted version. A league folder holding league.json: its
-                                           "best" (the loop's newest promoted version; a V<n>.pt written by a
+                                           "best" (the loop's newest promoted version; a file written by a
                                            promotion whose check never committed is not played). A folder of version
-                                           files only: the highest V<n>.pt. ModelSourceError when there is none
+                                           files only: the highest number. ModelSourceError when there is none
     newest(league_dir) -> its file, not loaded (the bot asks between games whether it changed)
-    version(league_dir, n) -> (model, meta)    V<n>.pt; ModelSourceError naming the file when it is missing
+    version(league_dir, n) -> (model, meta)    iterations/I<n>.pt, or versions/V<n>.pt in a run that began with them (names.py);
+                                           ModelSourceError naming the file when it is missing
     v0(seed) -> (model, meta)              fresh random Phase 5 weights from the seed (meta["version"] == 0), the
                                            standard size (model_api.standard_config()), built by model_api.build
     golden() -> (model, meta)              Phase 6's golden fixture (vespasian/league/golden.py GOLDEN)
-    load(spec, league_dir=None, seed=0)    spec "latest" | "v0" | "golden" | a version number (the `--model` flag)
+    load(spec, league_dir=None, seed=0)    spec "latest" | "v0" | "golden" | "I8", "V8" or 8 (the `--model` flag)
     from_file(path) -> (model, meta)       one model file (`--model-file`; vespasian/league/export.py), which needs no
                                            league folder; meta["source"] is "file"
     model.input_profile (and meta["input_profile"]): which spread odds and set odds the model reads and how it plays
@@ -29,8 +30,9 @@ dictionary, description table or Showdown commit before any weight is used.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
+
+from vespasian.league import names
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "league"
@@ -38,7 +40,6 @@ STORE = "Phase 6's version store (vespasian/league/versions.py load_version)"
 VERSION_FORMAT = "vespasian-version/1"
 KIND = "full5"
 DEFAULT_LEAGUE = ROOT / "runs" / "final"
-_VFILE = re.compile(r"^V(\d+)\.pt$")
 
 
 class ModelSourceError(ValueError):
@@ -84,10 +85,7 @@ def _load_file(path) -> tuple:
 
 
 def _versions(league_dir) -> dict[int, Path]:
-    d = Path(league_dir) / "versions"
-    if not d.is_dir():
-        return {}
-    return {int(m.group(1)): p for p in d.iterdir() if (m := _VFILE.match(p.name))}
+    return names.of_run(league_dir).files(league_dir)
 
 
 def _dir(league_dir) -> Path:
@@ -104,10 +102,11 @@ def newest(league_dir=None) -> Path:
             raise ModelSourceError(f"{lj}: no readable 'best' ({type(e).__name__}: {e})") from None
         if isinstance(best, bool) or not isinstance(best, int):
             raise ModelSourceError(f"{lj}: field best is {best!r}, not a version number")
-        return d / "versions" / f"V{best}.pt"
+        return names.of_run(d).file(d, best)
     vs = _versions(d)
     if not vs:
-        raise ModelSourceError(f"no promoted version in {d / 'versions'} (no league.json and no V<n>.pt file)")
+        raise ModelSourceError(f"no promoted {(n := names.of_run(d)).word} in {d / n.folder} (no league.json and no {n.letter}<n>.pt "
+                               "file)")
     return vs[max(vs)]
 
 
@@ -116,7 +115,8 @@ def latest(league_dir=None):
 
 
 def version(league_dir, n: int):
-    return _load_file(_dir(league_dir) / "versions" / f"V{int(n)}.pt")
+    d = _dir(league_dir)
+    return _load_file(names.of_run(d).file(d, n))
 
 
 def v0(seed: int = 0):
@@ -154,17 +154,17 @@ def from_file(path):
 
 
 def load(spec="latest", league_dir=None, seed: int = 0):
-    """The `--model` flag: "latest" (default), "v0", "golden" or a version number."""
+    """The `--model` flag: "latest" (default), "v0", "golden" or a stored one: I8, V8 or 8."""
     s = str(spec).strip().lower()
     if s == "latest":
         return latest(league_dir)
-    if s == "v0" or s == "0":
+    if names.number(s) == 0:
         return v0(seed)
     if s == "golden":
         return golden()
-    if s.lstrip("v").isdigit():
-        return version(league_dir, int(s.lstrip("v")))
-    raise ModelSourceError(f"unknown model {spec!r} (latest, v0, golden or a version number)")
+    if names.number(s) is not None:
+        return version(league_dir, names.number(s))
+    raise ModelSourceError(f"unknown model {spec!r} (latest, v0, golden or a number, such as I8)")
 
 
 __all__ = ["SOURCE", "STORE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "latest", "newest", "version",

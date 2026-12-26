@@ -432,7 +432,7 @@ def test_an_interrupted_check_replays_its_schedule_from_the_start(tmp_path):
     assert lg2.checks[-1]["challenger_sha256"] == sha_1        # the same challenger
     sched = schedule.schedule(SEED, "gate", 2, pairs=5)
     replay = [g for g in loop.games_log(lg2.run_dir) if g["check"] == 2 and g["attempt"] == 2 and g["kind"] == "gate"
-              and g["b"] == "V1"]
+              and g["b"] == "I1"]
     assert [g["battle_seed"] for g in replay] == [s["battle_seed"] for s in sched]
     assert pl2.calls[0]["first_seed"] == sched[0]["battle_seed"]
     assert [r["version"] for r in lg2.records] == [0, 1, 2]
@@ -539,3 +539,25 @@ def test_gate_cost_measurement_plays_the_worst_case(tmp_path):
     for size in (1, 11, 40):
         assert r["check_s"][size] == 10 * (cost.check_games(size) // 1000)
     assert r["opponents"][40] == 11
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["new run", "run that began with versions"])
+def test_a_run_goes_on_with_the_names_it_began_with(tmp_path, old):
+    """V1's run, taken over by this code, must go on with versions/V<n>.pt; a new run makes iterations/I<n>.pt."""
+    from vespasian.league import loop
+
+    folder, letter, word = ("versions", "V", "version") if old else ("iterations", "I", "iteration")
+    run = tmp_path / "run"
+    if old:
+        (run / "versions").mkdir(parents=True)
+    lg, _, _ = _league(tmp_path, {1: 0.6})
+    lg.run(checks=1)
+    tr = ScriptedTrainer(seed=99)                               # a fresh process on the same folder
+    lg = loop.League(run, _cfg(), tr, player=ScriptedPlayer(tr, gate={2: 0.6}), clock=FakeClock())
+    lg.run(checks=1)
+    assert [r["path"] for r in lg.records] == [str(run / folder / f"{letter}{n}.pt") for n in range(3)]
+    assert sorted(p.name for p in (run / folder).glob("*.pt") if "optim" not in p.name) == [f"{letter}{n}.pt" for n in range(3)]
+    assert not (run / ("iterations" if old else "versions")).exists()
+    games = [g for g in loop.games_log(run) if g["kind"] == "gate" and g["check"] == 2]
+    assert {g["b"] for g in games} == {f"{letter}0", f"{letter}1"}
+    assert f"best {word} is {letter}2" in lg._write_summary().read_text()

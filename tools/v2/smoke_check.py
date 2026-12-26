@@ -100,9 +100,9 @@ def training(s: Path) -> str:
     need(any(" resumed " in x for x in (run / "run.log").read_text().splitlines()), "run.log does not say that the run was resumed")
     from vespasian.league import versions
 
-    stored = sorted(p for p in (run / "versions").glob("V*.pt") if p.name.count(".") == 1)
-    names = [f"V{r['version']}.pt" for r in league["records"]]
-    need("V0.pt" in names and [p.name for p in stored] == sorted(names), f"the versions are {[p.name for p in stored]}, the record says {names}")
+    stored = sorted(p for p in (run / "iterations").glob("I*.pt") if p.name.count(".") == 1)
+    names = [f"I{r['version']}.pt" for r in league["records"]]
+    need("I0.pt" in names and [p.name for p in stored] == sorted(names), f"the iterations are {[p.name for p in stored]}, the record says {names}")
     for p in stored:
         model, meta = versions.load_version(p)
         need(model.open_only is False and meta["schema_version"].startswith("phase4-schema2:"), f"{p.name}: {meta['schema_version']}")
@@ -140,7 +140,7 @@ def benchmark(s: Path) -> str:
     need(r["pack"]["problems"] == [], f"the pack match: {r['pack']['problems']}")
     # a rehearsal is never valid, for these reasons and no other
     rest = [p for p in r["problems"] if not any(k in p for k in (
-        "a rehearsal: 4 pairs", "seed was given by hand", "opponent_weights_sha256 is null", "V0 is not the current best",
+        "a rehearsal: 4 pairs", "seed was given by hand", "opponent_weights_sha256 is null", "I0 is not the current best",
         "the opponent: not shown to be the best version of its training run: no readable league.json",
         "in verify mode", "uncommitted changes", "are not those of models/md-v2.json", "a stand-in judge ("))]
     need(rest == [], f"the benchmark: {rest}")

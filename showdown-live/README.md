@@ -6,7 +6,7 @@ The bot on Pokémon Showdown. It is the only way to play against Vespasian. How 
 cp showdown-live/.env.example showdown-live/.env      # once: then fill in the name and the password
 chmod 600 showdown-live/.env
 showdown-live/start.command      # or double-click it in Finder: the first model in models.json, its latest version
-showdown-live/start.command MD-V1 V7                  # or a model and a version
+showdown-live/start.command MD-V1 V7                  # or a model and one of its iterations (MD-V2 I8; V1's run says V8)
 showdown-live/stop.command       # finishes the open game first
 uv run python showdown-live results
 ```

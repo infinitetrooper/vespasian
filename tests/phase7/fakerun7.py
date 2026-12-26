@@ -9,7 +9,7 @@ looks at (docs/verification/phase-7.md, "Contracts between the parts"):
     and a check that was in progress is replayed from its first game with the next attempt number;
   - league.json and games.jsonl in the loop's format: committed check records {"check", "session", "attempt",
     "vs_best": {"opponent": 0, "games": 20}, "vs_older": []}, "eval_games": {"gate": n}, and one line per gate game
-    {"check", "session", "attempt", "purpose": "gate", "a", "b": "V0", "game"}.
+    {"check", "session", "attempt", "purpose": "gate", "a", "b": "I0", "game"}.
 It exits 0 on SIGTERM.
 
     python tests/phase7/fakerun7.py RUN_DIR
@@ -92,7 +92,7 @@ def main(run_dir: str) -> int:
                     return 0
                 time.sleep(STEP_S)
                 lines.append({"check": ip["check"], "session": session, "attempt": ip["attempt"], "purpose": "gate",
-                              "a": f"C{ip['check']}", "b": "V0", "game": g})
+                              "a": f"C{ip['check']}", "b": "I0", "game": g})
                 with open(rd / "games.jsonl", "a") as fh:
                     fh.write(json.dumps(lines[-1]) + "\n")
                 st["eval_done"] += 1

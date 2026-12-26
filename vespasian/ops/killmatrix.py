@@ -30,6 +30,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from vespasian.league import names
 from vespasian.ops import procs
 from vespasian.verify.thresholds7 import THRESHOLDS
 
@@ -221,11 +222,6 @@ def judge(trials, per_role=PER_ROLE, max_recovery_s=MAX_RECOVERY_S) -> dict:
     return {"ok": not missing and all(r["ok"] for r in roles.values()), "roles": roles, "missing": missing}
 
 
-def _label(v) -> str:
-    s = str(v)
-    return s if s.startswith("V") else f"V{s}"
-
-
 def gate_integrity(run_dir) -> dict:
     run_dir = Path(run_dir)
     league = _read(run_dir / "league.json") or {}
@@ -238,6 +234,7 @@ def gate_integrity(run_dir) -> dict:
                 x = json.loads(raw)
                 if x.get("purpose") == "gate":
                     lines.append(x)
+    called = names.of_run(run_dir)
     by_key: dict = {}
     for x in lines:
         by_key.setdefault((x.get("check"), x.get("session"), x.get("attempt")), []).append(x)
@@ -257,7 +254,7 @@ def gate_integrity(run_dir) -> dict:
         for o in opponents:
             n = int(o["games"])
             total += n
-            lab = _label(o["opponent"])
+            lab = called.name(names.number(o["opponent"]))
             labels.add(lab)
             counts = Counter(int(x["game"]) for x in mine if str(x.get("b")) == lab)
             double += sum(k - 1 for k in counts.values() if k > 1)
