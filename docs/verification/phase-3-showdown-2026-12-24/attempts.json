@@ -163,6 +163,19 @@
    "error": null,
    "evidence": "3.1c-1.json",
    "classifications": []
+  },
+  {
+   "check": "calc-fast-tests",
+   "n": 2,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": null,
+   "started": "2026-12-26T10:58:39+00:00",
+   "finished": "2026-12-26T11:02:47+00:00",
+   "status": "finished",
+   "pid": 13448,
+   "error": null,
+   "evidence": "calc-fast-tests-2.json",
+   "classifications": []
   }
  ]
 }

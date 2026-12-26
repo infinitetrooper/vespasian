@@ -9,8 +9,8 @@
   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
- "created": "2026-12-26T10:58:38+00:00",
- "ledger_sha256": "aef86b02971a3ef4f8bbfc95d9cac808b60691e72546bab6d62d80ce3f1d646a",
+ "created": "2026-12-26T11:02:47+00:00",
+ "ledger_sha256": "a942945b2ae27fe877ca16fc8152e7e55748885770d323f2e87622bb3ba5cf70",
  "checks": {
   "showdown-games": {
    "title": "The same games on both Showdown commits: 2,000 games, every event, request and HP equal; 20,000 teams, the same verdict",
@@ -224,8 +224,8 @@
   },
   "calc-fast-tests": {
    "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3) Left out, by name: the two tests of where this machine's Rust came from",
-   "status": "fail",
-   "reason": "it left out no tests, the approval names ['tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version', 'tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files']",
+   "status": "pass",
+   "reason": null,
    "attempts": [
     {
      "n": 1,
@@ -247,6 +247,20 @@
      "evidence": {
       "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-1.json",
       "sha256": "de0f1006969ff7482b2ebb5a32aedae3338e96522098c48127c33e9946876235"
+     }
+    },
+    {
+     "n": 2,
+     "seed": null,
+     "started": "2026-12-26T10:58:39+00:00",
+     "finished": "2026-12-26T11:02:47+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-2.json",
+      "sha256": "04d63b1d05f20da8d12d825f523bae4c220004f40320d29e73c17c30b5cb5ebd"
      }
     }
    ]
