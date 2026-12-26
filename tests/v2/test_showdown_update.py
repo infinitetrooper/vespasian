@@ -73,3 +73,14 @@ def test_a_real_file_from_before_the_update_loads_in_the_published_format(tmp_pa
     export.export_version(golden.GOLDEN, tmp_path / "v1.safetensors")
     model, meta = export.load_model_file(tmp_path / "v1.safetensors")
     assert meta["showdown_commit"] == V1_COMMIT and not model.training
+
+
+def test_a_team_search_made_before_the_update_can_still_be_packed(tmp_path):
+    from vespasian.teambuilder import universe as un
+
+    now = un.load(un.build(tmp_path / "universe.json"))
+    of = lambda **new: un.Universe({**now.data, **new})  # noqa: E731
+    assert now.data["showdown_commit"] == FROZEN["showdown_commit"]
+    assert un.same_list(now, now) and un.same_list(of(showdown_commit=V1_COMMIT), now)
+    assert not un.same_list(of(showdown_commit="f" * 40), now) and not un.same_list(of(showdown_commit=None), now)
+    assert not un.same_list(of(showdown_commit=V1_COMMIT, species=now.data["species"][1:]), now)

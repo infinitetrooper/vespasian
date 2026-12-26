@@ -144,7 +144,7 @@
    "classifications": [
     {
      "class": "invalid_test",
-     "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's rustup name in cargo's own build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
+     "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's own Rust installer named in cargo's build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
      "reviewer": "the Claude thread that built this update; no independent reviewer",
      "test_fault": "test_hygiene.py checks 3.20b and 3.20d hold only on the user's Mac",
      "at": "2026-12-26T10:58:38+00:00"

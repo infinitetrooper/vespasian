@@ -34,7 +34,7 @@
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
  "verify_run_seed": null,
- "written": "2026-12-26T11:13:56+00:00",
+ "written": "2026-12-26T11:54:46+00:00",
  "focused_recheck": {
   "basis": "the same build on another Showdown commit, user decision 2026-12-26",
   "previous_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
@@ -45,7 +45,7 @@
   },
   "record": {
    "path": "docs/verification/phase-3-showdown-2026-12-24/record.json",
-   "sha256": "f6b8c6e29408610c2d2a06dd7bfc95eed81bccddcf7d28b4bd708d4ce659bc59"
+   "sha256": "4fcaab0743c5e348776e32c6e4f75541cd5cbb3a61a410419e79423d6d244d9e"
   },
   "evidence": [
    {
@@ -124,7 +124,7 @@
     "classifications": [
      {
       "class": "invalid_test",
-      "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's rustup name in cargo's own build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
+      "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's own Rust installer named in cargo's build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
       "reviewer": "the Claude thread that built this update; no independent reviewer",
       "test_fault": "test_hygiene.py checks 3.20b and 3.20d hold only on the user's Mac",
       "at": "2026-12-26T10:58:38+00:00"
