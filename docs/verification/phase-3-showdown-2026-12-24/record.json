@@ -9,8 +9,8 @@
   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
  },
  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
- "created": "2026-12-26T11:02:47+00:00",
- "ledger_sha256": "a942945b2ae27fe877ca16fc8152e7e55748885770d323f2e87622bb3ba5cf70",
+ "created": "2026-12-26T11:13:37+00:00",
+ "ledger_sha256": "d59aaafdc9d40be06664de2e6e53aa59a676296ac7e982102b1ac8627edb0132",
  "checks": {
   "showdown-games": {
    "title": "The same games on both Showdown commits: 2,000 games, every event, request and HP equal; 20,000 teams, the same verdict",
@@ -288,9 +288,24 @@
   },
   "4.20": {
    "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
-   "status": "not run",
-   "reason": "no attempt on this build",
-   "attempts": []
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 7040783930631303326,
+     "started": "2026-12-26T11:13:37+00:00",
+     "finished": "2026-12-26T11:13:37+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/4.20-1.json",
+      "sha256": "d4fe9a38f08ca96199fcf407a19718b4a1ff30c9f20a05f8affee0b354ef0c90"
+     }
+    }
+   ]
   }
  },
  "notes": [

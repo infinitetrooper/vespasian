@@ -176,6 +176,20 @@
    "error": null,
    "evidence": "calc-fast-tests-2.json",
    "classifications": []
+  },
+  {
+   "check": "4.20",
+   "n": 1,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "seed": 7040783930631303326,
+   "started": "2026-12-26T11:13:37+00:00",
+   "finished": "2026-12-26T11:13:37+00:00",
+   "status": "finished",
+   "pid": null,
+   "error": null,
+   "evidence": "4.20-1.json",
+   "classifications": [],
+   "phase4_started": "2026-12-26T11:05:48+00:00"
   }
  ]
 }
