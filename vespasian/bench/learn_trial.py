@@ -3,7 +3,7 @@ the same time, then played against each other. Started by hand on the Mac, while
 this; docs/learn-trial.md is its owner's page).
 
     python -m vespasian.bench.learn_trial [--arms ABCD] [--hours H] [--pairs N] [--wait-cool S] [--seed N] [--out DIR]
-        [--no-maxdamage] [--facts verify|production] [--dry-run] [--smoke | --rehearse]
+        [--facts verify|production] [--dry-run] [--smoke | --rehearse]
     python -m vespasian.bench.learn_trial --resume DIR
 
 The arms (V1's settings are config/final-run-config.json's, through ops.run.trainer_options):
@@ -11,21 +11,17 @@ The arms (V1's settings are config/final-run-config.json's, through ops.run.trai
     B   A with 2,048 samples per optimizer step (V1: 512): 8 steady steps per update in place of 32 noisy ones
     C   B with 16,384 decisions per update
     D   A with target_kl 0.03
-    T   A with the side quiz "turn": what this turn does (docs/side-quizzes.md)
-    G   A with the side quiz "game": how the rest of the game goes
-    H   A with the side quiz "hidden": what the opponent has not shown
-Without --arms: A, B, C and D. The quiz arms are named by hand, such as --arms ATGH.
 Passes (2) stay. A bigger step (the learner option "minibatch") means fewer, steadier steps per update. A letter may come
 twice (--arms ABCDA): two equal arms show how far luck alone moves the result. A must be among them.
 
 Training: league.trainer5.Trainer5, the real run's trainer, on the real run's device, from fresh weights. Every arm has the
 same seed: the same first weights, teams and battle seeds by game number. No check and no promotion. The 1 game in 5 against a
 past version needs past versions, so each arm plays its own as the full-pool check 5.10 does: the first weights, then a copy
-of itself every 15 minutes of training, or every third of the arm's time when that is under an hour. (The pick among them is the league's, by struggle; 5.10's is even.) An arm's --hours
+of itself every 15 minutes of training. (The pick among them is the league's, by struggle; 5.10's is even.) An arm's --hours
 start with its first game. Its result is the last weights the learner had finished by then; an update under way is dropped.
 
 Then, with nothing training, two matches per arm, on the league's fixed schedules (the same teams and seeds for every arm):
-500 team-swapped pairs against max-damage (none with --no-maxdamage), and 500 against arm A's last weights. The verdict, fixed in advance:
+500 team-swapped pairs against max-damage, and 500 against arm A's last weights. The verdict, fixed in advance:
     LEARNS MORE   at least 53% against A, and the 95% interval above 50%
     SAME          the interval holds 50%
     LEARNS LESS   the interval is below 50%
@@ -74,12 +70,7 @@ ARMS = {
     "B": ("step 2,048", {}, {"minibatch": 2048}),
     "C": ("step 2,048, pile 16,384", {"batch_size": 16_384}, {"minibatch": 2048}),
     "D": ("KL 0.03", {"target_kl": 0.03}, {}),
-    "T": ("quiz: this turn", {}, {}),
-    "G": ("quiz: rest of the game", {}, {}),
-    "H": ("quiz: what is hidden", {}, {}),
 }
-DEFAULT_ARMS = "ABCD"
-QUIZZES = {"T": ["turn"], "G": ["game"], "H": ["hidden"]}       # the arms' side quizzes; every other arm has none
 MODES = {"real": {"hours": 2.0, "pairs": 500, "wait_cool": 60.0, "past_every_s": 900.0},       # (past_every_s: 5.10's 15 minutes)
          "smoke": {"hours": 25 / 3600, "pairs": 3, "wait_cool": 0.0, "past_every_s": 8.0},
          "rehearse": {"hours": 0.1, "pairs": 5, "wait_cool": 0.0, "past_every_s": 900.0}}
@@ -129,8 +120,6 @@ def arm_options(letter: str, mode: str = "real") -> dict:
             extra["minibatch"] = max(64, extra["minibatch"] // DIVIDE[mode])
     if extra:
         o["learner_options"] = {**(o.get("learner_options") or {}), **extra}
-    if letter in QUIZZES:
-        o["quizzes"] = list(QUIZZES[letter])
     if mode == "smoke":
         o.update(pool="top25", max_in_flight=16)
     return o
@@ -141,14 +130,9 @@ def _settings(letter: str, mode: str) -> dict:
     return json.loads(json.dumps({**o, "ppo": dataclasses.asdict(o["ppo"])}))
 
 
-def stages_of(arms: list, maxdamage: bool = True) -> list:
+def stages_of(arms: list) -> list:
     names = [n for n, _ in arms]
-    return ([("train", n) for n in names] + [("maxdamage", n) for n in names if maxdamage]
-            + [("arm-a", n) for n in names if n != "A"])
-
-
-def plan_stages(p: dict) -> list:
-    return stages_of(p["arms"], p.get("maxdamage", True))
+    return [("train", n) for n in names] + [("maxdamage", n) for n in names] + [("arm-a", n) for n in names if n != "A"]
 
 
 def games_of(match: str, seed: int, pairs: int) -> list:
@@ -162,13 +146,11 @@ def games_of(match: str, seed: int, pairs: int) -> list:
 def make_plan(a) -> dict:
     from vespasian.ops import runcfg
 
-    arms, mode = arms_of(a.arms or DEFAULT_ARMS), "smoke" if a.smoke else "rehearse" if a.rehearse else "real"
+    arms, mode = arms_of(a.arms or "".join(ARMS)), "smoke" if a.smoke else "rehearse" if a.rehearse else "real"
     given = {k: getattr(a, k) for k in ("hours", "pairs", "wait_cool") if getattr(a, k) is not None}
     p = {**MODES[mode], **given, "mode": mode, "arms": [list(x) for x in arms], "seed": SEED if a.seed is None else a.seed,
          "facts": a.facts or "verify", "settings": {x: _settings(x, mode) for x in sorted({x for _, x in arms})},
-         "builds": runcfg.live_builds(ROOT), "maxdamage": not a.no_maxdamage}
-    if mode != "smoke" and p["hours"] < 1:                 # (a copy every 15 minutes would leave a short arm hardly any)
-        p["past_every_s"] = 3600 * p["hours"] / 3
+         "builds": runcfg.live_builds(ROOT)}
     if not p["hours"] > 0 or p["pairs"] < 1 or p["wait_cool"] < 0 or p["seed"] < 0:
         raise Refused("--hours must be above 0, --pairs 1 or more, --wait-cool and --seed 0 or more")
     return p
@@ -222,7 +204,7 @@ def seconds_of(p: dict) -> float:
     """What the whole plan takes, roughly: an update under way at the end of an arm is finished before the arm closes."""
     train = sum(3600 * p["hours"] + p["wait_cool"] + START_S + p["settings"][x]["ppo"]["batch_size"] / 2 / DECISIONS_PER_S
                 for _, x in p["arms"])
-    return train + (len(plan_stages(p)) - len(p["arms"])) * (START_S / 2 + 2 * p["pairs"] * GAME_S)
+    return train + (2 * len(p["arms"]) - 1) * (START_S / 2 + 2 * p["pairs"] * GAME_S)
 
 
 # ---------------------------------------------------------------------------------------------- the verdict and the table
@@ -263,24 +245,10 @@ def _done(out: Path, stage: tuple) -> bool:
 
 COLUMNS = (("updates", 9), ("decisions", 12), ("last lr", 10), ("value loss", 12), ("foe guess", 11), ("dec/s", 8), ("mem GB", 8),
            ("vs max-damage", 20), ("vs arm A", 20))
-QUIZ_LEGEND = ("Side quizzes: how often the last update's answers were right, before learning from them. In brackets: what always\n"
-               "giving that update's commonest answer would get. Only what is above it was learned.")
 LEGEND = ("updates, decisions: learned from in the arm's time. last lr: the learning rate of the last update.\n"
           "value loss, foe guess (how often it guessed the opponent's move): means over the last tenth of the time.\n"
           "dec/s: decisions answered per second. mem GB: the most its processes held.\n"
           "Scores: 95% interval in brackets, for the luck of the games only.")
-
-
-def quiz_line(row: dict) -> str:
-    """"game: soon 71.0% (68.2), end ..." from a log row's quiz_* figures; "" without any."""
-    from vespasian.model5 import quiz
-
-    out = []
-    for q, parts in quiz.QUIZZES.items():
-        got = [(p, row.get(f"quiz_{q}_{p}_acc"), row.get(f"quiz_{q}_{p}_base")) for p, *_ in parts]
-        if any(f"quiz_{q}_{p}_acc" in row for p, *_ in parts):
-            out.append(f"{q}: " + ", ".join(f"{p} -" if a is None else f"{p} {100 * a:.1f}% ({100 * b:.1f})" for p, a, b in got))
-    return "; ".join(out)
 
 
 def table(out: Path, plan: dict) -> str:
@@ -291,7 +259,7 @@ def table(out: Path, plan: dict) -> str:
         return "-" if m is None else f"{100 * m['rate']:.1f}% ({100 * m['ci'][0]:.1f}-{100 * m['ci'][1]:.1f})"
 
     head = f"{'arm':<27}" + "".join(f"{c:>{w}}" for c, w in COLUMNS) + "  verdict"
-    lines, notes, quizzes = [head, "-" * (len(head) + 6)], [], []
+    lines, notes = [head, "-" * (len(head) + 6)], []
     for n, r in results(out, plan).items():
         label, t = f"{n:<3} {r['what']}", r["train"]
         if t is None:
@@ -306,8 +274,6 @@ def table(out: Path, plan: dict) -> str:
                  num(t["decisions_per_s"], lambda v: f"{v:.1f}"),
                  num(t.get("memory_gb_max"), lambda v: f"{v:.1f}"), score(r.get("vs_maxdamage")), score(r.get("vs_arm_a")))
         lines.append(f"{label:<27}" + "".join(f"{c:>{w}}" for c, (_, w) in zip(cells, COLUMNS)) + f"  {r['verdict'] or '-'}")
-        if said := quiz_line(t.get("final_quiz") or {}):
-            quizzes.append(f"{n:<3} {said}")
         if (t.get("swap_growth_gb") or 0) > SWAP_GB:
             notes.append(f"! {n} needed {t['swap_growth_gb']:.1f} GB more than the memory held: the Mac swapped, which slowed it")
         notes += [f"! {n}: {k} {v}" for k, v in (t.get("bad") or {}).items() if v]
@@ -315,7 +281,7 @@ def table(out: Path, plan: dict) -> str:
         notes.append("Each arm trained once. Two runs of one arm differ by luck too; repeat A (--arms A...A) to see by how much.")
     if plan["mode"] != "real":
         notes.append(f"! a {plan['mode']} run (tiny model, CPU, piles {DIVIDE[plan['mode']]} times smaller): it measures nothing")
-    return "\n".join([*lines, *(["", *quizzes] if quizzes else []), "", LEGEND, *([QUIZ_LEGEND] if quizzes else []), *notes])
+    return "\n".join([*lines, "", LEGEND, *notes])
 
 
 def write_table(out: Path, plan: dict) -> str:
@@ -323,7 +289,7 @@ def write_table(out: Path, plan: dict) -> str:
 
     text = table(out, plan)
     (out / "table.txt").write_text(text + "\n", encoding="utf-8")
-    atomic_json(out / "summary.json", {"finished": all(_done(out, s) for s in plan_stages(plan)), "plan": plan,
+    atomic_json(out / "summary.json", {"finished": all(_done(out, s) for s in stages_of(plan["arms"])), "plan": plan,
                                        "arms": results(out, plan)})
     return text
 
@@ -339,9 +305,7 @@ def final_numbers(rows: list, seconds: float) -> dict:
 
     return {"updates": len(rows), "decisions_trained": rows[-1]["decisions"] if rows else 0,
             "final_lr": rows[-1]["lr"] if rows else None, "final_value_loss": mean("value_loss"),
-            "final_pred_acc": mean("pred_acc"),
-            **({"final_quiz": quiz} if (quiz := {k: v for k, v in rows[-1].items() if k.startswith("quiz_")} if rows else {})
-               else {})}
+            "final_pred_acc": mean("pred_acc")}
 
 
 class ArmLog:
@@ -605,8 +569,7 @@ def show_plan(out: Path, plan: dict) -> None:
         step = (plan["settings"][x].get("learner_options") or {}).get("minibatch", 512)
         say(f"  {n:<3} {ARMS[x][0]:<24} {p['batch_size']:>7,} decisions per update, {step:,} per step, target_kl "
             f"{p['target_kl']}, first learning rate {p['lr']}, {p['lr_schedule']}")
-    say(f"then {2 * plan['pairs']:,} games per arm against " + ("max-damage, and as many against arm A" if plan.get(
-        "maxdamage", True) else "arm A, and none against max-damage"))
+    say(f"then {2 * plan['pairs']:,} games per arm against max-damage, and {2 * plan['pairs']:,} against arm A")
     say(f"a rough guess: about {seconds_of(plan) / 3600:.1f} hours in all")
     say(f"results: {out}")
     have = machine_gb()
@@ -622,7 +585,7 @@ def run(a) -> int:
 
     if a.resume:
         out = Path(a.resume).resolve()
-        if any(getattr(a, k) for k in ("arms", "out", "facts", "smoke", "rehearse", "no_maxdamage")) \
+        if any(getattr(a, k) for k in ("arms", "out", "facts", "smoke", "rehearse")) \
                 or any(getattr(a, k) is not None for k in ("hours", "pairs", "wait_cool", "seed")):
             raise Refused("--resume goes on with the trial's own settings: give no others")
         plan = _read(out / "plan.json")
@@ -637,9 +600,9 @@ def run(a) -> int:
         out = Path(a.out).resolve() if a.out else ROOT / ".cache" / "learn-trial" / time.strftime("%Y%m%d-%H%M%S")
         chooser_trial.refuse(out, [])
     show_plan(out, plan)
-    todo = [s for s in plan_stages(plan) if not _done(out, s)]
+    todo = [s for s in stages_of(plan["arms"]) if not _done(out, s)]
     if a.resume:
-        say(f"stages left: {len(todo)} of {len(plan_stages(plan))}")
+        say(f"stages left: {len(todo)} of {len(stages_of(plan['arms']))}")
     if a.dry_run:
         return 0
     check_machine(plan["mode"])
@@ -685,10 +648,9 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="tools/learn/mac-trial.sh", formatter_class=argparse.RawDescriptionHelpFormatter,
                                  description="Trains a few arms from nothing for the same time each, then plays them against "
                                  "each other.\n\narms:\n" + "\n".join(f"  {k}  {v[0]}" for k, v in ARMS.items()))
-    ap.add_argument("--arms", help=f"the arms and their order, A among them, such as AB or ATGH (default {DEFAULT_ARMS})")
-    ap.add_argument("--hours", type=float, help="hours of training per arm, also a part of one, such as 0.3334 (default 2)")
+    ap.add_argument("--arms", help="the arms and their order, A among them, such as AB or ABCDA (default ABCD)")
+    ap.add_argument("--hours", type=float, help="hours of training per arm (default 2)")
     ap.add_argument("--pairs", type=int, help="team-swapped pairs per match (default 500, 1,000 games)")
-    ap.add_argument("--no-maxdamage", action="store_true", help="play only the matches against arm A, not those against max-damage")
     ap.add_argument("--wait-cool", type=float, help="seconds of rest before each arm, and up to as long again while the Mac is "
                                                     "hot (default 60)")
     ap.add_argument("--seed", type=int, help=f"the trial's seed, the same for every arm (default {SEED})")

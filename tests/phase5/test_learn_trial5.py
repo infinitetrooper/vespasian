@@ -36,7 +36,7 @@ def test_arm_a_is_the_final_configuration_and_the_others_change_only_what_they_s
     p = a["ppo"]
     assert (p.batch_size, p.target_kl, p.lr, p.lr_schedule) == (8192, 0.015, 3e-4, "adaptive") and a["pool"] is None
     want = {"B": ({}, {"minibatch": 2048}), "C": ({"batch_size": 16384}, {"minibatch": 2048}), "D": ({"target_kl": 0.03}, {})}
-    assert set(L.ARMS) - set(L.QUIZZES) == {"A", *want} == set(L.DEFAULT_ARMS)      # (T, G and H: tests/quiz/test_quiz_trial.py)
+    assert set(L.ARMS) == {"A", *want}
     rest = ("ppo", "learner_options")
     for x, (diff, learner) in want.items():
         o = L.arm_options(x)
@@ -144,7 +144,7 @@ class Fake:
         if what == "train":
             _train(self.out, name)
         else:
-            _score(self.out, name, what, {"A": 700, "B": 560, "C": 505, "D": 400, "T": 560}[name[0]])
+            _score(self.out, name, what, {"A": 700, "B": 560, "C": 505, "D": 400}[name[0]])
         return 0, False
 
 

@@ -4,25 +4,24 @@ A record is one trajectory of the learner's decisions in one game. It keeps each
 worker sent it (the learner decodes it with the same vespasian.rsenc.wire.decode the actor used, so it trains on the
 very arrays the model acted on), the opponent-prediction arrays [C9] with only their used rows, and the numbers.
 
-    pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None, quiz=None) -> bytes
+    pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None) -> bytes
         blocks: bytes per step; ns: legal counts; opp: per step vespasian.model5.opp.opp_arrays (unpadded) or None
         (no label); the rest one number per step. Refuses (PackError) mismatched lengths, an action outside
         0 .. n - 1, a label without opponent arrays, opponent arrays without a label, a label outside 0 .. o_n - 1,
         and opponent arrays whose shapes are not opp_arrays'. la: look-ahead targets, per step None or (option indices,
         probabilities); also refused: an index outside 0 .. n - 1 or named twice, probabilities that are not ones.
-        quiz: the side quizzes' labels, int8[steps, width] (vespasian.model5.quiz.labels), or None.
     unpack5(payload) -> [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...]
         arrays = wire.decode(block) with .n and .kind ("preview" | "turn"); opp = the dict as packed (or
         vespasian.model5.opp.no_label() where None was packed); numbers at float32 precision. Refuses (PackError) a
         record of another layout.RING_VERSION or a malformed one. A record with targets gives a tenth item, the step's
-        target or None; one with quiz labels an eleventh, the step's int8[width].
+        target or None.
     unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder)
     bytes_per_decision(payload, steps) -> float
 
 Payload: pickle protocol 5 of (head, steps, nums) with head {"version": RING_VERSION, "steps": m}; steps[i] =
 (block, n, opp_rows or None) where opp_rows = (o_n, kind, na, nb, sopt_cat u16 [na + nb, 9], sopt_num f32
 [na + nb, 1], rows u16 [o_n, 2 | 4]); nums = {name: numpy array}, and with at least one target "la": {step: (int16[K],
-f32[K])}, and with side quizzes "quiz": int8[steps, width]. A record without either is byte for byte what it was before them.
+f32[K])}.
 """
 from __future__ import annotations
 
@@ -113,13 +112,6 @@ def payload(steps: list, nums: dict) -> bytes:
     return pickle.dumps(({"version": RING_VERSION, "steps": len(steps)}, steps, nums), protocol=5)
 
 
-def quiz_labels(a, m: int) -> np.ndarray:
-    a = np.asarray(a)
-    if a.dtype != np.int8 or a.ndim != 2 or a.shape[0] != m or not a.shape[1] or a.min() < -1:
-        raise PackError(f"quiz labels must be int8[{m} steps, width] of -1 and up, got {a.dtype}{list(a.shape)}")
-    return np.ascontiguousarray(a)
-
-
 def _target(t, n: int, i: int):
     idx, p = np.asarray(t[0], np.int64), np.asarray(t[1], np.float32)
     if idx.ndim != 1 or idx.shape != p.shape or not 2 <= len(idx) <= LA_WIDTH:
@@ -131,7 +123,7 @@ def _target(t, n: int, i: int):
     return idx.astype("<i2"), p.astype("<f4")
 
 
-def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None, quiz=None) -> bytes:
+def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None) -> bytes:
     cols = {"action": action, "logp": logp, "value": value, "adv": adv, "ret": ret, "opp_label": opp_label,
             "entropy": entropy}
     m = len(blocks)
@@ -160,8 +152,6 @@ def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la
     targets = {i: _target(t, int(ns[i]), i) for i, t in enumerate(la or ()) if t is not None}
     if targets:
         nums["la"] = targets
-    if quiz is not None:
-        nums["quiz"] = quiz_labels(quiz, m)
     return payload(steps, nums)
 
 
@@ -174,8 +164,7 @@ def unpack5_raw(payload):
         raise PackError(f"ring record of layout version {head.get('version') if isinstance(head, dict) else head!r}, "
                         f"this reader reads version {RING_VERSION}")
     m = int(head.get("steps", -1))
-    if len(steps) != m or any(len(nums[k]) != m for k, _ in _NUMS) \
-            or ("quiz" in nums and len(nums["quiz"]) != m):
+    if len(steps) != m or any(len(nums[k]) != m for k, _ in _NUMS):
         raise PackError(f"ring record says {m} steps and holds {len(steps)}")
     return ([s[0] for s in steps], [int(s[1]) for s in steps], [_expand(s[2]) for s in steps], nums)
 
@@ -191,8 +180,7 @@ def unpack5(payload) -> list:
         a.kind = "preview" if a["preview_mask"].any() else "turn"
         out.append((a, o, int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
                     float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]),
-                    float(nums["entropy"][i]), *((nums.get("la", {}).get(i),) if "la" in nums or "quiz" in nums else ()),
-                    *((nums["quiz"][i],) if "quiz" in nums else ())))
+                    float(nums["entropy"][i]), *((nums["la"].get(i),) if "la" in nums else ())))
     return out
 
 
