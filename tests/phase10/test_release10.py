@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -50,11 +51,17 @@ def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
 
     d = tool("package").package("latest", run.dir, run.games, "vespasian-md-v1", run.out)
     file, card = run.out / "vespasian-md-v1.safetensors", (run.out / "README.md").read_text()
-    assert sorted(p.name for p in run.out.iterdir()) == ["README.md", file.name] and d["iteration"] == 2
+    assert sorted(p.name for p in run.out.iterdir()) == ["README.md", "config.json", file.name] and d["iteration"] == 2
     assert export.load_model_file(file)[1]["weights_sha256"] == run.shas[2]
     assert "{{" not in card and hashlib.sha256(file.read_bytes()).hexdigest() in card
-    assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card and "2,000 updates" in card
+    assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card
     assert "| 2 | 1 won, 1 lost |" in card and "| 1 | 0 won, 1 lost |" in card
+    config = json.loads((run.out / "config.json").read_text())
+    assert config["file"] == file.name and config["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
+    assert "value: 72.0\n" in card and "value: 92.0\n" in card
+    model = export.load_model_file(file)[0]
+    assert f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f} million parameters" in card
+    assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b|\bV2\b", card)     # the page shows the outcome only
     assert "1080 Elo" in card and "1500" not in card              # look-ahead games are another player
 
 
@@ -88,6 +95,7 @@ class Hub:
 
     def __init__(self, name="infinitetrooper", private=None, sha=None):
         self.name, self.private, self.sha, self.files, self.calls = name, private, sha, {}, []
+        self.tags = {}
 
     def whoami(self):
         return {"name": self.name}
@@ -102,6 +110,16 @@ class Hub:
 
     def get_paths_info(self, repo, paths):
         return [NS(lfs=NS(sha256=self.sha or self.files[p])) for p in paths]
+
+    def list_repo_refs(self, repo):
+        return NS(tags=[NS(name=t) for t in self.tags])
+
+    def delete_tag(self, repo, tag):
+        del self.tags[tag]
+
+    def create_tag(self, repo, tag):
+        assert tag not in self.tags
+        self.tags[tag] = dict(self.files)
 
     def repo_info(self, repo):
         return NS(private=self.private, siblings=[NS(rfilename=n) for n in self.files])
@@ -126,11 +144,15 @@ def test_an_upload_is_private_and_public_is_its_own_step(folder):
         u.make_public(hub, REPO)
     assert "(private)" in u.upload(hub, folder, REPO)
     assert hub.calls == ["create", "upload"] and hub.private is True
+    assert hub.tags == {"MD-V1": hub.files}
+    (folder / "README.md").write_text((folder / "README.md").read_text() + "more\n")
+    u.upload(hub, folder, REPO)
+    assert hub.tags == {"MD-V1": hub.files}                       # an updated page moves the tag along
     u.make_public(hub, REPO)
     assert hub.private is False
     with pytest.raises(u.UploadError, match="public already"):
         u.upload(hub, folder, REPO)
-    assert hub.calls.count("upload") == 1
+    assert hub.calls.count("upload") == 2
 
 
 def test_another_account_or_a_changed_folder_sends_nothing(folder):
@@ -143,6 +165,11 @@ def test_another_account_or_a_changed_folder_sends_nothing(folder):
     with pytest.raises(u.UploadError, match="must hold"):
         u.upload(hub, folder, REPO)
     (folder / "notes.txt").unlink()
+    good = (folder / "config.json").read_text()
+    (folder / "config.json").write_text(good.replace("vespasian-md-v1.safetensors", "other.safetensors"))
+    with pytest.raises(u.UploadError, match="names another file"):
+        u.upload(hub, folder, REPO)
+    (folder / "config.json").write_text(good)
     (folder / "README.md").write_text("{{SHA256}}")
     with pytest.raises(u.UploadError, match="blanks"):
         u.upload(hub, folder, REPO)

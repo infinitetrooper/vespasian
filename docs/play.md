@@ -1,6 +1,33 @@
 # Playing against Vespasian
 
-You play it on Pokémon Showdown: the bot goes online there with its own account, and you or anyone else challenges it.
+There are two ways. On your own computer, which needs no account, or online, where the bot has its own Showdown account and anyone can
+challenge it.
+
+## On your own computer
+
+Without the project, one line gets everything into `~/.vespasian` and starts a game. Each published model has its own, in `get/`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
+```
+
+With the project on your computer:
+
+```sh
+./play.sh            # or a published model by name, such as ./play.sh MD-V1
+```
+
+It does what is missing of the [setup](setup.md), downloads the published model, starts the pinned Showdown server on this computer
+only, and opens Showdown's page in your browser. You have a name and a lent team already, and the challenge is open: click **Challenge**.
+Ctrl-C in the terminal stops it.
+
+- `--model-file FILE` plays a file you already have, and `--team FILE` gives the bot a team. Without one it takes a new team every game, of
+  Pokémon it trained with.
+- For your own team, open the **Teambuilder** in that page first. The browser keeps it for next time; the lent team changes with each start.
+- The page and its pictures come from Showdown's site, so you need the internet. Its login service is never asked. The games stay on your
+  computer, in `.cache/play/games`.
+
+The rest of this page is about the online bot.
 
 ## Before the first time
 

@@ -39,6 +39,7 @@ def test_every_command_and_flag_exists(page):
     text = (ROOT / page).read_text().replace("\\\n", " ")
     seen = {}
     assert "vespasian.bot" not in text
+    text = re.sub(r"\./play\.sh", "python showdown-live play", text)
     for cmd in re.findall(r"python (-m vespasian[^\n`]*|showdown-live[^\n`]*)", text):
         words = cmd.split()
         key = tuple(words[:2])              # `-m MODULE`, or `showdown-live COMMAND`
