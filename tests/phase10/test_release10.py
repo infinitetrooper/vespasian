@@ -40,7 +40,7 @@ def run(tmp_path):
     games = tmp_path / "games"
     games.mkdir()
     rows = [(1, "", "open", True, 1010), (2, "", "open", True, 1100), (2, "", "open", False, 1090), (2, "", "closed", False, 1080),
-            (2, "+la1", "open", True, 1500)]
+            (2, "+la1", "open", True, 1500), (2, "+la1", "closed", False, 1470), (1, "+la1", "open", True, 1900)]
     (games / "ladder.jsonl").write_text("".join(json.dumps({
         "t": i, "set": False, "room": f"r{i}", "sheets": sheets, "won": won, "ended": "win", "rating_before": 1000,
         "rating_after": after, "model": f"V{n}", "model_sha": shas[n][:12] + mark}) + "\n"
@@ -57,14 +57,16 @@ def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
     assert export.load_model_file(file)[1]["weights_sha256"] == run.shas[2]
     assert "{{" not in card and hashlib.sha256(file.read_bytes()).hexdigest() in card
     assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card
-    assert "| 2 | 1 won, 1 lost |" in card and "| 1 | 0 won, 1 lost |" in card
+    assert "| 1 won, 0 lost | 1 won, 1 lost |" in card and "| 0 won, 1 lost | 0 won, 1 lost |" in card
+    assert "| 2: 1 won, 1 lost | 3: 1 won, 2 lost |" in card
     config = json.loads((run.out / "config.json").read_text())
     assert config["file"] == file.name and config["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
     assert "value: 72.0\n" in card and "value: 92.0\n" in card
     model = export.load_model_file(file)[0]
     assert f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f} million parameters" in card
     assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b|\bV2\b", card)     # the page shows the outcome only
-    assert "1080 Elo" in card and "1500" not in card              # look-ahead games are another player
+    assert "| **1500** | 1100 |" in card and "| 1470 | 1080 |" in card       # look-ahead games are another player
+    assert "1900" not in card and "1010" not in card                       # and so is another version
 
 
 def test_nothing_is_made_when_something_is_missing(run, tmp_path):
