@@ -50,5 +50,7 @@ Fixed on 2026-12-26, before the first game. In a simulation it says HELPS in 2% 
 - **V8 looks ahead only with open team sheets.** It never learned to guess hidden items and moves, so in a closed game it plays as before. V2 can look ahead in both.
 - The bot's guess of the opponent's move comes from V8 itself. Other players do other things, so expect less than when V8 plays itself.
 - A move is sent within 5 seconds, whatever happens. When the time runs out it plays the move it had without looking ahead.
-- Training and other tests on the Mac slow both. Run them one after the other.
+- **It may run beside V2's speed and learning trials** (Akhil, 2026-12-26: a bot beside training is the real situation). They do not refuse each other. Do step 1 before a trial starts, because its builds and tests can make a trial stop.
+- A busy Mac makes look-ahead slower, not late for Showdown, which allows 55 seconds a turn and 7 minutes a game. In the cloud, with an untrained model of V8's size: nine moves in ten within 0.3 s beside a
+  small learning trial, and within 4 s with the processor far overloaded as well (18 moves, the slowest 4.9 s, one played without looking ahead). `bot_report.py` shows how often that happens.
 - Games with look-ahead are saved under their own name, so `showdown-live results` shows them apart too.
