@@ -1,7 +1,7 @@
 """Puts the folder package.py made on Hugging Face: private first, public only when asked.
 
-    uv run --with huggingface_hub python tools/release/upload.py                  makes the private repository, or updates it, and
-        puts the tag --tag (MD-V1) on what was uploaded: `play.sh MD-V1` downloads that tag, so a later model in the same
+    uv run --with huggingface_hub python tools/release/upload.py --tag MD-V1      makes the private repository, or updates it, and
+        puts that tag on what was uploaded: `play.sh MD-V1` downloads that tag, so a later model in the same
         repository changes nothing for it
     uv run --with huggingface_hub python tools/release/upload.py --make-public    makes that repository public; uploads nothing
 
@@ -60,13 +60,14 @@ def check_folder(folder) -> tuple[Path, str]:
     return folder / files[0], sha
 
 
-def upload(api, folder, repo: str, public_ok: bool = False, tag: str = "MD-V1") -> str:
+def upload(api, folder, repo: str, public_ok: bool = False, *, tag: str) -> str:
     file, sha = check_folder(folder)
     _account(api, repo)
     api.create_repo(repo, private=True, exist_ok=True)
     if not api.repo_info(repo).private and not public_ok:
         raise UploadError(f"{repo} is public already, so an upload is public at once: add --update-public if you mean that")
-    api.upload_folder(repo_id=repo, folder_path=str(folder), commit_message=f"Release {file.stem}")
+    api.upload_folder(repo_id=repo, folder_path=str(folder), commit_message=f"Release {tag}",
+                      delete_patterns=["*.safetensors"])        # the page holds the newest release only; older ones stay under their tags
     there = api.get_paths_info(repo, [file.name])
     if len(there) != 1 or there[0].lfs is None or there[0].lfs.sha256 != sha:
         raise UploadError(f"uploaded, but {repo} does not show the same checksum for {file.name}: look at it before going on")
@@ -87,12 +88,14 @@ def make_public(api, repo: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--folder", default=str(ROOT / ".cache" / "release" / "vespasian-md-v1"))
+    ap.add_argument("--folder", default=str(ROOT / ".cache" / "release" / "vespasian-md"))
     ap.add_argument("--repo", default=REPO)
-    ap.add_argument("--tag", default="MD-V1", help="the release's name in showdown-live/published.json")
+    ap.add_argument("--tag", help="the release's name in showdown-live/published.json, such as MD-V1; an upload needs it")
     ap.add_argument("--update-public", action="store_true", help="upload even though the repository is public already")
     ap.add_argument("--make-public", action="store_true", help="make the repository public; nothing is uploaded")
     a = ap.parse_args(argv)
+    if not a.make_public and not a.tag:
+        ap.error("--tag is missing: the release's name, such as MD-V1")
     try:
         t = token()
         from huggingface_hub import HfApi
