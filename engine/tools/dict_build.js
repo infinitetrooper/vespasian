@@ -7,6 +7,8 @@
 // writes data/dictionary.json and data/dictionary.json.sha256 (sha256sum line format). Layout and rules:
 // docs/verification/phase-4-early.md section 2. Cosmetic forms (Showdown's cosmeticFormes) are aliases of
 // their base's ID; every other form has its own ID. IDs are permanent: a later version only appends.
+// showdown_commit is the commit the content was first made from; a rebuild on another one that gives the same content
+// changes nothing.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -136,9 +138,11 @@ function build({previous = null} = {}) {
 	};
 	if (previous) {
 		if (previous.layout_version !== LAYOUT_VERSION) throw new Error('layout_version changed: not a plain upgrade');
-		const same = JSON.stringify(sorted({...dict, dictionary_version: 0})) ===
-			JSON.stringify(sorted({...previous, dictionary_version: 0}));
-		dict.dictionary_version = previous.dictionary_version + (same ? 0 : 1);
+		const content = d => JSON.stringify(sorted({...d, dictionary_version: 0, showdown_commit: null}));
+		// another Showdown commit with the same content: the file stays as it is, commit included, because its checksum is
+		// in every model file and in the description vectors
+		if (content(dict) === content(previous)) return previous;
+		dict.dictionary_version = previous.dictionary_version + 1;
 	}
 	return dict;
 }

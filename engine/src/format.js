@@ -4,17 +4,17 @@
 const fs = require('fs');
 const path = require('path');
 const {Dex} = require('pokemon-showdown/dist/sim/dex'); // the Dex alone (the fact path loads no battle code, 3.0e)
-const {FORMAT_ID, REGMC_FORMAT_ID} = require('./config');
+const {FORMAT_ID, REGMC_SPEC} = require('./config');
 
 const ROOT = path.resolve(__dirname, '../..');
 
 /**
  * Items that Reg M-C's rule table bans and Reg M-D's does not, found by comparing the two formats'
- * rule tables in Showdown's own format data (never a typed list). Returns [{id, name, megaStone}],
+ * rule tables (Reg M-C's, which Showdown has removed, from config.js REGMC_SPEC). Returns [{id, name, megaStone}],
  * sorted by id.
  */
 function regmdOnlyItems() {
-	const mc = Dex.formats.getRuleTable(Dex.formats.get(REGMC_FORMAT_ID, true));
+	const mc = Dex.formats.getRuleTable(Dex.formats.get(REGMC_SPEC, true));
 	const md = Dex.formats.getRuleTable(Dex.formats.get(FORMAT_ID, true));
 	const dex = Dex.forFormat(Dex.formats.get(FORMAT_ID, true));
 	const out = [];

@@ -39,7 +39,7 @@ from showdown_live.wsclient import WsClient, WsError
 TOOLS = Path(__file__).resolve().parent
 BOT_NAME = "Vespasian"
 TEAMS = ROOT / "engine" / "test" / "fixtures" / "bot-teams"
-SERVER_COMMIT = "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+SERVER_COMMIT = "54ec6f0868122a11932f820f89494ad6acb0f733"
 PS_DIR = Path(os.path.realpath(ROOT / "node_modules" / "pokemon-showdown"))   # the pinned server copy
 
 

@@ -144,10 +144,9 @@ function requiredEntries() {
 		for (const id of Object.keys(e.moves || {})) add('move', id, 'stats-table');
 	}
 	// random-sets: Showdown's Champions random-doubles sets for pool species
-	const {Teams} = require('pokemon-showdown');
-	const {GENERATOR_FORMAT} = require('../teams');
+	const {randomDoubles} = require('../teamgen/showdown_sets');
 	const {poolSets} = require('../calc/teams3');
-	const sets = poolSets(Teams.getGenerator(GENERATOR_FORMAT, [1, 2, 3, 4]).randomDoublesSets, t);
+	const sets = poolSets(randomDoubles([1, 2, 3, 4]).randomDoublesSets, t);
 	for (const key of Object.keys(sets).sort()) {
 		for (const set of sets[key].sets || []) {
 			for (const m of set.movepool || []) add('move', m, 'random-sets');

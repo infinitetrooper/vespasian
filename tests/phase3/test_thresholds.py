@@ -27,7 +27,7 @@ FORBIDDEN_RUST = ("rustup", "brew install rust", "brew upgrade rust", "brew unin
 
 PLAN = {
     # ---- added checks --------------------------------------------------------------------------------
-    "3.0a": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+    "3.0a": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
              "workers": 8, "transport": "tcp-loopback", "operating_point": "full-load", "f": 800},
     "3.0b": {"max_overlap": 0},
     "3.0c": {"progress_every_s": 60, "max_gap_s": 300, "long_run_s": 300},

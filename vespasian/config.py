@@ -9,14 +9,19 @@ and turn cap; a test checks the two files agree.
     run_config(**kw)     FROZEN merged with run-only keys. A frozen key given any other value, or an
                          unknown key, raises FrozenSettingError (a ValueError). Giving a frozen key its
                          own value is allowed (so a run can state the settings it relies on).
+    same_rules(commit)   whether a file made on that Showdown commit is good here: its Reg M-D has the pinned one's digest
+                         (data/showdown-rules.json, written by engine/tools/showdown_rules.js). The pin itself always is.
 """
 from __future__ import annotations
 
+import json
+from functools import cache
+from pathlib import Path
 from types import MappingProxyType
 
 FROZEN = MappingProxyType({
     "format_id": "gen9championsvgc2026regmd",              # [B1, C15] Reg M-D rules, Bo1
-    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",  # [A4]
+    "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",  # [A4]
     "s0": 5828,            # sustained raw simulator decisions/s (0.6, minutes 26-30, full load)
     "e0": 651.6,           # sustained combined-load decisions/s (0.10 / 0.13, user decision)
     "l0": 651.9,           # learner's use of new decisions/s, 2 PPO passes
@@ -44,6 +49,16 @@ RUN_KEYS = frozenset({
     "seed", "games", "pairs", "decisions", "points", "duration_s", "out_dir",
     "round_trips", "trials", "warmup_s", "sample_every_s",
 })
+
+
+@cache
+def _rules() -> dict:
+    return json.loads((Path(__file__).resolve().parents[1] / "data" / "showdown-rules.json").read_text())
+
+
+def same_rules(commit) -> bool:
+    pin = FROZEN["showdown_commit"]
+    return commit == pin or (isinstance(commit, str) and commit in _rules() and _rules()[commit] == _rules().get(pin))
 
 
 class FrozenSettingError(ValueError):

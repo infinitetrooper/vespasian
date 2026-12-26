@@ -34,7 +34,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const {TeamValidator, Teams} = require('pokemon-showdown');
-const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
+const {FORMAT_ID, sameRules} = require('../config');
 const odds = require('../calc/odds');
 const {Rng} = require('../rng');
 const {parseSpread} = require('../spreads');
@@ -105,8 +105,11 @@ class PackSource {
 	constructor(file, bucketsFile, mix, kinds) {
 		const raw = readChecked(file);
 		const pack = JSON.parse(zlib.gunzipSync(raw.data));
-		for (const [k, want] of [['format', FORMAT], ['format_id', FORMAT_ID], ['showdown_commit', SHOWDOWN_COMMIT]]) {
+		for (const [k, want] of [['format', FORMAT], ['format_id', FORMAT_ID]]) {
 			if (pack[k] !== want) throw new Error(`team source: ${file}: ${k} is ${pack[k]}, not ${want}`);
+		}
+		if (!sameRules(pack.showdown_commit)) {
+			throw new Error(`team source: ${file}: showdown_commit is ${pack.showdown_commit}, a Showdown with other rules`);
 		}
 		const rawOdds = readChecked(bucketsFile);
 		this.table = odds.loadTable(bucketsFile);

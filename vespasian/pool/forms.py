@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "engine/tools/species_forms.js"
 
 
-def species_data(names, formatid: str = "gen9championsvgc2026regmc", node: str = "node") -> dict:
+def species_data(names, formatid: str = "gen9championsvgc2026regmd", node: str = "node") -> dict:
     names = list(dict.fromkeys(names))
     p = subprocess.run([node, str(TOOL), formatid], input=json.dumps(names), capture_output=True,
                        text=True, cwd=ROOT, timeout=120)

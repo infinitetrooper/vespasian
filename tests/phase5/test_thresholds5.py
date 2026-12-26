@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 PLAN = {
     # ---- added checks --------------------------------------------------------------------------------
-    "5.0a": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+    "5.0a": {"format_id": "gen9championsvgc2026regmd", "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
              "workers": 8, "transport": "tcp-loopback", "operating_point": "full-load", "ppo_passes": 2,
              "caching": "off"},
     "5.0b": {"max_overlap": 0},

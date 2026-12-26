@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {Dex} = require('pokemon-showdown');
-const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../src/config');
+const {FORMAT_ID, sameRules} = require('../src/config');
 const DB = require('../tools/dict_build');
 
 const DATA = path.resolve(__dirname, '../../data');
@@ -31,13 +31,15 @@ test('4.21 checksum file matches, header names the pin and format', () => {
 	const sum = fs.readFileSync(path.join(DATA, 'dictionary.json.sha256'), 'utf8');
 	const hex = crypto.createHash('sha256').update(fs.readFileSync(DICT_PATH)).digest('hex');
 	assert.equal(sum, `${hex}  dictionary.json\n`);
-	assert.equal(dict.showdown_commit, SHOWDOWN_COMMIT);
+	assert.ok(sameRules(dict.showdown_commit), 'made from a Showdown with other rules');
 	assert.equal(dict.format, FORMAT_ID);
 	assert.deepEqual(dict.reserved, {none: 0, unknown: 1, hidden: 2});
 });
 
 test('4.21 rebuilding from the pinned Showdown gives the same bytes', () => {
-	assert.equal(DB.serialize(DB.build()), fs.readFileSync(DICT_PATH, 'utf8'));
+	// the commit it was first made from stays while the content does (engine/tools/dict_build.js)
+	assert.equal(DB.serialize(DB.build({previous: dict})), fs.readFileSync(DICT_PATH, 'utf8'));
+	assert.equal(DB.serialize({...DB.build(), showdown_commit: dict.showdown_commit}), fs.readFileSync(DICT_PATH, 'utf8'));
 });
 
 test('4.21 the format dex list equals the champions mod list', () => {

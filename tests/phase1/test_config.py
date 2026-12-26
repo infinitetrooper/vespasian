@@ -12,7 +12,7 @@ import pytest
 
 EXPECTED = {
     "format_id": "gen9championsvgc2026regmd",
-    "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+    "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
     "s0": 5828,
     "e0": 651.6,
     "l0": 651.9,

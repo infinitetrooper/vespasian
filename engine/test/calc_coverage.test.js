@@ -33,7 +33,7 @@ const key = r => `${r.kind}:${r.id}`;
 
 test('the handler table regenerates from Showdown\'s data with the same rows', () => {
 	const committed = readJson(TABLE);
-	assert.equal(committed.generatedFrom.showdown_commit, '24c80eefdadc02bbcac1d3a3e69c9f89dad244f7');
+	assert.ok(require('../src/config').sameRules(committed.generatedFrom.showdown_commit));
 	const fresh = gen().handlerRows().map(r => [key(r), [...r.events].sort().join(',')]).sort();
 	const rows = committed.rows.map(r => [key(r), [...r.events].sort().join(',')]).sort();
 	assert.deepEqual(rows, fresh);

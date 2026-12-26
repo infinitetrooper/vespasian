@@ -45,5 +45,5 @@ test('U13 runner: frozen values reported by every job', () => {
 	const {runJob} = require('../src/harness/calc_verify');
 	const r = runJob({job: 'frozen'});
 	assert.deepEqual(r.frozen, {format_id: 'gen9championsvgc2026regmd',
-		showdown_commit: '24c80eefdadc02bbcac1d3a3e69c9f89dad244f7'});
+		showdown_commit: '54ec6f0868122a11932f820f89494ad6acb0f733'});
 });

@@ -1,22 +1,22 @@
 {
- "showdown_commit": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+ "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
  "files": {
-  "config/formats.ts": "91cc9fa1236bcb6fe0d98942d7b4db7af86bdaaa87f41c5449f91fcd5092d9e9",
+  "config/formats.ts": "dd1b545984acfd34bd2a09e096c0165073fe0bd2a247d0723bdc8a5a9411c51b",
   "data/abilities.ts": "f254a559224412c9a46fccb6ee4d18afe31ead87245e8a474552b23a982bf0c3",
   "data/conditions.ts": "58dbc48efbf3630e74a4ddb0aef19ab3128e1644fed893e7d6885328cb235e85",
-  "data/formats-data.ts": "6e86cc5ebe933039688f9605ae1462f7934b6dc0776dc371e33dfadd7c8660fa",
-  "data/items.ts": "2e723c4972af88b555e30308e63b3ff2db405ff58cbc57e60490ef7afa6bae03",
+  "data/formats-data.ts": "52064150ad8a91cc228777733f1c136a4e572e492316e004695739c21ad7d0c0",
+  "data/items.ts": "bb5d30b6fc7c8fe320a7f69e5612901a1ff50848203b36e0b1c06ca1d59577ee",
   "data/mods/champions/abilities.ts": "938220f1903ff295f02759a29ae007abad71216c5a37f5e950681cea9e36873f",
   "data/mods/champions/conditions.ts": "42f814656a23a386398fc66f20915f9d4df1dd9f23c5ad0071dc50a799faa738",
-  "data/mods/champions/formats-data.ts": "d9061281a2ba32da627721c322f740cfac5d74dd397a5d5811e15beb63baaa3a",
+  "data/mods/champions/formats-data.ts": "2bea6dacdd053681002c12d147b56be1394e3f4ea3e33f96f6c4de684fabb5bf",
   "data/mods/champions/items.ts": "6ef65fb0c302465dd9e72036b0d3db2440bf6f572944e0e77c017999fa92b769",
   "data/mods/champions/moves.ts": "714ecbf5dd6f029b286dd944c5f6366d40a6f2958d624c737aefba461d6d3cc8",
-  "data/mods/champions/rulesets.ts": "c64f25e32c85f6eb4ce25850e3740211363f4b87709b5d9883eae8fc92d4d100",
+  "data/mods/champions/rulesets.ts": "6687a0b35c917146d754e5a8910526b58b086085d4ce3318b18c5d07006b7756",
   "data/mods/champions/scripts.ts": "9271e6fdbbc66adeb6c0ae3e449b0b6e2542f50ddb97c3f6389059abc6d373ae",
   "data/moves.ts": "2f65fb16bc8431e14c6032149ae8790b8926562b44eda6cc47a9feee7a922fa2",
   "data/natures.ts": "5cfefee4c23dd19f629deb9a67f75361226bd24fe34cefe9a13d30d985428416",
-  "data/pokedex.ts": "d5a43ae401ec72c69139b0dccd569874faa2de93047a647441c27420c4849457",
-  "data/rulesets.ts": "ec199f2e28755e93d36fa6a16bf4709057ad771a2397b9bbde94812195d58bd3",
+  "data/pokedex.ts": "ba2ccdbbcf29a8242f4de6f48cb64135b696559ff24fa789c4c83da3bf5a0850",
+  "data/rulesets.ts": "a9a92a0fef49cc77b57ce490de8d343a11afcf3bde43860ccc31b3905ebda5bb",
   "data/typechart.ts": "9b4cd632118111e4f3154e2ad50e752e07463fbae655e85f44304101bd90b1ad",
   "sim/battle-actions.ts": "b9ccc12accdaa1189dcfdd6807c8d4a955756d46f8299ac9b0ab08edb38f7236",
   "sim/battle-queue.ts": "029c257b2a8ef4ada6c96d63319b4d2290ad3f6b4ee168b18c232e4d05b98b87",
@@ -27,9 +27,9 @@
   "sim/dex-items.ts": "2b1034b79b4c365fa05ff8c5cf6d4acb0bb82a406752451e4635f64d58e1fc4a",
   "sim/dex-moves.ts": "050374504829be3c0d449629de2e9e8a02330b293462b694e868ded28d18b1b8",
   "sim/dex-species.ts": "5f47308e655371968c3b4ddc6680cf0da1c92022c330625ca5cce71e3f0e43ce",
-  "sim/dex.ts": "e4541bdef8f8256e045549969b6b20a27083fd7078af91f59ac378335efee2b5",
+  "sim/dex.ts": "f567c7f629c94a100390086f5300f192bc90c50f0171c49e4d2d93978c4bc179",
   "sim/field.ts": "73ff8950ef5e327b1e79671aa0d34e22bd198dfee01c95a86216e37a97bc5ffd",
   "sim/pokemon.ts": "d94a6fdee0990f49f800fdf7320e17ea3aeb5c1cd0fff6133fe10ed3077504aa",
-  "sim/side.ts": "56c7a29703644d080e25267a71e75a926dc63259138d9484d99385e9865f3b72"
+  "sim/side.ts": "789e9ddfd76bb38b17c00d99faa6d835fbefe737cf35dd6e694e6a5dca18b9c1"
  }
 }

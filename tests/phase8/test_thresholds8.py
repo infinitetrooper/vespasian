@@ -32,7 +32,7 @@ def test_pinned_and_frozen(T):
     from vespasian.config import FROZEN
 
     a = T["8.0a"]
-    assert a["showdown_commit"] == FROZEN["showdown_commit"] == "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+    assert a["showdown_commit"] == FROZEN["showdown_commit"] == "54ec6f0868122a11932f820f89494ad6acb0f733"
     assert "client_commit" not in a          # there is no local page any more (2026-12-24)
     assert a["bo1_format"] == FROZEN["format_id"] == "gen9championsvgc2026regmd"
     assert a["bo3_format"] == "gen9championsvgc2026regmdbo3"

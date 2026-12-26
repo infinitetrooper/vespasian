@@ -65,7 +65,7 @@ def test_file_format_is_phase6s(tmp_path):
     assert raw["meta"]["model_config"]["kind"] == "full5"
     assert raw["meta"]["model_config"]["width"] == 32 and raw["meta"]["model_config"]["layers"] == 1
     assert raw["meta"]["version"] == 1 and raw["meta"]["training_step"] == 10
-    assert raw["meta"]["showdown_commit"] == "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+    assert raw["meta"]["showdown_commit"] == "54ec6f0868122a11932f820f89494ad6acb0f733"
     assert sources.VERSION_FORMAT == store.FORMAT == "vespasian-version/1"
     _, meta = sources.version(d, 1)
     assert meta["source"] == "league" and meta["file"] == str(d / "versions" / "V1.pt")

@@ -5,7 +5,7 @@
 //
 //   packState(input) -> {ints: Int32Array, strings: string[], dictSha256}
 //   unpackState({ints, strings}) -> input
-//   DICT           the string dictionary (sorted, from the pinned Showdown's Champions data); DICT_SHA256
+//   DICT           the string dictionary (sorted, from the pinned Showdown's Champions data, less NOT_IN_REGMD); DICT_SHA256
 //   LAYOUT         {version, schema, dict sha256, codes} for the Rust side (U3 writes it to calc/data/layout.json)
 //   packRequest({attacker, target, move, hit = 1}, packed) -> Int32Array(6) for the calculator's damage call:
 //                  [attacker side (0 = p1, 1 = p2), attacker position, target side, target position, move code,
@@ -26,6 +26,12 @@ const {SCHEMA} = require('./state');
 const NULL_INT = -2147483648;
 const LAYOUT_VERSION = 1;
 
+// Names Showdown added after the calculator's build was approved, for things Reg M-D does not have: a fan-made Pokemon and
+// Gen 3's e-Reader berries. In the dictionary they would move every later code and so make another build of the same
+// calculator. Out of it, they pack like any other unknown string. engine/test/showdown_rules.test.js fails if the
+// Champions data ever has one of them.
+const NOT_IN_REGMD = ['mysteria', 'Mysteria', 'drashberry', 'eggantberry', 'ginemaberry', 'pumkinberry', 'tougaberry', 'yagoberry'];
+
 function buildDict() {
 	const dex = Dex.mod('champions');
 	const set = new Set();
@@ -39,6 +45,7 @@ function buildDict() {
 	for (const n of dex.natures.all()) add(n.name);
 	for (const s of ['M', 'F', 'N', 'y', 'r', 'g', 'p1', 'p2', 'hp', 'atk', 'def', 'spa', 'spd', 'spe',
 		'accuracy', 'evasion', 'brn', 'par', 'slp', 'frz', 'psn', 'tox', 'fnt']) add(s);
+	for (const s of NOT_IN_REGMD) set.delete(s);
 	return [...set].sort();
 }
 
@@ -310,4 +317,4 @@ function packRequest({attacker, target, move, hit = 1}, packed) {
 
 const LAYOUT = {version: LAYOUT_VERSION, nullInt: NULL_INT, schema: SCHEMA, dictSha256: DICT_SHA256, dictSize: DICT.length};
 
-module.exports = {packState, packStateChecked, withGuessPacked, unpackState, packRequest, REQUEST_FIELDS, DICT, DICT_SHA256, NULL_INT, LAYOUT};
+module.exports = {packState, packStateChecked, withGuessPacked, unpackState, packRequest, REQUEST_FIELDS, DICT, DICT_SHA256, NOT_IN_REGMD, NULL_INT, LAYOUT};

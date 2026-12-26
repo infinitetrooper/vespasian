@@ -31,7 +31,7 @@
 const crypto = require('node:crypto');
 const path = require('node:path');
 const {Dex, TeamValidator, toID} = require('pokemon-showdown');
-const {FORMAT_ID, REGMC_FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
+const {FORMAT_ID, REGMC_SPEC, SHOWDOWN_COMMIT} = require('../config');
 const {main} = require('./cli');
 const {ProgressWriter} = require('../calc/progress');
 const {poolEntry} = require('../calc/teams3');
@@ -139,7 +139,7 @@ function batch(args) {
 	const listed = new Set(gen.pool);
 	const pool = new Set(table().pool);
 	const fresh = new TeamValidator(FORMAT_ID);
-	const regmc = new TeamValidator(REGMC_FORMAT_ID);
+	const regmc = new TeamValidator(REGMC_SPEC);
 	const file = archetypes.load(); // checksum checked
 	const r = {
 		job: 'batch', frozen: FROZEN, seed, start, count, pool: list ? list : 'full', listSize: gen.pool.length,
@@ -315,7 +315,7 @@ function formatJob() {
 		mon('Whimsicott', {item: 'Mental Herb', ability: 'Prankster', moves: ['Protect', 'Tailwind', 'Moonblast', 'Helping Hand']}),
 	] : null;
 	const md = team ? gen.validator.validateTeam(JSON.parse(JSON.stringify(team))) : ['no M-D-only item'];
-	const mc = team ? TeamValidator.get(REGMC_FORMAT_ID).validateTeam(JSON.parse(JSON.stringify(team))) : null;
+	const mc = team ? TeamValidator.get(REGMC_SPEC).validateTeam(JSON.parse(JSON.stringify(team))) : null;
 	return {job: 'format', frozen: FROZEN, generatorFormatId: gen.formatId, validatorFormatId: gen.validator.format.id,
 		engineFormatId: FORMAT_ID, fixtureItem: item ? item.name : null,
 		fixtureAcceptedMD: !md || md.length === 0, fixtureProblemsMD: md || [],

@@ -109,7 +109,7 @@ def test_checksum_list_and_verify(tmp_path):
 def test_species_forms_from_showdown():
     from vespasian.pool.forms import species_data
 
-    d = species_data(["Charizard-Mega-Y", "Indeedee-F", "Meowstic-F", "Rotom-Wash"], "gen9championsvgc2026regmc")
+    d = species_data(["Charizard-Mega-Y", "Indeedee-F", "Meowstic-F", "Rotom-Wash"], "gen9championsvgc2026regmd")
     assert d["Charizard-Mega-Y"]["isMega"] is True
     assert d["Charizard-Mega-Y"]["megaFrom"]["name"] == "Charizard"
     assert d["Indeedee-F"]["baseStats"] != d["Indeedee-F"]["base"]["baseStats"]

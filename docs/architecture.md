@@ -43,7 +43,7 @@ Everything runs on one M1 Mac (4 performance + 4 efficiency cores, 16 GB). The N
 | Pool | The top 100 Pokémon by usage. A Mega counts with its base species; forms that battle differently (Rotom-Wash vs Rotom-Heat) are separate entries **[B4, C13]**. The list is built and tested for enough data in Phase 0, then frozen **[A3]** |
 | Team sheets | Open: both sides see species, items, abilities and moves. Spreads (Stat Points and nature) stay hidden; a filter in the bridge removes the opponent's nature, which Showdown would otherwise show **[B2]** |
 | End of game | 150-turn cap. A capped game or a tie is a draw worth 0.5 to both sides **[C2]** |
-| Pinned | Showdown commit `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`; usage stats at rating cutoff 1500, Sep–Nov 2026 blend **[A4, B3]** |
+| Pinned | Showdown commit `54ec6f0868122a11932f820f89494ad6acb0f733` (V1 was built and trained on `24c80eefdadc02bbcac1d3a3e69c9f89dad244f7`, whose Reg M-D rules are the same; see the decision of 2026-12-26); usage stats at rating cutoff 1500, Sep–Nov 2026 blend **[A4, B3]** |
 
 ## Settings chosen by rule from Phase 0's measurements
 

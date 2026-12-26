@@ -1,13 +1,13 @@
 'use strict';
-// Phase 1 team source: whole teams from Showdown's own Champions random-doubles generator, unchanged,
+// Phase 1 team source: whole teams from Showdown's own Champions random-doubles generator (teamgen/showdown_sets.js),
 // passed through the Reg M-D validator. The battle gets the validator's output (B2 engine note:
 // e.g. Adjust Level 50 is applied by the validator); a team the validator rejects is redrawn and
 // counted in .stats (decisions.md, "Phase 1 team source"). The real generator is Phase 4's.
 
-const {Teams, TeamValidator} = require('pokemon-showdown');
+const {TeamValidator} = require('pokemon-showdown');
 const {FORMAT_ID} = require('./config');
+const {randomDoubles, GENERATOR_FORMAT} = require('./teamgen/showdown_sets');
 
-const GENERATOR_FORMAT = 'gen9championsrandomdoublesbattle';
 const MAX_DRAWS_PER_TEAM = 10000;
 
 /** A Showdown PRNG seed string from a 32-bit integer (same form Phase 0 used). */
@@ -20,7 +20,7 @@ class TeamSource {
 	constructor({seed}) {
 		if (seed === undefined || seed === null) throw new Error('TeamSource needs a seed');
 		this.seed = typeof seed === 'string' ? seed : seedString(seed);
-		this.generator = Teams.getGenerator(GENERATOR_FORMAT, this.seed);
+		this.generator = randomDoubles(this.seed);
 		this.validator = TeamValidator.get(FORMAT_ID);
 		this.stats = {teamsBuilt: 0, teamsRejected: 0, draws: 0, rejectReasons: {}};
 	}

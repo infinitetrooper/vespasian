@@ -13,7 +13,8 @@
         removed so it can never be mistaken for this version's.
     read_meta(path) -> meta
     load_version(path) -> (model, meta)   VersionMismatch (a ValueError) naming the file, the field, the stored value
-        and this build's value when a MUST_MATCH field differs, before any weight is used; the model comes back on
+        and this build's value when a MUST_MATCH field differs, before any weight is used (another Showdown
+        commit with the same Reg M-D rules is no difference: config.same_rules, how V1 loads); the model comes back on
         the CPU in eval mode. model.open_only is True when the version carries an older schema version's stamp that is
         in encoder.schema.OPEN_COMPATIBLE (V1's: open-sheet inputs are the same bytes, closed ones are not): it may
         play open-sheet games only. Saved again, such a model keeps its stamp. False for this build's own stamp
@@ -29,7 +30,7 @@ from pathlib import Path
 
 import torch
 
-from vespasian.config import FROZEN
+from vespasian.config import FROZEN, same_rules
 from vespasian.league import guard, model_api
 from vespasian.verify.thresholds6 import THRESHOLDS
 
@@ -137,7 +138,8 @@ def check_meta(meta: dict, name: str) -> None:
     exp = _expected()
     for field in MUST_MATCH:
         got = _stored(meta, field)
-        if got != exp[field] and not (field == "schema_version" and _open_only(got)):
+        same = got == exp[field] or (field == "schema_version" and _open_only(got)) or (field == "showdown_commit" and same_rules(got))
+        if not same:
             raise VersionMismatch(
                 f"{name}: stored version's {field} is {got!r} but this build expects {exp[field]!r}; it was made "
                 f"for other inputs, another simulator or another model and is refused rather than played wrongly")

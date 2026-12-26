@@ -138,7 +138,7 @@ def test_win_chance_off_by_default():
 
 # ------------------------------------------------------------------------------------------------- the version guard
 def test_guard_refuses_a_different_version_with_different_rules_and_names_it():
-    expected = {"version": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+    expected = {"version": "54ec6f0868122a11932f820f89494ad6acb0f733",
                 "formats": {"gen9championsvgc2026regmd": {"name": "[Gen 9 Champions] VGC 2026 Reg M-D",
                                                           "rules": ["Flat Rules", "VGC Timer",
                                                                     "Open Team Sheets"]}}}

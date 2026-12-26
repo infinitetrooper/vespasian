@@ -1,7 +1,8 @@
 """The focused re-checks of a new calculator build, and the manifest written from one (the rules and the marks:
 vespasian/calc/focused.py). --basis names which; it goes before the command:
     fixes   the two fixes of 2026-12-22 (user decision, decisions.md "Four approvals after the overnight run"); used up
-    speed   the faster calculator of 2026-12-23, waiting for the user's approval
+    speed   the faster calculator of 2026-12-23; used up
+    showdown  the same calculator on Showdown 54ec6f0 (2026-12-26)
 
     python -m vespasian.verify.phase3_focused --basis B run [--only id,id] [--old-addon FILE] [--jobs N]
         runs the approved checks but 4.20 on the current build (both addons built, neither stale). Every run is a new
@@ -9,6 +10,8 @@ vespasian/calc/focused.py). --basis names which; it goes before the command:
         registered before use, refused if any register or attempt holds them.
         speed: --old-addon (or VESPASIAN_OLD_ADDON) is the add-on of the build it replaces, for this machine; that build's
         tree is exported fresh from git. --jobs: how many processes at once (2)
+        showdown: --old-tree (or VESPASIAN_OLD_TREE) is a checkout of old_commit with its own Showdown installed and its
+        calculator built (tools/v2/cloud_env.sh)
     python -m vespasian.verify.phase3_focused take-4.20 [--from runs/phase-4]
         enters every formal 4.20 attempt of `python -m vespasian.verify phase-4 --only 4.20` run in this checkout
         (attempts.json, and a call that never finished) and the last one's full row, each under the build Phase 4 recorded
@@ -22,7 +25,8 @@ vespasian/calc/focused.py). --basis names which; it goes before the command:
     python -m vespasian.verify.phase3_focused pins [--write]  the live pins of the old build -> the manifest's build, and
         config/final-run-config.hash.json made again (the configuration names the build, so its hash changes); refused until
         bot-tests passed on it
-    DIR: docs/verification/phase-3-focused-recheck-2026-12-22 (fixes), phase-3-speed-recheck-2026-12-24 (speed); committed: the
+    DIR: docs/verification/phase-3-focused-recheck-2026-12-22 (fixes), phase-3-speed-recheck-2026-12-24 (speed),
+        phase-3-showdown-2026-12-24 (showdown); committed: the
         manifest names these files
 
 LIVE_PINS are the places that must name the approved build now. Left alone on purpose, as records of past results: the
@@ -56,7 +60,8 @@ from vespasian.verify import phase3 as p3
 ROOT = p3.ROOT
 DIR = ROOT / "docs" / "verification" / "phase-3-focused-recheck-2026-12-22"
 BASES = {"fixes": (focused.BASIS, DIR),
-         "speed": (focused.SPEED_BASIS, ROOT / "docs" / "verification" / "phase-3-speed-recheck-2026-12-24")}
+         "speed": (focused.SPEED_BASIS, ROOT / "docs" / "verification" / "phase-3-speed-recheck-2026-12-24"),
+         "showdown": (focused.SHOWDOWN_BASIS, ROOT / "docs" / "verification" / "phase-3-showdown-2026-12-24")}
 SHOT, CHARGED = "engine/src/harness/electroshot_check.js", "engine/src/harness/charged_check.js"
 # (script, arguments); a control stops at 300 hits of the fixed case, which the planted error gets wrong
 GAMES = {
@@ -101,6 +106,14 @@ OLDNEW = {
         "calc-clean": _sit("damagestep", 100, "--plant", "0"), "calc-planted": _sit("damagestep", 100, "--plant", "14"),
         "games-clean": _play("gen", 20), "games-buckets": _play("gen", 20, "--plant", "kept"),
         "games-order": _play("gen", 20, "--plant", "skip")},
+}
+SAME = "engine/src/harness/showdown_same.js"
+SAMES = {
+    "showdown-games": {
+        **{f"v1-{i}": (SAME, ["--source", "v1", "--games", "500", "--teams", "5000"]) for i in range(2)},
+        **{f"legal-{i}": (SAME, ["--source", "legal", "--games", "500", "--teams", "5000"]) for i in range(2)}},
+    "showdown-control": {"v1": (SAME, ["--source", "v1", "--games", "200", "--plant", "1"]),
+                         "legal": (SAME, ["--source", "legal", "--games", "200", "--plant", "1"])},
 }
 FINAL_CONFIG, FINAL_HASH = "config/final-run-config.json", "config/final-run-config.hash.json"
 # path -> how many times the calculator's build hash stands in it
@@ -160,8 +173,26 @@ def old_side(basis: str, addon) -> dict:
     return {"tree": tree, "addon": here}
 
 
+def old_checkout(basis: str, tree) -> dict:
+    """The project before a Showdown update, with the old Showdown installed -> {"tree", "addon"}"""
+    a = focused.APPROVED[basis]
+    if not tree or not Path(tree).is_dir():
+        raise Refused("a checkout from before the update is needed: --old-tree DIR or VESPASIAN_OLD_TREE")
+    tree = Path(tree).resolve()
+    git = ["git", "-C", str(tree)]
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    changed = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip()
+    if head != a["old_commit"] or changed:
+        raise Refused(f"{tree} is at {head or 'no commit'}{' with changes' if changed else ''}, not at {a['old_commit']}")
+    js = "process.stdout.write(require('./engine/src/format').installedShowdownCommit() + ' ' + require('./engine/src/calc/binding').load({mode: 'verify'}).buildHash())"
+    p = subprocess.run(["node", "-e", js], cwd=tree, capture_output=True, text=True)
+    if p.stdout.split() != [a["from_showdown"], a["from_build"]]:
+        raise Refused(f"{tree} has Showdown and calculator {p.stdout or p.stderr[-300:]}, not {a['from_showdown']} {a['from_build']}")
+    return {"tree": tree, "addon": tree / "calc" / "target" / "release" / "vespasian_calc.node"}
+
+
 def _one_part(name: str, script: str, args: list, seed: int | None, old: dict) -> dict:
-    where = old["tree"] if script == SPEED_GAMES else old["addon"]
+    where = old["tree"] if script in (SPEED_GAMES, SAME) else old["addon"]
     argv = ["node", "--max-old-space-size=4096", script, "--old", str(where), *args, *([] if seed is None else ["--seed", str(seed)])]
     p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0 or not p.stdout.strip():
@@ -174,7 +205,7 @@ def _one_part(name: str, script: str, args: list, seed: int | None, old: dict) -
 
 def _oldnew(cid: str, bh: str, seed: int, old: dict, basis: str, jobs: int) -> dict:
     with ThreadPoolExecutor(jobs) as ex:
-        futures = [ex.submit(_one_part, n, script, args, seedlib.derive(seed, n), old) for n, (script, args) in OLDNEW[cid].items()]
+        futures = [ex.submit(_one_part, n, script, args, seedlib.derive(seed, n), old) for n, (script, args) in {**OLDNEW, **SAMES}[cid].items()]
         parts = [f.result() for f in futures]
     out = {"check": cid, "build": bh, "old_build": focused.APPROVED[basis]["from_build"],
            "old_commit": focused.APPROVED[basis]["old_commit"], "seed": seed, "jobs": jobs, "parts": parts}
@@ -340,7 +371,7 @@ def used_seeds(directory: Path) -> set[int]:
 def claim_seeds(directory: Path, run_seed: int, ids) -> dict:
     """The seeds of a call, refused if any was used before, registered before anything runs (phase 4's own seed check reads
     the same register)."""
-    seeds = {c: seedlib.derive(run_seed, f"focused:{c}") for c in ids if c in GAMES or c in OLDNEW}
+    seeds = {c: seedlib.derive(run_seed, f"focused:{c}") for c in ids if c in GAMES or c in OLDNEW or c in SAMES}
     reused = {run_seed, *seeds.values()} & used_seeds(directory)
     if reused:
         raise Refused(f"seeds used before: {sorted(reused)}")
@@ -356,7 +387,7 @@ def write_record(bh: str, basis: str = focused.BASIS, directory: Path = DIR) -> 
     return rec
 
 
-def run(only=None, basis: str = focused.BASIS, directory: Path = DIR, old_addon=None, jobs: int = 2) -> dict:
+def run(only=None, basis: str = focused.BASIS, directory: Path = DIR, old_addon=None, jobs: int = 2, old_tree=None) -> dict:
     ids = [c for c in focused.APPROVED[basis]["checks"] if c != "4.20"]
     if only and set(only) - set(ids):
         raise Refused(f"not a check of this command: {sorted(set(only) - set(ids))} (4.20: verify phase-4, then take-4.20)")
@@ -364,13 +395,15 @@ def run(only=None, basis: str = focused.BASIS, directory: Path = DIR, old_addon=
     bh = current_build()
     if bh != focused.APPROVED[basis]["to_build"]:
         raise Refused(f"this tree's calculator is build {bh}; {basis!r} is about build {focused.APPROVED[basis]['to_build']}")
-    old = old_side(basis, old_addon) if set(todo) & set(OLDNEW) else None
+    old = None
+    if set(todo) & {*OLDNEW, *SAMES}:
+        old = old_checkout(basis, old_tree) if "from_showdown" in focused.APPROVED[basis] else old_side(basis, old_addon)
     rs = seedlib.fresh_run_seed()
     seeds = claim_seeds(directory, rs, todo)
     for cid in todo:
         a, t0 = enter(directory, cid, bh, seeds.get(cid)), time.monotonic()
         try:
-            ev = (_games(cid, seeds[cid]) if cid in GAMES else _oldnew(cid, bh, seeds[cid], old, basis, jobs) if cid in OLDNEW
+            ev = (_games(cid, seeds[cid]) if cid in GAMES else _oldnew(cid, bh, seeds[cid], old, basis, jobs) if cid in OLDNEW or cid in SAMES
                   else _fast_tests(bh) if cid == "calc-fast-tests" else _review(bh))
             ev["run"] = {"run_seed": rs, "seconds": round(time.monotonic() - t0, 1)}
             if current_build() != bh:
@@ -515,6 +548,7 @@ def main(argv=None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--only", default=None)
     r.add_argument("--old-addon", default=os.environ.get("VESPASIAN_OLD_ADDON"))
+    r.add_argument("--old-tree", default=os.environ.get("VESPASIAN_OLD_TREE"))
     r.add_argument("--jobs", type=int, default=2)
     t = sub.add_parser("take-4.20")
     t.add_argument("--from", dest="source", default=str(ROOT / "runs" / "phase-4"))
@@ -537,7 +571,7 @@ def main(argv=None) -> int:
             if a.cmd == "classify":
                 classify(directory, a.check, a.n, a.cls, a.reason, a.reviewer, a.test_fault, basis=basis)
             if a.cmd == "run":
-                rec = run(a.only.split(",") if a.only else None, basis, directory, a.old_addon, a.jobs)
+                rec = run(a.only.split(",") if a.only else None, basis, directory, a.old_addon, a.jobs, a.old_tree)
             else:
                 rec = write_record(current_build(), basis, directory)
             left = {c: x["status"] for c, x in rec["checks"].items() if x["status"] != "pass"}
