@@ -1,0 +1,80 @@
+{
+ "check": "showdown-control",
+ "build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "old_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "old_commit": "172cb6f6b3d14ee4682293568eb702002d275280",
+ "seed": 1279807034,
+ "jobs": 4,
+ "parts": [
+  {
+   "name": "v1",
+   "passed": false,
+   "where": {
+    "game": 82,
+    "gameSeed": 933578546,
+    "turn": 2,
+    "line": 54,
+    "what": "the log",
+    "old": "|-damage|p2a: Whimsicott|94/137",
+    "new": "|-damage|p2a: Whimsicott|92/137"
+   },
+   "diff": null,
+   "source": "v1",
+   "games": 200,
+   "seed": 4204821632,
+   "plant": 1,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 82,
+    "choices": 2270,
+    "turns": 875,
+    "logLines": 24930,
+    "teams": 0,
+    "refused": 0,
+    "forms": 108,
+    "moves": 325,
+    "items": 95,
+    "abilities": 83
+   },
+   "seconds": 12
+  },
+  {
+   "name": "legal",
+   "passed": false,
+   "where": {
+    "game": 3,
+    "gameSeed": 534277038,
+    "turn": 7,
+    "line": 215,
+    "what": "the log",
+    "old": "|-damage|p1b: Excadrill|16/196",
+    "new": "|-damage|p1b: Excadrill|10/196"
+   },
+   "diff": null,
+   "source": "legal",
+   "games": 200,
+   "seed": 2256649380,
+   "plant": 1,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 3,
+    "choices": 121,
+    "turns": 43,
+    "logLines": 1136,
+    "teams": 0,
+    "refused": 0,
+    "forms": 32,
+    "moves": 102,
+    "items": 30,
+    "abilities": 32
+   },
+   "seconds": 3
+  }
+ ],
+ "run": {
+  "run_seed": 9215396753751852009,
+  "seconds": 12.4
+ }
+}

@@ -1,0 +1,114 @@
+{
+ "check": "showdown-games",
+ "build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "old_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "old_commit": "172cb6f6b3d14ee4682293568eb702002d275280",
+ "seed": 2734029464,
+ "jobs": 4,
+ "parts": [
+  {
+   "name": "v1-0",
+   "passed": true,
+   "where": null,
+   "diff": null,
+   "source": "v1",
+   "games": 500,
+   "seed": 1538894650,
+   "plant": 0,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 500,
+    "choices": 12911,
+    "turns": 4989,
+    "logLines": 148999,
+    "teams": 5000,
+    "refused": 2303,
+    "forms": 118,
+    "moves": 367,
+    "items": 123,
+    "abilities": 90
+   },
+   "seconds": 78
+  },
+  {
+   "name": "v1-1",
+   "passed": true,
+   "where": null,
+   "diff": null,
+   "source": "v1",
+   "games": 500,
+   "seed": 2069063873,
+   "plant": 0,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 500,
+    "choices": 12819,
+    "turns": 4965,
+    "logLines": 147498,
+    "teams": 5000,
+    "refused": 2311,
+    "forms": 118,
+    "moves": 364,
+    "items": 123,
+    "abilities": 90
+   },
+   "seconds": 79
+  },
+  {
+   "name": "legal-0",
+   "passed": true,
+   "where": null,
+   "diff": null,
+   "source": "legal",
+   "games": 500,
+   "seed": 1738015835,
+   "plant": 0,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 500,
+    "choices": 18515,
+    "turns": 7828,
+    "logLines": 190265,
+    "teams": 5000,
+    "refused": 2304,
+    "forms": 289,
+    "moves": 500,
+    "items": 176,
+    "abilities": 213
+   },
+   "seconds": 89
+  },
+  {
+   "name": "legal-1",
+   "passed": true,
+   "where": null,
+   "diff": null,
+   "source": "legal",
+   "games": 500,
+   "seed": 2514368578,
+   "plant": 0,
+   "oldShowdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+   "newShowdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "totals": {
+    "games": 500,
+    "choices": 18435,
+    "turns": 7779,
+    "logLines": 189555,
+    "teams": 5000,
+    "refused": 2349,
+    "forms": 289,
+    "moves": 500,
+    "items": 178,
+    "abilities": 213
+   },
+   "seconds": 87
+  }
+ ],
+ "run": {
+  "run_seed": 9215396753751852009,
+  "seconds": 89.4
+ }
+}

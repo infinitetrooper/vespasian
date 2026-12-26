@@ -252,7 +252,7 @@ def read_junit(path: Path) -> tuple:
     return len(cases) - len(bad) - len(skipped), len(bad), len(skipped), [f"{c.get('classname')}::{c.get('name')}" for c in skipped]
 
 
-def _fast_tests(bh: str) -> dict:
+def _fast_tests(bh: str, left_out: tuple = ()) -> dict:
     """The 3.8 tests load the bot's calculator in production mode, so they can only pass once the manifest holds this
     build; they are left out here as in Phase 3's formal call (phase3.BOT_TEST_PATTERN), named, and run after it."""
     files = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "engine" / "test").glob("calc_*.test.js"))
@@ -261,10 +261,11 @@ def _fast_tests(bh: str) -> dict:
         suites = [
             _suite("node", ["node", "--test", "--test-concurrency=5", "--test-reporter=tap", f"--test-skip-pattern={p3.BOT_TEST_PATTERN}", *files], read_tap),
             _suite("cargo", ["cargo", "test", "--manifest-path", "calc/Cargo.toml", "--release", "--locked", "--offline"], read_cargo),
-            _suite("pytest", [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}", "tests/phase3"],
+            _suite("pytest", [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}", *(x for t in left_out for x in ("--deselect", t)), "tests/phase3"],
                    lambda out: read_junit(xml)),
         ]
     return {"check": "calc-fast-tests", "build": bh, "build_after": current_build(), "suites": suites,
+            **({"left_out": list(left_out)} if left_out else {}),
             "left_until_the_manifest": [x["name"] for x in p3.bot_test_names() if Path(x["file"]).name.startswith("calc_")]}
 
 
@@ -405,7 +406,7 @@ def run(only=None, basis: str = focused.BASIS, directory: Path = DIR, old_addon=
         a, t0 = enter(directory, cid, bh, seeds.get(cid)), time.monotonic()
         try:
             ev = (_games(cid, seeds[cid]) if cid in GAMES else _oldnew(cid, bh, seeds[cid], old, basis, jobs) if cid in OLDNEW or cid in SAMES
-                  else _fast_tests(bh) if cid == "calc-fast-tests" else _review(bh))
+                  else _fast_tests(bh, focused.APPROVED[basis].get("left_out", ())) if cid == "calc-fast-tests" else _review(bh))
             ev["run"] = {"run_seed": rs, "seconds": round(time.monotonic() - t0, 1)}
             if current_build() != bh:
                 raise RuntimeError("the calculator changed while it ran")

@@ -125,7 +125,11 @@ APPROVED[SHOWDOWN_BASIS] = {
         "oldnew-games": f"State input, facts and narrowing on both Showdown commits after every action: {_M['minGames']:,} games, all equal",
         "oldnew-diff": f"The calculator against the new Showdown on generated situations: {_M['minGenerated']['damage']:,} damage, {_M['minGenerated']['speed']:,} speed, all equal",
         **APPROVED[BASIS]["checks"],
+        "calc-fast-tests": APPROVED[BASIS]["checks"]["calc-fast-tests"] + " Left out, by name: the two tests of where this machine's Rust came from",
     },
+    # they judge the machine (the Mac's Homebrew), not the calculator, which this step doesn't change; no cloud machine can pass them
+    "left_out": ("tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version",
+                 "tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files"),
     "reviewed_files": (*APPROVED[SPEED_BASIS]["reviewed_files"], "engine/src/harness/showdown_same.js", "engine/src/harness/legal_teams.js",
                        "engine/tools/showdown_rules.js", "data/showdown-rules.json", "pnpm-lock.yaml"),
     "notes": (*NOTES, "The calculator is the same build before and after. What is checked is that the new Showdown still gives its answers."),
@@ -183,7 +187,9 @@ def _control(check: str, fixed: str, plant: int, arm: str | None = None):
     return judge
 
 
-def _fast(ev: dict, bh: str, root: Path) -> str | None:
+def _fast(ev: dict, bh: str, root: Path, left_out: tuple = ()) -> str | None:
+    if sorted(ev.get("left_out") or []) != sorted(left_out):
+        return f"it left out {ev.get('left_out') or 'no tests'}, the approval names {list(left_out) or 'none'}"
     if ev["check"] != "calc-fast-tests" or ev["build"] != bh or ev["build_after"] != bh:
         return f"it ran on build {ev['build']} (after: {ev['build_after']})"
     suites = {s["name"]: s for s in ev["suites"]}
@@ -393,7 +399,8 @@ def _same(planted: bool):
 
 
 JUDGES[SHOWDOWN_BASIS] = {"showdown-games": _same(False), "showdown-control": _same(True),
-                          **{c: _oldnew(SHOWDOWN_BASIS, c) for c in ("oldnew-games", "oldnew-diff")}, **JUDGES[BASIS]}
+                          **{c: _oldnew(SHOWDOWN_BASIS, c) for c in ("oldnew-games", "oldnew-diff")}, **JUDGES[BASIS],
+                          "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[SHOWDOWN_BASIS]["left_out"])}
 JUDGES[SPEED_BASIS] = {**{c: _oldnew(SPEED_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")},
                        **JUDGES[BASIS]}
 

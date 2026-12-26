@@ -127,3 +127,15 @@ def test_the_old_checkout_must_be_the_named_commit_with_no_changes(tmp_path, mon
     (tmp_path / "f").write_text("a")
     with pytest.raises(pf.Refused, match="has Showdown and calculator"):  # no engine in it
         pf.old_checkout(B, tmp_path)
+
+
+def test_only_the_two_named_machine_tests_may_be_left_out():
+    suite = lambda n: {"name": n, "returncode": 0, "pass": 5, "fail": 0, "skipped": 0, "skipped_names": []}  # noqa: E731
+    ev = {"check": "calc-fast-tests", "build": A["to_build"], "build_after": A["to_build"], "suites": [suite(n) for n in focused.FAST_SUITES]}
+    named = {**ev, "left_out": list(A["left_out"])}
+    assert len(A["left_out"]) == 2 and all(t.startswith("tests/phase3/test_hygiene.py::") for t in A["left_out"])
+    assert _judge("calc-fast-tests", named) is None
+    assert "left out" in _judge("calc-fast-tests", ev)
+    assert "left out" in _judge("calc-fast-tests", {**named, "left_out": [*A["left_out"], "tests/phase3/test_x.py::test_y"]})
+    for other in (focused.BASIS, focused.SPEED_BASIS):  # the earlier two leave nothing out
+        assert "left out" in focused.judge(other, "calc-fast-tests", json.dumps(named).encode(), A["to_build"], ROOT)
