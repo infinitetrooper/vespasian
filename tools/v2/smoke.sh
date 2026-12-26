@@ -81,11 +81,11 @@ step status "$PY" -m vespasian.ops.status "$RUN"
 check status
 
 # 8: the model file
-step export "$PY" -m vespasian.league.export "$RUN/versions/V0.pt" "$S/export/md-v2-smoke.safetensors"
+step export "$PY" -m vespasian.league.export "$RUN/iterations/I0.pt" "$S/export/md-v2-smoke.safetensors"
 check export
 
 # 9: the benchmark, as a rehearsal: exit 0 when it was played to its end, and never a valid result (--check exits 3)
-step benchmark "$PY" -m vespasian.league.benchmark --model "$RUN/versions/V0.pt" --settings "$RUN/settings.json" \
+step benchmark "$PY" -m vespasian.league.benchmark --model "$RUN/iterations/I0.pt" --settings "$RUN/settings.json" \
 	--opponent "$S/v1-standin.pt" --opponent-settings models/md-v1.json --pairs 4 --seed 7 --out "$S/bench" --also pack
 code=0
 "$PY" -m vespasian.league.benchmark --check "$S/bench" >"$S/logs/benchmark-again.log" 2>&1 || code=$?

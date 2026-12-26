@@ -82,9 +82,9 @@ def test_it_trains_and_is_held_against_v2(v3):
     assert league["records"][0]["weights_sha256"] == model_api.weights_sha256(_weights(v3 / BEST))
     assert "md-v3" in command("vespasian.ops.status", run)
 
-    newest = f"V{league['records'][-1]['version']}.pt"                    # V0 when the one gate check was not passed
+    newest = f"I{league['records'][-1]['version']}.pt"                    # I0 when the one gate check was not passed
     # its settings.json is the development one ("model": tiny); the benchmark takes the settings the run was made with
-    out = command("vespasian.league.benchmark", "--model", run / "versions" / newest, "--settings", run / "settings.json",
+    out = command("vespasian.league.benchmark", "--model", run / "iterations" / newest, "--settings", run / "settings.json",
                   "--opponent", v3 / BEST, "--opponent-settings", v3 / "md-v2.json", "--pairs", 4, "--seed", 7,
                   "--out", v3 / "bench", "--also", "pack")
     r = json.loads((v3 / "bench" / "benchmark.json").read_text())
@@ -93,7 +93,7 @@ def test_it_trains_and_is_held_against_v2(v3):
     assert r["teams"] == models.team_source(models.load(v3 / "md-v2.json")) and r["tainted"] == r["pack"]["tainted"] == 0
     assert set(r["pack"]["by_sheets"]) == {"open", "closed"} and r["pack"]["problems"] == []
     assert not [p for p in r["problems"] if "games" in p], r["problems"]
-    assert r["run"] == {"folder": "run", "version": league["best"], "best": league["best"]}
+    assert r["run"] == {"folder": "run", "names": "iteration", "version": league["best"], "best": league["best"]}
     assert not [p for p in r["problems"] if "training run" in p or "opponent" in p], r["problems"]
 
 

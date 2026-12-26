@@ -238,8 +238,9 @@ def copy_run(run: Path, main: Path, project: Path) -> Path:
 
 def version_files(run: Path) -> list:
     """The version files, newest first."""
-    found = [(int(m[1]), p) for p in (run / "versions").glob("V*.pt") if (m := re.fullmatch(r"V(\d+)\.pt", p.name))]
-    return [p for _, p in sorted(found, reverse=True)]
+    from vespasian.league import names
+
+    return [p for _, p in sorted(names.of_run(run).files(run).items(), reverse=True)]
 
 
 # ---------------------------------------------------------------------------------------------- whose process is it?

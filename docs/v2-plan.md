@@ -560,8 +560,8 @@ string through.)
 6. `PY -m vespasian.models render models/md-v2.json --dev --paths $S/pack --model tiny --k 2 --gate-pairs 4 --out $S/run/run-config.json`.
 7. One gate check of training on that configuration through the existing dev entry point of `vespasian/ops/run.py` (W11 names the exact command): at least 3 learner
    updates, open and closed training games both above 0, finite losses, one gate check recorded with both slices and both yardsticks.
-8. `PY -m vespasian.league.export $S/run/versions/V0.pt $S/export/md-v2-smoke.safetensors`: loads back, metadata holds the profile.
-9. `PY -m vespasian.league.benchmark --model $S/run/versions/V0.pt --settings $S/run/settings.json --opponent $S/v1-standin.pt --opponent-settings models/md-v1.json --pairs
+8. `PY -m vespasian.league.export $S/run/iterations/I0.pt $S/export/md-v2-smoke.safetensors`: loads back, metadata holds the profile.
+9. `PY -m vespasian.league.benchmark --model $S/run/iterations/I0.pt --settings $S/run/settings.json --opponent $S/v1-standin.pt --opponent-settings models/md-v1.json --pairs
    4 --seed 7 --out $S/bench --also pack`: 8 + 8 games finished, 0 tainted, seat profiles differ, a verdict line is printed (its value is not judged).
 10. `PY -m vespasian.v2.soak --games 500 --rules closed --seed 3 --team-source pack:$S/pack/pack.json.gz`: 500 of 500.
 
@@ -596,7 +596,7 @@ Before: V1's run has finished; PRs 1, 2, 3 and this one are merged in order and 
    the real pack; measure K.
 8. `python -m vespasian.ops.launch --model models/md-v2.json --finalize --k <K>`, `--dry-run`, then launch with `--run-dir runs/md-v2`. Restart after a stop: the supervisor
    command, as for V1, with `runs/md-v2`.
-9. When V2's run ends: `python -m vespasian.league.benchmark --model runs/md-v2/versions/V<best>.pt --settings models/md-v2.json --opponent $JUDGE --opponent-settings
+9. When V2's run ends: `python -m vespasian.league.benchmark --model runs/md-v2/iterations/I<best>.pt --settings models/md-v2.json --opponent $JUDGE --opponent-settings
    models/md-v1.json --seed <fresh> --out runs/benchmark/md-v2-vs-md-v1 --also pack`. Publish only if `benchmark.json` says pass.
 
 ## 7. Risks and open questions for the user

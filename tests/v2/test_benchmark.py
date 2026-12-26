@@ -292,7 +292,7 @@ def test_a_match_against_a_weaker_v1_is_no_pass(bench, files, tmp_path):
     path, = make_run(tmp_path / "weak", settings=s)
     r = bench(Player(wins=1000), "weak-out", settings=s, paths=(path, weak))
     assert r["verdict"] == "NOT VALID" and any("the opponent: V0 is not the current best" in p for p in r["problems"])
-    assert r["opponent_run"] == {"folder": "md-v1-run", "version": 0, "best": 1}
+    assert r["opponent_run"] == {"folder": "md-v1-run", "names": "version", "version": 0, "best": 1}
     # the agreed one, by a file that names no run
     r = bench(Player(wins=1000), "alone", paths=(files[0], standin_alone(tmp_path, V1_SEED, "v1")))
     assert not r["pass"] and any("the opponent: not shown" in p for p in r["problems"])
@@ -314,10 +314,10 @@ def test_the_opponent_cannot_be_changed_after_the_launch(bench, files, tmp_path)
 def test_only_the_runs_current_best_version_can_pass(bench, files, tmp_path):
     old, best = make_run(tmp_path / "run", seeds=(5, 6))
     r = bench(Player(wins=1000), "old", paths=(old, files[1]))
-    assert r["verdict"] == "NOT VALID" and r["run"] == {"folder": "run", "version": 0, "best": 1}
+    assert r["verdict"] == "NOT VALID" and r["run"] == {"folder": "run", "names": "version", "version": 0, "best": 1}
     assert any("V0 is not the current best" in p and "V1" in p for p in r["problems"])
     r = bench(Player(wins=600), "best", paths=(best, files[1]))
-    assert r["pass"] and r["run"] == {"folder": "run", "version": 1, "best": 1}
+    assert r["pass"] and r["run"] == {"folder": "run", "names": "version", "version": 1, "best": 1}
     assert "the training run run: V1, its current best version" in benchmark.report(r)
     assert [(e["folder"], e["version"], e["verdict"], e["rehearsal"]) for e in r["earlier"]] == [("old", 0, "NOT VALID", False)]
     text = benchmark.report(r)

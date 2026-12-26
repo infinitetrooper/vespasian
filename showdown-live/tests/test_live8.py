@@ -87,7 +87,7 @@ def _illegal_team(home):
     (None, ["--backoff-s", ""], "--backoff-s"),
     (None, ["--backoff-s", "5,-1"], "--backoff-s"),
     (None, ["--backoff-s", "nan"], "--backoff-s"),
-    (None, ["--league", "no-such-league"], "no promoted version"),
+    (None, ["--league", "no-such-league"], "no promoted iteration"),
     (None, ["--model-file", "none.safetensors"], "none.safetensors"),
 ])
 def test_each_missing_piece_refuses_before_connecting(tmp_path, change, args, says):

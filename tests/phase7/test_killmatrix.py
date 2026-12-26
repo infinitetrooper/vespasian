@@ -106,9 +106,9 @@ def test_gate_integrity_catches_a_double_count(tmp_path):
     (rd / "league.json").write_text(json.dumps({
         "checks": [{"check": 1, "session": "s", "attempt": 2, "vs_best": {"opponent": 0, "games": 2}, "vs_older": []}],
         "eval_games": {"gate": 2}}))
-    lines = [{"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "V0", "game": 0},
-             {"check": 1, "session": "s", "attempt": 2, "purpose": "gate", "b": "V0", "game": 0},
-             {"check": 1, "session": "s", "attempt": 2, "purpose": "gate", "b": "V0", "game": 1}]
+    lines = [{"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "I0", "game": 0},
+             {"check": 1, "session": "s", "attempt": 2, "purpose": "gate", "b": "I0", "game": 0},
+             {"check": 1, "session": "s", "attempt": 2, "purpose": "gate", "b": "I0", "game": 1}]
     (rd / "games.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
     assert killmatrix.gate_integrity(rd)["ok"] is True
     with open(rd / "games.jsonl", "a") as fh:
@@ -143,7 +143,7 @@ def test_gate_integrity_flags_a_game_against_an_opponent_the_record_does_not_nam
     (tmp_path / "league.json").write_text(json.dumps({
         "checks": [{"check": 1, "session": "s", "attempt": 1, "vs_best": {"opponent": 0, "games": 1}, "vs_older": []}],
         "eval_games": {"gate": 1}}))
-    lines = [{"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "V0", "game": 0},
+    lines = [{"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "I0", "game": 0},
              {"check": 1, "session": "s", "attempt": 1, "purpose": "gate", "b": "V7", "game": 0}]
     (tmp_path / "games.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
     g = killmatrix.gate_integrity(tmp_path)

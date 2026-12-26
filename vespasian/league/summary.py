@@ -19,6 +19,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from vespasian.league.names import ITERATIONS, VERSIONS
 from vespasian.verify.thresholds6 import THRESHOLDS as _T
 
 REQUIRED = tuple(_T["6.7"]["summary_items"])
@@ -47,6 +48,8 @@ def build(info: dict) -> dict:
         results = list(info["gate_results"])
         doc["gate_checks_total"] = len(results)
         doc["last_12_gate_results_with_rule"] = [dict(g) for g in results[-LAST:]]
+    if info.get("names"):
+        doc["names"] = str(info["names"])            # what the run calls them: "iteration", or "version" in older runs
     for k in OPTIONAL:
         if k in info:
             doc[k] = json.loads(json.dumps(info[k]))
@@ -65,6 +68,8 @@ def _fmt(x, pct=False):
 
 
 def _markdown(doc: dict) -> str:
+    names = ITERATIONS if doc.get("names") == ITERATIONS.word else VERSIONS
+    word = names.word.capitalize()
     out = ["# Plateau summary", ""]
     out += [f"**Why the run stopped:** {doc.get('reason', '(missing)')}", ""]
     facts = [("Days run", doc.get("days")), ("Games played", doc.get("games")),
@@ -72,19 +77,19 @@ def _markdown(doc: dict) -> str:
     facts = [(k, v) for k, v in facts if v is not None]
     if facts:
         out += [f"- {k}: {_fmt(v)}" for k, v in facts] + [""]
-    out += ["## Versions and ratings", "", "| Version | Rating | Promoted at check |", "|---|---|---|"]
+    out += [f"## {word}s and ratings", "", f"| {word} | Rating | Promoted at check |", "|---|---|---|"]
     for v in doc.get("versions_with_ratings", []):
-        out.append(f"| V{v.get('version')} | {_fmt(v.get('rating'))} | {_fmt(v.get('promoted_at_check'))} |")
-    out += ["", "## Yardsticks (win rate)", "", "| Version | Random | Max-damage |", "|---|---|---|"]
+        out.append(f"| {names.letter}{v.get('version')} | {_fmt(v.get('rating'))} | {_fmt(v.get('promoted_at_check'))} |")
+    out += ["", "## Yardsticks (win rate)", "", f"| {word} | Random | Max-damage |", "|---|---|---|"]
     for y in doc.get("yardstick_table", []):
-        out.append(f"| V{y.get('version')} | {_fmt(y.get('random'), True)} | {_fmt(y.get('maxdamage'), True)} |")
+        out.append(f"| {names.letter}{y.get('version')} | {_fmt(y.get('random'), True)} | {_fmt(y.get('maxdamage'), True)} |")
     if doc.get("sheets"):
         out += ["", "## Yardsticks by sheets and teams (win rate)", "",
-                "| Version | Bot | Open sheets | Closed sheets | Common teams | Rare teams |", "|---|---|---|---|---|---|"]
+                f"| {word} | Bot | Open sheets | Closed sheets | Common teams | Rare teams |", "|---|---|---|---|---|---|"]
         for v in doc["sheets"]:
             for bot in ("random", "maxdamage"):
                 r = v.get(bot) or {}
-                out.append(f"| V{v['version']} | {bot} | " + " | ".join(
+                out.append(f"| {names.letter}{v['version']} | {bot} | " + " | ".join(
                     _fmt(r.get(k), True) for k in ("open", "closed", "common", "rare")) + " |")
     out += ["", f"## Last {LAST} gate checks", "", "| Check | Promoted | Score vs best | Failed rule |",
             "|---|---|---|---|"]

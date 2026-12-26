@@ -12,7 +12,7 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
         first pairs of the same gate schedule); eval_pairs: per yardstick measurement and top-choice measurement
         (reading 14: 500 pairs = 1,000 games); rating_pairs: per reference (the reading of C23: 1,000 games each).
     League(run_dir, config, trainer, player=play.play_games, clock=time.monotonic, progress=None)
-        A fresh folder starts a run: V0 is the trainer's start weights (version file with its optimiser state), it is
+        A fresh folder starts a run: I0 is the trainer's start weights (version file with its optimiser state), it is
         measured against both yardsticks and fixed as the first rating reference. A folder holding league.json resumes
         the run: the trainer gets its checkpoint and state back, and a check that was interrupted is played
         again from the first game of its schedule with the same challenger (6.15e).
@@ -77,7 +77,7 @@ MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files in
             the best (gate.judge_slices). Any of the three: each measurement's record gains "slices" (a rating's:
             "rating_detail"), with open, closed and, for teams of a pack, common and rare; each logged game its "rules";
             and the three must match when a folder is resumed.
-        start_from: a version file whose weights become V0's, with a fresh optimiser. Read at a fresh start only. V0 is a
+        start_from: a version file whose weights become I0's, with a fresh optimiser. Read at a fresh start only. I0 is a
             new version of this build, so it may play closed sheets even when the file is V1's.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
@@ -87,7 +87,7 @@ Bookkeeping (docs/decisions.md, Phase 6 block):
     the trainer's checkpoint (trainer-checkpoint.pt, with the state machine's stamp) is written just before it.
   - A check's challenger is written to checks/check-NNNN.pt (with its optimiser state) before its first game, so an
     interrupted check replays with the same weights. When its check commits it is removed unless the check promoted
-    it (the version file is then versions/V<n>.pt) or the run stopped at that check (a halt deletes nothing).
+    it (the version file is then iterations/I<n>.pt; names.py) or the run stopped at that check (a halt deletes nothing).
   - Only the current best keeps its optimiser state beside its version file (agreed default [C22]); the previous
     best's is removed after the new one is on disk.
   - Training is paused from the first evaluation game of a check to its last (gate, yardsticks, rating, top-choice).
@@ -106,7 +106,7 @@ from pathlib import Path
 
 import torch
 
-from vespasian.league import gate, guard, mix_rules, model_api, purity, rating, schedule, summary, versions
+from vespasian.league import gate, guard, mix_rules, model_api, names, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
 from vespasian.league.state import SLICE_STOP, Halted, LeagueState
 from vespasian.train.ppo import saved_lr
@@ -311,7 +311,7 @@ class League:
         self.progress = progress or (lambda msg: None)
         self.path = self.run_dir / "league.json"
         self.ckpt = self.run_dir / "trainer-checkpoint.pt"
-        self.vdir = self.run_dir / "versions"
+        self.names = names.of_run(self.run_dir)            # iterations; a run that began with versions keeps them
         self.cdir = self.run_dir / "checks"
         self.reports = WeeklyReports(self.run_dir / "reports", every_days=config.report_every_days)
         self._t_mark = float(self.clock())
@@ -456,7 +456,7 @@ class League:
             if r["version"] != self.best:
                 continue
             if not versions.optim_path(r["path"]).exists():
-                raise LeagueError(f"the best version V{self.best}'s optimiser state is missing")
+                raise LeagueError(f"the best {self.names.word} {self.names.name(self.best)}'s optimiser state is missing")
 
     # ---- Phase 7: the rolling store -------------------------------------------------------------------------------
     def _open_or_start_store(self) -> None:
@@ -493,7 +493,7 @@ class League:
             path = self._version_path(self.best)
             opt = versions.load_optimizer_state(path) if versions.optim_path(path).exists() else None
             if opt is not None:
-                self._check_bounds(opt, f"the best version V{self.best}, which a rollback goes back to")
+                self._check_bounds(opt, f"the best {self.names.word} {self.names.name(self.best)}, which a rollback goes back to")
         hist.check(self.config_hash, self.config_override)       # the new segment, once the resume is accepted
         guard.assert_finite(tr["weights"], "rolling checkpoint weights")
         guard.assert_finite(tr["optimizer"], "rolling checkpoint optimiser state")
@@ -620,11 +620,11 @@ class League:
         if self.cfg.start_from is not None:
             snap = self._start_weights(snap)
         model = _model_from(snap["weights"], self.cfg.model_config)
-        path = self.vdir / "V0.pt"
+        path, first = self.names.file(self.run_dir, 0), self.names.name(0)
         meta = versions.save_version(path, model, version=0, training_step=int(snap["step"]),
                                      optimizer_state=snap["optimizer"])
-        yard = {bot: self._yardstick(model, "V0", bot, check=0, attempt=1) for bot in BOTS}
-        top = {bot: self._yardstick(model, "V0", bot, check=0, attempt=1, top=True) for bot in BOTS} \
+        yard = {bot: self._yardstick(model, first, bot, check=0, attempt=1) for bot in BOTS}
+        top = {bot: self._yardstick(model, first, bot, check=0, attempt=1, top=True) for bot in BOTS} \
             if self.cfg.top_choice else {}
         self.ratings.fix_reference(0, meta["weights_sha256"])
         self.ratings.refresh(0)
@@ -653,7 +653,7 @@ class League:
         snap = self.trainer.snapshot()
         if model_api.weights_sha256(snap["weights"]) != meta["weights_sha256"]:
             raise LeagueError(f"start_from {self.cfg.start_from}: the trainer does not hold its weights after loading them")
-        self.progress(f"V0 starts from {self.cfg.start_from} (weights {meta['weights_sha256'][:12]}), with a fresh optimiser")
+        self.progress(f"{self.names.name(0)} starts from {self.cfg.start_from} (weights {meta['weights_sha256'][:12]}), with a fresh optimiser")
         return snap
 
     def _trainer_state(self):
@@ -720,7 +720,7 @@ class League:
         for r in self.records:
             if r["version"] == v:
                 return r["path"]
-        raise LeagueError(f"no version V{v}")
+        raise LeagueError(f"no {self.names.word} {self.names.name(v)}")
 
     # ---- one check ------------------------------------------------------------------------------------------
     def _begin_check(self, c: int) -> None:
@@ -756,7 +756,7 @@ class League:
             if sampling != gate.SAMPLING:
                 raise LeagueError(f"gate games sample {gate.SAMPLING!r}, not {sampling!r}")
             opp, _ = versions.load_version(self._version_path(opponent))
-            out = self._play(cand, opp, s, check=c, attempt=attempt, a=label, b_label=f"V{opponent}",
+            out = self._play(cand, opp, s, check=c, attempt=attempt, a=label, b_label=self.names.name(opponent),
                              purpose="gate", role="best" if opponent == self.best else "older")
             return out["scores"]
 
@@ -779,8 +779,8 @@ class League:
             bm, bmeta = versions.load_version(path)
             bopt = versions.load_optimizer_state(path)
             if bopt is None:
-                raise LeagueError(f"rollback: V{self.best}'s optimiser state is not on disk")
-            self._load_trainer(bm.state_dict(), bopt, f"rollback to V{self.best}")
+                raise LeagueError(f"rollback: {self.names.name(self.best)}'s optimiser state is not on disk")
+            self._load_trainer(bm.state_dict(), bopt, f"rollback to {self.names.name(self.best)}")
             self._event({"check": c, "event": "rollback", "to_version": self.best,
                                 "weights_sha256": bmeta["weights_sha256"], "rollbacks": self.state.rollbacks})
         if "stop" in actions:
@@ -810,21 +810,21 @@ class League:
 
     def _promote(self, c, attempt, cand, cand_opt, ip, res, yard) -> None:
         n = len(self.records)
-        path = self.vdir / f"V{n}.pt"
+        path, name = self.names.file(self.run_dir, n), self.names.name(n)
         meta = versions.save_version(path, cand, version=n, training_step=int(ip["step"]), optimizer_state=cand_opt)
         if meta["weights_sha256"] != ip["challenger_sha256"]:
-            raise LeagueError(f"V{n}: stored weights differ from the challenger's")
+            raise LeagueError(f"{name}: stored weights differ from the challenger's")
         rows = [{"a": n, "b": res["vs_best"]["opponent"], "score": res["vs_best"]["score"],
                  "games": res["vs_best"]["games"], "kind": "gate"}]
         rows += [{"a": n, "b": o["opponent"], "score": o["score"], "games": o["games"], "kind": "gate"}
                  for o in res["vs_older"]]
-        top = {bot: self._yardstick(cand, f"V{n}", bot, check=c, attempt=attempt, top=True) for bot in BOTS} \
+        top = {bot: self._yardstick(cand, name, bot, check=c, attempt=attempt, top=True) for bot in BOTS} \
             if self.cfg.top_choice else {}
         rgames, detail = 0, {}
         for ref in self.ratings.references:
             rs = schedule.schedule(self.cfg.run_seed, "rating", ref, pairs=self.cfg.rating_pairs)
             refm, _ = versions.load_version(self._version_path(ref))
-            out = self._play(cand, refm, rs, check=c, attempt=attempt, a=f"V{n}", b_label=f"V{ref}",
+            out = self._play(cand, refm, rs, check=c, attempt=attempt, a=name, b_label=self.names.name(ref),
                              purpose="rating", role="reference")
             s = gate.score(out["scores"])
             rows.append({"a": n, "b": ref, "score": s, "games": len(out["scores"]), "kind": "reference"})
@@ -898,8 +898,8 @@ class League:
                                           pairs=self.cfg.round_robin_pairs)
                 am, _ = versions.load_version(self._version_path(a))
                 bm, _ = versions.load_version(self._version_path(b))
-                res = self._play(am, bm, sched, check=self.state.last_check, attempt=0, a=f"V{a}", b_label=f"V{b}",
-                                 purpose="round_robin", role="round_robin")
+                res = self._play(am, bm, sched, check=self.state.last_check, attempt=0, a=self.names.name(a),
+                                 b_label=self.names.name(b), purpose="round_robin", role="round_robin")
                 s = gate.score(res["scores"])
                 out["results"].append({"a": a, "b": b, "games": len(sched), "score_a": s,
                                        "rate_a": gate.rate(s, len(sched))})
@@ -913,10 +913,11 @@ class League:
         ratings_now = [latest.get(r["version"], 0.0) for r in self.records]
         info = {
             "reason": (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
-                       f"run after 12 [A9]); the best version is V{self.best}") if self.state.stopped != SLICE_STOP else
-                      (f"{SLICE_STOP}: {self.state.slice_failures()} gate checks in a row beat V{self.best} overall and had less "
-                       f"than the floor with one kind of sheets ({self.state.history[-1]['failed_rule']}); this is no plateau: "
+                       f"run after 12 [A9]); the best {self.names.word} is {self.names.name(self.best)}") if self.state.stopped != SLICE_STOP else
+                      (f"{SLICE_STOP}: {self.state.slice_failures()} gate checks in a row beat {self.names.name(self.best)} overall "
+                       f"and had less than the floor with one kind of sheets ({self.state.history[-1]['failed_rule']}); this is no plateau: "
                        f"the run learns one kind at the cost of the other"),
+            "names": self.names.word,
             "versions": [{"version": r["version"], "rating": latest.get(r["version"]),
                           "promoted_at_check": r["promoted_at_check"], "path": r["path"]} for r in self.records],
             "yardsticks": [{"version": r["version"], "random": r["yardsticks"]["random"],
@@ -933,15 +934,15 @@ class League:
                 "status": f"python -m vespasian.league.loop status {self.run_dir}",
                 "continue": f"python -m vespasian.league.loop continue {self.run_dir} --reason \"...\"",
                 "resume": "start the run's training command again on this folder: it resumes from league.json",
-                "play": f"python showdown-live start --league {self.run_dir} (plays the best version, V{self.best}, on "
-                        f"Showdown; --model N picks another)",
+                "play": f"python showdown-live start --league {self.run_dir} (plays the best {self.names.word}, "
+                        f"{self.names.name(self.best)}, on Showdown; --model N picks another)",
             },
             "next_steps": [
                 f"continue as it is (learning rate now {(self.trainer_state or {}).get('lr')}, exploration bonus "
                 f"{(self.trainer_state or {}).get('entropy_coef')}, {self.state.rollbacks} rollbacks so far)",
-                f"a 10M model: the rating rose from {ratings_now[0]:.0f} (V0) to {max(ratings_now):.0f} over "
+                f"a 10M model: the rating rose from {ratings_now[0]:.0f} ({self.names.name(0)}) to {max(ratings_now):.0f} over "
                 f"{len(self.records) - 1} promotions",
-                f"a closed-sheet run: the best version wins {self.records[-1]['yardsticks']['random']:.1%} against the "
+                f"a closed-sheet run: the best {self.names.word} wins {self.records[-1]['yardsticks']['random']:.1%} against the "
                 f"random bot and {self.records[-1]['yardsticks']['maxdamage']:.1%} against max-damage",
             ],
         }

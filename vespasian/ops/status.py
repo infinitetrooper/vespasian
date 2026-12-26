@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from vespasian.league import names
 from vespasian.ops import alerts as alerts_mod
 from vespasian.ops import pin, procs
 from vespasian.verify.thresholds7 import THRESHOLDS
@@ -122,7 +123,7 @@ def status(run_dir, now=time.time) -> dict:
     hb = _json(rd / "heartbeat.json")
     if isinstance(hb, dict) and "time" in hb:
         hb = dict(hb, age_s=t_now - float(hb["time"]))
-    return {"run_dir": str(rd), "version": best, "rating": rating, "last_gate": last,
+    return {"run_dir": str(rd), "version": best, "names": names.of_run(rd).word, "rating": rating, "last_gate": last,
             "sheets": _sheets(cfg, league, checks[-1] if checks else None),
             "plateau_count": state.get("consecutive_failures") if state else None,
             "learning_rate": _learning_rate(rd, cfg, league, hb),
@@ -152,11 +153,13 @@ def render(d: dict) -> str:
     lines = [f"Run {d.get('run_dir')}"]
     if d.get("code"):
         lines.append(f"Code: {d['code']}")
-    stopped = d.get("stopped")
+    stopped, best = d.get("stopped"), d.get("version")
+    if best is not None and d["names"] == names.ITERATIONS.word:
+        best = names.ITERATIONS.name(best)
     lines.append(f"State: {'STOPPED (' + str(stopped) + ')' if stopped else 'not stopped'}"
                  + (f"; heartbeat {hb['age_s']:.0f} s ago, phase {hb.get('phase')}, updates {hb.get('updates')}"
                     if hb and "age_s" in hb else "; no heartbeat file"))
-    lines.append(f"Best version: {_fmt(d.get('version'))}    rating: {_fmt(d.get('rating'), '.1f')}")
+    lines.append(f"Best {d['names']}: {_fmt(best)}    rating: {_fmt(d.get('rating'), '.1f')}")
     if g:
         lines.append(f"Last gate: check {g['check']}, attempt {g['attempt']}, rate vs best {_fmt(g['rate'], '.3f')}, "
                      f"{'promoted' if g['promoted'] else 'not promoted'}")

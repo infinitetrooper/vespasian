@@ -309,7 +309,7 @@ def _same_calculator(w):
 
 
 def _version_gone(w):
-    (w.rd / "versions/V0.pt").unlink()
+    (w.rd / "iterations/I0.pt").unlink()
 
 
 def _saves_gone(w):
@@ -326,7 +326,7 @@ REFUSALS = {"no pin": (_no_pin, "pin:", "no pin"), "copy edited": (_edited_copy,
             "add-on": (_addon_of_another_build, "add-ons:", "not loaded"),
             "encoder": (_encoder_changed, "settings:", "encoder_build_hash"),
             "same calculator": (_same_calculator, "settings:", "pin update"),
-            "version file": (_version_gone, "newest save:", "V0.pt"), "no save": (_saves_gone, "newest save:", "no valid")}
+            "version file": (_version_gone, "newest save:", "I0.pt"), "no save": (_saves_gone, "newest save:", "no valid")}
 
 
 @pytest.mark.parametrize("what", REFUSALS)

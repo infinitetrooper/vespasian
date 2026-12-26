@@ -3,7 +3,7 @@
     python -m vespasian.league.benchmark --pin-opponent --opponent B.pt --opponent-settings models/md-v1.json
         --settings models/md-v2.json [--opponent-run RUN]      once, when the opponent is chosen: writes
         benchmark.opponent_weights_sha256
-    python -m vespasian.league.benchmark --model RUN/versions/V<n>.pt --settings models/md-v2.json --opponent B.pt
+    python -m vespasian.league.benchmark --model RUN/iterations/I<n>.pt --settings models/md-v2.json --opponent B.pt
         --opponent-settings models/md-v1.json --out DIR [--run RUN] [--opponent-run RUN] [--pairs N] [--seed S]
         [--also pack] [--in-flight N]
     python -m vespasian.league.benchmark --check DIR        judges a finished folder again from its saved games
@@ -60,7 +60,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from vespasian import models
-from vespasian.league import export, gate, model_api, play, schedule, versions
+from vespasian.league import export, gate, model_api, names, play, schedule, versions
 
 ROOT = model_api.ROOT
 FORMAT = "vespasian-benchmark/1"
@@ -110,6 +110,7 @@ def _seat(path, settings: dict) -> tuple:
         raise Refused(f"{path.name} reads input schema {meta['schema_version']}, but the settings {settings['name']} say "
                       f"version {want}: is this the right pair of files?")
     return model, {"settings": settings["name"], "settings_sha256": settings_sha, "version": meta["version"],
+                   "name": names.of_meta({**meta, "file": path}),
                    "weights_sha256": sha, "schema_version": meta["schema_version"], "model_config": meta["model_config"],
                    "profile": profile,
                    "open_only": bool(getattr(model, "open_only", False)) or settings["sheets"]["closed_share"] == 0}
@@ -135,14 +136,15 @@ def _best_of_run(path, run_dir, weights: str, option: str) -> tuple[dict, list[s
         league = json.loads((folder / "league.json").read_text())
         best, mine = league["best"], [r["version"] for r in league["records"] if r["weights_sha256"] == weights]
     except (OSError, ValueError, KeyError, TypeError):
-        return {"folder": None, "version": None, "best": None}, [
+        return {"folder": None, "names": None, "version": None, "best": None}, [
             f"not shown to be the best version of its training run: no readable league.json (give the run folder, {option})"]
-    out, name = [], folder.resolve().name
+    out, name, called = [], folder.resolve().name, names.of_run(folder)
     if not mine:
-        out.append(f"the weights are those of no version of the training run {name}")
+        out.append(f"the weights are those of no {called.word} of the training run {name}")
     elif best not in mine:
-        out.append(f"V{mine[-1]} is not the current best version of the training run {name}, which is V{best}")
-    return {"folder": name, "version": best if best in mine else mine[-1] if mine else None, "best": best}, out
+        out.append(f"{called.name(mine[-1])} is not the current best {called.word} of the training run {name}, which is "
+                   f"{called.name(best)}")
+    return {"folder": name, "names": called.word, "version": best if best in mine else mine[-1] if mine else None, "best": best}, out
 
 
 def _training_run(path, run_dir, weights: str, settings: dict) -> tuple[dict, list[str]]:
@@ -415,7 +417,7 @@ def earlier(out: Path, name: str) -> list:
             r = json.loads(f.read_text())
             a = r["seats"]["A"]
             if a["settings"] == name:
-                rows.append({"folder": f.parent.name, "version": a["version"], "weights_sha256": a["weights_sha256"],
+                rows.append({"folder": f.parent.name, "version": a["version"], "name": a["name"], "weights_sha256": a["weights_sha256"],
                              "rehearsal": r["of"] != 2 * RULE["pairs"] or r.get("seed_given", True),
                              **{k: r[k] for k in ("verdict", "score", "games", "of")}})
         except (OSError, ValueError, KeyError, TypeError):
@@ -426,7 +428,7 @@ def earlier(out: Path, name: str) -> list:
 def _earlier_line(e: dict) -> str:
     if e["verdict"] == "UNREADABLE":
         return f"  {e['folder']}: its benchmark.json can't be read"
-    return (f"  {e['folder']}: V{e['version']} (weights {e['weights_sha256'][:12]}), {e['verdict']}, {e['score']:g} of "
+    return (f"  {e['folder']}: {e['name']} (weights {e['weights_sha256'][:12]}), {e['verdict']}, {e['score']:g} of "
             f"{e['games']} played of {e['of']}" + (" (a rehearsal)" if e["rehearsal"] else ""))
 
 
@@ -442,19 +444,22 @@ def report(r: dict) -> str:
     a, b = r["seats"]["A"], r["seats"]["B"]
 
     def seat(s):
-        return (f"{s['settings']} V{s['version']} (weights {s['weights_sha256'][:12]}, settings {s['settings_sha256'][:12]}, "
+        return (f"{s['settings']} {s['name']} (weights {s['weights_sha256'][:12]}, settings {s['settings_sha256'][:12]}, "
                 f"inputs {s['profile']['name']})")
 
     def match(m):
         return (f"  {m['games']} of {m['of']} games, {m['tainted']} tainted, {m['replayed']} replayed; teams {m['teams']}; "
                 f"sheets {m['sheets']}; schedule {m['schedule_sha256'][:12]}")
+    called = {n.word: n for n in (names.ITERATIONS, names.VERSIONS)}
     k = r["run"]
     where = "no training run was found for it" if k["folder"] is None else (
-        f"from the training run {k['folder']}: " + ("none of its versions" if k["version"] is None else f"V{k['version']}")
-        + (", its current best version" if k["version"] == k["best"] else f"; its current best version is V{k['best']}"))
+        f"from the training run {k['folder']}: " + (
+            f"none of its {k['names']}s" if k["version"] is None else called[k["names"]].name(k["version"]))
+        + (f", its current best {k['names']}" if k["version"] == k["best"]
+           else f"; its current best {k['names']} is {called[k['names']].name(k['best'])}"))
     k = r["opponent_run"]
     theirs = "    no training run was found for it" if k["folder"] is None else (
-        f"    from the training run {k['folder']}, whose best version is V{k['best']}")
+        f"    from the training run {k['folder']}, whose best {k['names']} is {called[k['names']].name(k['best'])}")
     out = [f"VERDICT: {r['verdict']}", f"  {seat(a)}", f"    {where}", f"  against {seat(b)}", theirs,
            "    the opponent the settings name" if r["opponent_weights_sha256"] == b["weights_sha256"]
            else "    NOT shown to be the opponent the settings name", _line("score", r),

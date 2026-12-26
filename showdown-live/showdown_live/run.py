@@ -173,7 +173,7 @@ def check_team(path) -> None:
 
 def load_model(model, model_file, league, seed, name=None) -> tuple:
     """(model, label, the first 12 digits of its weights' hash). The label is written with every game."""
-    from vespasian.league import model_api, sources, versions
+    from vespasian.league import model_api, names, sources, versions
     from vespasian.ops import pin
 
     try:
@@ -191,7 +191,7 @@ def load_model(model, model_file, league, seed, name=None) -> tuple:
                          "versions with that code. This folder's code reads other model inputs, so it cannot play this "
                          "version. Nothing was connected.")
         raise Refused(text) from None
-    return mdl, f"{name + ' ' if name else ''}V{meta.get('version')}", model_api.weights_sha256(mdl)[:12]
+    return mdl, f"{name + ' ' if name else ''}{names.of_meta(meta)}", model_api.weights_sha256(mdl)[:12]
 
 
 class Lock:

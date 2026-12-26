@@ -2,7 +2,8 @@
 
     ../models.json: {name: its training run's folder}, the default first. A new model needs one more line there.
     read_models(file) -> {name: folder}                  Refused when the file cannot be used
-    pick(words, models) -> (name, "latest" | n)          the words after `start`: "MD-V1 latest", "mdv1 v7", "MD-V1-V7", "V7", none
+    pick(words, models) -> (name, "latest" | n)          the words after `start`: "MD-V1 latest", "mdv1 v7", "MD-V1-V7", "V7", "MD-V2 I8", none
+                                                         (a run's models are its iterations, I8; V1's run says V8)
     Follow(league, name, log)                            the latest promoted version of a run, also while it trains
         .first() -> (model, label, hash)
         .newer() -> the same for a version promoted since, once; None when there is none. A version that cannot be
@@ -18,7 +19,7 @@ from showdown_live import Refused
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "showdown-live" / "models.json"
-_VERSION = re.compile(r"latest|v?[1-9]\d*")
+_VERSION = re.compile(r"latest|[iv]?[1-9]\d*")
 
 
 def _plain(text: str) -> str:
@@ -48,8 +49,8 @@ def pick(words, models) -> tuple:
     words = [_plain(w) for w in words]
     name = next(iter(names))
     if words and not _VERSION.fullmatch(words[0]):
-        # in one word, the version needs its "v": MD-V10 is another model than MD-V1
-        found = [n for n in names if words[0] == n or re.fullmatch(r"latest|v[1-9]\d*", words[0].removeprefix(n))]
+        # in one word, the number needs its letter, i or v: MD-V10 is another model than MD-V1
+        found = [n for n in names if words[0] == n or re.fullmatch(r"latest|[iv][1-9]\d*", words[0].removeprefix(n))]
         if len(found) != 1:
             raise bad
         name = found[0]
@@ -57,7 +58,7 @@ def pick(words, models) -> tuple:
     if len(words) > 1 or not all(_VERSION.fullmatch(w) for w in words):
         raise bad
     version = words[0] if words else "latest"
-    return names[name], version if version == "latest" else int(version.lstrip("v"))
+    return names[name], version if version == "latest" else int(version.lstrip("iv"))
 
 
 class Follow:
@@ -67,9 +68,10 @@ class Follow:
 
     def _load(self, file):
         from showdown_live.run import load_model
+        from vespasian.league import names
 
         self.file = file                       # looked at once, whatever comes of it
-        got = load_model(int(file.stem[1:]), None, self.league, 0, self.name)
+        got = load_model(names.number(file.stem), None, self.league, 0, self.name)
         self.label, self.sha = got[1:]
         return got
 

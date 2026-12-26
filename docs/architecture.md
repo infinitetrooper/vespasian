@@ -22,7 +22,7 @@ flowchart LR
     BUF -->|batches| PPO[PPO trainer]
     PPO -->|updated weights| M
     PPO -->|snapshot every K updates| GATE{Gate<br/>1,000 games per opponent}
-    GATE -->|pass: V n+1| LG[(League<br/>V0 … Vn)]
+    GATE -->|pass: I n+1| LG[(League<br/>I0 … In)]
     GATE -->|fail| PPO
     GATE -->|below 45% twice| RB[Roll back to best]
     RB --> PPO
@@ -184,7 +184,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Every K updates** (about 2 hours) a snapshot is tested. K is fixed once, at the end of Phase 5, from the real system's measured speed when hot, then frozen **[A8, C20]**.
 - **Promotion [A7]:** ≥ 55% over 1,000 games against the current best; then, only if that passes, 1,000 games against each of up to 10 older versions (5 newest + 5 spread through history), never below 45%. Draws count half. Training pauses during a check.
 - **Team-swapped pairs:** every evaluation plays each pair of teams twice with the teams swapped, so team strength cancels and only piloting is measured.
-- Promoted versions join the **league** and become training opponents. All are kept.
+- Promoted models are called **iterations** (I0, I1, I2), and join the **league** as training opponents. All are kept. V1's run was started before this name and calls them V0, V1, V2; a run goes on as it began (`vespasian/league/names.py`). "Version" below means the same.
 - **Yardsticks:** every snapshot's win rate against a random bot and the max-damage bot is logged. They aren't part of the gate and their games never enter training.
   - Random bot: uniform over the legal list.
   - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
