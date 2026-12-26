@@ -9,7 +9,7 @@
 //   writeSettings(runtime, opts) -> {file, settings}      <runtime>/settings.json
 //   run({runtime, settingsFile}) -> Promise<{port}>       starts the server in THIS process (used by the CLI)
 //   startServer({runtime, port, loginUrl, loginKeyId, loginPublicKey, timeoutMs}) -> Promise<server>
-//       spawns showdown-live/livetest/bot_server.js; server = {port, pid, child, runtime, commit, settings, stop()}
+//       spawns showdown-live/src/bot_server.js; server = {port, pid, child, runtime, commit, settings, stop()}
 //   freePort() -> Promise<number>      a free loopback port chosen now
 //   commitOf() -> the pinned Showdown commit (engine/src/config.js)
 
