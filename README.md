@@ -16,7 +16,7 @@ The models are published on Hugging Face, not kept in this repository.
 
 | Model | What it is | Download |
 | --- | --- | --- |
-| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, with open team sheets. | Coming soon |
+| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | Coming soon |
 
 A model's name says what it plays, then its version: "MD" is Regulation M-D, and "V1" is the first release for it.
 
@@ -29,7 +29,7 @@ every turn. It also says how likely it thinks it is to win.
 | --- | --- |
 | Format | Pokémon Champions, VGC 2026 Regulation M-D, doubles |
 | Team sheets | Open. It has never trained with hidden ones. |
-| Pokémon it trained with | The 100 most used |
+| Pokémon it trained with | 100 of the 289 legal ones: the most used of the season before |
 | Model | A transformer with about 5 million parameters |
 | Training | Self-play with PPO, scored only on winning or losing |
 | Hardware | One Apple M1 MacBook Air with 16 GB of memory |
@@ -82,8 +82,8 @@ Showdown is pinned to one version, because the calculator was checked against ex
 ## Limits
 
 - It knows one format and one regulation. Anything else is untested.
-- Pokémon outside the 100 it trained with are allowed, but it will probably play them worse.
-- It has never trained against hidden team sheets.
+- It trained with 100 of the 289 legal Pokémon. The others are allowed, but it plays them worse.
+- It has never trained against hidden team sheets, and does clearly worse against them.
 - Do not use it for advice during tournament games. Showdown's staff [treat that as cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 
 ## Licence and credits
