@@ -1,0 +1,139 @@
+{
+ "config": {
+  "caching": "off",
+  "calculator_build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+  "checkpoint_every_s": 600,
+  "dev": false,
+  "disk": {
+   "cap_bytes": 50000000000,
+   "min_free_bytes": 10000000000
+  },
+  "encoder_build_hash": "b7e6c994fefdb0c32640e5fcbcda583454a0c38f17a923208a7ae8b22cd0b2d1",
+  "format": "vespasian-run-config/1",
+  "frozen": {
+   "draw_value": 0.5,
+   "e0": 651.6,
+   "f": 800,
+   "format_id": "gen9championsvgc2026regmd",
+   "l0": 651.9,
+   "operating_point": "full-load",
+   "ppo_passes": 2,
+   "s0": 5828,
+   "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "transport": "tcp-loopback",
+   "turn_cap": 150,
+   "workers": 8
+  },
+  "gate": {
+   "eval_pairs": 500,
+   "pairs": 500,
+   "rating_pairs": 500,
+   "references": [
+    0,
+    5,
+    15
+   ]
+  },
+  "k_updates": 320,
+  "model": {
+   "config": "standard",
+   "kind": "full5",
+   "layers": null,
+   "params_max": 5500000,
+   "params_min": 4500000,
+   "width": null
+  },
+  "opponent_mix": {
+   "max_loaded": 4,
+   "past_share": 0.2,
+   "weighting": "struggle"
+  },
+  "pool": {
+   "name": "pack:data/packs/md-v2/pack.json.gz",
+   "names_hidden_share": 0.25,
+   "species": 289
+  },
+  "ppo": {
+   "batch_size": 8192,
+   "clip": 0.2,
+   "discount": 1,
+   "entropy_coef": 0.01,
+   "gae_lambda": 0.95,
+   "lr": 0.0003,
+   "lr_max": 0.001,
+   "lr_min": 1e-05,
+   "lr_schedule": "adaptive",
+   "opp_pred_weight": 0.1,
+   "target_kl": 0.015
+  },
+  "run_seed": 2105362419839068840,
+  "settings": {
+   "gate_benchmark": {
+    "opponent": "md-v1",
+    "opponent_weights_sha256": "5ba0f8209bfc622dc8efbbb73d2ffeaaef9d205fc7914340d76d20702fa3a3b5",
+    "pairs": 250,
+    "sheets": "open",
+    "teams": "full"
+   },
+   "name": "md-v2",
+   "plateau": 20,
+   "profile": {
+    "buckets": "data/packs/md-v2/buckets.json.gz",
+    "buckets_sha256": "4d61b3b8483848eee828f47679a36351ce1b5b8bfe4449c54425022dff651274",
+    "closed": "believed",
+    "name": "md-v2",
+    "sets": "data/packs/md-v2/sets.json.gz",
+    "sets_sha256": "da216fd869cde76700cfb10305e520393d43edcb935d9e43687808dec0538d9c"
+   },
+   "sha256": "2111c59f3414e7fda948505a29293333961797d99e2f570838e11365f84b2a30",
+   "sheets": {
+    "closed_facts": "believed",
+    "closed_share": 0.5
+   },
+   "slice_floor": {
+    "closed": 0.45,
+    "open": 0.45
+   },
+   "speed": {
+    "actor_device": "cpu",
+    "learner": {
+     "flat_adam": true
+    }
+   },
+   "start_from": null,
+   "teams": {
+    "mix": {
+     "legal": 0.0,
+     "mutant": 0.1,
+     "top": 0.9
+    },
+    "pack": "data/packs/md-v2/pack.json.gz",
+    "pack_sha256": "fa08321f2b09290d0cc9ede8b497e20abb470970697a01b32ef42bb1dc009ccc",
+    "source": "pack",
+    "spreads": {
+     "own": 0.7,
+     "species": 0.2,
+     "unusual": 0.1
+    }
+   }
+  },
+  "trainer": {
+   "actor_device": "cpu",
+   "amp": false,
+   "compile": false,
+   "device": "mps",
+   "kind": "phase5",
+   "learner": "fast",
+   "learner_options": {
+    "flat_adam": true
+   },
+   "lockstep": false
+  }
+ },
+ "final": true,
+ "format": "vespasian-final-run-config/1",
+ "sources": {
+  "settings": "md-v2, sha256 2111c59f3414e7fda948505a29293333961797d99e2f570838e11365f84b2a30"
+ },
+ "unconfirmed": {}
+}
