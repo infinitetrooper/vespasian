@@ -7,8 +7,6 @@ tags:
   - vgc
 ---
 
-<!-- Draft. Replace every TBD, and copy this file to the model's repository as README.md. -->
-
 # Vespasian MD V1
 
 Vespasian MD V1 plays Pokémon VGC doubles under Regulation M-D of Pokémon Champions. It learned only by playing against
@@ -17,10 +15,10 @@ explains this for beginners. The code is at [infinitetrooper/vespasian](https://
 
 ## Use it
 
-Set up the code as its README says, put the file in `.cache/models/`, give the bot a Showdown account and a team (`docs/play.md`), then run:
+Set up the code as its README says, download `{{NAME}}.safetensors` from this page into `.cache/models/`, give the bot a Showdown account and a team (`docs/play.md`), then run:
 
 ```sh
-uv run python showdown-live start --model-file .cache/models/TBD.safetensors
+uv run python showdown-live start --model-file .cache/models/{{NAME}}.safetensors
 ```
 
 It needs this project's code. It does not load in `transformers`.
@@ -33,26 +31,41 @@ It needs this project's code. It does not load in `transformers`.
 | Input | The battle as one player sees it, with computed damage and speed facts |
 | Output | A choice among the legal actions, and a win chance |
 | Training | PPO self-play, 20% of games against past versions, win or loss as the only reward |
-| Internal version | TBD |
-| Games played in training | TBD |
-| Code | Git tag TBD |
-| File checksum (sha256) | TBD |
+| Learned from | {{UPDATES}} updates of 8,192 decisions each |
+| Training iteration | {{ITERATION}} (the run's own count of its best models, not a release number) |
+| Code | Git tag `MD-V1` |
+| File checksum (sha256) | `{{SHA256}}` |
 
 ## Results
 
-| Test | Games | Result |
-| --- | --- | --- |
-| Against a random bot | TBD | TBD |
-| Against a bot that always picks the most damage | TBD | TBD |
-| Showdown, rated, best of three | TBD | TBD |
+In the training run's own self-test:
 
-Showdown matches bots only with other bots and people who chose to play bots. A rating from there cannot be compared with ordinary players' ratings.
+| Against | Games | Result |
+| --- | --- | --- |
+| A bot that plays at random | {{RANDOM_GAMES}} | {{RANDOM_RATE}} |
+| A bot that always picks the most damage | {{MAXDAMAGE_GAMES}} | {{MAXDAMAGE_RATE}} |
+
+On Pokémon Showdown, in rated best-of-one games with one fixed team:
+
+| Games | Number | Result |
+| --- | --- | --- |
+| Open team sheets, as in training | {{SHOWDOWN_OPEN_GAMES}} | {{SHOWDOWN_OPEN}} |
+| Closed team sheets, which it never trained with | {{SHOWDOWN_CLOSED_GAMES}} | {{SHOWDOWN_CLOSED}} |
+| Ended early by a forfeit or the timer | {{SHOWDOWN_FORFEITS_GAMES}} | {{SHOWDOWN_FORFEITS}} |
+
+Its rating after these games was {{SHOWDOWN_RATING}} Elo. Showdown matches bots only with other bots and with people who chose
+to play bots, so this cannot be compared with ordinary players' ratings. Earlier models of the same training run played on the
+same account, so the rating did not start fresh.
 
 ## Limits
 
-- It trained only with Regulation M-D, open team sheets, single games and the 100 most used Pokémon.
+- **It loses more games than it wins on Showdown.** It is an experiment in learning on one laptop, not a strong player.
+- **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before, while
+  Regulation M-D allows 289. Teams often hold one it has never seen, and it plays those worse.
+- **It never trained with closed team sheets,** and does clearly worse against them.
 - It does not look ahead, and does not remember earlier games of a set.
-- Do not use it for advice during tournament games.
+- Do not use it for advice during tournament games. Showdown's staff [treat that as
+  cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 
 ## Credits
 

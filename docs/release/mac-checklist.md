@@ -1,22 +1,31 @@
-# Testing the release on the Mac
+# Releasing a model from the Mac
 
-A run pinned to its own copy of the code (`runs/<name>/pin.json` exists) is not affected by merging or pulling. Setup and tests use
-the same processor, though, and would slow it down, so do the steps below once training has ended.
+Do this once training has ended. It changes nothing in the training run. The bot may keep playing.
 
-1. **Check that training has ended and nothing of it is running:** `.venv/bin/python -m vespasian.ops.status runs/final`
-2. **Keep a copy of `runs/final` somewhere else.** There is no other backup of the model.
-3. **Pull `main`,** if you have not already.
-4. **Set up again:** `uv sync`, then `uv run python -m vespasian.ops.bootstrap`, then the same command with `--check`.
-5. **Run the tests:** `uv run python -m vespasian.verify fast`. This includes the Apple GPU tests that the cloud could not run.
-6. **Export the best version:** `uv run python -m vespasian.league.export`
-7. **Play it from the file:** `uv run python showdown-live start --challenges-only --max-games 1 --model-file .cache/models/<file>`, then challenge the bot on Showdown yourself. See [play.md](../play.md) for the account and the team.
-8. **Copy its results:** its last self-test in `runs/final` already holds 1,000 games each against the random and max-damage bots.
-9. **Play 1 to 3 rated sets:** `uv run python showdown-live start --format bo3 --max-games 3 --model-file .cache/models/<file>`. Watch them.
-10. **Play the full rated session,** then fill in the [model card](model-card.md).
-11. **Publish the model on Hugging Face,** with the model card as its page. Then replace "Coming soon" in the README's models table with the link. The model file itself never goes into this repository.
+## 1. Before anything is public
 
-If the bot refuses the real server because its version or rules changed, stop there. That needs a decision, not a workaround.
+1. **Check that training has ended:** `./status.sh`
+2. **Keep a copy of `runs/final` somewhere else.** It holds the only copy of the newest model.
+3. **Pull `main`,** then set up: `uv sync`, then `uv run python -m vespasian.ops.bootstrap`.
+4. **Make the release files:** `uv run python tools/release/package.py`
+   It takes the best model of the run and writes the model file and its page to `.cache/release/vespasian-md-v1`, with the
+   self-test and Showdown results filled in. Read the `README.md` it made.
+5. **Check that the file plays:** stop the bot, then
+   `uv run python showdown-live start --challenges-only --max-games 1 --model-file .cache/release/vespasian-md-v1/vespasian-md-v1.safetensors`
+   and challenge it on Showdown.
+6. **Give the upload a token.** On Hugging Face, signed in as `infinitetrooper`, make a token with write access. Add it to `.env` in this
+   folder as one line, `HF_TOKEN=...`. Git ignores that file.
+7. **Upload it as a private page:** `uv run --with huggingface_hub python tools/release/upload.py`
+   Then look at the page it names.
 
-**A pinned run can still be resumed** with `./start.sh`, because it uses its own copy. `python -m vespasian.ops.pin update` refuses to move a
-run from before this release to the newer code, because `pnpm-lock.yaml` changed and is part of the run's fingerprint. A fix for
-such a run must be made on top of the commit it is pinned to.
+## 2. Going public
+
+Whatever was public once may have been copied, so making it private again does not take it back.
+
+1. **The code:** on GitHub, Settings > General > Danger Zone > Change visibility. Every branch, pull request and the whole history become public with it.
+2. **Problem reports:** Settings > Advanced Security > turn on private vulnerability reporting. `SECURITY.md` points people there.
+3. **The model:** `uv run --with huggingface_hub python tools/release/upload.py --make-public`
+4. **The link:** replace "Coming soon" in the README's models table with `https://huggingface.co/infinitetrooper/vespasian-md`, and take out the "not out yet" line.
+5. **Delete the token** on Hugging Face and its line in `.env`, unless you will upload again soon.
+
+The model file itself never goes into this repository.
