@@ -9,7 +9,10 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const teamgen = require('../../../src/teamgen');
 const {table} = require('../../../src/teamgen/spreads');
+const {SHOWDOWN_COMMIT} = require('../../../src/config');
 
+// teamseeds.js names the pinned Showdown beside the teams; before.json was written on this one. The teams are what counts.
+const RECORDED_ON = '24c80eefdadc02bbcac1d3a3e69c9f89dad244f7';
 const ENGINE = path.resolve(__dirname, '../../..');
 const sha = x => createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex');
 const seeds = (name, n) => Array.from({length: n}, (_, i) => teamgen.derive(name, i));
@@ -17,7 +20,7 @@ const seeds = (name, n) => Array.from({length: n}, (_, i) => teamgen.derive(name
 function tool(...args) {
 	const r = spawnSync(process.execPath, args, {cwd: ENGINE, encoding: 'utf8', maxBuffer: 64 << 20});
 	if (r.status !== 0) throw new Error(r.stderr);
-	return sha(r.stdout);
+	return sha(r.stdout.replaceAll(SHOWDOWN_COMMIT, RECORDED_ON));
 }
 
 /** {full: 2,000 hashes of teamFromSeed's whole answer (half the seeds have bit 31 set), top25: 200, stream, tools} */
