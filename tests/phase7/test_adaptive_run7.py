@@ -593,7 +593,7 @@ def test_an_override_is_refused_when_only_the_best_versions_rate_is_outside(tmp_
     cfg = loop_config(k_updates=3, lr_bounds=(1e-5, best * 0.9))
     assert tr.lr < best * 0.9
     tr2 = ScriptedTrainer7(seed=2, clock=FakeClock())
-    with pytest.raises(loop.LeagueError, match="V1.*outside"):
+    with pytest.raises(loop.LeagueError, match="I1.*outside"):
         loop.League(run_dir, cfg, tr2, player=ScriptedPlayer(tr2), clock=tr2.clock,
                     store=ckpt.RollingStore(run_dir / "rolling", keep=3), config_hash="hash-B", config_override="x")
 

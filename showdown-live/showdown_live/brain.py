@@ -1,7 +1,9 @@
 """The bot's brain: the model, one forward pass per decision, and the move choice (docs/verification/phase-8.md,
 Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
 
-    Brain(model, *, mode="trimmed", games_dir, chat=True, seed=0)
+    Brain(model, *, mode="trimmed", games_dir, chat=True, seed=0, look_ahead=None)
+        look_ahead: look_ahead.settings(...), or None: every decision is the one forward pass described here, and the
+        module look_ahead.py, which describes the rest, is not even loaded
         .decide(head, block) -> reply
             head  {"t": "decide", "g": room id, "q": decision number, "n": legal count, "kind": "preview" | "turn",
                    "turn": turn number (0 at preview)}; block = the Rust encoder's wire block (a VESB frame's body)
@@ -19,12 +21,16 @@ Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
         Writes one line per decision to <games_dir>/<g>/odds.jsonl: {"q", "n", "kind", "turn", "probs" (the policy's
         probabilities over the legal options), "value", "mode", "i", "passes"}. The odds go nowhere else: the reply
         carries only the index, the value and the chat text; nothing else is written.
-        .use(model)   plays with another model from now on (run.py: only between games)
+        .profile   the model's input profile (model.input_profile, set by vespasian/league/sources.py) with absolute paths,
+                   or None; the bot client asks for it and loads that model's odds. A closed-sheet game is on inputs
+                   the model never trained on ("off_training" in odds.jsonl) unless its profile plays closed sheets
+        .use(model)   plays with another model, and its profile, from now on (run.py: only between games)
         .counter (the PassCounter), .played ([{"key", "n", "action", "mode"}], for one_pass_report), .model
     serve(brain, host="127.0.0.1", port=0) -> BrainServer (.host, .port, .close())
         answers each VESB frame (bridge protocol) with a VESP reply, over TCP on the loopback address only (any other
         host is refused). A frame that cannot be answered gets {"t": "error", "g", "q", "error"}. {"t": "ping"} gets
-        {"t": "pong"}.
+        {"t": "pong"}; {"t": "profile"} gets {"t": "profile", "profile": Brain.profile} (with the engine's settings
+        as "look_ahead" when it is on).
 
 The bot's process imports no trainer, ring, actor, run or training store (8.8b): this module uses only the model,
 the batch, the wire decoder, the counter and the sampler.
@@ -47,10 +53,15 @@ from vespasian.model5.batch import collate5
 from vespasian.model5.onepass import PassCounter
 from vespasian.rsenc import wire
 
+ROOT = Path(__file__).resolve().parents[2]
 BOT_SIDE = "bot"
 PLAY_MODES = ("trimmed", "top")        # the bot never plays with the training distribution [C4]
 LOOPBACK = ("127.0.0.1", "::1")
 _ROOM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,199}$")
+
+
+def _located(profile: dict | None) -> dict | None:
+    return profile and {**profile, **{k: profile[k] and str(ROOT / profile[k]) for k in ("buckets", "sets")}}
 
 
 class BrainError(RuntimeError):
@@ -58,8 +69,9 @@ class BrainError(RuntimeError):
 
 
 class Brain:
-    def __init__(self, model, *, mode: str = "trimmed", games_dir, chat: bool = True, seed: int = 0):
-        self._lock = threading.Lock()
+    def __init__(self, model, *, mode: str = "trimmed", games_dir, chat: bool = True, seed: int = 0,
+                 look_ahead: dict | None = None):
+        self.lock = threading.Lock()
         if mode not in PLAY_MODES:
             raise ValueError(f"unknown play mode {mode!r} (expected one of {PLAY_MODES})")
         assert mode in MODES
@@ -68,14 +80,21 @@ class Brain:
         self.choose = choose
         self.chat = bool(chat)
         self.games_dir = Path(games_dir)
-        self.gen = torch.Generator().manual_seed(int(seed))
+        self.seed = int(seed)
+        self.gen = torch.Generator().manual_seed(self.seed)
         self.played: list[dict] = []
         self._chatted: dict[str, set] = {}
+        self.look_ahead = self.looks = None
+        if look_ahead:
+            from showdown_live import look_ahead as la
+
+            self.look_ahead, self.looks = la.engine(look_ahead), la.Looks(self, look_ahead)
 
     def use(self, model) -> None:
         """Every decision from now on is this model's. For between games."""
-        with self._lock:
+        with self.lock:
             self.model = model
+            self.profile = _located(getattr(model, "input_profile", None))
             self.counter = PassCounter(model).eval()
 
     # ------------------------------------------------------------------------------------------------ one decision
@@ -99,7 +118,7 @@ class Brain:
             raise BrainError(f"game {g} q {q}: legal count {n}")
         return g, q, n, kind, turn, rules
 
-    def _write(self, g: str, line: dict) -> None:
+    def write(self, g: str, line: dict) -> None:
         d = self.games_dir / g
         d.mkdir(parents=True, exist_ok=True)
         with (d / "odds.jsonl").open("a") as f:
@@ -116,19 +135,19 @@ class Brain:
         return True
 
     def decide(self, head: dict, block) -> dict:
-        with self._lock:
+        with self.lock:
             return self._decide(head, block)
 
     def _decide(self, head: dict, block) -> dict:
         g, q, n, kind, turn, rules = self._head(head)
         key = (g, BOT_SIDE, q)
-        # a closed-sheet game is played on inputs the model never trained on (user decision 2026-12-18): its odds
-        # lines say so, as its other records do
-        tag = {"rules": rules, "off_training": rules == "closed"}
+        # a closed-sheet game is played on inputs V1 never trained on (user decision 2026-12-18): its odds lines say
+        # so, as its other records do. A model that plays closed sheets by its guesses trained on them.
+        tag = {"rules": rules, "off_training": rules == "closed" and (self.profile or {}).get("closed") != "believed"}
         if n == 1:   # forced: no model call
             self.played.append({"key": key, "n": 1, "action": 0, "mode": self.mode})
-            self._write(g, {"q": q, "n": 1, "kind": kind, "turn": turn, "probs": [1.0], "value": None,
-                            "mode": self.mode, "i": 0, "passes": self.counter.passes_for(key), **tag})
+            self.write(g, {"q": q, "n": 1, "kind": kind, "turn": turn, "probs": [1.0], "value": None,
+                           "mode": self.mode, "i": 0, "passes": self.counter.passes_for(key), **tag})
             return {"t": "act", "g": g, "q": q, "i": 0, "value": None, "chat": None}
         try:
             a = wire.decode(bytes(block))
@@ -153,9 +172,15 @@ class Brain:
             raise BrainError(f"game {g} q {q}: chose {i} of {n}")
         self.played.append({"key": key, "n": n, "action": i, "mode": self.mode})
         text = win_chance_text(value) if self._chat_now(g, kind, turn) else None
-        self._write(g, {"q": q, "n": n, "kind": kind, "turn": turn, "probs": [float(p) for p in probs.tolist()],
-                        "value": value, "mode": self.mode, "i": i, "passes": self.counter.passes_for(key), **tag})
-        return {"t": "act", "g": g, "q": q, "i": i, "value": value, "chat": text}
+        line = {"q": q, "n": n, "kind": kind, "turn": turn, "probs": [float(p) for p in probs.tolist()],
+                "value": value, "mode": self.mode, "i": i, "passes": self.counter.passes_for(key), **tag}
+        reply = {"t": "act", "g": g, "q": q, "i": i, "value": value, "chat": text}
+        if self.looks is not None and head.get("look"):
+            if head["look"] is True:
+                return self.looks.begin(line, reply, self.played[-1])
+            line["look_ahead"] = {"reason": str(head["look"])[:200]}
+        self.write(g, line)
+        return reply
 
 
 # ---------------------------------------------------------------------------------------------------- the link
@@ -189,11 +214,17 @@ class BrainServer:
             self._conns.add(c)
             threading.Thread(target=self._serve, args=(c,), name="brain-conn", daemon=True).start()
 
-    def _reply(self, m) -> dict:
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
+    def reply(self, m) -> dict:
         if not isinstance(m, dict):
             return {"t": "error", "error": "not an object"}
         if m.get("t") == "ping":
             return {"t": "pong"}
+        if m.get("t") == "profile":
+            look = getattr(self.brain, "look_ahead", None)
+            return {"t": "profile", "profile": getattr(self.brain, "profile", None), **({"look_ahead": look} if look else {})}
         if m.get("t") != "decide" or "enc" not in m:
             return {"t": "error", "g": m.get("g"), "q": m.get("q"), "error": "expected a decide frame with a block"}
         head = {k: v for k, v in m.items() if k != "enc"}
@@ -205,12 +236,16 @@ class BrainServer:
     def _serve(self, c: socket.socket):
         dec = protocol.FrameDecoder()
         try:
+            if getattr(self.brain, "looks", None) is not None:
+                from showdown_live import look_ahead
+
+                return look_ahead.serve(self, c)
             while not self._closed.is_set():
                 data = c.recv(1 << 16)
                 if not data:
                     return
                 for m in dec.feed(data):
-                    c.sendall(protocol.encode(self._reply(m)))
+                    c.sendall(protocol.encode(self.reply(m)))
         except (OSError, protocol.FrameError):
             return
         finally:

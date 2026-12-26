@@ -19,7 +19,9 @@ TOKEN_KEYS ("tk"): 12 strings, the key of each token in the deciding player's or
 0-5, "opp:<base species id>" for 6-11, "" for an empty token). Mapping the opponent's token "own:X" to the learner's
 "opp:X" (and "opp:Y" to "own:Y") puts the opponent's options in the learner's token space (vespasian.model5.opp).
 
-Ring records (vespasian.model5.pack) carry RING_VERSION.
+Ring records (vespasian.model5.pack) carry RING_VERSION. With look-ahead in training (docs/think-ahead-plan.md 3.7) some
+steps also carry a target, (option indices, probabilities); a record without any is byte for byte what it was before
+targets existed. In a batch the targets are Long[B, LA_WIDTH] (-1 past the last option) and Float[B, LA_WIDTH].
 """
 from __future__ import annotations
 
@@ -59,6 +61,8 @@ SOPT_FACT_COLUMNS = ("fact_link1", "fact_link2")
 ROW_BUCKETS = {"legal": 64, "facts": 32, "opp_legal": 64}
 
 RING_VERSION = 5
+LA_WIDTH = 12          # options a look-ahead's target can name (the largest look_ahead.train.my_width)
 
 __all__ = ["PHASE4_TENSORS", "N_LEGAL", "OPT_MASK", "LEGAL_ROWS", "OPP_TENSORS", "TOKEN_KEYS", "N_TOKENS",
-           "SOPT_TOKEN_COLUMNS", "SOPT_FACT_COLUMNS", "ROW_BUCKETS", "RING_VERSION"]
+           "SOPT_TOKEN_COLUMNS", "SOPT_FACT_COLUMNS", "ROW_BUCKETS", "RING_VERSION",
+           "LA_WIDTH"]

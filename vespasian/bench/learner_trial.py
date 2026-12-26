@@ -53,6 +53,13 @@ LEAST = 0.01      # a smaller share of the update's time is never called a diffe
 SECTIONS = ("plan", "batch", "forward", "loss", "backward", "clip", "adam", "rest")
 
 
+def speed_switches() -> dict:
+    """The learner's options that change only its speed, as this process has them (not the samples per step)."""
+    from vespasian.selfplay.learner import WHOLE_NUMBERS, learner_options
+
+    return {k: v for k, v in learner_options().items() if k not in WHOLE_NUMBERS}
+
+
 def arm_switches(arm: str, defaults: dict) -> dict:
     """Every speed switch's value in an arm."""
     if arm not in ARMS:
@@ -207,9 +214,9 @@ def alone(a, say=lambda m: print(m, flush=True)) -> dict:
     from vespasian.league import model_api, versions
     from vespasian.ops import run, runcfg
     from vespasian.ops.procs import atomic_json
-    from vespasian.selfplay.learner import learner_options, set_learner_options
+    from vespasian.selfplay.learner import set_learner_options
 
-    out, defaults = Path(a.out).resolve(), learner_options()
+    out, defaults = Path(a.out).resolve(), speed_switches()
     arms = {x: arm_switches(x, defaults) for x in (a.arms.split(",") if a.arms else ARMS)}
     o = run.trainer_options(json.loads(CONFIG.read_text())["config"])
     positions = a.positions

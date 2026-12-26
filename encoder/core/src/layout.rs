@@ -35,6 +35,10 @@ const fn num(name: &'static str) -> Col {
 const fn flag(name: &'static str) -> Col {
     Col { name, kind: "flag", vocab: "", name_id: false, range: None, unknown: None }
 }
+/// A marker that holds a guess's confidence (schema version 2; schema.py _conf).
+const fn conf(name: &'static str) -> Col {
+    num(name)
+}
 // history columns carry their range and unknown value (vespasian/encoder/schema_history.py)
 const fn hnum(name: &'static str, hi: f64) -> Col {
     Col { name, kind: "num", vocab: "", name_id: false, range: Some((0.0, hi)), unknown: None }
@@ -71,7 +75,7 @@ pub const MON_NUM: &[Col] = &[
     num("range_hi_spe"),
     num("own_stat_hp"), num("own_stat_atk"), num("own_stat_def"), num("own_stat_spa"), num("own_stat_spd"),
     num("own_stat_spe"),
-    flag("species_known"), flag("item_known"), flag("ability_known"), flag("item_revealed"), flag("ability_revealed"),
+    flag("species_known"), conf("item_known"), conf("ability_known"), flag("item_revealed"), flag("ability_revealed"),
     flag("is_mega"), flag("mega_stone"), flag("can_mega"),
     num("mega_base_hp"), num("mega_base_atk"), num("mega_base_def"), num("mega_base_spa"), num("mega_base_spd"),
     num("mega_base_spe"),
@@ -91,7 +95,7 @@ pub const MOVE_NUM: &[Col] = &[
     flag("breaks_protect"), flag("ignore_ability"),
     flag("flag_contact"), flag("flag_sound"), flag("flag_punch"), flag("flag_bite"), flag("flag_slicing"),
     flag("flag_bullet"), flag("flag_pulse"), flag("flag_wind"), flag("flag_protect"), flag("flag_powder"),
-    num("pp_frac"), flag("disabled"), flag("revealed"), flag("move_known"),
+    num("pp_frac"), flag("disabled"), flag("revealed"), conf("move_known"),
 ];
 
 pub const FIELD_CAT: &[Col] = &[
@@ -116,7 +120,7 @@ pub const FACT_CAT: &[Col] = &[
 ];
 
 pub const FACT_NUM: &[Col] = &[
-    flag("move_known"), flag("known"), flag("not_computed"), num("dmg_lo"), num("dmg_hi"), num("crit_lo"),
+    conf("move_known"), conf("known"), flag("not_computed"), num("dmg_lo"), num("dmg_hi"), num("crit_lo"),
     num("crit_hi"), flag("dealt_known"), num("dealt_lo"), num("dealt_hi"), flag("certain_ko"), flag("possible_ko"),
     flag("prob_known"), num("p_certain_ko"), num("p_possible_ko"), num("accuracy"), flag("always_hits"),
     num("type_mod"), flag("faster_known"), num("p_faster"), num("p_slower"), flag("multi_hit"),

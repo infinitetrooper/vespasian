@@ -28,11 +28,21 @@
         generator seeded by the battle seed and its seat, so a game's actions do not depend on which other games
         shared its forward passes. Sampling is "trimmed" (every league evaluation game [C4]) or "top" (the
         top-choice games of 6.6); "train" is refused: full sampling belongs to the learner in training games only.
-        A game the engine discards (crash, hang) is replayed with the same spec, at most 3 times.
+        A game the engine discards (crash, hang) is replayed with the same spec, at most 3 times. When no game ends for
+        stall_s, the worker processes that hold games are killed, so their games count as discarded and are replayed too.
+        A game discarded a 4th time raises UnplayableGame: it is never left out, and trying again would end the same way.
+        Its record is then in <log_dir>/unplayable/<battle seed>.json, and one line for engine/src/replay.js beside it.
         -> {"scores": [A's score per game, in schedule order], "games": [{"battle_seed", "team_seed", "seat_of",
             "reason", "result", "turns", "replays"}], "decisions" (with more than one option), "one_pass_share"
             (the share both counters agree came from one pass), "counter_kind": "5.12", "onepass": 5.12's report,
             "counter": the league ledger's summary, "seconds", "replays", "tainted"}
+        look_ahead={"A": block or None, "B": ...} (docs/think-ahead-plan.md 4.1; a block's keys are those of
+        look_ahead.play, the ones left out have their defaults): that side's turn decisions are looked ahead. The model
+        rows this takes join the same forward passes. None, or depth 0 on both sides, is exactly the game without it. The
+        result then has "look_ahead": {"A", "B": the blocks, "decisions": turn decisions of these seats, and the counts of
+        vespasian.lookahead.driver.Driver.summary()}, and each entry of "games" has "depth" {"A", "B"}. Always: "depth" {"A", "B"},
+        0 for a side that does not look ahead. A side in a closed game needs inputs that play by guesses. keep: a list that gets every look-ahead's record. on_result(i, r):
+        called as each game ends, with its index in the schedule and its result.
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
 
@@ -41,19 +51,37 @@
     in the result carries "logged_seed" (that seed string) and "teams_ok": both logged teams equal the scheduled
     teams once the per-game shuffle of team and move order is undone (canonical_team). seed_string(n) is the
     engine's own seed string for a battle seed (engine/src/teams.js seedString).
+
+MD V2 (docs/v2-plan.md 2.4 and 2.7); without these arguments every game is what it was:
+    play_games(..., pool=, rules="open", inputs=None)
+        pool    also "pack:<path>" (a team pack with the plan's own shares), or pack_pool()'s answer for other settings
+        rules   "open", "closed" or a function (game dict) -> "open" | "closed". A model with open_only=True in a closed game
+                raises ValueError before any game starts
+        inputs  {"A": profile, "B": profile} (vespasian.models.profile; only "A" against a bot): each side's bucket table,
+                set odds and kind of closed facts
+        Each entry of "games" also has "rules", with inputs "inputs" ({"A": name, "B": name}), and with teams of a pack
+        "tiers" ({"A": "common" | "rare", "B": ...}).
+    pack_pool(teams, odds) -> "full" | "pack:<path>" | {"source", "settings"}     the pool of a model's settings
+        (settings["teams"], settings["odds"]); the last form carries shares or odds that are not the generator's defaults
+    drawn_teams(seeds, pool) -> ({seed: packed team}, {seed: {"section", "split", "tier", "packId"}}; {} without a pack)
+    bridge_profiles(*profiles) -> BridgeServer's profiles and default_profile (the first one), each file checked against
+        its sha256; {} without a profile
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
 import subprocess
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
 
 import torch
 
+from vespasian import models
 from vespasian.league import model_api
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +90,28 @@ BOTS = ("random", "maxdamage")
 EVAL_MODES = ("trimmed", "top")
 MAX_REPLAYS = 3
 STALL_S = 900.0
+PACK = "pack:"
+# what engine/src/teamgen/pack.js draws with when it is not told otherwise
+PACK_SHARES = models.SHARES
+
+
+class UnplayableGame(RuntimeError):
+    """A scheduled game was discarded on every try. `game`: what is known of it (schedule entry, spec, reasons, record)."""
+
+    def __init__(self, message: str, game: dict):
+        super().__init__(message)
+        self.game = game
+        self.path = None                         # where play_games saved it
+
+
+def save_unplayable(log_dir, game: dict) -> Path:
+    d = Path(log_dir) / "unplayable"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{game['battle_seed']}.json"
+    path.write_text(json.dumps(game, indent=1, sort_keys=True, default=str) + "\n")
+    if game["record"]:
+        path.with_suffix(".jsonl").write_text(json.dumps(game["record"]) + "\n")
+    return path
 
 
 # ---------------------------------------------------------------------------------------------- the counter
@@ -117,15 +167,36 @@ def _pool_arg(pool) -> str:
     return ",".join(str(x) for x in pool)
 
 
+def pack_pool(teams: dict, odds: dict):
+    if teams["source"] != "pack":
+        return "full"
+    source = PACK + teams["pack"]
+    beside = Path(teams["pack"]).with_name("buckets.json.gz") == Path(odds["buckets"])
+    if beside and all(teams[k] == v for k, v in PACK_SHARES.items()):
+        return source
+    return {"source": source, "settings": {"teams": dict(teams), "odds": {k: odds.get(k) for k in ("buckets", "buckets_sha256")}}}
+
+
 def teams_for_seeds(seeds, pool=None) -> dict:
+    return drawn_teams(seeds, pool)[0]
+
+
+def drawn_teams(seeds, pool=None) -> tuple:
     uniq = sorted({int(s) for s in seeds})
     for s in uniq:
         if not 0 <= s <= 0xFFFFFFFF:
             raise ValueError(f"team seed must be a 32-bit unsigned integer, got {s}")
     if not uniq:
-        return {}
-    p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), "--pool", _pool_arg(pool)],
-                       cwd=ROOT, capture_output=True, text=True)
+        return {}, {}
+    settings = pool["settings"] if isinstance(pool, dict) else None
+    source = pool["source"] if isinstance(pool, dict) else pool
+    with tempfile.TemporaryDirectory(prefix="vespasian-teams-") as d:
+        how = ["--source", source] if isinstance(source, str) and source.startswith(PACK) else ["--pool", _pool_arg(source)]
+        if settings is not None:
+            (Path(d) / "settings.json").write_text(json.dumps(settings))
+            how += ["--settings", str(Path(d) / "settings.json")]
+        p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), *how],
+                           cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"teamseeds.js failed: {p.stderr[-2000:]}")
     out = json.loads(p.stdout.strip().splitlines()[-1])
@@ -133,7 +204,38 @@ def teams_for_seeds(seeds, pool=None) -> dict:
     missing = [s for s in uniq if s not in teams]
     if missing:
         raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
-    return teams
+    return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+
+
+# ---------------------------------------------------------------------------------------------- sheets and inputs (MD V2)
+def bridge_profiles(*profiles) -> dict:
+    from vespasian.league.export import checked_profile
+
+    out: dict = {}
+    for p in profiles:
+        if p is None:
+            continue
+        checked = checked_profile(p)
+        seen = out.setdefault(p["name"], checked)
+        if seen != checked:
+            raise ValueError(f"two different inputs are called {p['name']!r}")
+    if not out:
+        return {}
+    return {"profiles": {name: {"buckets": str(ROOT / p["buckets"]), "sets": None if p["sets"] is None else str(ROOT / p["sets"]),
+                                "closed": p["closed"]} for name, p in out.items()},
+            "default_profile": next(iter(out))}
+
+
+def rules_of(schedule: list, rules, players=()) -> list:
+    """Each game's sheets; ValueError when a closed game would be played by a model that may only play open ones."""
+    out = [rules(g) for g in schedule] if callable(rules) else [rules] * len(schedule)
+    bad = [r for r in out if r not in ("open", "closed")]
+    if bad:
+        raise ValueError(f"rules must be 'open' or 'closed', got {bad[0]!r}")
+    if "closed" in out and any(getattr(m, "open_only", False) for m in players):
+        raise ValueError(f"{out.count('closed')} of {len(out)} games have closed sheets, but a model in them may play open "
+                         f"sheets only: it was made for an older version of the inputs")
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- the player
@@ -144,10 +246,11 @@ def _subseed(seed: int, *names) -> int:
 
 
 class _Game:
-    __slots__ = ("g", "index", "spec", "sides", "gens", "tainted")
+    __slots__ = ("g", "index", "spec", "sides", "gens", "tainted", "worker")
 
-    def __init__(self, g, index, spec, sides, gens):
+    def __init__(self, g, index, spec, sides, gens, worker=None):
         self.g, self.index, self.spec, self.sides, self.gens = g, index, spec, sides, gens
+        self.worker = worker
         self.tainted = 0
 
 
@@ -155,7 +258,8 @@ class LeaguePlayer:
     """The bridge's scheduler and batch policy for one list of scheduled games (BridgeServer match mode)."""
 
     def __init__(self, models: dict, modes: dict, bot_b, schedule: list, teams: dict, max_in_flight: int,
-                 encoder, counter: ForwardCounter, record: bool = False) -> None:
+                 encoder, counter: ForwardCounter, record: bool = False, rules: list | None = None,
+                 inputs: dict | None = None, team_meta: dict | None = None, look=None, look_ahead=None) -> None:
         self.models = models                    # "A" / "B" -> model
         self.modes = modes                      # "A" / "B" -> sampling mode
         self.bot_b = bot_b                      # None or the bot playing side B
@@ -167,10 +271,17 @@ class LeaguePlayer:
         self.played: list = []                  # 5.12's record of every decision answered: key, n, action, mode
         self.side_of: dict = {}                 # (game id, seat) -> "A" | "B"
         self.record = bool(record)
+        self.rules = rules                      # each game's sheets, in schedule order (None: all open)
+        self.inputs = inputs                    # "A" / "B" -> the name of its input profile, or None
+        self.team_meta = team_meta or {}        # team seed -> what the pack says of the team
+        self.look = look                        # None or a vespasian.lookahead.driver.Driver
+        self.look_ahead = look_ahead            # "A" / "B" -> look_ahead.play block or None
         self.queue = list(range(len(schedule)))[::-1]
         self.games: dict[str, _Game] = {}
         self.results: dict[int, dict] = {}
         self.replays: dict[int, int] = defaultdict(int)
+        self.discards: dict[int, list] = defaultdict(list)      # game -> why each try was discarded
+        self._died: list = []                   # the games of the worker process that died last
         self.c = {"issued": 0, "ended": 0, "discarded": 0, "tainted_games": 0, "encode_errors": 0,
                   "rows_nonfinite": 0, "forced_rows": 0}
         self._n = 0
@@ -200,10 +311,14 @@ class LeaguePlayer:
         spec = {"g": g, "seed": bs, "teams": teams, "players": players,
                 "botSeeds": {"p1": _subseed(bs, "bot", "p1"), "p2": _subseed(bs, "bot", "p2")}, "shuffle": True}
         if getattr(self.enc, "arrays", False):      # the workers' Rust encoder: evaluation never hides names
-            spec.update(purpose="evaluation", rules="open")
+            spec.update(purpose="evaluation", rules=self.rules[i] if self.rules else "open")
+        if self.inputs:
+            spec["inputs"] = {seat: self.inputs[lab] for seat, lab in sides.items()}
         if self.record:
             spec["record"] = True
-        self.games[g] = _Game(g, i, spec, sides, gens)
+        if self.look is not None:
+            self.look.open(spec, {s: self.look_ahead.get(lab) for s, lab in sides.items()})
+        self.games[g] = _Game(g, i, spec, sides, gens, worker)
         self.c["issued"] += 1
         return spec
 
@@ -213,18 +328,24 @@ class LeaguePlayer:
     def on_end(self, msg) -> None:
         from vespasian.selfplay.trajectory import FINISH_REASONS, reward_for
 
-        G = self.games.pop(str(msg["g"]), None)
+        G = self.games.get(str(msg["g"]))
         if G is None:
             return
+        if msg.get("worker_died") and G not in self._died:
+            self._died = [o for o in self.games.values() if o.worker == G.worker]
+        del self.games[G.g]
         self.last_end = time.monotonic()
+        if self.look is not None:
+            self.look.close(G.g)
         i = G.index
         game = self.schedule[i]
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
             self.replays[i] += 1
+            died = bool(msg.get("worker_died"))
+            self.discards[i].append("its worker process died" if died else str(msg.get("reason")))
             if self.replays[i] > MAX_REPLAYS:
-                raise RuntimeError(f"scheduled game {i} (battle seed {game['battle_seed']}) was discarded "
-                                   f"{self.replays[i]} times ({msg.get('reason')})")
+                raise self._unplayable(G, msg, died)
             self.queue.append(i)
             return
         self.c["ended"] += 1
@@ -235,7 +356,11 @@ class LeaguePlayer:
                            "team_seed": {"A": int(game["team_seed"]["A"]), "B": int(game["team_seed"]["B"])},
                            "seat_of": dict(game["seat_of"]), "reason": msg["reason"], "result": res,
                            "turns": res.get("turns"), "score": reward_for(res, game["seat_of"]["A"]),
-                           "replays": self.replays.get(i, 0)}
+                           "replays": self.replays.get(i, 0), "rules": G.spec.get("rules", "open")}
+        if self.inputs:
+            self.results[i]["inputs"] = {lab: G.spec["inputs"][seat] for seat, lab in G.sides.items()}
+        if self.team_meta:
+            self.results[i]["tiers"] = {s: self.team_meta[int(game["team_seed"][s])]["tier"] for s in "AB"}
         if self.record:
             rec = msg.get("record") or {}
             logged = rec.get("teams") or {}
@@ -246,6 +371,18 @@ class LeaguePlayer:
             self.results[i].update(logged_seed=rec.get("seed"), teams_ok=bool(ok))
             if isinstance(rec, dict) and rec:
                 self.results[i]["replay"] = rec        # seed, validated teams, every choice: the full log [A13, A14]
+
+    def _unplayable(self, G: _Game, msg: dict, died: bool) -> UnplayableGame:
+        i, game = G.index, self.schedule[G.index]
+        others = [o.spec for o in self._died if died and o is not G]
+        why = f"game {i} (battle seed {game['battle_seed']}) was discarded {self.replays[i]} times " \
+              f"({', '.join(dict.fromkeys(self.discards[i]))})"
+        if others:
+            why += f"; {len(others)} other games were in the same process, so one of them may be the cause"
+        return UnplayableGame(why, {"what": why, "game": i, "battle_seed": int(game["battle_seed"]), "schedule": game,
+                                    "spec": G.spec, "discards": list(self.discards[i]),
+                                    "record": msg.get("record") if isinstance(msg.get("record"), dict) else None,
+                                    "in_the_same_process": others})
 
     # ---- batch policy
     def __call__(self, msgs):
@@ -258,6 +395,9 @@ class LeaguePlayer:
         for i, m in enumerate(msgs):
             G = self.games[str(m["g"])]
             label = G.sides[m["s"]]
+            if self.look is not None and m["t"] != "decide":
+                answers[i] = self.look.frame(m, label, i)
+                continue
             n = int(m["n"]) if "n" in m else len(m["actions"])
             key = (G.g, int(m["q"]), m["s"])
             pkey = (G.g, m["s"], int(m["q"]))        # 5.12's key order, as Phase 5's actor writes it
@@ -279,12 +419,19 @@ class LeaguePlayer:
                 self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": mode})
                 continue
             groups[label].append((i, m, G, key, pkey, n, pos))
+        if self.look is not None:
+            self.look.predict(lambda label, *a: model_api.predict(self.models[label], self.enc, *a), answers)
+            for label in self.look.groups():
+                groups[label]                    # a pass for the look-aheads' rows alone, if need be
         for label, rows in groups.items():
-            batch = self.enc.collate([r[6] for r in rows])
-            batch["_keys"] = [r[4] for r in rows]
+            more = self.look.rows(label) if self.look is not None else []
+            batch = self.enc.collate([r[6] for r in rows] + [r.pos for r in more])
+            batch["_keys"] = [r[4] for r in rows] + [r.key for r in more]
             with torch.no_grad():
                 logits, value = model_api.forward(self.models[label], batch)
             self.counter.forward([r[3] for r in rows])
+            if more:
+                self.look.answer(more, logits, value, len(rows), answers)
             logits = logits.detach()[:len(rows)].float().cpu()
             value = value.detach()[:len(rows)].float().cpu()
             probs = full_probs(logits)
@@ -300,6 +447,9 @@ class LeaguePlayer:
                     answers[i] = int(choose(probs[j, :n], self.modes[label], G.gens[m["s"]]))
                     self.counter.played(key, key)
                 self.played.append({"key": pkey, "n": n, "action": answers[i], "mode": self.modes[label]})
+                if self.look is not None and ok:
+                    answers[i] = self.look.decide(m, probs[j, :n], value[j], self.modes[label], raw=answers[i],
+                                                  entry=self.played[-1])
         return answers
 
 
@@ -373,18 +523,24 @@ def _merge_reports(reps: list) -> dict:
            "drawn_from_pass": sum(r["drawn_from_pass"] for r in reps),
            "single_with_pass": sum(r["single_with_pass"] for r in reps),
            "unplayed_passes": sum(r["unplayed_passes"] for r in reps),
-           "unkeyed_rows": sum(r["unkeyed_rows"] for r in reps), "forward_calls": sum(r["forward_calls"] for r in reps),
+           "unkeyed_rows": sum(r["unkeyed_rows"] for r in reps),
+           "forward_calls": sum(r["forward_calls"] for r in reps),
            "modes": {}, "failures": [f for r in reps for f in r["failures"]][:20],
            "passed": all(r["passed"] for r in reps)}
     for r in reps:
         for k, v in r["modes"].items():
             out["modes"][k] = out["modes"].get(k, 0) + v
+    looks = [r["look_ahead"] for r in reps if "look_ahead" in r]
+    if looks:
+        out["look_ahead"] = {k: (max if k == "most_rows" else sum)(x[k] for x in looks) for k in looks[0]}
     return out
 
 
 def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str = "trimmed", max_in_flight: int = 1,
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
-               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None) -> dict:
+               log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None,
+               rules="open", inputs: dict | None = None, look_ahead: dict | None = None, keep: list | None = None,
+               on_result=None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -401,6 +557,27 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     schedule = list(schedule)
     if not schedule:
         raise ValueError("an empty schedule")
+    sides = {"A": a} if isinstance(b, str) else {"A": a, "B": b}
+    rules = rules_of(schedule, rules, sides.values())
+    if inputs is not None and set(inputs) != set(sides):
+        raise ValueError(f"inputs must name a profile for each model ({', '.join(sides)}), got {sorted(inputs)}")
+    profiles = bridge_profiles(*(inputs or {}).values())
+
+    look = None
+    if any(c and c.get("depth") for c in (look_ahead or {}).values()):      # nothing of the look-ahead is loaded before
+        from vespasian.lookahead import driver, settings
+
+        look_ahead = settings.seats({s: look_ahead.get(s) and {"play": look_ahead[s]} for s in ("A", "B")})
+        for side, model in (("A", a), ("B", b)):
+            if (cfg := look_ahead[side]) and isinstance(model, str):
+                raise ValueError(f"side {side} is the bot {model!r}: only a model can look ahead")
+            if cfg and cfg["opp_model"] == "predict" and model_api.config_of(model).get("predict") is False:
+                raise ValueError(f"side {side}: opp_model 'predict' needs a model with the prediction head")
+            if cfg and "closed" in rules and (inputs is None or inputs[side]["closed"] != "believed"):
+                raise ValueError(f"side {side}: a look-ahead in closed games needs inputs that play them by guesses "
+                                 f"(a model settings file with sheets.closed_facts \"believed\")")
+        look = driver.Driver(keep=keep)
+    depth = {s: (look_ahead[s] or {}).get("depth", 0) if look is not None else 0 for s in ("A", "B")}
 
     from vespasian.bridge.server import BridgeServer
     from vespasian.config import run_config
@@ -409,7 +586,11 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
 
     counter = counter if counter is not None else ForwardCounter()
     t0 = time.monotonic()
-    teams = teams_for_seeds([s for g in schedule for s in (g["team_seed"]["A"], g["team_seed"]["B"])], pool=pool)
+    seeds = [s for g in schedule for s in (g["team_seed"]["A"], g["team_seed"]["B"])]
+    if isinstance(pool, dict) or (isinstance(pool, str) and pool.startswith(PACK)):
+        teams, meta = drawn_teams(seeds, pool)
+    else:
+        teams, meta = teams_for_seeds(seeds, pool=pool), None
     device = torch.device(device or model_api.play_device())
     on_dev: dict = {}
 
@@ -419,7 +600,9 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
         return on_dev[id(m)]
     models = {"A": placed(a)} if isinstance(b, str) else {"A": placed(a), "B": placed(b)}
     player = LeaguePlayer(models, {"A": sampling_a, "B": sampling_b}, b if isinstance(b, str) else None, schedule,
-                          teams, max_in_flight, model_api.play_encoder(), counter, record=record)
+                          teams, max_in_flight, model_api.play_encoder(), counter, record=record, rules=rules,
+                          inputs={s: p["name"] for s, p in inputs.items()} if inputs else None, team_meta=meta,
+                          look=look, look_ahead=look_ahead)
     cfg = run_config(seed=_subseed(int(schedule[0]["battle_seed"]), "league-bridge"))
     workers = cfg["workers"]
     threads = torch.get_num_threads()
@@ -427,22 +610,38 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     try:
         srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
                            games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
-                           **model_api.bridge_options())
+                           **model_api.bridge_options(), **profiles)
         with srv:
             srv.wait_ready()
             srv.go()
             player.last_end = time.monotonic()
             next_progress = time.monotonic() + progress_every_s
+            told: set = set()
             while not player.done():
                 srv.pump(0.01)
                 now = time.monotonic()
+                if on_result is not None and len(player.results) > len(told):
+                    for i in sorted(set(player.results) - told):
+                        told.add(i)
+                        on_result(i, player.results[i])
                 if now - player.last_end > stall_s:
-                    raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
-                                       f"{len(schedule)} done)")
+                    stuck = sorted({G.worker for G in player.games.values()})
+                    if not stuck:
+                        raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
+                                           f"{len(schedule)} done)")
+                    for w in stuck:                 # their games come back as discarded, and are replayed
+                        with contextlib.suppress(ProcessLookupError):
+                            srv.kill_worker(w)
+                    player.last_end = now
                 if progress is not None and now >= next_progress:
                     progress(len(player.results), len(schedule))
                     next_progress = now + progress_every_s
             bridge = srv.totals()
+    except UnplayableGame as e:
+        if log_dir is None:
+            raise
+        e.path = save_unplayable(log_dir, e.game)
+        raise
     finally:
         torch.set_num_threads(threads)
     summ = counter.summary()
@@ -453,14 +652,16 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     for i in range(len(schedule)):
         r = player.results[i]
         games.append({k: r[k] for k in ("battle_seed", "team_seed", "seat_of", "reason", "result", "turns",
-                                        "replays", "logged_seed", "teams_ok", "replay") if k in r})
+                                        "replays", "logged_seed", "teams_ok", "replay", "rules", "inputs", "tiers") if k in r}
+                     | ({"depth": depth} if look is not None else {}))
     return {"scores": [player.results[i]["score"] for i in range(len(schedule))], "games": games,
-            "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5),
+            "decisions": summ["decisions"], "one_pass_share": one_pass_share(summ, rep5), "depth": depth,
             "counter_kind": "5.12", "onepass": rep5, "device": str(device),
             "counter": {**summ, "extra_passes": [list(k) for k in summ["extra_passes"]],
                         "no_pass": [list(k) for k in summ["no_pass"]], "wrong_row": [list(k) for k in summ["wrong_row"]]},
             "seconds": round(time.monotonic() - t0, 3), "replays": player.c["discarded"],
             "tainted": player.c["tainted_games"], "player": dict(player.c),
+            **({"look_ahead": {**look_ahead, **look.summary()}} if look is not None else {}),
             "bridge": {k: bridge[k] for k in ("decisions", "deaths", "discarded_games") if k in bridge}}
 
 
@@ -490,7 +691,7 @@ def play_one_game(version_path, opponent: str = "random", seed: int = 0, *, pool
 
 
 __all__ = ["ForwardCounter", "teams_for_seeds", "play_games", "play_one_game", "LeaguePlayer", "seed_string",
-           "canonical_team"]
+           "canonical_team", "pack_pool", "drawn_teams", "bridge_profiles", "rules_of"]
 
 
 # ---------------------------------------------------------------------------------------------- verify job (counter)

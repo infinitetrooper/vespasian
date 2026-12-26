@@ -7,6 +7,9 @@ limits, the caching state and the calculator's and encoder's build hashes. Its h
 JSON of {"config": the configuration, "locks": the sha256 of each of the 4 package lock files}, so changing any
 setting or any locked package changes it. The hash is stamped into every rolling checkpoint (ckpt.py, loop.py).
 
+A run made from a model settings file (vespasian/models, layout "v2") also has the optional key "settings": the
+model's name, the sha256 of its settings, its input profile, sheets, teams, start_from and slice floors.
+
 Resuming under a different hash is refused (ConfigMismatch, naming both hashes) unless an explicit override reason
 is given; the override starts a new numbered segment in `run-history.json`.
 
@@ -206,6 +209,12 @@ def validate(cfg) -> dict:
     for key in ("calculator_build_hash", "encoder_build_hash"):
         if cfg[key] is not None and not isinstance(cfg[key], str):
             raise ConfigError(f"{key} must be a string (or null until the run fills it in)")
+    if "settings" in cfg:                               # only a run made from a model settings file has it
+        from vespasian import models
+        try:
+            models.check_run_block(cfg)
+        except models.SettingsError as e:
+            raise ConfigError(str(e)) from None
     return cfg
 
 

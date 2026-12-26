@@ -10,6 +10,11 @@ Fed one gate outcome per check, it decides what the loop must do, in this order 
             continued (continue_after_plateau resets the failed-check count, not the rollback
             count; reading 10). A rollback on the 12th failure comes before the stop, so a continued run starts from
             the best version.
+A check that failed on a slice only (MD V2: at least 55% in all, but too little with one kind of sheets) is left out of the
+count of the 12: it neither adds to it nor sets it back. The learner did improve, so it says nothing of a plateau; and a run
+that goes on failing its other checks still ends (simulation: docs/verification/v2/w12b.md). But a run whose checks fail on a
+slice every time would never end: at 12 of them in a row it stops with a reason of its own, "slice_floor". Any other check, a
+promotion or a continue begins that count again. It is read from the history, so a run without slices saves what it always did.
 Failures 1-11 ask for nothing else: the step-down of [C21] (learning rate and entropy bonus halved at the 6th failure) was
 removed by user decision 2026-12-22 (docs/decisions.md): ppo.next_lr is the only thing that changes the learning rate, and
 the entropy bonus stays at its configured value. This state therefore holds neither; the rate lives in the optimiser state.
@@ -30,6 +35,8 @@ from vespasian.verify.thresholds6 import THRESHOLDS as _T
 FORMAT = "vespasian-league-state-v2"
 FORMAT_WITH_STEPDOWN = "vespasian-league-state-v1"
 PLATEAU = _T["6.7"]["plateau"]                  # 12
+SLICES_IN_A_ROW = PLATEAU                       # MD V2: checks in a row that failed on a slice only
+SLICE_STOP = "slice_floor"                      # ... and the reason of that stop
 BELOW_RATE = _T["6.11"]["below_rate"]            # 0.45
 IN_A_ROW = _T["6.11"]["in_a_row"]                # 2
 ACTION_ORDER = ("promote", "rollback", "stop")
@@ -40,7 +47,7 @@ _STAMP = ("consecutive_failures", "below45_streak", "rollbacks", "checks", "prom
 
 
 class Halted(RuntimeError):
-    """The run has stopped on the plateau rule; continue_after_plateau() is needed before another check."""
+    """The run has stopped on the plateau rule or on SLICE_STOP; continue_after_plateau() is needed before another check."""
 
 
 class LeagueState:
@@ -103,6 +110,15 @@ class LeagueState:
         """What every checkpoint carries: every count."""
         return {k: getattr(self, k) for k in _STAMP}
 
+    def slice_failures(self) -> int:
+        """How many of the last checks in a row, since the start or the last continue, failed on a slice only."""
+        n = 0
+        for h in reversed(self.history):
+            if h["check"] < self.segments[-1]["from_check"] or not str(h["failed_rule"]).startswith("slice:"):
+                break
+            n += 1
+        return n
+
     # ---- the rules ---------------------------------------------------------------------------------------------------
     def _validate(self, o: dict) -> None:
         for k in ("check", "promoted", "best_score", "best_games", "failed_rule"):
@@ -128,8 +144,11 @@ class LeagueState:
             elif isinstance(rule, str) and rule.startswith("older:") and len(rule) > len("older:"):
                 if not best_passed:
                     raise ValueError(f"check {c}: older versions are played only after the best passes")
+            elif isinstance(rule, str) and rule.startswith("slice:") and len(rule) > len("slice:"):
+                if not best_passed:             # MD V2: the open or the closed games against the best below their floor
+                    raise ValueError(f"check {c}: a slice is judged only after the best passes")
             else:
-                raise ValueError(f"check {c}: a failed check needs its rule ('best' or 'older:<versions>'), "
+                raise ValueError(f"check {c}: a failed check needs its rule ('best', 'slice:<sheets>' or 'older:<versions>'), "
                                  f"got {rule!r}")
 
     def on_gate(self, outcome: dict) -> list:
@@ -146,13 +165,17 @@ class LeagueState:
             self.below45_streak = 0
             actions.append("promote")
         else:
-            self.consecutive_failures += 1
+            if not outcome["failed_rule"].startswith("slice:"):
+                self.consecutive_failures += 1
             self.below45_streak = self.below45_streak + 1 if below else 0
             if self.below45_streak >= IN_A_ROW:
                 self.rollbacks += 1
                 actions.append("rollback")
             if self.consecutive_failures >= PLATEAU:
                 self.stopped = "plateau"
+                actions.append("stop")
+            if outcome["failed_rule"].startswith("slice:") and self.slice_failures() + 1 >= SLICES_IN_A_ROW:
+                self.stopped = SLICE_STOP
                 actions.append("stop")
         self.checks += 1
         self.last_check = outcome["check"]
@@ -166,7 +189,7 @@ class LeagueState:
         return actions
 
     def continue_after_plateau(self, reason: str) -> None:
-        """Continue a run that stopped on the plateau rule: resets the failed-check count only (reading 10)."""
+        """Continue a run that stopped on the plateau rule or SLICE_STOP: resets the count of failed checks (reading 10)."""
         if self.stopped is None:
             raise ValueError("the run has not stopped; nothing to continue")
         if not isinstance(reason, str) or not reason.strip():

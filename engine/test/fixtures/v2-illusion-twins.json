@@ -1,0 +1,58 @@
+{
+ "what": "The tiny pack, both sheets closed: a disguised Zoroark-Hisui beside the Heatran it copies. Once one of the two has left, the next decision was refused: more than 4 moves (docs/verification/v2/w8.md).",
+ "seed": "sodium,0000000000000000000000002e3e617b",
+ "teams": {
+  "p1": "Hatterene||Magnet|Anticipation|DarkPulse,HyperBeam,Trick,FutureSight|Sassy|13,10,10,14,9,10|F|||50|]Kingambit||ChoiceScarf|Defiant|Fling,Assurance,SteelBeam,LowSweep|Docile|9,11,10,13,13,10||||50|]Pinsir||Pinsirite|MoldBreaker|BrutalSwing,Bulldoze,Protect,SeismicToss|Lax|11,15,12,7,9,12||||50|]Milotic||LifeOrb|MarvelScale|Bulldoze,Attract,Avalanche,PsychUp|Hardy|8,10,14,12,9,13||||50|]Pawmot||MiracleSeed|IronFist|SeedBomb,Protect,UpperHand,SleepTalk|Hardy|11,7,11,10,11,16||||50|]Tinkaton||FairyFeather|OwnTempo|ThunderWave,SleepTalk,BrutalSwing,PlayRough|Bold|12,12,9,13,10,10|F|||50|",
+  "p2": "Samurott||DragonFang|ShellArmor|SacredSword,Fling,RainDance,Slash|Hardy|13,12,10,9,14,8||||50|]Flygon||OccaBerry|Levitate|FireSpin,BreakingSwipe,MudShot,EarthPower|Gentle|13,7,13,16,9,8||||50|]Heatran||KasibBerry|FlashFire|HyperBeam,Snore,StompingTantrum,SleepTalk|Quirky|14,8,11,11,11,11||||50|]Tatsugiri|TatsugiriDroopy|Tatsugirinite|StormDrain|BatonPass,Whirlpool,IcyWind,Surf|Gentle|17,12,8,8,12,9||||50|]Emboar||RockyHelmet|Reckless|FireBlast,ZenHeadbutt,Roar,SuckerPunch|Serious|16,10,8,9,14,9||||50|]Zoroark|ZoroarkHisui|WeaknessPolicy|Illusion|Psychic,Crunch,Roar,BodySlam|Serious|14,6,13,11,10,12||||50|"
+ },
+ "choices": [
+  [
+   "p1",
+   "team 3425"
+  ],
+  [
+   "p2",
+   "team 3416"
+  ],
+  [
+   "p1",
+   "move 4 2, move 4 1"
+  ],
+  [
+   "p2",
+   "switch 4, move 2 2"
+  ],
+  [
+   "p1",
+   "move 3, move 3 -1"
+  ],
+  [
+   "p2",
+   "move 3 -2, move 2 2 mega"
+  ],
+  [
+   "p1",
+   "switch 3, move 3 2"
+  ],
+  [
+   "p2",
+   "move 2 1, move 1 -1"
+  ],
+  [
+   "p1",
+   "switch 4, move 3 -1"
+  ],
+  [
+   "p2",
+   "move 1 -2, move 3 2"
+  ],
+  [
+   "p1",
+   "move 1 -2, move 3 2"
+  ],
+  [
+   "p2",
+   "move 2 -2, switch 3"
+  ]
+ ]
+}

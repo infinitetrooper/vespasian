@@ -31,6 +31,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# a formal call is refused under the development switch before anything else is looked at (tests/v2/test_w0b.py)
+NO_SWITCH = {"VESPASIAN_CALC_VERIFY": ""}
+
+
 def run(*args, env=None):
     e = dict(os.environ)
     if env:
@@ -61,7 +65,7 @@ def test_check_ids_constant_matches_the_report():
 
 
 def test_unknown_check_id_is_refused():
-    r = run("phase-5", "--only", "5.99z")
+    r = run("phase-5", "--only", "5.99z", env=NO_SWITCH)
     assert r.returncode == 2
     assert "unknown check id" in r.stderr
 
@@ -140,13 +144,13 @@ def test_fixed_seeds_of_the_phase5_fast_tests_are_found():
 def test_attempt_command_refusals(tmp_path):
     """phase-5-attempt refuses (exit 2, writes nothing): K below 1 (5.5 has no upper cap since 2026-12-22), a config key
     off the menu (snapshot_share is not on Phase 5's menu [A10]), a model size outside 4.5-5.5M."""
-    r = run("phase-5-attempt", "0", "--out", str(tmp_path))
+    r = run("phase-5-attempt", "0", "--out", str(tmp_path), env=NO_SWITCH)
     assert r.returncode == 2
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"snapshot_share": 0.3}))
-    r = run("phase-5-attempt", "1", "--config", str(cfg), "--out", str(tmp_path))
+    r = run("phase-5-attempt", "1", "--config", str(cfg), "--out", str(tmp_path), env=NO_SWITCH)
     assert r.returncode == 2 and "snapshot_share" in r.stderr
     cfg.write_text(json.dumps({"width": 64}))
-    r = run("phase-5-attempt", "1", "--config", str(cfg), "--out", str(tmp_path))
+    r = run("phase-5-attempt", "1", "--config", str(cfg), "--out", str(tmp_path), env=NO_SWITCH)
     assert r.returncode == 2 and "4.5" in r.stderr
     assert not any((tmp_path / "attempt-1").glob("*"))

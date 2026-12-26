@@ -36,13 +36,17 @@ LIST = {"MD-V1": "runs/final", "MD-V10": "runs/ten", "Champions-V1": "runs/champ
     (["champions-v1", "latest"], ("Champions-V1", "latest")),
     (["latest"], ("MD-V1", "latest")),
     (["V7"], ("MD-V1", 7)),
+    (["MD-V10", "I8"], ("MD-V10", 8)),
+    (["md-v10-i8"], ("MD-V10", 8)),
+    (["mdv1i8"], ("MD-V1", 8)),
+    (["I8"], ("MD-V1", 8)),
 ])
 def test_a_model_and_a_version_can_be_written_in_every_natural_way(words, want):
     assert models.pick(words, LIST) == want
 
 
 @pytest.mark.parametrize("words", [["MD-V2"], ["MD-V1", "best"], ["MD-V1", "V7", "V8"], ["MD-V1", "MD-V10"], ["MD-V11"],
-                                   ["MD-V1", "-3"], ["V1.5"], ["MD-V1", "V0"], [""]])
+                                   ["MD-V1", "-3"], ["V1.5"], ["MD-V1", "V0"], ["MD-V1", "I0"], [""]])
 def test_anything_else_is_refused_and_the_models_are_named(words):
     with pytest.raises(Refused) as e:
         models.pick(words, LIST)
@@ -54,6 +58,7 @@ def test_anything_else_is_refused_and_the_models_are_named(words):
     (["MD-V1", "-latest"], ["MD-V1", "latest"], {}),
     (["MD-V1", "--v7", "--challenges-only"], ["MD-V1", "v7"], {"challenges_only": True}),
     (["--challenges-only", "MD-V1", "V7"], ["MD-V1", "V7"], {"challenges_only": True}),
+    (["MD-V1", "--i8"], ["MD-V1", "i8"], {}),
     (["--max-games", "3", "MD-V1"], ["MD-V1"], {"max_games": 3}),
     (["--model", "latest"], [], {"model": "latest"}),
     ([], [], {"model": None, "challenges_only": False}),
@@ -75,7 +80,7 @@ def test_the_list_in_the_repository():
     assert next(iter(listed.items())) == ("MD-V1", str(ROOT / "runs" / "final"))
 
 
-@pytest.mark.parametrize("text", ["", "[]", "{}", '{"MD-V1": 3}', '{"MD-V1": "a", "mdv1": "b"}', '{"V7": "a"}', '{"latest": "a"}'])
+@pytest.mark.parametrize("text", ["", "[]", "{}", '{"MD-V1": 3}', '{"MD-V1": "a", "mdv1": "b"}', '{"V7": "a"}', '{"I7": "a"}', '{"latest": "a"}'])
 def test_a_list_that_cannot_be_used_is_refused_with_its_name(tmp_path, text):
     f = tmp_path / "models.json"
     f.write_text(text)
@@ -259,3 +264,17 @@ def test_a_model_saved_before_it_had_a_release_name_is_one_model_with_its_later_
     got = by_model(tmp_path)
     assert list(got) == [f"MD-V1 V7 ({'a' * 12})", f"MD-V2 V7 ({'b' * 12})"]
     assert got[f"MD-V1 V7 ({'a' * 12})"]["rated"]["bo1"]["open"]["games"] == 2
+
+
+def test_an_iteration_is_said_as_one_and_followed(tmp_path):
+    from vespasian.league import names, sources, versions
+
+    def store(n):
+        versions.save_version(names.ITERATIONS.file(tmp_path, n), sources.v0(SEED + n)[0], version=n, training_step=0)
+        (tmp_path / "league.json").write_text(json.dumps({"best": n}))
+
+    store(8)
+    f = models.Follow(tmp_path, "MD-V2", print)
+    assert f.first()[1] == "MD-V2 I8"
+    store(9)
+    assert f.newer()[1] == "MD-V2 I9"

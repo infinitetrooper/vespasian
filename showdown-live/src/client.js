@@ -9,6 +9,8 @@
 //                  warn = true, gamesDir = null, formats = [...two ids...], sheetWaitMs = 60000, log = null,
 //                  ladder = null, model = null, modelSha = null})
 //     brain: async ({head, block}) -> {i, value, chat}          (see tcpBrain below for the real one)
+//         brain.profile, if any, is the model's input profile: every pipeline then plays with that model's odds (withProfile)
+//         brain.lookAhead, if any, are the settings of a look-ahead (look_ahead.js, loaded only then)
 //     pipelineFactory({team, rules}) -> object with feed(lines), setRules(r), decide(request, {refused}) -> {kind,
 //         legal: [{choice}], n, block, facts, obs4, opts4, ...}, stats        (engine/src/bot/pipeline.js BotPlayer)
 //     teams: a packed team, or a function ({format, opponent}) -> packed team | {team, meta}
@@ -24,7 +26,11 @@
 //       still silent probeWaitMs (30000) after a question; in a game a third of both. The ladder is told first (its .dropped)
 //   .idle() -> Promise that settles when no decision is in flight and no game is open
 //   parseMessage(text) -> {room, lines}
-//   tcpBrain({host, port}) -> Promise<brain function with .close()>   VESB frames out, VESP replies in
+//   tcpBrain({host, port}) -> Promise<brain function with .close(), .profile and .lookAhead>   VESB frames out, VESP replies
+//       in; .ask(frame, block) -> its answer, .tell(frame), .forget(g, q): for look_ahead.js
+//   withProfile(factory, profile, loadSetOdds?) -> factory   the same BotPlayers with the model's spread odds and, for a
+//       model that plays closed sheets by its guesses ('believed'), the set odds as BotPlayer's `beliefs` (it uses them
+//       in closed games only). The files are loaded at once, so a missing one stops the bot before its first game.
 //
 // Message order on a real server (observed): for every position the room's log lines arrive first and the request
 // right after them. The client accepts either order: a request is answered once log lines that belong to the
@@ -39,7 +45,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {Ladder} = require('./ladder');
 const {warningLine} = require('./warning');
-const {decisionRecord} = require('../../engine/src/bot/pipeline');
+const {BotPlayer, decisionRecord} = require('../../engine/src/bot/pipeline');
 
 const FORMATS = ['gen9championsvgc2026regmd', 'gen9championsvgc2026regmdbo3'];
 const NON_POSITION = new Set(['', 't:', 'j', 'J', 'l', 'L', 'n', 'N', 'c', 'c:', 'raw', 'html', 'uhtml', 'uhtmlchange',
@@ -116,6 +122,18 @@ function describeChoice(request, choice) {
 	return out;
 }
 
+function withProfile(factory, profile, loadSetOdds = file => require('../../engine/src/belief').loadSetOdds(file)) {
+	if (!profile || !factory) return factory;
+	const {loadTable} = require('../../engine/src/calc/odds');
+	const table = loadTable(profile.buckets);
+	const beliefs = profile.closed === 'believed' ? {odds: loadSetOdds(profile.sets)} : null;
+	return options => {
+		const p = factory(options);
+		if (!p.factPath) return p;               // a stand-in without the calculator has no odds
+		return new BotPlayer({...options, calc: p.calc, encoder: p.encoder, factPath: p.factPath, table, ...(beliefs && {beliefs})});
+	};
+}
+
 class Game {
 	constructor(room, format, team) {
 		this.room = room;
@@ -130,6 +148,7 @@ class Game {
 		this.model = null;            // who plays it, or who began it (resumedBy: who then finished it)
 		this.modelSha = null;
 		this.resumedBy = null;
+		this.beganOffClosed = false;  // begun in an earlier session, by a model that did not train on closed sheets
 		this.request = null;          // the latest request that still needs an answer
 		this.answered = null;         // rqid of the last answer sent
 		this.lastChoice = null;
@@ -174,7 +193,9 @@ class BotClient {
 		this.password = password;
 		this.loginServer = loginServer;
 		this.brain = brain;
-		this.pipelineFactory = pipelineFactory;
+		this.pipelineFactory = withProfile(pipelineFactory, brain && brain.profile);
+		this.trainedClosed = !!(brain && brain.profile && brain.profile.closed === 'believed');
+		this.look = brain && brain.lookAhead ? new (require('./look_ahead').LookAhead)({brain, settings: brain.lookAhead}) : null;
 		this.teams = teams;
 		this.chat = chat;
 		this.warn = warn;
@@ -502,7 +523,9 @@ class BotClient {
 		})() : this.teams);
 		const game = new Game(room, format, team);
 		game.myName = this.name;
-		Object.assign(game, this.credit(this.startedBy(room)));
+		const began = this.startedBy(room);
+		Object.assign(game, this.credit(began));
+		game.beganOffClosed = !!began && !began.trainedClosed;
 		this.games.set(room, game);
 		this.stats.games++;
 		game.pipeline = this.pipelineFactory({team, rules: 'open'});
@@ -511,7 +534,7 @@ class BotClient {
 			game.dir = path.join(this.gamesDir, game.id);
 			fs.mkdirSync(game.dir, {recursive: true});
 			fs.writeFileSync(path.join(game.dir, 'start.json'), JSON.stringify({t: game.startedAt, model: game.model, model_sha: game.modelSha,
-				...(game.resumedBy ? {resumed_by: game.resumedBy} : {})}) + '\n');
+				trained_closed: this.trainedClosed, ...(game.resumedBy ? {resumed_by: game.resumedBy} : {})}) + '\n');
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
 		}
@@ -525,7 +548,7 @@ class BotClient {
 		for (const r of [room, room.replace(/-[a-z0-9]+pw$/, '')]) {      // a hidden battle has a longer name
 			try {
 				const s = JSON.parse(fs.readFileSync(path.join(this.gamesDir, r, 'start.json'), 'utf8'));
-				if (s.model) return {model: s.model, modelSha: s.model_sha};
+				if (s.model) return {model: s.model, modelSha: s.model_sha, trainedClosed: s.trained_closed === true};
 			} catch {}
 		}
 		return null;
@@ -535,7 +558,12 @@ class BotClient {
 	credit(began) {
 		const me = {model: this.model, modelSha: this.modelSha, resumedBy: null};
 		if (!began || (began.model === me.model && began.modelSha === me.modelSha)) return me;
-		return {...began, resumedBy: {model: me.model, model_sha: me.modelSha}};
+		return {model: began.model, modelSha: began.modelSha, resumedBy: {model: me.model, model_sha: me.modelSha}};
+	}
+
+	/** A closed-sheet game that a model played which did not train on closed sheets (this session's, or the one that began it). */
+	offTraining(game) {
+		return game.sheets === 'closed' && (!this.trainedClosed || game.beganOffClosed);
 	}
 
 	/** Lines that change what the client itself must do (sides, sheets, end of game). */
@@ -685,7 +713,7 @@ class BotClient {
 		if (request.teamPreview && !game.warned) await this._warn(game);
 		const out = pipe.decide(request, {refused});
 		let choice;
-		let reply = null;
+		let reply = null, look = null;
 		if (!out.n) {
 			this.stats.defaults++;
 			if (this.ladder) this.ladder.trouble('the bot could not choose a move by itself: it found no legal choice');
@@ -696,7 +724,10 @@ class BotClient {
 			const rules = game.sheets === 'closed' ? 'closed' : 'open';
 			const head = {t: 'decide', g: game.id, q: game.q, n: out.n, kind: out.kind === 'preview' ? 'preview' : 'turn',
 				turn: game.turn, rules};
-			reply = await this.brain({head, block: out.block});
+			if (this.look && this.look.wants(out)) {
+				({reply, look} = await this.look.decide({pipe, request, refused, out, head, t0}));
+				if (game.finished) return;
+			} else reply = await this.brain({head, block: out.block});
 			// anything but a proper answer is an error (counted; the game goes on with Showdown's default choice)
 			if (!reply || reply.t === 'error' || !Number.isInteger(reply.i) || reply.i < 0 || reply.i >= out.n) {
 				throw new Error(`the brain did not answer decision ${game.q} of ${game.room}: ${JSON.stringify(reply).slice(0, 300)}`);
@@ -720,17 +751,19 @@ class BotClient {
 		if (game.dir) {
 			const d = describeChoice(request, choice);
 			const closed = game.sheets === 'closed';
+			const offTraining = closed && !this.trainedClosed;
 			// the 8.4a record (pipeline.js decisionRecord: kind, n, legal, block/facts/obs4/opts4 hashes) plus the rest
 			const rec = {q, side: game.side, ...decisionRecord(out), turn: game.turn,
 				request_kind: request.teamPreview ? 'preview' : request.forceSwitch ? 'forceswitch' : 'move',
 				rqid: request.rqid, choice, i: reply ? reply.i : 0, value: reply ? reply.value : null, refused,
-				rules: closed ? 'closed' : 'open', off_training: closed,
+				rules: closed ? 'closed' : 'open', off_training: offTraining,
 				nature_filtered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				natureFiltered: out.natureFiltered === undefined ? null : out.natureFiltered,
 				not_computed: out.notComputed === undefined ? null : out.notComputed,
 				unmarked_facts: out.unmarkedFacts === undefined ? null : out.unmarkedFacts, reply_s: replyMs / 1000,
 				orders_unknown: pipe.narrowing && Number.isInteger(pipe.narrowing.ordersUnknown) ? pipe.narrowing.ordersUnknown : null,
-				block_len: out.block ? out.block.length : 0, reply_ms: replyMs, redo: !!redo, ...d};
+				block_len: out.block ? out.block.length : 0, reply_ms: replyMs, redo: !!redo, ...d,
+				...(look && {look_ahead: look})};
 			try { fs.appendFileSync(path.join(game.dir, 'decisions.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
 			if (this.recordInputs) {
 				try {
@@ -786,15 +819,18 @@ class BotClient {
 	_finish(game) {
 		if (game.finished) return;
 		game.finished = true;
+		if (this.look) this.look.end(game.id);
 		clearTimeout(game.redoTimer);
 		clearTimeout(game.sheetTimer);
 		const ended = game.ended;
 		const counted = ended === 'win' || ended === 'tie';
 		const closed = game.sheets === 'closed';
-		// a closed-sheet game is played from what preview and the battle showed: inputs the model never trained on
-		// (user decision 2026-12-18), so it is flagged off-training everywhere and reported apart
+		const offTraining = this.offTraining(game);
+		// a closed-sheet game is played from what preview and the battle showed: inputs V1 never trained on (user
+		// decision 2026-12-18), so it is flagged off-training everywhere and reported apart; not for a model that
+		// trained on closed sheets
 		const result = {room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
-			ended, sheets: closed ? 'closed' : 'open', off_training: closed, sheets_reason: game.sheetsReason,
+			ended, sheets: closed ? 'closed' : 'open', off_training: offTraining, sheets_reason: game.sheetsReason,
 			counted, turns: game.turn, decisions: game.stats.decisions, timeouts: game.timeouts,
 			opponent: game.opponentName, team: game.team ? String(game.team) : null, rated: game.rated, model: game.model,
 			model_sha: game.modelSha, ...(game.resumedBy ? {resumed_by: game.resumedBy} : {})};
@@ -806,7 +842,7 @@ class BotClient {
 				fs.appendFileSync(path.join(this.gamesDir, 'results.jsonl'),
 					JSON.stringify({room: game.room, format: game.format, bot: this.name, side: game.side, winner: game.winner,
 						won: game.winner !== null && toID(game.winner) === toID(this.name), ended, sheets: closed ? 'closed' : 'open',
-						off_training: closed, rated: game.rated, folder: game.id, model: game.model, model_sha: game.modelSha,
+						off_training: offTraining, rated: game.rated, folder: game.id, model: game.model, model_sha: game.modelSha,
 						...(game.resumedBy ? {resumed_by: game.resumedBy} : {}), t: Date.now()}) + '\n');
 			}
 		}
@@ -861,9 +897,10 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 	sock.setNoDelay(true);
 	const dec = new protocol.FrameDecoder();
 	const pending = new Map();
+	const keyOf = m => (m.id === undefined ? `${m.g}|${m.q}` : `${m.g}|${m.q}|${m.id}`);
 	sock.on('data', chunk => {
 		for (const msg of dec.push(chunk)) {
-			const key = `${msg.g}|${msg.q}`;
+			const key = keyOf(msg);
 			const p = pending.get(key);
 			if (p) { pending.delete(key); p.resolve(msg); }
 		}
@@ -871,12 +908,26 @@ async function tcpBrain({host = '127.0.0.1', port}) {
 	const fail = err => { for (const p of pending.values()) p.reject(err); pending.clear(); };
 	sock.on('error', fail);
 	sock.on('close', () => fail(new Error('brain connection closed')));
-	const fn = ({head, block}) => new Promise((resolve, reject) => {
-		pending.set(`${head.g}|${head.q}`, {resolve, reject});
+	const ask = (head, block) => new Promise((resolve, reject) => {
+		pending.set(keyOf(head), {resolve, reject});
 		sock.write(block ? protocol.encodeWithBlock(head, block) : protocol.encode(head));
 	});
+	const fn = ({head, block}) => ask(head, block);
+	fn.ask = ask;
+	fn.tell = head => { if (!sock.destroyed) sock.write(protocol.encode(head)); };
+	fn.forget = (g, q) => { for (const key of pending.keys()) if (key === `${g}|${q}` || key.startsWith(`${g}|${q}|`)) pending.delete(key); };
 	fn.close = () => sock.destroy();
+	const said = await new Promise((resolve, reject) => {
+		pending.set('undefined|undefined', {resolve, reject});      // the one frame that belongs to no game
+		sock.write(protocol.encode({t: 'profile'}));
+	});
+	if (said.t !== 'profile') {
+		sock.destroy();
+		throw new Error(`the brain did not say what the model reads: ${JSON.stringify(said).slice(0, 300)}`);
+	}
+	fn.profile = said.profile;
+	fn.lookAhead = said.look_ahead || null;
 	return fn;
 }
 
-module.exports = {BotClient, redactor, parseMessage, tcpBrain, describeChoice, FORMATS, toID};
+module.exports = {BotClient, redactor, parseMessage, tcpBrain, withProfile, describeChoice, FORMATS, toID};

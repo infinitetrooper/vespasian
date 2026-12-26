@@ -24,6 +24,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# a formal call is refused under the development switch before anything else is looked at (tests/v2/test_w0b.py)
+NO_SWITCH = {"VESPASIAN_CALC_VERIFY": ""}
+
+
 def run(*args, env=None):
     e = dict(os.environ)
     if env:
@@ -51,7 +55,7 @@ def test_check_ids_constant_matches_the_report():
 
 
 def test_unknown_check_id_is_refused():
-    r = run("phase-4", "--only", "4.99z")
+    r = run("phase-4", "--only", "4.99z", env=NO_SWITCH)
     assert r.returncode == 2
     assert "unknown check id" in r.stderr
 

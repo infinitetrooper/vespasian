@@ -34,12 +34,17 @@ signal), which the supervisor restarts with back-off.
                checkpoint_every_s=600, pool="top25", model="tiny", top_choice=False, **dev_run) -> configuration
                (trainer block DEV_TRAINER: Phase 6's development profile, the CPU and lockstep)
     trainer_options(cfg) -> Trainer5's keyword arguments, every one read from the configuration
+    league_options(cfg) -> LoopConfig's MD V2 arguments, evaluation_options(cfg) -> play_games' (both {} without "settings")
     check_settings(cfg, root) raises Refused for a setting the trainer would not really use
     Run(run_dir, *, override=None, root=ROOT, limits=None) -> .league, .go() -> exit code
         limits (verify's command-line flags, never in the configuration or its hash): max_checks, max_seconds,
         witness, save_before_gate (a folder: the run copies itself there right after the first gate check's begin
         checkpoint, ops/saved.py; 7.3d's trials and 7.8a start from that copy)
     main(argv) -> exit code
+
+The "settings" block (a run made from models/<name>.json with layout "v2"; docs/v2-plan.md 2.1 and 2.7) gives the team pack
+with its shares, the share of closed sheets, the input profile, the slice floors and start_from. The pack and the odds are
+checked against their sha256 at every start; start_from only before a fresh one. Without the block nothing is different.
 
 The "dev_run" block (only with "dev": true; DEV_RUN_KEYS): trainer ("phase5" | "scripted"), player ("engine" |
 "scripted"), gate_script {check: rate} and older_rate (scripted player), max_checks, max_seconds, max_in_flight,
@@ -56,6 +61,7 @@ Injections (only with "dev": true), files in RUN_DIR/inject/:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -160,8 +166,66 @@ def model_config_of(cfg: dict) -> dict:
 
 
 def pool_of(cfg: dict):
+    """The team source: None (the whole generator), a pool's name, or a model's pack with its shares (play.pack_pool)."""
+    s = cfg.get("settings")
+    if s and s["teams"]["source"] == "pack":
+        from vespasian.league import play
+
+        return play.pack_pool(s["teams"], s["profile"])
     name = (cfg.get("pool") or {}).get("name", "full")
     return None if name == "full" else name
+
+
+def _file(name: str, root=ROOT) -> Path:
+    """A file the settings name: in this code's folder, or in the project folder a pinned copy was made from (the copy holds
+    committed files only)."""
+    here = Path(root) / name
+    return here if here.is_file() else pin.project_root(root) / name
+
+
+def league_options(cfg: dict) -> dict:
+    s = cfg.get("settings")
+    if not s:
+        return {}
+    return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
+            "start_from": None if s["start_from"] is None else str(_file(s["start_from"]))}
+
+
+def evaluation_options(cfg: dict) -> dict:
+    """play_games' `rules` and `inputs` for games of the run's model against a bot that are not the loop's own."""
+    from vespasian.league import mix_rules
+
+    s = cfg.get("settings")
+    if not s:
+        return {}
+    return {"rules": lambda g: mix_rules.schedule_rules(g, s["sheets"]["closed_share"]), "inputs": {"A": s["profile"]}}
+
+
+def _check_file(path: Path, sha256, key: str) -> None:
+    if not path.is_file():
+        raise Refused(f"settings.{key}: no such file: {path}")
+    with open(path, "rb") as fh:
+        got = hashlib.file_digest(fh, "sha256").hexdigest()
+    if sha256 is not None and got != sha256:
+        raise Refused(f"settings.{key}: {path} is not the file the run was configured with (its sha256 is {got}, not {sha256})")
+
+
+def check_model_files(cfg: dict, root=ROOT) -> None:
+    """Refused unless the pack and the odds are the files the configuration was made with. At every start, so that a run
+    never goes on with other teams or other inputs."""
+    s = cfg.get("settings")
+    if not s:
+        return
+    for block, key in ((s["teams"], "pack"), (s["profile"], "buckets"), (s["profile"], "sets")):
+        if block.get(key) is not None:
+            _check_file(Path(root) / block[key], block.get(f"{key}_sha256"), f"{'teams' if key == 'pack' else 'profile'}.{key}")
+
+
+def check_start_from(cfg: dict) -> None:
+    """Before a fresh start only: afterwards V0 holds the weights and the file is not read again."""
+    s = cfg.get("settings") or {}
+    if s.get("start_from") is not None:
+        _check_file(_file(s["start_from"]), s.get("start_from_sha256"), "start_from")
 
 
 def max_in_flight_of(cfg: dict) -> int:
@@ -175,7 +239,8 @@ def trainer_options(cfg: dict) -> dict:
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
     and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
-    ("learner_options"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
+    ("learner_options"); and look-ahead in training, when the model settings' look_ahead.train has a depth and a share above 0
+    ("look_ahead"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
     what they were."""
     from vespasian.ops import runcfg
 
@@ -191,6 +256,14 @@ def trainer_options(cfg: dict) -> dict:
         out["actor_options"] = dict(tb["actor"])
     if tb.get("learner_options") is not None:
         out["learner_options"] = dict(tb["learner_options"])
+    if cfg.get("settings"):
+        out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
+        out["profile"] = dict(cfg["settings"]["profile"])
+    if (block := (cfg.get("settings") or {}).get("look_ahead")) is not None:
+        from vespasian.lookahead import settings as look_ahead
+
+        if (train := look_ahead.train(block)) is not None:
+            out["look_ahead"] = train
     return out
 
 
@@ -266,11 +339,18 @@ def check_settings(cfg: dict, root=ROOT) -> None:
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
         and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
-      - a development configuration may leave the build hashes null; set, they must be the live ones."""
+      - a development configuration may leave the build hashes null; set, they must be the live ones;
+      - a real configuration is refused while VESPASIAN_CALC_VERIFY is set (the development switch that loads the
+        calculator in verify mode, model_api.facts_option);
+      - the pack and the odds of a "settings" block must be the files it was made with (check_model_files)."""
+    from vespasian.calc import mode as calc_mode
     from vespasian.league import model_api
     from vespasian.ops import runcfg
     from vespasian.train import ppo as _ppo
 
+    if not cfg.get("dev") and (why := calc_mode.refusal("a real run")):
+        raise Refused(why)
+    check_model_files(cfg, root)
     p = cfg.get("ppo") or {}
     for key, want in (("clip", _ppo.CLIP), ("discount", 1), ("opp_pred_weight", _ppo.PRED_WEIGHT)):
         if p.get(key) != want:
@@ -513,6 +593,9 @@ class Run:
         self.ticker_errors: list = []
         self._frozen = dict(FROZEN)
         # ---- trainer, player, league
+        self._lc = self._loop_config()
+        if not (self.rd / "league.json").exists() and not any(self.rd.glob("rolling/*")):
+            check_start_from(self.cfg)
         self.trainer = self._build_trainer()
         try:
             self._refresh_trainer_pids()                # roles.json names the learner's own process at once
@@ -592,22 +675,33 @@ class Run:
         from vespasian.league import play
         return play.play_games
 
+    def _loop_config(self):
+        from vespasian.ops import runcfg
+
+        g = self.cfg["gate"]
+        ppo = runcfg.ppo_config(self.cfg["ppo"])
+        v2 = league_options(self.cfg)
+        try:
+            return self._loop.LoopConfig(
+                run_seed=int(self.cfg["run_seed"]), k_updates=int(self.cfg["k_updates"]), pairs=int(g["pairs"]),
+                eval_pairs=int(g["eval_pairs"]), rating_pairs=int(g["rating_pairs"]), max_in_flight=self._max_in_flight(),
+                pool=self._pool(), model_config=self._model_config(),
+                round_robin_pairs=int(g.get("round_robin_pairs", 50)),
+                max_checks=self.limits.get("max_checks", self.opts.get("max_checks")),
+                max_seconds=self.limits.get("max_seconds", self.opts.get("max_seconds")),
+                top_choice=bool(g.get("top_choice", True)),
+                lr_bounds=(ppo.lr_min, ppo.lr_max) if ppo.lr_schedule == "adaptive" else None, **v2)
+        except ValueError as e:
+            if not v2:
+                raise
+            raise Refused(f"the settings do not fit the gate: {e}") from None
+
     def _build_league(self, override):
         from vespasian.ops import runcfg
         from vespasian.ops.ckpt import RollingStore
 
-        g = self.cfg["gate"]
-        ppo = runcfg.ppo_config(self.cfg["ppo"])
-        lc = self._loop.LoopConfig(
-            run_seed=int(self.cfg["run_seed"]), k_updates=int(self.cfg["k_updates"]), pairs=int(g["pairs"]),
-            eval_pairs=int(g["eval_pairs"]), rating_pairs=int(g["rating_pairs"]), max_in_flight=self._max_in_flight(),
-            pool=self._pool(), model_config=self._model_config(), round_robin_pairs=int(g.get("round_robin_pairs", 50)),
-            max_checks=self.limits.get("max_checks", self.opts.get("max_checks")),
-            max_seconds=self.limits.get("max_seconds", self.opts.get("max_seconds")),
-            top_choice=bool(g.get("top_choice", True)),
-            lr_bounds=(ppo.lr_min, ppo.lr_max) if ppo.lr_schedule == "adaptive" else None)
         return self._loop.League(
-            self.rd, lc, self.trainer, player=self._play, clock=self.clock, progress=self.note,
+            self.rd, self._lc, self.trainer, player=self._play, clock=self.clock, progress=self.note,
             store=RollingStore(self.rd / "rolling", keep=3), checkpoint_every_s=float(self.cfg["checkpoint_every_s"]),
             chunk_updates=int(self.opts.get("chunk_updates", 1)), hooks=_Hooks(self),
             config_hash=runcfg.config_hash(self.cfg, self.root), config_override=override,
@@ -765,6 +859,8 @@ class Run:
     def _gate_logs(self, sched, out, label) -> None:
         """A13: the full logs of the first 20 games of a gate check's schedule against the best (the replay record:
         seed, validated teams and every choice, from which `replay` prints the protocol log [A14])."""
+        from vespasian.league import names
+
         c = int(sched[0]["index"])
         d = self.rd / "gamelogs" / "gate" / f"check-{c:04d}"
         d.mkdir(parents=True, exist_ok=True)
@@ -772,7 +868,7 @@ class Run:
         for i, (s, g, sc) in enumerate(zip(sched, out["games"], out["scores"])):
             if not self._disk.gate_full_log(i):
                 continue
-            doc = {"check": c, "game": i, "best": int(opp[1:]) if opp.startswith("V") else opp, "opponent": opp,
+            doc = {"check": c, "game": i, "best": opp if names.number(opp) is None else names.number(opp), "opponent": opp,
                    "challenger": label.get("a"), "session": self.session, "schedule": s, "score": sc,
                    "result": g.get("result"), "reason": g.get("reason"), "turns": g.get("turns"),
                    "replay": g.get("replay")}
@@ -863,7 +959,8 @@ class Run:
         vb = rec.get("vs_best") or {}
         self.metrics.log("gate_results", int(rec["check"]),
                          {"rate": vb.get("rate"), "games": vb.get("games"), "promoted": rec.get("promoted"),
-                          "failed_rule": rec.get("failed_rule"), "attempt": rec.get("attempt")})
+                          "failed_rule": rec.get("failed_rule"), "attempt": rec.get("attempt"),
+                          **({"slices": vb["slices"]} if "slices" in vb else {})})
         self.metrics.log("yardstick_win_rates", int(rec["check"]), rec.get("yardsticks"))
 
     def _backfill_metrics(self) -> None:
@@ -904,7 +1001,7 @@ class Run:
     # ---- driving ------------------------------------------------------------------------------------------------
     def go(self) -> int:
         from vespasian.league.loop import PauseRun
-        from vespasian.league.state import Halted
+        from vespasian.league.state import SLICE_STOP, Halted
 
         try:
             lg = self.league
@@ -916,10 +1013,11 @@ class Run:
                 out = self.league.run()
             except PauseRun as e:
                 if not e.data.get("alert_written"):
-                    data = {k: v for k, v in e.data.items() if k != "alert_written"}
-                    self.alert(e.reason, f"the run paused cleanly ({e.reason}): a checkpoint was written and "
-                                         f"nothing was deleted; it resumes from that checkpoint once the cause is "
-                                         f"cleared", **data)
+                    data = {k: v for k, v in e.data.items() if k not in ("alert_written", "message")}
+                    self.alert(e.reason, e.data.get("message") or
+                               f"the run paused cleanly ({e.reason}): a checkpoint was written and "
+                               f"nothing was deleted; it resumes from that checkpoint once the cause is "
+                               f"cleared", **data)
                 self.beat("paused")
                 return EXIT_STOP
             except Halted as e:
@@ -929,10 +1027,18 @@ class Run:
                 self.beat("stopped")
                 return EXIT_STOP
             if out["ended_by"] == "plateau":
-                self.alert("plateau", f"the run stopped on the plateau rule at check {out['checks']}; the best version "
-                                      f"is V{out['best']} (summary.md in the run folder; `python -m "
+                self.alert("plateau", f"the run stopped on the plateau rule at check {out['checks']}; the best "
+                                      f"{self.league.names.word} is {self.league.names.name(out['best'])} (summary.md in the run folder; `python -m "
                                       f"vespasian.league.loop continue {self.rd} --reason ...` continues it)",
                            checks=out["checks"], best=out["best"])
+                self.beat("stopped")
+                return EXIT_STOP
+            if out["ended_by"] == SLICE_STOP:
+                last = self.league.state.history[-1]["failed_rule"]
+                self.alert(SLICE_STOP, f"the run stopped at check {out['checks']}: its last {self.league.state.slice_failures()} checks "
+                                       f"all beat {self.league.names.name(out['best'])} overall and failed on one kind of sheets ({last}). This is no "
+                                       f"plateau: look at the rates by sheets before `python -m vespasian.league.loop continue "
+                                       f"{self.rd} --reason ...`", checks=out["checks"], best=out["best"], failed_rule=last)
                 self.beat("stopped")
                 return EXIT_STOP
             self.beat("stopped")
@@ -963,12 +1069,12 @@ class Run:
 
 # ---------------------------------------------------------------------------------------------- command line
 def _refusals():
-    from vespasian.league.loop import LeagueError
+    from vespasian.league.loop import LeagueError, UnplayableGame      # the last: in V0's first games, at a fresh start
     from vespasian.league.state import Halted
     from vespasian.ops import audit, runcfg
 
     return (Refused, runcfg.ConfigError, runcfg.ConfigMismatch, audit.CachingNotBuilt, audit.CachingOff, LeagueError,
-            Halted, FileNotFoundError)
+            UnplayableGame, Halted, FileNotFoundError)
 
 
 def alert_refused_resume(rd: Path, e: BaseException) -> None:

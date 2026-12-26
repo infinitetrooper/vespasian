@@ -21,12 +21,25 @@
 // Illusion is read as shown until the lines show it: at its end (|replace|) what was shown under the disguise (HP, status,
 // boosts, effects, item changes) goes to the Pokémon really there, and the Pokémon it was shown as is again what it was
 // before that switch-in (not seen, if it never came in). One shown fainting and then coming in alive likewise.
-// Not modelled (read as shown): Transform. Lines this file doesn't know are ignored.
+// Transform: the types, boosts and ability it copies are read; the species and moves stay the Pokémon's own. An added type
+// (Trick-or-Treat, Forest's Curse) is not in `types`. Lines this file doesn't know are ignored.
+//
+// Leaving the field gives a Pokémon back its own form, types and ability (Showdown's clearVolatile): a form shown with
+// |detailschange| and its ability stay, the rest (Stance Change, Worry Seed, Trace, Skill Swap, ...) ends.
+//
+// Two opponents that Skill Swap with each other are shown doing it, but not which abilities they swapped. With open sheets
+// the player knows them, with closed sheets not, and this file cannot tell the two apart by the lines. So the swap is read
+// only with {open: true}; without it both keep what was last read, and neither goes back to its sheet's ability later.
 
 const {Teams, Dex} = require('pokemon-showdown');
 
 const DEX = Dex.mod('champions');
+// the lines that Trick and Switcheroo write: an item that works at once (White Herb, a seed) is shown used up before it is shown given
+const TRADE_LINES = new Set(['-activate', '-item', '-enditem', '-clearnegativeboost', '-boost']);
 const BOOST_STATS = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
+// the side conditions Court Change moves (Showdown moves.js courtchange) that Champions has
+const COURT_CHANGE = ['mist', 'lightscreen', 'reflect', 'spikes', 'safeguard', 'tailwind', 'toxicspikes', 'stealthrock', 'stickyweb',
+	'auroraveil'];
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 function zeroBoosts() {
@@ -81,16 +94,19 @@ function passedOn(old, tags) {
 }
 
 class Tracker {
-	/** @param {'p1'|'p2'} side the player whose view this is */
-	constructor(side) {
+	/** @param {'p1'|'p2'} side the player whose view this is; open: the player knows the opponent's sheet */
+	constructor(side, {open = false} = {}) {
 		if (side !== 'p1' && side !== 'p2') throw new Error(`Tracker: unknown side ${side}`);
 		this.me = side;
+		this.open = open;
 		this.foe = side === 'p1' ? 'p2' : 'p1';
 		this.reset();
 	}
 
 	reset() {
 		this._text = '';
+		this._traded = null; // while a Trick's lines run: ident -> the item it got and used up at once (White Herb), shown before the item came
+		this._cudChew = ''; // the Pokémon whose Cud Chew was just shown: the berry eaten next is not one it holds
 		this.turn = 0;
 		this.field = {weather: '', terrain: '', pseudo: new Set()};
 		this.sides = {};
@@ -134,11 +150,14 @@ class Tracker {
 			m = {
 				name: id.name, species, level: details ? detailsLevel(details) : 50, sheet: this._sheetEntry(side, species, id.name), hp: null, status: '',
 				boosts: zeroBoosts(), item: undefined, ability: undefined, types: null, fainted: false,
-				position: null, moveActions: 0, volatiles: new Set(),
+				position: null, moveActions: 0, volatiles: new Set(), roosting: false,
+				own: {species, ability: undefined}, // what it goes back to when it leaves the field
+				abilityHidden: false, // an ability this side was not shown to have taken
 			};
 			if (m.sheet) {
 				m.item = m.sheet.item ? DEX.items.get(m.sheet.item).name : '';
 				m.ability = m.sheet.ability ? DEX.abilities.get(m.sheet.ability).name : '';
+				m.own.ability = m.ability;
 			}
 			side.mons.set(id.name, m);
 		}
@@ -164,15 +183,16 @@ class Tracker {
 			prev.position = null;
 			prev.boosts = zeroBoosts();
 			prev.volatiles = new Set();
-			prev.types = null;
+			this._ownForm(prev);
 		}
 		const known = side.mons.has(id.name);
 		const m = this.mon(id, details);
 		if (m.fainted) this._undoStay(m); // the one that fainted under this name was an Illusion user
 		m.before = known ? {hp: m.hp, status: m.status, item: m.item, ability: m.ability, species: m.species,
-			level: m.level, fainted: m.fainted} : null;
+			level: m.level, fainted: m.fainted, own: m.own, abilityHidden: m.abilityHidden} : null;
 		m.itemLine = m.abilityLine = false;
 		m.species = detailsSpecies(details) || m.species;
+		m.own = {...m.own, species: m.species};
 		m.level = detailsLevel(details);
 		m.position = id.position;
 		m.moveActions = 0;
@@ -183,14 +203,59 @@ class Tracker {
 		this._setCondition(m, condition);
 	}
 
+	/** Transform, Psych Up, Costar: the other's stat changes and, with them, whether it has Focus Energy or Dragon Cheer. */
+	_copyBoosts(m, from) {
+		m.boosts = {...from.boosts};
+		for (const v of ['focusenergy', 'dragoncheer']) {
+			if (from.volatiles.has(v)) m.volatiles.add(v);
+			else m.volatiles.delete(v);
+		}
+	}
+
+	/** A Pokémon that leaves the field: its own form, types and ability again. */
+	_ownForm(m) {
+		m.species = m.own.species;
+		m.types = null;
+		m.roosting = false;
+		if (!m.abilityHidden && m.own.ability !== undefined) m.ability = m.own.ability;
+	}
+
+	/** The types shown of a Pokémon now (without an added type). */
+	_typesNow(m) {
+		const types = m.types || DEX.species.get(m.species).types;
+		const left = m.roosting ? types.filter(t => t !== 'Flying') : types;
+		return left.length ? left.slice() : ['Normal'];
+	}
+
+	/** Whether the player knows both abilities of a swap or copy: its own side's, or the opponent's with open sheets. */
+	_knownAbility(ident) {
+		const id = parseIdent(ident);
+		return this.open || !!id && id.side === this.me;
+	}
+
+	/** Skill Swap: |-activate|X|Skill Swap|<X's new ability>|<Y's new one>|[of] Y, both empty between allies. */
+	_skillSwap(x, y, gained, given, known) {
+		if (!x || !y) return;
+		if (gained && given) {
+			[x.ability, y.ability] = [DEX.abilities.get(gained).name || gained, DEX.abilities.get(given).name || given];
+			x.abilityLine = y.abilityLine = true;
+		} else if (known) {
+			[x.ability, y.ability] = [y.ability, x.ability];
+			x.abilityLine = y.abilityLine = true;
+		} else {
+			x.abilityHidden = y.abilityHidden = true;
+		}
+	}
+
 	/** A Pokémon as it was before its last switch-in (an Illusion user came in under its name). */
 	_undoStay(m) {
 		const set = m.sheet || {};
-		Object.assign(m, m.before || {hp: null, status: '', fainted: false, species: set.species || m.species,
-			item: set.item ? DEX.items.get(set.item).name : m.sheet ? '' : undefined,
-			ability: set.ability ? DEX.abilities.get(set.ability).name : m.sheet ? '' : undefined});
+		const ability = set.ability ? DEX.abilities.get(set.ability).name : m.sheet ? '' : undefined;
+		const species = set.species || m.species;
+		Object.assign(m, m.before || {hp: null, status: '', fainted: false, species, ability, own: {species, ability}, abilityHidden: false,
+			item: set.item ? DEX.items.get(set.item).name : m.sheet ? '' : undefined});
 		Object.assign(m, {position: null, boosts: zeroBoosts(), volatiles: new Set(), types: null, moveActions: 0,
-			itemLine: false, abilityLine: false});
+			itemLine: false, abilityLine: false, roosting: false});
 	}
 
 	/** Illusion's end: the slot's Pokémon is shown as itself, with what was shown under the disguise. */
@@ -201,7 +266,8 @@ class Tracker {
 		const was = side.active[id.position];
 		const m = this.mon(id, details);
 		if (was && was !== m) {
-			for (const f of ['hp', 'status', 'boosts', 'volatiles', 'types', 'moveActions', 'itemLine', 'abilityLine']) m[f] = was[f];
+			for (const f of ['hp', 'status', 'boosts', 'volatiles', 'types', 'moveActions', 'itemLine', 'abilityLine', 'abilityHidden',
+				'roosting']) m[f] = was[f];
 			if (was.itemLine) m.item = was.item;
 			if (was.abilityLine) m.ability = was.ability;
 			const seen = !!was.before;
@@ -209,6 +275,7 @@ class Tracker {
 			if (!seen && side.mons.get(was.name) === was) side.mons.delete(was.name);
 		}
 		m.species = detailsSpecies(details) || m.species;
+		m.own = {...m.own, species: m.species};
 		m.level = detailsLevel(details);
 		m.fainted = false;
 		m.position = id.position;
@@ -233,6 +300,9 @@ class Tracker {
 		const parts = line.split('|');
 		const cmd = parts[1];
 		const a = parts[2], b = parts[3], c = parts[4];
+		const cudChew = this._cudChew;
+		this._cudChew = '';
+		if (this._traded && !TRADE_LINES.has(cmd)) this._traded = null;
 		switch (cmd) {
 		case 'showteam': {
 			const side = this.sides[a];
@@ -241,6 +311,9 @@ class Tracker {
 		}
 		case 'turn':
 			this.turn = Number(a) || this.turn;
+			break;
+		case 'upkeep':
+			for (const s of Object.values(this.sides)) for (const m of s.active) if (m) m.roosting = false;
 			break;
 		case 'move': case 'cant': {
 			const m = this.mon(a);
@@ -268,15 +341,23 @@ class Tracker {
 			const m = this.mon(a);
 			if (m) {
 				m.species = detailsSpecies(b);
+				m.types = null; // the new form's
 				m.ability = undefined; // the new form's ability until one is shown
 				const sp = DEX.species.get(m.species);
 				if (sp.exists) m.ability = sp.abilities['0'] || '';
+				// a Mega Evolution that fainted has its first form again, with the ability of its set
+				if (m.sheet && m.sheet.species === m.species && this._knownAbility(a)) m.ability = DEX.abilities.get(m.sheet.ability).name;
+				m.own = {species: m.species, ability: m.ability};
+				m.abilityHidden = false;
 			}
 			break;
 		}
 		case '-formechange': {
 			const m = this.mon(a);
-			if (m) m.species = detailsSpecies(b);
+			if (!m) break;
+			m.species = detailsSpecies(b);
+			const sp = DEX.species.get(m.species);
+			if (sp.exists) m.types = sp.types.slice();
 			break;
 		}
 		case '-mega': {
@@ -289,6 +370,7 @@ class Tracker {
 			if (m) {
 				m.fainted = true;
 				m.hp = {now: 0, max: m.hp ? m.hp.max : null};
+				this._ownForm(m);
 			}
 			break;
 		}
@@ -346,8 +428,8 @@ class Tracker {
 			break;
 		}
 		case '-copyboost': {
-			const from = this.mon(a), to = this.mon(b);
-			if (from && to) to.boosts = {...from.boosts};
+			const to = this.mon(a), from = this.mon(b); // the user (Psych Up, Costar) is named first and takes the other's
+			if (from && to) this._copyBoosts(to, from);
 			break;
 		}
 		case '-swapboost': {
@@ -360,12 +442,49 @@ class Tracker {
 		}
 		case '-enditem': {
 			const m = this.mon(a);
-			if (m) { m.item = ''; m.itemLine = true; }
+			// (a resist berry's second line comes after it was eaten: Symbiosis may have given another item in between)
+			if (parts.includes('[weaken]')) break;
+			if (this._traded && !parts.some(t => t.startsWith('[from]'))) this._traded.set(a, b);
+			if (m && a !== cudChew) { m.item = ''; m.itemLine = true; }
 			break;
 		}
 		case '-item': {
 			const m = this.mon(a);
+			if (this._traded && this._traded.get(a) === b) break;
 			if (m) { m.item = DEX.items.get(b).name || b || ''; m.itemLine = true; }
+			// a stolen item: only some of the ways to take one also write the victim's |-enditem|
+			const tags = parts.slice(4);
+			if (tags.some(t => /^\[from\] (move: (Thief|Covet)|ability: (Magician|Pickpocket))$/.test(t))) {
+				const of = tags.find(t => t.startsWith('[of] '));
+				const victim = of && this.mon(of.slice(5));
+				if (victim && victim !== m) { victim.item = ''; victim.itemLine = true; }
+			}
+			break;
+		}
+		case '-activate':
+			this._activate(a, b, parts);
+			break;
+		case '-transform': {
+			const m = this.mon(a), t = this.mon(b);
+			if (!m || !t) break;
+			m.types = this._typesNow(t);
+			this._copyBoosts(m, t);
+			if (this._knownAbility(b)) { m.ability = t.ability; m.abilityLine = true; }
+			// (Imposter is shown by the line; a Transform used as a move says nothing of the user's own ability)
+			if (!this._knownAbility(a) && !/ability: Imposter/.test(c || '')) m.abilityHidden = true;
+			break;
+		}
+		case '-swapsideconditions': {
+			const [x, y] = [this.sides.p1.conditions, this.sides.p2.conditions];
+			for (const id of COURT_CHANGE) {
+				const [inX, inY] = [x.has(id), y.has(id)];
+				if (inX !== inY) { (inX ? x : y).delete(id); (inX ? y : x).add(id); }
+			}
+			break;
+		}
+		case '-singleturn': {
+			const m = this.mon(a);
+			if (m && b === 'move: Roost') m.roosting = true;
 			break;
 		}
 		case '-ability': {
@@ -382,13 +501,15 @@ class Tracker {
 			const m = this.mon(a);
 			if (!m) break;
 			const effect = String(b || '').replace(/^(move|ability|item): /, '');
-			if (toID(effect) === 'typechange') m.types = String(c || '').split('/').filter(Boolean);
+			if (toID(effect) === 'typechange') m.types = this._newTypes(m, parts);
 			else m.volatiles.add(toID(effect));
 			break;
 		}
 		case '-end': {
 			const m = this.mon(a);
-			if (m) m.volatiles.delete(toID(String(b || '').replace(/^(move|ability|item): /, '')));
+			if (!m) break;
+			if (b === 'typechange') m.types = null; // Mimicry when its terrain ends
+			else m.volatiles.delete(toID(String(b || '').replace(/^(move|ability|item): /, '')));
 			break;
 		}
 		case '-weather':
@@ -411,6 +532,38 @@ class Tracker {
 		}
 		default:
 			break;
+		}
+	}
+
+	/** The types a |-start|X|typechange| line gives. Reflect Type names no types, only whose they are: '[of] <target>'. */
+	_newTypes(m, parts) {
+		if (parts[4] && !parts[4].startsWith('[')) return parts[4].split('/').filter(Boolean);
+		const of = parts.slice(4).find(t => t.startsWith('[of] '));
+		const target = of && this.mon(of.slice(5));
+		if (!target) return m.types;
+		const types = this._typesNow(target).filter(t => t !== '???');
+		return types.length ? types : ['Normal']; // (a typeless target must have an added type, or the move fails)
+	}
+
+	/** |-activate| lines that change who holds an item or has an ability. */
+	_activate(a, b, parts) {
+		const m = this.mon(a);
+		if (!m) return;
+		const of = parts.slice(4).find(t => t.startsWith('[of] '));
+		const other = of ? this.mon(of.slice(5)) : null;
+		if (b === 'ability: Cud Chew') {
+			this._cudChew = a;
+		} else if (b === 'move: Trick') { // (Switcheroo's line says Trick too)
+			this._traded = new Map();
+		} else if (b === 'ability: Symbiosis') { // the item goes from its holder to the ally
+			m.item = '';
+			m.itemLine = true;
+			if (other) { other.item = DEX.items.get(parts[4]).name || parts[4]; other.itemLine = true; }
+		} else if (b === 'ability: Mummy' || b === 'ability: Lingering Aroma') { // the attacker takes the holder's ability
+			const hit = parseIdent(parts[4]) && this.mon(parts[4]);
+			if (hit) { hit.ability = b.slice(9); hit.abilityLine = true; }
+		} else if (/^(move: |ability: )?(Skill Swap|Wandering Spirit)$/.test(b)) {
+			this._skillSwap(m, other, parts[4], parts[5], this._knownAbility(a));
 		}
 	}
 }

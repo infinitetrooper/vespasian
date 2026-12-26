@@ -15,6 +15,11 @@ tell the opponent's moves or stone); every remaining fact involving an opponent 
 unrevealed, or computed while an opponent Pokémon on the field has an unrevealed item or ability, carries the neutral
 value with `known` = 0.
 
+Closed sheets with beliefs (schema version 2, docs/v2-plan.md 2.6): the facts were computed from the believed sheet. No
+row is left out; `move_known` is the confidence of an opponent attacker's move, and `known` the lowest confidence of
+that move and of the item and ability of every opponent Pokémon in the row (attacker, target, the one that Mega Evolves)
+or on the field. The values are written whenever `known` is above 0; a move nobody shown or guessed reads unknown.
+
     rows(ctx, obs4, tok) -> list[Row]           the kept rows, in a canonical order (by content, not list position)
     fill(ctx, rows, out)                        fact_cat, fact_num, fact_mask
 """
@@ -25,7 +30,7 @@ from dataclasses import dataclass
 
 from . import schema as S
 from .board import Ctx, Tokens, toid
-from .markers import EncodeError, rules
+from .markers import EncodeError, believed, details, rules
 
 GROUP_ORDER = {g: i for i, g in enumerate(S.VOCABS["fact_group"])}
 
@@ -40,7 +45,8 @@ class Row:
     whatif: str  # '' | 'place' | 'mega'
     whatif_pos: str  # '' | 'a' | 'b'
     f: dict  # the raw fact
-    known: bool = True
+    known: float = 1.0
+    move_known: float = 1.0
     name: str = ""
 
     def sort_key(self):
@@ -95,6 +101,15 @@ def rows(ctx: Ctx, obs4: dict, tok: Tokens, stats: dict | None = None) -> list[R
         return []
     side = obs4["side"]
     closed = rules(obs4) == "closed"
+    guessing = closed and believed(obs4)
+    lowest, move_p = {}, {}  # with beliefs: token -> confidence of its item and ability, and of each of its moves
+    if guessing:
+        for k in range(6, 12):
+            if tok.mons[k] is not None:
+                d = details(obs4, tok.mons[k])
+                lowest[k] = d.lowest
+                move_p[k] = {**dict(d.guesses), **{mv["id"]: 1.0 for mv in tok.mons[k].get("moves") or []}}
+    on_field = min([p for k, p in lowest.items() if tok.mons[k].get("position") is not None], default=1.0)
     revealed_moves = {}
     for k in range(6, 12):
         m = tok.mons[k]
@@ -122,18 +137,23 @@ def rows(ctx: Ctx, obs4: dict, tok: Tokens, stats: dict | None = None) -> list[R
         wi = None if g == "preview" else f.get("whatIf")
         whatif = "" if not wi else ("mega" if wi.get("mega") else "place")
         wpos = "" if not wi else "ab"[wi["pos"]]
-        if closed:
+        placed = None
+        if closed and wi and wi.get("mega") and wi.get("side") != side:
+            placed = tok.opp_sheet.get(wi["index"])
+        if closed and not guessing:
             if att >= 6 and mv not in revealed_moves.get(att, set()):
                 continue
             if wi and wi.get("mega") and wi.get("side") != side:
-                placed = tok.opp_sheet.get(wi["index"])
                 if placed is None or tok.mons[placed].get("item") is None:
                     continue
         r = Row(g, att, tgt, mv, f.get("targetStatus") or "", whatif, wpos, f)
-        if closed:
+        if guessing:
+            r.move_known = 1.0 if att < 6 else move_p[att].get(mv, 0.0)
+            r.known = min([r.move_known, on_field] + [lowest[t] for t in (att, tgt, placed) if t is not None and t >= 6])
+        elif closed:
             involved = [t for t in (att, tgt) if t >= 6]
             if field_unrevealed or any(_opp_unrevealed(tok.mons[t]) for t in involved):
-                r.known = False
+                r.known = 0.0
         out.append(r)
     out.sort(key=Row.sort_key)
     if stats is not None:
@@ -179,14 +199,15 @@ def fill(ctx: Ctx, rows_: list[Row], tok: Tokens, out: dict) -> None:
         cat[fc["group"]] = ctx.loc("fact_group", r.group)
         cat[fc["attacker"]] = r.att + 1
         cat[fc["target"]] = r.tgt + 1
-        cat[fc["move"]] = ctx.did("moves", r.move)
-        cat[fc["move_vec"]] = ctx.desc("moves", r.move)
+        move = r.move if r.move_known > 0 else None
+        cat[fc["move"]] = ctx.did("moves", move)
+        cat[fc["move_vec"]] = ctx.desc("moves", move)
         cat[fc["target_status"]] = ctx.loc("target_status", r.target_status)
         cat[fc["whatif"]] = ctx.loc("whatif", r.whatif)
         cat[fc["whatif_pos"]] = ctx.loc("active_pos", r.whatif_pos)
-        num[fn["move_known"]] = 1.0
-        num[fn["known"]] = float(r.known)
-        if not r.known:
+        num[fn["move_known"]] = r.move_known
+        num[fn["known"]] = r.known
+        if not r.known > 0:
             continue
         f = r.f
         nc = f.get("notComputed")

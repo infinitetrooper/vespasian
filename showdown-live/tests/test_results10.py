@@ -104,6 +104,26 @@ def test_each_model_has_its_own_results_and_challenges_are_apart(tmp_path):
     assert text.endswith("Account rating now (last seen): bo1 1070, bo3 1030")
 
 
+def test_closed_games_are_called_off_training_only_where_they_were(tmp_path):
+    """MD V2: a model that trained on closed sheets has "off_training" false in its closed games."""
+    from showdown_live.results import format_by_model
+
+    on, off = {"off_training": False}, {"off_training": True}
+    _lines(tmp_path / "ladder.jsonl", {**_rated("a", "V2", True), **on}, {**_rated("b", "V2", False), **off},
+           {**_rated("s", "V2", True, bo3=True), **on})
+    _lines(tmp_path / "results.jsonl", {**_played("x", "V2", True, sheets="closed"), **on},
+           {**_played("y", "V1", True, sheets="closed"), **off})
+    text = "\n".join(format_by_model(tmp_path))
+    assert "Rated bo1: 2 games, 1 won, 1 lost (50%); closed sheets 2 (1 off-training); rating" in text
+    assert "Rated bo3: 1 set, 1 won, 0 lost (100%); closed sheets 1; rating" in text
+    assert "Challenges: 1 game, 1 won, 0 lost (100%); closed sheets 1\n" in text
+    assert "Challenges: 1 game, 1 won, 0 lost (100%); closed sheets 1 (off-training)\n" in text
+    rated = "\n".join(format_ladder_summary(ladder_summary(tmp_path)))
+    assert "  closed team sheets (1 off-training): 2 games" in rated and "  closed team sheets: 1 sets" in rated
+    one = format_summary(summarize(tmp_path, lambda x: x["model"] == "V2"))[1]
+    assert one == "Closed team sheets: 1 games, 1 won, 0 lost, 0 drawn (win rate 100.0%)"
+
+
 def test_a_game_dropped_under_one_model_and_finished_under_another_counts_once(tmp_path):
     from showdown_live.results import by_model
 

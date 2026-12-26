@@ -1,13 +1,18 @@
 """Who decides which team wins (docs/team-builder-plan.md 3.6, 4.2, 4.8).
 
-    load_judge(spec, universe=None) -> Judge       the only place a judge is named
+    load_judge(spec, universe=None, name=None, inputs=None) -> Judge       the only place a judge is named
         a file path        a stored version (vespasian.league.versions.load_version refuses one that does not fit)
         golden             the Phase 6 fixture: random weights, very small
         fresh:<seed>       random weights, full size
         synthetic:<seed>   a made-up judge over `universe` with known answers; no Node, no model
+        name: the model's settings (models/<name>.json); inputs: what it is shown (inputs_of)
     judge.spec; judge.describe() -> dict           goes into config.json
+    inputs_of(settings_file, sheets="open") -> None for V1's inputs, which every tool uses when it is told nothing; else
+        {"profile": vespasian.models.profile, "sheets": "open" | "closed"}: the model's own spread odds and, with closed
+        sheets, the likeliest hidden sets, as in its training
+    fits(judge, settings_file)                     refuses a file that reads another input schema than its settings say
 
-    ModelJudge(spec, model, meta)
+    ModelJudge(spec, model, meta, name=None, inputs=None)
         .values(blocks)   the win chance the model gives each team-preview wire block, rounded to PLACES
 
     SyntheticJudge(universe, seed, temperature=1.0, gamma=0.0, noise=0.0)
@@ -67,7 +72,32 @@ def synthetic_universe(seed: int) -> SyntheticUniverse:
     return SyntheticUniverse(seed, n_species=295, n_moves=500, learn=60, n_items=90)
 
 
-def load_judge(spec: str, universe=None) -> Judge:
+def inputs_of(settings_file, sheets: str = "open") -> dict | None:
+    from vespasian import models
+    from vespasian.league.export import checked_profile
+
+    s = models.load(settings_file)
+    if sheets not in ("open", "closed"):
+        raise ValueError(f"the judge's sheets are open or closed, got {sheets!r}")
+    if sheets == "closed" and s["sheets"]["closed_facts"] != "believed":
+        raise ValueError(f"{s['name']} cannot judge with closed sheets: its settings have sheets.closed_facts "
+                         f"{s['sheets']['closed_facts']!r}")
+    if s["inputs"]["schema_version"] == 1:
+        return None
+    return {"profile": checked_profile(models.profile(s)), "sheets": sheets}
+
+
+def fits(judge, settings_file) -> None:
+    from vespasian import models
+    from vespasian.league.export import schema_number
+
+    s, got = models.load(settings_file), schema_number(getattr(judge, "meta", None) or {})
+    if got is not None and got != s["inputs"]["schema_version"]:
+        raise ValueError(f"{judge.spec} reads input schema {got}, but {settings_file} is for a model of schema "
+                         f"{s['inputs']['schema_version']}: it is not {s['name']}")
+
+
+def load_judge(spec: str, universe=None, name: str | None = None, inputs: dict | None = None) -> Judge:
     kind, _, seed = spec.partition(":")
     if kind in ("synthetic", "fresh") and not seed.isdigit():
         raise ValueError(f"judge {spec!r}: write {kind}:<seed>, for example {kind}:1")
@@ -75,17 +105,17 @@ def load_judge(spec: str, universe=None) -> Judge:
         return SyntheticJudge(universe, int(seed))
     from vespasian.league import model_api, versions
     if kind == "fresh":
-        return ModelJudge(spec, model_api.build(model_api.standard_config(), int(seed)), {})
+        return ModelJudge(spec, model_api.build(model_api.standard_config(), int(seed)), {}, name, inputs)
     path = GOLDEN if spec == "golden" else Path(spec)
     if not path.is_file():
         raise ValueError(f"no such judge: {spec!r} is not a file, golden, fresh:<seed> or synthetic:<seed>")
-    return ModelJudge(spec, *versions.load_version(path))
+    return ModelJudge(spec, *versions.load_version(path), name, inputs)
 
 
 class ModelJudge:
-    def __init__(self, spec: str, model, meta: dict):
+    def __init__(self, spec: str, model, meta: dict, name: str | None = None, inputs: dict | None = None):
         from vespasian.league import model_api
-        self.spec, self.meta = spec, meta
+        self.spec, self.meta, self.name, self.inputs = spec, meta, name, inputs
         self.model = model.to(model_api.play_device()).eval()
 
     @functools.cached_property
@@ -94,7 +124,8 @@ class ModelJudge:
         return model_api.weights_sha256(self.model)
 
     def describe(self) -> dict:
-        return {"spec": self.spec, "kind": "model", "weights_sha256": self.weights_sha256, "meta": self.meta}
+        told = {k: v for k, v in (("name", self.name), ("inputs", self.inputs)) if v is not None}
+        return {"spec": self.spec, "kind": "model", "weights_sha256": self.weights_sha256, "meta": self.meta, **told}
 
     def values(self, blocks: list[bytes]) -> list[float]:
         import torch
@@ -111,6 +142,8 @@ class ModelJudge:
 
 
 class SyntheticJudge:
+    inputs = None
+
     def __init__(self, universe, seed: int, temperature: float = 1.0, gamma: float = 0.0, noise: float = 0.0):
         self.spec = f"synthetic:{seed}"
         self.universe, self.seed = universe, seed

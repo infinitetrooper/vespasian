@@ -1,0 +1,4 @@
+{
+  "mix": {"top": 0.7, "mutant": 0.2, "legal": 0.1},
+  "spreads": {"own": 0.7, "species": 0.2, "unusual": 0.1}
+}

@@ -23,7 +23,8 @@ explain() names:
     opt[team <lead>+<lead>/<back>+<back>]         a team-preview option: True
     and the history track's names (hist[...]) when its module provides explain_history.
 Values: categorical columns as their vocabulary key ('' none, '<unknown>', '<hidden>'; token references as the
-token's name; fact links as the fact's name), numbers as the encoded float, flags as booleans.
+token's name; fact links as the fact's name), numbers as the encoded float, flags as booleans, a confidence (schema
+version 2: item_known, ability_known, move_known, a fact's known) as a boolean at 0 and 1 and as the number between.
 """
 from __future__ import annotations
 
@@ -142,6 +143,8 @@ class Encoder4:
             return self._cat_value(f, v, meta)
         if f["kind"] == "flag":
             return bool(v)
+        if f["version"] == 2 and v in (0, 1):  # a confidence: known or unknown, no guess
+            return bool(v)
         return float(v)
 
     def explain(self, pos: Position4) -> dict:
@@ -215,6 +218,9 @@ def shuffle_position(obs4: dict, opts: list, seed: int):
             perm = list(range(len(mv)))
             rng.shuffle(perm)
             m["moves"] = [mv[j] for j in perm]
+            belief = m.get("belief")
+            if side == "opp" and belief and belief.get("moves"):
+                rng.shuffle(belief["moves"])
             if side == "own":
                 move_maps[i] = {old: new for new, old in enumerate(perm)}
     out_opts = []

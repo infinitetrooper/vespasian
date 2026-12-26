@@ -427,7 +427,7 @@ def final_eval(run_dir, cfg: dict, *, pairs: int = 500, max_in_flight: int | Non
     tr = payload["trainer"]
     model = loop._model_from(tr["weights"], run.model_config_of(cfg))
     sched = schedule.schedule(int(cfg["run_seed"]), "final", 0, pairs=int(pairs))
-    out = play.play_games(model, "random", sched, sampling_a="trimmed", pool=run.pool_of(cfg),
+    out = play.play_games(model, "random", sched, sampling_a="trimmed", pool=run.pool_of(cfg), **run.evaluation_options(cfg),
                           max_in_flight=int(max_in_flight or run.max_in_flight_of(cfg)), log_dir=rd / "final-eval")
     s = gate.score(out["scores"])
     n = len(out["scores"])

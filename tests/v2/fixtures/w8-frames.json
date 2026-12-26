@@ -1,0 +1,168 @@
+{
+ "encoder": {
+  "g0": {
+   "reason": "win",
+   "frames": 25,
+   "sha256": "0aa544b5ec55bd66e61b95f7c4be03cb3d2e2fcb105da53e1711f5909676fd39"
+  },
+  "g1": {
+   "reason": "win",
+   "frames": 8,
+   "sha256": "5cff56925f70a3755245ecba452f98b890fce428efc2e228a3e59cc464333431"
+  },
+  "g2": {
+   "reason": "win",
+   "frames": 17,
+   "sha256": "53c99d90c8dd4ce70abb3e17676463e5d991e243513bac59ed17c996107412e3"
+  },
+  "g3": {
+   "reason": "win",
+   "frames": 18,
+   "sha256": "ab8ca7b78c2af05815b3e77893c2c96f7c03e811decb1c6a7ce9e382346d8aee"
+  },
+  "g4": {
+   "reason": "win",
+   "frames": 24,
+   "sha256": "2e68d320c08befa57c9c1ebd0865fdd938f350f93d2fca9960dc926048df79c0"
+  },
+  "g5": {
+   "reason": "win",
+   "frames": 10,
+   "sha256": "e08fb06f359411bb2eb9883f21cf27282f26d61d4c46478d81d2c42fed9c60c9"
+  },
+  "g6": {
+   "reason": "win",
+   "frames": 14,
+   "sha256": "cfb51e6571bd7beb9faa4ecce4a640ce3208d3b11d6f7957416ccff7f7f32cc9"
+  },
+  "g7": {
+   "reason": "win",
+   "frames": 28,
+   "sha256": "380d4da120a89538fa62c94f17b523e4f97fdf1960484da7fe74ec1414a6076d"
+  },
+  "g8": {
+   "reason": "win",
+   "frames": 34,
+   "sha256": "d2a1427404b4249e6b67dd4b474070006f5181e40bbb1346da08f0969558cc94"
+  },
+  "g9": {
+   "reason": "win",
+   "frames": 10,
+   "sha256": "3e375c6bb26b0063ec92b78362d38d483ad158ebdf175a063470eabad35a7111"
+  },
+  "g10": {
+   "reason": "win",
+   "frames": 20,
+   "sha256": "50f16f662fc3fdb21c33fc79940400f0d5fa6192063471d3c8efeadcd3515a53"
+  },
+  "g11": {
+   "reason": "win",
+   "frames": 30,
+   "sha256": "b0e99407b06a215ad99404b3368f1f690cc03a0f764767ec55090b9b85dd8775"
+  },
+  "g12": {
+   "reason": "win",
+   "frames": 20,
+   "sha256": "a2fb8457b81dd2f2550873a220b28b4026f8c2a46b1faf6d2ae4baf08dcf3e37"
+  },
+  "g13": {
+   "reason": "win",
+   "frames": 8,
+   "sha256": "8ec299bb2642df36f05d21f78e524416306603793a605d56df0b741f5c5ba02a"
+  },
+  "g14": {
+   "reason": "win",
+   "frames": 18,
+   "sha256": "54d91073438cec6a2a3cb8c542d89844bb3c8bc9f894bde8b8a516301cd9c2dc"
+  },
+  "g15": {
+   "reason": "win",
+   "frames": 14,
+   "sha256": "c48af613a912c15c1d4f0325012b51e395f55de39023ebc582d6911638f8e9f2"
+  },
+  "g16": {
+   "reason": "win",
+   "frames": 37,
+   "sha256": "11f531a7c58d1c0c523006a9774263931c72b51a569b10ba3ddcc674b5211428"
+  },
+  "g17": {
+   "reason": "win",
+   "frames": 8,
+   "sha256": "f634129005ccfa8cf54063bf80e815471597977f6e7e27400d6c4d9f76a93912"
+  },
+  "g18": {
+   "reason": "win",
+   "frames": 12,
+   "sha256": "a5afdef70a6caadf34df795c9d27dae3aec9b6f7b0d3fcf54acd3ca651b81d6d"
+  },
+  "g19": {
+   "reason": "win",
+   "frames": 17,
+   "sha256": "45e708cf19184b7fef6792c0e10906699b6545ebaf9f78d648e2382e66137156"
+  }
+ },
+ "echo": {
+  "g0": {
+   "reason": "win",
+   "frames": 22,
+   "sha256": "48400f506f74e4b7d6abf15ed018f62326fabd3bf1e27245aa9dbe98ff13a665"
+  },
+  "g1": {
+   "reason": "win",
+   "frames": 24,
+   "sha256": "eddc7d40b8d0e5cecf2428a7865cfd10b1e0562d3e2d126b7356a9590c7be63c"
+  },
+  "g2": {
+   "reason": "win",
+   "frames": 38,
+   "sha256": "8b296bd55aacd9845d48497ae38c9ccf18d189c6648dd7d4d75690967ad0b36b"
+  },
+  "g3": {
+   "reason": "win",
+   "frames": 22,
+   "sha256": "f0efceded82617d1f86dd8ca6c8550e68862ebb289238e4806e9ac7cccf168c2"
+  },
+  "g4": {
+   "reason": "win",
+   "frames": 16,
+   "sha256": "8cdf5b9ea5a5513448608740b26266459eb48c984149daf3b55c8eb2a0de0c82"
+  },
+  "g5": {
+   "reason": "win",
+   "frames": 27,
+   "sha256": "5588902d1868b22614ee213b668c9a561a67d443fc015b0ae8656adc2768b1f1"
+  }
+ },
+ "plain": {
+  "g0": {
+   "reason": "win",
+   "frames": 20,
+   "sha256": "61a088949e320a0843f4f3ceaa1d43b727e23db34887ccc7137792c7f7205c10"
+  },
+  "g1": {
+   "reason": "win",
+   "frames": 12,
+   "sha256": "fef7bb60b510fddd9cabb5e0c314aca2ff96432760fe02f32f0f2358019810cc"
+  },
+  "g2": {
+   "reason": "win",
+   "frames": 11,
+   "sha256": "acf59f1f9d8746fbbf58352ff12e43b7d7b1fe4a14d1185966005004ddd357de"
+  },
+  "g3": {
+   "reason": "win",
+   "frames": 36,
+   "sha256": "6470c486738fa078650a48e130c860f93380a18fc05c14662a02ce8ace5c5068"
+  },
+  "g4": {
+   "reason": "win",
+   "frames": 46,
+   "sha256": "227cb62d346b6c22cde0827b68a75416f04dfb28668147f7ba79ad1120c718b0"
+  },
+  "g5": {
+   "reason": "win",
+   "frames": 8,
+   "sha256": "3b0e2c7261ac46255cc897882d21926ddb762bed35f6649e671a1901ea7dd280"
+  }
+ }
+}

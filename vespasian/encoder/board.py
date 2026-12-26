@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field as dfield
 
 from . import schema as S
-from .markers import EncodeError, UNKNOWN_SLOT, opp_known, rules
+from .markers import EncodeError, UNKNOWN_SLOT, details, rules
 
 STAT_SCALE = 400.0
 BASE_SCALE = 255.0
@@ -39,6 +39,7 @@ class Ctx:
         self.desc_name = {i + 1: f'{r["category"]}:{r["key"]}' for i, r in enumerate(meta["rows"])}
         self.vocab_index = {k: {v: i for i, v in enumerate(vals)} for k, vals in S.VOCABS.items()}
         self.entries = {c: {e["key"]: e for e in dictionary.entries(c)} for c in ("species", "moves", "items", "abilities")}
+        self.species_n = {e["n"]: e for e in self.entries["species"].values()}
         self.names = {c: {e["n"]: e["key"] for e in dictionary.entries(c)} for c in S.DICT_VOCABS}
 
     def did(self, category: str, key) -> int:
@@ -59,6 +60,16 @@ class Ctx:
         if n is None:
             raise EncodeError(f"no description row for {category} {key!r}")
         return n
+
+    def is_stone(self, item: str) -> bool:
+        return bool(self.entries["items"].get(item, {}).get("megaStone"))
+
+    def mega_form(self, item: str, species: str) -> dict | None:
+        """The Mega form a held item gives a species that is not Mega: {species, types, baseStats, ability}, the rule of
+        engine/src/obs.js megaForm on the dictionary's own entries (a guessed item has no megaForm in the observation)."""
+        forms = {f["from"]: f for f in self.entries["items"].get(item, {}).get("mega_forms") or []}
+        s = self.species_n[self.did("species", species)]
+        return forms.get(s["name"]) or forms.get(s["baseSpecies"])
 
     def loc(self, vocab: str, value) -> int:
         v = "" if value is None else value
@@ -163,17 +174,16 @@ def mons(ctx: Ctx, obs4: dict, out: dict, tok: Tokens, meta: dict) -> None:
         own = k < 6
         cat, num = out["mon_cat"][k], out["mon_num"][k]
         if own:
-            known = {"species": True, "item": True, "ability": True}
+            item, item_p, ability, ability_p, guesses = m.get("item"), 1.0, m.get("ability"), 1.0, []
             rev = m.get("revealed") or {}
         else:
-            known = opp_known(obs4, m)
+            d = details(obs4, m)
+            item, item_p, ability, ability_p, guesses = d.item, d.item_p, d.ability, d.ability_p, d.guesses
             rev = revealed_opp[k - 6] if k - 6 < len(revealed_opp) else None
             if rev is None:
                 raise EncodeError(f"no revealed-so-far record for {m.get('name')}")
         # names and their description rows
         cat[mc["species"]] = ctx.did("species", m["species"])
-        item = m.get("item") if known["item"] else None
-        ability = m.get("ability") if known["ability"] else None
         cat[mc["item"]] = ctx.did("items", item)
         cat[mc["item_vec"]] = ctx.desc("items", item)
         cat[mc["ability"]] = ctx.did("abilities", ability)
@@ -185,8 +195,11 @@ def mons(ctx: Ctx, obs4: dict, out: dict, tok: Tokens, meta: dict) -> None:
         pos = m.get("position")
         cat[mc["active_pos"]] = ctx.loc("active_pos", "" if pos is None else "ab"[pos])
         cat[mc["side"]] = ctx.loc("side", "own" if own else "opp")
-        mf = m.get("megaForm")
-        if not known["item"]:
+        stone, mf = bool(m.get("megaStone")), m.get("megaForm")
+        if not own and m.get("item") is None and item_p > 0:  # a guess: the observer gave no Mega form for it
+            stone = ctx.is_stone(item)
+            mf = ctx.mega_form(item, m["species"]) if stone and not m.get("isMega") else None
+        if not item_p > 0:
             for c in ("mega_species", "mega_ability"):
                 cat[mc[c]] = 1
             cat[mc["mega_type1"]] = cat[mc["mega_type2"]] = 1
@@ -218,13 +231,12 @@ def mons(ctx: Ctx, obs4: dict, out: dict, tok: Tokens, meta: dict) -> None:
                 if s in stats:
                     num[mn[f"own_stat_{s}"]] = min(1.0, stats[s] / STAT_SCALE)
         num[mn["species_known"]] = 1.0
-        num[mn["item_known"]] = float(known["item"])
-        num[mn["ability_known"]] = float(known["ability"])
+        num[mn["item_known"]] = item_p
+        num[mn["ability_known"]] = ability_p
         num[mn["item_revealed"]] = float(bool(rev.get("item")))
         num[mn["ability_revealed"]] = float(bool(rev.get("ability")))
         num[mn["is_mega"]] = float(bool(m.get("isMega")))
-        if known["item"]:
-            stone = bool(m.get("megaStone"))
+        if item_p > 0:
             num[mn["mega_stone"]] = float(stone)
             if own:
                 can = bool(m.get("canMega"))
@@ -242,12 +254,14 @@ def mons(ctx: Ctx, obs4: dict, out: dict, tok: Tokens, meta: dict) -> None:
         mlist = list(m.get("moves") or [])
         if len(mlist) > S.N_MOVES:
             raise EncodeError(f"{m.get('name')} has {len(mlist)} moves")
-        slots = [(mv["id"], mv) for mv in mlist]
+        slots = [(mv["id"], mv, 1.0) for mv in mlist] + [(mid, None, p) for mid, p in guesses]
+        if len(slots) > S.N_MOVES:
+            raise EncodeError(f"{m.get('name')} has {len(mlist)} shown and {len(guesses)} guessed moves")
         if not own and closed:
-            slots += [(None, None)] * (S.N_MOVES - len(slots))
+            slots += [(None, None, 0.0)] * (S.N_MOVES - len(slots))
         rmoves = (rev.get("moves") or {}) if rev else {}
         unknown_n = 0
-        for j, (mid, mv) in enumerate(slots):
+        for j, (mid, mv, p) in enumerate(slots):
             out["move_mask"][k, j] = True
             c, x = out["move_cat"][k, j], out["move_num"][k, j]
             if mid is None:
@@ -292,7 +306,7 @@ def mons(ctx: Ctx, obs4: dict, out: dict, tok: Tokens, meta: dict) -> None:
                 x[vn["pp_frac"]] = max(0.0, min(1.0, pp / maxpp)) if (pp is not None and maxpp) else 1.0
                 x[vn["disabled"]] = float(bool(mv.get("disabled")))
             x[vn["revealed"]] = float(bool(rmoves.get(mid)))
-            x[vn["move_known"]] = 1.0
+            x[vn["move_known"]] = p
 
 
 def field(ctx: Ctx, obs4: dict, out: dict) -> None:

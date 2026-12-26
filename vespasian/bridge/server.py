@@ -21,12 +21,15 @@ Mode "match" (Phase 2) lets Python choose every game and answer decisions in bat
         answered or counted now and is offered again on the next pass, before the frames that arrive meanwhile
         (self.held counts these; a frame whose worker is gone or whose game has ended is dropped)
     scheduler.next_game(worker) -> game spec or None; spec {g, seed, teams: {p1, p2} (packed), players:
-        {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?}; each worker
+        {p1, p2} each 'py' | 'random' | 'maxdamage', botSeeds: {p1, p2}, shuffle, record?, inputs?}; each worker
         keeps up to G games in flight; None means "nothing to start now" (asked again on the next pass)
     scheduler.on_begin(msg), scheduler.on_end(msg): the worker's begin and end frames; when a worker
         dies, on_end gets {t:'end', g, reason:'crash', result: None, trace: [], worker_died: True} for each
         of its unfinished games
     srv.run_until(predicate, timeout_s): predicate() (or predicate(srv)); raises TimeoutError in match mode
+Look-ahead (docs/think-ahead-plan.md 4.5; only in games whose spec names `la`): the workers' `la_eval` and `la_done` frames
+go to batch_policy like decide frames, and an answer may also be a frame (a dict, sent to that worker) or a tuple of
+indices and frames (() = nothing to send). vespasian/lookahead/driver.py makes these answers.
 Decide frames carry rq, obs, opts, actions and request; end frames carry reason, result and trace
 (engine/src/worker.js). Play and echo modes are unchanged.
 
@@ -58,6 +61,13 @@ frame then carries steps (engine steps the worker process made during that game)
 (engine/src/stepcount.js). In match mode with the encoder every decide head also carries tk, the deciding player's 12
 token keys (vespasian/model5/opp.py).
 
+MD V2 (docs/v2-plan.md 2.7): `profiles={name: {"buckets", "sets", "closed"}}` (match mode with `encoder` and `facts`; the
+values of vespasian.models.profile() are accepted as they are) gives the workers the input profiles of the models that
+play, and a game spec's optional `inputs` = {"p1": name, "p2": name} the profile of each player; `default_profile` is for
+a player without one. A profile's facts use its own spread odds; in a closed game "believed" makes that player's inputs
+from the view lines alone with the likeliest hidden sets filled in, and "neutral" is as without profiles
+(engine/src/profiles.js). Every worker's stats frame then has closed: {decisions, ns, narrowingErrors}. A wrong
+option raises ValueError here, a spec with a wrong name when it is scheduled.
 `event_shortcut="on" | "off" | "check"` (play and match modes) is passed to every worker as eventShortcut: whether
 Showdown finds an event's handlers through engine/src/eventshortcut.js (the same handlers either way; docs/decisions.md,
 "Showdown event lookup speed work"). Without it: the environment variable VESPASIAN_EVENT_SHORTCUT, else
@@ -73,6 +83,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 import selectors
 import signal
 import socket
@@ -162,7 +173,8 @@ class BridgeServer:
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
                  facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
-                 count_steps: bool = False, event_shortcut: str | None = None) -> None:
+                 count_steps: bool = False, profiles: dict | None = None, default_profile: str | None = None,
+                 event_shortcut: str | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -209,6 +221,10 @@ class BridgeServer:
         self.count_steps = bool(count_steps)  # Phase 5 (5.12b/c): end frames carry steps, copies and record
         if self.count_steps and (mode != "match" or games_per_worker != 1):
             raise ValueError("count_steps counts one game at a time: it needs mode 'match' and games_per_worker=1")
+        self.profiles = check_profiles(profiles, default_profile)  # MD V2: the players' input profiles
+        self.default_profile = default_profile
+        if self.profiles and not (mode == "match" and self.encoder and self.facts):
+            raise ValueError("profiles need mode 'match', the encoder option and the facts option")
         self.event_shortcut = event_shortcut or os.environ.get("VESPASIAN_EVENT_SHORTCUT") or EVENT_SHORTCUT
         if self.event_shortcut not in EVENT_SHORTCUT_MODES:
             raise ValueError(f"the event shortcut must be one of {EVENT_SHORTCUT_MODES}, got {self.event_shortcut!r}")
@@ -274,6 +290,9 @@ class BridgeServer:
                                "echo": bool(self.encoder.get("echo", False))}
         if self.count_steps:
             wcfg["countSteps"] = True
+        if self.profiles:
+            wcfg["profiles"] = self.profiles
+            wcfg["defaultProfile"] = self.default_profile
         if self.mode != "echo":
             wcfg["eventShortcut"] = self.event_shortcut
         stderr = None
@@ -406,6 +425,11 @@ class BridgeServer:
         for (conn, m), a in zip(batch, idx):
             if a is None or conn.closed:
                 continue
+            if isinstance(a, (dict, tuple)):  # a look-ahead's frames, with the index if it is there
+                a, frames = _split_answer(a)
+                conn.out += b"".join(map(encode, frames))
+                if a is None:
+                    continue
             conn.out += encode({"t": "act", "w": m["w"], "g": m["g"], "s": m["s"], "q": m["q"], "a": int(a)})
             self.c["replies"] += 1
             if conn.slot is not None and conn.slot.first_reply_at is None:
@@ -422,9 +446,23 @@ class BridgeServer:
                 spec = self.scheduler.next_game(slot.index)
                 if spec is None:
                     break
+                self._check_inputs(spec)
                 g = str(spec["g"])
                 slot.issued.add(g)
                 self._send(conn, {"t": "game", **spec})
+
+    def _check_inputs(self, spec: dict) -> None:
+        inputs = spec.get("inputs") or {}
+        if inputs and not self.profiles:
+            raise ValueError(f"game {spec['g']} names inputs, but the server has no profiles")
+        if not self.profiles:
+            return
+        for side, player in spec["players"].items():
+            name = inputs.get(side) or self.default_profile or (next(iter(self.profiles)) if len(self.profiles) == 1 else None)
+            if name is None and player == "py":
+                raise ValueError(f"game {spec['g']} names no profile for {side}, and there is no default")
+            if name is not None and name not in self.profiles:
+                raise ValueError(f"game {spec['g']}: no profile {name!r} for {side} (there are {sorted(self.profiles)})")
 
     def _accept(self) -> None:
         while True:
@@ -577,9 +615,15 @@ class BridgeServer:
                 slot.games_finished += 1
             if self.mode == "match":
                 slot.issued.discard(str(m["g"]))
+                # advice that came in the same read as the end belongs to the game: hand it over first (no answer is due)
+                advice = [d for c, d in self._decides if c is conn and d["g"] == m["g"] and d.get("t") == "la_done"]
+                if advice:
+                    self.batch_policy(advice)
                 # a frame of this game that is still held has no game to answer
                 self._decides = [(c, d) for c, d in self._decides if c is not conn or d["g"] != m["g"]]
                 self.scheduler.on_end(m)
+        elif t in ("la_eval", "la_done") and self.mode == "match":
+            self._decides.append((conn, m))
         elif t == "stats":
             slot.last_stats = m
         elif t == "ready":
@@ -638,6 +682,37 @@ class BridgeServer:
         pid = slot.pid
         os.kill(pid, signal.SIGKILL)
         return pid
+
+
+def _split_answer(a) -> tuple:
+    """(the index or None, the frames) of an answer that is a frame or a tuple of frames and at most one index."""
+    parts = (a,) if isinstance(a, dict) else a
+    index = [x for x in parts if not isinstance(x, dict)]
+    return (index[0] if index else None), [x for x in parts if isinstance(x, dict)]
+
+
+def check_profiles(profiles: dict | None, default: str | None) -> dict | None:
+    """The workers' profiles option: a copy, or ValueError naming the first thing wrong with it."""
+    if not profiles:
+        if default is not None:
+            raise ValueError(f"default_profile {default!r} without profiles")
+        return None
+    keys = {"buckets", "sets", "closed", "buckets_sha256", "sets_sha256", "name"}
+    for name, p in profiles.items():
+        if not re.fullmatch(r"[\w.-]+", str(name), re.ASCII):
+            raise ValueError(f"bad profile name {name!r}")
+        if set(p) - keys:
+            raise ValueError(f"profile {name}: unknown {sorted(set(p) - keys)}")
+        if p.get("closed") not in ("neutral", "believed"):
+            raise ValueError(f"profile {name}: closed must be 'neutral' or 'believed', got {p.get('closed')!r}")
+        for key, needed in (("buckets", True), ("sets", p["closed"] == "believed")):
+            if needed and not p.get(key):
+                raise ValueError(f"profile {name}: no {key} file")
+            if p.get(key) and not (ROOT / p[key]).is_file():
+                raise ValueError(f"profile {name}: no such {key} file: {p[key]}")
+    if default is not None and default not in profiles:
+        raise ValueError(f"default_profile {default!r} is not one of {sorted(profiles)}")
+    return {name: dict(p) for name, p in profiles.items()}
 
 
 def _call_with_server(cond):

@@ -656,13 +656,9 @@ def judge_6_8_extended(j68: dict, extension: dict | None) -> dict:
 
 
 def version_files(run_dir) -> list:
-    out = []
-    for p in (Path(run_dir) / "versions").glob("V*.pt"):
-        try:
-            out.append(int(p.stem[1:]))
-        except ValueError:
-            continue
-    return sorted(out)
+    from vespasian.league import names
+
+    return sorted(names.of_run(run_dir).files(run_dir))
 
 
 def loss_gaps(run_dir) -> list:

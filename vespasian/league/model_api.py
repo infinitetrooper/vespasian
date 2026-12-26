@@ -6,7 +6,7 @@ Until the integration step this module was a stand-in backed by Phase 2's thin m
 `verify phase-6` call still refuses that kind.
 
     KIND = "full5"
-    standard_config()      the model's DEFAULT_ARCH (width 224, 4 layers: 5,014,343 parameters, about 5M [B6])
+    standard_config()      the model's DEFAULT_ARCH (width 224, 4 layers: 5,014,791 parameters, about 5M [B6])
     tiny_config()          the smallest shape the model allows (width 32 = one attention head, 1 layer; 238,823
                            parameters): fast tests and development runs
     golden_config()        tiny_config() without the opponent-prediction head ("predict": False). The head never plays
@@ -18,6 +18,8 @@ Until the integration step this module was a stand-in backed by Phase 2's thin m
     config_of(model)       the configuration it was built from (JSON-able; includes "kind")
     forward(model, positions) -> (logits Float[B, N] with -inf where illegal, value Float[B])   (positions: a Batch5;
                            no gradient tape is switched off here: callers that only play wrap it in torch.no_grad())
+    predict(model, encoder, positions, opp, keys) -> pred_logits Float[B, P]    the prediction head over the opponent's
+                           options (the look-ahead's opp_model "predict"), without a gradient
     fixed_positions(n, seed) -> Batch5     n fixed, distinct real positions (each with more than one legal option)
     fixed_arrays(n, seed) -> [arrays]      the same positions before collation (decoded wire blocks with .n, .kind)
     weights_sha256(model_or_state) -> hex  over every tensor's name, dtype, shape and bytes
@@ -34,7 +36,8 @@ option by a seeded draw (random.Random(seed).sample), in the drawn order.
 
 The schema version names Phase 4's input layout: "phase4-schema<SCHEMA_VERSION>:<first 12 hex digits of the schema's
 sha256>:wire<WIRE_VERSION>", so a change to the encoder's schema or wire format makes every stored version refuse to
-load. The description-table checksum is the sha256 of data/desc-vectors.sha256 (it lists the checksums of both
+load, except the stamps in encoder.schema.OPEN_COMPATIBLE, whose models play open sheets only (model.open_only, set by
+versions.load_version; False on every model built here). The description-table checksum is the sha256 of data/desc-vectors.sha256 (it lists the checksums of both
 desc-vectors.npy and desc-vectors.json); the dictionary's is the committed checksum in data/dictionary.json.sha256.
 """
 from __future__ import annotations
@@ -99,6 +102,7 @@ def build(config: dict, seed: int):
         if cfg.get("predict") is False:
             m = m.drop_prediction_head()
     m._league_config = cfg
+    m.open_only = False
     m.eval()
     return m
 
@@ -127,6 +131,13 @@ def to_device(positions, device):
 def forward(model, positions):
     out = model(to_device(positions, _device_of(model)), predict=False)
     return out.logits, out.value
+
+
+def predict(model, encoder, positions, opp, keys):
+    batch = encoder.collate(positions, opp=opp)
+    batch["_keys"] = keys
+    with torch.no_grad():
+        return model(to_device(batch, _device_of(model)), predict=True).pred_logits
 
 
 @functools.lru_cache(maxsize=1)
@@ -183,8 +194,12 @@ def play_encoder():
 
 
 def facts_option() -> dict:
-    """The workers' facts, as Phase 5's runs use them: production mode once Phase 3's manifest exists."""
-    return {"mode": "production" if (ROOT / "calc" / "manifest.json").exists() else "verify"}
+    """The workers' facts, as Phase 5's runs use them: production mode once Phase 3's manifest exists. For development
+    only, VESPASIAN_CALC_VERIFY=1 asks for verify mode, so a build that is not approved yet can be tried (docs/v2-plan.md,
+    1.12); ops/run.check_settings refuses a real run while the variable is set."""
+    from vespasian.calc import mode
+
+    return mode.facts_option(ROOT / "calc" / "manifest.json")
 
 
 def bridge_options(purpose: str = "evaluation") -> dict:

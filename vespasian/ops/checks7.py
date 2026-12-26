@@ -23,6 +23,7 @@ import sys
 import time
 from pathlib import Path
 
+from vespasian.league import names
 from vespasian.verify.thresholds7 import THRESHOLDS as T
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -208,7 +209,7 @@ def j_7_5a(out_dir, run_seed: int, record_pid=None) -> dict:
             # resumable: started again by hand it resumes from the checkpoint and plays on (the supervisor never
             # restarts an exit-3 run: 7.4a); nothing it had was deleted by the stop itself
             cases[kind]["resumed_and_went_on"] = len(after["checks"]) > stopped_at
-            cases[kind]["versions_kept"] = {f for f in before if f.startswith(("versions/", "alerts/", "metrics/"))} \
+            cases[kind]["versions_kept"] = {f for f in before if f.startswith(("iterations/", "alerts/", "metrics/"))} \
                 <= _files(rd)
             ok_more = cases[kind]["resumed_and_went_on"] and cases[kind]["versions_kept"]
         else:
@@ -320,7 +321,7 @@ def j_7_7a(out_dir, run_seed: int) -> dict:
     league = json.loads((rd / "league.json").read_text())
     best = league["best"]
     unselected = next(g for g in range(games) if not disk.keep_full_log(seed, g))
-    planted = ["checks/check-0003.pt", f"versions/V{best - 1}.pt.optim.pt", "gamelogs/gate/check-0001/game-0020.log",
+    planted = ["checks/check-0003.pt", f"iterations/I{best - 1}.pt.optim.pt", "gamelogs/gate/check-0001/game-0020.log",
                f"gamelogs/train/game-{unselected:09d}.log", "workers/empty.log"]
     for p in planted:
         (rd / p).parent.mkdir(parents=True, exist_ok=True)
@@ -328,7 +329,7 @@ def j_7_7a(out_dir, run_seed: int) -> dict:
     pr = disk.prune(rd)
     have = _files(rd)
     nv = len(league["records"])
-    keep = {f"versions/V{v}.pt" for v in range(nv)} | {f"versions/V{best}.pt.optim.pt"}
+    keep = {f"iterations/I{v}.pt" for v in range(nv)} | {f"iterations/I{best}.pt.optim.pt"}
     gate_logs = {f"gamelogs/gate/check-{c:04d}/game-{i:04d}.log" for c in range(1, n_checks + 1)
                  for i in range(T["7.7"]["gate_full_logs"])}
     train_logs = {f"gamelogs/train/game-{g:09d}.log" for g in range(games) if disk.keep_full_log(seed, g)}
@@ -380,7 +381,7 @@ def j_7_7bc(out_dir, run_seed: int) -> list:
         code2 = r.go()
         after = json.loads((rd / "league.json").read_text())
         vs = [x["version"] for x in after["records"]]
-        kept = {f for f in before if f.startswith(("versions/", "alerts/", "metrics/"))} <= _files(rd)
+        kept = {f for f in before if f.startswith(("iterations/", "alerts/", "metrics/"))} <= _files(rd)
         ok = (code == 3 and len(mine) == 1 and mine[0]["stop"] and paused and refused == 3 and same_files
               and not diffs and code2 == 0 and len(after["checks"]) == 8 and vs == list(range(len(vs))) and kept)
         rows.append(_row(cid, ok, {"exit": code, "alerts": len(mine), "paused_at_check": league["state"]["checks"],
@@ -508,7 +509,7 @@ def j_7_2_engine(out_dir, run_seed: int, *, formal: bool, updates: int, every_s:
     _record_run_pids(rd, record_pid)
     league = json.loads((rd / "league.json").read_text())
     vs = [x["version"] for x in league["records"]]
-    files = sorted(int(f.stem[1:]) for f in (rd / "versions").glob("V*.pt") if not f.name.endswith(".optim.pt"))
+    files = sorted(names.of_run(rd).files(rd))
     steps = [x["step"] for x in monitor.read_series(rd, "losses")]
     return {"killed_at_updates": hb.get("updates"), "resumed_from_seq": meta["seq"],
             "resumed_at_updates": resumed_updates, "learning_rate": rate, "shuffle_generator": shuffle,
@@ -653,7 +654,7 @@ def j_7_8(out_dir, run_seed: int, *, formal: bool, run_s: float, k: int, record_
     d = status.status(rd)
     text = status.render(d)
     lines = text.splitlines()
-    labels = {"version": "Best version", "rating": "rating:", "last_gate": "Last gate", "plateau_count": "Plateau",
+    labels = {"version": f"Best {d['names']}", "rating": "rating:", "last_gate": "Last gate", "plateau_count": "Plateau",
               "learning_rate": "Learning rate", "rollbacks": "rollbacks", "throughput": "Throughput",
               "weekly_report": "Weekly report", "alerts": "Alerts"}
     updates = max([int((d.get("heartbeat") or {}).get("updates") or 0),

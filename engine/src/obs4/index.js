@@ -9,6 +9,8 @@
 //   const ob = new Observer4(side, {rules: 'open' | 'closed'});
 //   ob.update(viewLines)               the player's new view lines, in order
 //   ob.observe(request, {facts}) -> obs4
+//   ob.snapshot() -> plain JSON        the observer's whole state, sharing nothing with it
+//   Observer4.restore(snapshot) -> ob  an observer that goes on exactly as the one the snapshot was taken of
 //   options4(legal) -> opts            the structured legal list (engine/src/opts.js's form) with each option's choice
 //                                      string added as `choice`
 //
@@ -27,7 +29,9 @@
 //   Nothing about its spread (no nature, Stat Points, IVs, exact stats or max HP) [B2, C11].
 //   Closed sheets: an item, ability or move not yet revealed is not in obs4 at all: item / ability null, moves only
 //   the revealed ones, and everything computed from the item (megaStone, megaForm) null until the item is revealed.
-// species: the current species' ID as the dictionary has it (a cosmetic form is its base species).
+// species: the current species' ID as the dictionary has it (a cosmetic form is its base species), with its types and base
+//   stats: the form it is in now (Aegislash-Blade, Morpeko-Hangry, ...). A Pokémon that used Transform stays its own species.
+//   stats: the request's, which are the current form's own, never those copied or swapped from another Pokémon.
 // key: base species id (unique within a team, Species Clause); name: the species as the sheet writes it (the
 //   encoder's token names); sheet: the index in that side's open sheet (the fact calculator's 'p1:3' names).
 // field: {weather, terrain, pseudo: [ids], conditions: {own: {id: layers}, opp: {id: layers}}}
@@ -73,6 +77,92 @@ function volatilesOf(m) {
 	return out;
 }
 
+// ---------------------------------------------------------------- an observer's state as plain JSON
+// The state is a graph: the tracker, the revealed record and the history share Pokémon, sheet entries and actions. It is
+// written as it stands, whatever fields it has: {$c: class, ...fields}, {$m: [[key, value], ...]} (Map), {$s: [...]}
+// (Set), {$u: 1} (undefined), and an object met twice as {$d: number, $v: its form} the first time and {$r: number}
+// after. Anything else that is not plain data (a function, a battle object, a number JSON cannot hold) is refused.
+// classes {name: class}: which ones may be in it (the look-ahead writes a ProtocolState the same way).
+const stateClasses = () => ({Observer4, Tracker, Revealed, History, DirectHits});
+
+function encodeState(root, classes = stateClasses()) {
+	const names = new Map(Object.entries(classes).map(([n, c]) => [c.prototype, n]));
+	const seen = new Map(); // object -> met more than once
+	const count = x => {
+		if (x === null || typeof x !== 'object') return;
+		if (seen.has(x)) {
+			seen.set(x, true);
+			return;
+		}
+		seen.set(x, false);
+		if (x instanceof Map) for (const [k, v] of x) { count(k); count(v); }
+		else if (x instanceof Set) for (const v of x) count(v);
+		else for (const v of Object.values(x)) count(v);
+	};
+	count(root);
+	const ids = new Map();
+	const form = x => {
+		if (Array.isArray(x)) return x.map(enc);
+		if (x instanceof Map) return {$m: [...x].map(([k, v]) => [enc(k), enc(v)])};
+		if (x instanceof Set) return {$s: [...x].map(enc)};
+		const proto = Object.getPrototypeOf(x);
+		const out = {};
+		if (names.has(proto)) out.$c = names.get(proto);
+		else if (proto !== Object.prototype && proto !== null) throw new Error(`observer state: a ${x.constructor && x.constructor.name} cannot be written`);
+		for (const k of Object.keys(x)) {
+			if (k[0] === '$') throw new Error(`observer state: field ${k} cannot be written`);
+			out[k] = enc(x[k]);
+		}
+		return out;
+	};
+	const enc = x => {
+		if (x === undefined) return {$u: 1};
+		if (x === null || typeof x === 'string' || typeof x === 'boolean') return x;
+		if (typeof x === 'number') {
+			if (!Number.isFinite(x) || Object.is(x, -0)) throw new Error(`observer state: the number ${Object.is(x, -0) ? '-0' : x} cannot be written`);
+			return x;
+		}
+		if (typeof x !== 'object') throw new Error(`observer state: a ${typeof x} cannot be written`);
+		if (!seen.get(x)) return form(x);
+		if (ids.has(x)) return {$r: ids.get(x)};
+		const $d = ids.size;
+		ids.set(x, $d);
+		return {$d, $v: form(x)};
+	};
+	return enc(root);
+}
+
+function decodeState(data, classes = stateClasses()) {
+	const made = [];
+	const dec = (x, d = -1) => {
+		if (x === null || typeof x !== 'object') return x;
+		const keep = o => { if (d >= 0) made[d] = o; return o; }; // before its contents: they can refer back to it
+		if (Array.isArray(x)) {
+			const out = keep([]);
+			for (const v of x) out.push(dec(v));
+			return out;
+		}
+		if ('$u' in x) return undefined;
+		if ('$r' in x) return made[x.$r];
+		if ('$d' in x) return dec(x.$v, x.$d);
+		if ('$m' in x) {
+			const out = keep(new Map());
+			for (const [k, v] of x.$m) out.set(dec(k), dec(v));
+			return out;
+		}
+		if ('$s' in x) {
+			const out = keep(new Set());
+			for (const v of x.$s) out.add(dec(v));
+			return out;
+		}
+		if ('$c' in x && !Object.hasOwn(classes, x.$c)) throw new Error(`observer state: unknown class ${x.$c}`);
+		const out = keep('$c' in x ? Object.create(classes[x.$c].prototype) : {});
+		for (const k of Object.keys(x)) if (k !== '$c') out[k] = dec(x[k]);
+		return out;
+	};
+	return dec(data);
+}
+
 class Observer4 {
 	/** @param {'p1'|'p2'} side  @param {{rules?: 'open'|'closed'}} opts */
 	constructor(side, {rules = 'open'} = {}) {
@@ -81,7 +171,7 @@ class Observer4 {
 		this.side = side;
 		this.foe = side === 'p1' ? 'p2' : 'p1';
 		this.rules = rules;
-		this.t = new Tracker(side);
+		this.t = new Tracker(side, {open: rules === 'open'});
 		this.rev = new Revealed(this.t, {closed: rules === 'closed'});
 		this.history = new History(side, {rules});
 		this.teamSize = {p1: null, p2: null};
@@ -94,6 +184,16 @@ class Observer4 {
 		this.direct = new DirectHits();
 		this.disguised = this.shadows[this.foe];
 		this.faintedAs = new Map(); // 'p2:<name>' -> the one of two such Pokémon that fainted while the other stands
+	}
+
+	snapshot() {
+		return encodeState(this);
+	}
+
+	static restore(snapshot) {
+		const ob = decodeState(snapshot);
+		if (!(ob instanceof Observer4)) throw new Error('Observer4.restore: not an observer\'s snapshot');
+		return ob;
 	}
 
 	update(lines) {
@@ -259,6 +359,15 @@ class Observer4 {
 			const L = this.layers[id.side];
 			if (cmd === '-sideend') delete L[eff];
 			else L[eff] = LAYERED.has(eff) ? (L[eff] || 0) + 1 : 1;
+		} else if (cmd === '-swapsideconditions') { // Court Change: which conditions stand where is the Tracker's
+			const {p1, p2} = this.layers;
+			for (const c of LAYERED) {
+				const [x, y] = [p1[c], p2[c]];
+				delete p1[c];
+				delete p2[c];
+				if (y) p1[c] = y;
+				if (x) p2[c] = x;
+			}
 		}
 	}
 
@@ -364,6 +473,9 @@ class Observer4 {
 			// by slot on the field: an Illusion user's lines name the Pokémon it is shown as
 			const slotMon = onField ? this.shadows[this.side][i] || this.t.sides[this.side].active[i] : null;
 			const tm = slotMon && !fainted ? slotMon : this.t.sides[this.side].mons.get(name);
+			// the form it is in now: the request names a form only when the change lasts (Mega Evolution, not Stance Change)
+			const inForm = onField && !fainted && tm && speciesInfo(tm.species).key === sp.key;
+			const form = inForm ? speciesInfo(tm.species) : sp;
 			const itemId = toID(p.item);
 			const act = !preview && p.active && i < active.length ? active[i] : null;
 			let known = this.pp.get(p.ident);
@@ -385,9 +497,9 @@ class Observer4 {
 				key: sp.key,
 				name: set ? set.species : speciesName,
 				sheet: k,
-				species: dictSpecies(sp, speciesName),
-				types: tm && tm.types ? tm.types.slice() : sp.types.slice(),
-				baseStats: {...sp.baseStats},
+				species: dictSpecies(form, inForm ? tm.species : speciesName),
+				types: tm && tm.types ? tm.types.slice() : form.types.slice(),
+				baseStats: {...form.baseStats},
 				hp: fainted ? 0 : cond.now,
 				maxhp,
 				hpFrac: fainted || !cond.max ? 0 : cond.now / cond.max,
@@ -499,4 +611,4 @@ function options4(legal) {
 	return opts.map((o, i) => ({...o, choice: legal.actions[i].choice}));
 }
 
-module.exports = {Observer4, OBS4_VERSION, options4};
+module.exports = {Observer4, OBS4_VERSION, options4, encodeState, decodeState};

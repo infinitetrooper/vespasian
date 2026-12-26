@@ -3,16 +3,27 @@
 // narrowing (engine/src/calc/ingame.js InGameNarrowing) makes for one player, made from the lines that player is
 // shown instead of from the Battle object, and fed into the same, unchanged Narrowing (engine/src/calc/narrow.js).
 //
-//   const pn = new ProtocolNarrowing({viewer, state (a ProtocolState), calc, factPath, table?})
+//   const pn = new ProtocolNarrowing({viewer, state (a ProtocolState), calc, factPath, table?, beliefs?})
 //   pn.narrowing        the player's Narrowing (pass to the facts as opts.narrowing)
 //   pn.chose(slot, moveId)  the bot's own queued move for a slot this turn (its own choice; needed only when its
 //                       Pokémon cannot move, when the move is not shown)
+//   pn.reset(k)         the opponent's sheet entry k has every bucket again
 //   pn.flush()          the action being read has ended (call when a request comes)
 //   pn.stats            {...Narrowing stats, errors, lastError, ordersUnknown}
 //
+// beliefs (engine/src/belief/index.js Beliefs; docs/v2-plan.md 1.8): closed sheets with believed sets. An observation is
+// then made with what is believed when it is made, not when the action began: a line of the action itself can name the item
+// or ability that decided the damage. When the believed item or ability of a Pokémon changes, its buckets go back to the
+// prior: what they rest on was worked out with the wrong one. (A changed guess of its moves alone does not reset them:
+// an observation is of a move that was seen.)
+//
+// No observation is made of a transformed Pokémon, with open or closed sheets (_copied). With beliefs, none of one whose stats
+// Speed Swap, Power Split, Guard Split or Power Trick changed either: they are not those of its spread. (With open sheets it is
+// still made, as in training: V1's narrowing stays as V1 learned with it.)
+//
 // factPath is the fact path's own modules, passed in by the caller so that the bot's require graph holds no part of
-// the Battle-reading training path (engine/test/bot_pipeline.test.js): {Narrowing, CalcSpeedSource, pack, odds}
-// (engine/src/calc/narrow.js, speedsource.js, pack.js, odds.js).
+// the Battle-reading training path (engine/test/bot_pipeline.test.js): {Narrowing, pack, odds}
+// (engine/src/calc/narrow.js, pack.js, odds.js).
 //
 // The observations, as InGameNarrowing makes them (its header has the rules), for the viewer only:
 //   - at the start of each move action: the viewer's input then (ProtocolState.onMoveAction gives it, read before
@@ -30,6 +41,7 @@
 // An error is counted and the observation skipped, as in InGameNarrowing (it never stops the game).
 
 const {Dex} = require('pokemon-showdown/dist/sim/dex');
+const {believeInput} = require('../belief');
 
 const DEX = Dex.mod('champions');
 const SLOTS = 'abcdef';
@@ -71,27 +83,35 @@ function parseAction(lines) {
 	return out;
 }
 
-/** What a Pokémon's action priority depends on besides its move, read at one moment. */
-function priorityContext(state, slot) {
+/**
+ * What a Pokémon's action priority depends on besides its move, read at one moment. A hidden ability or item (null) is
+ * the one `belief` gives; `.given(belief)` is the same moment with another belief.
+ */
+function priorityContext(state, slot, belief = null) {
 	const sd = state.sides[slot.slice(0, 2)];
 	const k = sd.active[SLOTS.indexOf(slot[2])];
 	const m = k === null || k === undefined ? null : sd.mons.get(k);
 	if (!m) return null;
-	const own = sd.own;
-	const suppressed = m.volatiles.has('gastroacid');
-	const ability = suppressed ? '' : m.ability;
-	const item = state._ignoresItem(m) ? '' : m.item;
-	const hpFull = own ? m.hp === m.maxhp && m.hp > 0 : m.pct === 100;
-	const types = m.volatiles.has('roost') ? m.types.filter(t => t !== 'Flying') : m.types;
-	const pseudo = state.field.pseudo;
+	const {ability, item} = state.hidden && !sd.own ? state.now(k) : m; // (null: hidden)
+	const at = {k, ability, item, suppressed: m.volatiles.has('gastroacid'),
+		noItem: m.volatiles.has('embargo') || state.field.pseudo.has('magicroom'),
+		hpFull: sd.own ? m.hp === m.maxhp && m.hp > 0 : m.pct === 100,
+		types: m.volatiles.has('roost') ? m.types.filter(t => t !== 'Flying') : m.types,
+		down: state.field.pseudo.has('gravity') || m.volatiles.has('ingrain') || m.volatiles.has('smackdown'),
+		up: m.volatiles.has('magnetrise') || m.volatiles.has('telekinesis'), terrain: state.field.terrain};
+	return contextOf(at, belief);
+}
+
+function contextOf(at, belief) {
+	const has = at.ability === null && belief ? belief.ability : at.ability;
+	const held = at.item === null && belief ? belief.item : at.item;
+	const ability = at.suppressed ? '' : has;
+	const item = has === 'klutz' || at.noItem ? '' : held;
 	let grounded = true;
-	if (pseudo.has('gravity') || item === 'ironball' || m.volatiles.has('ingrain') || m.volatiles.has('smackdown')) {
-		grounded = true;
-	} else if (types.includes('Flying') || ability === 'levitate' || item === 'airballoon' ||
-		m.volatiles.has('magnetrise') || m.volatiles.has('telekinesis')) {
+	if (!at.down && item !== 'ironball' && (at.types.includes('Flying') || ability === 'levitate' || item === 'airballoon' || at.up)) {
 		grounded = false;
 	}
-	return {k, ability, item, hpFull, grounded, terrain: state.field.terrain};
+	return {k: at.k, ability, item, hpFull: at.hpFull, grounded, terrain: at.terrain, given: b => contextOf(at, b)};
 }
 
 /**
@@ -114,10 +134,12 @@ function actionPriority(ctx, moveId, fraction = 0) {
 }
 
 class ProtocolNarrowing {
-	constructor({viewer, state, calc, factPath, table = null}) {
-		if (!factPath || !factPath.Narrowing || !factPath.CalcSpeedSource || !factPath.pack || !factPath.odds) {
-			throw new Error('ProtocolNarrowing: factPath must give Narrowing, CalcSpeedSource, pack and odds');
+	constructor({viewer, state, calc, factPath, table = null, beliefs = null}) {
+		if (!factPath || !factPath.Narrowing || !factPath.pack || !factPath.odds) {
+			throw new Error('ProtocolNarrowing: factPath must give Narrowing, pack and odds');
 		}
+		this.beliefs = beliefs;
+		if (beliefs) beliefs.onChange = k => this.reset(k);
 		this.viewer = viewer;
 		this.state = state;
 		this.calc = calc;
@@ -125,7 +147,6 @@ class ProtocolNarrowing {
 		this.table = table || factPath.odds.loadTable();
 		factPath.odds.attach(calc, this.table);
 		this.narrowing = new factPath.Narrowing({calc, viewer, table: this.table});
-		this.speedSource = new factPath.CalcSpeedSource(calc);
 		this.pend = null;
 		this.pendingOrder = [];
 		this.turnLines = null; // the turn's lines from its first move action on (null before it)
@@ -144,6 +165,23 @@ class ProtocolNarrowing {
 
 	chose(slot, moveId) {
 		this.ownMoves.set(slot, toID(moveId));
+	}
+
+	reset(k) {
+		const s = this.narrowing.sets.get(k);
+		if (!s) return;
+		s.row = this.fp.odds.rowOf(this.state.sides[this.narrowing.opp].sheet[k].species, this.table);
+		s.remaining = s.row ? this.fp.odds.prior(this.table, s.row) : null;
+	}
+
+	/** The input at an action's start as it is known now, and its packed form: made when an observation first needs them. */
+	_known(pend) {
+		const version = this.beliefs ? (this.beliefs.now(), this.beliefs.version) : 0;
+		if (!pend.known || pend.known.version !== version) {
+			const input = this.beliefs ? believeInput(pend.input, this.viewer, this.beliefs.list) : pend.input;
+			pend.known = {version, input, packed: this.fp.pack.packState(input)};
+		}
+		return pend.known;
 	}
 
 	_guard(fn) {
@@ -183,7 +221,7 @@ class ProtocolNarrowing {
 			// second Pokémon is encored before it moves is seen only if its move did not change, which the bot knows
 			// for its own Pokémon (its choice) and not for the opponent's
 			const slot = /^(p[12][a-f]): /.exec(parts[2] || '');
-			if (slot) for (const o of this.pendingOrder) if (o.ySlot === slot[1] && o.seen === undefined) o.encored = true;
+			if (slot) for (const o of this.pendingOrder) if (o.yNow === slot[1] && o.seen === undefined) o.encored = true;
 			// the bot's own Pokémon encored before it moves: from now on its queued move is the encored one (its last
 			// move), as Champions' Encore changes the queued action (unless it holds a Mental Herb, which keeps the
 			// action and cures the Encore). Order pairs made before this keep the move queued when they were made, as
@@ -193,8 +231,24 @@ class ProtocolNarrowing {
 				if (m && m.lastMove && m.item !== 'mentalherb') this.ownMoves.set(slot[1], toID(m.lastMove));
 			}
 		}
+		if (cmd === 'swap') this._swapped(parts);
 		if (this.turnLines && cmd !== 'turn') this.turnLines.push(line);
 		if (cmd === 'upkeep') this._commitOrders();
+	}
+
+	/** Ally Switch: what was kept for each of the two slots goes with its Pokémon. */
+	_swapped(parts) {
+		const slot = /^(p[12])([ab]): /.exec(parts[2] || '');
+		if (!slot || SLOTS[Number(parts[3])] === slot[2]) return;
+		const a = slot[1] + 'a', b = slot[1] + 'b';
+		for (const kept of [this.ownMoves, this.fraction]) {
+			const x = kept.get(a), y = kept.get(b);
+			kept.delete(a);
+			kept.delete(b);
+			if (x !== undefined) kept.set(b, x);
+			if (y !== undefined) kept.set(a, y);
+		}
+		for (const o of this.pendingOrder) if (o.yNow === a || o.yNow === b) o.yNow = o.yNow === a ? b : a;
 	}
 
 	before(ev) {
@@ -203,10 +257,12 @@ class ProtocolNarrowing {
 		const st = this.state;
 		if (!this.turnLines) this.turnLines = [];
 		this.narrowing._rows(input);
-		const active = [];
+		const active = [], moved = [];
 		for (const s of ['p1', 'p2']) {
 			st.sides[s].active.forEach((k, pos) => {
-				if (k !== null && k !== undefined) active.push(s + SLOTS[pos]);
+				if (k === null || k === undefined) return;
+				active.push(s + SLOTS[pos]);
+				if (st.sides[s].mons.get(k).statsMoved) moved.push(s + SLOTS[pos]);
 			});
 		}
 		const parts = line.split('|');
@@ -214,7 +270,7 @@ class ProtocolNarrowing {
 		const aSide = slot.slice(0, 2);
 		const aMove = shownMove || (aSide === this.viewer ? this.ownMoves.get(slot) || null : null);
 		const aCtx = priorityContext(st, slot);
-		const pend = {slot, k: ev.k, input, active, lines: [], aMove};
+		const pend = {slot, k: ev.k, input, active, moved, lines: [], aMove};
 		this.pend = pend;
 		// order: the other side's Pokémon still to move this turn
 		for (const ySlot of active) {
@@ -226,9 +282,9 @@ class ProtocolNarrowing {
 			const mSlot = hiddenFirst ? ySlot : slot;
 			const hiddenIndex = hiddenFirst ? ev.k : yCtx.k;
 			const aFraction = this.fraction.get(slot) || 0;
-			this.pendingOrder.push({ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
+			this.pendingOrder.push({ySlot, yNow: ySlot, yK: yCtx.k, yCtx, yFraction: this.fraction.get(ySlot) || 0, aMove, aSlot: slot,
 				yHint: ySlot.slice(0, 2) === this.viewer ? this.ownMoves.get(ySlot) || null : null,
-				aPrio: aMove ? actionPriority(aCtx, aMove, aFraction) : null, aCtx, aFraction, first: pend, hiddenFirst, input,
+				aPrio: aMove ? actionPriority(aCtx, aMove, aFraction) : null, aCtx, aFraction, first: pend, hiddenFirst,
 				hiddenIndex, hSlot, mSlot});
 		}
 	}
@@ -272,7 +328,7 @@ class ProtocolNarrowing {
 
 	_orders(pend, valid) {
 		for (const o of this.pendingOrder) {
-			if (o.ySlot !== pend.slot || o.yK !== pend.k || o.seen !== undefined) continue;
+			if (o.yNow !== pend.slot || o.yK !== pend.k || o.seen !== undefined) continue;
 			if (!valid) { o.seen = false; continue; }
 			if (o.aPrio === null) { // the first Pokémon's move was not shown
 				o.seen = false;
@@ -287,8 +343,8 @@ class ProtocolNarrowing {
 				this.ordersUnknown++;
 				continue;
 			}
-			const yPrio = actionPriority(o.yCtx, pend.move, o.yFraction);
-			o.seen = yPrio !== null && Math.abs(yPrio - o.aPrio) < 1e-9;
+			o.seen = true;
+			o.yMove = pend.move;
 			o.moves = {[o.aSlot]: o.aMove, [o.ySlot]: pend.move};
 		}
 	}
@@ -303,23 +359,41 @@ class ProtocolNarrowing {
 		});
 		if (excluded) return;
 		for (const o of pending) {
-			if (!o.seen) continue;
+			if (!o.seen || !this._samePriority(o)) continue;
 			this._guard(() => this._orderObservation(o));
 		}
 	}
 
+	/** Only the Speed decided who moved first: the two had the same priority, with hidden abilities and items as believed now. */
+	_samePriority(o) {
+		let {aPrio, yCtx} = o;
+		if (this.beliefs) {
+			const hidden = this.beliefs.now()[o.hiddenIndex];
+			if (o.hiddenFirst) aPrio = actionPriority(o.aCtx.given(hidden), o.aMove, o.aFraction);
+			else yCtx = yCtx.given(hidden);
+		}
+		const yPrio = actionPriority(yCtx, o.yMove, o.yFraction);
+		return aPrio !== null && yPrio !== null && Math.abs(yPrio - aPrio) < 1e-9;
+	}
+
+	/**
+	 * One of these slots holds a transformed Pokémon: it has the stats of the one it copied, not those of its own spread, and
+	 * a copy of an opponent has stats that the player is not shown. Such an observation would rule out true spreads, with open
+	 * and with closed sheets. The same goes for stats that a move changed (header: with beliefs only).
+	 */
+	_copied(pend, slots) {
+		return slots.some(slot => {
+			const m = this.fp.odds.slotMonOf(pend.input, slot);
+			return !!m && (m.transformed || (!!this.beliefs && pend.moved.includes(slot)));
+		});
+	}
+
 	_orderObservation(o) {
 		const n = this.narrowing;
-		if (!n.rowOf(o.hiddenIndex)) return;
-		const guess = stats => ({slot: o.hSlot, side: o.hSlot.slice(0, 2), index: o.hiddenIndex, stats});
-		const slots = [o.hSlot, o.mSlot];
-		const packed = this.fp.pack.packState(o.input);
-		const keys = stats => {
-			const k = this.speedSource.orderKeys(o.input, guess(stats), slots, null, o.moves, packed);
-			if (k.notComputed) return k;
-			return {hidden: k[o.hSlot].speed, mine: k[o.mSlot].speed};
-		};
-		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst, keys});
+		if (!n.rowOf(o.hiddenIndex) || this._copied(o.first, [o.hSlot, o.mSlot])) return;
+		const {input, packed} = this._known(o.first);
+		n.observeOrder({input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst,
+			order: {packed, hiddenSlot: o.hSlot, hiddenMove: o.moves[o.hSlot], mySlot: o.mSlot, myMove: o.moves[o.mSlot]}});
 	}
 
 	_hits(pend, act, valid) {
@@ -364,9 +438,9 @@ class ProtocolNarrowing {
 		const sd = this.state.sides[hiddenSlot.slice(0, 2)];
 		const k = sd.active[SLOTS.indexOf(hiddenSlot[2])];
 		if (k === null || k === undefined) return;
-		if (!this.narrowing.rowOf(k)) return;
-		this.narrowing.observeHit({input: pend.input, request: {attacker: pend.slot, target: tSlot, move: pend.move, hit: 1},
-			observation});
+		if (!this.narrowing.rowOf(k) || this._copied(pend, [pend.slot, tSlot])) return;
+		this.narrowing.observeHit({input: this._known(pend).input, observation, packed: () => this._known(pend).packed,
+			request: {attacker: pend.slot, target: tSlot, move: pend.move, hit: 1}});
 	}
 }
 

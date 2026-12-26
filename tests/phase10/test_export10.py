@@ -248,6 +248,9 @@ def test_other_files_are_refused(tmp_path):
 
 # ------------------------------------------------------------------------------------------------------ exporting
 def _league(tmp_path) -> Path:
+    """A run folder as ops/launch leaves it: its versions and the settings they were trained with."""
+    from tests.v2.test_benchmark import v2_settings
+    from vespasian import models as settings
     from vespasian.league import model_api, versions
 
     d = tmp_path / "league"
@@ -255,6 +258,7 @@ def _league(tmp_path) -> Path:
         model = model_api.build(model_api.tiny_config(), seed=SEED_MODEL_FILE + n)
         versions.save_version(d / "versions" / f"V{n}.pt", model, version=n, training_step=n)
     (d / "league.json").write_text(json.dumps({"best": 1}))
+    (d / "settings.json").write_text(settings.dumps(v2_settings()))
     return d
 
 
@@ -301,4 +305,4 @@ def test_a_stored_version_whose_weights_do_not_match_its_checksum_is_not_exporte
 def test_the_default_place_is_not_one_that_clean_up_wipes():
     from vespasian.league import export
 
-    assert export.default_out(4) == ROOT / ".cache" / "models" / "vespasian-V4.safetensors"
+    assert export.default_out("I4") == ROOT / ".cache" / "models" / "vespasian-I4.safetensors"

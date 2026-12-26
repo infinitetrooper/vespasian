@@ -8,10 +8,10 @@ import pytest
 
 from vespasian.teambuilder import universe as un
 from vespasian.teambuilder.evolve import Settings, search
-from vespasian.teambuilder.generate import accept_all, random_team
+from vespasian.teambuilder.generate import accept_all, gather, random_team
 from vespasian.teambuilder.judge import load_judge
 from vespasian.teambuilder.matchups import SyntheticMatchups
-from vespasian.teambuilder.mutate import SHARES, mutate
+from vespasian.teambuilder.mutate import SHARES, graft, mutate
 from vespasian.teambuilder.screen import Sizes, screen
 from vespasian.teambuilder.universe import SyntheticUniverse, Universe, rng_for
 
@@ -42,6 +42,25 @@ def test_random_teams_and_every_change_stay_clean():
         for i, t in enumerate(teams):
             child, _ = mutate(t, u, rng_for(2, op, i), teams, op=op)
             assert u.unwanted(child) == [], op
+
+
+def test_the_teams_a_niche_makes_stay_clean_too():
+    u, sets = made_up(), {}
+    for i in range(300):
+        for m in random_team(u, rng_for(3, "sets", i))["mons"]:
+            sets.setdefault(m["species"], []).append(m)
+    for i in range(300):
+        rng = rng_for(3, "niche", i)
+        mon = rng.choice(sets[rng.choice(sorted(sets))])
+        assert not u.unwanted(gather(mon, sets, u, rng))
+        assert not u.unwanted(graft(random_team(u, rng), mon, u, rng)[0])
+
+
+def test_v2_searches_every_legal_pokemon():
+    """The user's decision of 2026-12-26: V2 trains on all of them, also those V1's calculator can't work out."""
+    from vespasian import models
+    builder = models.load(models.ROOT / "models" / "md-v2.json")["builder"]
+    assert models.search_settings(builder).uncounted is True
 
 
 def test_at_most_two_mega_stones():

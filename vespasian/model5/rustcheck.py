@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from vespasian.calc import seeds as seedlib
+from vespasian.calc.mode import facts_option
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _facts(facts):
     if facts is not None:
         return facts
-    return {"mode": "production" if (ROOT / "calc" / "manifest.json").exists() else "verify"}
+    return facts_option(ROOT / "calc" / "manifest.json")
 
 
 def _server(cfg_seed, sched, policy, workers, games_per_worker, facts, encoder, **kw):

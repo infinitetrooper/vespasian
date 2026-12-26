@@ -93,8 +93,8 @@ def gate_full_log(game_index) -> bool:
 
 
 # ---- retention ------------------------------------------------------------------------------------------------
-_VERSION = re.compile(r"^versions/V(\d+)\.pt$")
-_VERSION_OPT = re.compile(r"^versions/V(\d+)\.pt\.optim\.pt$")
+_VERSION = re.compile(r"^(?:iterations/I|versions/V)(\d+)\.pt$")          # league/names.py
+_VERSION_OPT = re.compile(r"^(?:iterations/I|versions/V)(\d+)\.pt\.optim\.pt$")
 _CHECK = re.compile(r"^checks/check-(\d+)\.pt(\.optim\.pt)?$")
 _TRAIN_LOG = re.compile(r"^gamelogs/train/game-(\d+)\.log$")
 _GATE_LOG = re.compile(r"^gamelogs/gate/check-(\d+)/game-(\d+)\.log$")
@@ -109,7 +109,7 @@ def _read_json(p: Path):
 
 
 def _rel(run_dir: Path, p) -> str:
-    """A league record's path relative to the run folder. The loop writes str(run_dir / "versions" / ...), so with a
+    """A league record's path relative to the run folder. The loop writes str(run_dir / "iterations" / ...), so with a
     relative run folder the path is relative to the working folder it ran in (not to the run folder): try it as
     written, then resolved against the working folder; a path that is neither is taken as already run-relative."""
     p = Path(p)
