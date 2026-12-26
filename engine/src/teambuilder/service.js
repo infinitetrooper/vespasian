@@ -52,7 +52,7 @@ function toPlain(sets) {
 	const mons = sets.map(s => ({
 		species: DEX.species.get(s.species || s.name).id, item: DEX.items.get(s.item).id,
 		ability: DEX.abilities.get(s.ability).id, moves: s.moves.map(m => DEX.moves.get(m).id).sort(),
-		nature: DEX.natures.get(s.nature).id, sp: STATS.map(k => s.evs[k] || 0),
+		nature: DEX.natures.get(s.nature).id, sp: STATS.map(k => (s.evs && s.evs[k]) || 0),    // a packed set without points has no evs
 	}));
 	return {mons: mons.sort((a, b) => (a.species < b.species ? -1 : 1))};
 }

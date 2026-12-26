@@ -13,6 +13,7 @@
 //         pool: the source as given, source: the files and shares used, draws: the summed redraw counts, frozen}
 //     --settings: a model settings file (models/<name>.json), for the shares, the odds file and the sha256 of both
 //     files; without it the shares are pack.js's and the odds are buckets.json.gz beside the pack.
+//     --added: a JSON list of folders with teams that were added to the run (vespasian/league/teampool.py).
 //
 // Each distinct seed is built once; the order of the seeds does not matter (each team is a pure function of its seed).
 
@@ -42,6 +43,7 @@ function fromPack(args) {
 	if (args.pool !== undefined) throw new Error('--source and --pool cannot be used together');
 	if (args.source === true || args.settings === true) throw new Error('--source and --settings each need a value');
 	const source = packs.sourceFrom(args.source, args.settings);
+	packs.addTeams(source, args.added === undefined ? [] : JSON.parse(args.added));
 	const out = {teams: {}, sources: {}, meta: {}, pool: args.source, source: source.info,
 		draws: {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}}};
 	for (const seed of seedsOf(args.seeds)) {
@@ -59,7 +61,7 @@ const frozen = {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT};
 
 main(args => {
 	if (args.source !== undefined) return {...fromPack(args), frozen};
-	if (args.settings !== undefined) throw new Error('--settings only says how to draw from a --source');
+	if (args.settings !== undefined || args.added !== undefined) throw new Error('--settings and --added only say how to draw from a --source');
 	const pool = poolList(args.pool);
 	const teams = {};
 	const sources = {};

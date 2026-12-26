@@ -15,11 +15,13 @@
 //   teamFromPack(seed, source) -> {team, source: 'top' | 'mutant' | 'legal', seed, packId, split, tier,
 //       mons: [{species, pool, row, spread: 'own' | 'species' | 'unusual', spreadText, attack, itemFrom: null}],
 //       draws: {teams, spreadRedraws, teamRedraws, reasons}}
+//   addTeams(source, folders)       the teams that were added to the run too (added.js); an empty list takes them away
 //   metaOf(team) -> {section, split, tier, packId}
 //
 // The draw, whose order is part of the contract (another order would give every seed another team):
 //   rng = new Rng(seed); one float picks the section by its share (the held-out split has no mutants: their share goes
-//   to top); one float picks the team by weight; then for each Pokemon in sheet order one float picks the kind of its
+//   to top); one float picks the team by weight (where teams were added, which is top of the train split: one float before
+//   it picks the pack, each as often as it has teams); then for each Pokemon in sheet order one float picks the kind of its
 //   spread and one u32 seeds a generator of its own:
 //     own      the spread the pack's team has. A random legal team has no habit to keep, and its spreads are in no row of
 //              the odds: there this share draws a species spread too, so the odds stay the true prior of what is played
@@ -40,6 +42,8 @@ const {Rng} = require('../rng');
 const {parseSpread} = require('../spreads');
 const {validateTeam} = require('../teams');
 const spreads = require('./spreads');
+const {AddedTeams} = require('./added');
+const {indexAbove} = require('./weighted');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const PREFIX = 'pack:';
@@ -48,17 +52,6 @@ const {mix: MIX, spreads: SPREADS} = require('./shares.json'); // the one place 
 const MAX_TEAM_DRAWS = 1000;
 const MAX_SPREAD_DRAWS = 50;
 const SPREAD_PROBLEM = /Stat Point|[Nn]ature/;       // as index.js build() tells them
-
-/** The index of the first entry of the rising list `cum` that is above x (the last entry when rounding leaves none). */
-function indexAbove(cum, x) {
-	let lo = 0, hi = cum.length - 1;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		if (cum[mid] > x) hi = mid;
-		else lo = mid + 1;
-	}
-	return lo;
-}
 
 /** A weighted list: draw(rng) takes one float. Entries of weight 0 are never drawn. */
 class Weighted {
@@ -131,7 +124,7 @@ class PackSource {
 			return w;
 		};
 		const sections = (split, list) => new Weighted(
-			list.filter(([, share]) => share > 0).map(([section, share]) => ({share, teams: group(section, split)})), x => x.share);
+			list.filter(([, share]) => share > 0).map(([section, share]) => ({section, share, teams: group(section, split)})), x => x.share);
 		this.sections = {
 			train: sections('train', [['top', mix.top], ['mutant', mix.mutant], ['legal', mix.legal]]),
 			heldout: sections('heldout', [['top', mix.top + mix.mutant], ['legal', mix.legal]]),
@@ -150,11 +143,17 @@ class PackSource {
 			team.forms.forEach((id, k) => this.runs.get(this.rows.get(id)).push({team, k}));
 		}
 		this.rowSpreads = new Map();
+		this.added = null;
 	}
 
-	/** A team of the pack: one float for the section, one for the team. */
+	/** A team: one float for the section, one for the pack if teams were added to it, one for the team. */
 	pick(rng, split) {
-		return this.sections[split].draw(rng).teams.draw(rng);
+		const {section, teams} = this.sections[split].draw(rng);
+		if (this.added && split === 'train' && section === 'top') {
+			const from = this.added.draw(rng);
+			if (from) return from.draw(rng);
+		}
+		return teams.draw(rng);
 	}
 
 	/** A spread of the row: one float for the bucket, one for the member. */
@@ -190,6 +189,12 @@ function loadSource(spec, {mix = MIX, spreads: kinds = SPREADS, buckets = null} 
 	const key = JSON.stringify([file, bucketsFile, mix, kinds]);
 	if (!sources.has(key)) sources.set(key, new PackSource(file, bucketsFile, mix, kinds));
 	return sources.get(key);
+}
+
+function addTeams(source, folders) {
+	const own = source.sections.train.items.find(x => x.section === 'top');
+	source.added = own && folders.length ?
+		new Weighted([null, ...folders.map(f => new AddedTeams(f))], a => (a ? a.size : own.teams.items.length)) : null;
 }
 
 function sourceFrom(spec, settingsFile = null) {
@@ -263,4 +268,4 @@ function metaOf(t) {
 	return {section: t.source, split: t.split, tier: t.tier, packId: t.packId};
 }
 
-module.exports = {loadSource, sourceFrom, teamFromPack, metaOf, PREFIX, MIX, SPREADS};
+module.exports = {loadSource, sourceFrom, addTeams, teamFromPack, metaOf, PREFIX, MIX, SPREADS};

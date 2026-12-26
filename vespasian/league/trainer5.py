@@ -85,7 +85,7 @@ from pathlib import Path
 import torch
 
 from vespasian.config import FROZEN
-from vespasian.league import guard, mix, model_api, purity, schedule, teamsupply, versions
+from vespasian.league import guard, mix, model_api, purity, schedule, teampool, teamsupply, versions
 from vespasian.selfplay import gpufault
 
 MAX_SKIPPED_IN_A_ROW = 30
@@ -274,6 +274,8 @@ class Trainer5:
         self.mix = mix.OpponentMix(seed=subseed(self.run_seed, "mix"))
         self.guard = guard.NanGuard(self.run_dir / "alerts", clock=clock)
         self.paths: dict = {}
+        from_pack = isinstance(pool, dict) or str(pool).startswith(play.PACK)
+        self.team_pool = teampool.TeamPool(self.run_dir) if from_pack else None      # teams added while it trains
         self.teams = teamsupply.TeamSupply(lambda i, w: schedule.training_seed(self.run_seed, i, w),
                                            self._make_teams, batch=self.teams_batch)
         self.feed_counts: dict = {}
@@ -335,10 +337,12 @@ class Trainer5:
             gpufault.mark_weights(self.model, state)
             self.loaded_version = v
 
-    def _make_teams(self, seeds) -> dict:
+    def _make_teams(self, seeds, first_game: int) -> dict:
         from vespasian.league import play
 
-        return play.teams_for_seeds(seeds, pool=self.pool)
+        if self.team_pool is None:
+            return play.teams_for_seeds(seeds, pool=self.pool)
+        return play.teams_for_seeds(seeds, pool=self.pool, added=self.team_pool.packs_for(first_game, self.teams_batch))
 
     def _frozen_key(self, v) -> str:
         """The actor's key of past version v, loading it (frozen) when needed. The mix's set (at most 4) fills the

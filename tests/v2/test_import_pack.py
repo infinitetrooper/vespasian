@@ -171,6 +171,7 @@ def real(tmp_path_factory):
     s["pool"]["universe"], s["teams"]["pack"] = str(out / "universe.json"), str(out / "pack.json.gz")
     s["odds"].update(buckets=str(out / "buckets.json.gz"), sets=str(out / "sets.json.gz"))
     s["builder"]["pack"] = REAL
+    s["builder"]["teams_sha256"] = None            # the repository's settings are stamped; this pack is another one
     (d / "s.json").write_text(models.dumps(s))
     argv = ["pack", "--settings", str(d / "s.json"), "--teams", str(d / "teams.jsonl"), "--out", str(out)]
     assert cli.main(argv) == 1 and not out.exists(), "too few teams for a real pack"

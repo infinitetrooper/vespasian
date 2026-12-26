@@ -19,7 +19,8 @@ class Fetch:
     def __init__(self, delay=0.0):
         self.calls, self.threads, self.delay = [], [], delay
 
-    def __call__(self, seeds):
+    def __call__(self, seeds, first_game):
+        assert seed_of(first_game, "team_a") == min(seeds)
         self.calls.append(list(seeds))
         self.threads.append(threading.current_thread())
         time.sleep(self.delay)
@@ -79,7 +80,7 @@ def test_a_restart_goes_on_from_any_game():
 
 
 def test_a_failure_in_the_background_is_raised_not_swallowed():
-    def bad(seeds):
+    def bad(seeds, first_game):
         if min(seeds) >= 80:
             raise RuntimeError("teamseeds.js failed: boom")
         return {x: "t" for x in seeds}
