@@ -77,17 +77,19 @@ Against simple bots:
 | A bot that plays at random | {{RANDOM_GAMES}} | {{RANDOM_RATE}} |
 | A bot that always picks the most damage | {{MAXDAMAGE_GAMES}} | {{MAXDAMAGE_RATE}} |
 
-On Pokémon Showdown, in rated best-of-one games with one fixed team, without look-ahead:
+On Pokémon Showdown, in rated best-of-one games. With look-ahead, the bot tries out one turn before it moves:
 
-| Games | Number | Result |
+| | With look-ahead | Without |
 | --- | --- | --- |
-| Open team sheets | {{SHOWDOWN_OPEN_GAMES}} | {{SHOWDOWN_OPEN}} |
-| Closed team sheets | {{SHOWDOWN_CLOSED_GAMES}} | {{SHOWDOWN_CLOSED}} |
-| Ended early by a forfeit or the timer | {{SHOWDOWN_FORFEITS_GAMES}} | {{SHOWDOWN_FORFEITS}} |
+| **Highest Elo reached** | **{{LOOKAHEAD_PEAK}}** | {{SHOWDOWN_PEAK}} |
+| Elo after the last game | {{LOOKAHEAD_RATING}} | {{SHOWDOWN_RATING}} |
+| All games | {{LOOKAHEAD_ALL}} | {{SHOWDOWN_ALL}} |
+| Open team sheets | {{LOOKAHEAD_OPEN}} | {{SHOWDOWN_OPEN}} |
+| Closed team sheets | {{LOOKAHEAD_CLOSED}} | {{SHOWDOWN_CLOSED}} |
+| Ended early by a forfeit or the timer | {{LOOKAHEAD_FORFEITS}} | {{SHOWDOWN_FORFEITS}} |
 
-Its rating after these games was {{SHOWDOWN_RATING}} Elo. Showdown matches bots only with other bots and with people who chose
-to play bots, so this cannot be compared with ordinary players' ratings. The account had
-played before, so the rating did not start fresh.
+It played three teams with look-ahead and one without, all on the same account. Showdown matches bots only with other bots and with
+people who chose to play bots, so these ratings cannot be compared with ordinary players' ratings.
 
 ## Limits
 
@@ -95,7 +97,8 @@ played before, so the rating did not start fresh.
 - **It knows about a third of the legal Pokémon:** the 100 most used in Regulation M-C, the season before. Regulation M-D allows 289, and it
   plays worse with and against the others.
 - **It is made for open team sheets,** and does clearly worse against closed ones.
-- By itself it does not look ahead, and it does not remember earlier games of a set.
+- Look-ahead works with open team sheets only, and is an option of the online bot. The play command above runs without it.
+- It does not remember earlier games of a set.
 - Do not use it for advice during rated or tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 
