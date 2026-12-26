@@ -55,7 +55,7 @@ function facts() {
 	if (!session) {
 		const binding = require('../src/calc/binding');
 		const {FactSession} = require('../src/calc/session');
-		const mode = factsMode || (fs.existsSync(path.join(ROOT, 'calc/manifest.json')) ? 'production' : 'verify');
+		const mode = factsMode || require('../src/calc/mode').calcMode();
 		session = new FactSession({calc: binding.load({mode}), costCounters: false});
 	}
 	return session;
@@ -481,4 +481,4 @@ if (require.main === module) {
 	}
 }
 
-module.exports = {run, scenarioPosition, mirrorLine, structure, randomSpread, changeDetail};
+module.exports = {run, scenarioPosition, mirrorLine, structure, randomSpread, changeDetail, facts};

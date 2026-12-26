@@ -2,7 +2,7 @@
 
 How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). One question is still open for the user: the plan's check 4.5 on team variety, which was written for the old team sampler and conflicts with the new generator (see section 11). Everything else is decided. B5 and B8 are settled by rules the user fixed on 2026-12-14; B7 was replaced on the same day, after Phase 0 measured both existing code paths, by **B7 amended**: facts come from our own Rust calculator, ported from Showdown's damage code. The build applies the two rules to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
 
-Last brought in line with decisions.md on 2026-12-14.
+Last brought in line with decisions.md on 2026-12-14. "What MD V2 changes" was added on 2026-12-24.
 
 ## The training loop
 
@@ -22,7 +22,7 @@ flowchart LR
     BUF -->|batches| PPO[PPO trainer]
     PPO -->|updated weights| M
     PPO -->|snapshot every K updates| GATE{Gate<br/>1,000 games per opponent}
-    GATE -->|pass: V n+1| LG[(League<br/>V0 … Vn)]
+    GATE -->|pass: I n+1| LG[(League<br/>I0 … In)]
     GATE -->|fail| PPO
     GATE -->|below 45% twice| RB[Roll back to best]
     RB --> PPO
@@ -159,7 +159,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Value** (win chance): one number between 0 and 1 for the position. There is no separate win chance per option in the first run **[C8]**.
 - **Opponent-action prediction [C9]:** the model also predicts the opponent's joint action each turn and is graded against what the opponent actually did. It is extra training signal only: small weight, never used to pick moves, not shown on the test page. There are no other side tasks.
 - Description vectors are squeezed by a small learned layer inside the model **[C5]**.
-- No look-ahead: every action comes straight from one forward pass of the model, in training, in gate and yardstick games and on the test page. No search is built, and the build checks this.
+- Look-ahead is a setting. Depth 0 is the default for training, gates, yardsticks, rating and the benchmark, and at depth 0 every action comes straight from one forward pass and no battle is copied or stepped, checked as before. Depth 1 to 3 is the look-ahead of [think-ahead-plan.md](think-ahead-plan.md), for the bot, for comparison matches and as advice in training. *(Amended 2026-12-24; before: no look-ahead at all.)*
 
 ### 7. Batched inference
 - One Python process answers move requests from all running games in batches, so one model call serves many games at once.
@@ -184,7 +184,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Every K updates** (about 2 hours) a snapshot is tested. K is fixed once, at the end of Phase 5, from the real system's measured speed when hot, then frozen **[A8, C20]**.
 - **Promotion [A7]:** ≥ 55% over 1,000 games against the current best; then, only if that passes, 1,000 games against each of up to 10 older versions (5 newest + 5 spread through history), never below 45%. Draws count half. Training pauses during a check.
 - **Team-swapped pairs:** every evaluation plays each pair of teams twice with the teams swapped, so team strength cancels and only piloting is measured.
-- Promoted versions join the **league** and become training opponents. All are kept.
+- Promoted models are called **iterations** (I0, I1, I2), and join the **league** as training opponents. All are kept. V1's run was started before this name and calls them V0, V1, V2; a run goes on as it began (`vespasian/league/names.py`). "Version" below means the same.
 - **Yardsticks:** every snapshot's win rate against a random bot and the max-damage bot is logged. They aren't part of the gate and their games never enter training.
   - Random bot: uniform over the legal list.
   - Max-damage bot (yardstick v1) **[C3]**: each Pokémon picks the move and target with the highest expected damage as % of remaining HP (× accuracy; a spread move counts damage to its own partner against), prefers certain KOs, avoids both Pokémon overkilling one target, picks its 4 by type matchup, Mega Evolves as soon as it can, never switches by choice, and uses only what a player can see.
@@ -215,6 +215,26 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - **Results** are kept per model, rated games (`ladder.jsonl`) apart from challenges, and open team sheets apart from closed.
 - **Any version, or a model file:** the bot plays the training run's best version, another one by number, or one safetensors file written by `vespasian/league/export.py`. It only reads the run's folder, and always runs the project folder's code.
 
+## What MD V2 changes [user decisions 2026-12-24]
+
+Everything above describes V1. V2 keeps the engine, the calculator, the network's size, PPO and the win/loss reward. The plan is [v2-plan.md](v2-plan.md), the commands are in
+[v2-runbook.md](v2-runbook.md), and what was tested is in [verification/v2/report.md](verification/v2/report.md).
+
+- **Settings (`models/<name>.json`, `vespasian/models/`):** one file says what a model is: pool, teams, odds, inputs, training, gate and benchmark, with the sha256 of every file it uses. A run is
+  configured from it, and refuses a file that has changed. A setting that the code would ignore is refused too. V1 has a file as well, which gives V1's configuration.
+- **Pool:** all 289 legal forms of the team builder's list, not 100 Pokémon.
+- **Teams (`engine/src/teamgen/pack.js`):** drawn from a frozen team pack made by the team builder with V1 as judge: 70% builder teams, 20% changed ones, 10% random legal ones. A tenth of the
+  teams is held out. Checks and ratings use only those, chosen by bit 31 of the seed.
+- **Odds (`vespasian/odds/`):** the likely spreads and the likely items, abilities and moves of each form, counted from the same pack.
+- **Both kinds of team sheets:** half of the training games are closed. In a closed game the model's inputs are built from the player's own lines and requests by the code the Showdown bot uses
+  (`engine/src/bot/`), and what the opponent has not shown is filled in with the most likely set (`engine/src/belief/`). Each guess carries its probability, which the encoder puts in the
+  "known" columns. This is input schema version 2. Open sheets give the same bytes as version 1.
+- **Input profiles:** each model gets the odds and inputs it was trained with, also when V1 and V2 play each other in one game.
+- **Gate:** the rules above, and at least 50% in the open and in the closed games of the check.
+- **Benchmark (`vespasian/league/benchmark.py`):** one match of 1,000 team-swapped games against the model before it, with a seed worked out from the two models. The verdict is PASS, FAIL or NOT VALID, and only a
+  PASS is published.
+- **A later model** is a new settings file and data: "Making V3" in the [runbook](v2-runbook.md#making-v3).
+
 ## Key architectural decisions
 
 | # | Decision | Why |
@@ -232,7 +252,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 | 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
 | 12 | League + two-part gate + yardsticks + rating | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers that keep moving. |
 | 13 | Adaptive learning rate and rollback | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
-| 14 | No look-ahead at decision time | Instant answers. DeepNash also played without search. |
+| 14 | Look-ahead at decision time is a setting, off by default *(amended 2026-12-24; before: none)* | Off: instant answers; DeepNash also played without search. On (1 to 3 turns): a small test model scored 72% against itself; V1 and V2 are to be measured ([look-ahead.md](look-ahead.md)). |
 
 ## Throughput budget
 

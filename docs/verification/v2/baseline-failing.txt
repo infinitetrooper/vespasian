@@ -1,0 +1,15 @@
+engine/test/calc_planted.test.js > 3.13b at least 20 distinct planted errors, each described
+engine/test/calc_planted.test.js > 3.13b every planted error is caught by the suite
+tests/phase1/test_envlog.py::test_snapshot_fields
+tests/phase10/test_bootstrap10.py::test_crates_are_checked_by_name_and_checksum
+tests/phase10/test_bootstrap10.py::test_the_built_checkout_passes_the_real_checks
+tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version
+tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files
+tests/phase7/test_integration7.py::test_engine_configurations_stamp_the_live_builds
+tests/phase7/test_integration7.py::test_settings_the_trainer_would_not_really_use_are_refused
+tests/phase7/test_launchd.py::test_the_command_line_check_mode
+tests/phase7/test_launchd.py::test_the_committed_file_lints_and_points_at_the_main_checkout
+tests/phase7/test_launchd.py::test_the_plist_contents
+tests/phase7/test_supervisor.py::test_a_real_crashing_child_and_its_own_children_are_cleaned_up
+tests/phase7/test_verify_cli7.py::test_dev_call_writes_dev_verify_json_and_registers_its_seeds
+showdown-live/tests/test_safety8.py::test_connection_to_the_lan_address_is_refused_for_a_loopback_listener

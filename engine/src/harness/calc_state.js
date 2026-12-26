@@ -13,6 +13,10 @@
 //   shown it faint (user decision 2026-12-18 on check 8.4c's leaks); or, once the view has shown a Pokémon fainting
 //   and then coming back onto the field (the one that fainted was the Illusion user, disguised as it), seen and
 //   fainted, the marker off (hunt round 1, orchestrator decision 2026-12-20).
+//   The player's view (not trueSpreads) is what the player can know (V2; docs/verification/v2/w6b.md): its own Pokémon's
+//   stats are null while an opponent's hidden ones are in them (foreignStats below, from the view lines alone), else the
+//   battle's; an opponent's Counter, Mirror Coat or Chilly Reception is there only once its move line was shown.
+//   A species is named as the calculator lists it (a cosmetic form it does not list: the form it belongs to).
 //
 // run({points, seed, sources = ['random', 'maxdamage'], rebuild = true, shard = 0, shards = 1, progressPath?,
 //      progressEveryS = 60, check = '3.15', runSeed?, buildHash?}) -> summary
@@ -178,6 +182,62 @@ function shown(battle, viewer) {
 	return {genders, seen, fainted, back, lockHidden, firstMove, mega, gone, beside, fell, told, toldSide, toldFell, toldLock};
 }
 
+/**
+ * The slots whose Pokémon has stats made from the other side's, which `viewer` cannot know, from its view lines alone:
+ * Transform copies the stats of the one it names, Power Split, Guard Split and Speed Swap make both of theirs from the two.
+ * They go with the Pokémon on Ally Switch and end when it leaves, faints or changes form. Read as a history of who
+ * gave what to whom: slot -> the sides whose numbers its Pokémon's stats rest on.
+ */
+function foreignStats(battle, viewer) {
+	const rests = new Map(); // 'p1a' -> 'p1', 'p2' or 'p1p2'
+	const of = slot => rests.get(slot) || slot.slice(0, 2);
+	const both = (a, b) => ['p1', 'p2'].filter(s => a.includes(s) || b.includes(s)).join('');
+	for (const line of viewLines(battle.log, viewer)) {
+		const [, tag, who = '', what = '', ...rest] = line.split('|');
+		const slot = (/^(p[12][ab]): /.exec(who) || [])[1];
+		if (!slot) continue;
+		switch (tag) {
+		case 'switch': case 'drag': case 'faint': case 'detailschange': case '-formechange':
+			rests.delete(slot);
+			break;
+		case '-transform':
+			rests.set(slot, of(what.slice(0, 3)));
+			break;
+		case 'swap': {
+			const mate = slot.slice(0, 2) + (slot[2] === 'a' ? 'b' : 'a');
+			if ('ab'[Number(what)] !== mate[2]) break;
+			const [mine, other] = [of(slot), of(mate)];
+			rests.set(slot, other);
+			rests.set(mate, mine);
+			break;
+		}
+		case '-activate': {
+			if (!['move: Power Split', 'move: Guard Split', 'move: Speed Swap'].includes(what)) break;
+			const partner = rest.map(t => (/^\[of\] (p[12][ab]): /.exec(t) || [])[1]).find(Boolean);
+			const mixed = both(of(slot), of(partner));
+			rests.set(slot, mixed);
+			rests.set(partner, mixed);
+			break;
+		}
+		default:
+		}
+	}
+	return new Set([...rests].filter(([slot, from]) => from !== slot.slice(0, 2)).map(([slot]) => slot));
+}
+
+/** The moves the Pokémon in `slot` was shown to use since the turn began. */
+function shownThisTurn(battle, viewer, slot) {
+	const lines = viewLines(battle.log, viewer);
+	const start = lines.map(l => l.startsWith('|turn|')).lastIndexOf(true);
+	return lines.slice(start + 1).filter(l => l.startsWith(`|move|${slot}: `)).map(l => toID(l.split('|')[3]));
+}
+
+// The calculator's own list of species; a cosmetic form that is not on it goes by the form it belongs to.
+const LISTED = require('../../../calc/data/dex.json').species;
+function listed(sp) {
+	return Object.hasOwn(LISTED, sp.id) || !DEX.species.get(sp.id).isCosmeticForme ? sp.id : toID(DEX.species.get(sp.id).baseSpecies);
+}
+
 function healthOf(p) {
 	const shared = p.getHealth().shared; // '54/100y', '100/100', '0 fnt', '20/100r brn'
 	if (/^0 fnt/.test(shared)) return {pct: 0, mark: ''};
@@ -267,8 +327,8 @@ function expectedMon(set, p, {own, exact, gender, megaUsed, shownP, within}) {
 		const s = shownP || p;
 		const h = healthOf(s);
 		const e = {
-			name: set.name, sheetSpecies: DEX.species.get(set.species).id, sheetItem: toID(set.item),
-			sheetAbility: toID(set.ability), speciesId: p.species.id, baseSpeciesId: p.baseSpecies.id, level: p.level,
+			name: set.name, sheetSpecies: listed(DEX.species.get(set.species)), sheetItem: toID(set.item),
+			sheetAbility: toID(set.ability), speciesId: listed(p.species), baseSpeciesId: listed(p.baseSpecies), level: p.level,
 			gender: p.gender, inPlay: true, types: [...p.types], addedType: p.addedType,
 			hp: exact ? s.hp : null, maxhp: exact ? s.maxhp : null, hpPercent: h.pct, hpMark: h.mark,
 			fainted: s.fainted, status: s.status, boosts: {}, item: p.item, lastItem: p.lastItem,
@@ -284,8 +344,8 @@ function expectedMon(set, p, {own, exact, gender, megaUsed, shownP, within}) {
 	}
 	const sp = DEX.species.get(set.species);
 	return {
-		name: set.name, sheetSpecies: sp.id, sheetItem: toID(set.item), sheetAbility: toID(set.ability),
-		speciesId: sp.id, baseSpeciesId: sp.id, level: set.level, gender, inPlay: false,
+		name: set.name, sheetSpecies: listed(sp), sheetItem: toID(set.item), sheetAbility: toID(set.ability),
+		speciesId: listed(sp), baseSpeciesId: listed(sp), level: set.level, gender, inPlay: false,
 		types: [...sp.types], addedType: '', hp: null, maxhp: null, hpPercent: own ? null : 100, hpMark: '',
 		fainted: false, status: '', boosts: {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0},
 		item: toID(set.item), lastItem: '', itemKnockedOff: false, ateBerry: false, ability: toID(set.ability),
@@ -343,6 +403,9 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 		const called = alive.filter(d => view.fainted[opp].has(d.set.name) || view.beside[opp].has(d.set.name));
 		if (called.length === 1) calledAs.set(p, called[0]);
 	}
+	const foreign = foreignStats(battle, side);
+	const readied = (p, volatiles) => volatiles.filter(v => !['counter', 'mirrorcoat', 'chillyreception'].includes(v.id) ||
+		shownThisTurn(battle, side, slotOf(p)).includes(v.id));
 	for (const s of ['p1', 'p2']) {
 		const bs = battle[s];
 		const own = s === side;
@@ -368,6 +431,9 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 			else visible = view.seen[s].has(set.name);
 			if (visible && !p) throw new Error(`${s} ${set.name} was shown but has no Pokémon in the battle`);
 			const e = expectedMon(set, visible ? p : null, {own, exact, gender: view.genders[s][k], megaUsed, within});
+			// what the player cannot know of a Pokémon on the field (its own stats; an opponent's move got ready unseen)
+			if (own && !trueSpreads && p && p.isActive && foreign.has(slotOf(p))) e.stats = null;
+			if (!own && !trueSpreads && visible && p.isActive && battle.requestState) e.volatiles = readied(p, e.volatiles);
 			// a revealed Illusion user's Choice lock from its disguised moves: shown after an own move shown as itself
 			if (!own && visible && isIllusion(set) && (view.lockHidden[s].has(set.name) || view.toldLock[s])) {
 				e.volatiles = e.volatiles.filter(v => v.id !== 'choicelock');
@@ -406,7 +472,7 @@ function compareInputToBattle(input, battle, side, {trueSpreads = false} = {}) {
 				const h = healthOf(p);
 				// the item-given volatiles as the player infers them from the shown Pokémon's item (hunt round 1
 				// decisions): not the Illusion user's own; a Choice lock on the first own move shown in this stay
-				const volatiles = vols(p).filter(v => v.id !== 'choicelock' && (v.id !== 'metronome' || e.item === 'metronome'));
+				const volatiles = (trueSpreads || !p.isActive || !battle.requestState ? vols(p) : readied(p, vols(p))).filter(v => v.id !== 'choicelock' && (v.id !== 'metronome' || e.item === 'metronome'));
 				const lockMove = i < bs.active.length ? view.firstMove[`${s}${'abcdef'[i]}`] : '';
 				if (lockMove && CHOICE.has(e.item) && e.ability !== 'klutz') {
 					volatiles.push({id: 'choicelock', layers: null, stat: '', move: lockMove, count: null, multiplier: null});

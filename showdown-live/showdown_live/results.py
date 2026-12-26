@@ -2,10 +2,11 @@
 closed-sheet games on the server").
 
 A closed-sheet game (the opponent denied open team sheets, or did not answer) is played from what team preview and
-the battle have shown: inputs the model never trained on. Every such game is flagged off-training in its saved folder
-(result.json "sheets": "closed", "off_training": true; each decisions.jsonl and odds.jsonl line "rules": "closed",
-"off_training": true) and in the games folder's results.jsonl, and its results are never mixed with the open-sheet
-games' results.
+the battle have shown. For a model that did not train on closed sheets (V1) those are inputs it never trained on, and
+every such game is flagged off-training in its saved folder (result.json "sheets": "closed", "off_training": true; each
+decisions.jsonl and odds.jsonl line "rules": "closed", "off_training": true) and in the games folder's results.jsonl and
+ladder.jsonl. For a model that trained on them (V2) "off_training" is false, and the lines here do not say "off-training".
+Either way a closed game's results are never mixed with the open-sheet games' results.
 
     by_model(games_dir) -> {label: {"challenges": summarize's shape, "rated": ladder_summary's shape}}
         label = the model and the start of its weights' hash, "V6 (a1b2c3d4e5f6)", or "unknown" for games saved before
@@ -14,7 +15,8 @@ games' results.
     format_by_model(games_dir) -> the lines `python showdown-live results` prints
     summarize(games_dir, keep=None) -> {"open": group, "closed": group, "not_counted": n}
         group = {"games", "won", "lost", "tied", "unknown", "win_rate" (draws count half; over the games whose result
-                 is known; None with none), "rooms"}
+                 is known; None with none), "rooms", "off_training" (how many were flagged so; a closed line that does
+                 not say, from before the flag, counts)}
         Read from <games_dir>/results.jsonl (one line per counted game: a forfeit or a departure is saved but never
         counted, reading 8), of the lines `keep` accepts when it is given. A line without "sheets" is read from its game's result.json.
     format_summary(summary) -> its plain-English lines
@@ -32,7 +34,19 @@ from pathlib import Path
 
 
 def _group() -> dict:
-    return {"games": 0, "won": 0, "lost": 0, "tied": 0, "unknown": 0, "win_rate": None, "rooms": []}
+    return {"games": 0, "won": 0, "lost": 0, "tied": 0, "unknown": 0, "win_rate": None, "rooms": [], "off_training": 0}
+
+
+def _add(g: dict, line: dict, closed: bool) -> None:
+    g["games"] += 1
+    g["rooms"].append(line.get("room"))
+    g["off_training"] += bool(line.get("off_training", closed))
+
+
+def _off(g: dict) -> str:
+    """How a group's off-training games are said: nothing when none is."""
+    n = g["off_training"]
+    return "" if not n else " (off-training)" if n == g["games"] else f" ({n} off-training)"
 
 
 def _sheets(games_dir: Path, line: dict) -> str:
@@ -69,9 +83,9 @@ def summarize(games_dir, keep=None) -> dict:
     out = {"open": _group(), "closed": _group(), "not_counted": 0}
     lines = [x for x in _read(games_dir / "results.jsonl") if keep is None or keep(x)]
     for line in lines:
-        g = out[_sheets(games_dir, line)]
-        g["games"] += 1
-        g["rooms"].append(line.get("room"))
+        sheets = _sheets(games_dir, line)
+        g = out[sheets]
+        _add(g, line, sheets == "closed")
         w = _won(games_dir, line)
         if w == "tie":
             g["tied"] += 1
@@ -99,8 +113,9 @@ def format_summary(s: dict) -> list[str]:
         unknown = f", {g['unknown']} with no result recorded" if g["unknown"] else ""
         rate = "no known results" if g["win_rate"] is None else f"win rate {100 * g['win_rate']:.1f}%"
         return f"{name}: {g['games']} games, {g['won']} won, {g['lost']} lost, {g['tied']} drawn{unknown} ({rate})"
+    off = _off(s["closed"]).replace("off-training)", "off-training: the model never trained on these inputs)")
     return [line("Open team sheets", s["open"]),
-            line("Closed team sheets (off-training: the model never trained on these inputs)", s["closed"]),
+            line("Closed team sheets" + off, s["closed"]),
             f"Not counted (forfeits and departures): {s['not_counted']}"]
 
 
@@ -124,8 +139,7 @@ def ladder_summary(games_dir, keep=None) -> dict:
             continue
         given_up = line["ended"] in ("forfeit", "timeout")
         g = part["forfeits" if given_up else "closed" if line["sheets"] == "closed" else "open"]
-        g["games"] += 1
-        g["rooms"].append(line["room"])
+        _add(g, line, line["sheets"] == "closed")
         g["tied" if line["won"] is None else "won" if line["won"] else "lost"] += 1
     for part in out.values():
         for k in ("open", "closed", "forfeits"):
@@ -144,7 +158,7 @@ def format_ladder_summary(s: dict) -> list[str]:
         rating = ("no rating seen" if p["last_rating"] is None
                   else f"rating {p['first_rating']} at the start, {p['last_rating']} now")
         out.append(f"{name}: {rating}")
-        for k, what in (("open", "open team sheets"), ("closed", "closed team sheets (off-training)"),
+        for k, what in (("open", "open team sheets"), ("closed", "closed team sheets" + _off(p["closed"])),
                         ("forfeits", "ended by a forfeit or the timer")):
             g = p[k]
             if g["games"]:
@@ -198,7 +212,11 @@ def _one_line(name: str, unit: str, groups: list, extra: str = "") -> str:
             f"{rate}{'; ' + kinds if kinds else ''}{extra}")
 
 
-OPEN, CLOSED = "open sheets {}", "closed sheets {} (off-training)"
+OPEN = "open sheets {}"
+
+
+def _closed(g: dict) -> tuple:
+    return "closed sheets {}" + _off(g), g
 
 
 def format_by_model(games_dir) -> list[str]:
@@ -215,7 +233,7 @@ def format_by_model(games_dir) -> list[str]:
         out.append(f"Model {label}")
         for kind, unit in (("bo1", "game"), ("bo3", "set")):
             p = m["rated"][kind]
-            groups = [(OPEN, p["open"]), (CLOSED, p["closed"]),
+            groups = [(OPEN, p["open"]), _closed(p["closed"]),
                       ("ended by a forfeit or the timer {}", p["forfeits"])]
             if not (p["unfinished"] or any(g["games"] for _, g in groups)):
                 continue
@@ -227,7 +245,7 @@ def format_by_model(games_dir) -> list[str]:
         if c["open"]["games"] or c["closed"]["games"] or c["not_counted"]:
             extra = f"; not counted (forfeits) {c['not_counted']}" if c["not_counted"] else ""
             extra += by_others(label, "challenges")
-            out.append(_one_line("Challenges", "game", [(OPEN, c["open"]), (CLOSED, c["closed"])], extra))
+            out.append(_one_line("Challenges", "game", [(OPEN, c["open"]), _closed(c["closed"])], extra))
     now = [f"{k} {p['last_rating']}" for k, p in ladder_summary(games_dir).items() if p["last_rating"] is not None]
     out.append(f"Account rating now (last seen): {', '.join(now)}" if now else "Account rating: none seen yet")
     return out

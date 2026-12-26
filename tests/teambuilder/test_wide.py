@@ -98,7 +98,7 @@ def test_the_cap_per_six():
     base = TEAMS[0]
     six = [{"mons": [{**base["mons"][0], "item": f"i{k:03d}"}, *base["mons"][1:]]} for k in range(5)]
     rows = [Row(t, {}, id=team_id(t)) for t in (*six, TEAMS[1])]
-    got = se.select(rows, [9.0, 8.0, 7.0, 6.0, 5.0, 1.0], "stats", 6, per_six=2)
+    got = se.select(rows, [9.0, 8.0, 7.0, 6.0, 5.0, 1.0], "stats", 6, six_keep=2)
     assert [rows.index(r) for r in got] == [0, 1, 5]
 
 

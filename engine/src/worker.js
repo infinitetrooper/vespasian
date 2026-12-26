@@ -13,7 +13,9 @@
 //            encoder (Phase 4, optional, play and match modes): {rules: 'open' | 'closed', purpose: 'training' |
 //            'evaluation', echo: bool}},
 //            eventShortcut (optional, play and match modes): 'on' (default) | 'off' | 'check',
-//            countSteps (Phase 5, optional, match mode with games: 1): end frames carry steps, copies and record
+//            countSteps (Phase 5, optional, match mode with games: 1): end frames carry steps, copies and record,
+//            profiles, defaultProfile (V2, optional, match mode with encoder and facts): {name: {buckets, sets, closed}} and
+//            a name (engine/src/profiles.js)
 //   obs4 (check 4.16, the encoder in the decision path): the team pool comes from the Phase 4 generator
 //   (engine/src/teamgen) and every decide frame also carries `obs4` (engine/src/obs4: the deciding player's
 //   observation, built from its own view lines and request, with facts: null; the facts travel once, in the
@@ -63,11 +65,23 @@
 //   work"): whether Showdown finds an event's handlers through engine/src/eventshortcut.js. The handlers are the same
 //   either way; 'check' (tests) compares them at every event, and a difference discards the game as a crash. The ready
 //   frame carries the mode in use. An unknown mode: exit 4, nothing played.
+//   look-ahead (docs/think-ahead-plan.md 4.5; match mode with the encoder and facts): a game frame with
+//   la: {p1: settings or null, p2: ...} turns it on for those seats. The frames `la`, `la_val` (from Python), `la_eval` and
+//   `la_done` (to Python) are handled by engine/src/lookahead_seam.js, which is loaded at the first such game and never
+//   before. `advice` look-aheads run beside the game; its end frame waits for them. With countSteps such a game's end frame
+//   counts its own battle's steps and copies, and la: {battles, steps} those of the simulated ones.
 //   countSteps (check 5.12b/c; match mode, one game in flight: config games must be 1, else the worker exits with code
 //   4): every end frame also carries steps (engine steps the worker process made during that game: Battle
 //   commitChoices calls, on any Battle object), copies (Battle objects other than the game's own, Battle.fromJSON and
 //   Battle.prototype.toJSON calls during the game) and record (the game's replay record), counted by
 //   engine/src/stepcount.js, the same counter engine/tools/steps5.js uses when it replays the record.
+//   profiles (docs/v2-plan.md 2.7): the game frame may carry inputs: {p1, p2}, the profile of each player (default:
+//   defaultProfile). In an open game each player's facts and narrowing use its own profile's spread odds. In a closed game
+//   a player whose profile says closed: 'believed' is served by the bot's own reader of the lines (BelievedSeat), one that
+//   says 'neutral' as without profiles. Its decide frames have the same head, and echo shows what that reader made. The
+//   stats frames gain closed: {decisions, ns, narrowingErrors} (those players' decisions with more than one option, the
+//   time their inputs took, and their narrowing's errors in ended games). Without profiles nothing is different, and
+//   a game frame with inputs is refused.
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
@@ -139,9 +153,12 @@ const MAX_DECISIONS_PER_GAME = 20000;
 const ENC4 = (MODE === 'play' || MODE === 'match') && cfg.encoder ? cfg.encoder : null;
 const COUNT_STEPS = MODE === 'match' && !!cfg.countSteps;
 let STEPS = null; // engine/src/stepcount.js, with COUNT_STEPS
+let LA = null; // the look-ahead, from the first game that uses it
 const OBS4 = MODE === 'play' && (cfg.obs4 || ENC4) ? (cfg.obs4 || {rules: ENC4.rules || 'open'}) : null;
 let ENCODER = null; // the Rust encoder handle (engine/src/encoder4), with ENC4
 let Observer4 = null, options4 = null;
+let PROFILES = null; // engine/src/profiles.js, with cfg.profiles
+const CLOSED = {decisions: 0, ns: 0, narrowingErrors: 0};
 
 const C = {
 	decisions: 0, forced: 0, bridged: 0, refusedUnavailable: 0, refusedInvalid: 0,
@@ -204,6 +221,7 @@ function sendStats(t = 'stats') {
 		external: m.external, sockBuffered: sock ? sock.writableLength : 0, pending: pending.size,
 		games: games.size, resolved: resolved.size};
 	if (FACTS) msg.facts = FACTS.countersWith([...games.values()].map(x => x.game).filter(Boolean));
+	if (PROFILES) msg.closed = {...CLOSED};
 	if (ENCODER) {
 		const {calls, ns} = ENCODER.encodeTake();
 		C.encodeCalls += calls;
@@ -516,6 +534,7 @@ function playStart() {
 
 // ------------------------------------------------------------------ match mode (Phase 2)
 let Observer, structuredOptions, RandomBot, MaxDamageBot, prodSpreads, decideFn, gameShuffle;
+let botCalc = null; // null: the max-damage bot loads its own calculator (bots/maxdamage.js botCalculator)
 const matchQueue = []; // game frames that arrived before 'go'
 
 function setupMatch() {
@@ -534,6 +553,10 @@ function setupMatch() {
 		STEPS = require('./stepcount');
 		STEPS.install(); // before any battle exists
 	}
+	// development only (vespasian/league/model_api.py, facts_option): the max-damage bot gets the verify-mode calculator too
+	if (require('./calc/mode').switchOn()) {
+		botCalc = require('./harness/bot_calc').forBots(!(CALC && CALC.mode === 'verify'), CALC);
+	}
 	prodSpreads = require('./spreads').spreads;
 	prodSpreads('Garchomp'); // load the stats table now, not inside the first game
 	return {setupMs: performance.now() - t0, teamStats: null};
@@ -547,7 +570,7 @@ function startMatchGame(m) {
 	}
 	const players = m.players || {};
 	const st = {gameId, game: null, pending: {p1: null, p2: null}, viewFrom: {p1: 0, p2: 0}, decisions: 0,
-		startedAt: performance.now(), players, bots: {}, obs: {}, trace: [], wantRecord: !!m.record || COUNT_STEPS,
+		startedAt: performance.now(), players, bots: {}, obs: {}, seats: {}, trace: [], wantRecord: !!m.record || COUNT_STEPS,
 		stepsBefore: STEPS ? STEPS.snapshot() : null};
 	try {
 		for (const s of ['p1', 'p2']) {
@@ -560,23 +583,41 @@ function startMatchGame(m) {
 			if (!['open', 'closed'].includes(st.rules)) throw new Error(`bad rules ${st.rules}`);
 			st.hidden = ENCODER.hidesNames(st.seed, st.purpose); // refuses an unknown purpose
 		}
+		if (m.inputs && !PROFILES) throw new Error('the game names inputs, but this worker has no profiles');
+		const inputs = PROFILES ? PROFILES.forGame({players, inputs: m.inputs, rules: st.rules}) : null;
 		let teams = m.teams;
 		if (m.shuffle) teams = gameShuffle(teams, m.seed); // before the battle: every observation is of the shuffled teams
 		const seeds = m.botSeeds || {};
 		for (const s of ['p1', 'p2']) {
 			if (players[s] === 'random') st.bots[s] = new RandomBot({seed: (seeds[s] >>> 0) || 0});
-			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads});
+			else if (players[s] === 'maxdamage') st.bots[s] = new MaxDamageBot({seed: (seeds[s] >>> 0) || 0, spreads: prodSpreads,
+				calc: botCalc});
 			else st.obs[s] = ENCODER ? new Observer4(s, {rules: st.rules}) : new Observer(s);
 		}
 		st.game = new Game({gameId, seed: m.seed >>> 0, teams});
+		if (inputs) {
+			st.inputs = inputs;
+			for (const side of ['p1', 'p2']) {
+				if (!inputs.believed[side]) continue;
+				st.seats[side] = new BelievedSeat({profile: inputs.believed[side], calc: CALC, encoder: ENCODER, game: st.game, side,
+					hidden: st.hidden});
+			}
+			if (inputs.viewers.length) FACTS.startGame(st.game, inputs);
+		} else if (FACTS) {
+			FACTS.startGame(st.game);
+		}
 	} catch (e) {
 		C.crashes++;
 		process.stderr.write(`worker ${W}: game ${gameId} failed to start: ${e.stack}\n`);
 		send({t: 'end', w: W, g: gameId, reason: 'crash', result: null, decisions: 0, trace: []});
 		return;
 	}
-	if (FACTS) FACTS.startGame(st.game);
 	games.set(gameId, st);
+	if (m.la) { // some seat looks ahead: the only place that loads it
+		if (!LA) LA = require('./lookahead_seam').forWorker({w: W, calc: CALC, encoder: ENCODER, facts: FACTS, games, pending, send, sendBlock});
+		LA.start(st, m.la);
+		if (STEPS) STEPS.watch(st.game.battle);
+	}
 	if (RB) RB.noteGame(st.game);
 	C.gamesStarted++;
 	send({t: 'begin', w: W, g: gameId});
@@ -592,19 +633,25 @@ function matchDiscard(st, reason, why = '') {
 			`${JSON.stringify(rec)}\n`);
 	}
 	games.delete(st.gameId);
-	if (FACTS && st.game) FACTS.endGame(st.game);
+	endFacts(st);
 	for (const s of ['p1', 'p2']) if (st.pending[s] !== null) pending.delete(st.pending[s]);
 	if (reason === 'crash') C.crashes++;
 	if (reason === 'hang') C.hangs++;
+	if (st.la) LA.drop(st);
 	const msg = {t: 'end', w: W, g: st.gameId, reason, result: null, decisions: st.decisions, trace: st.trace};
 	if (STEPS && st.stepsBefore) Object.assign(msg, stepFields(st));
 	if (st.wantRecord && rec && typeof rec === 'object') msg.record = rec;
 	send(msg);
 }
 
+function endFacts(st) {
+	if (FACTS && st.game) FACTS.endGame(st.game);
+	for (const seat of Object.values(st.seats)) CLOSED.narrowingErrors += seat.narrowingErrors;
+}
+
 function matchFinished(st) {
 	games.delete(st.gameId);
-	if (FACTS) FACTS.endGame(st.game);
+	endFacts(st);
 	const r = st.game.result;
 	C.gamesFinished++;
 	if (r.draw) C.draws++;
@@ -613,17 +660,42 @@ function matchFinished(st) {
 		decisions: st.decisions, trace: st.trace};
 	if (STEPS) Object.assign(msg, stepFields(st));
 	if (st.wantRecord) msg.record = st.game.record();
+	if (st.la && LA.hold(st, msg)) return;
 	send(msg);
 }
 
 /** countSteps: the engine steps and battle copies this process made since the game started (one game at a time). */
 function stepFields(st) {
-	const d = STEPS.since(st.stepsBefore);
+	const d = st.la ? STEPS.ownSince(st.game.battle, st.stepsBefore) : STEPS.since(st.stepsBefore);
+	if (st.la) return d;
 	return {steps: d.steps, copies: d.copies};
+}
+
+/** The inputs of a player on the bot's path (every decision, a forced one too), or null once the game is discarded. */
+function believedLook(st, side) {
+	const t0 = process.hrtime.bigint();
+	let d;
+	try {
+		d = st.seats[side].look();
+	} catch (e) {
+		if (e.encoder) C.encodeErrors++;
+		else C.factErrors++;
+		process.stderr.write(`worker ${W}: game ${st.gameId}: ${e.encoder ? `the encoder refused a position: ${e.message}` :
+			`the closed inputs failed: ${e.stack}`}\n`);
+		matchDiscard(st, 'crash', e.encoder ? 'encode failed' : 'facts failed');
+		return null;
+	}
+	if (d.n > 1) {
+		C.factDecisions++;
+		CLOSED.decisions++;
+		CLOSED.ns += Number(process.hrtime.bigint() - t0);
+	}
+	return d;
 }
 
 /** Sends a choice and writes it to the trace (a: the index Python answered, encoder mode only). */
 function matchChoose(st, side, choice, rq, forced, myQ, a = null) {
+	if (st.seats[side]) st.seats[side].chose(choice);
 	const r = st.game.choose(side, choice);
 	countAttempt(st, r);
 	const e = {s: side, rq, choice, outcome: r.ok ? 'accepted' : r.kind, forced, q: myQ};
@@ -643,7 +715,11 @@ function advanceMatch(st) {
 			let progressed = false;
 			for (const side of waiting) {
 				if (st.pending[side] !== null) continue;
-				const {request, legal} = g.requestAndLegal(side);
+				const believed = st.seats[side] ? believedLook(st, side) : null;
+				if (st.seats[side] && !believed) return; // discarded
+				// (the closed player lists the choices itself, by the same rule from the same request)
+				const {request, legal} = believed ? {request: null, legal: {kind: believed.kind, actions: believed.legal.map(choice => ({choice}))}} :
+					g.requestAndLegal(side);
 				const n = legal.actions.length;
 				if (n === 0) return matchDiscard(st, 'crash', `empty legal list for ${side}`);
 				const rq = g.roundOf(side);
@@ -669,7 +745,9 @@ function advanceMatch(st) {
 					break;
 				}
 				let facts;
-				if (FACTS) {
+				if (believed) {
+					facts = believed.facts;
+				} else if (FACTS) {
 					try {
 						facts = FACTS.decide(g, side).text;
 					} catch (e) {
@@ -683,17 +761,20 @@ function advanceMatch(st) {
 				st.pending[side] = myQ;
 				pending.set(myQ, {g: st.gameId, s: side, n, sentAt: performance.now(), st, legal, rq});
 				C.issued++;
+				if (believed) {
+					sendDecision(st, side, {q: myQ, kind: legal.kind, rq, n}, believed.block, believed.obs4, believed.opts4, facts);
+					continue;
+				}
 				const view = g.viewLines(side, st.viewFrom[side]);
 				st.viewFrom[side] += view.length;
 				const ob = st.obs[side];
 				ob.update(view);
 				if (ENCODER) {
 					const obsObj = ob.observe(request, {facts: null});
-					const obs4 = JSON.stringify(obsObj);
-					const opts4 = JSON.stringify(options4(legal));
+					const opts4 = options4(legal);
 					let block;
 					try {
-						block = ENCODER.encodeTimed(obs4, opts4, facts === undefined ? null : facts, st.hidden);
+						block = ENCODER.encodeTimed(JSON.stringify(obsObj), JSON.stringify(opts4), facts === undefined ? null : facts, st.hidden);
 					} catch (e) {
 						C.encodeErrors++;
 						pending.delete(myQ);
@@ -702,16 +783,7 @@ function advanceMatch(st) {
 						process.stderr.write(`worker ${W}: game ${st.gameId}: the encoder refused a position: ${e.message}\n`);
 						return matchDiscard(st, 'crash', 'encode failed');
 					}
-					const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, n, hidden: st.hidden,
-						tk: tokenKeys(obsObj)};
-					if (ENC4.echo) {
-						head.gs = st.seed;
-						head.obs4 = JSON.parse(obs4);
-						head.opts4 = JSON.parse(opts4);
-						sendBlock(head, block, facts === undefined ? null : facts);
-					} else {
-						sendBlock(head, block);
-					}
+					sendDecision(st, side, {q: myQ, kind: legal.kind, rq, n}, block, obsObj, opts4, facts);
 					continue;
 				}
 				send({t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind: legal.kind, rq, view,
@@ -724,6 +796,13 @@ function advanceMatch(st) {
 		process.stderr.write(`worker ${W}: game ${st.gameId} crashed: ${e.stack}\n`);
 		return matchDiscard(st, 'crash');
 	}
+}
+
+/** Sends an encoded decision (a 'VESB' frame); with echo also what the encoder was given. */
+function sendDecision(st, side, {q: myQ, kind, rq, n}, block, obs4, opts4, facts) {
+	const head = {t: 'decide', w: W, g: st.gameId, s: side, q: myQ, kind, rq, n, hidden: st.hidden, tk: tokenKeys(obs4)};
+	if (!ENC4.echo) return sendBlock(head, block);
+	sendBlock({...head, gs: st.seed, obs4, opts4}, block, facts === undefined ? null : facts);
 }
 
 /** The 12 token keys of an Observer4 observation, in the encoder's token order (vespasian/model5/opp.py token_keys). */
@@ -801,6 +880,10 @@ function onMessage(m) {
 		if (running) startMatchGame(m);
 		else matchQueue.push(m);
 		break;
+	case 'la':
+	case 'la_val':
+		if (LA) LA.on(m);
+		break;
 	case 'stop':
 		finishAndExit(0);
 		break;
@@ -812,6 +895,7 @@ function onMessage(m) {
 // The fact calculator handle (null when the config asks for no facts) and, in play mode, the fact session.
 let CALC = null;
 let FACTS = null;
+let BelievedSeat = null;
 let EVENTS = null; // the event shortcut's mode (engine/src/eventshortcut.js), play and match modes
 // check 9.11's readback (engine/src/readback.js), only when the environment names its folder
 const RB = process.env.VESPASIAN_READBACK_DIR
@@ -832,16 +916,33 @@ function loadEncoder() {
 	}
 }
 
+/** Loads the profiles if the config names any; on failure the worker stops before playing anything. */
+function loadProfiles() {
+	if (!cfg.profiles) return;
+	try {
+		if (MODE !== 'match') throw new Error('profiles are for match mode');
+		const profiles = require('./profiles');
+		PROFILES = profiles.load(cfg, {calc: CALC, encoder: ENCODER});
+		BelievedSeat = profiles.BelievedSeat;
+		startSession(PROFILES.table);
+	} catch (e) {
+		process.stderr.write(`worker ${W}: the profiles could not be loaded, so this worker plays nothing: ${e.message}\n`);
+		process.exit(4);
+	}
+}
+
+function startSession(table) {
+	const {FactSession} = require('./calc/session');
+	FACTS = new FactSession({calc: CALC, table, costCounters: cfg.facts.costCounters !== false});
+}
+
 /** Loads the calculator if the config asks for facts; on failure the worker stops before playing anything. */
 function loadFacts() {
 	if (!cfg.facts) return;
 	try {
 		CALC = require('./calc/binding').load({mode: cfg.facts.mode || 'production', addonPath: cfg.facts.addon,
 			manifestPath: cfg.facts.manifest});
-		if (MODE === 'play' || (MODE === 'match' && ENC4)) {
-			const {FactSession} = require('./calc/session');
-			FACTS = new FactSession({calc: CALC, costCounters: cfg.facts.costCounters !== false});
-		}
+		if (!cfg.profiles && (MODE === 'play' || (MODE === 'match' && ENC4))) startSession();
 	} catch (e) {
 		process.stderr.write(`worker ${W}: the fact calculator could not be loaded, so this worker plays nothing ` +
 			`(it never plays without facts): ${e.message}\n`);
@@ -865,6 +966,7 @@ function main() {
 			process.exit(4);
 		}
 	}
+	loadProfiles();
 	if (RB) {
 		RB.setCalc(CALC);
 		RB.watchFacts(FACTS);

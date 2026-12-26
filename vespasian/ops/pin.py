@@ -55,11 +55,13 @@ PACKAGES = (".venv", "node_modules")
 ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
 FINDER = ".DS_Store"                    # the Finder writes one into any folder someone opens in it: never part of the code
-RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run")
+RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
+BOT = "showdown-live"                   # `python showdown-live start`; without --league it plays from runs/final
 
 _LOAD_ADDONS_JS = """
 const root = process.argv[1];
-require(root + '/engine/src/calc/binding').load({mode: 'production'});
+// asked(): production, except in development with VESPASIAN_CALC_VERIFY=1; check_settings then refuses a real run
+require(root + '/engine/src/calc/binding').load({mode: require(root + '/engine/src/calc/mode').asked('production')});
 require(root + '/engine/src/encoder4/index').load();
 """
 
@@ -322,8 +324,18 @@ def _names(word: str, whole: Path) -> bool:
         len(parts) > 1 and ".." not in parts and whole.parts[-len(parts):] == parts
 
 
-def running(run_dir) -> list:
-    """The pids of the supervisor, run and bot processes of this run. A pinned run's always name its whole path; one
+def _bot_of(words: list, whole: Path) -> bool:
+    """`python showdown-live start` playing a version of this run: the default run is not named on its command line."""
+    at = next((i for i, w in enumerate(words[:-1]) if Path(w).name == BOT and words[i + 1] == "start"), None)
+    if at is None or any(w.split("=")[0] == "--model-file" for w in words):
+        return False
+    if not any(w.split("=")[0] == "--league" for w in words):
+        return whole.parts[-2:] == ("runs", "final")
+    return any(_names(w.removeprefix("--league="), whole) for w in words)
+
+
+def running(run_dir, bots: bool = True) -> list:
+    """The pids of the supervisor, run and (unless bots is False) bot processes of this run. A pinned run's always name its whole path; one
     started by hand without a pin may name it as `runs/final`, so the end of the path is enough."""
     whole = Path(run_dir).resolve()
     out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=60).stdout
@@ -331,7 +343,8 @@ def running(run_dir) -> list:
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(" ")
         words = cmd.split()
-        if any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words) and int(pid) != os.getpid():
+        ours = any(m in words for m in RUNNERS) and any(_names(w, whole) for w in words)
+        if (ours or bots and _bot_of(words, whole)) and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 

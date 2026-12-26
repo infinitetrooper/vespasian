@@ -126,7 +126,8 @@ def test_trainer_options_come_from_the_configuration():
     assert run.trainer_options(run.dev_config(5))["ppo"].batch_size == 8192     # no dev_run batch: the config's
 
 
-def test_settings_the_trainer_would_not_really_use_are_refused():
+def test_settings_the_trainer_would_not_really_use_are_refused(monkeypatch):
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
     from vespasian.league import model_api
     from vespasian.ops import run, runcfg
 
@@ -175,10 +176,11 @@ def test_settings_the_trainer_would_not_really_use_are_refused():
     refused(no_block, "trainer")
 
 
-def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_real_runs():
+def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_real_runs(monkeypatch):
     """trainer.actor_device and trainer.actor (docs/decisions.md, "Move chooser speed work"): optional. Without them the
     configuration, its hash and the trainer's arguments are what they were; a real run is refused any other value, because
     the user has not decided them."""
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
     from vespasian.ops import run, runcfg
 
     real = runcfg.template(run_seed=5, k_updates=10)
@@ -216,9 +218,10 @@ def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_r
                 run.check_settings(with_(cfg, **kw), ROOT)
 
 
-def test_the_learners_speed_switches_reach_the_trainer_and_only_the_defaults_are_a_real_runs():
+def test_the_learners_speed_switches_reach_the_trainer_and_only_the_defaults_are_a_real_runs(monkeypatch):
     """trainer.learner_options (docs/decisions.md, "Learner speed work"): optional. Without it the configuration, its hash and
     the trainer's arguments are what they were; a real run is refused any value but the code's default."""
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
     from vespasian.ops import run, runcfg
     from vespasian.selfplay.learner import LEARNER_OPTIONS, learner_options
 
@@ -247,7 +250,8 @@ def test_the_learners_speed_switches_reach_the_trainer_and_only_the_defaults_are
                 run.check_settings(with_(cfg, opts), ROOT)
 
 
-def test_engine_configurations_stamp_the_live_builds():
+def test_engine_configurations_stamp_the_live_builds(monkeypatch):
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
     from vespasian.ops import checks7, run, runcfg
 
     live = runcfg.live_builds(ROOT)

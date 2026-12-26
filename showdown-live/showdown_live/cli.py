@@ -36,7 +36,7 @@ def parser() -> argparse.ArgumentParser:
 
     st = sub.add_parser("start", help="put the bot online")
     st.add_argument("which", nargs="*", metavar="MODEL VERSION",
-                    help="a model in models.json and `latest` (default) or a version: MD-V1 latest, MD-V1 V7")
+                    help="a model in models.json and `latest` (default) or a version: MD-V1 latest, MD-V1 V7, MD-V2 I8")
     which = st.add_mutually_exclusive_group()
     which.add_argument("--model", default=None,
                        help="for development: latest, v0 (random weights), golden (Phase 6's "
@@ -44,7 +44,7 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--model-file", default=None,
                        help="a model file (.safetensors) to play instead; --league is then not used")
     st.add_argument("--league", default=None,
-                    help="the training run's folder, holding league.json and versions/V<n>.pt (default runs/final); it "
+                    help="the training run's folder, holding league.json and iterations/I<n>.pt (default runs/final); it "
                          "is only read")
     st.add_argument("--format", choices=("bo1", "bo3"), default="bo1",
                     help="the format of the rated games (default bo1); challenges are taken in both")
@@ -54,6 +54,9 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--chat-win-chance", action="store_true", help="say 'I think I win X%%' (off by default)")
     st.add_argument("--top", action="store_true",
                     help="play the favourite move instead of drawing from the trimmed distribution")
+    st.add_argument("--look-ahead", default=None, metavar="DEPTH|KEY=VALUE,...|off",
+                    help="play a few turns of each choice out before choosing: one turn, or a depth from 1 to 3, or settings such as "
+                         "depth=2,worlds=2,budget_ms=5000 (default: what the model's own settings say, else off)")
     st.add_argument("--seed", type=int, default=0)
     st.add_argument("--calc-mode", default="production", choices=("production", "verify"))
     st.add_argument("--stop-grace-s", type=float, default=None,
@@ -70,9 +73,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def parse(argv=None) -> argparse.Namespace:
-    """A version may be written like an option: `--latest`, `-latest`, `--v7`."""
-    argv = sys.argv[1:] if argv is None else argv
-    return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|v\d+)$)", "", x) for x in argv])
+    """A version may be written like an option: `--latest`, `-latest`, `--i8`, `--v7`; `--look-ahead` needs no value."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--look-ahead" in argv:              # alone it is one turn. It goes last, so that it may stand before a version
+        i = argv.index("--look-ahead")
+        has = re.fullmatch(r"\d+|off|.*=.*", (argv[i + 1:] or [""])[0].strip())
+        argv = [*argv[:i], *argv[i + 1 + bool(has):], f"--look-ahead={argv[i + 1] if has else 1}"]
+    return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|[iv]\d+)$)", "", x) for x in argv])
 
 
 def _say(text, err: bool = False) -> None:
@@ -146,11 +153,16 @@ def cmd_start(a) -> int:
         run.check_team(team)
         follow = models.Follow(folder, release, _say) if version == "latest" and not a.model_file else None
         model, label, sha = follow.first() if follow else run.load_model(version, a.model_file, folder, a.seed, release)
+        look = None
+        if a.look_ahead is not None or getattr(model, "look_ahead", None):
+            from showdown_live import look_ahead
+
+            look = look_ahead.settings(a.look_ahead, getattr(model, "look_ahead", None), model)
         code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
                        label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
                        max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
                        mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
-                       quiet_s=a.quiet_s, log=_say, follow=follow)
+                       quiet_s=a.quiet_s, look_ahead=look, log=_say, follow=follow)
     except Refused as e:
         _say(f"refused: {e}", err=True)
         return 2

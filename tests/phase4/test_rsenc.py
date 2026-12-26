@@ -112,7 +112,7 @@ def _copy_tables(tmp_path: Path, rel: str, edit) -> Path:
 
 
 @pytest.mark.parametrize("what,rel,edit", [
-    ("schema version", "vespasian/encoder/schema.json", lambda s: s.replace('"schema_version": 1', '"schema_version": 2')),
+    ("schema version", "vespasian/encoder/schema.json", lambda s: s.replace('"schema_version": 2', '"schema_version": 3')),
     ("a field it does not write", "vespasian/encoder/schema.json",
      lambda s: s.replace('"name": "hp_frac"', '"name": "hp_frac_new"', 1)),
     ("a tampered dictionary", "data/dictionary.json", lambda s: s.replace('"aerialace"', '"aerialacf"', 1)),

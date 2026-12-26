@@ -899,9 +899,10 @@
    "version": 1
   },
   {
+   "about": "1: shown or certain; between: the item is a guess with this probability; 0: unknown",
    "column": 33,
    "group": "mon",
-   "kind": "flag",
+   "kind": "num",
    "marker": null,
    "name": "item_known",
    "name_id": false,
@@ -914,12 +915,13 @@
    "side": "both",
    "tensor": "mon_num",
    "unknown_value": 0.0,
-   "version": 1
+   "version": 2
   },
   {
+   "about": "as item_known, for the ability",
    "column": 34,
    "group": "mon",
-   "kind": "flag",
+   "kind": "num",
    "marker": null,
    "name": "ability_known",
    "name_id": false,
@@ -932,7 +934,7 @@
    "side": "both",
    "tensor": "mon_num",
    "unknown_value": 0.0,
-   "version": 1
+   "version": 2
   },
   {
    "about": "the revealed-so-far record: shown to the other player",
@@ -1930,9 +1932,10 @@
    "version": 1
   },
   {
+   "about": "as item_known, for the move",
    "column": 27,
    "group": "move",
-   "kind": "flag",
+   "kind": "num",
    "marker": null,
    "name": "move_known",
    "name_id": false,
@@ -1945,7 +1948,7 @@
    "side": "both",
    "tensor": "move_num",
    "unknown_value": 0.0,
-   "version": 1
+   "version": 2
   },
   {
    "column": 0,
@@ -2724,9 +2727,10 @@
    "vocab": "fact_kind"
   },
   {
+   "about": "the confidence of an opponent attacker's move; 1 for an own move",
    "column": 0,
    "group": "fact",
-   "kind": "flag",
+   "kind": "num",
    "marker": null,
    "name": "move_known",
    "name_id": false,
@@ -2739,13 +2743,13 @@
    "side": "both",
    "tensor": "fact_num",
    "unknown_value": 0.0,
-   "version": 1
+   "version": 2
   },
   {
-   "about": "closed sheets: 0 when the fact depends on an unrevealed opponent detail (its values then read neutral)",
+   "about": "the lowest confidence of the move and of the item and ability of every opponent Pok\u00e9mon in the row or on the field; 0: the values read neutral",
    "column": 1,
    "group": "fact",
-   "kind": "flag",
+   "kind": "num",
    "marker": null,
    "name": "known",
    "name_id": false,
@@ -2758,7 +2762,7 @@
    "side": "both",
    "tensor": "fact_num",
    "unknown_value": 0.0,
-   "version": 1
+   "version": 2
   },
   {
    "about": "the calculator's 'not computed' marker [C12]",
@@ -4093,7 +4097,7 @@
    "version": 1
   }
  ],
- "schema_version": 1,
+ "schema_version": 2,
  "tensors": {
   "fact_cat": {
    "dtype": "int64",

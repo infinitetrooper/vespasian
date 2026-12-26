@@ -41,6 +41,7 @@ from pathlib import Path
 from vespasian.bench.throughput import _fact_sums, _rate
 from vespasian.bridge.policy import DoNothingPolicy
 from vespasian.bridge.server import ROOT, BridgeServer, _Slot, settings_of
+from vespasian.calc.mode import facts_option
 from vespasian.config import FROZEN, OPERATING_POINT, run_config
 from vespasian.envlog import EnvLogger
 
@@ -149,7 +150,7 @@ def run(duration_s: float, workers: int, seed: int, out_dir, warmup_s: float = 0
     if not 1 <= workers <= FROZEN["workers"]:
         raise ValueError(f"workers must be 1..{FROZEN['workers']}, got {workers}")
     formal = workers == FROZEN["workers"]
-    mode = facts_mode or ("production" if MANIFEST.exists() else "verify")
+    mode = facts_mode or facts_option(MANIFEST)["mode"]
     facts = {"mode": mode}
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)

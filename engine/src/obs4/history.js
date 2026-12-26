@@ -43,6 +43,8 @@ const {DirectHits} = require('../direct_hits');
 const {holderIn} = require('./revealed');
 
 const DEX = Dex.mod('champions');
+// the lines that Trick and Switcheroo write: an item that works at once (White Herb, a seed) is shown used up before it is shown given
+const TRADE_LINES = new Set(['-activate', '-item', '-enditem', '-clearnegativeboost', '-boost']);
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const SLOTS = ['a', 'b'];
 /** Whether a Pokémon (key 'own:<base species id>') can have Klutz in Champions. */
@@ -66,6 +68,9 @@ const CHOSEN_TARGET = new Set(['normal', 'any', 'adjacentAlly', 'adjacentAllyOrS
 const CHOICE_ITEMS = new Set(['choiceband', 'choicespecs', 'choicescarf']);
 const WEATHER_ROCK = {raindance: 'damprock', sunnyday: 'heatrock', sandstorm: 'smoothrock', snowscape: 'icyrock',
 	hail: 'icyrock'};
+// the abilities another effect takes away or gives: the '[from]' of a |-ability| line that does not show the Pokémon's own
+const GIVES_ABILITY = /^(move: |ability: (Trace|Mummy|Lingering Aroma|Wandering Spirit|Receiver|Power of Alchemy)$)/;
+const STEALS_ITEM = /^(move: (Thief|Covet)|ability: (Magician|Pickpocket))$/;
 const SCREENS = {reflect: 'reflect', lightscreen: 'lightscreen', auroraveil: 'auroraveil'};
 
 /** 'p2a: Rotom' -> {side: 'p2', pos: 0, name: 'Rotom'}; 'p2: P2' -> pos null. */
@@ -98,6 +103,12 @@ function tagsOf(parts, start) {
 	return tags;
 }
 
+/** The length of an effect that depends on whether its target still acts after it (plain data, so that an observer's
+ * state can be written as JSON: Observer4.snapshot). */
+function lengthOf(pending, acts) {
+	return acts ? pending.acts : pending.not;
+}
+
 function blankAction() {
 	return {kind: 'none', move: '', target: null, mega: false, damage: [], actor: null};
 }
@@ -115,6 +126,10 @@ class History {
 		this.turnNo = 0;
 		this.last = [null, null];
 		this.ctx = null; // the action damage lines belong to: {slot, A, key}
+		this.mover = null; // the Pokémon whose move is being read, its slot's action or not: it sets what the lines start
+		this.magicRoom = false; // held items do nothing
+		this.traded = null; // while a Trick's lines run: ident -> the item it got and used up at once (White Herb), shown before the item came
+		this.cudChew = null; // the Pokémon whose Cud Chew was just shown: the berry eaten next is not one it holds
 		this.weather = null; this.terrain = null; this.trickRoom = null;
 		this.tailwind = {own: null, opp: null};
 		this.screens = {own: {}, opp: {}};
@@ -130,7 +145,7 @@ class History {
 		if (!m) {
 			m = {key, hp: null, active: false, pos: null, moveActions: 0, activeTurns: 0, lastMove: '', protectStreak: 0,
 				stall: null, choiceMove: '', encore: null, disable: null, taunt: null, rampage: null,
-				items: [undefined], epoch: 0, actedThisTurn: false, usedRampageThisTurn: false};
+				items: [undefined], epoch: 0, ability: undefined, ownAbility: undefined, actedThisTurn: false, usedRampageThisTurn: false};
 			this.mons.set(key, m);
 		}
 		return m;
@@ -172,6 +187,30 @@ class History {
 		m.choiceMove = '';
 	}
 
+	/** The item of `key` went to another Pokémon, shown on that one's line only (or here too: then it is gone already). */
+	loseItem(key, id) {
+		const m = this.mon(key);
+		if (this.itemNow(m) === '') return;
+		m.items[m.epoch] = id;
+		this.changeItem(m, '');
+	}
+
+	// ---------------------------------------------------------------- abilities (Klutz: a held item does nothing)
+
+	/** `ability` is now on `key`; `old`: the one it had, when the line names it. */
+	giveAbility(key, ability, old = '') {
+		const m = this.mon(key);
+		if (m.ownAbility === undefined && !m.abilityGiven && old) m.ownAbility = toID(old);
+		m.ability = ability;
+		m.abilityGiven = true;
+	}
+
+	/** Whether held items do nothing for this Pokémon now: true, false or null (not known). */
+	ignoresItem(m) {
+		if (this.magicRoom) return true;
+		return m.ability ? m.ability === 'klutz' : (mayHaveKlutz(m.key) ? null : false);
+	}
+
 	/** The item changes shown in this stay on the field were an Illusion user's: the item is again what it was before. */
 	undoItems(m) {
 		if (m.entryEpoch === undefined || (m.epoch === m.entryEpoch && m.items[m.epoch] === m.entryItem)) return;
@@ -196,6 +235,8 @@ class History {
 		const m = this.mon(key);
 		m.active = false; m.pos = null; m.lastMove = ''; m.protectStreak = 0; m.stall = null; m.choiceMove = '';
 		m.encore = null; m.disable = null; m.taunt = null; m.rampage = null; m.moveActions = 0; m.activeTurns = 0;
+		if (m.abilityGiven) m.ability = m.ownAbility;
+		m.abilityGiven = false;
 		if (fainted) m.hp = {now: 0, max: m.hp ? m.hp.max : 100};
 	}
 
@@ -253,6 +294,7 @@ class History {
 		this.last = [T, this.last[0]];
 		this.turn = null;
 		this.ctx = null;
+		this.mover = null;
 	}
 
 	// ---------------------------------------------------------------- timers
@@ -262,6 +304,7 @@ class History {
 		if (setterKey) {
 			const m = this.mon(setterKey);
 			setter = {key: setterKey, epoch: m.epoch, stint: m.stint || 0};
+			if (itemId && this.ignoresItem(m)) itemId = null; // (Magic Room, Klutz: the item did not lengthen it)
 		}
 		return {base, ext, itemId, setter, elapsed: 0};
 	}
@@ -304,7 +347,7 @@ class History {
 
 	setterOf(tags) {
 		if (tags.of) return this.keyOf(tags.of);
-		return this.ctx ? this.ctx.key : null;
+		return this.mover;
 	}
 
 	// ---------------------------------------------------------------- lines
@@ -318,10 +361,14 @@ class History {
 		this.direct.line(line);
 		if (line === '|') {
 			this.ctx = null; // a blank line starts the turn's actions or the end-of-turn effects
+			this.mover = null;
 			return;
 		}
 		const parts = line.slice(1).split('|');
 		const cmd = parts[0];
+		const cudChew = this.cudChew;
+		this.cudChew = null;
+		if (this.traded && !TRADE_LINES.has(parts[0])) this.traded = null;
 		switch (cmd) {
 		case 'showteam': return this.onShowteam(parts);
 		case 'poke': {
@@ -390,8 +437,10 @@ class History {
 			return this.itemTag(parts, 2);
 		}
 		case '-item': return this.onItem(parts);
-		case '-enditem': return this.onEndItem(parts);
-		case '-start': return this.onStart(parts);
+		case '-enditem': return parts[1] === cudChew ? undefined : this.onEndItem(parts);
+		case '-start':
+			if (parts[2] === 'ability: Flash Fire') this.actionFailed(); // it took the move in (Raging Fury)
+			return this.onStart(parts);
 		case '-end': return this.onEnd(parts);
 		case '-miss': case '-immune':
 			this.actionFailed();
@@ -403,6 +452,13 @@ class History {
 			if (/^move: (Protect|Detect|Spiky Shield|King's Shield|Baneful Bunker|Silk Trap|Burning Bulwark|Obstruct|Max Guard)$/.test(what)) {
 				this.actionFailed();
 			}
+			if (/^move: Feint$/.test(what) || parts[3] === '[broken]') { // its protection was broken: Showdown's stall counter goes too
+				const m = key && this.mon(key);
+				if (m) { m.stall = 'failed'; m.protectStreak = 0; }
+				return;
+			}
+			if (what === 'move: Trick') this.traded = new Map(); // (Switcheroo's line says Trick too)
+			if (key && this.onAbilityOrItemMoved(what, parts, key)) return;
 			if (key && what.startsWith('item: ')) this.revealItem(this.mon(key), toID(what.slice(6)));
 			if (what === 'ability: Persistent') {
 				const tags = tagsOf(parts, 3);
@@ -413,7 +469,17 @@ class History {
 		case '-ability': {
 			// an ability shown on the field (|-ability|X|Ability|...): the holder's current ability
 			const key = this.keyOf(parts[1]);
-			if (key && parts[2]) this.mon(key).ability = toID(parts[2]);
+			const from = tagsOf(parts, 3).from;
+			if (parts[2] === 'Sap Sipper' && parts[3] === 'boost') this.actionFailed(); // it took the move in (Petal Dance)
+			if (key && parts[2]) {
+				const m = this.mon(key);
+				if (typeof from === 'string' && GIVES_ABILITY.test(from)) {
+					this.giveAbility(key, toID(parts[2]), /^\[/.test(parts[3] || '[') ? '' : parts[3]);
+				} else {
+					m.ability = toID(parts[2]);
+					if (!m.abilityGiven && m.ownAbility === undefined) m.ownAbility = m.ability;
+				}
+			}
 			return this.itemTag(parts, 3);
 		}
 		case '-weather': return this.onWeather(parts);
@@ -421,13 +487,47 @@ class History {
 		case '-fieldend': {
 			const id = toID(String(parts[1] || '').replace(/^move: /, ''));
 			if (id === 'trickroom') this.trickRoom = null;
+			else if (id === 'magicroom') this.magicRoom = false;
 			else if (this.terrain && this.terrain.id === id) this.terrain = null;
 			return;
 		}
+		case '-swapsideconditions': // Court Change
+			[this.tailwind.own, this.tailwind.opp] = [this.tailwind.opp, this.tailwind.own];
+			[this.screens.own, this.screens.opp] = [this.screens.opp, this.screens.own];
+			return;
 		case '-sidestart': case '-sideend': return this.onSide(parts, cmd === '-sidestart');
 		default:
 			if (cmd.startsWith('-')) this.itemTag(parts, 2);
 		}
+	}
+
+	/** |-activate| lines that move an ability or an item from one Pokémon to another. True: nothing else to read. */
+	onAbilityOrItemMoved(what, parts, key) {
+		const tags = tagsOf(parts, 3);
+		const other = typeof tags.of === 'string' ? this.keyOf(tags.of) : null;
+		if (what === 'ability: Cud Chew') {
+			this.cudChew = parts[1];
+			return true;
+		}
+		if (what === 'ability: Symbiosis') { // the holder's item goes to its ally
+			this.loseItem(key, toID(parts[3]));
+			if (other) this.changeItem(this.mon(other), toID(parts[3]));
+			return true;
+		}
+		if (what === 'ability: Mummy' || what === 'ability: Lingering Aroma') { // the attacker takes the holder's ability
+			const hit = this.keyOf(parts[3]);
+			const old = parts.slice(4).find(x => x.startsWith('[ability] '));
+			if (hit) this.giveAbility(hit, toID(what.slice(9)), old ? old.slice(10) : '');
+			return true;
+		}
+		if (what === 'Skill Swap') { // names the user's new ability and the other's; neither between allies
+			if (!other) return true;
+			const [a, b] = parts[3] ? [toID(parts[3]), toID(parts[4])] : [this.mon(other).ability, this.mon(key).ability];
+			this.giveAbility(key, a, parts[4]);
+			this.giveAbility(other, b, parts[3]);
+			return true;
+		}
+		return false;
 	}
 
 	onShowteam(parts) {
@@ -442,6 +542,7 @@ class History {
 			if (rel === 'own' || this.rules === 'open') {
 				if (m.items[0] === undefined) m.items[0] = toID(set.item);
 				if (!m.ability) m.ability = toID(set.ability);
+				if (m.ownAbility === undefined) m.ownAbility = toID(set.ability);
 			}
 		}
 	}
@@ -468,7 +569,7 @@ class History {
 			for (const k of ['encore', 'disable', 'taunt']) {
 				const e = m[k];
 				if (e && e.pending) {
-					e.dur = e.pending(e.actedAfter);
+					e.dur = lengthOf(e.pending, e.actedAfter);
 					e.pending = null;
 				}
 			}
@@ -519,6 +620,7 @@ class History {
 			for (const r of ['own', 'opp']) for (const x of SLOTS) if (T.actions[r][x].actor === from) T.actions[r][x].actor = to;
 		}
 		if (this.ctx && this.ctx.key === from) this.ctx.key = to;
+		if (this.mover === from) this.mover = to;
 		if (from.includes('#')) this.mons.delete(from);
 		// the Pokémon the disguise copied may be in the other slot under a shadow record: it gets its own name back
 		const other = act[1 - p.pos];
@@ -572,6 +674,7 @@ class History {
 			for (const r of ['own', 'opp']) for (const x of SLOTS) if (T.actions[r][x].actor === sh) T.actions[r][x].actor = key;
 		}
 		if (this.ctx && this.ctx.key === sh) this.ctx.key = key;
+		if (this.mover === sh) this.mover = key;
 		this.mons.delete(sh);
 	}
 
@@ -617,8 +720,15 @@ class History {
 		const tags = tagsOf(parts, 4);
 		// '[from]lockedmove': the user's own locked action (a rampage's later turns, a two-turn move's second turn)
 		const locked = typeof tags.from === 'string' && toID(tags.from) === 'lockedmove';
-		const from = typeof tags.from === 'string' && !locked ? tags.from : '';
-		if (from.startsWith('move:')) return; // a move called by another move: the caller was the action
+		// 'Round' after another Pokémon's Round ('[from] move: Round'): its own chosen move, made to come next (Showdown's
+		// queue.prioritizeAction), not a move called by another
+		const queued = id === 'round' && tags.from === 'move: Round';
+		this.mover = key;
+		const from = typeof tags.from === 'string' && !locked && !queued ? tags.from : '';
+		if (from.startsWith('move:')) { // a move called by another move: the caller was the action
+			if (move.exists && !tags.still && (move.stallingMove || RAISES_STALL.has(id))) m.stall = 'pending'; // (its counter goes up all the same)
+			return;
+		}
 		const isDancer = from.replace(/\s/g, '').toLowerCase() === 'ability:dancer';
 		if (from && !isDancer) {
 			this.ctx = null; // a reflected move (Magic Bounce) is not its user's action
@@ -631,7 +741,7 @@ class History {
 		}
 		m.lastMove = id;
 		m.actedThisTurn = true;
-		if (!m.choiceMove) m.choiceMove = id;
+		if (!m.choiceMove && this.ignoresItem(m) !== true) m.choiceMove = id; // (an item that does nothing locks nothing in)
 		// Showdown's stall counter (the next Protect's 1-in-3^n chance): protect-type moves, and Wide Guard and
 		// Quick Guard, which raise the counter when they work (onHitSide adds 'stall') but never fail because of it
 		if (move.exists && (move.stallingMove || RAISES_STALL.has(move.id))) m.stall = 'pending';
@@ -722,7 +832,7 @@ class History {
 			const mv = DEX.moves.get(parts[3]);
 			const id = mv.exists ? mv.id : toID(parts[3]);
 			m.lastMove = id;
-			if (!m.choiceMove) m.choiceMove = id;
+			if (!m.choiceMove && this.ignoresItem(m) !== true) m.choiceMove = id;
 		}
 		if (!this.turn || !slot || this.turn.acted?.[slot]) return;
 		const A = this.action(slot);
@@ -782,13 +892,22 @@ class History {
 		const tags = tagsOf(parts, 3);
 		const from = typeof tags.from === 'string' ? tags.from : '';
 		const reveal = tags.identify || from === 'ability: Frisk' || !from;
+		if (this.traded && this.traded.get(parts[1]) === id) return;
 		if (reveal) m.items[m.epoch] = id;
 		else this.changeItem(m, id);
+		const victim = STEALS_ITEM.test(from) && typeof tags.of === 'string' ? this.keyOf(tags.of) : null;
+		if (victim && victim !== key) this.loseItem(victim, id); // (only some of the ways to take an item write its |-enditem|)
 	}
 
 	onEndItem(parts) {
 		const key = this.keyOf(parts[1]);
 		if (!key) return;
+		// (a resist berry's second line comes after it was eaten: Symbiosis may have given another item in between)
+		if (parts.includes('[weaken]')) return;
+		if (this.traded && tagsOf(parts, 3).from === undefined) {
+			this.traded.set(parts[1], toID(parts[2]));
+			this.changeItem(this.mon(key), toID(parts[2]));
+		}
 		const m = this.mon(key);
 		m.items[m.epoch] = toID(parts[2]);
 		this.changeItem(m, '');
@@ -805,18 +924,18 @@ class History {
 		if (id === 'encore') {
 			// 3 turns, one more if its target does not act again this turn (Champions' Encore, queue.willMove)
 			m.encore = {move: m.lastMove, elapsed: 0, dur: 4, actedAfter: false,
-				pending: willAct => (willAct ? 3 : 4)};
+				pending: {acts: 3, not: 4}};
 		} else if (id === 'disable') {
 			// 5 turns, one fewer if its target still acts this turn or is the Pokémon moving now (Cursed Body)
 			const moving = this.ctx && this.ctx.key === key;
 			const mv = DEX.moves.get(parts[3] || '');
 			m.disable = {move: parts[3] ? (mv.exists ? mv.id : toID(parts[3])) : '', elapsed: 0, dur: moving ? 4 : 5,
-				actedAfter: false, pending: moving ? null : willAct => (willAct ? 4 : 5)};
+				actedAfter: false, pending: moving ? null : {acts: 4, not: 5}};
 		} else if (id === 'taunt') {
 			// 3 turns, one more if its target was on the field before this turn and does not act again this turn
 			const old = m.activeTurns > 0;
 			m.taunt = {elapsed: 0, dur: old ? 4 : 3, actedAfter: false,
-				pending: willAct => (old && !willAct ? 4 : 3)};
+				pending: {acts: 3, not: old ? 4 : 3}};
 		} else if (id === 'confusion' && tags.fatigue) {
 			m.rampage = null;
 		}
@@ -856,6 +975,8 @@ class History {
 			const base = this.persistent === 'trickroom' ? 7 : 5;
 			this.persistent = null;
 			this.trickRoom = this.timer(base, setter, null, base);
+		} else if (id === 'magicroom') {
+			this.magicRoom = true;
 		} else if (id.endsWith('terrain')) {
 			this.terrain = this.timer(5, setter, 'terrainextender', 8);
 			this.terrain.id = id;
@@ -920,14 +1041,14 @@ class History {
 			// of the turn that is whether it acted after the effect started; in a decision in the middle of the turn
 			// (after U-turn, say) a target on the field since the turn began that has not acted yet still will
 			const willAct = e.actedAfter || (!!this.turn && !m.actedThisTurn && m.activeTurns > 0);
-			const dur = e.pending ? e.pending(willAct) : e.dur;
+			const dur = e.pending ? lengthOf(e.pending, willAct) : e.dur;
 			return Math.max(0, dur - e.elapsed);
 		};
 		const item = this.itemNow(m);
 		const locked = m.active && !!m.choiceMove;
 		// Klutz makes a held choice item do nothing; while the ability is unknown the lock is known only if the
 		// species cannot have Klutz
-		const klutz = m.ability ? m.ability === 'klutz' : (mayHaveKlutz(m.key) ? null : false);
+		const klutz = m.ability ? m.ability === 'klutz' : (mayHaveKlutz(m.key) ? null : false); // (Magic Room keeps a lock)
 		const choiceKnown = !locked || (item !== null && (klutz !== null || !CHOICE_ITEMS.has(item)));
 		const choice = locked && choiceKnown && CHOICE_ITEMS.has(item) && !klutz ? {move: m.choiceMove} : null;
 		const locks = {

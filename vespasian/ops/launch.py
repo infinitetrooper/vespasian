@@ -19,6 +19,14 @@ null (or the current candidate) in the configuration. config/final-run-config.ha
         fills the unconfirmed values (a fresh run seed unless given; K), stamps the live build hashes, marks it final
         and writes the hash file. PPO values are confirmed by editing the file before (finalize refuses while "ppo" is
         still listed unless --ppo-confirmed is given).
+
+A model with a settings file (models/<name>.json, vespasian/models) is started the same way, with its own files:
+    python -m vespasian.ops.launch --model models/md-v2.json --finalize --k N [--seed S]
+        renders the settings (refused while a file they name is missing or does not match its sha256) and writes
+        config/<name>-run-config.json and its hash file
+    python -m vespasian.ops.launch --model models/md-v2.json [--dry-run] [--run-dir runs/<name>]
+        the checks above, and the settings must still render exactly that configuration (nothing changed since
+        --finalize); RUN_DIR also gets the settings as settings.json
 """
 from __future__ import annotations
 
@@ -138,7 +146,54 @@ def finalize(path=DEFAULT, root=ROOT, *, run_seed: int | None, k_updates: int, p
     return w
 
 
-def _start(run_dir: Path, cfg: dict) -> int:
+def places(model, config, run_dir, root=ROOT) -> tuple[Path, Path]:
+    """Where the run configuration and the run go: V1's own files without a model, config/<name>-run-config.json and
+    runs/<name> with one."""
+    if model is None:
+        cfg, rd = DEFAULT, Path(root) / "runs" / "final"
+    else:
+        from vespasian import models
+
+        name = models.load(model)["name"]
+        cfg, rd = Path(root) / "config" / f"{name}-run-config.json", Path(root) / "runs" / name
+    return Path(config or cfg), Path(run_dir or rd)
+
+
+def finalize_model(model, path, root=ROOT, *, run_seed: int | None, k_updates: int) -> dict:
+    """Render a model's settings into a final run configuration at `path`."""
+    from vespasian import models
+    from vespasian.calc import seeds as seedlib
+
+    if k_updates < 1:
+        raise ValueError(f"K must be a positive integer, got {k_updates!r}")
+    s = models.load(model)
+    cfg = models.render(s, run_seed=seedlib.fresh_run_seed() if run_seed is None else run_seed, k_updates=k_updates,
+                        root=root)
+    w = draft(cfg, unconfirmed={}, sources={"settings": f"{s['name']}, sha256 {models.settings_sha256(s)}"})
+    w["final"] = True
+    write_final(path, w, root)
+    return w
+
+
+def check_model(model, cfg: dict, root=ROOT) -> dict:
+    """The model's settings, refused unless they still render exactly the configuration that was made final."""
+    from vespasian import models
+    from vespasian.ops import runcfg
+
+    try:
+        s = models.load(model)
+        now = models.render(s, run_seed=cfg["run_seed"], k_updates=cfg["k_updates"], root=root)
+    except models.SettingsError as e:
+        raise Refused(str(e)) from None
+    a, b = dict(runcfg._leaves(cfg)), dict(runcfg._leaves(now))
+    changed = [".".join(k) for k in sorted({*a, *b}) if k not in a or k not in b or a[k] != b[k]]
+    if changed:
+        raise Refused(f"{model} no longer gives the configuration that was made final; different: "
+                      f"{', '.join(changed)}. Run --finalize again")
+    return s
+
+
+def _start(run_dir: Path, cfg: dict, settings: dict | None = None) -> int:
     from vespasian.ops import pin, runcfg
 
     run_dir = Path(run_dir).resolve()
@@ -146,6 +201,10 @@ def _start(run_dir: Path, cfg: dict) -> int:
     code = run_dir / pin.CODE
     try:
         runcfg.write(run_dir / "run-config.json", cfg)
+        if settings is not None:
+            from vespasian import models
+
+            (run_dir / "settings.json").write_text(models.dumps(settings))
         rec = pin.create(ROOT, run_dir)
         pin.check(run_dir, code, runcfg.config_hash(cfg, ROOT))
     except BaseException as e:
@@ -155,7 +214,8 @@ def _start(run_dir: Path, cfg: dict) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     p = subprocess.Popen(pin.command(code, "vespasian.ops.supervisor", [run_dir]), cwd=code,
-                         env=pin.environment(code), start_new_session=True, stdout=open(run_dir / "supervisor.stdout.log", "w"),
+                         env=pin.environment(code), start_new_session=True,
+                         stdout=open(run_dir / "supervisor.stdout.log", "w"),
                          stderr=open(run_dir / "supervisor.stderr.log", "w"))
     print(f"started the final run: supervisor pid {p.pid}, {run_dir}, pinned to commit {rec['commit'][:12]}")
     return 0
@@ -167,32 +227,44 @@ def main(argv=None) -> int:
     from vespasian.ops import pin
 
     ap = argparse.ArgumentParser(prog="python -m vespasian.ops.launch", description="start the final run")
-    ap.add_argument("--config", default=str(DEFAULT))
-    ap.add_argument("--run-dir", default=str(ROOT / "runs" / "final"))
+    ap.add_argument("--model", metavar="SETTINGS", help="start the model of this settings file (models/<name>.json)")
+    ap.add_argument("--config", help="the run configuration (default: config/final-run-config.json, or with --model "
+                                     "config/<name>-run-config.json)")
+    ap.add_argument("--run-dir", help="default: runs/final, or with --model runs/<name>")
     ap.add_argument("--dry-run", action="store_true", help="validate the configuration and exit without training")
     ap.add_argument("--finalize", action="store_true")
     ap.add_argument("--k", type=int)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--ppo-confirmed", action="store_true")
     a = ap.parse_args(argv)
+    try:
+        config, rd = places(a.model, a.config, a.run_dir)
+    except ValueError as e:                                             # the settings file is not right
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     if a.finalize:
         if a.k is None:
             print("refused: --finalize needs --k (5.11's K)", file=sys.stderr)
             return 2
         try:
-            w = finalize(a.config, ROOT, run_seed=a.seed, k_updates=a.k, ppo_confirmed=a.ppo_confirmed,
-                         stamp_builds=True)
+            if a.model:
+                w = finalize_model(a.model, config, ROOT, run_seed=a.seed, k_updates=a.k)
+            else:
+                w = finalize(config, ROOT, run_seed=a.seed, k_updates=a.k, ppo_confirmed=a.ppo_confirmed,
+                             stamp_builds=True)
         except (Refused, ValueError) as e:
             print(f"refused: {e}", file=sys.stderr)
             return 2
         print(f"final: run seed {w['config']['run_seed']}, K {w['config']['k_updates']}")
         return 0
     try:
-        cfg, _ = load_final(a.config, ROOT)
+        if a.model and not config.exists():
+            raise Refused(f"{config} does not exist: run --model {a.model} --finalize --k K first")
+        cfg, _ = load_final(config, ROOT)
+        settings = check_model(a.model, cfg) if a.model else None
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
-    rd = Path(a.run_dir)
     try:
         why = pin.problems(ROOT)
     except pin.PinError as e:
@@ -208,7 +280,7 @@ def main(argv=None) -> int:
         print(f"refused: {rd} exists; a stopped final run resumes with `python -m vespasian.ops.supervisor {rd}`",
               file=sys.stderr)
         return 2
-    return _start(rd, cfg)
+    return _start(rd, cfg, settings) if a.model else _start(rd, cfg)
 
 
 if __name__ == "__main__":

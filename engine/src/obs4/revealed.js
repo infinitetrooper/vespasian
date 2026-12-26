@@ -4,12 +4,14 @@
 // view lines (engine/src/view.js). The species is always known (team preview shows it). The rest becomes revealed
 // when the game shows it, and never earlier:
 //   move     the turn it is used: a '|move|' line of that Pokémon naming a move on its sheet, used as its own move
-//            (no [from], or [from] a lock, Sleep Talk or Instruct, which use the Pokémon's own moves). A move
+//            (no [from], or [from] a lock, Sleep Talk or Instruct, which use the Pokémon's own moves; a Round that another
+//            Round makes come next is its user's chosen move too). A move
 //            called through another effect (Metronome, Dancer, Magic Bounce, Copycat, ...) reveals nothing. A
 //            '|cant|' line naming the move it tried to use also reveals it.
 //   item     when it activates or is consumed: '|-item|' (shown held, e.g. Air Balloon, Frisk, Trick), '|-enditem|'
 //            (consumed or removed), '|-mega|' (the Mega Stone), an '-activate'/'-block' whose effect is 'item: X', or
-//            any line with '[from] item: X' (the holder is the '[of]' Pokémon when there is one, else the subject).
+//            any line with '[from] item: X' (the holder is the '[of]' Pokémon when there is one, else the subject). Not a
+//            berry's effect inside Bug Bite, Pluck or Fling: it was another's (one's own is shown leaving, '|-enditem|').
 //   ability  when it triggers: '|-ability|', an '-activate'/'-block'/'-start'/'-end' whose effect is 'ability: X',
 //            any line with '[from] ability: X' (the holder is the '[of]' Pokémon when there is one, else the subject;
 //            Trace: the subject holds Trace and the '[of]' Pokémon the traced ability), and a Mega Evolution (the
@@ -34,6 +36,9 @@ const {parseIdent} = require('../tracker');
 const DEX = Dex.mod('champions');
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const OWN_MOVE_SOURCES = new Set(['lockedmove', 'sleeptalk', 'instruct']);
+const FEEDS = new Set(['bugbite', 'pluck', 'fling']);
+// lines after which a move's effects are over (the empty one: Showdown writes it between a turn's parts)
+const ACTION_ENDS = new Set(['', 'switch', 'cant', 'upkeep', 'turn']);
 
 /**
  * Whose item or ability a '[from] item: X' / '[from] ability: X' line shows: 'of' (the '[of]' Pokémon: Rocky Helmet, Rough
@@ -64,6 +69,7 @@ class Revealed {
 		this.closed = closed;
 		this.rec = {p1: [], p2: []}; // by sheet index
 		this.stays = {}; // slot 'p2a' -> what was revealed in the stay there: {k, before, item, ability, moves}
+		this.feeding = false; // inside a move that can feed another's berry to a Pokémon
 		this.fell = {}; // 'p2:<name>' -> the stay that ended with that name shown fainting
 	}
 
@@ -166,6 +172,11 @@ class Revealed {
 		if (x) x.e[kind] = true;
 	}
 
+	/** An item's effect that names no item of its subject's: a berry another Pokémon held. */
+	_fed(eff) {
+		return this.feeding && !!DEX.items.get(eff.name).isBerry;
+	}
+
 	line(line) {
 		if (!line || line[0] !== '|') return;
 		const parts = line.split('|');
@@ -180,11 +191,13 @@ class Revealed {
 		}
 		const subject = args[0];
 		const from = tags.from !== undefined ? effectOf(tags.from) : null;
+		if (ACTION_ENDS.has(cmd)) this.feeding = false;
 		this._follow(cmd, args);
 		switch (cmd) {
 		case 'move': {
 			const src = tags.from !== undefined ? toID(String(tags.from).replace(/^move:\s*/, '')) : null;
-			if (src === null || OWN_MOVE_SOURCES.has(src)) this._revealMove(subject, args[1]);
+			this.feeding = FEEDS.has(toID(args[1]));
+			if (src === null || OWN_MOVE_SOURCES.has(src) || (src === 'round' && toID(args[1]) === 'round')) this._revealMove(subject, args[1]);
 			return; // a move line's [from] is never an item or ability of the user's own
 		}
 		case 'cant':
@@ -216,14 +229,15 @@ class Revealed {
 			break;
 		case '-activate': case '-block': case '-start': case '-end': {
 			const eff = effectOf(args[1]);
-			if (eff && eff.kind === 'item') this._reveal(subject, 'item', eff.name);
+			if (eff && eff.kind === 'item') { if (!this._fed(eff)) this._reveal(subject, 'item', eff.name); }
 			else if (eff && eff.kind === 'ability') this._reveal(subject, 'ability');
 			break;
 		}
 		default:
 			break;
 		}
-		if (from && (from.kind === 'item' || from.kind === 'ability') && cmd !== '-ability') {
+		if (from && (from.kind === 'item' || from.kind === 'ability') && cmd !== '-ability' &&
+			!(from.kind === 'item' && this._fed(from))) {
 			const who = holderIn(cmd, from, tags.of !== undefined && tags.of !== '');
 			const owner = who === 'of' ? tags.of : who && subject;
 			if (owner && parseIdent(owner)) this._reveal(owner, from.kind, from.name);

@@ -10,7 +10,8 @@
                                          many seeded orders of the teams and moves (1: the order as it is)
     GameMatchups(judge, roster, games_per_pair=2, stage="search")   the judge plays real games with both teams; score is
                                          the mean, weight the games. Another stage plays other games
-    Cache(provider)                      never asks for the same pair twice; .known {(a, b): Matchup} with a < b
+    Cache(provider)                      never asks for the same pair twice; .known {(a, b): Matchup} with a < b;
+                                         .asked: how many pairs the provider was asked for
 
 Values are rounded to PLACES (a score, the mean of two of them, to one more) before they are stored or used, so a
 resumed run reads back exactly what it had (3.7).
@@ -63,8 +64,10 @@ class PreviewMatchups:
             return [None] if shuffles == 1 else [rng_for("shuffle", a, b, k).getrandbits(32) for k in range(shuffles)]
         asked = [(self.roster[a].packed, self.roster[b].packed, s) for a, b in pairs for s in seeds(a, b)]
         values = []
+        # a judge with inputs of its own sees the pair through them; V1 and the stand-ins as ever
+        more = {"inputs": self.judge.inputs} if getattr(self.judge, "inputs", None) else {}
         with one_thread():          # the Node processes have the cores: measured 174 pairs/s against 114 with four
-            for chunk in self.pool.preview(asked):
+            for chunk in self.pool.preview(asked, **more):
                 values += self.judge.values([block for pair in chunk for block in pair])
         both = list(zip(values[0::2], values[1::2], strict=True))
         return [both[i:i + shuffles] for i in range(0, len(both), shuffles)]
@@ -98,10 +101,12 @@ class Cache:
     def __init__(self, provider):
         self.provider = provider
         self.known: dict[tuple[str, str], Matchup] = {}
+        self.asked = 0
 
     def estimate(self, pairs: list[tuple[str, str]], store: bool = True) -> list[Matchup]:
         ordered = [(a, b) if a < b else (b, a) for a, b in pairs]
         missing = [p for p in dict.fromkeys(ordered) if p not in self.known]
+        self.asked += len(missing)
         found = dict(zip(missing, self.provider.estimate(missing), strict=True))
         if store:
             self.known.update(found)

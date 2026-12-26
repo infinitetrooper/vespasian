@@ -19,6 +19,7 @@ const {spawn} = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../..');
 const MANIFEST = path.join(ROOT, 'calc/manifest.json');
+const {calcMode, switchOn} = require('../src/calc/mode');
 const FORMAT_ID = 'gen9championsvgc2026regmd';
 
 function tmp() {
@@ -108,7 +109,7 @@ function playOneGame(env) {
 		});
 		server.listen(0, '127.0.0.1', () => {
 			const cfg = {mode: 'play', worker: 5, gen: 1, host: '127.0.0.1', port: server.address().port, seed: 11,
-				games: 1, teams: 2, facts: {mode: fs.existsSync(MANIFEST) ? 'production' : 'verify'}};
+				games: 1, teams: 2, facts: {mode: calcMode()}};
 			const child = spawn(process.execPath, [path.join(ROOT, 'engine/src/worker.js'), JSON.stringify(cfg)],
 				{stdio: ['ignore', 'ignore', 'pipe'], env});
 			let err = '';
@@ -129,7 +130,13 @@ test('a worker with VESPASIAN_READBACK_DIR writes its readback; without it, noth
 	assert.equal(s.format_ids[FORMAT_ID] >= 1, true, JSON.stringify(s));
 	assert.deepEqual(Object.keys(s.format_ids), [FORMAT_ID]);
 	assert.match(s.calculator_build_hash, /^[0-9a-f]{64}$/);
-	if (fs.existsSync(MANIFEST)) {
+	if (switchOn()) {
+		// development, a build that may not be approved: the readback names the build it loaded and never calls it approved
+		assert.equal(s.calc_mode, 'verify');
+		assert.equal(s.calculator_build_hash, require('../src/calc/buildhash').buildHash(ROOT));
+		assert.equal(s.manifest_ok, false);
+	} else if (fs.existsSync(MANIFEST)) {
+		assert.equal(s.calc_mode, 'production');
 		assert.equal(s.calculator_build_hash, JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).build_hash);
 		assert.equal(s.manifest_ok, true);
 	}

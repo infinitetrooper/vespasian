@@ -262,7 +262,7 @@ def run_checks(seed: int, out_dir, dev: bool = True, updates: int | None = None,
             learning rate (not the starting one), not-a-number triggers and opponent statistics
       7.2b  work lost (training run time between that checkpoint and the kill) <= 600 s; during training no two
             checkpoints more than 600 s of run time apart
-      7.2c  after the resume and further checks the versions are V0..Vn exactly once each (records and files)
+      7.2c  after the resume and further checks the versions are I0..In exactly once each (records and files)
       7.2d  update steps continue across a kill without a gap
     -> [{"id", "pass", "measured", "threshold"}]"""
     import random
@@ -331,8 +331,8 @@ def run_checks(seed: int, out_dir, dev: bool = True, updates: int | None = None,
     lost_s = (last - lg2.trainer.updates) * scripted7.SECONDS_PER_UPDATE
     lg2.run(checks=4)
     vs = [r["version"] for r in lg2.records]
-    files = sorted(p.name for p in (run / "versions").glob("V*.pt") if not p.name.endswith(".optim.pt"))
-    want_files = sorted(f"V{v}.pt" for v in range(len(vs)))
+    files = sorted(p.name for p in lg2.names.files(run).values())
+    want_files = sorted(f"{lg2.names.name(v)}.pt" for v in range(len(vs)))
     r72c = _result("7.2c", vs == list(range(len(vs))) and files == want_files and len(vs) >= 3,
                    {"versions": vs, "version_files": files},
                    {"max_version_gaps": M["max_version_gaps"], "max_version_duplicates": M["max_version_duplicates"]})

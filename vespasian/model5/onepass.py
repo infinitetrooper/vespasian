@@ -17,6 +17,13 @@ module in our code (docs/verification/phase-5.md, reading 8). The wrapper is reu
         distribution's support for "trimmed", inside the full distribution's support for "train". A decision with
         n == 1 is forced (no model call): 0 passes. A pass over a key no decision was played for, or over rows with no
         key, also fails.
+        Look-ahead (check 5.12f, docs/think-ahead-plan.md 4.7): a decision a look-ahead was asked for has "look" in its
+        entry: {"max_leaves", "mode", "cand", "status": "looked" | "raw" | "lost" | "open"} (vespasian.lookahead.driver). Its one
+        pass is counted as any other's; a move from the table ("looked") must be one of the candidates, the raw policy's
+        move ("raw", or mode "advice") one its pass can give, and a decision whose game ended first ("lost") played none.
+        The look-ahead's own rows carry the key (game id, side, q, "la", id). Each must belong to such a decision, and a
+        decision may have at most max_leaves of them. With any of these the report has "look_ahead": the counts.
+    lookahead_loaded() -> [module names]    the look-ahead modules this process has loaded (5.12e: none at depth 0)
     scan_for_search(roots=None, extra=()) -> [hit]   hit = {"path", "line", "pattern", "text"}
         The automated search of our own code for a search module (5.12d). Two pattern groups:
           SEARCH_PATTERNS  tree search, Monte Carlo search, minimax, expectimax, alpha-beta, UCB/PUCT selection, a
@@ -31,6 +38,11 @@ module in our code (docs/verification/phase-5.md, reading 8). The wrapper is reu
         Default roots: vespasian/, engine/src, engine/tools, showdown-live/, calc/, encoder/ (Python, JavaScript
         and Rust files; never node_modules, target, tests, docs or data). With roots given, every file under them is treated as
         decision path (the planted negative control uses this). `extra`: more (name, regex) search patterns.
+        The look-ahead (docs/think-ahead-plan.md) is a setting, not hidden: its own folders (LOOKAHEAD_DIRS) copy and step
+        simulated battles and are named in the report instead of scanned. Everything else is scanned as before, with the
+        worker's require graph cut at one place: LOOKAHEAD_DOOR, the only file of the decision path that may require
+        them. Another file that does is a hit ("lookahead_door"), and so is a worker that requires the door outside
+        the branch for a game frame with `la`.
         ALLOWED lists the expected hits (the game's own `new Battle` in engine/src/game.js) with the reason; an
         allowed pattern found more often than allowed is a hit. This module's own pattern list is not scanned.
     scan_report(roots=None) -> {"hits", "allowed", "files", "decision_path", "patterns"} (what the check records).
@@ -38,6 +50,7 @@ module in our code (docs/verification/phase-5.md, reading 8). The wrapper is reu
 from __future__ import annotations
 
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -73,6 +86,9 @@ ALLOWED = {
     ("engine/src/game.js", "new_battle"): (1, "the game's own battle (one per game; Game's constructor)"),
 }
 SELF = Path(__file__).resolve()
+LOOKAHEAD_DIRS = ("engine/src/lookahead", "vespasian/lookahead")
+LOOKAHEAD_DOOR = "engine/src/lookahead_seam.js"
+_DOOR_BRANCH = re.compile(r"\n\tif \(m\.la\) \{[^\n]*\n\t\tif \(!LA\) LA = require\('\./lookahead_seam'\)")
 
 
 # ------------------------------------------------------------------------------------------------- the counter
@@ -128,6 +144,8 @@ class PassCounter(torch.nn.Module):
         for r, key in enumerate(keys):
             key = tuple(key)
             self.passes[key] += 1
+            if _is_look(key):
+                continue
             row = lg[r]
             keep = mask[r] if mask is not None else torch.isfinite(row)
             self.policy[key] = row[keep].clone()
@@ -138,6 +156,41 @@ class PassCounter(torch.nn.Module):
 
     def policy_for(self, key):
         return self.policy.get(tuple(key))
+
+
+def _is_look(key) -> bool:
+    return len(key) == 5 and key[3] == "la"
+
+
+def _look_counts(counter, looks: dict) -> tuple[dict, list]:
+    """5.12f: the look-ahead's rows by decision, and what is wrong with them."""
+    rows = Counter()
+    failures = []
+    for key, k in counter.passes.items():
+        if not _is_look(key):
+            continue
+        rows[key[:3]] += k
+        if k != 1:
+            failures.append({"key": list(key), "why": f"a look-ahead row with {k} passes"})
+    for key, n in rows.items():
+        if key not in looks:
+            failures.append({"key": list(key), "why": f"{n} look-ahead rows for a decision that asked for none"})
+        elif n > looks[key]["max_leaves"]:
+            failures.append({"key": list(key), "why": f"{n} look-ahead rows, over {looks[key]['max_leaves']}"})
+    by = Counter(x["status"] for x in looks.values())
+    failures += [{"key": list(k), "why": "its look-ahead never ended"} for k, x in looks.items()
+                 if x["status"] == "open" and x["mode"] == "play"]
+    return {"asked": len(looks), "looked": by["looked"], "raw": by["raw"], "lost": by["lost"],
+            "rows": sum(rows.values()), "most_rows": max(rows.values(), default=0)}, failures
+
+
+def _allowed(p: dict, logits) -> bool:
+    look = p.get("look")
+    if look and look["status"] == "lost":
+        return True
+    if look and look["status"] == "looked":
+        return int(p["action"]) in look["cand"]
+    return _drawable(logits, int(p["action"]), str(p["mode"]))
 
 
 def _drawable(logits, action: int, mode: str) -> bool:
@@ -167,23 +220,31 @@ def one_pass_report(counter: PassCounter, played) -> dict:
         if k != 1:
             failures.append({"key": list(key), "why": f"{k} forward passes"})
             continue
-        if _drawable(counter.policy_for(key), int(p["action"]), str(p["mode"])):
+        if _allowed(p, counter.policy_for(key)):
             drawn += 1
         else:
             failures.append({"key": list(key), "why": f"action {p['action']} cannot be drawn in mode {p['mode']} "
                                                        f"from its pass"})
     single_with = [list(p["key"]) for p in single if counter.passes_for(p["key"]) != 0]
     played_keys = {tuple(p["key"]) for p in played}
-    unplayed = [list(k) for k in counter.passes if k not in played_keys]
+    unplayed = [list(k) for k in counter.passes if k not in played_keys and not _is_look(k)]
+    looks = {tuple(p["key"]): p["look"] for p in multi if "look" in p}
+    look, look_bad = _look_counts(counter, looks) if looks or any(map(_is_look, counter.passes)) else (None, [])
+    failures = look_bad + failures
     ok = (drawn == len(multi) and not single_with and not unplayed and counter.unkeyed_rows == 0
-          and all(k == 1 for k in passes))
+          and all(k == 1 for k in passes) and not look_bad)
     return {"decisions": len(played), "multi_option": len(multi),
             "max_passes": max(passes) if passes else 0, "min_passes": min(passes) if passes else 0,
             "drawn_from_pass": drawn, "single_with_pass": len(single_with), "unplayed_passes": len(unplayed),
             "unkeyed_rows": counter.unkeyed_rows, "forward_calls": counter.calls,
             "modes": dict(Counter(str(p["mode"]) for p in multi)),
             "failures": failures[:20] + [{"single_with_pass": single_with[:5]}] * bool(single_with)
-            + [{"unplayed": unplayed[:5]}] * bool(unplayed), "passed": bool(ok and multi)}
+            + [{"unplayed": unplayed[:5]}] * bool(unplayed), "passed": bool(ok and multi),
+            **({"look_ahead": look} if look is not None else {})}
+
+
+def lookahead_loaded() -> list[str]:
+    return sorted(m for m in sys.modules if m == "vespasian.lookahead" or m.startswith("vespasian.lookahead."))
 
 
 # ------------------------------------------------------------------------------------------------- the scan
@@ -197,8 +258,13 @@ def _files(root: Path):
             yield p
 
 
-def worker_closure(entry: str = WORKER) -> set[Path]:
-    """Every JavaScript file the worker loads, by following its require('./...') calls (lazy ones included)."""
+def _is_lookahead(p: Path) -> bool:
+    return any((ROOT / d) in p.resolve().parents for d in LOOKAHEAD_DIRS)
+
+
+def worker_closure(entry: str = WORKER, doors: list | None = None) -> set[Path]:
+    """Every JavaScript file the worker loads, by following its require('./...') calls (lazy ones included), but for the
+    look-ahead's own folder; doors: gets every file that requires something in it."""
     seen: set[Path] = set()
     todo = [(ROOT / entry).resolve()]
     rx = re.compile(r"require\(\s*['\"](\.{1,2}/[^'\"]+)['\"]\s*\)")
@@ -214,8 +280,27 @@ def worker_closure(entry: str = WORKER) -> set[Path]:
             elif p.suffix not in (".js", ".json"):
                 p = p.with_name(p.name + ".js")
             if p.suffix == ".js" and p.exists():
+                if _is_lookahead(p):
+                    if doors is not None and f not in doors:
+                        doors.append(f)
+                    continue
                 todo.append(p)
     return seen
+
+
+def _door_hits(doors: list) -> list[dict]:
+    """The look-ahead's one way into the decision path: LOOKAHEAD_DOOR, required by the worker in one guarded place."""
+    door = (ROOT / LOOKAHEAD_DOOR).resolve()
+    hits = [{"path": _rel(f), "line": 0, "pattern": "lookahead_door", "text": "requires the look-ahead"}
+            for f in doors if f != door]
+    if door in doors:
+        rx = re.compile(r"require\([^)]*lookahead_seam")
+        text = (ROOT / WORKER).read_text()
+        users = [_rel(f) for f in worker_closure() if rx.search(f.read_text(errors="replace"))]
+        if users != [WORKER] or len(rx.findall(text)) != 1 or not _DOOR_BRANCH.search(text):
+            hits.append({"path": WORKER, "line": 0, "pattern": "lookahead_door",
+                         "text": f"{LOOKAHEAD_DOOR} must be required once, in the branch for a game frame with la"})
+    return hits
 
 
 def _rel(p: Path) -> str:
@@ -230,11 +315,15 @@ def scan_report(roots=None, extra=()) -> dict:
     roots = [Path(r) for r in roots] if explicit else [ROOT / r for r in DEFAULT_ROOTS]
     search = [(n, re.compile(rx)) for n, rx in (*SEARCH_PATTERNS, *extra)]
     copy = [(n, re.compile(rx)) for n, rx in COPY_PATTERNS]
-    closure = set() if explicit else worker_closure()
-    raw, files = [], []
+    doors: list = []
+    closure = set() if explicit else worker_closure(doors=doors)
+    raw, files, look = [], [], []
     for root in roots:
         for f in _files(root):
             if f.resolve() == SELF:
+                continue
+            if not explicit and _is_lookahead(f):
+                look.append(_rel(f))
                 continue
             files.append(f)
             in_path = explicit or f.resolve() in closure
@@ -253,8 +342,9 @@ def scan_report(roots=None, extra=()) -> dict:
             allowed += [dict(h, why=lim[1]) for h in hs]
         else:
             hits += hs
+    hits += _door_hits(doors)
     hits.sort(key=lambda h: (h["path"], h["line"]))
-    return {"hits": hits, "allowed": allowed, "files": len(files),
+    return {"hits": hits, "lookahead": {"files": look, "door": [_rel(f) for f in doors]}, "allowed": allowed, "files": len(files),
             "decision_path": sorted(_rel(p) for p in closure),
             "patterns": {"search": dict(SEARCH_PATTERNS), "copy": dict(COPY_PATTERNS), "extra": dict(extra)},
             "roots": [str(r) for r in roots]}
@@ -264,5 +354,5 @@ def scan_for_search(roots=None, extra=()) -> list[dict]:
     return scan_report(roots, extra)["hits"]
 
 
-__all__ = ["PassCounter", "one_pass_report", "scan_for_search", "scan_report", "worker_closure", "SEARCH_PATTERNS",
+__all__ = ["PassCounter", "one_pass_report", "lookahead_loaded", "scan_for_search", "scan_report", "worker_closure", "SEARCH_PATTERNS",
            "COPY_PATTERNS", "ALLOWED"]

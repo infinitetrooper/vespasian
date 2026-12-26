@@ -5,7 +5,10 @@
 // their own view as the game is played, engine/src/calc/ingame.js).
 //
 //   new FactSession({calc, table?, costCounters = true})
-//   .startGame(game)                     hooks the game's narrowing (call before the game's first choice)
+//   .startGame(game, {tables?, viewers?})   hooks the game's narrowing (call before the game's first choice)
+//                                        tables: {p1, p2}, each player's own bucket table, for its narrowing and its facts
+//                                        (odds.loadTables' views; default: the session's `table` for both); viewers: the
+//                                        players whose facts will be asked for (default: both)
 //   .decide(game, side) -> {text, rows, notComputed, illusion}   every fact of `side`'s view now (one call into the
 //                                        calculator with that player's narrowing, U12), as the frame's `facts` JSON
 //                                        text (engine/src/calc/wire.js's form; the worker puts it into the decide
@@ -55,8 +58,8 @@ class FactSession {
 		this.ended = {errors: 0, narrowMs: 0, narrowStats: {}};
 	}
 
-	startGame(game) {
-		const n = new InGameNarrowing(game, {calc: this.calc, table: this.table});
+	startGame(game, {tables = {p1: this.table, p2: this.table}, viewers = undefined} = {}) {
+		const n = new InGameNarrowing(game, {calc: this.calc, tables, viewers});
 		this.games.set(game, n);
 		return n;
 	}
@@ -84,12 +87,13 @@ class FactSession {
 	decide(game, side) {
 		const n = this.games.get(game);
 		if (!n) throw new Error('FactSession.decide: the game was not started with startGame');
+		if (!n.viewers.includes(side)) throw new Error(`FactSession.decide: ${side} is not one of the game's viewers`);
 		if (this.costCounters) this.calc.costTake(); // the narrowing's computations since the last decision are its own
 		const t0 = performance.now();
 		const input = game.factInput(side);
 		const packed = pack.packState(input);
 		const t1 = performance.now();
-		const out = factsText(this.calc, input, {narrowing: n.narrowing(side), table: this.table, packed});
+		const out = factsText(this.calc, input, {narrowing: n.narrowing(side), table: n.tables[side], packed});
 		const t2 = performance.now();
 		const t3 = t2;
 		const c = this.c;

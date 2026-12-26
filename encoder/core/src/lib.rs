@@ -28,7 +28,7 @@ pub mod tables;
 pub mod wire;
 
 /// The schema version this crate writes (vespasian/encoder/schema.py SCHEMA_VERSION).
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Why a position was not encoded: the Python encoder raises EncodeError (or another exception) for the same
 /// position; the identity check counts a refusal on one side only as a difference.

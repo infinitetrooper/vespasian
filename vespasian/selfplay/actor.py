@@ -74,6 +74,11 @@ in the last bits, so it is for a trial and the user's to decide.
 
 GPU work that macOS drops is computed again, with the same weights and before anything is sampled (gpufault.py): the answers,
 the random draws and the records are those of a pass that was not dropped.
+Look-ahead (docs/think-ahead-plan.md; off unless a SideRole has a `look` block): a turn decision of such a side gets a
+look-ahead after its forward pass (vespasian.lookahead.driver, which is loaded only then), and the positions it asks about
+join the next passes of the side's model. In an evaluation game the move waits for it (mode "play"). In a training game
+(mode "advice") the action is sampled, answered and recorded as without it, and the target goes to actor.look.on_target:
+TrainProgram(advice=vespasian.lookahead.advice.Advice) keeps it until the game ends and writes it into the ring record.
 """
 from __future__ import annotations
 
@@ -105,6 +110,7 @@ class SideRole:
     mode: str             # 'train' | 'trimmed' | 'top'
     tag: str              # SAMPLING_TAGS entry
     train: bool = False   # this side's decisions are training data (the learner in a training game)
+    look: dict | None = None   # look-ahead: a block of vespasian.lookahead.settings.play() (training: train())
 
 
 @dataclasses.dataclass
@@ -218,6 +224,7 @@ class Actor:
         self.retry = gpufault.Retry(self.device)
         self.games: dict[str, _Game] = {}
         self.program = None
+        self.look = None      # vespasian.lookahead.driver.Driver, from the first game with a side that looks ahead
         self.sampling = {t: set() for t in SAMPLING_TAGS}
         self.c = {"decisions": 0, "forward_passes": 0, "rows_nonfinite": 0, "encode_errors": 0,
                   "opp_encode_errors": 0, "games_issued": 0, "games_ended": 0, "infer_s": 0.0, "encode_s": 0.0,
@@ -261,6 +268,12 @@ class Actor:
             self._assert_role(role, meta.get("purpose"))
         if self.arrays and "purpose" not in spec:  # the worker's per-game purpose: evaluation never hides names
             spec["purpose"] = "training" if meta.get("purpose") == "train" else "evaluation"
+        if any(r.look for r in sides.values()):
+            if self.look is None:
+                from vespasian.lookahead.driver import Driver
+                adv = getattr(self.program, "advice", None)
+                self.look = adv.driver if adv is not None else Driver()
+            self.look.open(spec, {s: r.look for s, r in sides.items()}, "advice" if meta.get("purpose") == "train" else "play")
         G = _Game(g=g, program=self.program, sides=sides, meta=meta, track=track, arrays=self.arrays, enc=self.enc)
         self.games[g] = G
         self.program.on_issue(G)
@@ -288,6 +301,8 @@ class Actor:
         G = self.games.pop(str(msg["g"]), None)
         if G is None:
             return
+        if self.look is not None:
+            self.look.close(G.g)
         self.c["games_ended"] += 1
         G.program.on_end(G, msg)
 
@@ -329,6 +344,9 @@ class Actor:
         for i, m in enumerate(msgs):
             G = self.games[str(m["g"])]
             role = G.sides[m["s"]]
+            if self.look is not None and m["t"] != "decide":
+                answers[i] = self.look.frame(m, role.model, i)
+                continue
             if ("enc" in m) != self.arrays:
                 raise RuntimeError(f"game {m['g']}: a {'Rust-encoded' if 'enc' in m else 'observation'} decide frame "
                                    f"reached an actor whose encoder reads {'arrays' if self.arrays else 'observations'}")
@@ -349,7 +367,19 @@ class Actor:
         t1 = time.perf_counter()
         if groups and (self.hold_rows or self.min_rows):
             groups = self._hold(groups)
-        for rows, mask, logits, value in self._answers(groups):
+        more: dict = {}         # the look-ahead's rows by model: taken once, so that a pass computed again has them too
+        if self.look is not None:
+            groups = self._look_groups(groups, answers)
+            more = {key: self.look.rows(key) for key in groups}
+        for key, (rows, mask, logits, value) in zip(groups, self._answers(groups, more)):
+            if more.get(key):
+                nr = len(rows)
+                self.look.answer(more[key], logits, value, nr, answers)
+                # the width the decisions alone would have: a draw uses as many random numbers as its row is wide
+                from vespasian.model5.layout import ROW_BUCKETS
+                wide = ROW_BUCKETS["legal"]
+                mask = mask[:nr, :-(-max((n_options(r[1]) for r in rows), default=1) // wide) * wide]
+                logits, value = logits[:nr, :mask.shape[1]], value[:nr]
             # 2.7a: every legal option's score and the win chance must be finite
             ok = (torch.isfinite(value) & mask.any(-1)
                   & torch.isfinite(torch.where(mask, logits, torch.zeros_like(logits))).all(-1))
@@ -381,30 +411,38 @@ class Actor:
                     ent = float(-(nz * nz.log()).sum())
                     v = float(value[j])
                 answers[i] = a
+                if role.look and (good[j] if self.vector else bool(ok[j])):
+                    p = probs[j, :n]
+                    answers[i] = self.look.decide(m, p, v, role.mode, raw=a, then=lambda a, r=(G, m, role, pos, p, v, ent):
+                                                  self._record(*r[:4], a, float(torch.log(r[4][a])), *r[5:]))
+                    continue
                 self._record(G, m, role, pos, a, lp, v, ent)
         self.c["infer_s"] += time.perf_counter() - t1
-        self.c["decisions"] += sum(a is not None for a in answers)
+        self.c["decisions"] += sum(a is not None if self.look is None else self.look.has_index(a) for a in answers)
         return answers
 
-    def _answers(self, groups: dict):
+    def _answers(self, groups: dict, more: dict | None = None):
         """The models' answers to every group, in the groups' order: (rows, real mask, logits, value), the last two fp32 on
         the CPU. one_read: every group is computed first, the GPU's before the CPU's, so that the GPU works while the CPU does,
         and all the GPU's answers come back in one copy. The sampling that follows sees the same numbers in the same order.
+        more: {key: look-ahead rows}, which follow the group's own rows in the same pass and in its answers.
         A drop of GPU work computes everything that waited in the same read again (gpufault.Retry)."""
+        more = more or {}
+
         def ask(key, rows):
-            batch, mask = self._batch([r[4] for r in rows], key)
+            batch, mask = self._batch([r[4] for r in rows] + [r.pos for r in more.get(key, ())], key)
             if self.arrays:  # which decision each row is (5.12's one-pass counter); real rows only
-                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows]
+                batch["_keys"] = [(G.g, m["s"], int(m["q"])) for (_i, m, G, _role, _pos) in rows] + [r.key for r in more.get(key, ())]
             with torch.inference_mode() if self.inference else torch.no_grad():
                 out = self.models[key](batch, predict=False)
-            nr = len(rows)
+            nr = len(rows) + len(more.get(key, ()))
             return mask, out.logits.detach()[:nr, :mask.shape[1]].float(), out.value.detach()[:nr].float()
 
         def asked(key, rows):
             self.c["forward_passes"] += 1
             done = self.passes.setdefault(key, [0, 0])
             done[0] += 1
-            done[1] += len(rows)
+            done[1] += len(rows) + len(more.get(key, ()))
 
         gpu = {key for key in groups if self._gpu(self._device(key))}
         if not (self.one_read and gpu):
@@ -447,6 +485,17 @@ class Actor:
                 at += n + k
         for key, rows in groups.items():
             yield (rows, *got[key])
+
+    def _look_groups(self, groups: dict, answers: list) -> dict:
+        """The groups with one for every model the look-ahead has rows for; the prediction head's rows are answered."""
+        from vespasian.league.model_api import predict
+
+        def ask(key, *a):
+            model = self.models[key]
+            return self.retry.run(lambda: predict(model, self.enc, *a).float().cpu(), [model])
+
+        self.look.predict(ask, answers)
+        return {**{k: [] for k in self.look.groups()}, **groups}
 
     def _batch(self, positions, key="learner"):
         """Collates for inference. On the GPU the batch is padded (rows to a multiple of 32 with copies of
@@ -550,7 +599,7 @@ class TrainProgram:
     prefix = "tr"
 
     def __init__(self, kind: str, teams, seed: int, lam: float, ring, snapshot_share: float = 0.0,
-                 snapshots=None, wait=None):
+                 snapshots=None, wait=None, advice=None):
         if kind not in ("selfplay", "vs_random"):
             raise ValueError(kind)
         self.kind = kind
@@ -561,6 +610,7 @@ class TrainProgram:
         self.share = float(snapshot_share)
         self.snapshots = snapshots
         self.wait = wait
+        self.advice = advice        # look-ahead in training: vespasian.lookahead.advice.Advice
         self.builder = TrajectoryBuilder(labels=True)
         self.active = True
         self.collect = True
@@ -585,7 +635,8 @@ class TrainProgram:
         seed = self.rng.getrandbits(32)
         learner_seat = self.rng.choice(("p1", "p2"))
         other = "p2" if learner_seat == "p1" else "p1"
-        L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True)
+        L = SideRole("learner", mode_for("learner", "train"), "learner_train", train=True,
+                     look=self.advice.cfg if self.advice else None)
         if self.kind == "vs_random":
             players = {learner_seat: "py", other: "random"}
             sides = {learner_seat: L}
@@ -620,6 +671,7 @@ class TrainProgram:
 
     def on_end(self, G: _Game, msg) -> None:
         self.in_flight.discard(G.g)
+        targets = self.advice.take(G.g) if self.advice else {}
         trajs = self.builder.end(msg)
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
@@ -639,7 +691,7 @@ class TrainProgram:
             self.c["not_collected"] += 1
             return
         if G.arrays:
-            return self._write_arrays(G, trajs)
+            return self._write_arrays(G, trajs, targets)
         from vespasian.train.ppo import gae
         out = []
         for t in trajs:
@@ -673,7 +725,7 @@ class TrainProgram:
             self.c["bytes_written"] += len(payload)
 
 
-    def _write_arrays(self, G: _Game, trajs) -> None:
+    def _write_arrays(self, G: _Game, trajs, targets: dict | None = None) -> None:
         """Phase 5: one pack5 record per trajectory from the game's kept Rust frames (see the module docstring)."""
         from vespasian.train.ppo import gae
         enc = G.enc
@@ -684,7 +736,9 @@ class TrainProgram:
         for t in trajs:
             if not t.steps:
                 continue
-            made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent) if hasattr(enc, "record") else None
+            made = None
+            if hasattr(enc, "record") and not targets:      # (a record with look-ahead targets takes the steps below)
+                made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent)
             if made is not None:
                 labels, payload = made
                 if self.audit is not None:
@@ -716,7 +770,8 @@ class TrainProgram:
                 self.audit.append((G.g, t.side, list(labels)))
             out.append((len(blocks), enc.pack(blocks, ns, opp, [s.action for s in t.steps], [s.logp for s in t.steps],
                                              values, adv.tolist(), ret.tolist(), labels,
-                                             [G.ent[s.q] for s in t.steps])))
+                                             [G.ent[s.q] for s in t.steps],
+                                             **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}))))
         for n, payload in out:
             self.ring.put(payload, n, wait=self.wait or (lambda: None))
             self.c["trajectories"] += 1

@@ -20,12 +20,17 @@
 //     shownQueued below): the first mover is the opponent's and its action showed no move line of its own naming
 //     its queued move (it could not move: sleep, flinch, ...), or the second mover is the opponent's and was
 //     encored before it moved (Champions' Encore re-queues its action: the move it had queued is never shown).
+//   - neither when one of the two Pokémon is transformed at the action's start: it has the stats of the one it copied, not
+//     those of its own spread, and a copy of an opponent has stats its player is not shown. The bot's own reader follows
+//     the same rule (engine/src/bot/protocol_narrowing.js _copied).
 // It only reads the battle (its log, its queue and the state reader's view); it never changes the battle, copies it
 // or calls Showdown's damage code. An error inside it is counted (`errors`, with the last message) and the
 // observation skipped, so a fault rules nothing out (narrowing only ever keeps more buckets) and never stops the
 // game; the bench and the equivalence test require 0 errors.
 //
-//   new InGameNarrowing(game, {calc, table?}) -> hooks game.battle.runAction
+//   new InGameNarrowing(game, {calc, table? | tables?: {p1, p2}, viewers? = ['p1', 'p2']}) -> hooks game.battle.runAction
+//     tables: each viewer's own bucket table (odds.loadTables' views); table: the same one for both
+//     viewers: the players who narrow; the other's Narrowing stays at the prior (a worker leaves out who does not read it)
 //   .narrowing(viewer) -> the viewer's Narrowing (pass as computeFacts' opts.narrowing)
 //   .stats -> {p1: Narrowing stats, p2: ..., errors, lastError, ms: {read, hit, order}}
 
@@ -99,6 +104,12 @@ function shownQueued(pendingOrder, v, pend, lines, act, name) {
 	}
 }
 
+/** One of these slots holds a transformed Pokémon in this input (see the header). */
+const copied = (input, slots) => slots.some(slot => {
+	const m = odds.slotMonOf(input, slot);
+	return !!m && m.transformed;
+});
+
 /** The pair uses a queued move its viewer was never shown: the opponent's first mover's, or the opponent's second
  * mover's from before an Encore re-queued it. */
 function unshownQueued(o) {
@@ -106,13 +117,15 @@ function unshownQueued(o) {
 }
 
 class InGameNarrowing {
-	constructor(game, {calc, table = odds.loadTable()}) {
+	constructor(game, {calc, table = null, tables = null, viewers = SIDES}) {
 		this.game = game;
 		this.battle = game.battle;
 		this.calc = calc;
-		this.table = table;
-		odds.attach(calc, table);
-		this.narrow = {p1: new Narrowing({calc, viewer: 'p1', table}), p2: new Narrowing({calc, viewer: 'p2', table})};
+		const both = tables ? null : table || odds.loadTable();
+		this.tables = tables || {p1: both, p2: both};
+		this.viewers = viewers;
+		this.narrow = {};
+		for (const v of SIDES) this.narrow[v] = new Narrowing({calc, viewer: v, table: this.tables[v]});
 		this.pendingOrder = [];
 		this.turnSeen = -1;
 		this.turnStart = 0;
@@ -182,15 +195,18 @@ class InGameNarrowing {
 		const battle = this.battle;
 		const A = action.pokemon;
 		const aSlot = slotOf(A);
-		const inputs = {p1: this.game.factInput('p1'), p2: this.game.factInput('p2')};
-		for (const v of SIDES) this.narrow[v]._rows(inputs[v]);
+		const inputs = {};
+		for (const v of this.viewers) {
+			inputs[v] = this.game.factInput(v);
+			this.narrow[v]._rows(inputs[v]);
+		}
 		const pend = {action, A, aSlot, move: action.move.id, logStart: battle.log.length, inputs, packed: {}, hp: new Map()};
 		for (const side of battle.sides) for (const p of side.active) if (p) pend.hp.set(slotOf(p), p.hp);
 		// order: queued move actions of equal order and priority on the other side
 		for (const Y of battle.queue.list) {
 			if (Y.choice !== 'move' || !Y.pokemon || Y.pokemon.fainted || !Y.pokemon.isActive || Y.pokemon.side === A.side) continue;
 			if (Y.order !== action.order || Y.priority !== action.priority) continue;
-			for (const v of SIDES) {
+			for (const v of this.viewers) {
 				const hiddenFirst = A.side.id !== v;
 				const H = hiddenFirst ? A : Y.pokemon;
 				const mine = hiddenFirst ? Y.pokemon : A;
@@ -205,7 +221,7 @@ class InGameNarrowing {
 
 	after(pend) {
 		const slice = this.battle.log.slice(pend.logStart);
-		for (const v of SIDES) {
+		for (const v of this.viewers) {
 			const lines = viewLines(slice, v);
 			const act = parseAction(lines);
 			shownQueued(this.pendingOrder, v, pend, lines, act, this.battle.dex.moves.get(pend.move).name);
@@ -233,7 +249,7 @@ class InGameNarrowing {
 		this.pendingOrder = [];
 		if (!pending.length) return;
 		const excluded = {};
-		for (const v of SIDES) {
+		for (const v of this.viewers) {
 			excluded[v] = viewLines(this.battle.log.slice(this.turnStart), v).some(l => {
 				const p = l.split('|');
 				return (p[1] === 'move' && ORDER_MOVES.has(toID(p[3]))) || ORDER_EFFECTS.test(l);
@@ -259,7 +275,7 @@ class InGameNarrowing {
 
 	_orderObservation(v, o) {
 		const n = this.narrow[v];
-		if (!n.rowOf(o.hiddenIndex)) return;
+		if (!n.rowOf(o.hiddenIndex) || copied(o.input, [o.hSlot, o.mSlot])) return;
 		const packed = this._packed(o.first, v); // o.input is o.first's
 		n.observeOrder({input: o.input, hiddenIndex: o.hiddenIndex, hiddenFirst: o.hiddenFirst,
 			order: {packed, hiddenSlot: o.hSlot, hiddenMove: o.moves[o.hSlot], mySlot: o.mSlot, myMove: o.moves[o.mSlot]}});
@@ -307,7 +323,7 @@ class InGameNarrowing {
 		const H = side.active[SLOTS.indexOf(hiddenSlot[2])] || null;
 		if (!H) return;
 		const k = H.side.team.indexOf(H.set);
-		if (!this.narrow[v].rowOf(k)) return;
+		if (!this.narrow[v].rowOf(k) || copied(pend.inputs[v], [pend.aSlot, tSlot])) return;
 		const t0 = performance.now();
 		this.narrow[v].observeHit({input: pend.inputs[v], request: {attacker: pend.aSlot, target: tSlot, move: pend.move, hit: 1},
 			observation, packed: () => this._packed(pend, v)});

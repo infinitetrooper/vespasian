@@ -104,6 +104,7 @@ import argparse
 import json
 import sys
 
+from vespasian.calc import mode as calc_mode
 from vespasian.verify import fast as fast_suite
 from vespasian.verify import phase1, phase2
 from vespasian.verify import phase3
@@ -111,6 +112,9 @@ from vespasian.verify import phase4
 from vespasian.verify import phase5
 from vespasian.verify import phase6
 from vespasian.verify import phase7
+
+# the phases whose checks load the calculator the way a real run does: refused, unless --dev, under the development switch
+FORMAL_CALC = ("phase-4", "phase-5", "phase-6", "phase-7", "phase-8", "phase-9")
 
 
 def main(argv=None) -> int:
@@ -219,6 +223,12 @@ def main(argv=None) -> int:
     f = sub.add_parser("fast", help="the fast suite (all earlier phases' fast tests)")
     f.add_argument("--list", action="store_true", help="print the suites' commands")
     a = ap.parse_args(argv)
+
+    if a.cmd.startswith(FORMAL_CALC) and not (a.dev or getattr(a, "list", False) or getattr(a, "exit_check", False)):
+        why = calc_mode.refusal("a formal check")
+        if why:
+            print(f"refused: {why}", file=sys.stderr)
+            return 2
 
     if a.cmd == "fast":
         if a.list:

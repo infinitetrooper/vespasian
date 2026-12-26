@@ -30,7 +30,7 @@ function positions({n = 12, seed = 42809, rules = 'open'} = {}) {
 	const {decide} = require('../src/decide');
 	const {Observer4, options4} = require('../src/obs4');
 	const {FactSession} = require('../src/calc/session');
-	const mode = fs.existsSync(path.join(ROOT, 'calc/manifest.json')) ? 'production' : 'verify';
+	const mode = require('../src/calc/mode').calcMode();
 	const facts = new FactSession({calc: require('../src/calc/binding').load({mode}), costCounters: false});
 	const src = new TeamSource({seed});
 	const g = new Game({gameId: 'enc4', seed, teams: {p1: src.next(), p2: src.next()}});

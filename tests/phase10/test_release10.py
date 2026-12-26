@@ -25,12 +25,12 @@ def tool(name):
 @pytest.fixture()
 def run(tmp_path):
     """A run with two versions, the second the best, and a bot that played both, one of them also with look-ahead."""
-    from vespasian.league import model_api, versions
+    from vespasian.league import export, model_api, versions      # (V1's files carry the inputs of its own schema)
 
     d, records, shas = tmp_path / "run", [], {}
     for n in (1, 2):
-        meta = versions.save_version(d / "versions" / f"V{n}.pt", model_api.build(model_api.tiny_config(), seed=101001 + n),
-                                     version=n, training_step=1000 * n)
+        model = versions.mark(model_api.build(model_api.tiny_config(), seed=101001 + n), {"schema_version": export.V1_STAMP})
+        meta = versions.save_version(d / "versions" / f"V{n}.pt", model, version=n, training_step=1000 * n)
         shas[n] = meta["weights_sha256"]
         records.append({"version": n, "training_step": 1000 * n, "weights_sha256": shas[n], "yardstick_detail": {
             "random": {"games": 1000, "rate": 0.9 + n / 100}, "maxdamage": {"games": 1000, "rate": 0.7 + n / 100}}})

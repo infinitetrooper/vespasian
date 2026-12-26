@@ -233,7 +233,7 @@ def test_an_interrupted_check_is_replayed_and_no_game_is_counted_twice(tmp_path)
         for o in opponents:
             mine = [g for g in log if g["check"] == rec["check"] and g["purpose"] == "gate"
                     and g["session"] == rec["session"] and g["attempt"] == rec["attempt"]
-                    and g["b"] == f"V{o['opponent']}"]
+                    and g["b"] == f"I{o['opponent']}"]
             idx = sorted(g["game"] for g in mine)
             assert idx == list(range(o["games"])), (rec["check"], o["opponent"])
             total_gate += len(mine)

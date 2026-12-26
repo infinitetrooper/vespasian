@@ -7,7 +7,8 @@ Required, and checked by `missing()` (which names each item that is absent or in
   yardstick_table                   each version's results against the random and max-damage bots
   last_12_gate_results_with_rule    the last 12 gate checks, each with the rule it failed (None if promoted)
 When known, the plan's agreed defaults are included too: days run, games played, speed, disk used, a round-robin of
-versions, the commands to resume or continue, and suggested next steps.
+versions, the commands to resume or continue, and suggested next steps. An MD V2 run adds "sheets": each version's yardstick rates
+with open and closed sheets and, for teams of a pack, with common and rare teams.
 """
 from __future__ import annotations
 
@@ -18,11 +19,12 @@ import os
 import tempfile
 from pathlib import Path
 
+from vespasian.league.names import ITERATIONS, VERSIONS
 from vespasian.verify.thresholds6 import THRESHOLDS as _T
 
 REQUIRED = tuple(_T["6.7"]["summary_items"])
 LAST = _T["6.7"]["plateau"]          # 12
-OPTIONAL = ("days", "games", "speed", "disk_bytes", "round_robin", "commands", "next_steps")
+OPTIONAL = ("days", "games", "speed", "disk_bytes", "round_robin", "commands", "next_steps", "sheets")
 JSON_NAME = "plateau-summary.json"
 MD_NAME = "plateau-summary.md"
 
@@ -46,6 +48,8 @@ def build(info: dict) -> dict:
         results = list(info["gate_results"])
         doc["gate_checks_total"] = len(results)
         doc["last_12_gate_results_with_rule"] = [dict(g) for g in results[-LAST:]]
+    if info.get("names"):
+        doc["names"] = str(info["names"])            # what the run calls them: "iteration", or "version" in older runs
     for k in OPTIONAL:
         if k in info:
             doc[k] = json.loads(json.dumps(info[k]))
@@ -64,6 +68,8 @@ def _fmt(x, pct=False):
 
 
 def _markdown(doc: dict) -> str:
+    names = ITERATIONS if doc.get("names") == ITERATIONS.word else VERSIONS
+    word = names.word.capitalize()
     out = ["# Plateau summary", ""]
     out += [f"**Why the run stopped:** {doc.get('reason', '(missing)')}", ""]
     facts = [("Days run", doc.get("days")), ("Games played", doc.get("games")),
@@ -71,12 +77,20 @@ def _markdown(doc: dict) -> str:
     facts = [(k, v) for k, v in facts if v is not None]
     if facts:
         out += [f"- {k}: {_fmt(v)}" for k, v in facts] + [""]
-    out += ["## Versions and ratings", "", "| Version | Rating | Promoted at check |", "|---|---|---|"]
+    out += [f"## {word}s and ratings", "", f"| {word} | Rating | Promoted at check |", "|---|---|---|"]
     for v in doc.get("versions_with_ratings", []):
-        out.append(f"| V{v.get('version')} | {_fmt(v.get('rating'))} | {_fmt(v.get('promoted_at_check'))} |")
-    out += ["", "## Yardsticks (win rate)", "", "| Version | Random | Max-damage |", "|---|---|---|"]
+        out.append(f"| {names.letter}{v.get('version')} | {_fmt(v.get('rating'))} | {_fmt(v.get('promoted_at_check'))} |")
+    out += ["", "## Yardsticks (win rate)", "", f"| {word} | Random | Max-damage |", "|---|---|---|"]
     for y in doc.get("yardstick_table", []):
-        out.append(f"| V{y.get('version')} | {_fmt(y.get('random'), True)} | {_fmt(y.get('maxdamage'), True)} |")
+        out.append(f"| {names.letter}{y.get('version')} | {_fmt(y.get('random'), True)} | {_fmt(y.get('maxdamage'), True)} |")
+    if doc.get("sheets"):
+        out += ["", "## Yardsticks by sheets and teams (win rate)", "",
+                f"| {word} | Bot | Open sheets | Closed sheets | Common teams | Rare teams |", "|---|---|---|---|---|---|"]
+        for v in doc["sheets"]:
+            for bot in ("random", "maxdamage"):
+                r = v.get(bot) or {}
+                out.append(f"| {names.letter}{v['version']} | {bot} | " + " | ".join(
+                    _fmt(r.get(k), True) for k in ("open", "closed", "common", "rare")) + " |")
     out += ["", f"## Last {LAST} gate checks", "", "| Check | Promoted | Score vs best | Failed rule |",
             "|---|---|---|---|"]
     for g in doc.get("last_12_gate_results_with_rule", []):

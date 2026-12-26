@@ -26,7 +26,7 @@ def nobody(monkeypatch):
 def test_the_switches_are_the_modules_own_and_are_checked(monkeypatch):
     now = learner.learner_options()
     assert now == {"plan_ahead": True, "defer_stats": True, "flat_adam": False, "fast_collate": True, "props_single": True,
-                   "joint_gather": False, "merge_inputs": True, "inputs_once": True, "lean_loss": True}
+                   "joint_gather": False, "merge_inputs": True, "inputs_once": True, "lean_loss": True, "minibatch": 512}
     for bad, match in (({"flat": True}, "unknown"), ({"flat_adam": 1}, "true or false"), ({"flat_adam": "on"}, "true or")):
         with pytest.raises(ValueError, match=match):
             learner.set_learner_options({"plan_ahead": False, **bad})
@@ -65,7 +65,8 @@ def test_arms_that_differ_in_the_learner_are_not_called_the_same_chooser(tmp_pat
 
 
 def test_the_arms():
-    d = learner.learner_options()
+    d = T.speed_switches()
+    assert d == {k: v for k, v in learner.learner_options().items() if k != "minibatch"}     # an arm never changes the step size
     assert not any(T.arm_switches("today", d).values()) and T.arm_switches(T.AGAIN, d) == T.arm_switches("today", d)
     assert T.arm_switches("default", d) == d and all(T.arm_switches("all", d).values())
     assert T.arm_switches("default+flat_adam", d) == {**d, "flat_adam": True}

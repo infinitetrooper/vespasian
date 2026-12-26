@@ -3,9 +3,10 @@
     with NodePool(processes=None) as pool:        # default: one per CPU core
         pool.validate(teams) -> [{"ok", "packed", "problems", "outside_judge_pool"}]
         pool.export(packed) -> [Showdown export text]
-        pool.preview(pairs, seed=0) -> yields lists of (A's block, B's block), in order: the wire blocks both sides see
+        pool.preview(pairs, seed=0, inputs=None) -> yields lists of (A's block, B's block), in order: the wire blocks both sides see
             at team preview; pairs are (packed A, packed B, shuffle seed or None). A generator, so the reader can work
-            while the processes do and the blocks of a million pairs are never in memory together
+            while the processes do and the blocks of a million pairs are never in memory together. inputs: the judge's own
+            (judge.inputs_of); None: V1's, open sheets
         pool.first_views(pairs) -> yields lists of A's blocks only, for pairs of (packed A, packed B);
             here a team may be any four to six sets, also with the same Pokemon twice
         pool.import_texts(texts) -> [{"ok", "packed", "problems", "team"}]
@@ -108,8 +109,9 @@ class NodePool:
     def validate(self, teams: list[dict]) -> list[dict]:
         return self._results("validate", "teams", teams)
 
-    def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0):
-        for blocks in self._previews([{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed):
+    def preview(self, pairs: list[tuple[str, str, int | None]], seed: int = 0, inputs: dict | None = None):
+        for blocks in self._previews([{"a": a, "b": b, "shuffle": s} for a, b, s in pairs], seed=seed,
+                                     **({"inputs": inputs} if inputs else {})):
             yield list(zip(blocks[0::2], blocks[1::2], strict=True))
 
     def first_views(self, pairs: list[tuple[str, str]]):
