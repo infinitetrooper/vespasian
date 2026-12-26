@@ -6,7 +6,7 @@
                                          attribute of Actor, keep_tables (net.KEEP_TABLES), merge_inputs / lean_play (net's),
                                          or from_blocks / fast_end (frames.FROM_BLOCKS / FAST_END); batches=True also
                                          keeps every model input; gpu=True: the GPU's path through the actor and the model,
-                                         on the CPU ("learner": only for the actor's own device, not a past_device)
+                                         on the CPU
 """
 from __future__ import annotations
 
@@ -146,7 +146,7 @@ def keeping_tables(on):
 
 @contextlib.contextmanager
 def merging(merge_inputs, lean_play, gpu):
-    from vespasian.bench.step_ops import as_on_a_gpu
+    from tests.phase5.step_ops import as_on_a_gpu
 
     was = net.MERGE_INPUTS, net.LEAN_PLAY
     net.MERGE_INPUTS, net.LEAN_PLAY = bool(merge_inputs), bool(lean_play)
@@ -158,7 +158,7 @@ def merging(merge_inputs, lean_play, gpu):
 
 
 def as_if_on_a_gpu(actor):
-    """The actor takes its GPU's path; "cpu:0" stands for the GPU, so that a past_device ("cpu") is another device."""
+    """The actor takes its GPU's path; "cpu:0" stands for the GPU."""
     import torch
 
     actor.device = torch.device("cpu", 0)

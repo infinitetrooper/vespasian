@@ -23,5 +23,4 @@ Module map (who builds what: docs/verification/phase-6.md, "Build parts"):
     report.py     6.14 the weekly report
   After the parts
     loop.py       6.8  the league loop (training, checks, promotions, rollback, rating, reports)
-    vespasian/verify/phase6.py   `python -m vespasian.verify phase-6`
 """

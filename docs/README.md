@@ -8,13 +8,11 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [play.md](play.md) | Playing against it on Pokémon Showdown |
 | [goal.md](goal.md) | What the project is trying to do |
 | [architecture.md](architecture.md) | How the parts work |
-| [learn-trial.md](learn-trial.md) | The overnight trial that compares learning settings before a new training run |
 | [side-quizzes.md](side-quizzes.md) | Three optional extra questions the model can answer while it learns, off by default |
 | [learn-rl/index.html](learn-rl/index.html) | An interactive course on self-play. Download it and open it in a browser. |
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
-| [look-ahead-mac-test.md](look-ahead-mac-test.md) | Testing look-ahead on a copy of V1, in play and in training: one command, its rules and its report |
 | [look-ahead-bot.md](look-ahead-bot.md) | V8 with look-ahead on Showdown: how to start it, and how its rating is judged |
 | [release/model-card.md](release/model-card.md) | The draft page for the released model |
 | [release/mac-checklist.md](release/mac-checklist.md) | What to test on the training Mac before a release |

@@ -1,6 +1,6 @@
 'use strict';
 // Phase 2 engine-side tools and harnesses (U4): sample_positions.js (encoder tests), dex_dump.js (the
-// encoder's vocabulary), fixed_teams.js (check 2.0a), harness/listsizes.js (check 2.2f) and
+// encoder's vocabulary), fixed_teams.js (check 2.0a), and
 // harness/rqchoices.js (check 2.9a's independent source).
 //
 // Contracts:
@@ -13,8 +13,6 @@
 //   node engine/tools/fixed_teams.js validate   stdin: JSON array of packed teams -> stdout: JSON array of
 //     problem lists (empty = accepted by the gen9championsvgc2026regmd validator); the validator's output team
 //     is also returned when asked with `pack` (stdin: JSON array of set arrays -> [{packed, problems}]).
-//   harness/listsizes.js run({games, seed}) -> {games, decisions, multiDecisions, max, median, maxMulti,
-//     medianMulti, seed}: joint-list sizes over random-vs-random games played by Phase 1's code.
 //   harness/rqchoices.js fromRecord(record) -> [{side, rq, choice, outcome}] by replaying a Game record with
 //     Showdown and reading the round of each choice (engine/src/game.js roundOf).
 
@@ -67,15 +65,6 @@ test('fixed_teams.js validates packed teams with the Reg M-D validator', () => {
 	assert.equal(packed.length, 1);
 	assert.deepEqual(packed[0].problems, []);
 	assert.equal(typeof packed[0].packed, 'string');
-});
-
-test('listsizes.js reports the largest and median joint-list size (2.2f)', () => {
-	const {run} = require('../src/harness/listsizes');
-	const r = run({games: 10, seed: 7});
-	assert.equal(r.games, 10);
-	assert.ok(r.decisions >= r.multiDecisions && r.multiDecisions > 0);
-	assert.ok(r.max >= r.maxMulti && r.maxMulti >= r.medianMulti && r.medianMulti >= 2);
-	assert.ok(r.median >= 1);
 });
 
 test('rqchoices.js gives each recorded choice its side, round and outcome', () => {

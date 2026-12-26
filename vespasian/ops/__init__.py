@@ -9,15 +9,12 @@ The pieces that keep a multi-week training run alive and visible, built around P
     pin.py         -     a run's own copy of the code at the commit it was launched from
     supervisor.py  7.4   restarts the run with back-off; stops with an alert after 5 crashes in 10 minutes
     procs.py       7.3   heartbeat file, process roles, "is this process one we started?" before any kill
-    killmatrix.py  7.3   the kill matrix: kill -9 each role in turn, measure the recovery, check the gate games
     disk.py        7.7   the 50 GB cap and 10 GB free-disk guard, retention [A13], sampled full game logs
     throughput.py  7.6   the throughput-drop alert (monitoring only)
     audit.py       7.11  the cached-fact audit: caching is off (Phase 3, 3.18), so it proves no cache code loads
     alerts.py      7.5   alert files (the only way a stop or an alert is reported [C26]) and their reader
-    codesearch.py  7.5   the code search: no keep-awake command, no notification, no backup outside the project
     status.py      7.5, 7.8  the one-screen `status` command
     monitor.py     7.8   the metrics series and the per-minute sampler (memory, heat)
-    launchd.py     7.10  the reboot helper file and its one-line install command (never installed)
     switch.py            moves a stopped, pinned run to a commit with another calculator build, and back
     ctl.py               ./start.sh, ./stop.sh and ./status.sh: resume or launch a run, stop it, show how it is doing
     run.py         (after the parts) the production run command that wires everything together

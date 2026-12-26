@@ -365,7 +365,6 @@ def test_an_earlier_attempt_that_did_not_pass_blocks_until_a_reviewer_classifies
     ("wrong", ("invalid_test",), "test_fault"),
 ])
 def test_a_classification_that_may_not_stand_is_refused(tmp_path, kind, args, words):
-    from vespasian.calc import focused
     from vespasian.verify import phase3_focused as pf
 
     man, rec_path, n = _with_bad_attempt(tmp_path, kind)

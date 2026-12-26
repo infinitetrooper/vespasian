@@ -1,4 +1,4 @@
-"""Bridge harnesses for check 1.5 (the formal counts run in `verify phase-1`).
+"""Bridge harnesses for check 1.5.
 
     echo(round_trips, workers=8, fault=None, seed=0) -> {"round_trips", "lost", "duplicated", "crosswired", ...}
         Real Node workers (engine/src/worker.js in echo mode) over the real TCP bridge, with the do-nothing

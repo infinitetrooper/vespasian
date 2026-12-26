@@ -49,8 +49,7 @@ from vespasian.model.batch import (
     TCODE_SIZE, TOK_CAT_SIZES, EncodedBatch,
 )
 
-# ThinNet(width=DEFAULT_WIDTH) has 1.0-2.0M parameters (check 2.0b); attempt 1 uses this width (U3 records
-# it in vespasian.selfplay.attempt.ATTEMPT_1). Width is on the attempt menu; layers, heads and rank are not.
+# ThinNet(width=DEFAULT_WIDTH) has 1.0-2.0M parameters (check 2.0b).
 DEFAULT_WIDTH = 128
 LAYERS = 3
 HEAD_DIM = 32

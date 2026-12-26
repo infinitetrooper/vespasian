@@ -12,21 +12,14 @@ log, never by hand (docs/verification/phase-5.md, reading 9 "K's rounding").
         training clock, which stops while evaluations play (as A7's gates stop it), so "the final hour" is an hour
         of training, the same clock the gates count K on.
     round_half_up(x) -> int        2.5 -> 3 (Python's round() would give 2)
-    record_k(result, path)         writes {k, window, updates_last_hour, log_sha256, ...} as JSON; the same K again is
-                                   fine, a different K is refused (K is frozen for Phases 6, 9 and the final run).
-    K_PATH                         where 5.11 records K (runs/phase-5/k.json; verify phase-5 writes it there, Phase 6's
-                                   gates read it from there). Added at the integration with Phase 6.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import math
-import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-K_PATH = ROOT / "runs" / "phase-5" / "k.json"
 WINDOW_S = 3600.0
 HOURS_PER_GATE = 2
 RECENT = 30                                    # updates looked back over for run_s
@@ -62,7 +55,7 @@ def _rows(path: Path, time_key: str = "t") -> list[dict]:
 def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, clock_start: float | None = None,
                window_end: float | None = None, run_s: float | None = None) -> dict:
     """window_s: the final-hour window (3600 s). Only a development run passes a shorter one, to exercise the
-    arithmetic on its minutes-long log; such a result says so ("window_s") and record_k refuses it.
+    arithmetic on its minutes-long log; such a result says so ("window_s").
     clock_start: where the log's clock started (0.0 for the learner's training clock): the log then covers the hour
     when window_end - clock_start >= window_s, though its first update comes after the clock started (a 1-hour 5.10
     run, user decision 2026-12-21, cut 4). window_end: the end of the hour counted (default the last update's time;
@@ -109,30 +102,4 @@ def k_from_log(metrics_path, time_key: str = "t", window_s: float = WINDOW_S, cl
                           f"rounded (halves up) = {k}"}
 
 
-def record_k(result: dict, path) -> dict:
-    path = Path(path)
-    if float(result.get("window_s", WINDOW_S)) != WINDOW_S:
-        raise KError(f"K is measured over the final {WINDOW_S:.0f} s; a result over {result.get('window_s')} s (a "
-                     f"development run's) is never recorded")
-    rec = {"k": int(result["k"]), "updates_last_hour": result.get("updates_last_hour"),
-           "window_start": result.get("window_start"), "window_end": result.get("window_end"),
-           "updates_per_hour": result.get("updates_per_hour"), "log": result.get("log"),
-           "log_sha256": result.get("log_sha256"), "time_key": result.get("time_key"), "arithmetic": result.get("arithmetic"),
-           "rule": "K = updates in the final hour of 5.10's run x 2, rounded with halves up [C20, A8]"}
-    if not rec["log_sha256"] or len(str(rec["log_sha256"])) != 64:
-        raise KError("a K record needs the sha256 of the log it was computed from")
-    if path.exists():
-        old = json.loads(path.read_text())
-        if int(old["k"]) != rec["k"]:
-            raise KError(f"K is already recorded as {old['k']} in {path} (frozen for Phases 6, 9 and the final run); "
-                         f"refusing to write {rec['k']}")
-        return old
-    rec["recorded_at"] = time.time()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(rec, indent=1))
-    tmp.replace(path)
-    return rec
-
-
-__all__ = ["K_PATH", "k_from_log", "round_half_up", "record_k", "KError", "WINDOW_S", "HOURS_PER_GATE"]
+__all__ = ["k_from_log", "round_half_up", "KError", "WINDOW_S", "HOURS_PER_GATE"]

@@ -37,7 +37,6 @@ Rules:
 Real positions (games between two uniformly random players on the 8 fixed teams through the match-mode
 bridge, both seats Python, teams and moves shuffled per game) for the formal checks:
     collect_positions(n, seed, labelled_only=False, distinct=False) -> list of rows      (2.2c-e, 2.9b)
-    fit_examples(n=512, seed) -> (EncodedBatch, targets, rows)                            (2.1a-c)
     label_check(n_decisions=1000, seed) -> result                                         (2.9a)
     labels_off_check(n_games, seed) -> result                                             (2.9e, real games)
 A row is {g, side, q, rq, kind, obs, opts, actions, action, reward, opp, opp_label, opp_q}, with opp the
@@ -230,11 +229,6 @@ def rows_of(traj: Trajectory) -> list[dict]:
     return out
 
 
-def encode_trajectory(encoder, traj: Trajectory) -> list:
-    """Encoded positions of a trajectory's steps (opponent options included where there is a label)."""
-    return [encoder.encode(s.frame["obs"], s.frame["opts"], s.opp_frame) for s in traj.steps]
-
-
 # ---------------------------------------------------------------------------------------- real positions
 class RandomSelfPlay:
     """Scheduler and batch policy for games between two uniformly random Python players on the fixed teams
@@ -361,23 +355,6 @@ def collect_positions(n: int, seed: int, *, labelled_only: bool = False, distinc
     if encoder is not None:
         encoder.counts["duplicates"] = encoder.counts.get("duplicates", 0) + dup[0]
     return rows[:n]
-
-
-def fit_examples(n: int = 512, seed: int = 0, encoder=None, timeout_s: float = 3600.0):
-    """Check 2.1's examples (reading "Phase 2 2.1 examples"): n distinct non-forced positions with an opponent
-    label, from random-vs-random games on the fixed teams. Targets: the action played, the side's result
-    (1 / 0 / 0.5), the opponent's actual joint action. -> (EncodedBatch, targets, rows)."""
-    import torch
-
-    from vespasian.model.encoder import Encoder
-
-    encoder = encoder or Encoder()
-    rows = collect_positions(n, seed, labelled_only=True, distinct=True, encoder=encoder, timeout_s=timeout_s)
-    batch = encoder.collate([encoder.encode(r["obs"], r["opts"], r["opp"]) for r in rows])
-    targets = {"action": torch.tensor([r["action"] for r in rows], dtype=torch.long),
-               "value": torch.tensor([r["reward"] for r in rows], dtype=torch.float32),
-               "opp_label": torch.tensor([r["opp_label"] for r in rows], dtype=torch.long)}
-    return batch, targets, rows
 
 
 # ---------------------------------------------------------------------------------------- 2.9a and 2.9e

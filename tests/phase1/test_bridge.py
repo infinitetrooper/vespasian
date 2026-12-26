@@ -1,6 +1,6 @@
 """Checks 1.5a (small), 1.5b (one trial) and 1.5c (planted faults are detected).
 
-Contract (vespasian/bridge/harness.py):
+Contract (tests/phase1/bridge_harness.py):
     echo(round_trips, workers=8, fault=None, seed=0) -> {"round_trips", "lost", "duplicated", "crosswired"}
         Real Node workers (engine/src/worker.js in echo mode) over the real TCP bridge; every reply is
         checked against its game id, side and sequence number. fault in {"drop", "duplicate", "crosswire"}
@@ -16,7 +16,7 @@ import pytest
 
 
 def test_echo_small_has_no_faults():
-    from vespasian.bridge.harness import echo
+    from tests.phase1.bridge_harness import echo
 
     r = echo(20_000, workers=8, seed=1)
     assert r["round_trips"] == 20_000
@@ -25,14 +25,14 @@ def test_echo_small_has_no_faults():
 
 @pytest.mark.parametrize("fault,key", [("drop", "lost"), ("duplicate", "duplicated"), ("crosswire", "crosswired")])
 def test_planted_faults_are_detected(fault, key):
-    from vespasian.bridge.harness import echo
+    from tests.phase1.bridge_harness import echo
 
     r = echo(5_000, workers=8, fault=fault, seed=2)
     assert r[key] > 0, r
 
 
 def test_kill_one_worker_recovers():
-    from vespasian.bridge.harness import kill_trial
+    from tests.phase1.bridge_harness import kill_trial
 
     r = kill_trial(seed=3)
     assert r["deadlock"] is False

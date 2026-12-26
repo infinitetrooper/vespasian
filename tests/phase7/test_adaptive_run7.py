@@ -15,7 +15,6 @@ What is pinned here:
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -463,40 +462,6 @@ def test_the_run_refuses_a_schedule_it_cannot_run_and_a_real_one_that_is_not_nam
     refused(dict(good, lr_schedule="step"), "lr_schedule")
     refused(dict(good, lr_min=1e-3, lr_max=1e-3), "lr_min")
     refused(dict(good, lr_schedule="fixed"), "fixed", dev=True)
-
-
-def test_the_final_configuration_matches_attempt_3s_menu_end_to_end(tmp_path, monkeypatch):
-    """5.5's passing attempt -> the chain's prepare-config guard on the repository's own final configuration -> the
-    trainer's settings."""
-    from vespasian.ops import run
-    from vespasian.selfplay.run5 import ATTEMPT5_1
-
-    spec = importlib.util.spec_from_file_location("chain_final", ROOT / "tools" / "formal" / "chain.py")
-    chain = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chain)
-    (tmp_path / "config").mkdir()
-    p = tmp_path / "config" / "final-run-config.json"
-    p.write_text((ROOT / "config" / "final-run-config.json").read_text())
-    d = tmp_path / "runs" / "phase-5" / "attempt-3"
-    d.mkdir(parents=True)
-    menu = dict(ATTEMPT5_1, **ATTEMPT_3)
-    (d / "result.json").write_text(json.dumps({"attempt": 3, "formal": True, "passed": True, "menu": menu}))
-    monkeypatch.setattr(chain, "CHECKOUT", tmp_path)
-    monkeypatch.setattr("vespasian.ops.runcfg.live_builds", lambda root: {})
-
-    class C:
-        def stop(self, msg):
-            raise SystemExit(msg)
-
-        def log(self, msg):
-            pass
-
-    chain.prepare_config(C(), 174)
-    cfg = json.loads(p.read_text())["config"]
-    run.check_lr_settings(cfg)
-    ppo = run.trainer_options(cfg)["ppo"]
-    for k in ("lr", "entropy_coef", "batch_size", "gae_lambda", *KEYS):
-        assert getattr(ppo, k) == menu[k], k
 
 
 # ------------------------------------------------------------------------------------------------ the run command

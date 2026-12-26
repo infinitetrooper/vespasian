@@ -3,14 +3,14 @@
 A long training run is several processes: the run's main process (with Phase 5's trainer it is the inference process,
 where the actor answers every training decision, and the gate runner), the learner's own process (the trainer) and
 the Node workers. This module holds the small pieces the
-supervisor, the kill matrix and `status` share:
+supervisor and `status` share:
 
   - the exit codes of the run command: 0 finished, 3 stopped on purpose (never restarted), anything else a crash;
   - heartbeat.json: the run says "I am alive, in this phase, at this many updates" (written atomically, so a reader
     never sees half a file);
   - roles.json: which pids play which role (written atomically);
   - alive / ancestors / is_descendant: questions about processes, answered from `ps`;
-  - kill_descendant: the only way the kill matrix kills anything. It refuses (raising NotOurs, sending nothing)
+  - kill_descendant: the only way to kill anything. It refuses (raising NotOurs, sending nothing)
     unless the target is a live process that descends from the given ancestor (the harness's own child), so a test
     can never hit a process it did not start (Phase 3's formal run, other agents' processes).
 """
@@ -82,26 +82,6 @@ class Heartbeat:
 
 def read_heartbeat(path) -> dict | None:
     return _read_json(path)
-
-
-class Roles:
-    """roles.json: {"node_worker": [pids], "inference": [pid], "trainer": [pid], "gate_runner": [pid], "time"}."""
-
-    def __init__(self, path, clock=time.time):
-        self.path = Path(path)
-        self.clock = clock
-
-    def set(self, role: str, pids) -> None:
-        if role not in ROLES:
-            raise ValueError(f"unknown process role {role!r} (one of {ROLES})")
-        d = _read_json(self.path) or {}
-        d[role] = [int(p) for p in pids]
-        d["time"] = float(self.clock())
-        atomic_json(self.path, d)
-
-    def read(self) -> dict:
-        d = _read_json(self.path) or {}
-        return {r: [int(p) for p in d.get(r, [])] for r in ROLES if r in d}
 
 
 def _ps(field: str, pid: int) -> str | None:

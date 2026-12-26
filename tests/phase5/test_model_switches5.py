@@ -3,9 +3,6 @@
     PROPS_SINGLE (on)     an option's matched move row read alone, when every option of the batch matches at most one of its
                           actor's moves (checked here on the CPU; on a GPU only when the batch says so: PROPS_ONE, which the
                           trainer finds ahead of time). Exact: outputs and every gradient, both precisions.
-    JOINT_GATHER (off)    a joint row reads its options' parts by index instead of through a one-hot product. The outputs are
-                          exact; the gradients add the same terms in another order, so from 448 joint rows on (or for one
-                          position) their last bits differ: that is why it is off.
     the kept constants    small index ranges made once per device; nothing writes into them
 """
 from __future__ import annotations
@@ -150,26 +147,6 @@ def test_a_gpu_batch_that_does_not_say_so_takes_the_old_way(model, tbatch, monke
     assert seen == {"one": 2, "four": 2}
 
 
-# ------------------------------------------------------------------------------------------------ JOINT_GATHER
-@pytest.mark.parametrize("amp", [False, True])
-def test_reading_by_index_gives_every_output_bit_and_close_gradients(model, tbatch, monkeypatch, amp):
-    outside = Batch5({k: v.clone() for k, v in tbatch.items()})
-    outside["joint"][:, 3] = torch.tensor([-1, 40])                 # indices that name no option
-    outside["joint"][:, 4, 0] = 26
-    for name, b in {**_both(tbatch), "outside": outside}.items():
-        monkeypatch.setattr(net, "JOINT_GATHER", False)
-        off = _run(model, b, amp)
-        monkeypatch.setattr(net, "JOINT_GATHER", True)
-        on = _run(model, b, amp)
-        assert all(torch.equal(x, y) for x, y in zip(off[:12], on[:12], strict=True)), name
-        scale = max(float(x.abs().max()) for x in off[12:])
-        assert max(float((x - y).abs().max()) for x, y in zip(off[12:], on[12:], strict=True)) <= 1e-6 * scale, name
-
-
-def test_it_is_off_and_the_other_is_on():
-    assert net.PROPS_SINGLE is True and net.JOINT_GATHER is False
-
-
 # ------------------------------------------------------------------------------------------------ playing
 def test_a_playing_model_answers_the_same(model, tbatch, monkeypatch):
     m = model.eval()
@@ -177,13 +154,11 @@ def test_a_playing_model_answers_the_same(model, tbatch, monkeypatch):
         acting = Batch5({k: v for k, v in b.items() if not k.startswith("o_")})
         out = {}
         for props in (False, True):
-            for joint in (False, True):
-                monkeypatch.setattr(net, "PROPS_SINGLE", props)
-                monkeypatch.setattr(net, "JOINT_GATHER", joint)
-                for grad_off in (torch.no_grad, torch.inference_mode):
-                    with grad_off():
-                        o = m(acting, predict=False)
-                    out[props, joint, grad_off] = o.logits.clone(), o.value.clone()
+            monkeypatch.setattr(net, "PROPS_SINGLE", props)
+            for grad_off in (torch.no_grad, torch.inference_mode):
+                with grad_off():
+                    o = m(acting, predict=False)
+                out[props, grad_off] = o.logits.clone(), o.value.clone()
         first = next(iter(out.values()))
         assert all(torch.equal(a, b) for v in out.values() for a, b in zip(first, v)), name
 

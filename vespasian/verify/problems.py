@@ -156,7 +156,3 @@ def problems_of(cid: str, rec: dict) -> list[dict]:
         out.append(_make(cid, "fail", ",".join(fields)[:120], "check failed: " + (", ".join(fields) or "see measured"),
                          {"measured_fields": json.loads(json.dumps(summary, default=str))}))
     return out
-
-
-def crash_problem(kind: str, message: str, example: dict) -> dict:
-    return _make(f"job:{kind}", "crash", kind, message, example)

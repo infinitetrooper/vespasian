@@ -179,7 +179,7 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
     ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", []),
     ("speed", None), ("speed.actor_device", "mps"), ("speed.actor_device", None), ("speed.past_device", "cpu"),
-    ("speed.learner.flat_adam", 1), ("speed.learner.joint_gather", True)])
+    ("speed.learner.flat_adam", 1), ("speed.learner.lean_loss", True)])
 def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     from vespasian import models
 
@@ -539,13 +539,13 @@ def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped
         with pytest.raises(run.Refused, match="flat_adam"):
             run.check_settings(with_(c, learner_options={"flat_adam": True}))
     # what the settings do not ask for stays refused beside what they do
-    for kw, match in (({"actor": {"past_device": "cpu"}}, "past_device"), ({"actor": {"hold_rows": 4, "hold_ms": 20}}, "hold_rows")):
+    for kw, match in (({"actor": {"one_read": False}}, "one_read"), ({"learner_options": {"flat_adam": True, "plan_ahead": False}}, "plan_ahead")):
         with pytest.raises(run.Refused, match=match):
             run.check_settings(with_(cfg, **kw))
     # and a configuration that does not do what its settings say is no configuration
     for kw, match in (({"actor_device": "mps"}, "trainer.actor_device: "), ({"actor_device": None}, "trainer.actor_device: "),
                       ({"learner_options": {"flat_adam": False}}, "trainer.learner_options: "),
-                      ({"learner_options": {"flat_adam": True, "joint_gather": True}}, "trainer.learner_options: ")):
+                      ({"learner_options": {"flat_adam": True, "lean_loss": True}}, "trainer.learner_options: ")):
         with pytest.raises(runcfg.ConfigError, match=match):
             runcfg.validate(with_(cfg, **kw))
     assert len({runcfg.config_hash(c, ROOT) for c in (cfg, plain, with_(cfg, actor_device="mps"),

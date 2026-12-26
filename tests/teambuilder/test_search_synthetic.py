@@ -2,6 +2,7 @@
 C7 to C10's in `verify`; these are small."""
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import json
@@ -165,11 +166,11 @@ def test_same_seed_same_files_and_resume_changes_nothing(run, tmp_path):
 
 
 def test_resume_extends_a_run_and_refuses_another_configuration(run, tmp_path):
-    short = go(tmp_path / "short", se.replace(SMALL, generations=2))
+    short = go(tmp_path / "short", dataclasses.replace(SMALL, generations=2))
     with pytest.raises(ValueError, match="already"):
         go(short)
     with pytest.raises(ValueError, match="settings.children"):
-        go(short, se.replace(SMALL, children=61), resume=True)
+        go(short, dataclasses.replace(SMALL, children=61), resume=True)
     with pytest.raises(ValueError, match="seed"):
         go(short, seed=6, resume=True)
     with pytest.raises(ValueError, match="judge.spec"):
@@ -188,7 +189,7 @@ def test_it_stops_when_three_checks_show_no_progress():
 def test_the_pool_filter_holds_through_a_whole_run(tmp_path):
     data = {**U.data, "species": [{**s, "in_default_judge_pool": i < 12} for i, s in enumerate(U.data["species"])]}
     u = Universe(data)
-    settings = se.replace(SMALL, generations=2, pool="judge")
+    settings = dataclasses.replace(SMALL, generations=2, pool="judge")
     se.search(tmp_path / "r", u, SyntheticMatchups(SyntheticJudge(u, 1)), settings, 1, accept_all, log=lambda _: None)
     rows = [json.loads(x) for x in (tmp_path / "r" / "gen-0002" / "population.jsonl").read_text().splitlines()]
     assert all(r["outside_judge_pool"] == 0 for r in rows)

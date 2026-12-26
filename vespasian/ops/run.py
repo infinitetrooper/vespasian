@@ -38,8 +38,7 @@ signal), which the supervisor restarts with back-off.
     check_settings(cfg, root) raises Refused for a setting the trainer would not really use
     Run(run_dir, *, override=None, root=ROOT, limits=None) -> .league, .go() -> exit code
         limits (verify's command-line flags, never in the configuration or its hash): max_checks, max_seconds,
-        witness, save_before_gate (a folder: the run copies itself there right after the first gate check's begin
-        checkpoint, ops/saved.py; 7.3d's trials and 7.8a start from that copy)
+        witness
     main(argv) -> exit code
 
 The "settings" block (a run made from models/<name>.json with layout "v2"; docs/v2-plan.md 2.1 and 2.7) gives the team pack
@@ -278,8 +277,7 @@ def _speed(cfg: dict) -> dict:
 def check_actor_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "actor_device" and "actor" are ones the actor takes. A real
     configuration may only name what a run without them does, or the processor as the actor's device when its model settings
-    ask for it ("speed", vespasian/models): another device for the past versions alone ("past_device"), and holding rows for
-    larger batches, are open decisions of the user's (docs/decisions.md, "Move chooser speed work")."""
+    ask for it ("speed", vespasian/models)."""
     from vespasian.selfplay.actor import check_options, option_defaults
 
     tb = cfg.get("trainer") or {}
@@ -508,7 +506,7 @@ class _Hooks:
         self.r.after_chunk(league, info)
 
     def on_checkpoint(self, league, sidecar: dict) -> None:
-        self.r.on_checkpoint(league, sidecar)   # the rolling store's sidecars are the record; verify's saved copy
+        pass                                     # the rolling store's sidecars are the record
 
     def on_check(self, league, record: dict) -> None:
         self.r.on_check(league, record)
@@ -529,10 +527,9 @@ class Run:
         self.cfg = runcfg.load(self.rd / "run-config.json")
         self.opts = _dev_options(self.cfg)
         # verify's harness limits (command-line flags, never part of the configuration or its hash): stop after N
-        # checks or S seconds of run time, write ops.resume witness files beside each rolling checkpoint, and save a
-        # copy of the folder right after the first gate check's begin checkpoint (ops/saved.py; 7.3d and 7.8a)
+        # checks or S seconds of run time, and write ops.resume witness files beside each rolling checkpoint
         self.limits = {k: v for k, v in dict(limits or {}).items() if v is not None}
-        unknown = sorted(set(self.limits) - {"max_checks", "max_seconds", "witness", "save_before_gate"})
+        unknown = sorted(set(self.limits) - {"max_checks", "max_seconds", "witness"})
         if unknown:
             raise Refused(f"unknown limits {unknown}")
         self.dev = bool(self.cfg["dev"])
@@ -946,19 +943,6 @@ class Run:
                             c["discarded"] + self.eval_discarded)
         self.drawrate.check(c["games"], c["draws"] + c["capped"])
 
-    def on_checkpoint(self, league, sidecar: dict) -> None:
-        """verify's save_before_gate: the first gate check's begin checkpoint is on disk (the challenger saved, attempt
-        0, no gate game played) and league.json mirrors it; the folder is copied now (ops/saved.py)."""
-        dest = self.limits.get("save_before_gate")
-        ip = league.in_progress or {}
-        if not dest or int(ip.get("check", -1)) != 1 or int(ip.get("attempt", -1)) != 0 or Path(dest).exists():
-            return
-        from vespasian.ops import saved
-
-        ident = saved.save(self.rd, dest, league=league, sidecar=sidecar)
-        self.note(f"saved a copy of the run folder before its first gate check to {dest} (checkpoint "
-                  f"{ident['rolling_seq']}, {ident['updates']} updates, sha256 {ident['sha256'][:12]})")
-
     def on_check(self, league, rec: dict) -> None:
         self.fields["checks"] = int(rec["check"])
         self._log_check(rec)
@@ -1016,11 +1000,6 @@ class Run:
         from vespasian.league.state import SLICE_STOP, Halted
 
         try:
-            lg = self.league
-            if lg.resumed_from is not None:
-                # resumed from the first check's begin checkpoint itself (killed right after writing it): the folder
-                # is in that state now, so the copy verify asked for is made here
-                self.on_checkpoint(lg, lg.resumed_from)
             try:
                 out = self.league.run()
             except PauseRun as e:
@@ -1120,17 +1099,13 @@ def main(argv=None) -> int:
     ap.add_argument("--max-seconds", type=float, default=None, help="(verify) end after this much run time (exit 0)")
     ap.add_argument("--witness", action="store_true", default=None,
                     help="(verify) write a witness of the 7.2 fields beside every rolling checkpoint")
-    ap.add_argument("--save-before-gate", default=None, metavar="DIR",
-                    help="(verify) copy the run folder to DIR right after the first gate check's begin checkpoint "
-                         "(7.3d and 7.8a start from it)")
     a = ap.parse_args(argv)
     try:
         rd = pin.hand_over(a.run_dir, "vespasian.ops.run", sys.argv[1:] if argv is None else argv)
     except pin.PinError as e:
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_STOP
-    limits = {"max_checks": a.max_checks, "max_seconds": a.max_seconds, "witness": a.witness,
-              "save_before_gate": a.save_before_gate}
+    limits = {"max_checks": a.max_checks, "max_seconds": a.max_seconds, "witness": a.witness}
     if _dev_crash(rd):
         print("injected crash (inject/crash.json in a development configuration)", file=sys.stderr)
         return EXIT_CRASH

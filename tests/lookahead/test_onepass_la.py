@@ -5,7 +5,6 @@ import subprocess
 import sys
 
 import pytest
-import torch
 
 from tests.phase5.test_onepass5 import _batch, _Toy
 from vespasian.model5 import onepass

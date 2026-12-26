@@ -291,7 +291,7 @@ def test_both_encoders_agree_on_odd_beliefs(encoder, schema, closed_row):
     from vespasian.encoder import EncodeError
     from vespasian.rsenc import client
 
-    rows, want = [], []
+    rows = []
     for what, change in [*BAD.items(), *GOOD.items()]:
         obs, a, _ = _believed(closed_row)
         me, foe = _side(obs)

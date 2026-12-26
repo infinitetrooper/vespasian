@@ -221,10 +221,8 @@ def test_a_nan_is_skipped_and_undone_the_same(tbatch, monkeypatch):
     same_training(off, on)
 
 
-def test_twin_moves_and_joint_gather_train_the_same(tbatch, monkeypatch):
+def test_twin_moves_train_the_same(tbatch, monkeypatch):
     b = _mixed(tbatch)
-    same_training(_trained(b, monkeypatch, (False,) * 3), _trained(b, monkeypatch, (True,) * 3))
-    monkeypatch.setattr(net, "JOINT_GATHER", True)
     same_training(_trained(b, monkeypatch, (False,) * 3), _trained(b, monkeypatch, (True,) * 3))
 
 
@@ -266,7 +264,7 @@ def test_the_switches_are_on_and_the_learner_knows_them():
 
 def test_the_step_sends_far_fewer_operations(real_rows):
     """The counting tool runs, and what it counts went down (the numbers of 2026-12-25 are in docs/decisions.md)."""
-    from vespasian.bench import step_ops
+    from tests.phase5 import step_ops
 
     before = learner.learner_options(), net.packs, net.PAD_ON_CPU
     raw = [(r["block"], r["n"], None, 0, -1.0, 0.5, 0.1 * i, 1.0, -1, 0.5) for i, r in enumerate(real_rows) if r["n"] > 1]

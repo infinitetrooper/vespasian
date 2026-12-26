@@ -27,7 +27,6 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,36 +130,3 @@ def test_replayed_games_take_the_same_number_of_engine_steps():
     for e, x in zip(sch.ends, rep):
         assert x["outcomesMatch"] and x["copies"] == 0
         assert x["steps"] == e["steps"], (e["g"], x["steps"], e["steps"])
-
-
-def test_5_12a_evaluation_rounds_continue_until_the_count_is_reached():
-    """Found by the 2026-12-20 hunt (5.12a failed on seeds 8317015, 8317055, 8317075 with 59, 53 and 53 evaluation
-    decisions against 60): onepass_run played one fixed round of 2 * ceil(n / 20) evaluation games, about 9 to 10
-    multi-option decisions a game, so the evaluation kind could end below n (formal too: 100 games for 1,000).
-    phase5.eval_rounds plays rounds, each asking for the games still needed, until the count reaches n."""
-    import time
-
-    from vespasian.verify import phase5
-
-    got, asked = [0], []
-
-    def play(r, games):
-        asked.append((r, games))
-        got[0] += 9 * games
-
-    assert phase5.eval_rounds(60, lambda: got[0], play, time.monotonic() + 60) == 2
-    assert asked == [(0, 6), (1, 2)] and got[0] >= 60
-    got[0], asked[:] = 0, []
-    assert phase5.eval_rounds(1000, lambda: got[0], lambda r, g: got.__setitem__(0, got[0] + 11 * g),
-                              time.monotonic() + 60) == 1
-
-
-def test_5_12a_evaluation_rounds_stop_when_a_round_adds_nothing():
-    import time
-
-    import pytest
-
-    from vespasian.verify import phase5
-
-    with pytest.raises(RuntimeError, match="no evaluation decisions"):
-        phase5.eval_rounds(60, lambda: 0, lambda r, g: None, time.monotonic() + 60)

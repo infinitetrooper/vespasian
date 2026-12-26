@@ -4,7 +4,7 @@ the change:
   - a run resumed with --witness writes RUN_DIR/resumes.jsonl: the session, the checkpoint it resumed from (seq and
     the time it was written), its update count and the 7.2 field comparison against that checkpoint's witness (7.2a
     and 9.6 judged on the soak);
-  - the supervisor passes verify's run limits (--witness, --save-before-gate, ...) through to every run it starts:
+  - the supervisor passes verify's run limits (--witness, --max-checks, ...) through to every run it starts:
     supervisor.build(run_dir, run_args=[...]) and `python -m vespasian.ops.supervisor RUN_DIR -- ARGS...`.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ def test_the_heartbeat_carries_the_decision_counter(tmp_path):
 
 
 def test_a_resume_with_witness_writes_its_record(tmp_path):
-    from vespasian.ops import procs, run, soak
+    from vespasian.ops import procs, run
 
     rd = tmp_path / "run"
     _cfg(rd, k_updates=5, trainer="scripted", player="scripted", max_checks=6, gate_script={"2": 0.6},
@@ -65,7 +65,7 @@ def test_a_resume_with_witness_writes_its_record(tmp_path):
         p.wait()
     assert not (rd / "resumes.jsonl").exists()                        # nothing written by a fresh start
     r = run.Run(rd, limits={"witness": True})
-    recs = soak.read_jsonl(rd / "resumes.jsonl")
+    recs = [json.loads(x) for x in (rd / "resumes.jsonl").read_text().splitlines()]
     assert len(recs) == 1
     x = recs[0]
     assert x["session"] == r.session and x["resumed_from_seq"] == r.league.resumed_from["seq"]
@@ -75,13 +75,13 @@ def test_a_resume_with_witness_writes_its_record(tmp_path):
     # without --witness a resume writes no record (production runs are unchanged)
     r2 = run.Run(rd)
     r2.close()
-    assert len(soak.read_jsonl(rd / "resumes.jsonl")) == 1
+    assert len((rd / "resumes.jsonl").read_text().splitlines()) == 1
 
 
 def test_the_supervisor_passes_run_limits_through(tmp_path):
     from vespasian.ops import supervisor
 
-    s = supervisor.build(tmp_path / "rd", run_args=["--witness", "--save-before-gate", str(tmp_path / "copy")])
+    s = supervisor.build(tmp_path / "rd", run_args=["--witness", "--max-checks", "2"])
     assert s.argv[-4:] == [str(tmp_path / "rd"), "--witness", "--save-before-gate", str(tmp_path / "copy")]
     assert supervisor.build(tmp_path / "rd").argv[-1] == str(tmp_path / "rd")
     assert supervisor.parse_args([str(tmp_path / "rd"), "--", "--witness"]) == (str(tmp_path / "rd"), ["--witness"])

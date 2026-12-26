@@ -1,8 +1,7 @@
 """The league's trainer on Phase 5's real self-play (Phase 6 integration step; docs/verification/phase-6.md,
 "Integration with Phase 5"). It replaces the stand-in trainer (Phase 2's pieces in one process).
 
-It implements loop.py's Trainer protocol with Phase 5's training system exactly as Phase 5's runs use it
-(vespasian/selfplay/run5.py): the actor in this process (vespasian.selfplay.actor.Actor with Phase 5's Frames5, the
+It implements loop.py's Trainer protocol with Phase 5's training system: the actor in this process (vespasian.selfplay.actor.Actor with Phase 5's Frames5, the
 workers' Rust encoder with facts, every training game's frames kept and written to the shared-memory ring as pack5
 records with the opponent-prediction arrays [C9]) and the learner in its own process (vespasian.selfplay.learner,
 model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What the league adds over Phase 5's runs:
@@ -47,21 +46,20 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     process no chance to remove it, and the supervisor's cleanup of the run's process group also ends the helper that
     would) is removed when the next session starts on the same run folder; close() removes the ring and the file.
 
-    Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
-             compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
+    Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=False,
+             compile=False, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
              actor_device=None, actor_options=None, learner_options=None, look_ahead=None, quizzes=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
         device        the learner's device, and the actor's unless actor_device says otherwise (default model_api.play_device()); amp
-                      and compile default to Phase 5's formal profile on the Mac's GPU and off on the CPU
+                      and compile are off unless asked for
         lockstep      True (development runs and tests): the learner trains only while no game is played, so at most
                       one process is busy at a time; False (the real runs): actor and learner overlap, as in Phase 5
         nan_updates   learner update numbers given a NaN (6.12's checks and tests only)
         actor_device  where the actor and its models (the learner's copy, the past versions) run; None = `device`. The
                       learner stays on `device`
-        actor_options selfplay.actor.Actor's options (check_options): its reading switches, the holding of rows for larger
-                      batches and past_device, the past versions' own device; None = its defaults, neither of these
+        actor_options selfplay.actor.Actor's options (check_options): its reading switches; None = its defaults
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
         sheets        MD V2: {"closed_share": x}: that share of the training games has closed sheets, by the game's number
@@ -92,6 +90,8 @@ from vespasian.selfplay import gpufault
 
 MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
+BYTES_PER_DECISION = 24_000   # ring room per decision: wire blocks measured 14.9 KB mean, 30.5 KB max (49 positions), plus
+#                               the opponent arrays; records vary in size, so the ring holds 2.5 batches of the mean
 
 
 def _atomic_json(path: Path, obj) -> None:
@@ -221,8 +221,8 @@ class Trainer5:
     saves_shuffle = True         # the loop refuses to resume this trainer from a state without its shuffle generator
 
     def __init__(self, run_dir, run_seed: int, model_config: dict | None = None, ppo=None, pool="top25",
-                 max_in_flight: int = 1, device: str | None = None, amp: bool | None = None,
-                 compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
+                 max_in_flight: int = 1, device: str | None = None, amp: bool = False,
+                 compile: bool = False, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
                  sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
@@ -234,7 +234,6 @@ class Trainer5:
         from vespasian.selfplay.actor import check_options, subseed
         from vespasian.selfplay.learner import LearnerProc, check_learner_options
         from vespasian.selfplay.ring import Ring
-        from vespasian.selfplay.run5 import BYTES_PER_DECISION, PROFILES5
         from vespasian.train.ppo import PPOConfig
         from vespasian.verify.thresholds5 import THRESHOLDS as T5
 
@@ -261,10 +260,8 @@ class Trainer5:
         self.actor_device = str(actor_device or self.device)
         self.actor_options = check_options(actor_options)
         self.learner_options = check_learner_options(learner_options)
-        F = PROFILES5["formal"]
-        on_gpu = self.device != "cpu"
-        self.amp = bool(F["amp"] and on_gpu) if amp is None else bool(amp)
-        self.compile = bool(F["compile"] and on_gpu) if compile is None else bool(compile)
+        self.amp = bool(amp)
+        self.compile = bool(compile)
         self.advice = None
         if look_ahead:                           # nothing of it is loaded otherwise
             from vespasian.lookahead.advice import Advice
@@ -367,7 +364,7 @@ class Trainer5:
                     self.actor.drop_model(k)
             if key not in self.actor.models:
                 m = self.frozen.load(key, self.paths[v], finishing=finishing)
-                self.actor.set_model(key, m.to(getattr(self.actor, "past_device", None) or self.actor_device))
+                self.actor.set_model(key, m.to(self.actor_device))
         return key
 
     def frozen_models(self) -> dict:
@@ -465,6 +462,7 @@ class Trainer5:
         bad_in_a_row = 0
         self.learner.set_until(self.learner.updates())
         self.learner.resume()
+        self.learner.clock_run()
         while self.updates < target:
             self.learner.check()
             dg, ds = self._observe()
@@ -495,6 +493,7 @@ class Trainer5:
                 else:
                     self.srv.pump(0.005)
         self.learner.set_until(self.learner.updates())
+        self.learner.clock_stop()               # the training clock stands still while the league's games are played
         self._refresh()
         self._read_losses()
         return {"updates": self.updates - u0, "games": self.games - g0, "skipped": self.skipped - s0}
@@ -609,8 +608,7 @@ class Trainer5:
                           "params": info.get("params"), "options": info.get("options")}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
                         "keep_tables": net.KEEP_TABLES, "from_blocks": frames.FROM_BLOCKS,
-                        "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY,
-                        "pack_small": net.PACK_SMALL_GPU}
+                        "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY}
         out["event_shortcut"] = self.srv.event_shortcut
         if self.profile is not None:
             out["profile"], out["sheets"] = dict(self.profile), self.sheets

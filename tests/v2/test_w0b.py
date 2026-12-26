@@ -40,16 +40,11 @@ def _places(monkeypatch, tmp_path) -> dict:
     from vespasian.bench import throughput4
     from vespasian.calc import mode
     from vespasian.league import model_api
-    from vespasian.model5 import routing, rustcheck
     from vespasian.rsenc import match_identity
-    from vespasian.selfplay import run5
 
     return {
         "helper": mode.facts_option(),
         "model_api": model_api.facts_option(),
-        "run5": run5._facts_option(),
-        "rustcheck": rustcheck._facts(None),
-        "routing": _bridge_facts(monkeypatch, lambda: routing.run_routing(10, 1, 91_001, n_teams=2)),
         "match_identity": _bridge_facts(monkeypatch, lambda: match_identity.run(10, 91_002, n_teams=2)),
         "throughput4": _bridge_facts(monkeypatch, lambda: throughput4.run(1, 1, 91_003, tmp_path / "bench")),
         "test_rsenc_bridge": test_rsenc_bridge._facts_mode(),
@@ -66,15 +61,13 @@ def test_every_place_picks_the_same_mode(monkeypatch, tmp_path, value, want):
     if value is not None:
         monkeypatch.setenv(SWITCH, value)
     got = _places(monkeypatch, tmp_path)
-    assert got == {k: {"mode": want} for k in got} and len(got) == 10
+    assert got == {k: {"mode": want} for k in got} and len(got) == 7
 
 
 def test_a_mode_given_by_the_caller_stays(monkeypatch, tmp_path):
     from vespasian.bench import throughput4
-    from vespasian.model5 import rustcheck
 
     monkeypatch.setenv(SWITCH, "1")
-    assert rustcheck._facts({"mode": "production"}) == {"mode": "production"}
     got = _bridge_facts(monkeypatch, lambda: throughput4.run(1, 1, 91_004, tmp_path, facts_mode="production"))
     assert got == {"mode": "production"}
 
@@ -93,38 +86,28 @@ def test_only_the_helper_reads_the_variable_in_python():
 
 
 # ------------------------------------------------------------------------------------------- what is refused under it
-FORMAL = {"phase-4": "run", "phase-5": "run", "phase-5-attempt": "attempt", "phase-5-fullpool": "fullpool",
-          "phase-6": "run", "phase-7": "run", "phase-8": "run", "phase-9": "run"}
-
-
-@pytest.mark.parametrize("cmd", FORMAL)
-def test_a_formal_check_is_refused_while_the_variable_is_set(cmd, monkeypatch, capsys):
+def test_a_formal_check_is_refused_while_the_variable_is_set(monkeypatch, capsys):
     """In this process, with the phase's own work replaced: a missing refusal must not start a real formal check."""
-    import importlib
-
     from vespasian.verify import __main__ as cli
-
-    phase = importlib.import_module("vespasian.verify." + cmd[:7].replace("-", ""))
+    from vespasian.verify import phase4
 
     def started(*a, **kw):
         raise Seen("started")
 
-    monkeypatch.setattr(phase, FORMAL[cmd], started)
-    argv = [cmd] + (["1"] if FORMAL[cmd] != "run" else [])
+    monkeypatch.setattr(phase4, "run", started)
     for value in ("1", "0"):
         monkeypatch.setenv(SWITCH, value)
-        assert cli.main(argv) == 2
+        assert cli.main(["phase-4"]) == 2
         assert f"refused: {SWITCH}" in capsys.readouterr().err
         with pytest.raises(Seen):
-            cli.main([*argv, "--dev"])                 # development may use it
-        if FORMAL[cmd] == "run":
-            assert cli.main([*argv, "--list"]) == 0    # nothing is checked
+            cli.main(["phase-4", "--dev"])             # development may use it
+        assert cli.main(["phase-4", "--list"]) == 0    # nothing is checked
     for value in (None, ""):
         monkeypatch.delenv(SWITCH, raising=False)
         if value is not None:
             monkeypatch.setenv(SWITCH, value)
         with pytest.raises(Seen):
-            cli.main(argv)
+            cli.main(["phase-4"])
 
 
 @pytest.fixture

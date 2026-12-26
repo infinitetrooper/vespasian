@@ -2,6 +2,7 @@
 evolve.py; docs/team-builder-decisions.md, "Going wide")."""
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import json
 from collections import Counter
@@ -19,7 +20,7 @@ from vespasian.teambuilder.universe import rng_for
 
 TINY = sc.Sizes(teams=1200, guessed=8000, guess_ratio=20, batch=400, stages=((2, 100), (4, 40), (8, 20)), bank=300,
                 panel_from=200, panel=24, last=8)
-WIDE = se.replace(SMALL, trialled=300, trial=3, per_six=4, generations=4)
+WIDE = dataclasses.replace(SMALL, trialled=300, trial=3, per_six=4, generations=4)
 
 
 def screen(folder, **kw):
@@ -113,7 +114,7 @@ def test_a_wide_run(tmp_path):
     assert len(tried) == len(set(tried)) == 300
     children = [r["id"] for r in rows if r["origin"].get("generation") == 2 and r["origin"]["op"] != "random"]
     assert len(children) == 60 and set(children) <= set(tried)
-    plain = go(tmp_path / "plain", se.replace(SMALL, generations=4))
+    plain = go(tmp_path / "plain", dataclasses.replace(SMALL, generations=4))
     best = [np.mean([J.theta(r["team"]) for r in se.read_rows(d / "gen-0004" / "population.jsonl")[:30]]) for d in (run, plain)]
     assert best[0] > best[1], "more children tried find better teams"
 
@@ -130,7 +131,7 @@ def test_a_wide_run_resumes_to_the_same_files(tmp_path):
 def test_a_run_from_given_teams(screened, tmp_path):
     parts = [se.start_teams([screened / "top.jsonl"], part=(k, 3)) for k in range(3)]
     assert sorted(team_id(t) for p in parts for t in p) == sorted(r["id"] for r in se.read_rows(screened / "top.jsonl"))
-    settings = se.replace(WIDE, generations=2)
+    settings = dataclasses.replace(WIDE, generations=2)
     run = go(tmp_path / "from", settings, start=parts[1])
     first = se.read_rows(run / "gen-0000" / "population.jsonl")
     assert {r["id"] for r in first} == {team_id(t) for t in parts[1]} and {r["origin"]["op"] for r in first} == {"start"}
