@@ -57,7 +57,6 @@ Treat a batch as immutable (opt / oopt are cached views).
 """
 from __future__ import annotations
 
-import dataclasses
 import functools
 import hashlib
 import itertools

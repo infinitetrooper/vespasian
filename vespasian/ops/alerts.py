@@ -8,7 +8,6 @@ calls another program: the user finds alerts by running `python -m vespasian.ops
     V2_STOPS                 more of both, for what only a run with two kinds of sheets can meet (docs/verification/v2/w13.md)
     write_alert(alert_dir, kind, message, *, clock=time.time, **data) -> Path
     read_alerts(alert_dir) -> [dict]     newest first; also Phase 6's nan-guard-*.json and draw-rate-alert-*.json
-    DiscardMonitor(alert_dir, threshold=0.001, clock=time.time).check(finished, discarded) -> Path | None
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ import json
 import os
 import time
 from datetime import datetime, timezone
-from fractions import Fraction
 from pathlib import Path
 
 from vespasian.verify.thresholds7 import THRESHOLDS
@@ -87,27 +85,3 @@ def read_alerts(alert_dir) -> list:
     rows = [_read_one(p) for p in sorted(set(files))]
     rows.sort(key=lambda r: (r["time"], r["path"]), reverse=True)
     return rows
-
-
-class DiscardMonitor:
-    """One discarded_games alert per episode: when discarded / (finished + discarded) is strictly above the
-    threshold; re-armed once the share is back at or below it."""
-
-    def __init__(self, alert_dir, threshold: float = 0.001, clock=time.time):
-        self.alert_dir, self.clock = Path(alert_dir), clock
-        self.threshold = Fraction(str(threshold))
-        self.active = False
-
-    def check(self, finished: int, discarded: int):
-        total = int(finished) + int(discarded)
-        above = total > 0 and Fraction(int(discarded), total) > self.threshold
-        if not above:
-            self.active = False
-            return None
-        if self.active:
-            return None
-        self.active = True
-        return write_alert(self.alert_dir, "discarded_games",
-                           f"{discarded} of {total} games were discarded ({discarded / total:.4%}; limit "
-                           f"{float(self.threshold):.2%})", finished=int(finished), discarded=int(discarded),
-                           share=discarded / total, clock=self.clock)

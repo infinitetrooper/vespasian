@@ -3,7 +3,6 @@
 Every earlier phase's fast tests, run one suite after another from the project root:
     pytest                                   tests/ and showdown-live/tests/ (the Python fast tests)
     node --test engine/test showdown-live/tests    the Node fast tests
-    python -I tools/phase0/verify_phase0.py  Phase 0's check script (its data checks read "skipped" after cleanup)
     cargo test --release --locked            Phase 3's Rust tests (calc/; CARGO_HOME=.cache/cargo,
                                              CARGO_TARGET_DIR=calc/target, as vespasian/calc/hygiene.py sets them)
 run(out_path=runs/phase-1/fast.json, node_skip=None) -> {"suites": [{"name", "command", "returncode", "passed",
@@ -38,8 +37,6 @@ SUITES = (
      [sys.executable, "-m", "pytest", "tests", "showdown-live/tests"]),
     ("node", "node --test engine/test showdown-live/tests  (Node fast tests)",
      ["node", "--test", "engine/test", "showdown-live/tests"]),
-    ("phase0", "python -I tools/phase0/verify_phase0.py  (Phase 0's check script)",
-     [sys.executable, "-I", "tools/phase0/verify_phase0.py"]),
     ("cargo", "cargo test --release --locked  (calc/, the fact calculator's Rust tests)",
      ["cargo", "test", "--manifest-path", "calc/Cargo.toml", "--release", "--locked"]),
 )

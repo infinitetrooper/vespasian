@@ -8,7 +8,6 @@ Interface:
         .beat(phase, **fields) atomically writes {"pid": os.getpid(), "session", "time", "phase", **fields}
         phases: "start", "train", "gate", "paused", "stopped"
     procs.read_heartbeat(path) -> dict | None   (None when missing; never a half-written file)
-    procs.Roles(path)  .set(role, pids) (atomic; an unknown role raises ValueError)  .read() -> {role: [pids]}
     procs.alive(pid) -> bool   False for a pid that does not exist and for a zombie (exited, not yet reaped)
     procs.ancestors(pid) -> [ppid, ppid's ppid, ...] up to 1 (from `ps -o ppid= -p <pid>`)
     procs.is_descendant(pid, ancestor) -> bool
@@ -18,7 +17,6 @@ Interface:
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
@@ -41,20 +39,6 @@ def test_heartbeat_round_trip(tmp_path):
     assert not list(tmp_path.glob("*.tmp*"))
     with pytest.raises(ValueError):
         hb.beat("sleeping")
-
-
-def test_roles(tmp_path):
-    from vespasian.ops import procs
-
-    r = procs.Roles(tmp_path / "roles.json")
-    r.set("node_worker", [11, 12])
-    r.set("trainer", [os.getpid()])
-    got = r.read()
-    assert got["node_worker"] == [11, 12] and got["trainer"] == [os.getpid()]
-    assert set(procs.ROLES) == {"node_worker", "inference", "trainer", "gate_runner"}
-    with pytest.raises(ValueError):
-        r.set("helper", [1])
-    assert json.loads((tmp_path / "roles.json").read_text())["node_worker"] == [11, 12]
 
 
 def test_descendants_are_recognised_and_others_refused(tmp_path):

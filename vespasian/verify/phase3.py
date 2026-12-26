@@ -89,7 +89,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNS_DIR = ROOT / "runs" / "phase-3"
 DEV_DIR = RUNS_DIR / "dev"
 REGISTER = RUNS_DIR / "seeds-dev.jsonl"
-HUNT_REGISTER = RUNS_DIR / "seeds-hunt.jsonl"  # the bug hunt's seeds (vespasian/verify/hunt.py): never formal seeds
+HUNT_REGISTER = RUNS_DIR / "seeds-hunt.jsonl"  # the bug hunt's seeds: never formal seeds
 STOP_FILE_NAME = "STOP"  # DIR/STOP: written at a checkpoint stop (vespasian/verify/checkpoint.py) or on SIGTERM
 TERM_GRACE_S = 90        # after SIGTERM: the harnesses stop at their next progress update; whatever is left is killed
 PROGRESS = RUNS_DIR / "progress.jsonl"
@@ -257,7 +257,7 @@ DEV = {
     # U13 finish: 15,000 (was 3,000) so the scaled 3.14b mark is not decided by chance for the rarest rows; still a
     # development count, not a mark. Since the user's 2,000,000 (2026-12-16) the scaled mark is 2,000 x 15,000 /
     # 2,000,000 = 15 against about 17-18 expected for the rarest rows (Growth): a dev call's 3.14b can miss by
-    # chance; the hunt judges 3.14b over every slice of a build instead (vespasian/verify/hunt.py)
+    # chance; the hunt judges 3.14b over every slice of a build instead
     "diff_n": 15000, "diff_chunk": 5000,
     "state_points": 1500,
     "pairs": 40, "pairs_plant": 10,
@@ -2659,7 +2659,7 @@ def run(only=None, out_dir=None, dev: bool = False, run_seed: int | None = None,
 
 
 def combined_refusal(v: dict) -> str | None:
-    """The combined result (vespasian/verify/phase3_combine.py; the user's rolling decision of 2026-12-18) stands in for
+    """The combined result (the user's rolling decision of 2026-12-18) stands in for
     one full formal call only if every required row is accounted for: run in the base formal call (its run seed),
     carried by the identity replay with 0 differences, or judged by the combine step on saved job outputs."""
     comb = v["combined"]

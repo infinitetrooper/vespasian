@@ -443,14 +443,3 @@ def test_the_advantages_are_gaes_to_the_last_bit():
 def test_they_are_on():
     assert frames.FROM_BLOCKS is True and frames.FAST_END is True
     assert isinstance(fastend, types.ModuleType)
-
-
-def test_the_timing_tool_compares_before_it_times(tmp_path, monkeypatch, capsys):
-    from vespasian.bench import chooser_parts as T
-
-    assert T.main(["--games", "4", "--rounds", "1", "--save", str(tmp_path / "g"), "--out", str(tmp_path / "r.json")]) == 0
-    assert "game end" in capsys.readouterr().out and (tmp_path / "r.json").exists()
-    monkeypatch.setattr(fastend, "advantages", lambda v, r, lam: ([0.0] * len(v), [0.0] * len(v)))
-    assert T.main(["--load", str(tmp_path / "g"), "--rounds", "1"]) == 1
-    assert "differ" in capsys.readouterr().err
-    assert frames.FROM_BLOCKS is frames.FAST_END is True

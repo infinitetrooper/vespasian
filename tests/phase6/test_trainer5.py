@@ -9,6 +9,7 @@ teams, training seeds only), pauses (the bridge stops), and its weights, optimis
 """
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 
 import pytest
@@ -65,7 +66,12 @@ def test_trainer5_trains_pauses_and_restores(tmp_path):
         tr.pause()
         assert r["updates"] == 2 and r["skipped"] == 1 and r["games"] >= 1
         assert tr.paused and tr.srv is None
+        rows = [json.loads(x) for x in (tmp_path / "trainer" / "metrics.jsonl").read_text().splitlines()]
+        clock = [r["training_s"] for r in rows]          # it runs while the trainer trains (kfix counts K on it)
+        assert clock[0] > 0 and clock == sorted(clock) and tr.learner.training_s() >= clock[-1]
+        stopped = tr.learner.training_s()
         st = tr.state()
+        assert tr.learner.training_s() == stopped        # and stands still while the trainer is paused
         assert st["kind"] == "phase5" and st["trainer"] == "fast"
         assert st["learner_updates"] == 3 and st["skipped"] == 1
         assert st["nan_guard"]["triggers"] and len(st["nan_guard"]["triggers"]) == 1        # 6.12 through the learner
@@ -152,20 +158,16 @@ def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
         tr.close()
 
 
-def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
-    """actor_device puts the actor and every model it plays there and leaves the learner where it was; with past versions'
-    rows held for larger batches the games still finish, both kinds are trained on, and pause() lets go of every held row
-    at once, so it drains as fast as the games end."""
-    import time
-
+def test_trainer5_with_its_own_actor_device(tmp_path):
+    """actor_device puts the actor and every model it plays there and leaves the learner where it was; both kinds of
+    game are trained on and pause() drains them."""
     from vespasian.league.trainer5 import Trainer5
     from vespasian.train.ppo import PPOConfig
 
     cfg = model_api.tiny_config()
-    hold = {"hold_rows": 3, "hold_ms": 60.0, "past_device": "cpu"}
     tr = Trainer5(tmp_path, SEED + 3, model_config=cfg, pool="top25", max_in_flight=8, device="cpu",
                   ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=160, gae_lambda=0.95), actor_device="cpu",
-                  actor_options=hold)
+                  actor_options={"one_read": True})
     try:
         assert "actor" not in str(sorted(tr.state())) and tr.live_settings() is None
         versions.save_version(tmp_path / "V0.pt", model_api.build(cfg, seed=5), version=0, training_step=0)
@@ -173,23 +175,14 @@ def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
         tr.resume()
         live = tr.live_settings()["actor"]
         assert live == {"device": "cpu", "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True,
-                        "one_read": True, "past_device": "cpu", "min_rows": 0, "min_ms": 0.0, **hold,
-                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True,
-                        "pack_small": False}
+                        "one_read": True,
+                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True}
         assert tr.live_settings()["event_shortcut"] == "on"
         while tr.state()["feed_counts"].get("train_past", 0) < 2:
             tr.train_updates(1)
-        actor, srv, waiting = tr.actor, tr.srv, 0
+        actor, srv = tr.actor, tr.srv
         assert all(p.device.type == "cpu" for m in actor.models.values() for p in m.parameters())
-        assert actor.c["held"] > 0 and actor.c["released_late"] + actor.c["released_full"] > 0
-        until = time.monotonic() + 60
-        while not waiting and time.monotonic() < until:          # pause while a row is held
-            tr._pump()
-            waiting = len(srv._decides)
-        held = actor.c["held"]
-        t0 = time.monotonic()
         tr.pause()
-        assert waiting and time.monotonic() - t0 < 120 and actor.c["held"] == held
         st = tr.state()
         assert not actor.games and not srv._decides and st["discarded"] == 0 and srv.c["deaths"] == 0
         assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
@@ -200,8 +193,8 @@ def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
 def test_trainer5_refuses_actor_options_it_does_not_know(tmp_path):
     from vespasian.league.trainer5 import Trainer5
 
-    with pytest.raises(ValueError, match="hold_ms"):
-        Trainer5(tmp_path, SEED, model_config=model_api.tiny_config(), device="cpu", actor_options={"hold_rows": 3})
+    with pytest.raises(ValueError, match="one_red"):
+        Trainer5(tmp_path, SEED, model_config=model_api.tiny_config(), device="cpu", actor_options={"one_red": True})
     assert not (tmp_path / "trainer" / "ring.json").exists()
 
 
@@ -213,7 +206,7 @@ def test_trainer5_hands_the_learner_its_speed_switches(tmp_path):
     from vespasian.train.ppo import PPOConfig
 
     here = learner_options()
-    opts = {"flat_adam": True, "joint_gather": True, "plan_ahead": False}
+    opts = {"flat_adam": True, "props_single": False, "plan_ahead": False}
     kw = dict(model_config=model_api.tiny_config(), pool="top25", max_in_flight=4, device="cpu",
               ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=96, gae_lambda=0.95))
     with pytest.raises(ValueError, match="flat_adan"):

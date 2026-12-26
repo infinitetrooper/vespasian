@@ -131,20 +131,3 @@ def test_nan_guard_in_phase5s_ppo_trainer():
         assert r[where]["ok"] == 5, r
         assert r[where]["skipped"] == 5 and r[where]["restored_exactly"] == 5 and r[where]["continued"] == 5
     assert r["trainer"] == "FastPPOTrainer" and r["model"] == "full5"
-
-
-def test_no_stand_in_is_left():
-    from vespasian.verify import phase6
-
-    assert not (ROOT / "vespasian" / "league" / "standin.py").exists()
-    assert all("stand-in" not in v for v in phase6.INTEGRATION.values())
-    src = (ROOT / "vespasian" / "verify" / "phase6.py").read_text()
-    assert "StandinTrainer" not in src and "Trainer5" in src
-
-
-def test_k_record_path_reaches_phase5s_record(monkeypatch):
-    from vespasian.selfplay import kfix
-    from vespasian.verify import phase5, phase6
-
-    monkeypatch.delenv(phase6.K_RECORD_ENV, raising=False)
-    assert phase6.k_record_path() == Path(kfix.K_PATH) == Path(phase5.K_RECORD)

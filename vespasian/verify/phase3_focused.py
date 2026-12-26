@@ -30,7 +30,7 @@ vespasian/calc/focused.py). --basis names which; it goes before the command:
         manifest names these files
 
 LIVE_PINS are the places that must name the approved build now. Left alone on purpose, as records of past results: the
-rows of docs/decisions.md, docs/verification/phase-3*, vespasian/verify/phase3_combine.py (formal-r6's build).
+rows of docs/decisions.md, docs/verification/phase-3*.
 """
 from __future__ import annotations
 
@@ -118,12 +118,7 @@ SAMES = {
 FINAL_CONFIG, FINAL_HASH = "config/final-run-config.json", "config/final-run-config.hash.json"
 # path -> how many times the calculator's build hash stands in it
 LIVE_PINS = {
-    "vespasian/verify/thresholds9.py": 1,
     "config/final-run-config.json": 1,
-    "tests/phase9/test_thresholds9.py": 1,
-    "tests/phase9/test_cleanstart.py": 1,
-    "tests/phase9/test_readback9.py": 1,
-    "tests/phase9/test_soak_analysis.py": 2,
 }
 Refused = p3.Refused
 

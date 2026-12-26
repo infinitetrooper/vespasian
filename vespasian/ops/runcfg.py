@@ -58,6 +58,7 @@ PLAN = {
 # The real run's learning rate (user decisions 2026-12-22, docs/decisions.md): the KL-adaptive rule (ppo.next_lr), the only
 # thing that changes the rate; the settings of 5.5's attempt 3.
 ADAPTIVE_LR = {"lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5, "lr_max": 1e-3}
+PPO_SETTINGS = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95}
 PAST_SHARE = 0.2                                                                # [A10], never varied after Phase 2
 
 
@@ -70,15 +71,10 @@ class ConfigMismatch(RuntimeError):
 
 
 def real_trainer() -> dict:
-    """The trainer block of a real run: Phase 5's training system (league/trainer5.py) with its fast learner, on this
-    Mac's GPU with Phase 5's formal profile (precision and compilation as in vespasian.selfplay.run5.PROFILES5: full
-    precision since 2026-12-21),
-    the actor and the learner overlapping (no lockstep)."""
-    from vespasian.selfplay.run5 import PROFILES5
-
-    f = PROFILES5["formal"]
-    return {"kind": "phase5", "learner": "fast", "device": "mps", "amp": bool(f["amp"]), "compile": bool(f["compile"]),
-            "lockstep": False}
+    """The trainer block of a real run: league/trainer5.py with its fast learner, on this Mac's GPU, in full precision and
+    eager (user decisions 2026-12-20 and 2026-12-21, docs/decisions.md), the actor and the learner overlapping (no
+    lockstep)."""
+    return {"kind": "phase5", "learner": "fast", "device": "mps", "amp": False, "compile": False, "lockstep": False}
 
 
 def ppo_config(p: dict, batch_size: int | None = None):
@@ -109,7 +105,6 @@ def template(**overrides) -> dict:
     trainer block, real_trainer()). `run_seed` has no default (a run must choose it); `k_updates` is None until 5.11
     fixes K; the build hashes are None until they are stamped (live_builds; a real run refuses null ones)."""
     from vespasian.league import model_api
-    from vespasian.selfplay.run5 import ATTEMPT5_1
     from vespasian.train import ppo as _ppo
 
     cfg = {
@@ -121,9 +116,7 @@ def template(**overrides) -> dict:
                  "names_hidden_share": 0.25},
         "model": {"config": "standard", "kind": model_api.KIND, "width": None, "layers": None,
                   "params_min": 4_500_000, "params_max": 5_500_000},
-        "ppo": {"lr": ATTEMPT5_1["lr"], "clip": _ppo.CLIP, "entropy_coef": ATTEMPT5_1["entropy_coef"],
-                "batch_size": ATTEMPT5_1["batch_size"], "gae_lambda": ATTEMPT5_1["gae_lambda"], "discount": 1,
-                "opp_pred_weight": _ppo.PRED_WEIGHT, **ADAPTIVE_LR},
+        "ppo": {**PPO_SETTINGS, "clip": _ppo.CLIP, "discount": 1, "opp_pred_weight": _ppo.PRED_WEIGHT, **ADAPTIVE_LR},
         "trainer": real_trainer(),
         "opponent_mix": {"past_share": PAST_SHARE, "weighting": "struggle", "max_loaded": 4},
         "gate": {"pairs": 500, "eval_pairs": 500, "rating_pairs": 500, "references": [0, 5, 15]},

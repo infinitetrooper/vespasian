@@ -23,8 +23,6 @@ Interface:
         {"frozen": cfg["frozen"], "actual": actual, "equal": bool, "mismatches": [names], "time"}
         actual = what the run really uses ({"format_id", "showdown_commit", "workers", "transport",
         "operating_point", "ppo_passes", "turn_cap", "draw_value"}, read from the live objects by the caller)
-    monitor.judge_7_8(run_dir, run_s, sample_every_s=60) -> {"ok", "series": {name: {"rows", "gaps"}},
-        "missing": [series with no rows], "start_record_equal"}:
         ok when every series has rows, no update/check/version gaps, no time gap over 2 samples, and the start
         record is equal. Series that need a gate check or a promotion (gate_results, yardstick_win_rates, rating)
         need at least one row: the smoke run's configuration makes the first check land inside 15 minutes.
@@ -110,23 +108,3 @@ def test_the_start_record_shows_a_mismatch_by_name(tmp_path):
     assert json.loads((tmp_path / "start-record.json").read_text())["equal"] is True
     r = monitor.start_record(tmp_path, cfg, dict(actual, workers=4))
     assert r["equal"] is False and r["mismatches"] == ["workers"]
-
-
-def test_judge_7_8(tmp_path):
-    from vespasian.config import FROZEN
-    from vespasian.ops import monitor
-
-    m = monitor.Metrics(tmp_path, "s1")
-    for name in monitor.SERIES:
-        key = monitor.STEP_KEY[name]
-        for i in range(1, 16):
-            step = i * 60.0 if key == "time" else i
-            m.log(name, step, 1.0)
-    actual = {k: FROZEN[k] for k in ("format_id", "showdown_commit", "workers", "transport", "operating_point",
-                                     "ppo_passes", "turn_cap", "draw_value") if k in FROZEN}
-    monitor.start_record(tmp_path, {"frozen": dict(FROZEN)}, actual)
-    j = monitor.judge_7_8(tmp_path, run_s=900)
-    assert j["ok"] is True and j["missing"] == [] and j["start_record_equal"] is True
-    (tmp_path / "metrics" / "thermal.jsonl").unlink()
-    j = monitor.judge_7_8(tmp_path, run_s=900)
-    assert j["ok"] is False and j["missing"] == ["thermal"]

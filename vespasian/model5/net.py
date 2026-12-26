@@ -141,7 +141,6 @@ def _cols(tensor: str) -> dict:
 
 
 def _vocab_size(tensor: str, name: str) -> int:
-    from vespasian import dictionary as dmod
 
     s = _schema()
     f = next(f for f in s["fields"] if f["tensor"] == tensor and f["name"] == name)
@@ -402,12 +401,6 @@ def move_rows(b, find: bool = True) -> Optional[tuple[torch.Tensor, torch.Tensor
 # do not win back. Either way the outputs are the same (only which unused rows get computed differs).
 PACK_MIN_ROWS = 128
 
-# Small GPU batches pack too (switch, default off = as before): the actor then computes only the options, fact rows
-# and preview rows that matter at any batch size, with the index lists found on the CPU before the batch is copied
-# to the GPU (plan_rows), so the forward pass has no host sync. Move rows are still not merged below PACK_MIN_ROWS on
-# a GPU (merging them is a Python loop on the CPU). Same outputs either way.
-PACK_SMALL_GPU = False
-
 # Fixed shapes (switch, default on; decisions.md "Training stability and precision (2026-12-21)"). A packed index
 # list over a mask of n entries is padded to a size on a coarse grid (pad_size: a multiple of ceil(n / PAD_GRID)), so
 # only a handful of distinct tensor shapes reach the GPU and its kernels are not rebuilt for every minibatch. The
@@ -416,7 +409,7 @@ PACK_SMALL_GPU = False
 # extra row n (or a discard bucket) that nothing reads: no output, loss or gradient changes (each padding row's
 # gradient is exactly zero; only the order of float sums may differ). On the CPU nothing is padded (shapes cost
 # nothing there; the padding rows would): PAD_ON_CPU is for tests
-# and check 5.14's full-precision proof (vespasian.bench.learner5.identity_fp32).
+# and the learner's full-precision proof (tests/phase5/learner5.py).
 FIXED_SHAPES = True
 PAD_ON_CPU = False
 PAD_GRID = 64
@@ -447,12 +440,6 @@ class KeptTablesError(RuntimeError):
 # (PROPS_ONE: the trainer checks the whole rollout on the CPU, props_one) takes the short way.
 PROPS_SINGLE = True
 PROPS_ONE = "_props_one"      # optional batch key (a plain True): props_one held for these rows
-
-# Joint rows read their options' parts by index (switch, default off): the same outputs to the last bit, but the backward
-# pass adds a gradient's terms in another order, so its last bits differ on batches of 448 joint rows and more (seen on
-# x86). Off until a trial on the M1 says whether it is worth that.
-JOINT_GATHER = False
-
 
 # Model inputs apart from the weights (switch, default on; decisions.md "Model inputs worked out once"). A pass on a plain batch
 # first works out everything that depends on no weight (vespasian/model5/inputs.py: few operations instead of some 330), then
@@ -500,9 +487,8 @@ def _matched_row(mv: torch.Tensor, base: torch.Tensor, m_ok: torch.Tensor) -> to
 
 
 def packs(device: torch.device, rows: int) -> bool:
-    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS and
-    PACK_SMALL_GPU)."""
-    return device.type == "cpu" or rows >= PACK_MIN_ROWS or PACK_SMALL_GPU
+    """Whether a forward over `rows` positions on `device` computes only the rows that matter (see PACK_MIN_ROWS)."""
+    return device.type == "cpu" or rows >= PACK_MIN_ROWS
 
 
 def merges_moves(device: torch.device, rows: int) -> bool:
@@ -623,16 +609,6 @@ def plan_rows(b, device=None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- the scorers
-def _by_index(sa: torch.Tensor, sb: torch.Tensor, q: torch.Tensor, ia: torch.Tensor, ib: torch.Tensor) -> tuple:
-    """JOINT_GATHER: each joint row's slot-a score, slot-b score and q (sa, sb [B, S], q [B, S, S], ia, ib [B, N]), read by
-    index (0 for an index outside 0..S-1)."""
-    B, S = sa.shape
-    oka, okb = (ia >= 0) & (ia < S), (ib >= 0) & (ib < S)
-    ia, ib = ia.clamp(0, S - 1), ib.clamp(0, S - 1)
-    return (sa.gather(1, ia).masked_fill(~oka, 0.0), sb.gather(1, ib).masked_fill(~okb, 0.0),
-            q.reshape(B, S * S).gather(1, ia * S + ib).masked_fill(~(oka & okb), 0.0))
-
-
 class OptionScorer(nn.Module):
     """Scores a decision's joint options by what each slot option is [A5, C6].
 
@@ -761,13 +737,10 @@ class OptionScorer(nn.Module):
             a, b = suv.reshape(B, 2, S, -1).unbind(1)
             (sa, ua), (sb, vb) = a.split([1, self.rank], dim=-1), b.split([1, self.rank], dim=-1)
             q = torch.bmm(ua, vb.transpose(1, 2))
-            if JOINT_GATHER:
-                s1, s2, inter = _by_index(sa.squeeze(-1), sb.squeeze(-1), q, *ix.unbind(0))
-            else:
-                ha, hb = _onehot(ix, S, e.dtype).unbind(0)                                             # [B, N, S]
-                s1 = torch.bmm(ha, sa).squeeze(-1)
-                s2 = torch.bmm(hb, sb).squeeze(-1)
-                inter = (torch.bmm(ha, q) * hb).sum(-1)
+            ha, hb = _onehot(ix, S, e.dtype).unbind(0)                                                 # [B, N, S]
+            s1 = torch.bmm(ha, sa).squeeze(-1)
+            s2 = torch.bmm(hb, sb).squeeze(-1)
+            inter = (torch.bmm(ha, q) * hb).sum(-1)
             return torch.stack([s1, s2, inter / self.rank ** 0.5])
 
     def forward(self, p: dict, cat, num, ix, pidx: Optional[torch.Tensor] = None):
@@ -778,7 +751,6 @@ class OptionScorer(nn.Module):
         B, _, S, C = cat.shape
         M = 2 * S
         n = B * M
-        dev = cat.device
         if pidx is None:
             pidx = _which(option_used(ix, S), p["pack"])           # the options to embed
         g = pidx.clamp(max=n - 1)                                  # padding reads a real row (its result is dropped)
@@ -795,13 +767,10 @@ class OptionScorer(nn.Module):
             a, b = tab[:, 0], tab[:, 1]                            # [B, S, 1 + r]
             q = torch.bmm(a[..., 1:], b[..., 1:].transpose(1, 2))  # [B, S, S]: u(slot-a option) . v(slot-b option)
             # row i's parts [B, N]: its slot-a option's score, its slot-b option's, their q (0 for an index outside 0..S-1)
-            if JOINT_GATHER:
-                s1, s2, inter = _by_index(a[..., 0], b[..., 0], q, *ix.unbind(-1))
-            else:
-                ha, hb = _onehot(ix[..., 0], S, e.dtype), _onehot(ix[..., 1], S, e.dtype)            # [B, N, S]
-                s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)
-                s2 = torch.bmm(hb, b[..., :1]).squeeze(-1)
-                inter = (torch.bmm(ha, q) * hb).sum(-1)
+            ha, hb = _onehot(ix[..., 0], S, e.dtype), _onehot(ix[..., 1], S, e.dtype)                # [B, N, S]
+            s1 = torch.bmm(ha, a[..., :1]).squeeze(-1)
+            s2 = torch.bmm(hb, b[..., :1]).squeeze(-1)
+            inter = (torch.bmm(ha, q) * hb).sum(-1)
             inter = inter / self.rank ** 0.5
             return soft_cap(s1), soft_cap(s2), soft_cap(inter)
 

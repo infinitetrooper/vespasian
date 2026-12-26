@@ -8,8 +8,6 @@ Contract (vespasian/selfplay/kfix.py):
         t minus 3600 s (exclusive) to the last update's t (inclusive). K = updates in that window x 2 (two hours of
         updates), rounded to the nearest whole number with halves rounded up (the plan's rule). Refuses (KError) a log
         that covers less than one hour, has no updates, or whose update numbers or times go backwards.
-    record_k(result, path) -> writes the K record (k, the window, the log's sha256) as JSON; refuses to overwrite a
-        different K (K is fixed for Phase 6 once recorded).
 """
 from __future__ import annotations
 
@@ -66,20 +64,6 @@ def test_refusals(tmp_path):
     p.write_text(json.dumps({"event": "start", "t": 0}) + "\n")
     with pytest.raises(KError):
         k_from_log(p)
-
-
-def test_k_is_recorded_once(tmp_path):
-    from vespasian.selfplay.kfix import KError, k_from_log, record_k
-
-    times = [1000.0 + 60 * i for i in range(121)]
-    r = k_from_log(_log(tmp_path, times))
-    out = tmp_path / "k.json"
-    record_k(r, out)
-    rec = json.loads(out.read_text())
-    assert rec["k"] == r["k"] == 120 and len(rec["log_sha256"]) == 64
-    record_k(r, out)  # the same K again is fine
-    with pytest.raises(KError):
-        record_k(dict(r, k=r["k"] + 1), out)
 
 
 # ---- a 1-hour 5.10 and 5.10 folded into the soak's first hour (user decision 2026-12-21, cuts 4 and 5;

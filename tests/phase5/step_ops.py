@@ -2,22 +2,17 @@
 machine's CPU, with the model-input switches off and on (docs/decisions.md, "Model inputs worked out once"). On the Mac's GPU
 every operation is a job with a fixed cost, so the count matters there as well as the size; the times say nothing about a Mac.
 
-    python -m vespasian.bench.step_ops [--positions 2000] [--batch 8192] [--steps 6] [--threads 2] [--out FILE]
-
 Counted: every torch operation that is not a view of its input, by part of the step, on the shapes and the path the GPU gets
 (padded index lists; below 128 positions every row computed), forced on the CPU. The grouped (foreach) operations of the clip
 and Adam count once here; the Mac's GPU runs most of them once per parameter. Data: real positions of random games
-(vespasian.bench.learner5.real_pool), full model, fresh weights.
+(tests.phase5.learner5.real_pool), full model, fresh weights.
 """
 from __future__ import annotations
 
-import argparse
 import collections
 import contextlib
-import json
 import statistics
 import time
-from pathlib import Path
 
 import torch
 from torch.utils._python_dispatch import TorchDispatchMode
@@ -47,7 +42,7 @@ def as_on_a_gpu():
     names = ("PAD_ON_CPU", "_checks_itself", "packs", "merges_moves")
     was = {k: getattr(net, k) for k in names}
     net.PAD_ON_CPU, net._checks_itself = True, lambda device: False
-    net.packs = lambda device, rows: rows >= net.PACK_MIN_ROWS or net.PACK_SMALL_GPU
+    net.packs = lambda device, rows: rows >= net.PACK_MIN_ROWS
     net.merges_moves = lambda device, rows: rows >= net.PACK_MIN_ROWS
     try:
         yield
@@ -179,27 +174,3 @@ def measure(raw: list, steps: int, arch=None, any_size: bool = False, sizes=(100
                 r[f"chooser, {n} positions"] = _ask(play, b, repeats)
             out[name] = r
     return out
-
-
-def main(argv=None) -> int:
-    from vespasian.bench.learner5 import _pick, real_pool
-
-    ap = argparse.ArgumentParser(prog="python -m vespasian.bench.step_ops", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--positions", type=int, default=2000)
-    ap.add_argument("--batch", type=int, default=8192)
-    ap.add_argument("--steps", type=int, default=6)
-    ap.add_argument("--threads", type=int, default=2)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--out", default=None)
-    a = ap.parse_args(argv)
-    torch.set_num_threads(a.threads)
-    r = measure(_pick(real_pool(a.positions, a.seed), a.batch, a.seed), a.steps)
-    text = json.dumps({"torch_threads": a.threads, **r}, indent=1)
-    if a.out:
-        Path(a.out).write_text(text)
-    print(text)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

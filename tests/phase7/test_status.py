@@ -171,15 +171,3 @@ def test_status_after_a_real_rollback_shows_the_restored_rate(tmp_path):
     assert r.go() == 0 and r.league.checks[-1]["actions"] == ["rollback"]
     assert r.trainer.last_losses["lr_next"] != r.trainer.lr                # the learner had moved on before it
     assert status.status(tmp_path)["learning_rate"]["lr"] == r.trainer.lr
-
-
-def test_7_8b_needs_a_finite_rate_and_kl_once_updates_happened():
-    from vespasian.ops import checks7
-
-    good = {"lr": 1e-4, "kl": 0.01}
-    assert checks7.rate_missing({"learning_rate": good}, updates=5) == []
-    assert checks7.rate_missing({"learning_rate": None}, updates=0) == []
-    for bad in (None, {"lr": None, "kl": 0.01}, {"lr": 1e-4, "kl": None}, {"lr": 1e-4, "kl": "nan"},
-                {"lr": float("inf"), "kl": 0.01}):
-        assert checks7.rate_missing({"learning_rate": bad}, updates=5), bad
-

@@ -1,26 +1,18 @@
-"""Phase 5 teams: the reduced pool, the hold-out and the team stream (checks 5.5, 5.9a, 5.10; docs/verification/
-phase-5.md, readings 4 and 5).
+"""The team stream: training teams from version 1's generator or from a team pack.
 
-    top25() -> the 25 frozen pool entries of rank 1-25 (vespasian.pool.frozen.frozen_pool), in rank order
-    pick_holdout(seed) -> {"seed", "top25", "held_out": 3 entries, "trained": the other 22 (rank order)}
-        a pure function of the seed: random.Random(f"holdout:{seed}").sample(top25(), 3), held_out in the sampled
-        order. The run records it in its configuration (5.9a).
     TeamStream(seed, pool=None, require_any=None, source=None, settings=None, split=None)
         a long-lived `node engine/tools/teams5.js stream` process (the Phase 4 generator's own teams, nothing
-        changed); pool None = the full 100-entry pool (the 70/30 generator of 5.10), else the reduced-pool list;
-        require_any keeps only teams holding a listed entry (5.9b's evaluation teams).
+        changed); pool None = the full 100-entry pool (the 70/30 generator), else the reduced-pool list;
+        require_any keeps only teams holding a listed entry.
         .next() -> {"i", "seed", "packed", "species", "source"}; .take(n) -> n of them; .close() stops only the
         process this object started; a context manager. .counts: teams read and the species seen.
         source "pack:<path>" draws from V2's team pack instead (engine/src/teamgen/pack.js), with the shares and the odds
         of the model settings file `settings`; all teams come from its split `split`, "train" unless "heldout" is
         asked for, and each has "meta": {"section", "split", "tier", "packId"}. pool cannot be given with it.
-    assert_no_holdout(species_lists, held_out) -> the number of teams checked; raises HoldoutError naming the team and
-        the species if any held-out entry appears (5.9a: 0 appearances, asserted over every training game's teams).
 """
 from __future__ import annotations
 
 import json
-import random
 import subprocess
 import threading
 from collections import Counter
@@ -28,41 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "engine" / "tools" / "teams5.js"
-POOL_TOP = 25
-HELD_OUT = 3
-
-
-class HoldoutError(AssertionError):
-    """A held-out species appeared in a training team (5.9a)."""
 
 
 class TeamStreamError(RuntimeError):
     pass
-
-
-def top25() -> list[str]:
-    from vespasian.pool.frozen import frozen_pool
-
-    rows = [r for r in frozen_pool() if r["rank"] <= POOL_TOP]
-    rows.sort(key=lambda r: r["rank"])
-    return [r["entry"] for r in rows]
-
-
-def pick_holdout(seed: int) -> dict:
-    top = top25()
-    held = random.Random(f"holdout:{int(seed)}").sample(top, HELD_OUT)
-    return {"seed": int(seed), "top25": top, "held_out": held, "trained": [s for s in top if s not in held]}
-
-
-def assert_no_holdout(species_lists, held_out) -> int:
-    held = set(held_out)
-    n = 0
-    for k, sp in enumerate(species_lists):
-        bad = [s for s in sp if s in held]
-        if bad:
-            raise HoldoutError(f"held-out species {', '.join(bad)} in training team {k} ({', '.join(sp)}) [5.9a]")
-        n += 1
-    return n
 
 
 class TeamStream:
@@ -153,4 +114,4 @@ class TeamStream:
             pass
 
 
-__all__ = ["top25", "pick_holdout", "assert_no_holdout", "TeamStream", "HoldoutError", "TeamStreamError"]
+__all__ = ["TeamStream", "TeamStreamError"]

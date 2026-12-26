@@ -1,19 +1,6 @@
-"""The learner benchmark and the speed-up identity proof (standing rule "Speed up long runs before running them"; check
-5.14, added). Timings taken while the machine is shared are information only; the real comparison is run on the quiet
-machine later with the command below.
+"""Proof that the fast trainer (vespasian.train.ppo5) learns exactly what the reference (vespasian.train.ppo) does, on the
+same data; check 5.14. Used by the phase 5 tests.
 
-    run(trainer="fast" | "reference", model="thin" | "full5", width=32, duration_s=60, batch_size=8192,
-        device="cpu", amp=False, compile=False, seed=0, out_dir=None, arch=None, positions=2000,
-        what_if_minibatch=None) -> dict
-        Trains from fresh weights on fixed data for duration_s seconds (after one warm-up update that is not timed:
-        compilation) and reports learner samples per second. thin: Phase 2's ThinNet on synthetic batches (data made
-        beforehand, not timed). full5: FullNet on real Rust-frame positions (see real_pool); each update's rollout is
-        built from raw ring-record samples (decode + collate are timed, as in the learner process).
-        Keys: updates, samples, samples_per_s, update_s (mean), prep_s (mean), trainer, model, device, amp, compile,
-        batch_size, minibatch, passes, params, env (power and heat), formal (always False: information only),
-        what_if (the learning-changing option measured, or None).
-        what_if_minibatch: measures the speed of another minibatch size (an option for the user; it changes learning
-        and is never used by the learner).
     identity(model="thin", width=32, updates=20, batch_size=8192, device="cpu", amp=False, compile=False, seed=0,
              arch=None, positions=2000, n_outputs=1000, menu=None) -> dict
         The fast trainer (vespasian.train.ppo5.FastPPOTrainer) and the reference (vespasian.train.ppo.PPOTrainer) from
@@ -21,7 +8,7 @@ machine later with the command below.
         losses and statistics, after the last update every weight, and the two final models' outputs (policy logits,
         value, prediction logits) on n_outputs positions. "skipped", "passes" and "minibatches" must be equal.
         Pass mark (tolerance_for): 0 (exactly equal) on the CPU, at full and at half precision; none on the Mac's GPU
-        (passed is None: information only, see gpu_info). The old fixed fp16 figure 1e-2 is reported as information
+        (passed is None: information only). The old fixed fp16 figure 1e-2 is reported as information
         only at half precision (within_old_mark_info). menu: PPOConfig values (default: fixed learning rate 3e-4).
         Keys: passed, updates, tolerance, max_stat_diff, max_weight_diff, max_output_diff, worst (where the largest
         difference was), per_update, device, amp, compile, model, seed, positions, noise_floor, structure_ok,
@@ -43,26 +30,15 @@ machine later with the command below.
         ppo5.FLAT_ADAM's optimiser. Same keys as identity, plus flat_adam, threads, time_s.
         Why the CPU: the Mac GPU is not repeatable (PyTorch's embedding backward there has no deterministic version)
         and training amplifies it, so any GPU mark is a coin flip.
-    gpu_info(seeds=(0, 1), amp=False, model="full5", updates=20, batch_size=8192, device="mps", ...) -> dict
-        Information only (passed is None), never run by `verify`: on each seed, fast vs reference beside reference vs
-        reference on the same data on the Mac's GPU.
     real_pool(n, seed) -> list of raw samples (block, n, opp, ...) from engine/tools/positions4.js sample (random-bot
         games, both seats) through the Rust encoder (engine/tools/encoder_rs.js filter); the opponent arrays of a
         position come from the other seat's position of the same game and turn (vespasian.model5.opp), when there is
         one; actions, labels and the other numbers are drawn from the seed.
 
-Command line (on the quiet machine; one process, nothing else running):
-    python -m vespasian.bench.learner5 compare --model full5 --device mps --amp --duration 600 --out runs/phase-5/bench
-    python -m vespasian.bench.learner5 identity --model full5 --device cpu --threads 2            (5.14 fp32: exact)
-    python -m vespasian.bench.learner5 identity --model full5 --device cpu --amp --threads 2      (5.14 half: exact)
-    python -m vespasian.bench.learner5 identity --model full5 --device mps --seeds 1,2 --out DIR   (GPU fp32: info)
-    python -m vespasian.bench.learner5 identity --model full5 --device mps --amp --seeds 1,2       (GPU half: info)
-    python -m vespasian.bench.learner5 run --trainer fast --model full5 --device mps --amp --what-if-minibatch 1024
 MallocLargeCache=0 in the environment keeps the CPU proofs' memory about 0.4 GB lower on macOS (no number changes).
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import copy
 import json
@@ -71,7 +47,6 @@ import random
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -221,79 +196,7 @@ def _weights_diff(wa: dict, wb: dict) -> tuple[float, str]:
     return wd, wname
 
 
-def _sync(device):
-    if torch.device(device).type == "mps":
-        torch.mps.synchronize()
-
-
-def _env() -> dict:
-    try:
-        from vespasian.envlog import snapshot
-
-        s = snapshot()
-        return {k: s.get(k) for k in ("at", "ac", "thermal_state", "low_power_mode")}
-    except Exception as e:  # pragma: no cover - information only
-        return {"error": str(e)}
-
-
 # ---------------------------------------------------------------------------------------------- run
-def run(trainer: str = "fast", model: str = "thin", width: int = 32, duration_s: float = 60.0,
-        batch_size: int = 8192, device: str = "cpu", amp: bool = False, compile: bool = False, seed: int = 0,
-        out_dir=None, arch=None, positions: int = 2000, what_if_minibatch: int | None = None, data=None) -> dict:
-    from vespasian.train import ppo5
-    from vespasian.train.ppo import MINIBATCH, PPO_PASSES, PPOConfig
-
-    if trainer not in ("fast", "reference"):
-        raise ValueError(f"unknown trainer {trainer!r}")
-    data = data or _Data(model, batch_size, seed, positions)
-    env_before = _env()
-    saved_mb = ppo5.MINIBATCH
-    if what_if_minibatch is not None:   # an option for the user, measured only here
-        if trainer != "fast":
-            raise ValueError("what_if_minibatch is measured with the fast trainer")
-        ppo5.MINIBATCH = int(what_if_minibatch)
-    try:
-        net = _make(model, width, seed, arch, device)
-        cfg = PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=int(batch_size), gae_lambda=0.95)
-        tr = _trainer(trainer, net, cfg, device, amp, compile, seed)
-        ro = data.rollout(0)
-        tr.update(ro)          # warm-up (compilation), not timed
-        _sync(device)
-        prep, upd, samples, k = [], [], 0, 0
-        t_start = time.perf_counter()
-        while time.perf_counter() - t_start < duration_s or k == 0:
-            k += 1
-            t0 = time.perf_counter()
-            ro = data.rollout(k) if model == "full5" else data.rollout(k % 2)
-            t1 = time.perf_counter()
-            st = tr.update(ro)
-            _sync(device)
-            t2 = time.perf_counter()
-            if model == "full5":
-                prep.append(t1 - t0)
-            upd.append(t2 - t1)
-            samples += st["samples"]
-        total = sum(prep) + sum(upd)
-    finally:
-        ppo5.MINIBATCH = saved_mb
-    out = {"trainer": trainer, "model": model, "device": str(device), "amp": bool(amp), "compile": bool(compile),
-           "batch_size": int(batch_size), "minibatch": int(what_if_minibatch or MINIBATCH), "passes": PPO_PASSES,
-           "updates": k, "samples": samples, "samples_per_s": samples / total if total > 0 else 0.0,
-           "update_s": float(np.mean(upd)), "prep_s": float(np.mean(prep)) if prep else 0.0,
-           "params": int(sum(p.numel() for p in net.parameters())), "seed": int(seed),
-           "what_if": ({"minibatch": int(what_if_minibatch)} if what_if_minibatch is not None else None),
-           "env": {"before": env_before, "after": _env()}, "formal": False,
-           "note": "information only: timed on a shared machine unless run alone on the quiet machine"}
-    if out_dir is not None:
-        d = Path(out_dir)
-        d.mkdir(parents=True, exist_ok=True)
-        name = f"learner5-{model}-{trainer}-{torch.device(device).type}{'-amp' if amp else ''}"
-        if what_if_minibatch is not None:
-            name += f"-mb{int(what_if_minibatch)}"
-        (d / f"{name}.json").write_text(json.dumps(out, indent=1))
-    return out
-
-
 # ---------------------------------------------------------------------------------------------- identity
 def _diff(a, b) -> float:
     if a is None or b is None:
@@ -542,78 +445,4 @@ def identity_half(model: str = HALF_MODEL, width: int = 32, updates: int = HALF_
     return r
 
 
-def gpu_info(seeds=(0, 1), amp: bool = False, model: str = "full5", width: int = 32, updates: int = 20,
-             batch_size: int = 8192, device: str = "mps", compile: bool = False, arch=None,
-             positions: int = 2000, n_outputs: int = 1000) -> dict:
-    """Information only: fast vs reference beside reference vs reference on the GPU (same data per seed). No pass mark
-    (the GPU is not repeatable). Keys: passed (None), information_only (True), per_seed (seed, structure_ok,
-    fast_vs_reference, reference_vs_reference, worst), old_mark_info (fp16 only), updates, device, amp, model,
-    batch_size, outputs_on."""
-    rows = []
-    for sd in seeds:
-        r = identity(model=model, width=width, updates=updates, batch_size=batch_size, device=device, amp=amp,
-                     compile=compile, seed=int(sd), arch=arch, positions=positions, n_outputs=n_outputs,
-                     noise_floor=True, menu=None if amp else REAL_MENU)
-        rows.append({"seed": int(sd), "structure_ok": bool(r["structure_ok"]), "fast_vs_reference": _measures(r),
-                     "reference_vs_reference": _measures(r["noise_floor"]),
-                     "worst": {"fast_vs_reference": r["worst"], "reference_vs_reference": r["noise_floor"]["worst"]}})
-    return {"passed": None, "information_only": True, "per_seed": rows,
-            "old_mark_info": OLD_HALF_MARK_INFO if amp else None, "updates": int(updates), "device": str(device),
-            "amp": bool(amp), "model": model, "batch_size": int(batch_size), "outputs_on": int(n_outputs)}
-
-
 # ---------------------------------------------------------------------------------------------- command line
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m vespasian.bench.learner5", description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("run", "identity", "compare"))
-    ap.add_argument("--trainer", default="fast", choices=("fast", "reference"))
-    ap.add_argument("--model", default="full5", choices=("thin", "full5"))
-    ap.add_argument("--width", type=int, default=32)
-    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
-    ap.add_argument("--amp", action="store_true")
-    ap.add_argument("--compile", action="store_true")
-    ap.add_argument("--duration", type=float, default=300.0)
-    ap.add_argument("--batch-size", type=int, default=None, help="default 8192 (1024 for identity on the CPU)")
-    ap.add_argument("--updates", type=int, default=None, help="default 20 (identity on the CPU: 10, with --amp 5)")
-    ap.add_argument("--threads", type=int, default=None, help="identity on the CPU: torch threads")
-    ap.add_argument("--positions", type=int, default=2000)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--what-if-minibatch", type=int, default=None)
-    ap.add_argument("--out", default=None)
-    ap.add_argument("--seeds", default=None, help="identity on the GPU (information only): comma-separated "
-                    "seeds (default SEED,SEED+1)")
-    a = ap.parse_args(argv)
-    on_cpu = a.what == "identity" and torch.device(a.device).type == "cpu"
-    if a.batch_size is None:
-        a.batch_size = (HALF_BATCH if a.amp else FP32_BATCH) if on_cpu else 8192
-    if a.updates is None:
-        a.updates = (HALF_UPDATES if a.amp else FP32_UPDATES) if on_cpu else 20
-    common = dict(model=a.model, width=a.width, batch_size=a.batch_size, device=a.device, amp=a.amp,
-                  compile=a.compile, seed=a.seed, positions=a.positions)
-    if on_cpu:
-        kw = dict(model=a.model, width=a.width, updates=a.updates, batch_size=a.batch_size, seed=a.seed,
-                  positions=a.positions, threads=a.threads)
-        r = identity_half(compile=a.compile, **kw) if a.amp else identity_fp32(**kw)
-        r = {k: v for k, v in r.items() if k != "per_update"}
-    elif a.what == "identity":
-        seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else [a.seed, a.seed + 1]
-        r = gpu_info(seeds=seeds, updates=a.updates, **{k: v for k, v in common.items() if k != "seed"})
-    elif a.what == "run":
-        r = run(trainer=a.trainer, duration_s=a.duration, out_dir=a.out, what_if_minibatch=a.what_if_minibatch,
-                **common)
-    else:
-        data = _Data(a.model, a.batch_size, a.seed, a.positions)
-        ref = run(trainer="reference", duration_s=a.duration, out_dir=a.out, data=data, **common)
-        fast = run(trainer="fast", duration_s=a.duration, out_dir=a.out, data=data, **common)
-        r = {"reference": ref, "fast": fast, "speedup": fast["samples_per_s"] / ref["samples_per_s"]}
-    if a.what == "identity" and a.out:
-        d = Path(a.out)
-        d.mkdir(parents=True, exist_ok=True)
-        name = f"identity5-{torch.device(a.device).type}{'-amp' if a.amp else ''}.json"
-        (d / name).write_text(json.dumps(r, indent=1, default=str))
-    print(json.dumps(r, indent=1, default=str))
-    return 1 if r.get("passed") is False else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -3,7 +3,7 @@ assembly into Rust and 3.7 reached F uncached), so the audit reports "caching of
 any cache code (vespasian/ops/audit.py). Part B. Written before the code.
 
 Interface:
-    audit.CachingOff (RuntimeError)        raised by load_cache() always: there is no cache to load
+    audit.CachingOff (RuntimeError)        caching is off, but cache code was found
     audit.CachingNotBuilt (RuntimeError)   a run configuration asked for caching "on"; the message names check 3.18
         and says to stop and ask the user (a cache would need Phase 3's checks 3.18 and this phase's 7.11 first)
     audit.caching_state(cfg) -> "off"      cfg["caching"] == "off"; "on" raises CachingNotBuilt; anything else
@@ -16,7 +16,6 @@ Interface:
     audit.assert_no_cache(cfg, root) -> {"caching": "off", "audit": "off", "audited": 0, "differences": 0,
         "cache_code_files": [], "loaded_cache_modules": []}; raises CachingNotBuilt (cfg on) or CachingOff naming the
         files / modules if any are found
-    audit.status_line(cfg) -> "caching: off (Phase 3, 3.18: not needed) - audit: off"
 """
 from __future__ import annotations
 
@@ -48,13 +47,6 @@ def test_caching_on_is_refused_and_names_3_18():
         audit.caching_state({"caching": "sometimes"})
 
 
-def test_loading_a_cache_always_refuses():
-    from vespasian.ops import audit
-
-    with pytest.raises(audit.CachingOff):
-        audit.load_cache()
-
-
 def test_a_planted_cache_file_is_found(tmp_path):
     from vespasian.ops import audit
 
@@ -81,9 +73,3 @@ def test_a_loaded_cache_module_is_found():
             "functools": sys.modules["functools"]}
     assert audit.loaded_cache_modules(fake) == ["vespasian.calc.factcache"]
     assert audit.loaded_cache_modules() == []
-
-
-def test_the_status_line():
-    from vespasian.ops import audit
-
-    assert audit.status_line({"caching": "off"}) == "caching: off (Phase 3, 3.18: not needed) - audit: off"

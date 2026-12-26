@@ -23,7 +23,6 @@ latest month's Raw column summed over every name the fold maps to the entry.
 from __future__ import annotations
 
 import json
-import re
 from collections import defaultdict
 from pathlib import Path
 

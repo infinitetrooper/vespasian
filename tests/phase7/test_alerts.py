@@ -10,7 +10,6 @@ Interface:
     alerts.read_alerts(alert_dir) -> [dict], newest first; also reads Phase 6's alert files (nan-guard-*.json ->
         kind "nan_guard", draw-rate-alert-*.json -> kind "draw_rate"); each dict has "kind", "stop", "time",
         "message", "path"; an unreadable file is returned as kind "unreadable" rather than skipped
-    alerts.DiscardMonitor(alert_dir, threshold=0.001, clock=time.time)
         .check(finished, discarded) -> Path | None: writes one "discarded_games" alert when discarded /
             (finished + discarded) is strictly above the threshold; one alert until the share falls back to or
             below it
@@ -74,16 +73,3 @@ def test_writing_an_alert_prints_nothing(tmp_path):
                        timeout=120)
     assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
     assert len(list(tmp_path.glob("alert-crash_loop-*.json"))) == 1
-
-
-def test_discarded_games_alert_above_one_in_a_thousand(tmp_path):
-    from vespasian.ops import alerts
-
-    m = alerts.DiscardMonitor(tmp_path)
-    assert m.check(999, 1) is None                       # exactly 0.1%: not above
-    p = m.check(9_980, 11)
-    assert p is not None and json.loads(p.read_text())["kind"] == "discarded_games"
-    assert m.check(10_000, 12) is None                   # still above: one alert per episode
-    assert m.check(20_000, 12) is None                   # back below: re-armed
-    assert m.check(20_000, 40) is not None
-    assert len(list(tmp_path.glob("alert-discarded_games-*.json"))) == 2

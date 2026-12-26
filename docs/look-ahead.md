@@ -8,7 +8,7 @@ and with closed sheets items, abilities and moves) is filled with likely guesses
 
 **Depth** is the number of turns played out: 0 (off), 1, 2 or 3.
 
-**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The [test on a copy of V1](look-ahead-mac-test.md) decides.
+**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The [Showdown bot](look-ahead-bot.md) shows it for V1.
 
 | Small test model against itself | Score | 95% interval |
 |---|---|---|
@@ -76,12 +76,8 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
 
 ## What to try on the Mac, in this order
 
-1. **V1, playing and learning:** `tools/look-ahead/mac-test.sh`, one command on copies of V1. Steps and rules: [look-ahead-mac-test.md](look-ahead-mac-test.md). Worth using in play only when its report says WORTH IT (at least 55%, and the
-   lower end of the interval above 50%). It also picks `opp_width`, times a move, and tries depth 2 and 3 when they have a chance.
-2. If it is worth it: time a move again after 30 minutes of load (the first command above with `--pairs 20 --in-flight 1`). If the slowest tenth takes more than 2 seconds, use `opp_width` 1 or leave it off. Then play five games against the
-   bot by hand.
-3. When V2 exists: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
-4. Training V2 with advice: only if the test of step 1 says LEARNS MORE, and says it again from a later save.
+1. V1: the Showdown bot with look-ahead on. Steps and rule: [look-ahead-bot.md](look-ahead-bot.md).
+2. V2: the second command with `--rules open` and with `--rules closed`. Then V2 at depth 0 against V1 at the chosen depth, for interest only.
 
 ## What it costs
 

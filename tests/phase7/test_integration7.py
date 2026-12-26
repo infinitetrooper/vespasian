@@ -71,21 +71,17 @@ def test_the_stand_in_is_gone_and_the_run_builds_phase5s_trainer():
 def test_the_template_is_the_real_configuration():
     from vespasian.league import model_api
     from vespasian.ops import runcfg
-    from vespasian.selfplay.run5 import ATTEMPT5_1, PROFILES5
     from vespasian.train import ppo
 
     t = runcfg.template(run_seed=1, k_updates=10)
     p = t["ppo"]
-    assert p["batch_size"] == ATTEMPT5_1["batch_size"] == 8192
-    for k in ("lr", "entropy_coef", "gae_lambda"):
-        assert p[k] == ATTEMPT5_1[k], k
+    assert (p["lr"], p["entropy_coef"], p["batch_size"], p["gae_lambda"]) == (3e-4, 0.01, 8192, 0.95)
     assert (p["lr_schedule"], p["target_kl"], p["lr_min"], p["lr_max"]) == ("adaptive", 0.015, 1e-5, 1e-3)
     assert p["clip"] == ppo.CLIP and p["opp_pred_weight"] == ppo.PRED_WEIGHT and p["discount"] == 1
     assert t["model"]["config"] == "standard" and t["model"]["kind"] == model_api.KIND
     assert t["model"]["width"] is None and t["model"]["layers"] is None
-    F = PROFILES5["formal"]
-    assert t["trainer"] == {"kind": "phase5", "learner": "fast", "device": "mps", "amp": F["amp"],
-                            "compile": F["compile"], "lockstep": False}
+    assert t["trainer"] == {"kind": "phase5", "learner": "fast", "device": "mps", "amp": False,
+                            "compile": False, "lockstep": False}
     runcfg.validate(t)
 
 
@@ -193,26 +189,24 @@ def test_the_actors_own_settings_reach_the_trainer_and_only_the_defaults_are_a_r
     def with_(cfg, **kw):
         return dict(cfg, trainer=dict(cfg["trainer"], **kw))
 
-    hold = {"hold_rows": 4, "hold_ms": 20, "past_device": "cpu"}
-    dev = with_(run.dev_config(5), actor_device="cpu", actor=hold)
+    off = {"one_read": False}
+    dev = with_(run.dev_config(5), actor_device="cpu", actor=off)
     run.check_settings(dev, ROOT)
     o = run.trainer_options(dev)
-    assert o["actor_device"] == "cpu" and o["actor_options"] == hold
+    assert o["actor_device"] == "cpu" and o["actor_options"] == off
     assert runcfg.config_hash(dev, ROOT) != runcfg.config_hash(run.dev_config(5), ROOT)
     # the defaults, spelled out, are what a real run does anyway
     run.check_actor_settings(with_(real, actor_device="mps", actor={
-        "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True, "one_read": True, "past_device": None,
-        "hold_rows": 0, "hold_ms": 0, "min_rows": 0, "min_ms": 0}))
-    for kw, match in (({"actor_device": "cpu"}, "actor_device"), ({"actor": hold}, "hold_rows"),
-                      ({"actor": {"min_rows": 48, "min_ms": 10}}, "min_rows"), ({"actor": {"vector": False}}, "vector"),
-                      ({"actor": {"inference": False}}, "inference"), ({"actor": {"past_device": "cpu"}}, "past_device"),
+        "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True, "one_read": True}))
+    for kw, match in (({"actor_device": "cpu"}, "actor_device"), 
+                      ({"actor": {"vector": False}}, "vector"),
+                      ({"actor": {"inference": False}}, "inference"),
                       ({"actor": {"cpu_inputs": False}}, "cpu_inputs"), ({"actor": {"one_copy": False}}, "one_copy"),
                       ({"actor": {"one_read": False}}, "one_read")):
         with pytest.raises(run.Refused, match=match):
             run.check_settings(with_(real, **kw), ROOT)
     for kw, match in (({"actor_device": "cuda"}, "actor_device"), ({"actor": {"hold": 3}}, "unknown"),
-                      ({"actor": {"hold_rows": 3}}, "hold_ms"), ({"actor": [1]}, "object"),
-                      ({"actor": {"past_device": "mps"}}, "past_device"), ({"actor": {"past_device": True}}, "past_device")):
+                      ({"actor": {"one_copy": 1}}, "one_copy"), ({"actor": [1]}, "object")):
         for cfg in (real, run.dev_config(5)):
             with pytest.raises(run.Refused, match=match):
                 run.check_settings(with_(cfg, **kw), ROOT)
@@ -250,17 +244,32 @@ def test_the_learners_speed_switches_reach_the_trainer_and_only_the_defaults_are
                 run.check_settings(with_(cfg, opts), ROOT)
 
 
+def engine_config(run_seed: int, *, formal: bool, k_updates: int) -> dict:
+    """A configuration on the real engine with the live builds: the real run's (formal), or the tiny model on the CPU with the
+    learner in lockstep."""
+    from vespasian.ops import run, runcfg
+
+    builds = runcfg.live_builds(ROOT)
+    if formal:
+        return runcfg.template(run_seed=run_seed, k_updates=k_updates, checkpoint_every_s=600, **builds)
+    cfg = run.dev_config(run_seed, k_updates=k_updates, gate_pairs=2, eval_pairs=1, rating_pairs=1,
+                         round_robin_pairs=0, checkpoint_every_s=600, pool="top25", model="tiny", top_choice=False,
+                         max_in_flight=1, batch=128, disk_root="run_dir")
+    cfg.update(builds)
+    return cfg
+
+
 def test_engine_configurations_stamp_the_live_builds(monkeypatch):
     monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)   # real configurations are refused under it
-    from vespasian.ops import checks7, run, runcfg
+    from vespasian.ops import run, runcfg
 
     live = runcfg.live_builds(ROOT)
     for formal in (True, False):
-        c = checks7.engine_config(9, formal=formal, k_updates=4)
+        c = engine_config(9, formal=formal, k_updates=4)
         runcfg.validate(c)
         assert {k: c[k] for k in live} == live
         run.check_settings(c, ROOT)
-    assert checks7.engine_config(9, formal=True, k_updates=4)["trainer"]["lockstep"] is False
+    assert engine_config(9, formal=True, k_updates=4)["trainer"]["lockstep"] is False
 
 
 # ------------------------------------------------------------------------------------------------ 7.2: lr from the learner
@@ -384,11 +393,11 @@ def test_the_run_command_trains_with_phase5s_learner_and_a_killed_learner_ends_t
     own process as "trainer" and this run's main process as "inference" and "gate_runner"; the start record comes
     from the live bridge and learner. Killing the learner (a descendant of the run this test started) ends the run
     as a crash (exit neither 0 nor 3), which the supervisor restarts (7.3c)."""
-    from vespasian.ops import checks7, procs, runcfg
+    from vespasian.ops import procs, runcfg
 
     rd = tmp_path / "run"
     rd.mkdir()
-    runcfg.write(rd / "run-config.json", checks7.engine_config(SEED_I7 + 2, formal=False, k_updates=2))
+    runcfg.write(rd / "run-config.json", engine_config(SEED_I7 + 2, formal=False, k_updates=2))
     err = open(tmp_path / "run.stderr.log", "w")
     p = subprocess.Popen([sys.executable, "-m", "vespasian.ops.run", str(rd), "--max-checks", "50"], cwd=ROOT,
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=err)

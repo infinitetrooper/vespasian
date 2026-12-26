@@ -57,11 +57,10 @@ def test_advantages_match_hand_computed_values(values, reward, lam, adv, ret):
 def test_there_is_no_discount_setting_anywhere():
     """Check 2.2a: the run configuration has no discount setting (asserted) [C2]."""
     from vespasian.config import FrozenSettingError, run_config
-    from vespasian.selfplay.attempt import AttemptConfig
     from vespasian.train.ppo import PPOConfig, gae
 
     params = set(inspect.signature(gae).parameters)
-    names = {f.name for f in dataclasses.fields(PPOConfig)} | {f.name for f in dataclasses.fields(AttemptConfig)}
+    names = {f.name for f in dataclasses.fields(PPOConfig)}
     for bad in ("gamma", "discount"):
         assert bad not in params and bad not in names
         with pytest.raises(TypeError):

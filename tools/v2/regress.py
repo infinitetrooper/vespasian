@@ -30,7 +30,8 @@ PY_TESTS = ("tests", "showdown-live/tests")
 JS_TESTS = ("engine/test", "showdown-live/tests")
 SERIAL = frozenset({
     # ports, or a server or browser stand-in
-    "engine/test/readback.test.js", "showdown-live/tests/bot_client.test.js", "showdown-live/tests/bot_standin.test.js",
+    "engine/test/readback.test.js",
+    "showdown-live/tests/bot_client.test.js", "showdown-live/tests/bot_standin.test.js",
     "showdown-live/tests/long_session.test.js", "showdown-live/tests/main.test.js",
     "showdown-live/tests/release_ladder.test.js", "showdown-live/tests/test_brain8.py",
     "showdown-live/tests/test_connection.py", "showdown-live/tests/test_ladder10.py", "showdown-live/tests/test_live8.py",
@@ -38,14 +39,14 @@ SERIAL = frozenset({
     "showdown-live/tests/test_safety8.py", "showdown-live/tests/test_session8.py", "showdown-live/tests/test_standin8.py",
     "showdown-live/tests/v2_bot_profile.test.js",
     # start, watch and stop processes
-    "tests/phase3/test_clean_run.py", "tests/phase3/test_hunt.py", "tests/phase7/test_ckpt.py",
-    "tests/phase7/test_integration7.py", "tests/phase7/test_killmatrix.py", "tests/phase7/test_launchd.py",
+    "tests/phase3/test_clean_run.py", "tests/phase7/test_ckpt.py",
+    "tests/phase7/test_integration7.py",
     "tests/phase7/test_procs.py", "tests/phase7/test_resume.py", "tests/phase7/test_run7.py",
-    "tests/phase7/test_supervisor.py", "tests/phase9/test_run_hooks9.py", "tests/phase9/test_soakrun.py",
+    "tests/phase7/test_supervisor.py", "tests/phase9/test_run_hooks9.py",
     # measure time
-    "tests/phase1/test_bridge.py", "tests/phase1/test_throughput.py", "tests/phase5/test_chooser_trial5.py",
+    "tests/phase1/test_bridge.py", "tests/phase1/test_throughput.py",
     "tests/phase5/test_onepass5.py", "tests/phase6/test_teamsupply.py", "tests/phase6/test_trainer5.py",
-    "tests/phase9/test_extension9.py", "engine/test/calc_speedwork.test.js",
+    "engine/test/calc_speedwork.test.js",
 })
 
 

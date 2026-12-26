@@ -12,7 +12,7 @@ import pytest
 import torch
 
 from tests.phase5.test_plan_ahead5 import _repeat, _train, same_training, tbatch  # noqa: F401 (a fixture)
-from vespasian.bench import learner5
+from tests.phase5 import learner5
 from vespasian.train import ppo5
 from vespasian.train.flatadam import FlatAdam
 
@@ -291,12 +291,11 @@ def test_a_skipped_update_is_undone_the_same(tbatch, monkeypatch, at):          
 @exact
 def test_a_hook_that_drops_a_gradient_in_training_falls_back(tbatch, monkeypatch):   # noqa: F811
     """One parameter loses its gradient at one minibatch: that clip and that step are the grouped ones."""
-    real, n = ppo5.ppo._total, []
+    n = []
     b = _repeat(tbatch, 100, 13)
 
     def run(flat):
         n.clear()
-        zero = torch.optim.Optimizer.zero_grad
 
         with monkeypatch.context() as c:
             made = ppo5.FastPPOTrainer.__init__

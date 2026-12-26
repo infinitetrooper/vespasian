@@ -18,8 +18,6 @@ def _ro(d: dict) -> MappingProxyType:
     return MappingProxyType(dict(d))
 
 
-_E0 = FROZEN["e0"]
-
 THRESHOLDS = MappingProxyType({
     # ---- added checks ------------------------------------------------------------------------------------
     # 5.0a frozen settings, asserted by every run (calculator caching off, so 3.18's audit is not needed)

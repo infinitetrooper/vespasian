@@ -288,7 +288,9 @@ def test_validate_accepts_a_configuration_with_and_without_settings(stamped):
         named = "settings.slice_floor.closed" if key.endswith("slice_floor") else named
         with pytest.raises(runcfg.ConfigError, match=f"{named}: "):
             runcfg.validate(bad)
-    dev = models.render(models.load(V2), run_seed=1, k_updates=1, dev=True)      # unstamped is fine only in development
+    s = models.load(stamped)
+    s["teams"]["pack_sha256"] = None
+    dev = models.render(s, run_seed=1, k_updates=1, dev=True)                    # unstamped is fine only in development
     runcfg.validate(dev)
     with pytest.raises(runcfg.ConfigError, match="sha256: "):
         runcfg.validate(dict(dev, dev=False))
@@ -302,7 +304,9 @@ def test_a_dev_render_is_one_the_run_command_takes(stamped):
     cfg = models.render(s, run_seed=1, k_updates=2, dev=True, dev_run={"max_in_flight": 4, "batch": 512})
     run.check_settings(cfg)
     assert run.max_in_flight_of(cfg) == 4 and run.trainer_options(cfg)["ppo"].batch_size == 512
-    assert run.pool_of(cfg) == models.team_source(s)
+    s["teams"]["mix"] = {"top": 0.9, "mutant": 0.1, "legal": 0.0}
+    pool = run.pool_of(models.render(s, run_seed=1, k_updates=2, dev=True))
+    assert pool["source"] == models.team_source(s) and pool["settings"]["teams"]["mix"] == s["teams"]["mix"]
     with pytest.raises(models.SettingsError, match="dev_run.*nope"):
         models.render(s, run_seed=1, k_updates=2, dev=True, dev_run={"nope": 1})
     with pytest.raises(models.SettingsError, match="dev_run"):
@@ -470,10 +474,12 @@ def test_cli_render_dev_with_paths(stamped, tmp_path, capsys):
     assert main(argv) == 2 and "teams.pack: " in capsys.readouterr().err
 
 
-def test_cli_check_and_stamp(stamped, capsys):
+def test_cli_check_and_stamp(stamped, tmp_path, capsys):
     from vespasian.models.__main__ import main
 
-    assert main(["check", str(V2)]) == 0
+    s = raw(stamped)
+    s["teams"]["pack_sha256"] = None
+    assert main(["check", str(save(tmp_path / "unstamped.json", s))]) == 0
     assert "teams.pack" in capsys.readouterr().out                   # says what still has to be stamped
     assert main(["check", str(stamped)]) == 0 and "ready" in capsys.readouterr().out
     assert main(["stamp", str(stamped)]) == 0
