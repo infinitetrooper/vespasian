@@ -8,6 +8,7 @@ Vespasian's own code is under the [MIT licence](LICENSE). It builds on the work 
 | --- | --- | --- |
 | [Pokémon Showdown](https://github.com/smogon/pokemon-showdown), the simulator | The Rust damage calculator (`calc/`) is a port of its code. The tables in `calc/data/` and `data/dictionary.json` are made from its data. Its random team generator is copied in `engine/src/teamgen/random-sets-2026-12-10/`. | MIT, copyright (c) 2011-2026 Guangcong Luo and other contributors. The full notice is in [LICENSE](LICENSE). |
 | [Smogon usage statistics](https://www.smogon.com/stats/), September to November 2026 | `data/stats-table.json.gz`, `data/bucket-table.json.gz` | Compiled by Smogon from games on Pokémon Showdown. We found no licence statement for them, and use them with credit. |
+| Public replays on [Pokémon Showdown](https://replay.pokemonshowdown.com/) and Smogon usage statistics, read by `vespasian/realteams` | Not in this repository. Teams made from them (which Pokémon, items, moves and spreads are played together) train MD V2: [docs/realistic-teams.md](docs/realistic-teams.md). | Players' public games and Smogon's statistics; no licence statement found. Used as facts about what is played, with credit. |
 | [Qwen3-Embedding-8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B) | `data/desc-vectors.npy` is this model's output for Showdown's text descriptions. The model itself is not included. | Apache 2.0 |
 
 Pokémon and all related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan
