@@ -200,6 +200,7 @@ failed game. Do not start training. The fix needs a test first.
 **Decides:** K, the number of learner updates between two gate checks. It should be about two hours of training, and V2's speed is not V1's.
 
 The trial is a real run with V1's K (196) in its own folder. It also shows that everything works together on this Mac.
+V2 picks its training moves on the processor while the learner uses the GPU. That is the `speed` block of `models/md-v2.json`; there is nothing to add to a command.
 
 ```sh
 .venv/bin/python -m vespasian.ops.launch --model models/md-v2.json --finalize --k 196
@@ -360,6 +361,7 @@ small training run and a benchmark against a stand-in V2.
 | `benchmark.sheets` | `open`, `closed` or `mixed` |
 | `benchmark.gate_pairs` | pairs that every self-test also plays against the opponent, for the record only. Its file is looked for in `runs/<opponent>`. `0` or left out: none |
 | `gate.plateau` | misses in a row that stop the run. Left out: 12 |
+| `speed` | `actor_device` `cpu`: training moves are picked on the processor. `learner.flat_adam`: a faster way to do the same learning step. Left out: the code's defaults |
 | `start_from` | `null` for random weights, or V2's best iteration's file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 

@@ -77,6 +77,8 @@ def test_it_trains_and_is_held_against_v2(v3):
     command("vespasian.models", "render", v3 / "md-v3.json", "--dev", "--model", "tiny", "--k", 2, "--gate-pairs", 4,
             "--dev-run", '{"batch": 256, "max_in_flight": 4, "max_checks": 1}', "--out", run / "run-config.json")
     command("vespasian.ops.run", run)
+    live = json.loads((run / "start-record.json").read_text())["actual"]                # V2's speed settings, inherited
+    assert live["actor"]["device"] == "cpu" and live["learner"]["options"]["flat_adam"] is True
     league = json.loads((run / "league.json").read_text())
     assert league["trainer"]["updates"] >= 2 and min(league["trainer"]["games_by_sheets"].values()) > 0
     assert league["records"][0]["weights_sha256"] == model_api.weights_sha256(_weights(v3 / BEST))

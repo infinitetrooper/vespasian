@@ -111,5 +111,11 @@
       "heldout_share": 0.1,
       "form_cap": 0.5
     }
+  },
+  "speed": {
+    "actor_device": "cpu",
+    "learner": {
+      "flat_adam": true
+    }
   }
 }

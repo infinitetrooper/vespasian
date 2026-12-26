@@ -22,6 +22,9 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
 
 The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
 The optional list "quizzes" names the side quizzes training uses (vespasian/model5/quiz.py, docs/side-quizzes.md); without it: none.
+The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
+processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
+puts both into the run's trainer block; without them it says nothing about either, and the code's defaults hold.
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
 from __future__ import annotations
@@ -169,6 +172,8 @@ def _quizzes(v, key):
 
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
+# only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
 
 SPEC = _object({
     "format": _one_of(FORMAT),
@@ -208,12 +213,13 @@ SPEC = _object({
                          "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
         {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
          **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
-}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes})
+}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "speed": SPEED})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None, "quizzes": None}
+             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None, "quizzes": None,
+             "speed": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
 # (or refuses another value), so another value would only look as if it did something.
@@ -514,6 +520,8 @@ def _run_block(settings: dict) -> dict:
         out["look_ahead"] = filled(settings["look_ahead"])
     if "quizzes" in settings:
         out["quizzes"] = settings["quizzes"]
+    if "speed" in settings:
+        out["speed"] = settings["speed"]
     if "plateau" in settings["gate"]:
         out["plateau"] = settings["gate"]["plateau"]
     b = settings["benchmark"]
@@ -521,6 +529,16 @@ def _run_block(settings: dict) -> dict:
         out["gate_benchmark"] = {**{k: b[k] for k in ("opponent", "opponent_weights_sha256", "teams", "sheets")},
                                  "pairs": b["gate_pairs"]}
     return copy.deepcopy(out)
+
+
+def _trainer_speed(speed: dict) -> dict:
+    """The keys of the run's trainer block that a "speed" block sets."""
+    out = {}
+    if "actor_device" in speed:
+        out["actor_device"] = speed["actor_device"]
+    if speed.get("learner"):
+        out["learner_options"] = dict(speed["learner"])
+    return out
 
 
 def check_run_block(cfg: dict) -> None:
@@ -531,7 +549,7 @@ def check_run_block(cfg: dict) -> None:
                                  "sets": _or_null(PATH), "sets_sha256": _or_null(SHA256),
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
-            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "plateau": _whole(1),
+            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "plateau": _whole(1), "speed": SPEED,
              "gate_benchmark": _object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS,
                                         "sheets": _one_of("open", "closed", "mixed"), "pairs": _whole(1)})})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
@@ -539,6 +557,10 @@ def check_run_block(cfg: dict) -> None:
                                          f"{b['sheets']['closed_facts']!r}")
     if cfg["pool"].get("name") != team_source(b):
         _fail("pool.name", f"is {cfg['pool'].get('name')!r}, but settings.teams says {team_source(b)!r}")
+    for key, want in _trainer_speed(b.get("speed") or {}).items():
+        got = (cfg.get("trainer") or {}).get(key)
+        if got != want:
+            _fail(f"trainer.{key}", f"is {got!r}, but settings.speed asks for {want!r}")
     if not cfg["dev"]:
         for key in ("profile.buckets", "profile.sets", "teams.pack", "start_from"):
             if _get(b, key) is not None and _get(b, f"{key}_sha256") is None:
@@ -581,6 +603,7 @@ def render(settings: dict, *, run_seed: int, k_updates: int, dev: bool = False, 
             run._dev_options(cfg)
         except run.Refused as e:
             _fail("dev_run", str(e))
+    cfg["trainer"].update(_trainer_speed(settings.get("speed") or {}))
     try:
         return runcfg.validate(cfg)
     except runcfg.ConfigError as e:
