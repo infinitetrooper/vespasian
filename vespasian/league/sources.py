@@ -11,6 +11,7 @@ dictionary, description table or Showdown commit before any weight is used.
                                            "best" (the loop's newest promoted version; a V<n>.pt written by a
                                            promotion whose check never committed is not played). A folder of version
                                            files only: the highest V<n>.pt. ModelSourceError when there is none
+    newest(league_dir) -> its file, not loaded (the bot asks between games whether it changed)
     version(league_dir, n) -> (model, meta)    V<n>.pt; ModelSourceError naming the file when it is missing
     v0(seed) -> (model, meta)              fresh random Phase 5 weights from the seed (meta["version"] == 0), the
                                            standard size (model_api.standard_config()), built by model_api.build
@@ -93,7 +94,7 @@ def _dir(league_dir) -> Path:
     return Path(league_dir) if league_dir is not None else DEFAULT_LEAGUE
 
 
-def latest(league_dir=None):
+def newest(league_dir=None) -> Path:
     d = _dir(league_dir)
     lj = d / "league.json"
     if lj.is_file():
@@ -103,11 +104,15 @@ def latest(league_dir=None):
             raise ModelSourceError(f"{lj}: no readable 'best' ({type(e).__name__}: {e})") from None
         if isinstance(best, bool) or not isinstance(best, int):
             raise ModelSourceError(f"{lj}: field best is {best!r}, not a version number")
-        return _load_file(d / "versions" / f"V{best}.pt")
+        return d / "versions" / f"V{best}.pt"
     vs = _versions(d)
     if not vs:
         raise ModelSourceError(f"no promoted version in {d / 'versions'} (no league.json and no V<n>.pt file)")
-    return _load_file(vs[max(vs)])
+    return vs[max(vs)]
+
+
+def latest(league_dir=None):
+    return _load_file(newest(league_dir))
 
 
 def version(league_dir, n: int):
@@ -162,5 +167,5 @@ def load(spec="latest", league_dir=None, seed: int = 0):
     raise ModelSourceError(f"unknown model {spec!r} (latest, v0, golden or a version number)")
 
 
-__all__ = ["SOURCE", "STORE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "latest", "version",
+__all__ = ["SOURCE", "STORE", "VERSION_FORMAT", "KIND", "DEFAULT_LEAGUE", "ModelSourceError", "latest", "newest", "version",
            "v0", "golden", "load", "from_file"]

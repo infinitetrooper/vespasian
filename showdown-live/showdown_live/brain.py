@@ -24,6 +24,7 @@ Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
         .profile   the model's input profile (model.input_profile, set by vespasian/league/sources.py) with absolute paths,
                    or None; the bot client asks for it and loads that model's odds. A closed-sheet game is on inputs
                    the model never trained on ("off_training" in odds.jsonl) unless its profile plays closed sheets
+        .use(model)   plays with another model, and its profile, from now on (run.py: only between games)
         .counter (the PassCounter), .played ([{"key", "n", "action", "mode"}], for one_pass_report), .model
     serve(brain, host="127.0.0.1", port=0) -> BrainServer (.host, .port, .close())
         answers each VESB frame (bridge protocol) with a VESP reply, over TCP on the loopback address only (any other
@@ -70,12 +71,11 @@ class BrainError(RuntimeError):
 class Brain:
     def __init__(self, model, *, mode: str = "trimmed", games_dir, chat: bool = True, seed: int = 0,
                  look_ahead: dict | None = None):
+        self.lock = threading.Lock()
         if mode not in PLAY_MODES:
             raise ValueError(f"unknown play mode {mode!r} (expected one of {PLAY_MODES})")
         assert mode in MODES
-        self.model = model
-        self.profile = _located(getattr(model, "input_profile", None))
-        self.counter = PassCounter(model).eval()
+        self.use(model)
         self.mode = mode
         self.choose = choose
         self.chat = bool(chat)
@@ -84,12 +84,18 @@ class Brain:
         self.gen = torch.Generator().manual_seed(self.seed)
         self.played: list[dict] = []
         self._chatted: dict[str, set] = {}
-        self.lock = threading.Lock()
         self.look_ahead = self.looks = None
         if look_ahead:
             from showdown_live import look_ahead as la
 
             self.look_ahead, self.looks = la.engine(look_ahead), la.Looks(self, look_ahead)
+
+    def use(self, model) -> None:
+        """Every decision from now on is this model's. For between games."""
+        with self.lock:
+            self.model = model
+            self.profile = _located(getattr(model, "input_profile", None))
+            self.counter = PassCounter(model).eval()
 
     # ------------------------------------------------------------------------------------------------ one decision
     def _head(self, head: dict):

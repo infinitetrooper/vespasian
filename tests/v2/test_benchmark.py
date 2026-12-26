@@ -681,6 +681,34 @@ def test_the_brain_tells_the_client_the_models_profile(exported, tmp_path, monke
     assert p["buckets"] == str(ROOT / TINY / "buckets.json.gz") and p["sets"] == str(ROOT / TINY / "sets.json.gz")
 
 
+def test_a_model_switched_in_brings_its_own_profile(exported, tmp_path, monkeypatch):
+    """The bot changes to a new version, or another model, between games; its client then asks for the profile again."""
+    import socket
+
+    monkeypatch.syspath_prepend(str(ROOT / "showdown-live"))
+    from showdown_live import brain
+    from vespasian.bridge import protocol
+    from vespasian.league import sources
+
+    v2, _ = sources.from_file(exported(v2_settings()))
+    v1 = sources.load("golden")[0]
+    v1.input_profile = None
+    b = brain.Brain(v1, games_dir=tmp_path / "games")
+
+    def asked(srv):
+        with socket.create_connection((srv.host, srv.port)) as c:
+            c.sendall(protocol.encode({"t": "profile"}))
+            return list(protocol.FrameDecoder().feed(c.recv(1 << 16)))[0]["profile"]
+
+    with brain.serve(b) as srv:
+        assert asked(srv) is None
+        b.use(v2)
+        got = asked(srv)
+        assert got["name"] == "md-v2" and got["closed"] == "believed" and b.counter is not None
+        b.use(v1)
+        assert asked(srv) is None
+
+
 # -------------------------------------------------------------------------------------------- one real benchmark
 @pytest.mark.skipif(not benchmark.takes_profiles(play.play_games),
                     reason="play.play_games does not take `rules` and `inputs` yet (docs/v2-plan.md, package W9)")
