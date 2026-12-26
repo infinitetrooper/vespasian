@@ -127,9 +127,25 @@ def held_sixes(tops: list[dict], universe_forms, n: int, top: int, six_keep: int
     row = {six: k for k, six in enumerate(names)}
     starts = [k for k, t in enumerate(order) if not k or of[order[k - 1]["id"]] != of[t["id"]]]
 
-    def near(keys: list) -> np.ndarray:
-        """[a, b]: the most that a team of six a and one of six b have in common"""
-        return np.maximum.reduceat(np.maximum.reduceat(shared(keys, keys), starts, axis=0), starts, axis=1) if keys else np.zeros((0, 0))
+    def near(keys: list):
+        """row(a) -> [b]: the most that a team of six a and one of six b have in common. Worked out one six at a time: the
+        whole table has a byte for every pair of teams, which is 10 GB for 100,000 teams."""
+        where = defaultdict(list)
+        for j, ks in enumerate(keys):
+            for k in ks:
+                where[k].append(j)
+        where = {k: np.asarray(v, dtype=np.int64) for k, v in where.items()}
+        ends = [*starts[1:], len(keys)]
+
+        def row(a: int) -> np.ndarray:
+            most = np.zeros(len(starts), dtype=np.uint8)
+            for i in range(starts[a], ends[a]):
+                one = np.zeros(len(keys), dtype=np.uint8)
+                for k in keys[i]:
+                    one[where[k]] += 1
+                np.maximum(most, np.maximum.reduceat(one, starts), out=most)
+            return most
+        return row
 
     of_forms = near([t["forms"] for t in order])
     of_sets = near([(sets or {}).get(t["id"], ()) for t in order])
@@ -142,7 +158,7 @@ def held_sixes(tops: list[dict], universe_forms, n: int, top: int, six_keep: int
     def distance(six: str):
         others = in_train.copy()
         others[row[six]] = False
-        return (*(int(m[row[six]][others].max(initial=0)) for m in (of_sets, of_forms)), int(six, 16))
+        return (*(int(m(row[six])[others].max(initial=0)) for m in (of_sets, of_forms)), int(six, 16))
 
     def take_one(sixes) -> str | None:
         free = [x for x in sixes if x not in held and all(train[f] - teams[x] >= PACK["min_train_top"] for f in forms_of[x])]
@@ -264,17 +280,20 @@ def capped(mass: dict[str, float], six: dict[str, str], cap: float, forms: dict[
         for f in (forms or {}).get(i, ()):
             groups["form", f].append(k)
     limit = {"six": max(cap, 2 / len(set(six.values()))), "form": form_cap}
-    members = np.zeros((len(groups), len(ids)))
-    for g, ks in enumerate(groups.values()):
-        members[g, ks] = 1
+    # the members of each group as index lists: a table of groups by teams is 57 GB for 100,000 teams
+    members = [np.asarray(ks, dtype=np.int64) for ks in groups.values()]
+    of_group = np.repeat(np.arange(len(members)), [len(ks) for ks in members])
+    of_team = np.concatenate(members)
     limits = np.array([limit[kind] for kind, _ in groups])
-    free = members.sum(axis=1) < len(ids)
+    free = np.array([len(ks) for ks in members]) < len(ids)
     for _ in range(PACK["cap_rounds"]):
-        over = np.flatnonzero(free & (members @ m > limits * (1 + 1e-9)))
+        sums = np.bincount(of_group, weights=m[of_team], minlength=len(members))
+        over = np.flatnonzero(free & (sums > limits * (1 + 1e-9)))
         if not len(over):
             break
         for g in over:
-            inside = members[g] > 0
+            inside = np.zeros(len(ids), dtype=bool)
+            inside[members[g]] = True
             share = m[inside].sum()
             if share > limits[g]:                       # the ones before it may have brought it down
                 m[inside] *= limits[g] / share
@@ -601,8 +620,37 @@ def build_import(file, universe, read, validate, *, mutants: int, legal: int, he
 
 
 def held_import(tops: list[dict], given: dict, forms, n: int, sets: dict) -> set[str]:
-    """held_sixes with the file's weight as the order, every team among the best and all of a form's teams kept."""
-    return held_sixes([{**t, "elo": given[t["id"]]} for t in tops], forms, n, len(tops), 0, len(tops), sets)
+    """The held-out sixes of a file of teams: one six in n by its hash, then for each form that has none yet its six with the
+    lowest hash. None is taken that would leave one of its forms with fewer than min_train_top train teams. No team is
+    compared with another (the owner's decision of 2026-12-27: a file of 100,000 teams took too long that way)."""
+    of = {t["id"]: six_of(t["forms"]) for t in tops}
+    forms_of = {of[t["id"]]: t["forms"] for t in tops}
+    teams = Counter(of.values())
+    train = Counter(f for t in tops for f in t["forms"])
+    held: set[str] = set()
+    covered: set[str] = set()
+
+    def take(six: str) -> bool:
+        if six in held or any(train[f] - teams[six] < PACK["min_train_top"] for f in forms_of[six]):
+            return False
+        held.add(six)
+        covered.update(forms_of[six])
+        for f in forms_of[six]:
+            train[f] -= teams[six]
+        return True
+
+    order = sorted(forms_of, key=lambda x: (int(x, 16), x))
+    for six in order:
+        if marked(six, n):
+            take(six)
+    of_form = defaultdict(list)
+    for six in order:
+        for f in forms_of[six]:
+            of_form[f].append(six)
+    for f in forms:
+        if f not in covered:
+            next((six for six in of_form[f] if take(six)), None)
+    return held
 
 
 def derived_import(teams: list[dict], forms, form_cap: float, given: dict) -> list[dict]:

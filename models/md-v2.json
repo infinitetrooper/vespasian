@@ -15,7 +15,7 @@
   "teams": {
     "source": "pack",
     "pack": "data/packs/md-v2/pack.json.gz",
-    "pack_sha256": "297e5b1e4235c18fae7fa1787c743a6f482acb641b44d2f5bc8268325a1f8c27",
+    "pack_sha256": "fa08321f2b09290d0cc9ede8b497e20abb470970697a01b32ef42bb1dc009ccc",
     "mix": {
       "top": 0.9,
       "mutant": 0.1,
@@ -33,9 +33,9 @@
   },
   "odds": {
     "buckets": "data/packs/md-v2/buckets.json.gz",
-    "buckets_sha256": "fd421111e4dcaaa5078bf8acaf840c271c86dcaf81b3c882bdec9d87eacee95a",
+    "buckets_sha256": "4d61b3b8483848eee828f47679a36351ce1b5b8bfe4449c54425022dff651274",
     "sets": "data/packs/md-v2/sets.json.gz",
-    "sets_sha256": "e47862ccb453e83840aae0d41aa2137b6e5ec3ae678b7b81b1bfadc1dfcbeea0"
+    "sets_sha256": "da216fd869cde76700cfb10305e520393d43edcb935d9e43687808dec0538d9c"
   },
   "inputs": {
     "schema_version": 2,
@@ -92,7 +92,7 @@
   },
   "builder": {
     "origin": "import",
-    "teams_sha256": "00ab61f4a139e62749037272480099625e1e45d79ba0fd9c73a88351e2ee7b00",
+    "teams_sha256": "9f762212b72e9b9dce9436850701fda2688fca244bc2e8f47a5003664d14f1ba",
     "seed": 1,
     "pack": {
       "mutants": 16000,
