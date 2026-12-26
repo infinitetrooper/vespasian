@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import sys
 from fnmatch import fnmatch
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -199,3 +200,15 @@ def test_the_token_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "from-the-environment")
     assert u.token(f) == "from-the-environment"
     assert subprocess.run(["git", "check-ignore", "-q", str(u.TOKEN_FILE)], cwd=ROOT).returncode == 0
+
+
+def test_the_command_itself_uploads_and_makes_public(folder, monkeypatch, capsys):
+    u, hub = tool("upload"), Hub()
+    monkeypatch.setenv("HF_TOKEN", "planted-token")
+    monkeypatch.setitem(sys.modules, "huggingface_hub", NS(HfApi=lambda token: hub))
+    with pytest.raises(SystemExit):
+        u.main(["--folder", str(folder)])                         # without a tag
+    assert hub.calls == []
+    assert u.main(["--folder", str(folder), "--tag", "MD-V1"]) == 0 and hub.private and set(hub.tags) == {"MD-V1"}
+    assert u.main(["--make-public"]) == 0 and hub.private is False
+    assert "planted-token" not in "".join(capsys.readouterr())

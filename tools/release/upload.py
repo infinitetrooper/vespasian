@@ -101,7 +101,7 @@ def main(argv=None) -> int:
         from huggingface_hub import HfApi
 
         api = HfApi(token=t)
-        print(make_public(api, a.repo) if a.make_public else upload(api, a.folder, a.repo, a.update_public, a.tag))
+        print(make_public(api, a.repo) if a.make_public else upload(api, a.folder, a.repo, a.update_public, tag=a.tag))
     except (UploadError, OSError) as e:                  # the library's own errors are OSErrors and name no token
         print(f"stopped: {e}", file=sys.stderr)
         return 2
