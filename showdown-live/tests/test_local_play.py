@@ -174,3 +174,21 @@ def test_a_model_is_found_by_its_name():
     first = local.published()
     assert first[0] == "MD-V1" and first == local.published("md-v1") == local.published("mdv1")
     assert first[1:] == ("infinitetrooper/vespasian-md", "MD-V1")
+
+
+def test_every_published_model_has_its_own_one_line_start():
+    models = json.loads((ROOT / "showdown-live" / "published.json").read_text())
+    for name in models:
+        f = ROOT / "get" / f"{name.lower()}.sh"
+        text = f.read_text()
+        assert os.access(f, os.X_OK) and f"\nMODEL={name}\n" in text and f"get/{f.name} | sh" in text
+        assert re.search(r"^REF=(main|[0-9a-f]{40})\b", text, re.M) and text.rstrip().splitlines()[-1].startswith('main "$@"')
+        assert subprocess.run(["sh", "-n", str(f)]).returncode == 0
+
+
+def test_the_one_line_start_refuses_a_computer_it_cannot_run_on(tmp_path):
+    (tmp_path / "uname").write_text("#!/bin/sh\n[ \"$1\" = -s ] && echo Darwin || echo x86_64\n")
+    (tmp_path / "uname").chmod(0o755)
+    r = subprocess.run(["sh", str(ROOT / "get" / "md-v1.sh")], capture_output=True, text=True,
+                       env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert r.returncode == 1 and "Darwin x86_64" in r.stderr and not (tmp_path / ".vespasian").exists()

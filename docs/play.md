@@ -5,8 +5,16 @@ challenge it.
 
 ## On your own computer
 
+Without the project, one line gets everything into `~/.vespasian` and starts a game. Each published model has its own, in `get/`:
+
 ```sh
-./play.sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
+```
+
+With the project on your computer:
+
+```sh
+./play.sh            # or a published model by name, such as ./play.sh MD-V1
 ```
 
 It does what is missing of the [setup](setup.md), downloads the published model, starts the pinned Showdown server on this computer

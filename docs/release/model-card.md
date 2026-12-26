@@ -44,30 +44,30 @@ playing against itself, on one M1 MacBook Air.
 **It is an early model: it loses more games than it wins on Pokémon Showdown.** [What comes next](#what-comes-next) says what the
 next ones are built to fix.
 
-- **Play it:** the three lines below
+- **Play it:** one line, below
 - **How it learned, for beginners:** [the presentation](https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs)
 - **Code:** [infinitetrooper/vespasian](https://github.com/infinitetrooper/vespasian)
 
 ## Play against it
 
-You need a Mac with an M chip or 64-bit Linux, and [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/),
-[Node](https://nodejs.org) 22.18 or newer, [pnpm](https://pnpm.io/installation) and [Rust](https://rustup.rs). Then:
+Paste this into a terminal, on a Mac with an M chip or on 64-bit Intel or AMD Linux:
 
 ```sh
-git clone https://github.com/infinitetrooper/vespasian.git
-cd vespasian
-./play.sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
 ```
 
-The last line sets the project up, downloads this model, starts a private Pokémon Showdown server on your computer, and opens
-Showdown's page in your browser. Challenge **Vespasian** there. You need no account, and it gives you a team to paste if you have none. The first
-start takes several minutes, later ones less than one. Use Chrome if you can.
+It gets everything it needs, downloads this model, starts a private Pokémon Showdown server on your computer, and opens Showdown's
+page in your browser. Challenge **Vespasian** there. You need no account, and it gives you a team to paste if you have none.
 
-It plays on the processor, so you need no graphics card.
+- **The first time takes several minutes** and, on Linux, about 7 GB of disk. After that the same line starts it in seconds.
+- **Everything goes into one folder,** `~/.vespasian`. It never uses `sudo`. Delete the folder to remove it all. You can
+  [read the script](https://github.com/infinitetrooper/vespasian/blob/main/get/md-v1.sh) first.
+- **Use Chrome if you can.** Ctrl-C in the terminal stops the game. It needs no graphics card.
+
+With your own copy of the [code](https://github.com/infinitetrooper/vespasian), it is `./play.sh MD-V1`:
 
 | You want to | Do this |
 | --- | --- |
-| Stop it | Ctrl-C in the terminal |
 | Give the bot a team | `./play.sh --team my-team.txt`, with a team from Showdown's Import/Export |
 | Use a file you downloaded yourself | `./play.sh --model-file {{NAME}}.safetensors` |
 | Put it online as a Showdown bot | [docs/play.md](https://github.com/infinitetrooper/vespasian/blob/main/docs/play.md). Showdown wants every bot registered first |
