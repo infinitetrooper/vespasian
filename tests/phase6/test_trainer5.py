@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from vespasian.league import model_api, schedule, versions
+from vespasian.selfplay import gpufault
 
 SEED = 6061
 
@@ -145,6 +146,8 @@ def test_trainer5_plays_past_versions_inside_real_self_play(tmp_path):
         assert st["trajectories_by_kind"]["train_past"] == st["feed_counts"]["train_past"]
         assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
         assert [model_api.weights_sha256(m) for m in frozen.values()] == [meta["weights_sha256"]]
+        # every model the actor plays is noted, the learner's after each refresh: dropped GPU work can be computed again
+        assert tr.loaded_version > 0 and all(gpufault.intact(m) for m in (tr.model, *frozen.values()))
     finally:
         tr.close()
 
@@ -159,7 +162,7 @@ def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
     from vespasian.train.ppo import PPOConfig
 
     cfg = model_api.tiny_config()
-    hold = {"hold_rows": 3, "hold_ms": 60.0}
+    hold = {"hold_rows": 3, "hold_ms": 60.0, "past_device": "cpu"}
     tr = Trainer5(tmp_path, SEED + 3, model_config=cfg, pool="top25", max_in_flight=8, device="cpu",
                   ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=160, gae_lambda=0.95), actor_device="cpu",
                   actor_options=hold)
@@ -169,8 +172,11 @@ def test_trainer5_with_its_own_actor_device_and_holding_on(tmp_path):
         tr.add_opponent(0, tmp_path / "V0.pt")
         tr.resume()
         live = tr.live_settings()["actor"]
-        assert live == {"device": "cpu", "inference": True, "vector": True, "min_rows": 0, "min_ms": 0.0, **hold,
-                        "keep_tables": True}
+        assert live == {"device": "cpu", "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True,
+                        "one_read": True, "past_device": "cpu", "min_rows": 0, "min_ms": 0.0, **hold,
+                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True,
+                        "pack_small": False}
+        assert tr.live_settings()["event_shortcut"] == "on"
         while tr.state()["feed_counts"].get("train_past", 0) < 2:
             tr.train_updates(1)
         actor, srv, waiting = tr.actor, tr.srv, 0

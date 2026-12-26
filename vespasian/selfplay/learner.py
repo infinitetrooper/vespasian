@@ -323,7 +323,12 @@ def make_rollout5(payloads):
 LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_stats": ("vespasian.train.ppo5", "DEFER_STATS"),
                    "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
                    "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
-                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER")}
+                   "joint_gather": ("vespasian.model5.net", "JOINT_GATHER"),
+                   "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
+                   "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS"),
+                   # not a speed switch: the samples per optimizer step (ppo.MINIBATCH, 512 [B6]), for the learning trial's arms only
+                   "minibatch": ("vespasian.train.ppo5", "MINIBATCH")}
+WHOLE_NUMBERS = {"minibatch": (64, 8192)}           # option: (least, most); every other option is true or false
 
 
 def learner_options() -> dict:
@@ -332,13 +337,17 @@ def learner_options() -> dict:
 
 
 def check_learner_options(options: dict | None) -> dict:
-    """{name: bool} for some of LEARNER_OPTIONS, checked."""
+    """{name: bool, or a whole number for those in WHOLE_NUMBERS} for some of LEARNER_OPTIONS, checked."""
     out = dict(options or {})
     unknown = sorted(set(out) - set(LEARNER_OPTIONS))
     if unknown:
         raise ValueError(f"unknown learner options {unknown} (known: {sorted(LEARNER_OPTIONS)})")
     for k, v in out.items():
-        if not isinstance(v, bool):
+        if k in WHOLE_NUMBERS:
+            lo, hi = WHOLE_NUMBERS[k]
+            if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+                raise ValueError(f"learner option {k} must be a whole number from {lo} to {hi}, got {v!r}")
+        elif not isinstance(v, bool):
             raise ValueError(f"learner option {k} must be true or false, got {v!r}")
     return out
 

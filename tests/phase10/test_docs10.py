@@ -70,10 +70,10 @@ def test_the_notices_name_every_locked_package():
     assert r.returncode == 0, r.stdout
 
 
-def test_the_model_card_is_a_draft_with_blanks():
+def test_the_model_card_has_blanks_for_every_result():
     text = (ROOT / "docs/release/model-card.md").read_text()
-    assert text.startswith("---\nlicense: mit\n") and "TBD" in text
-
+    assert text.startswith("---\nlicense: mit\n") and "TBD" not in text
+    assert {"SHA256", "MAXDAMAGE_RATE", "SHOWDOWN_RATING"} <= set(re.findall(r"\{\{([A-Z0-9_]+)\}\}", text))
 
 def test_the_package_updates_hold_and_showdown_stays_pinned():
     from vespasian.config import FROZEN

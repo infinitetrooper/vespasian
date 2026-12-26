@@ -12,6 +12,7 @@
 //            obs4 (Phase 4, optional, play mode): {rules: 'open' | 'closed'},
 //            encoder (Phase 4, optional, play and match modes): {rules: 'open' | 'closed', purpose: 'training' |
 //            'evaluation', echo: bool}},
+//            eventShortcut (optional, play and match modes): 'on' (default) | 'off' | 'check',
 //            countSteps (Phase 5, optional, match mode with games: 1): end frames carry steps, copies and record,
 //            profiles, defaultProfile (V2, optional, match mode with encoder and facts): {name: {buckets, sets, closed}} and
 //            a name (engine/src/profiles.js)
@@ -60,6 +61,10 @@
 //   really runs to DIR/worker-<w>-gen<gen>-pid<pid>.json every 60 s and at its stop: the format id read back from
 //   each running battle, the calculator build it loaded and its manifest check, and the calls into Showdown's own
 //   damage function while the fact session runs (must be 0). Counters only; without the variable nothing changes.
+//   eventShortcut ('on' (the default) | 'off' | 'check'; play and match modes; decisions.md "Showdown event lookup speed
+//   work"): whether Showdown finds an event's handlers through engine/src/eventshortcut.js. The handlers are the same
+//   either way; 'check' (tests) compares them at every event, and a difference discards the game as a crash. The ready
+//   frame carries the mode in use. An unknown mode: exit 4, nothing played.
 //   countSteps (check 5.12b/c; match mode, one game in flight: config games must be 1, else the worker exits with code
 //   4): every end frame also carries steps (engine steps the worker process made during that game: Battle
 //   commitChoices calls, on any Battle object), copies (Battle objects other than the game's own, Battle.fromJSON and
@@ -75,7 +80,7 @@
 //
 // Frames (engine/src/protocol.js). Worker -> Python:
 //   {t:'hello', w, gen, pid, mode}            once, on connect
-//   {t:'ready', w, gen, setupMs, teamStats}   after the team pool is built (play) / at once (echo)
+//   {t:'ready', w, gen, setupMs, teamStats, eventShortcut?}   after the team pool is built (play) / at once (echo)
 //   {t:'begin', w, g}                         a game started (play)
 //   {t:'decide', w, g, s, q, f, kind, view, request, actions}
 //        a decision with more than one legal option. q is a sequence number unique within this worker
@@ -872,6 +877,7 @@ function onMessage(m) {
 let CALC = null;
 let FACTS = null;
 let BelievedSeat = null;
+let EVENTS = null; // the event shortcut's mode (engine/src/eventshortcut.js), play and match modes
 // check 9.11's readback (engine/src/readback.js), only when the environment names its folder
 const RB = process.env.VESPASIAN_READBACK_DIR
 	? require('./readback').start({worker: W, gen: GEN, mode: MODE, purpose: ENC4 ? (ENC4.purpose || 'training') : null,
@@ -933,6 +939,14 @@ function main() {
 	}
 	loadFacts();
 	loadEncoder();
+	if (MODE !== 'echo') {
+		try {
+			EVENTS = require('./eventshortcut').install(cfg.eventShortcut ?? 'on'); // before any battle exists
+		} catch (e) {
+			process.stderr.write(`worker ${W}: ${e.message}; this worker plays nothing\n`);
+			process.exit(4);
+		}
+	}
 	loadProfiles();
 	if (RB) {
 		RB.setCalc(CALC);
@@ -946,7 +960,9 @@ function main() {
 		send(hello);
 		if (MODE === 'play') setup = setupPlay();
 		else if (MODE === 'match') setup = setupMatch();
-		send({t: 'ready', w: W, gen: GEN, setupMs: setup.setupMs, teamStats: setup.teamStats});
+		const ready = {t: 'ready', w: W, gen: GEN, setupMs: setup.setupMs, teamStats: setup.teamStats};
+		if (EVENTS) ready.eventShortcut = EVENTS;
+		send(ready);
 	});
 	const dec = new FrameDecoder();
 	sock.on('data', chunk => {

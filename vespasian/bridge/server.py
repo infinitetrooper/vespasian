@@ -65,6 +65,10 @@ a player without one. A profile's facts use its own spread odds; in a closed gam
 from the view lines alone with the likeliest hidden sets filled in, and "neutral" is as without profiles
 (engine/src/profiles.js). Every worker's stats frame then has closed: {decisions, ns, narrowingErrors}. A wrong
 option raises ValueError here, a spec with a wrong name when it is scheduled.
+`event_shortcut="on" | "off" | "check"` (play and match modes) is passed to every worker as eventShortcut: whether
+Showdown finds an event's handlers through engine/src/eventshortcut.js (the same handlers either way; docs/decisions.md,
+"Showdown event lookup speed work"). Without it: the environment variable VESPASIAN_EVENT_SHORTCUT, else
+EVENT_SHORTCUT below.
 
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
@@ -95,6 +99,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKER_JS = ROOT / "engine" / "src" / "worker.js"
 SOCK_BUF = 4 * 1024 * 1024
 MAX_RESPAWNS_PER_MIN = 10
+EVENT_SHORTCUT = "on"  # the workers' eventShortcut when neither the caller nor VESPASIAN_EVENT_SHORTCUT names one
+EVENT_SHORTCUT_MODES = ("on", "off", "check")
 
 
 def worker_seed(seed: int, w: int, gen: int) -> int:
@@ -164,7 +170,8 @@ class BridgeServer:
                  lost_ms: int | None = None, respawn: bool = True, stats_every_ms: int = 1000,
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
                  facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
-                 count_steps: bool = False, profiles: dict | None = None, default_profile: str | None = None) -> None:
+                 count_steps: bool = False, profiles: dict | None = None, default_profile: str | None = None,
+                 event_shortcut: str | None = None) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -215,6 +222,9 @@ class BridgeServer:
         self.default_profile = default_profile
         if self.profiles and not (mode == "match" and self.encoder and self.facts):
             raise ValueError("profiles need mode 'match', the encoder option and the facts option")
+        self.event_shortcut = event_shortcut or os.environ.get("VESPASIAN_EVENT_SHORTCUT") or EVENT_SHORTCUT
+        if self.event_shortcut not in EVENT_SHORTCUT_MODES:
+            raise ValueError(f"the event shortcut must be one of {EVENT_SHORTCUT_MODES}, got {self.event_shortcut!r}")
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
         self.slots = [_Slot(i) for i in range(self.n_workers)]
@@ -280,6 +290,8 @@ class BridgeServer:
         if self.profiles:
             wcfg["profiles"] = self.profiles
             wcfg["defaultProfile"] = self.default_profile
+        if self.mode != "echo":
+            wcfg["eventShortcut"] = self.event_shortcut
         stderr = None
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")

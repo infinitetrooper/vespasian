@@ -124,7 +124,7 @@ details.q p{margin:8px 0 0}
    <h1>How a game brain teaches itself, one game at a time</h1>
    <p class="lede">Ten short stops, each with something to poke at. No maths, no prior knowledge. By the end you should be able to explain how Vespasian will train itself to play VGC by playing against itself, millions of times.</p>
    <p>The whole path uses one tiny made-up game: <b>Moss</b> and <b>Flint</b> duel with three moves. At stop 8 a real learner trains on it, live, in this page.</p>
-   <p class="small">Two words come up everywhere. <span class="p">Policy = what to do</span> (how likely each move is). <span class="v">Value = win chance</span> (how likely you are to win from here). The full Vespasian plan is on the <a href="https://claude.ai/artifact/Y444Q5cnkvYoLSvRukY4Bj">training overview page</a>.</p>
+   <p class="small">Two words come up everywhere. <span class="p">Policy = what to do</span> (how likely each move is). <span class="v">Value = win chance</span> (how likely you are to win from here). The full Vespasian plan is on the <a href="https://github.com/infinitetrooper/vespasian/blob/main/docs/architecture.md">architecture page</a>.</p>
   </div>
   <figure>
    <svg class="art" id="heroArt" viewBox="0 0 640 380" role="img" aria-label="Moss and Flint face each other. Above Moss, the brain gives two answers: a policy, which is a probability for each of three moves, and a value, which is a win chance."></svg>
@@ -414,7 +414,7 @@ details.q p{margin:8px 0 0}
    <li>Each move gets credit equal to the win chance after it minus before it, which singles out the moves that mattered and lets luck cancel out over many games.</li>
    <li>It plays itself and a league of its past versions, in small PPO steps, and a new version only counts if it beats the best and doesn't collapse against older ones.</li>
   </ol>
-  <p>The pipeline, the gate, the systems this borrows from and the build plan are on the <a href="https://claude.ai/artifact/Y444Q5cnkvYoLSvRukY4Bj">Vespasian training overview</a>.</p>
+  <p>The pipeline, the gate, the systems this borrows from and the build plan are on the <a href="https://github.com/infinitetrooper/vespasian/blob/main/docs/architecture.md">Vespasian architecture page</a>.</p>
   <p class="small">Simplified here: the toy learner uses a lookup table instead of a network, learns from each next step only (Vespasian will look a few steps ahead when assigning credit), and the PPO brake is applied in its simplest form.</p>
  </div>
 </section>

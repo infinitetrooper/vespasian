@@ -144,6 +144,8 @@ def check_meta(meta: dict, name: str) -> None:
 
 
 def load_version(path):
+    from vespasian.selfplay import gpufault
+
     path = Path(path)
     raw = _raw(path)
     meta = raw["meta"]
@@ -153,6 +155,7 @@ def load_version(path):
     model.load_state_dict(raw["weights"])
     mark(model, meta)
     model.eval()
+    gpufault.mark(model)             # still on the CPU: what a check of it on the GPU compares with
     return model, meta
 
 
