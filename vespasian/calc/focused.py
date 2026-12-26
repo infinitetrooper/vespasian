@@ -118,7 +118,7 @@ APPROVED[SHOWDOWN_BASIS] = {
     "to_showdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
     # this project before the update, for the checks that play old against new
     "old_commit": "172cb6f6b3d14ee4682293568eb702002d275280",
-    "reviewed_commit": None,
+    "reviewed_commit": "6977f452aba1ae33ec6285395234f96ea61dc64f",
     "checks": {
         "showdown-games": f"The same games on both Showdown commits: {SAME_GAMES:,} games, every event, request and HP equal; {SAME_TEAMS:,} teams, the same verdict",
         "showdown-control": "The same comparison catches one changed move (Earthquake with 5 more power)",
