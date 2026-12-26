@@ -53,7 +53,7 @@ def _ev(check: str) -> dict:
 
 
 def _judge(check: str, ev: dict):
-    return focused.judge(B, check, json.dumps(ev).encode(), A["to_build"], ROOT, seed=9)
+    return focused.judge(B, check, json.dumps(ev).encode(), A["to_build"], ROOT, seed=ev.get("seed"))
 
 
 @pytest.mark.parametrize("check", ["showdown-games", "showdown-control"])
