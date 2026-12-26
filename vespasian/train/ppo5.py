@@ -59,7 +59,7 @@ from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
-                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised)
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, _Quizzed)
 
 
 def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -192,15 +192,17 @@ class FastPPOTrainer(PPOTrainer):
         self._saved_state = None
         self._eager = not compile
 
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, quiz=None):
         if not LEAN_LOSS:
-            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
+            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la, quiz)
         out = self.model(batch)
         parts = lean_losses(out, actions, old_logp, adv, ret, label)
         total = _lean_total(parts, entropy_coef)
         if la is not None:
             extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
             total, parts = total + self.advice_weight * extra, (*parts, stats)
+        if quiz is not None:
+            total, parts = self._add_quiz(out, quiz, total, parts)
         return total, parts
 
     def _inputs_once(self, batch) -> bool:
@@ -268,6 +270,7 @@ class FastPPOTrainer(PPOTrainer):
         once = self._inputs_once(rollout.batch)
         batch = None if once else rollout.batch.to(dev)
         la = _Advised(self, rollout.la) if rollout.la is not None else None      # look-ahead targets (ppo's docstring)
+        quiz = _Quizzed.of(self, rollout)                                                        # side quizzes (the same)
         fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
                           rollout.returns.to(torch.float32)]).to(dev)
         lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
@@ -319,16 +322,19 @@ class FastPPOTrainer(PPOTrainer):
                     for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
                         mb[k] = v.to(dev)
                 more = la.args(mb, t, idx) if la is not None else ()
+                asked = {} if quiz is None else {"quiz": quiz.labels.index_select(0, idx)}
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
                     total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
-                                                   self.cfg.entropy_coef, *more)
+                                                   self.cfg.entropy_coef, *more, **asked)
                 total.backward()
                 gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
+                if asked:
+                    quiz.stats.append(parts[-1])
                 stats = [pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab, kl, clip,
                          gnorm.detach().float()]
                 if DEFER_STATS:
@@ -375,6 +381,8 @@ class FastPPOTrainer(PPOTrainer):
             "grad_norm": vals[8] / m,
             "samples": n,
         }
+        if quiz is not None:
+            st = quiz.report(st)
         return st if la is None else la.report(st)
 
 

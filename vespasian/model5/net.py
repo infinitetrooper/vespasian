@@ -11,6 +11,8 @@
         pred_logits Float[B, P]   the opponent-action prediction [C9] over the batch's o_* arrays, -inf where not an
                                   opponent option; None when predict=False, the batch has no opponent arrays (an
                                   acting batch) or the head was dropped. Nothing reads it, so it never picks a move.
+        quiz        the side quizzes' answers, in a learner's model that has their heads (FullNet(quizzes=[...]),
+                    docs/side-quizzes.md); None when predict=False or without them
     .pair_parts(batch) -> (s1, s2, inter)   each Float[B, N]; logits of legal options = s1 + s2 + inter
     .token_layout() -> {"mons": 12, "field": 1, "facts": 7}
     .clear_tables()     forgets the tables kept between forward passes (KEEP_TABLES); needed only after a write that
@@ -112,6 +114,7 @@ class NetOut5(NamedTuple):
     logits: torch.Tensor
     value: torch.Tensor
     pred_logits: Optional[torch.Tensor]
+    quiz: Optional[dict] = None         # the side quizzes' answers {part name: fp32 [B, places, classes]}; None without them
 
     @property
     def policy(self) -> torch.Tensor:
@@ -849,7 +852,8 @@ class PreviewScorer(nn.Module):
 class FullNet(nn.Module):
     reads_inputs = True             # forward takes inputs.make_inputs' result as well as a batch
 
-    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"]):
+    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"],
+                 quizzes=()):
         super().__init__()
         if width <= 0 or width % HEAD_DIM:
             raise ArchError(f"width must be a positive multiple of {HEAD_DIM}, got {width}")
@@ -935,6 +939,15 @@ class FullNet(nn.Module):
         self.pred_turn = OptionScorer(D, Df)        # opponent-action prediction [C9]
         self.pred_preview = PreviewScorer(D)
         self.has_pred = True
+        # the side quizzes' heads, last: the same seed gives every other weight the same value with and without them
+        self.quizzes, self._quiz_parts = (), ()
+        if quizzes:
+            from vespasian.model5 import quiz
+
+            self.quizzes, self._quiz_parts = quiz.check(quizzes), tuple(quiz.parts(quizzes))
+            self.quiz_heads = nn.ModuleDict({p.name: nn.Linear(D, p.classes * (p.stop - p.start if p.where == "pos" else 1))
+                                             for p in self._quiz_parts})
+            self._heads += ("quiz_heads",)
         self._c = {t: _cols(t) for t in ("move_cat", "hist_act_cat", "fact_cat")}
         self._name_parts = [n * len({g for _, _, g, _ in spec}) for spec in (MON_NAMES, MOVE_NAMES, ACT_NAMES)]
         self._group_active = _schema()["vocabs"]["fact_group"].index("active")
@@ -1138,7 +1151,17 @@ class FullNet(nn.Module):
         pred = None
         if predict and self.has_pred and "o_ix" in i:
             pred = self._parts_in(self.pred_turn, self.pred_preview, i, p, "o").sum(0).masked_fill(i["o_no"], inf)
-        return NetOut5(logits, value, pred)
+        return NetOut5(logits, value, pred, self._quiz(p) if predict and self.quizzes else None)
+
+    def _quiz(self, p: dict) -> dict:
+        """The side quizzes' answers, in fp32: a Pokémon's from its token, the position's from the value head's summary."""
+        out = {}
+        with torch.autocast(device_type=p["ctx"].device.type, enabled=False):
+            h, ctx = p["h"].float(), p["ctx"].float()
+            for q in self._quiz_parts:
+                x = {"mon": h, "foe": h[:, N_TOKENS // 2:], "pos": ctx}[q.where]
+                out[q.name] = self.quiz_heads[q.name](x).reshape(x.shape[0], q.stop - q.start, q.classes)
+        return out
 
     # ---- the tables made from the weights alone (KEEP_TABLES) ----
     def _make_tables(self) -> tuple:
@@ -1187,9 +1210,18 @@ class FullNet(nn.Module):
     def __getstate__(self) -> dict:                       # copies and pickles carry no kept table
         return {k: v for k, v in self.__dict__.items() if k != _KEPT}
 
-    def load_state_dict(self, *args, **kw):
+    def load_state_dict(self, state_dict, *args, **kw):
+        """As every module's, but the side quizzes' heads need not be in both: a model without them leaves the file's out, and
+        a model with them keeps its own when the file has none. (Some of them only is refused, as anything else.)"""
         self.clear_tables()
-        return super().load_state_dict(*args, **kw)
+        mine = [k for k in self.state_dict() if k.startswith("quiz_heads.")] if self.quizzes else []
+        there = [k for k in state_dict if k.startswith("quiz_heads.")]
+        if there and not mine:
+            state_dict = play_state(state_dict)
+        elif mine and not there:
+            own = self.state_dict()
+            state_dict = {**state_dict, **{k: own[k] for k in mine}}
+        return super().load_state_dict(state_dict, *args, **kw)
 
     def _apply(self, *args, **kw):
         self.clear_tables()
@@ -1278,7 +1310,7 @@ class FullNet(nn.Module):
         pred = None
         if predict and self.has_pred and "o_sopt_cat" in b:
             pred = self._mask(self._pred_parts(b, p), b["o_opt_mask"])
-        return NetOut5(logits, value, pred)
+        return NetOut5(logits, value, pred, self._quiz(p) if predict and self.quizzes else None)
 
     # ---- bookkeeping ----
     def shared_parameters(self) -> list[nn.Parameter]:
@@ -1287,16 +1319,30 @@ class FullNet(nn.Module):
         return [p for n, p in self.named_parameters() if not n.startswith(heads)]
 
     def drop_prediction_head(self) -> "FullNet":
-        """A copy without the prediction head (same weights otherwise); its pred_logits are always None."""
-        bare = copy.deepcopy(self)
+        """A copy without the prediction head and the side quizzes' (same weights otherwise); its pred_logits are always None."""
+        bare = self.drop_quiz_heads()
         del bare.pred_turn
         del bare.pred_preview
         bare.has_pred = False
         bare._heads = tuple(h for h in bare._heads if not h.startswith("pred"))
         return bare
 
+    def drop_quiz_heads(self) -> "FullNet":
+        """A copy without the side quizzes' heads (same weights otherwise): what plays."""
+        bare = copy.deepcopy(self)
+        if bare.quizzes:
+            del bare.quiz_heads
+            bare.quizzes, bare._quiz_parts = (), ()
+            bare._heads = tuple(h for h in bare._heads if h != "quiz_heads")
+        return bare
+
     def param_count(self) -> int:
         return sum(p.numel() for p in self.parameters())
+
+
+def play_state(state: dict) -> dict:
+    """A state_dict without the side quizzes' heads: what a playing model is given."""
+    return {k: v for k, v in state.items() if not k.startswith("quiz_heads.")}
 
 
 # ---------------------------------------------------------------------------------------------- construction
@@ -1326,18 +1372,19 @@ def check_arch(arch: Optional[dict] = None) -> int:
     return n
 
 
-def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = False) -> FullNet:
-    """Fresh random weights from the seed, on the CPU, the same in every process."""
+def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = False, quizzes=()) -> FullNet:
+    """Fresh random weights from the seed, on the CPU, the same in every process. quizzes: the side quizzes the model gets
+    heads for (a learner's only); every other weight is the same with and without them."""
     a = _arch(arch)
     if not any_size:
         check_arch(a)
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(width=a["width"], layers=a["layers"])
+        return FullNet(width=a["width"], layers=a["layers"], quizzes=quizzes)
     finally:
         torch.random.set_rng_state(state)
 
 
 __all__ = ["FullNet", "NetOut5", "make_model5", "check_arch", "arch_param_count", "ArchError", "DEFAULT_ARCH",
-           "PARAM_RANGE", "LOGIT_CAP", "soft_cap", "match_moves"]
+           "PARAM_RANGE", "LOGIT_CAP", "soft_cap", "match_moves", "play_state"]

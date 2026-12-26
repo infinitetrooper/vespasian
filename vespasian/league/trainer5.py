@@ -49,7 +49,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=None,
              compile=None, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
-             actor_device=None, actor_options=None, learner_options=None, look_ahead=None)
+             actor_device=None, actor_options=None, learner_options=None, look_ahead=None, quizzes=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -71,6 +71,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
         pool          also "pack:<path>" or play.pack_pool()'s answer (MD V2's team pack; training seeds draw train teams)
         look_ahead    look-ahead in training: vespasian.lookahead.settings.train()'s block, None = off. Counts go to
                       trainer/look-ahead.jsonl and state()["look_ahead"], the learner's la_* figures to the losses
+        quizzes       side quizzes in training (docs/side-quizzes.md): some of vespasian.model5.quiz.QUIZZES' names, None or [] =
+                      off. The learner's quiz_* figures go to the losses. Neither .model nor a published version has their heads
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -136,7 +138,7 @@ def _program_class():
 
         def __init__(self, owner):
             super().__init__("selfplay", [], owner.run_seed, owner.ppo_cfg.gae_lambda, owner.ring, wait=owner._ring_wait,
-                             advice=getattr(owner, "advice", None))
+                             advice=getattr(owner, "advice", None), quizzes=getattr(owner, "quizzes", ()))
             self.o = owner
 
         def next_game(self):
@@ -223,7 +225,8 @@ class Trainer5:
                  compile: bool | None = None, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
-                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None) -> None:
+                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
+                 quizzes=None) -> None:
         import dataclasses
 
         from vespasian.league import mix_rules, play
@@ -266,6 +269,10 @@ class Trainer5:
         if look_ahead:                           # nothing of it is loaded otherwise
             from vespasian.lookahead.advice import Advice
             self.advice = Advice(look_ahead, self.run_seed, log=self.tdir / "look-ahead.jsonl")
+        self.quizzes = ()
+        if quizzes:                              # nor of these
+            from vespasian.model5 import quiz
+            self.quizzes = quiz.check(quizzes)
         self.lockstep = bool(lockstep)
         self.teams_batch = int(teams_batch)
         self.clock = clock
@@ -307,7 +314,8 @@ class Trainer5:
                 "metrics_path": str(self.tdir / "metrics.jsonl"), "threads": int(learner_threads),
                 "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates],
                 "learner_options": self.learner_options,
-                **({"advice_weight": look_ahead["weight"]} if look_ahead else {})}
+                **({"advice_weight": look_ahead["weight"]} if look_ahead else {}),
+                **({"quizzes": list(self.quizzes)} if self.quizzes else {})}
         self.learner = LearnerProc(spec, self.ring, self.ctx)
         self.learner.ctl["pause"].set()          # held until train_updates
         self.learner.set_until(0)
@@ -542,7 +550,8 @@ class Trainer5:
                 "mix_games": {"past": self.mix.past_games, "all": self.mix.i},
                 "decisions": self.decisions(), "draws": self.draws, "capped": self.capped,
                 "discarded": self.discarded, "losses": dict(self.losses),
-                **({"look_ahead": self.advice.summary()} if self.advice else {})}
+                **({"look_ahead": self.advice.summary()} if self.advice else {}),
+                **({"quizzes": list(self.quizzes)} if self.quizzes else {})}
 
     # ---- Phase 7's additions (reading 20) ----------------------------------------------------------------------
     def decisions(self) -> int:
@@ -570,7 +579,7 @@ class Trainer5:
                        "entropy": r.get("train_entropy"), "opp_accuracy": r.get("pred_acc"),
                        "skipped": bool(r.get("skipped")), "approx_kl": r.get("approx_kl"),
                        "clip_frac": r.get("clip_frac"), "lr": r["lr"], "lr_next": r["lr_next"],
-                       "lr_change": r["lr_change"], **{k: v for k, v in r.items() if k.startswith("la_")}}
+                       "lr_change": r["lr_change"], **{k: v for k, v in r.items() if k.startswith(("la_", "quiz_"))}}
         self.lr = float(r["lr_next"])
 
     def pids(self) -> dict:
