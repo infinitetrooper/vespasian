@@ -8,7 +8,7 @@ damage numbers, but no human games and no strategy.
 
 **New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
 
-> **Status:** the first release, **Vespasian MD V1**, is not out yet.
+**[Vespasian MD V1](https://huggingface.co/infinitetrooper/vespasian-md)** is the first release.
 
 ## Models
 
@@ -16,7 +16,7 @@ The models are published on Hugging Face, not kept in this repository.
 
 | Model | What it is | Download |
 | --- | --- | --- |
-| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | Coming soon |
+| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | [Hugging Face](https://huggingface.co/infinitetrooper/vespasian-md) |
 
 A model's name says what it plays, then its version: "MD" is Regulation M-D, and "V1" is the first release for it.
 

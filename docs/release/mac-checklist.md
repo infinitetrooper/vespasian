@@ -22,12 +22,11 @@ Do this once training has ended. It changes nothing in the training run. The bot
 
 Whatever was public once may have been copied, so making it private again does not take it back.
 
-1. **The code:** on GitHub, Settings > General > Danger Zone > Change visibility. Every branch, pull request and the whole history become public with it.
-2. **Problem reports:** Settings > Advanced Security > turn on private vulnerability reporting. `SECURITY.md` points people there.
-3. **The model:** `uv run --with huggingface_hub python tools/release/upload.py --make-public`
-4. **The one-line start:** in `get/md-v1.sh`, set `REF` to the newest commit of `main`, so later changes cannot break this model for people. Then try the line
-   from the model page on another computer.
-5. **The link:** replace "Coming soon" in the README's models table with `https://huggingface.co/infinitetrooper/vespasian-md`, and take out the "not out yet" line.
+1. **The one-line start:** in `get/md-v1.sh`, set `REF` to the newest commit of `main`, so later changes cannot break this model for people.
+2. **The code:** on GitHub, Settings > General > Danger Zone > Change visibility. Every branch, pull request and the whole history become public with it.
+3. **Problem reports:** Settings > Advanced Security > turn on private vulnerability reporting. `SECURITY.md` points people there.
+4. **The model:** `uv run --with huggingface_hub python tools/release/upload.py --make-public`
+5. **Try the line** from the model page, without being signed in anywhere.
 6. **Delete the token** on Hugging Face and its line in `.env`, unless you will upload again soon.
 
 The model file itself never goes into this repository.
