@@ -25,21 +25,7 @@ A bigger step averages over more games, so it is steadier. Arm B takes 8 steady 
 
 The KL target says how much the model may change in one update. A higher one allows bigger steps.
 
-One game in five is against an older copy of the same arm. A new copy is kept every 15 minutes. When an arm trains for less than an hour, a new copy is kept after each third of its time.
-
-### The quiz arms
-
-Three more arms add a side quiz to V1's settings: an extra question the model answers while it learns. They are not part of a plain start, so name them with `--arms`. What each quiz asks is in [side-quizzes.md](side-quizzes.md).
-
-| Arm | What it adds to A |
-| --- | --- |
-| T | The quiz `turn`: what this turn does |
-| G | The quiz `game`: how the rest of the game goes |
-| H | The quiz `hidden`: what the opponent has not shown |
-
-For one evening, with 20 minutes per arm and no games against max-damage:
-
-`tools/learn/mac-trial.sh --arms ATGH --hours 0.3334 --pairs 500 --no-maxdamage`
+One game in five is against an older copy of the same arm. A new copy is kept every 15 minutes.
 
 ## The verdict rules
 
@@ -80,8 +66,6 @@ All four arms take about 8 and a half hours. That is an estimate, not a measurem
 | Fewer arms | `tools/learn/mac-trial.sh --arms AB` |
 | Another length per arm | `tools/learn/mac-trial.sh --hours 3` |
 | To see how much luck matters | `tools/learn/mac-trial.sh --arms ABA` |
-| Less than an hour per arm (20 minutes here) | `tools/learn/mac-trial.sh --hours 0.3334` |
-| Only the games against arm A | `tools/learn/mac-trial.sh --no-maxdamage` |
 
 ## Memory
 
@@ -111,8 +95,6 @@ It is in `table.txt`, in the folder the trial names when it starts.
 | vs max-damage | Its score against the simple bot, with the 95% interval in brackets |
 | vs arm A | Its score against V1's settings, with the 95% interval in brackets |
 | verdict | The result of the rules above |
-
-An arm with a side quiz has a line of its own under the table. It says how often the answers of its last update were right. The number in brackets is what a model would get if it always gave the commonest answer. An answer is only learned when the first number is clearly above the second. A good quiz score does not mean that the arm plays better: only the verdict says that.
 
 Read the verdict first. Then check the lines that start with `!`. They name anything that went wrong.
 

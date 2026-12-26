@@ -1,9 +1,8 @@
 """A finished game's ring records straight from the kept wire blocks (frames.FAST_END).
 
-    record_from_blocks(lite, steps, reward, lam, entropy, quiz=None) -> (labels, payload) or None
+    record_from_blocks(lite, steps, reward, lam, entropy) -> (labels, payload) or None
         One trajectory. lite: q -> selfplay.actor._Lite of the game's frames, their `slim` still the block (frames.
-        BlockPosition); steps: the trajectory's steps; entropy: q -> entropy; quiz: the side quizzes' labels as
-        pack5 takes them. The payload is what opp.opp_arrays per step,
+        BlockPosition); steps: the trajectory's steps; entropy: q -> entropy. The payload is what opp.opp_arrays per step,
         ppo.gae and pack.pack5 give together, byte for byte. None when anything is not as those three want it: the caller
         then goes their way, which refuses it with its own words.
     advantages(values, reward, lam) -> (advantages, returns) as lists, or None
@@ -117,7 +116,7 @@ def _opponent_rows(foes, mine, labels):
     return out
 
 
-def record_from_blocks(lite: dict, steps, reward, lam: float, entropy: dict, quiz=None):
+def record_from_blocks(lite: dict, steps, reward, lam: float, entropy: dict):
     mine, foes, seers, labels = [], [], [], []
     for s in steps:
         me = lite.get(s.q)
@@ -143,8 +142,6 @@ def record_from_blocks(lite: dict, steps, reward, lam: float, entropy: dict, qui
         nums = P.numbers({"action": [s.action for s in steps], "logp": [s.logp for s in steps], "value": values,
                           "adv": got[0], "ret": got[1], "opp_label": labels,
                           "entropy": [entropy[s.q] for s in steps]}, len(steps))
-        if quiz is not None:
-            nums["quiz"] = P.quiz_labels(quiz, len(steps))
     except P.PackError:
         return None
     return labels, P.payload([(me.block, me.n, None if s.opp_q is None else next(rows)) for me, s in zip(mine, steps)], nums)

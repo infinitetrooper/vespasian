@@ -37,8 +37,6 @@ by weights that haven't trained on it yet), pred_acc_train (both passes), grad_s
 counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, lr (this update's learning rate),
 lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version. An update
 with look-ahead targets adds la_*: ppo.PPOTrainer.update's "la" (docs/think-ahead-plan.md 3.7; spec["advice_weight"]).
-With side quizzes (spec["quizzes"], docs/side-quizzes.md; full5 only) it adds quiz_*: ppo.PPOTrainer.update's "quiz". Their heads
-are in this process's model alone: the published weights have none, the "save" command's file has them (a resume needs them).
 
 Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
 Additions that change nothing for a run that does not use them:
@@ -142,7 +140,7 @@ MODEL_KINDS = ("thin", "full5")
 TRAINERS = ("fast", "reference")
 
 
-def make_model(width: int, seed: int, kind: str = "thin", arch=None, any_size: bool = False, quizzes=()):
+def make_model(width: int, seed: int, kind: str = "thin", arch=None, any_size: bool = False):
     """Fresh random weights from the seed, on the CPU (the same in every process). kind "thin": Phase 2's ThinNet of
     that width; "full5": Phase 5's FullNet (vespasian.model5.net.make_model5(seed, arch); width is not used;
     any_size: no 4.5-5.5M size check, for the league's development runs)."""
@@ -150,9 +148,7 @@ def make_model(width: int, seed: int, kind: str = "thin", arch=None, any_size: b
         raise ValueError(f"unknown model kind {kind!r} (expected one of {MODEL_KINDS})")
     if kind == "full5":
         from vespasian.model5.net import make_model5
-        return make_model5(seed=int(seed), arch=arch, any_size=bool(any_size), quizzes=quizzes)
-    if quizzes:
-        raise ValueError("the side quizzes are for the full model (kind 'full5')")
+        return make_model5(seed=int(seed), arch=arch, any_size=bool(any_size))
     if arch is not None:
         raise ValueError("arch is for the full model (kind 'full5')")
     from vespasian.model.net import ThinNet
@@ -178,12 +174,6 @@ def weights_sha256(model_or_state) -> str:
 
 def cpu_state(model) -> dict:
     return {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
-
-
-def published(model) -> dict:
-    """What the learner publishes: the weights that play, without the side quizzes' heads."""
-    from vespasian.model5.net import play_state
-    return play_state(cpu_state(model)) if getattr(model, "quizzes", ()) else cpu_state(model)
 
 
 def save_weights(state: dict, path) -> None:
@@ -289,12 +279,9 @@ def advice_tensors(targets):
 
 def _rollout5(batch, nums):
     """A Batch5 and its rows' (action, logp, value, adv, ret, opp_label, entropy, and a look-ahead's target or None when
-    the sample has that place, and the side quizzes' labels when it has that one) -> (Rollout, mean entropy)."""
+    the sample has that place) -> (Rollout, mean entropy)."""
     from vespasian.train.ppo import Rollout
     targets = [x[7] if len(x) > 7 else None for x in nums]
-    asked = [x[8] for x in nums if len(x) > 8]
-    if asked and (len(asked) != len(nums) or len({len(q) for q in asked}) != 1):
-        raise ValueError("records with and without side quizzes, or with different ones, in one batch")
     col = list(zip(*nums))
     ro = Rollout(batch=batch, actions=torch.tensor(col[0], dtype=torch.long),
                  old_logp=torch.tensor(col[1], dtype=torch.float32),
@@ -302,21 +289,20 @@ def _rollout5(batch, nums):
                  advantages=torch.tensor(col[3], dtype=torch.float32),
                  returns=torch.tensor(col[4], dtype=torch.float32),
                  opp_label=torch.tensor(col[5], dtype=torch.long),
-                 la=advice_tensors(targets) if any(t is not None for t in targets) else None,
-                 quiz=torch.from_numpy(np.stack(asked)) if asked else None)
+                 la=advice_tensors(targets) if any(t is not None for t in targets) else None)
     return ro, float(np.mean(col[6]))
 
 
 def raw_samples5(payload) -> list:
     """One pack5 record -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy, target), ...] without decoding
     the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays). target: a
-    look-ahead's (option indices, probabilities) or None. A record with side quizzes: their labels after it, int8[width]."""
+    look-ahead's (option indices, probabilities) or None."""
     from vespasian.model5.pack import unpack5_raw
     blocks, ns, opp, nums = unpack5_raw(payload)
     la = nums.get("la", {})
     return [(blocks[i], ns[i], opp[i], int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
              float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]),
-             la.get(i), *((nums["quiz"][i],) if "quiz" in nums else ())) for i in range(len(blocks))]
+             la.get(i)) for i in range(len(blocks))]
 
 
 # Switch (default on; decisions.md "Learner speed work"): the batch is made from the wire blocks in one pass
@@ -415,7 +401,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         if tname not in TRAINERS:
             raise ValueError(f"unknown trainer {tname!r} (expected one of {TRAINERS})")
         model = make_model(spec["width"], spec["init_seed"], kind=kind, arch=spec.get("arch"),
-                           any_size=bool(spec.get("any_size", False)), quizzes=spec.get("quizzes") or ())
+                           any_size=bool(spec.get("any_size", False)))
         start_sha = weights_sha256(model)
         dev = spec["device"]
         model.to(dev)
@@ -431,7 +417,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         else:
             unpack = unpack_samples
         wpath = Path(spec["weights_path"])
-        save_weights(published(model), wpath)
+        save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
         msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
                   "trainer": tname, "options": learner_options()})
@@ -482,7 +468,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
             st = trainer.update(ro, measure_share=(trainer.updates % GRAD_SHARE_EVERY == 0))
             if not st["skipped"]:
-                save_weights(published(model), wpath)
+                save_weights(cpu_state(model), wpath)
                 ctl["version"].value = update + 1 + offset
             elif "skipped" in ctl:
                 ctl["skipped"].value += 1
@@ -501,7 +487,6 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "version": ctl["version"].value}
             if "la" in st:                 # the update had rows with a look-ahead's target
                 row.update({f"la_{k}": v for k, v in st["la"].items()})
-            row.update(st.get("quiz", {}))
             mfh.write(json.dumps(_finite_json(row)) + "\n")
             mfh.flush()
             update += 1
@@ -548,7 +533,7 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             dropped = len(carry)
             carry.clear()
             trainer.fresh = True          # no sample of older weights is left: the next KL reads low (ppo.next_lr)
-            save_weights(published(model), wpath)
+            save_weights(cpu_state(model), wpath)
             ctl["version"].value = int(ctl["version"].value) + 1
             return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,
                     "lr": trainer.current_lr()}
