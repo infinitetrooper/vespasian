@@ -11,7 +11,7 @@ tags:
   - pokemon-showdown
   - vgc
 model-index:
-  - name: Vespasian MD V1
+  - name: Vespasian MD
     results:
       - task:
           type: reinforcement-learning
@@ -35,14 +35,11 @@ model-index:
             value: {{RANDOM_VALUE}}
 ---
 
-# Vespasian MD V1
+# Vespasian: Pokémon Champions Regulation M-D
 
-A small model that plays Pokémon VGC doubles (Pokémon Champions, Regulation M-D). It has {{PARAMETERS}} million
+A small model that plays Pokémon VGC doubles. It has {{PARAMETERS}} million
 parameters, is a {{SIZE}} MB file, and runs on a laptop without a graphics card. It learned by self-play:
 [the code](https://github.com/infinitetrooper/vespasian) shows how.
-
-**It is an early model: it loses more games than it wins on Pokémon Showdown.** Future models are being built to
-address its [limits](#limits).
 
 ## Play against it
 
@@ -60,7 +57,7 @@ page in your browser. Click **Challenge** there. You need no account, and it len
   [read the script](https://github.com/infinitetrooper/vespasian/blob/main/get/md-v1.sh) first.
 - Ctrl-C in the terminal stops the game.
 
-With your own copy of the [code](https://github.com/infinitetrooper/vespasian), it is `./play.sh MD-V1`:
+With your own copy of the [code](https://github.com/infinitetrooper/vespasian), it is `./play.sh`:
 
 | You want to | Do this |
 | --- | --- |
@@ -111,13 +108,14 @@ played before, so the rating did not start fresh.
 | Input | The battle as one player sees it, with computed damage and speed facts |
 | Output | A choice among the legal actions, and a win chance |
 | Files | `{{NAME}}.safetensors`, the model; `config.json`, its name and checksum |
+| Versions | The newest release is on this page. Each release keeps its own tag, listed under *Files and versions* |
 | Checksum (sha256) | `{{SHA256}}` |
 
 ## Citation
 
 ```bibtex
-@misc{vespasian-md-v1,
-  title = {Vespasian MD V1: a self-play model for Pokémon VGC},
+@misc{vespasian-md,
+  title = {Vespasian: a self-play model for Pokémon Champions Regulation M-D},
   author = {infinitetrooper},
   year = {2026},
   url = {https://huggingface.co/infinitetrooper/vespasian-md}

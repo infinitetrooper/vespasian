@@ -1,7 +1,7 @@
 """The Hugging Face files of a release, made from the training run and the bot's saved games.
 
     python tools/release/package.py [--model latest|N] [--run runs/final] [--games showdown-live/games]
-                                    [--name vespasian-md-v1] [--out .cache/release/<name>]
+                                    [--name vespasian-md] [--out .cache/release/<name>]
         writes <name>.safetensors (vespasian/league/export.py); config.json, which names it and its checksum (what
         `showdown-live play` downloads by, and what Hugging Face counts downloads by); and README.md, the model card:
         docs/release/model-card.md with every {{BLANK}} filled in. Prints JSON {"folder", "iteration", "file", "sha256", "games"}. Reads the run and
@@ -105,7 +105,7 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="latest", help="latest (default: the best of the run) or a stored version number")
     ap.add_argument("--run", default=str(ROOT / "runs" / "final"), help="the training run's folder")
     ap.add_argument("--games", default=str(ROOT / "showdown-live" / "games"), help="the bot's saved games")
-    ap.add_argument("--name", default="vespasian-md-v1", help="the release's file name")
+    ap.add_argument("--name", default="vespasian-md", help="the release's file name")
     ap.add_argument("--out", default=None, help="the folder to make (default .cache/release/<name>)")
     a = ap.parse_args(argv)
     try:
