@@ -8,6 +8,7 @@
 //   ... --part situations --topic T --n N --seed S [--plant ID]      speed_situations.js; --plant: the control
 //   ... --part damage|speed --n N --seed S --guesses G               Phase 3's own random generator (differential.js, checks
 //       3.14a, 3.4c); it also compares the new calculator with Showdown, and that result comes along as `showdown`
+//   ... --same-build 1   the two add-ons must be one build (a Showdown update), not two
 // Prints one JSON line. Exit 0 also when answers differ: the caller judges the numbers.
 
 const {main} = require('./cli');
@@ -19,7 +20,7 @@ main(args => {
 	if (!Number.isInteger(args.seed) || !Number.isInteger(args.n) || args.n < 1) throw new Error('--seed and --n are needed');
 	const plant = args.plant === undefined ? null : args.plant;
 	const shadow = require('./speed_shadow');
-	const st = shadow.install({oldAddon: args.old, plant});
+	const st = shadow.install({oldAddon: args.old, plant, sameBuild: !!args['same-build']});
 	const t0 = process.hrtime.bigint();
 	if (args.part === 'situations') {
 		out.topic = args.topic;

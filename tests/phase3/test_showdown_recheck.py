@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,39 @@ def test_it_only_replaces_the_manifest_of_the_old_showdown():
     now = {"build_hash": A["from_build"], "showdown_commit": A["to_showdown"]}
     assert "covers one step" in focused.refusal(rec, A["to_build"], now, ROOT)
     assert "covers one step" not in focused.refusal(rec, A["to_build"], {**now, "showdown_commit": A["from_showdown"]}, ROOT)
+
+
+@pytest.mark.parametrize("same, why", [(False, "are the same build"), (True, None)])
+def test_the_diff_part_takes_one_build_only_when_told(tmp_path, same, why):
+    old = tmp_path / "vespasian_calc.node"
+    old.write_bytes((ROOT / "calc/target/release/vespasian_calc.node").read_bytes())
+    part = lambda: pf._one_part("damage-0", pf.SPEED, ["--part", "damage", "--n", "20", "--guesses", "5"], 3,  # noqa: E731
+                                {"tree": tmp_path, "addon": old, "same_build": same})
+    if why:
+        with pytest.raises(RuntimeError, match=why):
+            part()
+        return
+    r = part()
+    assert r["showdown"]["n"] == 20 and r["showdown"]["mismatches"] == 0 and r["mismatches"] == 0 and r["oldBuild"] == r["newBuild"]
+
+
+def test_the_old_checkout_must_be_the_named_commit_with_no_changes(tmp_path, monkeypatch):
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(tmp_path), *a],  # noqa: E731
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    with pytest.raises(pf.Refused, match="--old-tree"):
+        pf.old_checkout(B, None)
+    git("init", "-q")
+    (tmp_path / "f").write_text("a")
+    git("add", "f")
+    git("commit", "-qm", "x")
+    head = git("rev-parse", "HEAD")
+    monkeypatch.setitem(focused.APPROVED, B, {**A, "old_commit": "f" * 40})
+    with pytest.raises(pf.Refused, match=f"is at {head}, not at"):
+        pf.old_checkout(B, tmp_path)
+    monkeypatch.setitem(focused.APPROVED, B, {**A, "old_commit": head})
+    (tmp_path / "f").write_text("b")
+    with pytest.raises(pf.Refused, match="with changes"):
+        pf.old_checkout(B, tmp_path)
+    (tmp_path / "f").write_text("a")
+    with pytest.raises(pf.Refused, match="has Showdown and calculator"):  # no engine in it
+        pf.old_checkout(B, tmp_path)

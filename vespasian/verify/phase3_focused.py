@@ -174,7 +174,7 @@ def old_side(basis: str, addon) -> dict:
 
 
 def old_checkout(basis: str, tree) -> dict:
-    """The project before a Showdown update, with the old Showdown installed -> {"tree", "addon"}"""
+    """The project before a Showdown update, with the old Showdown installed -> {"tree", "addon", "same_build"}"""
     a = focused.APPROVED[basis]
     if not tree or not Path(tree).is_dir():
         raise Refused("a checkout from before the update is needed: --old-tree DIR or VESPASIAN_OLD_TREE")
@@ -188,12 +188,13 @@ def old_checkout(basis: str, tree) -> dict:
     p = subprocess.run(["node", "-e", js], cwd=tree, capture_output=True, text=True)
     if p.stdout.split() != [a["from_showdown"], a["from_build"]]:
         raise Refused(f"{tree} has Showdown and calculator {p.stdout or p.stderr[-300:]}, not {a['from_showdown']} {a['from_build']}")
-    return {"tree": tree, "addon": tree / "calc" / "target" / "release" / "vespasian_calc.node"}
+    return {"tree": tree, "addon": tree / "calc" / "target" / "release" / "vespasian_calc.node", "same_build": True}
 
 
 def _one_part(name: str, script: str, args: list, seed: int | None, old: dict) -> dict:
     where = old["tree"] if script in (SPEED_GAMES, SAME) else old["addon"]
-    argv = ["node", "--max-old-space-size=4096", script, "--old", str(where), *args, *([] if seed is None else ["--seed", str(seed)])]
+    same = ["--same-build", "1"] if script == SPEED and old.get("same_build") else []
+    argv = ["node", "--max-old-space-size=4096", script, "--old", str(where), *args, *same, *([] if seed is None else ["--seed", str(seed)])]
     p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0 or not p.stdout.strip():
         raise RuntimeError(f"part {name}: no result (exit {p.returncode}): {p.stderr[-2000:]}")
