@@ -35,13 +35,15 @@ def test_arm_a_is_the_final_configuration_and_the_others_change_only_what_they_s
     assert a == real
     p = a["ppo"]
     assert (p.batch_size, p.target_kl, p.lr, p.lr_schedule) == (8192, 0.015, 3e-4, "adaptive") and a["pool"] is None
-    want = {"B": {"batch_size": 32768}, "C": {"batch_size": 32768, "target_kl": 0.03}, "D": {"batch_size": 65536}}
+    want = {"B": ({}, {"minibatch": 2048}), "C": ({"batch_size": 16384}, {"minibatch": 2048}), "D": ({"target_kl": 0.03}, {})}
     assert set(L.ARMS) == {"A", *want}
-    for x, diff in want.items():
+    rest = ("ppo", "learner_options")
+    for x, (diff, learner) in want.items():
         o = L.arm_options(x)
-        assert {k: v for k, v in o.items() if k != "ppo"} == {k: v for k, v in a.items() if k != "ppo"}, x
+        assert {k: v for k, v in o.items() if k not in rest} == {k: v for k, v in a.items() if k not in rest}, x
         mine, first = dataclasses.asdict(o["ppo"]), dataclasses.asdict(p)
         assert {k: v for k, v in mine.items() if v != first[k]} == diff, x
+        assert (o.get("learner_options") or {}) == {**(a.get("learner_options") or {}), **learner}, x
     assert run.trainer_options(CONFIG) == real             # (the configuration itself is not touched)
 
 
@@ -49,8 +51,10 @@ def test_arm_a_is_the_final_configuration_and_the_others_change_only_what_they_s
 def test_the_test_modes_keep_the_arms_differences(mode):
     o = {x: L.arm_options(x, mode) for x in L.ARMS}
     size = {x: v["ppo"].batch_size for x, v in o.items()}
-    assert (size["B"], size["C"], size["D"]) == (4 * size["A"], 4 * size["A"], 8 * size["A"])
-    assert o["C"]["ppo"].target_kl == 0.03 and o["B"]["ppo"].target_kl == 0.015
+    assert (size["B"], size["C"], size["D"]) == (size["A"], 2 * size["A"], size["A"])
+    assert o["D"]["ppo"].target_kl == 0.03 and o["B"]["ppo"].target_kl == 0.015
+    step = {x: (v.get("learner_options") or {}).get("minibatch") for x, v in o.items()}
+    assert step["A"] is None and step["D"] is None and step["B"] == step["C"] == max(64, 2048 // L.DIVIDE[mode])
     assert all(v["device"] == "cpu" and v["model_config"]["width"] == 32 for v in o.values())
     assert (size["A"], o["A"]["pool"]) == {"smoke": (128, "top25"), "rehearse": (2048, None)}[mode]
 
@@ -197,7 +201,7 @@ def test_a_resume_with_changed_arms_is_refused(alone, tmp_path, monkeypatch, cap
     monkeypatch.setattr(L, "check_machine", lambda mode: None)
     monkeypatch.setattr(L, "_one", Fake(out, stop_at=("train", "B")))
     L.main(["--out", str(out)])
-    monkeypatch.setitem(L.ARMS, "B", ("other", {"batch_size": 16384}))
+    monkeypatch.setitem(L.ARMS, "B", ("other", {"batch_size": 16384}, {}))
     assert L.main(["--resume", str(out)]) == L.EXIT_REFUSED
     assert "settings" in capsys.readouterr().err
 
@@ -265,7 +269,7 @@ def test_a_dry_run_says_the_plan_and_starts_nothing(alone, tmp_path, monkeypatch
     assert L.main(["--out", str(tmp_path / "o"), "--dry-run"]) == 0
     text = capsys.readouterr().out
     hours = float(re.search(r"about ([\d.]+) hours in all", text)[1])
-    assert 8.0 < hours < 9.5 and "65,536" in text and "0.03" in text and not (tmp_path / "o").exists()
+    assert 8.0 < hours < 9.5 and "16,384" in text and "2,048 per step" in text and "0.03" in text and not (tmp_path / "o").exists()
 
 
 def test_the_plan_warns_of_piles_that_do_not_fit_the_memory(alone, tmp_path, monkeypatch, capsys):
@@ -273,7 +277,11 @@ def test_the_plan_warns_of_piles_that_do_not_fit_the_memory(alone, tmp_path, mon
     monkeypatch.setattr(L, "machine_gb", lambda: 16.0)
     assert L.main(["--out", str(tmp_path / "o"), "--dry-run"]) == 0
     said = [x for x in capsys.readouterr().out.splitlines() if "GB" in x and x.startswith("!")]
-    assert [x.split()[2] for x in said] == ["B", "C", "D"]
+    assert said == [] and L.memory_gb(16384) < 12 < L.memory_gb(32768)  # (no arm passes the Mac's 12 GB mark)
+    monkeypatch.setattr(L, "machine_gb", lambda: 8.0)
+    assert L.main(["--out", str(tmp_path / "o"), "--dry-run"]) == 0
+    said = [x for x in capsys.readouterr().out.splitlines() if "GB" in x and x.startswith("!")]
+    assert [x.split()[2] for x in said] == ["A", "B", "C", "D"]
     monkeypatch.setattr(L, "machine_gb", lambda: 64.0)
     assert L.main(["--out", str(tmp_path / "o"), "--dry-run"]) == 0 and "!" not in capsys.readouterr().out
 
@@ -347,3 +355,15 @@ def test_a_signal_ends_the_arm_cleanly(tmp_path):
     s = json.loads((out / "A" / "train.json").read_text())
     assert not s["complete"] and s["updates"] > 0 and "stopped before its end" in text and not (out / "B").exists()
     assert not list(out.glob("*/run/trainer/ring.json")) and not T.live_runs()
+
+
+def test_the_step_size_is_a_learner_option_that_takes_a_whole_number():
+    from vespasian.selfplay import learner
+
+    assert learner.check_learner_options({"minibatch": 2048, "flat_adam": True}) == {"minibatch": 2048, "flat_adam": True}
+    for bad in (True, 2048.0, 32, 10 ** 6, "2048"):
+        with pytest.raises(ValueError):
+            learner.check_learner_options({"minibatch": bad})
+    with pytest.raises(ValueError):
+        learner.check_learner_options({"flat_adam": 1})
+    assert learner.learner_options()["minibatch"] == 512                # (unset, a run learns as it always did)

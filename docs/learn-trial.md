@@ -4,9 +4,9 @@ One command for one night on the Mac. It helps you choose the settings for the n
 
 ## What it answers
 
-V1 learned from about 8,000 decisions at a time. We call that a pile. Its learning rate fell early, and its progress went flat. One idea is that the pile was too small, so each lesson was noisy and the training rule slowed the learning down.
+V1 learned from about 8,000 decisions at a time. We call that a pile. It took each pile in small bites of 512 decisions, and corrected itself after every bite. We call a bite a step. Its learning rate fell early, and its progress went flat. One idea is that the steps were too small and noisy, so the training rule slowed the learning down.
 
-The trial tests that idea. It trains the same model a few times from nothing, for the same time each, with different piles. Then the results play each other.
+The trial tests that idea. It trains the same model a few times from nothing, for the same time each, with bigger steps, a bigger pile, or a looser rule. Then the results play each other.
 
 It decides nothing. You choose the next run's settings after you read the table.
 
@@ -14,12 +14,14 @@ It decides nothing. You choose the next run's settings after you read the table.
 
 Each arm is one training. All arms start from the same weights, with the same seed, the same teams, and V1's settings. Only this differs:
 
-| Arm | Pile per update | KL target |
-| --- | --- | --- |
-| A | 8,192 (V1) | 0.015 (V1) |
-| B | 32,768 | 0.015 |
-| C | 32,768 | 0.03 |
-| D | 65,536 | 0.015 |
+| Arm | Pile per update | Decisions per step | KL target |
+| --- | --- | --- | --- |
+| A | 8,192 (V1) | 512 (V1) | 0.015 (V1) |
+| B | 8,192 | 2,048 | 0.015 |
+| C | 16,384 | 2,048 | 0.015 |
+| D | 8,192 | 512 | 0.03 |
+
+A bigger step averages over more games, so it is steadier. Arm B takes 8 steady steps per pile where V1 took 32 noisy ones.
 
 The KL target says how much the model may change in one update. A higher one allows bigger steps.
 
@@ -70,10 +72,10 @@ A bigger pile needs more memory. These are estimates for the whole system:
 | Pile | Memory |
 | --- | --- |
 | 8,192 | about 7 GB |
+| 16,384 | about 9 GB |
 | 32,768 | about 13 GB |
-| 65,536 | about 22 GB |
 
-The Mac has 16 GB. Arm D probably does not fit. Arms B and C are tight. An arm that does not fit is slowed down by the Mac, or it fails. Then its result says nothing about its settings. The table warns you when that happens. If an arm fails, the others still run.
+The Mac has 16 GB, and the project's mark is 12. That is why no arm has a pile above 16,384. Steps of 2,048 were not run on the Mac's GPU yet, so arms B and C may need more memory than this table says. An arm that does not fit is slowed down by the Mac, or it fails. Then its result says nothing about its settings. The table warns you when that happens. If an arm fails, the others still run.
 
 ## How to read the table
 

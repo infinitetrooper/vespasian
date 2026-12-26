@@ -8,10 +8,10 @@ this; docs/learn-trial.md is its owner's page).
 
 The arms (V1's settings are config/final-run-config.json's, through ops.run.trainer_options):
     A   V1's settings: 8,192 decisions per update, target_kl 0.015, the adaptive learning rate from 3e-4
-    B   A with 32,768 decisions per update
-    C   A with 32,768 decisions per update and target_kl 0.03
-    D   A with 65,536 decisions per update
-Passes (2) and minibatches (512) stay, so a bigger pile also means more steps per update, on fewer updates. A letter may come
+    B   A with 2,048 samples per optimizer step (V1: 512): 8 steady steps per update in place of 32 noisy ones
+    C   B with 16,384 decisions per update
+    D   A with target_kl 0.03
+Passes (2) stay. A bigger step (the learner option "minibatch") means fewer, steadier steps per update. A letter may come
 twice (--arms ABCDA): two equal arms show how far luck alone moves the result. A must be among them.
 
 Training: league.trainer5.Trainer5, the real run's trainer, on the real run's device, from fresh weights. Every arm has the
@@ -63,12 +63,13 @@ from vespasian.bench import chooser_trial
 from vespasian.bench.chooser_trial import CONFIG, EXIT_REFUSED, GB, ROOT, Refused
 
 SEED = 90_419
-# letter: (what it is, the PPO settings that differ from V1's)
+# letter: (what it is, the PPO settings that differ from V1's, the learner options that differ). Piles of 32,768 and more are
+# not arms: they do not fit the Mac's memory (memory_gb)
 ARMS = {
-    "A": ("V1's settings", {}),
-    "B": ("pile 32,768", {"batch_size": 32_768}),
-    "C": ("pile 32,768, KL 0.03", {"batch_size": 32_768, "target_kl": 0.03}),
-    "D": ("pile 65,536", {"batch_size": 65_536}),
+    "A": ("V1's settings", {}, {}),
+    "B": ("step 2,048", {}, {"minibatch": 2048}),
+    "C": ("step 2,048, pile 16,384", {"batch_size": 16_384}, {"minibatch": 2048}),
+    "D": ("KL 0.03", {"target_kl": 0.03}, {}),
 }
 MODES = {"real": {"hours": 2.0, "pairs": 500, "wait_cool": 60.0, "past_every_s": 900.0},       # (past_every_s: 5.10's 15 minutes)
          "smoke": {"hours": 25 / 3600, "pairs": 3, "wait_cool": 0.0, "past_every_s": 8.0},
@@ -111,9 +112,14 @@ def arm_options(letter: str, mode: str = "real") -> dict:
 
     o = run.trainer_options(json.loads(CONFIG.read_text())["config"])
     o["ppo"] = dataclasses.replace(o["ppo"], **ARMS[letter][1])
+    extra = dict(ARMS[letter][2])
     if mode != "real":
         o.update(model_config=model_api.tiny_config(), device="cpu",
                  ppo=dataclasses.replace(o["ppo"], batch_size=o["ppo"].batch_size // DIVIDE[mode]))
+        if "minibatch" in extra:
+            extra["minibatch"] = max(64, extra["minibatch"] // DIVIDE[mode])
+    if extra:
+        o["learner_options"] = {**(o.get("learner_options") or {}), **extra}
     if mode == "smoke":
         o.update(pool="top25", max_in_flight=16)
     return o
@@ -560,8 +566,9 @@ def show_plan(out: Path, plan: dict) -> None:
         f"{len(plan['arms'])} arms, {plan['hours']:g} hours of training each")
     for n, x in plan["arms"]:
         p = plan["settings"][x]["ppo"]
-        say(f"  {n:<3} {ARMS[x][0]:<22} {p['batch_size']:>7,} decisions per update, target_kl {p['target_kl']}, first "
-            f"learning rate {p['lr']}, {p['lr_schedule']}")
+        step = (plan["settings"][x].get("learner_options") or {}).get("minibatch", 512)
+        say(f"  {n:<3} {ARMS[x][0]:<24} {p['batch_size']:>7,} decisions per update, {step:,} per step, target_kl "
+            f"{p['target_kl']}, first learning rate {p['lr']}, {p['lr_schedule']}")
     say(f"then {2 * plan['pairs']:,} games per arm against max-damage, and {2 * plan['pairs']:,} against arm A")
     say(f"a rough guess: about {seconds_of(plan) / 3600:.1f} hours in all")
     say(f"results: {out}")
