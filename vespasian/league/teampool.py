@@ -16,8 +16,8 @@ Node helper that makes a batch's teams reads one line per team (engine/src/teamg
     python -m vespasian.league.teampool add RUN_DIR FILE
 
 The file has one team a line, as JSON: {"packed": Showdown's packed team as its validator writes it, "weight": above 0}; other
-keys are not read. Every team is passed through the validator, none may already be in the run, and every legal form must be in
-at least one.
+keys are not read. Every team is passed through the validator, every Pokemon must have Stat Points (the validator takes one without),
+no team may already be in the run, and every legal form must be in at least one.
 
 Whole or not at all: a pack is written beside the others under a name nobody reads and then renamed, so a reader finds all of
 it or none. Nothing is ever changed or taken out afterwards.
@@ -142,6 +142,7 @@ def _read(file: Path) -> list[dict]:
 
 def _checked(teams: list[dict], universe, known: set, read) -> tuple[list[dict], list[str]]:
     """The teams with their "id" and "forms", and what is wrong."""
+    from vespasian.odds import ident
     from vespasian.teambuilder.team import team_id
 
     made, out, seen = [], [], set()
@@ -151,7 +152,11 @@ def _checked(teams: list[dict], universe, known: set, read) -> tuple[list[dict],
             continue
         if r["packed"] != t["packed"]:
             out.append(f"line {n}: packed is not the validator's output")
-        name, forms = team_id(r["team"]), [m["species"] for m in r["team"]["mons"]]
+        name = team_id(r["team"])
+        forms = [ident(m.split("|")[1] or m.split("|")[0]) for m in t["packed"].split("]")]       # in the order of the team
+        bare = [m["species"] for m in r["team"]["mons"] if not any(m["sp"])]
+        if bare:
+            out.append(f"line {n}: {', '.join(bare)} has no Stat Points, which nobody plays")
         if name in seen or name in known:
             out.append(f"line {n}: the team is {'in the file twice' if name in seen else 'already in the run'}")
         if len(forms) != 6 or not set(forms) <= set(universe.species):

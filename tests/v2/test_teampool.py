@@ -52,7 +52,10 @@ def made(universe, node):
         rng = random.Random(k)
         forms = universe.ids()
         teams = [random_team(universe, rng, must_include=forms[i % len(forms)]) for i in range(n)]
-        return [{"packed": r["packed"], "weight": 2.5, "source": "random"} for r in node.validate(teams)]
+        packed = [r["packed"].split("]") for r in node.validate(teams)]
+        for mons in packed:
+            rng.shuffle(mons)                                               # real teams come in any order
+        return [{"packed": "]".join(mons), "weight": 2.5, "source": "random"} for mons in packed]
     return make
 
 
@@ -125,6 +128,15 @@ def test_the_weight_in_the_file_decides_within_a_pack(run, made, node, tmp_path)
     assert mine > 1000 and abs(drawn[new[5]] / mine - 0.5) < 0.05
 
 
+def test_each_pokemon_keeps_its_own_form_whatever_the_order_of_the_team(run, made, tmp_path):
+    """The spread of a Pokemon is drawn from the row of the form at its place."""
+    teampool.add(run, save(made(1), tmp_path / "p"))
+    rows = [json.loads(x) for x in (run / "teams" / "0001" / teampool.TEAMS).read_text().splitlines()]
+    assert any(t["forms"] != sorted(t["forms"]) for t in rows)
+    for t in rows:
+        assert t["forms"] == [play._to_id(m.split("|")[1] or m.split("|")[0]) for m in t["packed"].split("]")]
+
+
 # ---- what is refused -------------------------------------------------------------------------------------------------
 
 def without_a_form(teams):
@@ -138,7 +150,16 @@ def two_items(teams):
     teams[3]["packed"] = "]".join("|".join(f) for f in fields)
 
 
+def no_points(teams):
+    mons = teams[3]["packed"].split("]")
+    fields = mons[2].split("|")
+    fields[6] = ""
+    mons[2] = "|".join(fields)
+    teams[3]["packed"] = "]".join(mons)
+
+
 @pytest.mark.parametrize("change, says", [
+    (no_points, "line 4: .* no Stat Points"),
     (without_a_form, "in no team"),
     (two_items, "line 4: the validator refuses"),
     (lambda ts: ts[2].update(weight=0.0), "line 3"),
