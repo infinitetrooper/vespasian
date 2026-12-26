@@ -67,6 +67,16 @@ Asked for by the owner on 2026-12-26, after V8's first full search. It replaces 
 | Leek and Light Ball only on the Pokémon they work for, and at most 2 Mega Stones a team | They do nothing for anyone else, and only one Pokémon can Mega Evolve in a game. V8 gave its old top teams Light Balls and up to five stones. |
 | Other things that leave out a value only in some later position stay in | They are rare and last a moment, such as Regenerator healing a hidden HP or a hit into a Substitute with drain. |
 
+## Finishing with real games
+
+Tried on 2026-12-26 with V8, after the second full search.
+
+| Finding | Measured |
+|---|---|
+| The preview estimate does not order the best teams | Rank agreement with real games was -0.10, -0.06, and 0.09 among three groups of finalists. |
+| 12 rounds with `--matchups games`, from the best 100 teams, helped a lot | The new top 20 won 85% of 1,600 fresh games against the old top 20. Against 40 teams neither was tuned on, they won 81% and 91%, from 68% and 85%. |
+| It costs variety | 78 of the 80 teams kept hold Floette-Eternal, and 76 hold Indeedee. |
+
 ## One expected answer corrected
 
 C15's rock-paper-scissors case first asked for top-cut rates in the order paper, scissors, rock. That order is right for round 1 only. After that, paper knocks rock out of the top score groups, and scissors then meet mostly paper, which they beat. Two separate calculations for a very large field, neither using the simulator, give scissors 11.3%, paper 1.5%, and rock 1.0%. The simulator gives 11.7%, 1.6%, and 0.9%. So the plan's expected answer was wrong, not the simulator. The check now asks for the calculated order and for each rate within 1 point, which is stricter than an order alone.

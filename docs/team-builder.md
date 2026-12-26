@@ -124,6 +124,15 @@ python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/b --
 python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/final --seed 3 --start runs/teambuilder/a,runs/teambuilder/b
 ```
 
+Then improve the best teams with real games. This helped V8's teams more than anything before it. It took about an hour in the cloud:
+
+```
+python -m vespasian.teambuilder finalists --run runs/teambuilder/final
+python -m vespasian.teambuilder search --judge V1.pt --run runs/teambuilder/real --seed 4 --matchups games \
+    --start runs/teambuilder/final/final/top.jsonl --survivors 80 --children 80 --trialled 240 --trial 4 --immigrants 0 \
+    --opponents 10 --per-six 8 --generations 12
+```
+
 Then `finalists`, `games`, `tournament` and `report` on the last run as above. If separate searches end at the same teams, that is a good sign. `--slow` judges every matchup from scratch.
 
 ## If it stops
