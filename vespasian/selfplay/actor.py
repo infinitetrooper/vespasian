@@ -79,6 +79,8 @@ look-ahead after its forward pass (vespasian.lookahead.driver, which is loaded o
 join the next passes of the side's model. In an evaluation game the move waits for it (mode "play"). In a training game
 (mode "advice") the action is sampled, answered and recorded as without it, and the target goes to actor.look.on_target:
 TrainProgram(advice=vespasian.lookahead.advice.Advice) keeps it until the game ends and writes it into the ring record.
+Side quizzes (docs/side-quizzes.md; off by default): TrainProgram(quizzes=[...]) makes their labels when a game ends, from the
+kept frames and the result (vespasian.model5.quiz), and writes them into the ring record; it needs Rust frames.
 """
 from __future__ import annotations
 
@@ -599,7 +601,7 @@ class TrainProgram:
     prefix = "tr"
 
     def __init__(self, kind: str, teams, seed: int, lam: float, ring, snapshot_share: float = 0.0,
-                 snapshots=None, wait=None, advice=None):
+                 snapshots=None, wait=None, advice=None, quizzes=()):
         if kind not in ("selfplay", "vs_random"):
             raise ValueError(kind)
         self.kind = kind
@@ -611,6 +613,10 @@ class TrainProgram:
         self.snapshots = snapshots
         self.wait = wait
         self.advice = advice        # look-ahead in training: vespasian.lookahead.advice.Advice
+        self.quizzes = tuple(quizzes or ())     # side quizzes (docs/side-quizzes.md); none: nothing of them is loaded
+        if self.quizzes:
+            from vespasian.model5 import quiz
+            self.quizzes = quiz.check(self.quizzes)
         self.builder = TrajectoryBuilder(labels=True)
         self.active = True
         self.collect = True
@@ -691,7 +697,9 @@ class TrainProgram:
             self.c["not_collected"] += 1
             return
         if G.arrays:
-            return self._write_arrays(G, trajs, targets)
+            return self._write_arrays(G, trajs, targets, res)
+        if self.quizzes:
+            raise RuntimeError("the side quizzes need the Rust-encoded frames (vespasian.model5.frames.Frames5)")
         from vespasian.train.ppo import gae
         out = []
         for t in trajs:
@@ -725,7 +733,7 @@ class TrainProgram:
             self.c["bytes_written"] += len(payload)
 
 
-    def _write_arrays(self, G: _Game, trajs, targets: dict | None = None) -> None:
+    def _write_arrays(self, G: _Game, trajs, targets: dict | None = None, result: dict | None = None) -> None:
         """Phase 5: one pack5 record per trajectory from the game's kept Rust frames (see the module docstring)."""
         from vespasian.train.ppo import gae
         enc = G.enc
@@ -736,9 +744,12 @@ class TrainProgram:
         for t in trajs:
             if not t.steps:
                 continue
-            made = None
+            made, extra = None, {}
+            if self.quizzes:
+                from vespasian.model5 import quiz
+                extra = {"quiz": quiz.labels(self.quizzes, G.lite, t.steps, t.side, result)}
             if hasattr(enc, "record") and not targets:      # (a record with look-ahead targets takes the steps below)
-                made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent)
+                made = enc.record(G.lite, t.steps, t.reward, self.lam, G.ent, **extra)
             if made is not None:
                 labels, payload = made
                 if self.audit is not None:
@@ -771,7 +782,7 @@ class TrainProgram:
             out.append((len(blocks), enc.pack(blocks, ns, opp, [s.action for s in t.steps], [s.logp for s in t.steps],
                                              values, adv.tolist(), ret.tolist(), labels,
                                              [G.ent[s.q] for s in t.steps],
-                                             **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}))))
+                                             **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}), **extra)))
         for n, payload in out:
             self.ring.put(payload, n, wait=self.wait or (lambda: None))
             self.c["trajectories"] += 1

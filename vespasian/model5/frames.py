@@ -19,7 +19,7 @@ adds what the Phase 5 path needs on top:
         .opp_from(op_slim, op_tk, me_tk, op_n) the same from a kept slim()
         .collate(positions, opp=None) -> Batch5   vespasian.model5.batch.collate5 (part A's padded buckets)
         .pack(...) -> bytes                    vespasian.model5.pack.pack5
-        .record(lite, steps, reward, lam, entropy)  a trajectory's labels and ring record in one go (FAST_END), or None:
+        .record(lite, steps, reward, lam, entropy, quiz=None)  a trajectory's labels and ring record in one go (FAST_END), or None:
                                                go by opp_from, ppo.gae and pack
 
 Two switches (default on; decisions.md "Move chooser: positions stay wire blocks"), neither changes a byte of what the
@@ -150,12 +150,12 @@ class Frames5(Arrays4):
         return collate5([p.decoded() if type(p) is BlockPosition else p for p in positions], opp=opp)
 
     @staticmethod
-    def record(lite: dict, steps, reward, lam: float, entropy: dict):
+    def record(lite: dict, steps, reward, lam: float, entropy: dict, quiz=None):
         if not FAST_END:
             return None
         from vespasian.model5 import fastend
 
-        return fastend.record_from_blocks(lite, steps, reward, lam, entropy)
+        return fastend.record_from_blocks(lite, steps, reward, lam, entropy, quiz)
 
     @staticmethod
     def pack(*args, **kw) -> bytes:
