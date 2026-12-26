@@ -114,6 +114,22 @@ def test_bad_lines_are_refused_by_number_or_left_out(tmp_path, file, made):
         build(f)
 
 
+def test_a_form_whose_teams_all_have_one_six_is_named(tmp_path, file):
+    """Such a six cannot be held out: its form would have no train team left."""
+    form, others = U.ids()[0], [json.loads(x) for x in file.read_text().splitlines()]
+    others = [x for x in others if form not in {m["species"] for m in json.loads(x["packed"])["mons"]}]
+    one = random_team(U, rng_for(4, "one"), must_include=form)
+    same = []
+    for item in [i for i in U.items if i not in {m["item"] for m in one["mons"]}] + [one["mons"][0]["item"]]:
+        t = copy.deepcopy(one)
+        t["mons"][0]["item"] = item
+        same.append({"packed": json.dumps(canonical(t)), "weight": 1})
+    f = tmp_path / "one.jsonl"
+    f.write_text("".join(json.dumps(x) + "\n" for x in others + same))
+    with pytest.raises(ValueError, match=f"1 forms have no team to hold out for the self-test: {form}[.]"):
+        build(f, test=False)
+
+
 def test_text_that_is_no_packed_team_never_reaches_showdown():
     one = "||choicescarf|intimidate|fakeout,flareblitz|Jolly|2,32,0,0,0,32||||50|"
     asked = []

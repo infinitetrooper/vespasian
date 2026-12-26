@@ -178,7 +178,7 @@ Read `sample-teams.txt` and `odds-report.md`. The report shows how far V2's idea
 information, not a test.
 
 - **"are not legal or are there twice":** the error names the first five lines and why. Correct the file, or add `--skip-invalid`: it leaves them out and prints how many.
-- **"forms are in fewer than 2 teams", or `pack` names a floor:** the file has too few different teams for some Pokémon, or too many that are nearly the same. Add teams to the
+- **"forms are in fewer than 2 teams", "forms have no team to hold out", or `pack` names a floor:** the file has too few different teams for some Pokémon, or too many that are nearly the same. Add teams to the
   file and run `pack` again. Do not use `--test`: every real run refuses a pack made with it.
 - **From a search, `pack` stops and names forms or a floor:** the search kept too few different teams. Write 50 for `builder.generations` in the settings file, and go on with the search:
   the same command as in step 4 with `--resume`. Do not use `--test`: a pack made with it is refused by step 6 and by every real run.

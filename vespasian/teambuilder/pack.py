@@ -586,6 +586,11 @@ def build_import(file, universe, read, validate, *, mutants: int, legal: int, he
                          "needs some, with different sixes")
     sets = {r.id: [set_key(m) for m in r.team["mons"]] for r in tops}
     held = held_import([{"id": r.id, "forms": species(r)} for r in tops], given, forms, n, sets)
+    there = {f for r in tops if merge_key(r.team, "six") in held for f in species(r)}
+    none = [f for f in forms if f not in there]
+    if none and not test:                       # the floor of 100% would refuse the pack later, without their names
+        raise ValueError(f"{len(none)} forms have no team to hold out for the self-test: {', '.join(none[:10])}. Give each of them "
+                         f"teams with more different sixes in {file} (4 were enough in trials)")
     teams = _sections(tops, held, n, sets, {}, lambda teams: derived_import(teams, forms, form_cap, given), universe, validate,
                       mutants, legal, seed, "all")
     judge = {"name": None, "spec": "import", "weights_sha256": None, "inputs": None, "stand_in": False}      # nobody rated them
