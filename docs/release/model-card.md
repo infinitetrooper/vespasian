@@ -41,8 +41,8 @@ model-index:
 A small model that plays Pokémon VGC doubles (Pokémon Champions, Regulation M-D). It started from random moves and learned only by
 playing against itself, on one M1 MacBook Air.
 
-**It is an early model: it loses more games than it wins on Pokémon Showdown.** [What comes next](#what-comes-next) says what the
-next ones are built to fix.
+**It is an early model: it loses more games than it wins on Pokémon Showdown.** Future models are being built to
+address its [limits](#limits).
 
 - **Play it:** one line, below
 - **How it learned, for beginners:** [the presentation](https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs)
@@ -96,23 +96,13 @@ Its rating after these games was {{SHOWDOWN_RATING}} Elo. Showdown matches bots 
 to play bots, so this cannot be compared with ordinary players' ratings. Earlier models of the same training run played on the
 same account, so the rating did not start fresh.
 
-## What comes next
-
-Later models are being built to fix what this one gets wrong:
-
-| Where V1 falls short | What is being done |
-| --- | --- |
-| **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before; Regulation M-D allows 289. It plays worse with and against the others. | MD V2 is built to train with every legal Pokémon, item, ability and move. |
-| **It never trained with closed team sheets,** and does clearly worse against them. | MD V2 trains with open and closed sheets. |
-| **By itself it does not look ahead.** | The bot can play each good choice out one turn further before it picks. Results with that will be added here. |
-| **It stopped improving early.** | New training settings are being tested before MD V2 starts its long run. |
-
-MD V2 is not trained yet, so none of this is a result. It will be released only if it beats this model.
-
 ## Limits
 
-- It is an experiment in learning on one laptop, not a strong player.
-- It plays Regulation M-D doubles only, and does not remember earlier games of a set.
+- **It loses more games than it wins on Showdown.** It is an experiment in learning on one laptop, not a strong player.
+- **It knows about a third of the legal Pokémon:** the 100 most used in Regulation M-C, the season before. Regulation M-D allows 289, and it
+  plays worse with and against the others.
+- **It never trained with closed team sheets,** and does clearly worse against them.
+- By itself it does not look ahead, and it does not remember earlier games of a set.
 - Do not use it for advice during rated or tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 
