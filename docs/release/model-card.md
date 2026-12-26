@@ -32,7 +32,7 @@ It needs this project's code. It does not load in `transformers`.
 | Output | A choice among the legal actions, and a win chance |
 | Training | PPO self-play, 20% of games against past versions, win or loss as the only reward |
 | Learned from | {{UPDATES}} updates of 8,192 decisions each |
-| Training iteration | {{ITERATION}} (the run's own count of its best models, not a release number) |
+| Training iteration | {{ITERATION}}, the last and best one of its training run. An iteration is a model that beat the one before it, not a release |
 | Code | Git tag `MD-V1` |
 | File checksum (sha256) | `{{SHA256}}` |
 
@@ -45,7 +45,7 @@ In the training run's own self-test:
 | A bot that plays at random | {{RANDOM_GAMES}} | {{RANDOM_RATE}} |
 | A bot that always picks the most damage | {{MAXDAMAGE_GAMES}} | {{MAXDAMAGE_RATE}} |
 
-On Pokémon Showdown, in rated best-of-one games with one fixed team:
+On Pokémon Showdown, in rated best-of-one games with one fixed team, without look-ahead:
 
 | Games | Number | Result |
 | --- | --- | --- |
@@ -63,7 +63,8 @@ same account, so the rating did not start fresh.
 - **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before, while
   Regulation M-D allows 289. Teams often hold one it has never seen, and it plays those worse.
 - **It never trained with closed team sheets,** and does clearly worse against them.
-- It does not look ahead, and does not remember earlier games of a set.
+- It chooses from the current turn alone, and does not remember earlier games of a set. The bot can also play each good choice out one
+  turn further before it picks (`--look-ahead`). Results with that will be added here once it has played a few hundred games.
 - Do not use it for advice during tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 

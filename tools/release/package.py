@@ -78,7 +78,7 @@ def package(model, run_dir, games_dir, name: str, out) -> dict:
         raise ReleaseError(f"{model} is not a stored version")
     meta = versions.read_meta(src)
     sha, n = meta["weights_sha256"], int(meta["version"])
-    values = {"NAME": name, "ITERATION": n, **results(run_dir, n, sha), **showdown(games_dir, sha)}
+    values = {"NAME": name, "ITERATION": f"I{n}", **results(run_dir, n, sha), **showdown(games_dir, sha)}
     out.mkdir(parents=True)
     try:
         file = out / f"{name}.safetensors"
