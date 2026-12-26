@@ -5,7 +5,8 @@
         .grow(seed_form) -> [six forms]             teammates drawn one by one by who is played with those already chosen
         .draw_set(form, held, stones_left) -> (mon, how)
     batch(builder, validate, count, floor, known_ids=(), known_sixes=()) -> [row]
-        row: {"id", "six", "team", "packed", "weight", "source", "detail"}; only teams the validator accepts
+        row: {"id", "six", "team", "packed", "weight", "source", "detail"}; only teams that the validator accepts and
+        that are complete (incomplete)
     marks(rows, universe, floor) -> {"problems": [...], ...}       what `check` prints; MARKS are the limits
 
 Where a batch's teams come from, in this order:
@@ -26,6 +27,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from vespasian.realteams.knowledge import SPARE_POINTS
 from vespasian.teambuilder.team import merge_key, team_id
 from vespasian.teambuilder.universe import ROOT, rng_for
 
@@ -252,7 +254,7 @@ def _batch(builder: Builder, validate, count: int, floor: int, known_ids, known_
     def settle():
         fresh = [r for r in rows if r["packed"] is None]
         for r, reply in zip(fresh, validate([r["team"] for r in fresh]), strict=True):
-            r["packed"] = reply["packed"] if reply["ok"] else ""
+            r["packed"] = reply["packed"] if reply["ok"] and not incomplete(r["team"], builder.universe) else ""
         rows[:] = [r for r in rows if r["packed"]]
 
     for t in knowledge_teams:
@@ -295,6 +297,35 @@ def _batch(builder: Builder, validate, count: int, floor: int, known_ids, known_
     return rows
 
 
+def incomplete(team: dict, universe) -> list[str]:
+    """What a team lacks or holds that is not legal for its Pokemon: six different Pokemon, each with an item no teammate
+    holds, an ability, four moves (all it has, if fewer), a nature and its stat points spent. The validator checks
+    legality; it accepts a set with no item or no stat points, so this is checked apart."""
+    out, mons = [], team["mons"]
+    if len(mons) != 6 or len({universe.species[m["species"]]["base"] for m in mons if m["species"] in universe.species}) != 6:
+        out.append("not six different Pokemon")
+    items = [m["item"] for m in mons]
+    if len(set(items)) != len(items):
+        out.append("an item is held twice")
+    for m in mons:
+        s = universe.species.get(m["species"])
+        if not s:
+            out.append(f"{m['species']} is not legal")
+            continue
+        if not m["item"] or not (m["item"] in universe.data["items"] or m["item"] in s["stones"]):
+            out.append(f"{m['species']}: item {m['item']!r}")
+        if m["ability"] not in s["abilities"]:
+            out.append(f"{m['species']}: ability {m['ability']!r}")
+        if len(set(m["moves"])) != min(4, len(s["moves"])) or any(x not in s["moves"] for x in m["moves"]):
+            out.append(f"{m['species']}: moves {m['moves']}")
+        if m["nature"] not in universe.natures:
+            out.append(f"{m['species']}: nature {m['nature']!r}")
+        if len(m["sp"]) != 6 or min(m["sp"]) < 0 or max(m["sp"]) > universe.sp_max or \
+                not universe.sp_total - SPARE_POINTS <= sum(m["sp"]) <= universe.sp_total:
+            out.append(f"{m['species']}: stat points {m['sp']}")
+    return out
+
+
 def marks(rows: list[dict], universe, floor: int, pairs: int = 40000, seed: int = 1) -> dict:
     """The marks of a batch, and what is wrong with it."""
     total = sum(r["weight"] for r in rows)
@@ -314,6 +345,9 @@ def marks(rows: list[dict], universe, floor: int, pairs: int = 40000, seed: int 
     problems = []
     if len({r["id"] for r in rows}) != len(rows):
         problems.append("a team is in the batch twice")
+    lacking = [r for r in rows if incomplete(r["team"], universe)]
+    if lacking:
+        problems.append(f"{len(lacking)} teams are not complete, the first: {'; '.join(incomplete(lacking[0]['team'], universe))}")
     if out["min_teams"] < floor:
         problems.append(f"a form is in {out['min_teams']} teams, the floor is {floor}")
     if out["min_sixes"] < MARKS["min_sixes"]:

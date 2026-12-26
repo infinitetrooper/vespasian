@@ -38,8 +38,10 @@ teams. `--floor` is the least number of teams every one of the 289 Pokémon is i
    sheet where there are enough, otherwise drawn from usage odds, and by a simple rule for a Pokémon no source knows.
 3. **Real sixes** (`replay-six`) and **more built teams** (`stats`) fill the rest.
 
-Every team goes through Showdown's validator; a refused team is dropped. `check` then holds the batch to its marks: no
-team twice, the floor, every Pokémon in at least 4 different sixes, no Pokémon in more than half of the draws, and two
+Every team goes through Showdown's validator; a refused team is dropped. So is a team that is not complete: the
+validator accepts a Pokémon with no item or with no stat points, so each Pokémon must also have an item, an ability,
+four moves, a nature and its stat points spent. `check` reads the finished file back through the validator and holds
+the batch to its marks: every team complete, no team twice, the floor, every Pokémon in at least 4 different sixes, no Pokémon in more than half of the draws, and two
 drawn teams sharing four or more Pokémon in at most a fifth of draws.
 
 ## Known limits

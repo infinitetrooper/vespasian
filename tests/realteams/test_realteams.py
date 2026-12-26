@@ -98,7 +98,8 @@ def test_tournament_entries_are_sides_with_their_result(universe, tmp_path):
 
 def test_only_champions_stat_points_count_as_a_spread(universe):
     assert knowledge.spread_key("Adamant:2/32/0/0/0/32", universe) == "adamant:2/32/0/0/0/32"
-    for bad in ("Adamant:4/252/0/0/0/252", "Adamant:2/33/0/0/0/31", "Nice:2/32/0/0/0/32", "Adamant:2/32"):
+    for bad in ("Adamant:4/252/0/0/0/252", "Adamant:2/33/0/0/0/31", "Nice:2/32/0/0/0/32", "Adamant:2/32", "Adamant:0/0/0/0/0/0",
+                "Adamant:2/32/0/0/0/20"):
         assert knowledge.spread_key(bad, universe) is None
 
 
@@ -156,3 +157,9 @@ def test_marks_name_what_is_wrong(universe, known, pool):
     assert not [p for p in good["problems"] if "floor" in p or "sixes" in p or "twice" in p]
     assert any("floor" in p for p in build.marks(rows, universe, 500, pairs=2000)["problems"])
     assert any("twice" in p for p in build.marks(rows + rows[:1], universe, 4, pairs=2000)["problems"])
+    for field, value in (("sp", [0] * 6), ("item", ""), ("ability", ""), ("moves", ["protect"]), ("nature", "")):
+        bad = json.loads(json.dumps(rows))
+        bad[0]["team"]["mons"][0][field] = value
+        assert build.incomplete(bad[0]["team"], universe), field
+        assert any("not complete" in p for p in build.marks(bad, universe, 4, pairs=2000)["problems"])
+    assert not any(build.incomplete(r["team"], universe) for r in rows)

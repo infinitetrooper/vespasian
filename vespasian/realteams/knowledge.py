@@ -27,6 +27,8 @@ MONTH_WEIGHT = (1.0, 0.5, 0.25)         # the latest month of usage files, the o
 LOW_CUTOFF = 0.02                       # a file of all ratings against one of the 1760 cutoff
 THIN = 30                               # below this weight in the doubles files the other formats are read too
 OTHER_WEIGHT = 0.05
+MAX_WEIGHT = 8.0                        # no team is drawn more than this many times as often as a plain one
+SPARE_POINTS = 4                        # a spread that leaves more stat points unused than this is nobody's real choice
 KEEP = {"items": 25, "moves": 20, "spreads": 60, "library": 80, "mates": 120}
 
 
@@ -51,7 +53,7 @@ def side_weight(side: dict) -> float:
 
 
 def team_weight(best: float, players: int) -> float:
-    return best * (1 + math.log2(players))
+    return min(MAX_WEIGHT, best * (1 + math.log2(players)))
 
 
 class Names:
@@ -86,13 +88,14 @@ class Names:
 
 
 def spread_key(text: str, universe) -> str | None:
-    """"Adamant:2/32/0/0/0/32" -> "adamant:2/32/0/0/0/32"; None when it is not Champions stat points (an EV spread)."""
+    """"Adamant:2/32/0/0/0/32" -> "adamant:2/32/0/0/0/32"; None when it is not Champions stat points (an EV spread) or
+    leaves most of them unused (Showdown records a set without a spread as all zeros)."""
     try:
         nature, points = text.split(":")
         values = [int(x) for x in points.split("/")]
     except ValueError:
         return None
-    ok = nature.lower() in universe.natures and len(values) == 6 and sum(values) <= universe.sp_total and \
+    ok = nature.lower() in universe.natures and len(values) == 6 and universe.sp_total - SPARE_POINTS <= sum(values) <= universe.sp_total and \
         0 <= min(values) and max(values) <= universe.sp_max
     return f"{nature.lower()}:{points}" if ok else None
 

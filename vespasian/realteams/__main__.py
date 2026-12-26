@@ -71,7 +71,15 @@ def main(argv=None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text("".join(json.dumps({k: r[k] for k in ("packed", "weight", "source")}) + "\n" for r in rows))
         Path(f"{args.out}.detail").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    found = build.marks(read_detail(args.out), universe, args.floor)
+    rows = read_detail(args.out)
+    found = build.marks(rows, universe, args.floor)
+    from vespasian.teambuilder.nodeproc import NodePool
+    with NodePool() as pool:                # the file as it is handed over, read back by the validator
+        replies = pool.import_texts([json.loads(line)["packed"] for line in args.out.read_text().splitlines()])
+    refused = [r["problems"] for r in replies if not r["ok"]]
+    if refused or len(replies) != len(rows):
+        found["problems"].append(f"{len(refused)} of {len(replies)} packed teams are refused by the validator: {refused[:1]}")
+    found["validated"] = len(replies) - len(refused)
     print(json.dumps({k: v for k, v in found.items() if k != "count"}, indent=1))
     return 1 if found["problems"] else 0
 
