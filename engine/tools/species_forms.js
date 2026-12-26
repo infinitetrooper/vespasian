@@ -50,7 +50,7 @@ function speciesForms(names, formatid) {
 
 if (require.main === module) {
 	const args = process.argv.slice(2);
-	const formatid = args[0] || 'gen9championsvgc2026regmc';
+	const formatid = args[0] || 'gen9championsvgc2026regmd';
 	const input = args[1] ? fs.readFileSync(args[1], 'utf8') : fs.readFileSync(0, 'utf8');
 	const out = JSON.stringify(speciesForms(JSON.parse(input), formatid));
 	if (args[2]) fs.writeFileSync(args[2], out);

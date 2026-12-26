@@ -54,6 +54,10 @@ REVIEWED = {
         "argparse help text (prose): the bot's opt-in Showdown chat line; nothing is spoken or shown on the Mac",
     ("showdown-live/showdown_live/leaks.py", 'CHAT_COMMANDS = {"msg", "pm", "w", "whisper", "tell", "r", "reply", "me", "mee", "say", "msgroom", "wall", "announce",'):
         "the names of Showdown chat commands the leak filter screens in the bot's outgoing messages (data)",
+    # 2026-12-26: Showdown's team generator, copied (engine/src/teamgen/showdown_sets.js): the Pokemon, not macOS's program
+    **{("engine/src/teamgen/random-sets-2026-12-10/champions_teams.js", line): "the Pokemon Ditto's id in a comparison" for line in (
+        'if (species.id === "ditto" && !isDoubles) return "Choice Scarf";',
+        'if (species.id === "ditto") return this.sample(["Choice Scarf", "Sitrus Berry"]);')},
 }
 
 SCOPE = ("vespasian", "engine/src", "engine/tools", "showdown-live", "calc/*/src", "encoder", "tools")

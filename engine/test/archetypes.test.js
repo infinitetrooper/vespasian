@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {TeamValidator} = require('pokemon-showdown');
-const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../src/config');
+const {FORMAT_ID, sameRules} = require('../src/config');
 const {validateTeam} = require('../src/teams');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -251,7 +251,7 @@ test('data file: checksum, 100 teams, labels, pool, validator, distinct, placeho
 	assert.equal(valid, 100, '100 of 100 teams pass the validator');
 	assert.equal(keys.size, 100, '100 distinct team keys');
 	assert.equal(f.format, FORMAT_ID);
-	assert.equal(f.showdown_commit, SHOWDOWN_COMMIT);
+	assert.ok(sameRules(f.showdown_commit));
 	const r = f.rewrites;
 	for (const k of ['validator', 'pool', 'duplicate', 'parse', 'total']) assert.ok(Number.isInteger(r[k]) && r[k] >= 0, k);
 	assert.equal(r.validator + r.pool + r.duplicate + r.parse, r.total);

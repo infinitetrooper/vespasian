@@ -25,7 +25,7 @@ from pathlib import Path
 from showdown_live.run import HOST, MAIN_JS, NODE, ROOT, SRC, alive, json_lines, terminate
 
 BOT_NAME = "Vespasian"
-SERVER_COMMIT = "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7"
+SERVER_COMMIT = "54ec6f0868122a11932f820f89494ad6acb0f733"
 PS_DIR = Path(os.path.realpath(ROOT / "node_modules" / "pokemon-showdown"))   # the pinned server copy
 
 

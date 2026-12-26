@@ -13,6 +13,10 @@ A second entry, SPEED_BASIS (2026-12-24): the faster calculator in place of the 
 build against the old one (oldnew-*, marks in engine/src/harness/speed_marks.json) to the same nine. The user has not said
 yes: its reviewed_commit is None, so nothing can be written from it.
 
+A third entry, SHOWDOWN_BASIS (2026-12-26): the build stays, Showdown moves from from_showdown to to_showdown. The nine checks
+run again on the new Showdown, and showdown-games plays the same games on both commits. Its old side is a whole checkout with
+the old Showdown installed.
+
 DIRECTORY/attempts.json, the ledger: one entry per run of a check, written BEFORE the run starts and finished after it:
     {check, n, build_hash, seed, started, finished, status: "started" | "finished" | "error", error, evidence: "<id>-<n>.json",
      classifications: [{class, reason, reviewer, test_fault, at}]}
@@ -42,6 +46,7 @@ from vespasian.calc.seeds import derive
 FORMAT = "vespasian-focused-recheck/2"
 BASIS = "focused re-check, user decision 2026-12-22"
 SPEED_BASIS = "speed re-check, user decision 2026-12-24"
+SHOWDOWN_BASIS = "the same build on another Showdown commit, user decision 2026-12-26"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -79,6 +84,8 @@ MARKS = json.loads((Path(__file__).resolve().parents[2] / "engine/src/harness/fo
 
 _M = json.loads((Path(__file__).resolve().parents[2] / "engine/src/harness/speed_marks.json").read_text())
 SPEED_MARKS = _M
+# showdown-games: games and teams over all its parts, at least a fifth of the games from each source
+SAME_GAMES, SAME_TEAMS = 2000, 20_000
 APPROVED[SPEED_BASIS] = {
     "from_build": APPROVED[BASIS]["to_build"],
     # the code the old build came with, V1's (exported by git for oldnew-games)
@@ -102,6 +109,30 @@ APPROVED[SPEED_BASIS] = {
               "oldnew-diff's generated situations, the six game checks and 4.20.",
               "narrow_order, the move-order walk in one call, exists only in the new build: oldnew-games compares its answers with "
               "the old tree's JavaScript walk."),
+}
+
+APPROVED[SHOWDOWN_BASIS] = {
+    "from_build": APPROVED[SPEED_BASIS]["to_build"],
+    "to_build": APPROVED[SPEED_BASIS]["to_build"],
+    "from_showdown": "24c80eefdadc02bbcac1d3a3e69c9f89dad244f7",
+    "to_showdown": "54ec6f0868122a11932f820f89494ad6acb0f733",
+    # this project before the update, for the checks that play old against new
+    "old_commit": "172cb6f6b3d14ee4682293568eb702002d275280",
+    "reviewed_commit": "6977f452aba1ae33ec6285395234f96ea61dc64f",
+    "checks": {
+        "showdown-games": f"The same games on both Showdown commits: {SAME_GAMES:,} games, every event, request and HP equal; {SAME_TEAMS:,} teams, the same verdict",
+        "showdown-control": "The same comparison catches one changed move (Earthquake with 5 more power)",
+        "oldnew-games": f"State input, facts and narrowing on both Showdown commits after every action: {_M['minGames']:,} games, all equal",
+        "oldnew-diff": f"The calculator against the new Showdown on generated situations: {_M['minGenerated']['damage']:,} damage, {_M['minGenerated']['speed']:,} speed, all equal",
+        **APPROVED[BASIS]["checks"],
+        "calc-fast-tests": APPROVED[BASIS]["checks"]["calc-fast-tests"] + " Left out, by name: the two tests of where this machine's Rust came from",
+    },
+    # they judge the machine (the Mac's Homebrew), not the calculator, which this step doesn't change; no cloud machine can pass them
+    "left_out": ("tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version",
+                 "tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files"),
+    "reviewed_files": (*APPROVED[SPEED_BASIS]["reviewed_files"], "engine/src/harness/showdown_same.js", "engine/src/harness/legal_teams.js",
+                       "engine/tools/showdown_rules.js", "data/showdown-rules.json", "pnpm-lock.yaml"),
+    "notes": (*NOTES, "The calculator is the same build before and after. What is checked is that the new Showdown still gives its answers."),
 }
 
 
@@ -156,7 +187,9 @@ def _control(check: str, fixed: str, plant: int, arm: str | None = None):
     return judge
 
 
-def _fast(ev: dict, bh: str, root: Path) -> str | None:
+def _fast(ev: dict, bh: str, root: Path, left_out: tuple = ()) -> str | None:
+    if sorted(ev.get("left_out") or []) != sorted(left_out):
+        return f"it left out {ev.get('left_out') or 'no tests'}, the approval names {list(left_out) or 'none'}"
     if ev["check"] != "calc-fast-tests" or ev["build"] != bh or ev["build_after"] != bh:
         return f"it ran on build {ev['build']} (after: {ev['build_after']})"
     suites = {s["name"]: s for s in ev["suites"]}
@@ -331,6 +364,43 @@ JUDGES = {
         "4.20": _narrow420,
     },
 }
+
+
+def _same(planted: bool):
+    """showdown_same.js on the two commits: parts {"name", "seed", "source", "passed", "where", "totals", ...}"""
+    def judge(ev: dict, bh: str, root: Path) -> str | None:
+        a = APPROVED[SHOWDOWN_BASIS]
+        if ev["check"] != ("showdown-control" if planted else "showdown-games") or ev["build"] != bh:
+            return f"the evidence is of another check, or ran on build {ev['build']}"
+        if ev["old_commit"] != a["old_commit"]:
+            return f"the old checkout was {ev['old_commit']}"
+        names = [p["name"] for p in ev["parts"]]
+        if not names or len(set(names)) != len(names):
+            return "no parts, or two under one name"
+        for p in ev["parts"]:
+            if p["seed"] != derive(ev["seed"], p["name"]):
+                return f"part {p['name']} ran with seed {p['seed']}, not one made from the check's"
+            if (p["oldShowdown"], p["newShowdown"]) != (a["from_showdown"], a["to_showdown"]):
+                return f"part {p['name']} compared Showdown {p['newShowdown']} with {p['oldShowdown']}"
+            if bool(p["plant"]) != planted:
+                return f"part {p['name']}: plant {p['plant']}"
+            if planted and (p["passed"] is not False or not p["where"]):
+                return "the planted change was not caught"
+            if not planted and (p["passed"] is not True or p["where"] is not None or p["totals"]["games"] != p["games"]):
+                return f"part {p['name']}: a difference: {json.dumps(p['where'])[:300]}"
+        if planted:
+            return None
+        games = {s: sum(p["totals"]["games"] for p in ev["parts"] if p["source"] == s) for s in ("v1", "legal")}
+        teams = sum(p["totals"]["teams"] for p in ev["parts"])
+        if sum(games.values()) < SAME_GAMES or min(games.values()) < SAME_GAMES // 5:
+            return f"{games} games, {SAME_GAMES} needed"
+        return None if teams >= SAME_TEAMS else f"{teams} teams, {SAME_TEAMS} needed"
+    return judge
+
+
+JUDGES[SHOWDOWN_BASIS] = {"showdown-games": _same(False), "showdown-control": _same(True),
+                          **{c: _oldnew(SHOWDOWN_BASIS, c) for c in ("oldnew-games", "oldnew-diff")}, **JUDGES[BASIS],
+                          "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[SHOWDOWN_BASIS]["left_out"])}
 JUDGES[SPEED_BASIS] = {**{c: _oldnew(SPEED_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")},
                        **JUDGES[BASIS]}
 
@@ -358,6 +428,8 @@ def wrong_values(check: str, evidence: bytes) -> bool:
                 return ev["attempt_status"] == "fail"
             m = ev["row"]["measured"] or {}
             return bool(m.get("truthRuledOut") or m.get("unusualNotContained"))
+        if check.startswith("showdown-"):
+            return check == "showdown-games" and any(p.get("where") for p in ev["parts"])
         if check.startswith("oldnew-"):
             return check != "oldnew-control" and any(p.get("mismatches") or p.get("diff") is not None or
                                                      (p.get("showdown") or {}).get("mismatches") for p in ev["parts"])
@@ -455,6 +527,9 @@ def refusal(record, build_hash, current_manifest, root) -> str | None:
     if current_manifest.get("build_hash") != approved["from_build"]:
         return (f"the current manifest holds build {current_manifest.get('build_hash')}; the approval covers one step, from "
                 f"build {approved['from_build']}")
+    if current_manifest.get("showdown_commit") != approved.get("from_showdown", current_manifest.get("showdown_commit")):
+        return (f"the current manifest is of Showdown {current_manifest.get('showdown_commit')}; the approval covers one step, "
+                f"from {approved['from_showdown']}")
     if not approved["reviewed_commit"] or not approved["to_build"]:
         return "the approval names no reviewed commit and calculator source hash yet"
     if build_hash != approved["to_build"]:

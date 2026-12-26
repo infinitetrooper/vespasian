@@ -13,8 +13,8 @@ importers:
   .:
     dependencies:
       pokemon-showdown:
-        specifier: github:smogon/pokemon-showdown#24c80eefdadc02bbcac1d3a3e69c9f89dad244f7
-        version: https://codeload.github.com/smogon/pokemon-showdown/tar.gz/24c80eefdadc02bbcac1d3a3e69c9f89dad244f7(@types/node@18.19.130)
+        specifier: github:smogon/pokemon-showdown#54ec6f0868122a11932f820f89494ad6acb0f733
+        version: https://codeload.github.com/smogon/pokemon-showdown/tar.gz/54ec6f0868122a11932f820f89494ad6acb0f733(@types/node@18.19.130)
 
 packages:
 
@@ -374,8 +374,8 @@ packages:
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
 
-  pokemon-showdown@https://codeload.github.com/smogon/pokemon-showdown/tar.gz/24c80eefdadc02bbcac1d3a3e69c9f89dad244f7:
-    resolution: {gitHosted: true, integrity: sha512-CJ6hgZ8l1bnNKQCmK98WwhQscWxE4vEhwE6Rv3WgfI0jsdb/MA5SYuo/DMsnadXQ8dtcWK4VAXP5Gu76f0YR8A==, tarball: https://codeload.github.com/smogon/pokemon-showdown/tar.gz/24c80eefdadc02bbcac1d3a3e69c9f89dad244f7}
+  pokemon-showdown@https://codeload.github.com/smogon/pokemon-showdown/tar.gz/54ec6f0868122a11932f820f89494ad6acb0f733:
+    resolution: {gitHosted: true, integrity: sha512-fwkmgaOBGABjLmWF0dDTowKG/UDd17duLq4fPXCaLwCV6ReNhu0UDsqjTIz2mOBDZfoqkV8Gh7oZMLc8i35Snw==, tarball: https://codeload.github.com/smogon/pokemon-showdown/tar.gz/54ec6f0868122a11932f820f89494ad6acb0f733}
     version: 0.11.11
     engines: {node: '>=22.18.0'}
     hasBin: true
@@ -858,7 +858,7 @@ snapshots:
       split2: 4.2.0
     optional: true
 
-  pokemon-showdown@https://codeload.github.com/smogon/pokemon-showdown/tar.gz/24c80eefdadc02bbcac1d3a3e69c9f89dad244f7(@types/node@18.19.130):
+  pokemon-showdown@https://codeload.github.com/smogon/pokemon-showdown/tar.gz/54ec6f0868122a11932f820f89494ad6acb0f733(@types/node@18.19.130):
     dependencies:
       esbuild: 0.25.12
       mysql2: 3.26.6(@types/node@18.19.130)

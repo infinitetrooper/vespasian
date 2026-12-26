@@ -32,6 +32,8 @@ EXCLUDE = frozenset({
     "vespasian/verify/thresholds3.py",
     "tests/phase3/test_hygiene.py",
     "tests/phase3/test_thresholds.py",
+    # a test's own output, kept as evidence: it quotes this check's finding in a cloud machine's build folder
+    "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-1.json",
     "get/md-v1.sh",         # for other people's computers: it gets Rust into its own folder when there is none
 })
 SKIP_DIRS = frozenset({"node_modules", ".venv", ".cache", "runs", ".git", ".pnpm-store", "__pycache__",

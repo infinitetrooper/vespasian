@@ -1,0 +1,89 @@
+{
+ "check": "4.20",
+ "attempt_status": "pass",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "pass",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 98554,
+   "truthRuledOut": 0,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5552,
+   "phase3_passed_all_shards": true,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+   "builds": [
+    "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+   ],
+   "processes": 4,
+   "hit_skipped": {},
+   "illusion_hits": {
+    "observations": 241,
+    "leftOut": 241,
+    "shownTruthRuledOut": 0,
+    "identified": 3
+   },
+   "teams": {
+    "byPart": {
+     "random": 2783,
+     "archetype": 1217
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 7040783930631303326,
+   "narrow": 3808847837
+  },
+  "run_seed": 7040783930631303326,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 17,
+    "all_on_ac": false,
+    "on_battery": true,
+    "thermal_states": {
+     "unknown": 17
+    },
+    "first": {
+     "at": "2026-12-26T11:05:48.296+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "last": {
+     "at": "2026-12-26T11:13:37.369+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "log": "/home/user/vespasian/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-26T11:05:48+00:00",
+  "finished": "2026-12-26T11:13:37+00:00",
+  "seconds": 469.08,
+  "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+ },
+ "git": {
+  "head": "126e683f4a7f95279b1cd756b1a71846e640b9df",
+  "branch": "claude/project-thread-nglv1d",
+  "dirty": false,
+  "status_lines": 0
+ }
+}

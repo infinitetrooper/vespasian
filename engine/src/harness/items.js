@@ -1,6 +1,6 @@
 'use strict';
 // Check 1.1d at its formal count: the items Reg M-C bans and Reg M-D allows, found by comparing the two
-// formats' rule tables in Showdown's own format data (engine/src/format.js regmdOnlyItems; never a typed
+// formats' rule tables (engine/src/format.js regmdOnlyItems; Reg M-C's is config.js REGMC_SPEC, never a typed
 // list); a fixture team holding one of them is rejected by the Reg M-C validator, accepted by the run's
 // (Reg M-D) validator, and plays `games` games to a finish in the run's engine.
 //
@@ -19,7 +19,7 @@ const {TeamSource, validateTeam} = require('../teams');
 const {RandomBot} = require('../bots/random');
 const {decide} = require('../decide');
 const {regmdOnlyItems} = require('../format');
-const {FORMAT_ID, REGMC_FORMAT_ID} = require('../config');
+const {FORMAT_ID, REGMC_SPEC} = require('../config');
 const {Rng} = require('../rng');
 const {main} = require('./cli');
 
@@ -57,7 +57,7 @@ function run({games = 20, seed} = {}) {
 	}
 	out.itemUsed = holdable.name;
 	const team = fixtureTeam(holdable.name);
-	const mc = TeamValidator.get(REGMC_FORMAT_ID).validateTeam(JSON.parse(JSON.stringify(team)));
+	const mc = TeamValidator.get(REGMC_SPEC).validateTeam(JSON.parse(JSON.stringify(team)));
 	out.regmcProblems = mc || [];
 	out.regmcRejected = !!(mc && mc.length);
 	const md = validateTeam(team, TeamValidator.get(FORMAT_ID));

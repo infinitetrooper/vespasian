@@ -46,7 +46,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {Dex, Teams} = require('pokemon-showdown');
 const {Battle} = require('pokemon-showdown/dist/sim/battle');
-const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../src/config');
+const {FORMAT_ID, SHOWDOWN_COMMIT, sameRules} = require('../src/config');
 const {installedShowdownCommit} = require('../src/format');
 const pack = require('../src/calc/pack');
 const {INPUT_FIELDS} = require('../src/calc/state');
@@ -547,6 +547,18 @@ function sourcesData(registry) {
 
 const text = o => `${JSON.stringify(o, null, 1)}\n`;
 
+/**
+ * A file whose content another Showdown commit does not change keeps the commit it was first made from: the calculator's
+ * build hash covers these files, so a new stamp alone would make another build of the same calculator. The port list
+ * (sources.json) is not such a file: it always names the installed commit.
+ */
+function keepStamp(fresh, file) {
+	if (!fs.existsSync(file)) return fresh;
+	const old = fs.readFileSync(file, 'utf8');
+	const stamp = (old.match(/"showdown_commit": "([0-9a-f]{40})"/) || [])[1];
+	return stamp && sameRules(stamp) && fresh.replace(SHOWDOWN_COMMIT, stamp) === old ? old : fresh;
+}
+
 function generate(which) {
 	const out = {};
 	if (which === 'inputs' || which === 'all') {
@@ -560,6 +572,7 @@ function generate(which) {
 		out.table = text(handlerTable(handlerRows(), registry, readStatuses()));
 		out.sources = text(sourcesData(registry));
 	}
+	for (const k of Object.keys(out)) if (k !== 'sources') out[k] = keepStamp(out[k], PATHS[k]);
 	return out;
 }
 

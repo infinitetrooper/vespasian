@@ -1,7 +1,7 @@
 'use strict';
 // Phase 4 team generator: the random part [C15] (docs/verification/phase-4.md, "Code layout", reading 1).
 //
-// Showdown's own Champions random-doubles generator (gen9championsrandomdoublesbattle) builds the team, with two
+// Showdown's own Champions random-doubles generator (showdown_sets.js: as it was when V1 trained) builds the team, with two
 // changes and nothing else:
 //   1. its set list is cut to the pool (a new copy holding only set keys whose pool entry is listed; Showdown's
 //      own list is not changed). In reduced-pool mode (4.19) the list is the given species list instead;
@@ -16,8 +16,8 @@
 //   unmodified(seed32) -> Showdown's generator exactly as it is (4.3g measures its Mega rule)
 //   GENERATOR_FORMAT
 
-const {Teams} = require('pokemon-showdown');
-const {GENERATOR_FORMAT, seedString} = require('../teams');
+const {seedString} = require('../teams');
+const {randomDoubles, GENERATOR_FORMAT} = require('./showdown_sets');
 const {table, poolEntry} = require('./spreads');
 
 const cutCache = new Map();
@@ -28,7 +28,7 @@ function cut(list) {
 	let c = cutCache.get(key);
 	if (c) return c;
 	const listed = new Set(list);
-	const all = Teams.getGenerator(GENERATOR_FORMAT, seedString(0)).randomDoublesSets;
+	const all = randomDoubles(seedString(0)).randomDoublesSets;
 	const sets = {};
 	const keysOf = new Map();
 	for (const k of Object.keys(all)) {
@@ -63,7 +63,7 @@ function equalPick(keysOf) {
 
 function speciesPickPool(list = table().pool) {
 	const {sets, keysOf} = cut(list);
-	const g = Teams.getGenerator(GENERATOR_FORMAT, seedString(0));
+	const g = randomDoubles(seedString(0));
 	g.randomDoublesSets = sets;
 	g.getPokemonPool = equalPick(keysOf);
 	return g.getPokemonPool('', [], false, Object.keys(sets))[1];
@@ -71,14 +71,14 @@ function speciesPickPool(list = table().pool) {
 
 function makeGenerator(seed32, list = table().pool) {
 	const {sets, keysOf} = cut(list);
-	const g = Teams.getGenerator(GENERATOR_FORMAT, seedString(seed32 >>> 0));
+	const g = randomDoubles(seedString(seed32 >>> 0));
 	g.randomDoublesSets = sets;
 	g.getPokemonPool = equalPick(keysOf);
 	return g;
 }
 
 function unmodified(seed32) {
-	return Teams.getGenerator(GENERATOR_FORMAT, seedString(seed32 >>> 0));
+	return randomDoubles(seedString(seed32 >>> 0));
 }
 
 module.exports = {speciesPickPool, makeGenerator, unmodified, GENERATOR_FORMAT};

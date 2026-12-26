@@ -15,9 +15,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
-const {TeamValidator, Teams} = require('pokemon-showdown');
+const {TeamValidator} = require('pokemon-showdown');
 const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
-const {GENERATOR_FORMAT, seedString} = require('../teams');
+const {seedString} = require('../teams');
+const {randomDoubles} = require('../teamgen/showdown_sets');
 const {poolEntry} = require('../teamgen/spreads');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -30,7 +31,7 @@ function buildUniverse() {
 	const dex = v.dex;
 	const dictionary = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/dictionary.json'), 'utf8')).categories;
 	const live = new Set(dictionary.species.entries.map(e => e.key));
-	const generatorSets = Teams.getGenerator(GENERATOR_FORMAT, seedString(0)).randomDoublesSets;
+	const generatorSets = randomDoubles(seedString(0)).randomDoublesSets;
 	const ids = list => list.map(x => x.id).sort();
 
 	const legalItems = dex.items.all().filter(i => i.exists && !i.isNonstandard && !v.ruleTable.isBanned(`item:${i.id}`));

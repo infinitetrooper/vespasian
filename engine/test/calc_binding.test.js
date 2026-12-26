@@ -51,7 +51,7 @@ test('3.19a / 3.19b an altered checksum or an altered commit is refused, with a 
 	const files = Object.keys(sources.files);
 	assert.ok(files.length > 0, 'the port list names the Showdown files the calculator was ported from');
 	const current = m.showdownState(files);
-	assert.equal(current.showdown_commit, '24c80eefdadc02bbcac1d3a3e69c9f89dad244f7');
+	assert.equal(current.showdown_commit, '54ec6f0868122a11932f820f89494ad6acb0f733');
 	assert.equal(m.checkManifest({manifest: current}).ok, true, 'the installed Showdown matches its own state');
 
 	const altered = JSON.parse(JSON.stringify(current));

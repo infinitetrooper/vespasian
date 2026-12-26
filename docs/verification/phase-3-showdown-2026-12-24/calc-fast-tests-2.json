@@ -1,0 +1,53 @@
+{
+ "check": "calc-fast-tests",
+ "build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "build_after": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "suites": [
+  {
+   "name": "node",
+   "command": "node --test --test-concurrency=5 --test-reporter=tap --test-skip-pattern=^3\\.8  engine/test/calc_bench.test.js engine/test/calc_binding.test.js engine/test/calc_bot.test.js engine/test/calc_bot_harness.test.js engine/test/calc_buckets.test.js engine/test/calc_charged.test.js engine/test/calc_copies.test.js engine/test/calc_core.test.js engine/test/calc_coverage.test.js engine/test/calc_differential.test.js engine/test/calc_electroshot.test.js engine/test/calc_facts.test.js engine/test/calc_games.test.js engine/test/calc_gen.test.js engine/test/calc_hidden_leaks.test.js engine/test/calc_hpband.test.js engine/test/calc_hunt2.test.js engine/test/calc_hunt3.test.js engine/test/calc_illusion_copies.test.js engine/test/calc_items.test.js engine/test/calc_merge.test.js engine/test/calc_merge2.test.js engine/test/calc_moves.test.js engine/test/calc_narrow_order.test.js engine/test/calc_narrow_shared.test.js engine/test/calc_narrowing.test.js engine/test/calc_narrowing_drag.test.js engine/test/calc_narrowing_illusion.test.js engine/test/calc_narrowing_named.test.js engine/test/calc_narrowing_substitute.test.js engine/test/calc_pack_generated.test.js engine/test/calc_planted.test.js engine/test/calc_purity.test.js engine/test/calc_r2_causes.test.js engine/test/calc_r4.test.js engine/test/calc_r5.test.js engine/test/calc_randomwalk.test.js engine/test/calc_reference.test.js engine/test/calc_rowfocus.test.js engine/test/calc_rustfacts.test.js engine/test/calc_scenarios.test.js engine/test/calc_speed.test.js engine/test/calc_speedwork.test.js engine/test/calc_state.test.js engine/test/calc_state_kept.test.js engine/test/calc_tiewalk.test.js engine/test/calc_unapproved_build.test.js engine/test/calc_verify.test.js",
+   "returncode": 0,
+   "pass": 309,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 222.7,
+   "tail": null
+  },
+  {
+   "name": "cargo",
+   "command": "cargo test --manifest-path calc/Cargo.toml --release --locked --offline",
+   "returncode": 0,
+   "pass": 30,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 6.6,
+   "tail": null
+  },
+  {
+   "name": "pytest",
+   "command": "python -m pytest -p no:cacheprovider --junitxml=/home/user/vespasian/.cache/tmpq02e6btm/pytest.xml --deselect tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version --deselect tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files tests/phase3",
+   "returncode": 0,
+   "pass": 282,
+   "fail": 0,
+   "skipped": 0,
+   "skipped_names": [],
+   "seconds": 18.6,
+   "tail": null
+  }
+ ],
+ "left_out": [
+  "tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version",
+  "tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files"
+ ],
+ "left_until_the_manifest": [
+  "3.8 the bot is tagged yardstick v1",
+  "3.8 the frozen bot makes no use of Smogon's calculator",
+  "3.8 the bot's choices match the C3 spec computed from the verified calculator (fixture positions)"
+ ],
+ "run": {
+  "run_seed": 5276706218517098581,
+  "seconds": 248.0
+ }
+}

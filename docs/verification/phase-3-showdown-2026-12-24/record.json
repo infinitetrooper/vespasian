@@ -1,0 +1,315 @@
+{
+ "format": "vespasian-focused-recheck/2",
+ "name": "phase-3-showdown-2026-12-24",
+ "directory": "docs/verification/phase-3-showdown-2026-12-24",
+ "basis": "the same build on another Showdown commit, user decision 2026-12-26",
+ "previous_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "reviewed": {
+  "commit": "6977f452aba1ae33ec6285395234f96ea61dc64f",
+  "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+ },
+ "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "created": "2026-12-26T11:54:46+00:00",
+ "ledger_sha256": "8723e520a3286a73c2fa823935867efc4426875c46f05ce00e1c8aa1031502a9",
+ "checks": {
+  "showdown-games": {
+   "title": "The same games on both Showdown commits: 2,000 games, every event, request and HP equal; 20,000 teams, the same verdict",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 2734029464,
+     "started": "2026-12-26T10:23:22+00:00",
+     "finished": "2026-12-26T10:24:51+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/showdown-games-1.json",
+      "sha256": "3f98f4133efd6869d00c842e8547c9a0a7f1183fdc99e82c93f84f4f71484ad5"
+     }
+    }
+   ]
+  },
+  "showdown-control": {
+   "title": "The same comparison catches one changed move (Earthquake with 5 more power)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1279807034,
+     "started": "2026-12-26T10:24:51+00:00",
+     "finished": "2026-12-26T10:25:03+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/showdown-control-1.json",
+      "sha256": "31522e7d42564712c78a5ccc1806d5026c5e7448bd6eaff2fd2948eac7ad4600"
+     }
+    }
+   ]
+  },
+  "oldnew-games": {
+   "title": "State input, facts and narrowing on both Showdown commits after every action: 2,000 games, all equal",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 722169226,
+     "started": "2026-12-26T10:25:03+00:00",
+     "finished": "2026-12-26T10:29:03+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/oldnew-games-1.json",
+      "sha256": "d3aaac35d8c28c1de44b1853c3827b72b1feb822e59d11bab41290c5196cddd1"
+     }
+    }
+   ]
+  },
+  "oldnew-diff": {
+   "title": "The calculator against the new Showdown on generated situations: 40,000 damage, 20,000 speed, all equal",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 3109009907,
+     "started": "2026-12-26T10:29:03+00:00",
+     "finished": "2026-12-26T10:42:41+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/oldnew-diff-1.json",
+      "sha256": "de797c8268acd4599eb7d38c8643a944ae841b0360e4b16ad14c792f16bc9ed1"
+     }
+    }
+   ]
+  },
+  "electroshot": {
+   "title": "Electro Shot in rain against real Showdown games: 5,000 same-action hits, none outside the calculator's values",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 4230851812,
+     "started": "2026-12-26T10:42:41+00:00",
+     "finished": "2026-12-26T10:43:50+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/electroshot-1.json",
+      "sha256": "14ef0ad7ce89d68e90b5f3d0c8616e1961006b20f5f39419a4014f329452505b"
+     }
+    }
+   ]
+  },
+  "electroshot-control": {
+   "title": "The same check catches the old error (planted error 824)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1769326599,
+     "started": "2026-12-26T10:43:50+00:00",
+     "finished": "2026-12-26T10:43:57+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/electroshot-control-1.json",
+      "sha256": "df0a2458ef80ba0f1bc1e3185f7434adf97deeba68181ebd01252ea3435dd934"
+     }
+    }
+   ]
+  },
+  "charged-legal": {
+   "title": "Electrified Fly, Dig and Phantom Force under Electric Terrain, legal teams: 5,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 3955972553,
+     "started": "2026-12-26T10:43:57+00:00",
+     "finished": "2026-12-26T10:49:31+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/charged-legal-1.json",
+      "sha256": "ce0822f393a790a34c23d95fb2a776f3698f620b7c23d5f3615bbb8d6d2fc4d9"
+     }
+    }
+   ]
+  },
+  "charged-legal-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 1640653694,
+     "started": "2026-12-26T10:49:31+00:00",
+     "finished": "2026-12-26T10:49:54+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/charged-legal-control-1.json",
+      "sha256": "6f9893b9d5901fa1f8baa88bdfa8d1d42f0a213a921a0f6192f3ca98780ccfb1"
+     }
+    }
+   ]
+  },
+  "charged-given": {
+   "title": "Electrified Dive and Bounce under Electric Terrain, No Guard given to the user: 2,000 hits, at least 300 for each move",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 3993773004,
+     "started": "2026-12-26T10:49:54+00:00",
+     "finished": "2026-12-26T10:52:22+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/charged-given-1.json",
+      "sha256": "e5227c1a522bbd2ecedcd062472c9f3afea8585541ab39fe2e44f70a0b1e5e81"
+     }
+    }
+   ]
+  },
+  "charged-given-control": {
+   "title": "The same check catches the old error (planted error 829)",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 4076162252,
+     "started": "2026-12-26T10:52:22+00:00",
+     "finished": "2026-12-26T10:52:45+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/charged-given-control-1.json",
+      "sha256": "c3d48fa48b93f2a70acd0410831069fee22ab08db0f6849ba31d30ab704cb18d"
+     }
+    }
+   ]
+  },
+  "calc-fast-tests": {
+   "title": "The calculator's fast tests (engine/test/calc_*.test.js but 3.8's, cargo test, tests/phase3) Left out, by name: the two tests of where this machine's Rust came from",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-26T10:52:45+00:00",
+     "finished": "2026-12-26T10:57:13+00:00",
+     "classifications": [
+      {
+       "class": "invalid_test",
+       "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's own Rust installer named in cargo's build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
+       "reviewer": "the Claude thread that built this update; no independent reviewer",
+       "test_fault": "test_hygiene.py checks 3.20b and 3.20d hold only on the user's Mac",
+       "at": "2026-12-26T10:58:38+00:00"
+      }
+     ],
+     "wrong_values": false,
+     "status": "fail",
+     "reason": "it left out no tests, the approval names ['tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version', 'tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files']",
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-1.json",
+      "sha256": "de0f1006969ff7482b2ebb5a32aedae3338e96522098c48127c33e9946876235"
+     }
+    },
+    {
+     "n": 2,
+     "seed": null,
+     "started": "2026-12-26T10:58:39+00:00",
+     "finished": "2026-12-26T11:02:47+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-2.json",
+      "sha256": "04d63b1d05f20da8d12d825f523bae4c220004f40320d29e73c17c30b5cb5ebd"
+     }
+    }
+   ]
+  },
+  "3.1c": {
+   "title": "Every 'not affecting' row has its reason, confirmed by an independent reviewer",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": null,
+     "started": "2026-12-26T10:57:13+00:00",
+     "finished": "2026-12-26T10:57:14+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/3.1c-1.json",
+      "sha256": "a7f9375c8300384955bbcca6780ac248e76e2daa6d46b6e7631591e09be745ba"
+     }
+    }
+   ]
+  },
+  "4.20": {
+   "title": "Narrowing holds on the real generator: the formal check, 2,000 games",
+   "status": "pass",
+   "reason": null,
+   "attempts": [
+    {
+     "n": 1,
+     "seed": 7040783930631303326,
+     "started": "2026-12-26T11:13:37+00:00",
+     "finished": "2026-12-26T11:13:37+00:00",
+     "classifications": [],
+     "wrong_values": false,
+     "status": "pass",
+     "reason": null,
+     "evidence": {
+      "path": "docs/verification/phase-3-showdown-2026-12-24/4.20-1.json",
+      "sha256": "d4fe9a38f08ca96199fcf407a19718b4a1ff30c9f20a05f8affee0b354ef0c90"
+     }
+    }
+   ]
+  }
+ },
+ "notes": [
+  "Phase 3's random situation generator never puts a user between a move's two turns: the second turns of Electro Shot, Fly, Dig, Dive, Bounce and Phantom Force are covered by the named tests (engine/test/calc_electroshot.test.js, calc_charged.test.js), the scenarios (calc/scenarios/weather, terrain: *_second_turn) and this re-check's games, not by the generator.",
+  "The calculator is the same build before and after. What is checked is that the new Showdown still gives its answers."
+ ]
+}

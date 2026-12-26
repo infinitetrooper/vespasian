@@ -25,9 +25,10 @@
 // Every random draw comes from `seed` (the generator's own PRNG and one sfc32 stream for the spreads), so a
 // source with the same seed gives the same teams.
 
-const {Teams, Dex, TeamValidator} = require('pokemon-showdown');
+const {Dex, TeamValidator} = require('pokemon-showdown');
 const {FORMAT_ID} = require('../config');
-const {validateTeam, seedString, GENERATOR_FORMAT} = require('../teams');
+const {validateTeam, seedString} = require('../teams');
+const {randomDoubles} = require('../teamgen/showdown_sets');
 const {loadTable, parseSpread} = require('../spreads');
 const {Rng} = require('../rng');
 
@@ -138,7 +139,7 @@ class Teams3 {
 		if (seed === undefined || seed === null) throw new Error('Teams3 needs a seed');
 		const n = typeof seed === 'number' ? seed >>> 0 : null;
 		this.seed = typeof seed === 'string' ? seed : seedString(n);
-		this.generator = Teams.getGenerator(GENERATOR_FORMAT, this.seed);
+		this.generator = randomDoubles(this.seed);
 		this.generator.randomDoublesSets = poolSets(this.generator.randomDoublesSets);
 		// The spread stream is seeded from the same seed, separately from the generator's PRNG.
 		const s = n !== null ? n : [...this.seed].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);

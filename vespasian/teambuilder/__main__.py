@@ -324,8 +324,9 @@ def run_pack(a) -> int:
              **{k: getattr(a, k) for k in PACK_SIZES if getattr(a, k) is not None}}
     seed = a.seed if a.seed is not None else builder.get("seed", 1)
     with tempfile.TemporaryDirectory() as d:
-        now = un.load(un.build(Path(d) / "universe.json")).sha256
-    if universe.sha256 != now:
+        today = un.load(un.build(Path(d) / "universe.json"))
+        now = today.sha256
+    if universe.sha256 != now and not un.same_list(universe, today):
         raise ValueError(f"{file} is not today's legal list ({now}): made-up, or from another Showdown")
     with NodePool() as pool:
         made = pk.build(a.run, universe, pool.validate, **sizes, seed=seed, name=Path(a.out).resolve().name, test=a.test)

@@ -2,6 +2,7 @@
 
     build(out) -> Path                      runs engine/src/teambuilder/legality.js, which writes universe.json
     load(path, judge_pool="default", counted=False) -> Universe
+    same_list(a, b) -> bool                 whether two are one legal list, made on Showdown commits with the same rules
     Universe(data, judge_pool="default", counted=False)
         .species   {id: {id, name, base, abilities, moves, stones, in_default_judge_pool, ...}}
         .items     non-stone items; .natures; .sp_total, .sp_max; .sha256
@@ -22,6 +23,8 @@ import json
 import random
 import subprocess
 from pathlib import Path
+
+from vespasian.config import same_rules
 
 ROOT = Path(__file__).resolve().parents[2]
 LEGALITY = ROOT / "engine" / "src" / "teambuilder" / "legality.js"
@@ -66,6 +69,12 @@ def build(out) -> Path:
 
 def load(path, judge_pool: str = "default", counted: bool = False) -> Universe:
     return Universe(json.loads(Path(path).read_text()), judge_pool, counted)
+
+
+def same_list(a: Universe, b: Universe) -> bool:
+    if not all(same_rules(u.data["showdown_commit"]) for u in (a, b)):
+        return False
+    return {**a.data, "showdown_commit": None} == {**b.data, "showdown_commit": None}
 
 
 class Universe:

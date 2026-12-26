@@ -9,12 +9,13 @@ const path = require('path');
 const {Dex, TeamValidator, FORMAT, mon, validated} = require('./helpers/showdown');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PINNED = '24c80eefdadc02bbcac1d3a3e69c9f89dad244f7';
-const REGMC = 'gen9championsvgc2026regmc';
+const PINNED = '54ec6f0868122a11932f820f89494ad6acb0f733';
+const REGMC = 'gen9championsvgc2026regmc'; // removed from Showdown; its bans are kept in config.js
+const {REGMC_SPEC} = require('../src/config');
 
 /** Independent derivation (test oracle): items banned by M-C's rule table and not by M-D's. */
 function oracleRegmdOnlyItems() {
-	const mc = Dex.formats.getRuleTable(Dex.formats.get(REGMC));
+	const mc = Dex.formats.getRuleTable(Dex.formats.get(REGMC_SPEC));
 	const md = Dex.formats.getRuleTable(Dex.formats.get(FORMAT));
 	const dex = Dex.forFormat(Dex.formats.get(FORMAT));
 	const out = [];
@@ -79,7 +80,7 @@ test('1.1d: a fixture team holding an M-D-only item is rejected by M-C, accepted
 		mon('Kingambit', {item: 'Lum Berry', ability: 'Defiant', moves: ['Protect', 'Kowtow Cleave', 'Sucker Punch', 'Iron Head']}),
 		mon('Whimsicott', {item: 'Mental Herb', ability: 'Prankster', moves: ['Protect', 'Tailwind', 'Moonblast', 'Helping Hand']}),
 	];
-	const mcProblems = TeamValidator.get(REGMC).validateTeam(JSON.parse(JSON.stringify(team)));
+	const mcProblems = TeamValidator.get(REGMC_SPEC).validateTeam(JSON.parse(JSON.stringify(team)));
 	assert.ok(mcProblems && mcProblems.length > 0, `Reg M-C validator must reject ${item}`);
 	const mdTeam = validated(team, FORMAT); // throws if the run's validator rejects it
 

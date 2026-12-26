@@ -3,9 +3,10 @@
 // answers must be the same. Strings by ===, everything else by util.isDeepStrictEqual (NaN, -0 and typed-array kinds
 // count); two calls that throw must throw the same message. There is no allowance for any known difference.
 //
-//   install({oldAddon, plant = null}) -> state   before anything loads the calculator (engine/src/calc/binding.js takes
+//   install({oldAddon, plant = null, sameBuild = false}) -> state   before anything loads the calculator (engine/src/calc/binding.js takes
 //       the add-on from Node's module cache and calls it by name, so it calls the wrapped functions)
 //       plant: the planted-errors add-on with that error on (0: none) is compared instead of the production one
+//       sameBuild: a Showdown update keeps the calculator, so both must be one build; what counts then is `showdown`
 //   state: {newBuild, oldBuild, compared, mismatches, bothThrew, per: {fn: {calls, mismatches, threw}}, onlyNew,
 //       notCompared, examples, reached: {species, abilities, items, moves}}
 //   reached: what stood in a compared call as the attacker, the target or the move asked for (damage, hiddenPair,
@@ -20,11 +21,12 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const NOT_COMPARED = Object.keys(require('./speed_marks.json').notComparedAllowed);
 const PAIR_CALLS = new Set(['damage', 'hiddenPair', 'narrowHit', 'factPair']);
 
-function install({oldAddon, plant = null}) {
+function install({oldAddon, plant = null, sameBuild = false}) {
 	const binding = path.join(ROOT, 'calc/target/release/', plant === null ? 'vespasian_calc.node' : 'vespasian_calc_planted.node');
 	const neu = require(binding);
 	const old = require(path.resolve(oldAddon));
-	if (neu === old || neu.buildHash() === old.buildHash()) throw new Error('speed_shadow: the two add-ons are the same build');
+	if (neu === old) throw new Error('speed_shadow: the two add-ons are the same file');
+	if ((neu.buildHash() === old.buildHash()) !== sameBuild) throw new Error(`speed_shadow: the two add-ons are ${sameBuild ? 'not ' : ''}the same build`);
 	if (neu.layout() !== old.layout()) throw new Error('speed_shadow: the two add-ons read different input layouts');
 	if (plant !== null) neu.setPlant(plant);
 	const {DICT} = require('../calc/pack');

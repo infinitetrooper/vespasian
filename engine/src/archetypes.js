@@ -7,7 +7,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const {Dex, TeamValidator, toID} = require('pokemon-showdown');
-const {FORMAT_ID, SHOWDOWN_COMMIT} = require('./config');
+const {FORMAT_ID, sameRules} = require('./config');
 const {validateTeam} = require('./teams');
 
 const DATA = path.join(__dirname, '..', '..', 'data');
@@ -47,7 +47,7 @@ function sortKeys(v) {
 function checkObject(f) {
 	const problems = [];
 	if (f.format !== FORMAT_ID) problems.push(`format is ${f.format}, expected ${FORMAT_ID}`);
-	if (f.showdown_commit !== SHOWDOWN_COMMIT) problems.push('showdown_commit differs from config');
+	if (!sameRules(f.showdown_commit)) problems.push('showdown_commit is of a Showdown with other rules');
 	if (!Array.isArray(f.teams) || f.teams.length !== 100) problems.push(`needs exactly 100 teams, has ${f.teams && f.teams.length}`);
 	const pool = new Set(poolNames());
 	const v = TeamValidator.get(FORMAT_ID);
