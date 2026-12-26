@@ -18,9 +18,15 @@
 //                            object other than the game's own and every (de)serialisation, between `before` and now
 //                            (for one game started after `before`: its own battle is the 1 subtracted)
 
+//   watch(battle); ownSince(battle, before) -> {steps, copies, la: {battles, steps}}
+//                            for a game in which a look-ahead runs (docs/think-ahead-plan.md 4.7, check 5.12f): steps and
+//                            copies of the watched battle alone (copies: its own toJSON calls, and every fromJSON call,
+//                            whoever made it); la: the other battles constructed and the steps taken by them
+
 const {Battle} = require('pokemon-showdown/dist/sim/battle');
 
 const counts = {steps: 0, constructed: 0, fromJSON: 0, toJSON: 0};
+const watched = new WeakMap(); // battle -> {steps, toJSON}
 let installed = false;
 
 function install() {
@@ -30,6 +36,7 @@ function install() {
 	const commit = P.commitChoices;
 	P.commitChoices = function (...args) {
 		counts.steps++;
+		if (watched.has(this)) watched.get(this).steps++;
 		return commit.apply(this, args);
 	};
 	const add = P.add;
@@ -40,6 +47,7 @@ function install() {
 	const toJSON = P.toJSON;
 	P.toJSON = function (...args) {
 		counts.toJSON++;
+		if (watched.has(this)) watched.get(this).toJSON++;
 		return toJSON.apply(this, args);
 	};
 	const fromJSON = Battle.fromJSON;
@@ -63,4 +71,15 @@ function since(before) {
 	};
 }
 
-module.exports = {install, snapshot, since, counts};
+function watch(battle) {
+	watched.set(battle, {steps: 0, toJSON: 0});
+}
+
+function ownSince(battle, before) {
+	const own = watched.get(battle);
+	const all = since(before);
+	return {steps: own.steps, copies: own.toJSON + (counts.fromJSON - before.fromJSON),
+		la: {battles: all.constructed - 1, steps: all.steps - own.steps}};
+}
+
+module.exports = {install, snapshot, since, watch, ownSince, counts};

@@ -282,6 +282,16 @@ test('a rampage ends with its confusion, or when it is stopped', () => {
 		[['move outrage, move growth', g], ['default', g], ['default', g]], [/lockedmove/], {seeds: 20, at: ({side, input}) => side === 'p1' && input});
 });
 
+test('a Choice item got in a Trick locks nothing in until the next move, for its user and its target', () => {
+	const g = 'move growth, move growth', locks = [];
+	const at = ({side, input}) => { if (side === 'p1') locks.push(['p1', 'p2'].map(s => (input.sides[s].mons[0].volatiles.find(v => v.id === 'choicelock') || {move: ''}).move)); };
+	same([mon('Gardevoir', 'Synchronize', ['Trick', 'Growth'], 'Choice Scarf'), IDLE],
+		[mon('Kangaskhan', 'Scrappy', ['Growth', 'Protect'], 'Choice Band'), IDLE2],
+		[[g, g], ['switch 3, move growth', g], ['switch 3, move growth', g], ['move trick 1, move growth', g], [g, g]],
+		[/-item\|p1a: Gardevoir\|Choice Band\|\[from\] move: Trick/], {at});
+	assert.deepEqual(locks.slice(-2), [['', 'growth'], ['growth', 'growth']]);
+});
+
 test('Destiny Bond lasts until its user moves again', () => {
 	const g = 'move growth, move growth';
 	same([mon('Mabosstiff', 'Intimidate', ['Destiny Bond', 'Growth']), IDLE], [mon('Kingambit', 'Pressure', ['Growth', 'Taunt']), IDLE2],
@@ -576,4 +586,29 @@ test('Ally Switch: the bot\'s chosen moves go with their Pokemon, so the order o
 	assert.ok(log.some(l => l.startsWith('|swap|p1a')));
 	// the Incineroar's Growth, then the Kingambit's Iron Head, which is now in the other slot
 	assert.ok(seen.some(x => x[1] === 'p2a' && x[2] === 'p1b') || seen.some(x => x[1] === 'p2a' && x[2] === 'p1a'), JSON.stringify(seen));
+});
+
+// ------------------------------------------------------------------------------------------------ think ahead's finds
+test('Commander: the Dondozo is marked while its Tatsugiri is inside, and the Tatsugiri comes out when the Dondozo faints', () => {
+	const inside = [], fish = [mon('Dondozo', 'Unaware', ['Growth', 'Protect', 'Rest', 'Surf'].map(m => (m === 'Growth' ? 'Curse' : m))),
+		mon('Tatsugiri', 'Commander', ['Protect', 'Surf', 'Taunt', 'Rest'])];
+	const at = ({side, input}) => { if (side === 'p1') inside.push(input.sides.p1.mons.slice(0, 2).map(m => [m.fainted, ...m.volatiles.map(v => v.id)])); };
+	const hit = 'move closecombat 1, move closecombat 1';
+	same(fish, [mon('Lucario', 'Inner Focus', ['Close Combat', 'Protect'], '', {atk: 32}), mon('Sneasler', 'Unburden', ['Close Combat', 'Protect'], '', {atk: 32})],
+		[['move rest, pass', hit], ['default', hit], ['default', hit], ['default', null]],
+		[/\|-activate\|p1b: Tatsugiri\|ability: Commander/, /\|faint\|p1a: Dondozo/], {at, seeds: 200});
+	assert.ok(inside.some(([a, b]) => a.includes('commanded') && b.includes('commanding')), JSON.stringify(inside));
+	assert.ok(inside.some(([a, b]) => a[0] === true && b.length === 1), JSON.stringify(inside));
+	// the Dondozo's switch was chosen before its Tatsugiri went inside: both are free again
+	const free = [], growth = 'move growth, move growth';
+	same([IDLE, ...fish], [mon('Kingambit', 'Defiant', ['Growth']), IDLE2], [['switch 3, switch 4', growth], ['default', growth]], [/ability: Commander/],
+		{at: ({side, input, turn}) => { if (side === 'p1' && turn === 2) free.push(...input.sides.p1.mons.slice(1, 3).map(m => m.volatiles.length)); }});
+	assert.deepEqual(free, [0, 0]);
+});
+
+test('Perish Song: the fall after the end of the turn is known to a player who is asked nothing before the next turn', () => {
+	const growth = 'move growth, move growth';
+	same([mon('Politoed', 'Damp', ['Perish Song', 'Growth', 'Protect'].map(m => (m === 'Growth' ? 'Surf' : m))), IDLE], [mon('Kingambit', 'Defiant', ['Growth']), IDLE2],
+		[['move perishsong, move growth', growth], ['switch 3, switch 4', growth], [growth, growth], [growth, growth], [null, 'switch 3, switch 4'], ['default', 'default']],
+		[/perish0/, /\|upkeep\n(?:\|\n)?\|faint\|p2/]);
 });

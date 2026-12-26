@@ -171,8 +171,18 @@ def check_team(path) -> None:
             raise Refused(f"the team in {path} is not legal in {fmt}:\n  - " + "\n  - ".join(rep["problems"]))
 
 
+def _model_block(meta: dict) -> dict | None:
+    """The "look_ahead" block of the settings the model was trained with: from its file, else from its run folder."""
+    from vespasian.league import export
+
+    if "look_ahead" in meta or meta.get("source") == "file" or not meta.get("file"):
+        return meta.get("look_ahead")
+    return (export.run_settings(meta["file"]) or {}).get("look_ahead")
+
+
 def load_model(model, model_file, league, seed, name=None) -> tuple:
-    """(model, label, the first 12 digits of its weights' hash). The label is written with every game."""
+    """(model, label, the first 12 digits of its weights' hash). The label is written with every game. model.look_ahead: its
+    own look-ahead settings, or None."""
     from vespasian.league import model_api, names, sources, versions
     from vespasian.ops import pin
 
@@ -191,7 +201,17 @@ def load_model(model, model_file, league, seed, name=None) -> tuple:
                          "versions with that code. This folder's code reads other model inputs, so it cannot play this "
                          "version. Nothing was connected.")
         raise Refused(text) from None
+    mdl.look_ahead = _model_block(meta)
     return mdl, f"{name + ' ' if name else ''}{names.of_meta(meta)}", model_api.weights_sha256(mdl)[:12]
+
+
+def named(label: str, sha: str, look_ahead: dict | None) -> tuple:
+    """(label, hash) as they are written with a game. A model that looks ahead is reported apart from the same model without:
+    results.py takes games with one hash for one model's."""
+    if not look_ahead:
+        return label, sha
+    n = look_ahead["depth"]
+    return f"{label} + {n} turn{'s' if n > 1 else ''}", f"{sha}+la{n}"
 
 
 class Lock:
@@ -440,10 +460,11 @@ def _events(proc, log, redact=str) -> queue.Queue:
 class _Session:
     """The connections of one `start`: the guard, then one client process, each time."""
 
-    def __init__(self, config, password, args, expected, max_games, stop, logfile, log, brain=None, follow=None):
+    def __init__(self, config, password, args, expected, max_games, stop, logfile, log, brain=None, follow=None, look_ahead=None):
         self.config, self.password, self.args, self.expected = config, password, args, expected
         self.left, self.stop, self.logfile, self.log = max_games, stop, logfile, log
         self.redact = redactor(password)
+        self.look_ahead = look_ahead
         self.brain, self.follow, self.next = brain, follow, None       # next: the version to play once no game is open
 
     def attempt(self) -> tuple[int, float]:
@@ -454,6 +475,7 @@ class _Session:
                 return code, up
             model, label, sha = self.next
             self.brain.use(model)
+            label, sha = named(label, sha, self.look_ahead)
             for flag, value in (("--model-label", label), ("--model-sha", sha)):
                 self.args[self.args.index(flag) + 1] = value
             self.next = None
@@ -560,7 +582,8 @@ class _Session:
 
 def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, quiet_s=None, log=print, follow=None) -> int:
+        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print, follow=None) -> int:
+    label, sha = named(label, sha, look_ahead)
     from showdown_live import brain as brain_mod
 
     _refuse_unapproved(config.server, config.login_server)
@@ -574,7 +597,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
         handlers[signal.SIGHUP] = stop.hangup
     before = {s: signal.signal(s, h) for s, h in handlers.items()}
     try:
-        player = brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance, seed=seed)
+        player = brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance, seed=seed,
+                                 look_ahead=look_ahead)
         brain = brain_mod.serve(player, HOST, 0)
         try:
             args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
@@ -588,10 +612,12 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
                 args += ["--quiet-ms", str(round(1000 * quiet_s))]
             what = f"rated {fmt} + challenges" if rated else "challenges only"
             log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
+            if look_ahead:
+                log("looking ahead: " + ", ".join(f"{k}={v}" for k, v in look_ahead.items()))
             if follow:
                 log("It goes on with a newer version by itself when one is promoted, between games.")
             with open(games / "bot.log", "a") as logfile:
-                s = _Session(config, password, args, expected, max_games, stop, logfile, log, player, follow)
+                s = _Session(config, password, args, expected, max_games, stop, logfile, log, player, follow, look_ahead)
                 return keep_connected(s.attempt, stop, steps=steps, log=log)
         finally:
             brain.close()

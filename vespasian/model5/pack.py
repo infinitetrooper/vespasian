@@ -4,21 +4,24 @@ A record is one trajectory of the learner's decisions in one game. It keeps each
 worker sent it (the learner decodes it with the same vespasian.rsenc.wire.decode the actor used, so it trains on the
 very arrays the model acted on), the opponent-prediction arrays [C9] with only their used rows, and the numbers.
 
-    pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) -> bytes
+    pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None) -> bytes
         blocks: bytes per step; ns: legal counts; opp: per step vespasian.model5.opp.opp_arrays (unpadded) or None
         (no label); the rest one number per step. Refuses (PackError) mismatched lengths, an action outside
         0 .. n - 1, a label without opponent arrays, opponent arrays without a label, a label outside 0 .. o_n - 1,
-        and opponent arrays whose shapes are not opp_arrays'.
+        and opponent arrays whose shapes are not opp_arrays'. la: look-ahead targets, per step None or (option indices,
+        probabilities); also refused: an index outside 0 .. n - 1 or named twice, probabilities that are not ones.
     unpack5(payload) -> [(arrays, opp, action, logp, value, adv, ret, opp_label, entropy), ...]
         arrays = wire.decode(block) with .n and .kind ("preview" | "turn"); opp = the dict as packed (or
         vespasian.model5.opp.no_label() where None was packed); numbers at float32 precision. Refuses (PackError) a
-        record of another layout.RING_VERSION or a malformed one.
+        record of another layout.RING_VERSION or a malformed one. A record with targets gives a tenth item, the step's
+        target or None.
     unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder)
     bytes_per_decision(payload, steps) -> float
 
 Payload: pickle protocol 5 of (head, steps, nums) with head {"version": RING_VERSION, "steps": m}; steps[i] =
 (block, n, opp_rows or None) where opp_rows = (o_n, kind, na, nb, sopt_cat u16 [na + nb, 9], sopt_num f32
-[na + nb, 1], rows u16 [o_n, 2 | 4]); nums = {name: numpy array}.
+[na + nb, 1], rows u16 [o_n, 2 | 4]); nums = {name: numpy array}, and with at least one target "la": {step: (int16[K],
+f32[K])}.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ import pickle
 
 import numpy as np
 
-from vespasian.model5.layout import OPP_TENSORS, RING_VERSION
+from vespasian.model5.layout import LA_WIDTH, OPP_TENSORS, RING_VERSION
 
 _NUMS = (("action", np.int64), ("logp", np.float32), ("value", np.float32), ("adv", np.float32),
          ("ret", np.float32), ("opp_label", np.int64), ("entropy", np.float32))
@@ -109,13 +112,24 @@ def payload(steps: list, nums: dict) -> bytes:
     return pickle.dumps(({"version": RING_VERSION, "steps": len(steps)}, steps, nums), protocol=5)
 
 
-def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) -> bytes:
+def _target(t, n: int, i: int):
+    idx, p = np.asarray(t[0], np.int64), np.asarray(t[1], np.float32)
+    if idx.ndim != 1 or idx.shape != p.shape or not 2 <= len(idx) <= LA_WIDTH:
+        raise PackError(f"step {i}: a target of {idx.shape} options and {p.shape} probabilities")
+    if idx.min() < 0 or idx.max() >= n or len(set(idx.tolist())) != len(idx):
+        raise PackError(f"step {i}: a target for options {idx.tolist()} of {n}")
+    if not (p >= 0).all() or not abs(float(p.sum()) - 1) < 1e-4:         # a NaN fails both
+        raise PackError(f"step {i}: a target whose probabilities are {p.tolist()}")
+    return idx.astype("<i2"), p.astype("<f4")
+
+
+def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la=None) -> bytes:
     cols = {"action": action, "logp": logp, "value": value, "adv": adv, "ret": ret, "opp_label": opp_label,
             "entropy": entropy}
     m = len(blocks)
     if m == 0:
         raise PackError("an empty trajectory")
-    for name, v in (("ns", ns), ("opp", opp), *cols.items()):
+    for name, v in (("ns", ns), ("opp", opp), *cols.items(), *(() if la is None else (("la", la),))):
         if len(v) != m:
             raise PackError(f"{name} has {len(v)} entries for {m} steps")
     nums = numbers(cols, m)
@@ -135,6 +149,9 @@ def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy) ->
             steps.append((bytes(b), n, None))
         else:
             steps.append((bytes(b), n, _compact(opp[i], lab, i)))
+    targets = {i: _target(t, int(ns[i]), i) for i, t in enumerate(la or ()) if t is not None}
+    if targets:
+        nums["la"] = targets
     return payload(steps, nums)
 
 
@@ -163,7 +180,7 @@ def unpack5(payload) -> list:
         a.kind = "preview" if a["preview_mask"].any() else "turn"
         out.append((a, o, int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
                     float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]),
-                    float(nums["entropy"][i])))
+                    float(nums["entropy"][i]), *((nums["la"].get(i),) if "la" in nums else ())))
     return out
 
 

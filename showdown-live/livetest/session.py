@@ -5,9 +5,9 @@
         .host .port .pid .runtime .url .settings() .stop()
     LoginStub()        a login server on 127.0.0.1 with a key made for this run; .url .key_id .key_file .close()
     LocalSession(runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None, calc_mode="production",
-                 chat=True, mode="trimmed", standin=False, model_file=None)
+                 chat=True, mode="trimmed", standin=False, model_file=None, look_ahead=None)
         the server, the brain (in this process, on the CPU) and the bot "Vespasian", which accepts every challenge;
-        model_file: a model file to play instead of model and league
+        model_file: a model file to play instead of model and league; look_ahead: as `start --look-ahead`
         .start(timeout=60) -> info
         .info .games_dir .server_log(room) .pids() .bot_online() .stop() -> {"left": [pid, ...]}
     make_home(folder, name, password="local-test-password", team=None) -> folder      a home folder for `start`: .env
@@ -202,10 +202,11 @@ class _UniformBrain:
 class LocalSession:
     def __init__(self, runtime, *, model="latest", seed=0, league=None, team=None, games_dir=None,
                  calc_mode="production", chat=True, mode="trimmed", standin=False, record_inputs=False,
-                 model_file=None):
+                 model_file=None, look_ahead=None):
         self.runtime = Path(runtime).resolve()
         self.model_spec, self.seed, self.league, self.team = model, int(seed), league, team
         self.model_file = model_file
+        self.look_ahead = look_ahead
         self.games_dir = Path(games_dir).resolve() if games_dir else self.runtime / "games"
         self.calc_mode, self.chat, self.mode = calc_mode, bool(chat), mode
         self.record_inputs = bool(record_inputs)   # development / verify: each decision's full inputs, for 8.4a
@@ -241,7 +242,13 @@ class LocalSession:
             model, meta = (sources.from_file(self.model_file) if self.model_file
                            else sources.load(self.model_spec, self.league, self.seed))
             meta = dict(meta, device=next(model.parameters()).device.type)   # the model runs in this process, on the CPU
-            the_brain = brain_mod.Brain(model, mode=self.mode, games_dir=self.games_dir, chat=self.chat, seed=self.seed)
+            look = None
+            if self.look_ahead:
+                from showdown_live import look_ahead
+
+                look = look_ahead.settings(self.look_ahead, None, model)
+            self.brain = the_brain = brain_mod.Brain(model, mode=self.mode, games_dir=self.games_dir, chat=self.chat,
+                                                     seed=self.seed, look_ahead=look)
         self.brain_server = brain_mod.serve(the_brain, HOST, 0)
         self.server = start_server(self.runtime, timeout=max(30.0, timeout))
         bot_args = [NODE, str(MAIN_JS), "--url",

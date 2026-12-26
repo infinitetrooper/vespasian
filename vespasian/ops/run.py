@@ -239,7 +239,8 @@ def trainer_options(cfg: dict) -> dict:
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
     and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
-    ("learner_options"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
+    ("learner_options"); and look-ahead in training, when the model settings' look_ahead.train has a depth and a share above 0
+    ("look_ahead"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
     what they were."""
     from vespasian.ops import runcfg
 
@@ -258,6 +259,11 @@ def trainer_options(cfg: dict) -> dict:
     if cfg.get("settings"):
         out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
         out["profile"] = dict(cfg["settings"]["profile"])
+    if (block := (cfg.get("settings") or {}).get("look_ahead")) is not None:
+        from vespasian.lookahead import settings as look_ahead
+
+        if (train := look_ahead.train(block)) is not None:
+            out["look_ahead"] = train
     return out
 
 

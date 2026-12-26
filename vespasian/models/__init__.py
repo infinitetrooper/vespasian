@@ -20,6 +20,7 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
     settings_sha256(settings) -> hex       over the canonical JSON of the content, so layout and key order do not matter
     dumps(settings) -> str                 the form the committed files have
 
+The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
 from __future__ import annotations
@@ -150,6 +151,12 @@ def _teams(v, key):
     TEAMS[v["source"]](v, key)
 
 
+def _look_ahead(v, key):
+    from vespasian.lookahead import settings as look_ahead
+
+    look_ahead.check(v, key)
+
+
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 
@@ -190,12 +197,12 @@ SPEC = _object({
                          "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
         {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
          **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
-}, {"start_from_sha256": _or_null(SHA256)})
+}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None}
+             "start_from": None, "gate.slice_floor": None, "look_ahead": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
 # (or refuses another value), so another value would only look as if it did something.
@@ -490,6 +497,10 @@ def _run_block(settings: dict) -> dict:
            "slice_floor": settings["gate"]["slice_floor"]}
     if settings["start_from"] is not None:
         out["start_from_sha256"] = settings.get("start_from_sha256")
+    if "look_ahead" in settings:
+        from vespasian.lookahead.settings import filled
+
+        out["look_ahead"] = filled(settings["look_ahead"])
     return copy.deepcopy(out)
 
 
@@ -501,7 +512,7 @@ def check_run_block(cfg: dict) -> None:
                                  "sets": _or_null(PATH), "sets_sha256": _or_null(SHA256),
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
-            {"start_from_sha256": _or_null(SHA256)})(b, "settings")
+            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
         _fail("settings.profile.closed", f"is {b['profile']['closed']!r}, but settings.sheets.closed_facts is "
                                          f"{b['sheets']['closed_facts']!r}")

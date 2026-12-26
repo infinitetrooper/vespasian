@@ -74,12 +74,13 @@ function build(table = odds.loadTable()) {
 const attached = new WeakMap();
 let built = null;
 function attach(calc, table = odds.loadTable()) {
-	odds.attach(calc, table);
+	const held = table.shared || table, id = odds.identity(held);
+	odds.attach(calc, held);
 	const key = odds.holder(calc);
-	if (attached.get(key) === table) return calc;
-	if (!built || built.table !== table) built = {table, data: build(table)};
+	if (attached.get(key) === id) return calc;
+	if (!built || built.id !== id) built = {id, data: build(held)};
 	calc.loadFactData(built.data.json, built.data.names, built.data.offsets, built.data.weights);
-	attached.set(key, table);
+	attached.set(key, id);
 	return calc;
 }
 
