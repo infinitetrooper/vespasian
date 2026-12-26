@@ -82,7 +82,7 @@ def test_the_supervisor_passes_run_limits_through(tmp_path):
     from vespasian.ops import supervisor
 
     s = supervisor.build(tmp_path / "rd", run_args=["--witness", "--max-checks", "2"])
-    assert s.argv[-4:] == [str(tmp_path / "rd"), "--witness", "--save-before-gate", str(tmp_path / "copy")]
+    assert s.argv[-4:] == [str(tmp_path / "rd"), "--witness", "--max-checks", "2"]
     assert supervisor.build(tmp_path / "rd").argv[-1] == str(tmp_path / "rd")
     assert supervisor.parse_args([str(tmp_path / "rd"), "--", "--witness"]) == (str(tmp_path / "rd"), ["--witness"])
     assert supervisor.parse_args([str(tmp_path / "rd")]) == (str(tmp_path / "rd"), [])
