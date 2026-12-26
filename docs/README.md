@@ -8,6 +8,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [play.md](play.md) | Playing against it on Pokémon Showdown |
 | [goal.md](goal.md) | What the project is trying to do |
 | [architecture.md](architecture.md) | How the parts work |
+| [learn-trial.md](learn-trial.md) | The overnight trial that compares learning settings before a new training run |
 | [learn-rl/index.html](learn-rl/index.html) | An interactive course on self-play. Download it and open it in a browser. |
 | [release/model-card.md](release/model-card.md) | The draft page for the released model |
 | [release/mac-checklist.md](release/mac-checklist.md) | What to test on the training Mac before a release |
