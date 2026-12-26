@@ -46,7 +46,7 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--top", action="store_true",
                     help="play the favourite move instead of drawing from the trimmed distribution")
     st.add_argument("--look-ahead", default=None, metavar="DEPTH|KEY=VALUE,...|off",
-                    help="play a few turns of each choice out before choosing: a depth from 1 to 3, or settings such as "
+                    help="play a few turns of each choice out before choosing: one turn, or a depth from 1 to 3, or settings such as "
                          "depth=2,worlds=2,budget_ms=5000 (default: what the model's own settings say, else off)")
     st.add_argument("--seed", type=int, default=0)
     st.add_argument("--calc-mode", default="production", choices=("production", "verify"))
@@ -64,8 +64,12 @@ def parser() -> argparse.ArgumentParser:
 
 
 def parse(argv=None) -> argparse.Namespace:
-    """A version may be written like an option: `--latest`, `-latest`, `--i8`, `--v7`."""
-    argv = sys.argv[1:] if argv is None else argv
+    """A version may be written like an option: `--latest`, `-latest`, `--i8`, `--v7`; `--look-ahead` needs no value."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--look-ahead" in argv:              # alone it is one turn. It goes last, so that it may stand before a version
+        i = argv.index("--look-ahead")
+        has = re.fullmatch(r"\d+|off|.*=.*", (argv[i + 1:] or [""])[0].strip())
+        argv = [*argv[:i], *argv[i + 1 + bool(has):], f"--look-ahead={argv[i + 1] if has else 1}"]
     return parser().parse_args([re.sub(r"(?i)^--?(?=(latest|[iv]\d+)$)", "", x) for x in argv])
 
 

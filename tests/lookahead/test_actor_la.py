@@ -75,6 +75,23 @@ def test_the_actors_evaluation_games_look_ahead(model):
     assert act.c["decisions"] == answered
 
 
+def test_dropped_gpu_work_leaves_no_trace_in_a_look_ahead(monkeypatch):
+    """macOS drops passes that hold a look-ahead's rows (gpufault.py): they are computed again with the same rows."""
+    from tests.phase5.test_gpufault5 import planted
+
+    def games(bad):
+        with monkeypatch.context() as mp:
+            _, waits = planted(mp, bad)
+            act, ends, _, _ = _actor_games(model_api.build(model_api.tiny_config(), seed=9), SEED + 5,
+                                           settings.play({"play": {"depth": 1}}), train=False)
+        return act, [e["trace"] for e in ends], len(waits)
+
+    act, plain, none = games(())
+    again, dropped, waits = games((3, 9, 10, 30))
+    assert none == 0 and waits == again.retry.drops == 4
+    assert dropped == plain and again.look.c["looked"] == act.look.c["looked"] > 5 and not again.look.errors
+
+
 def test_advice_leaves_the_acting_path_and_the_ring_as_they_are(model):
     from vespasian.model5.pack import unpack5_raw
 

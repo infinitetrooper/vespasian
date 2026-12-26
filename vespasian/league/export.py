@@ -14,10 +14,10 @@ run's fingerprint), in the published format: 8 bytes, the header's length (littl
 every tensor's bytes, one after the other. __metadata__ holds "format" (FORMAT) and "meta", the stored version's
 metadata as JSON (versions.META_FIELDS and the rest, unchanged) and, when the model's settings are known, two more:
 "input_profile" (models.profile: its name, its spread odds and set odds files with their sha256, how it plays closed
-sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. An iteration's file also holds its "name", such as "I8" (names.py). The settings are
-those of --settings, else the settings.json of the run folder that the version lies in. A file without the two is
-V1's, which was made before them, if it carries V1's own schema stamp (V1_STAMP, all of it and not only its number);
-any other is refused.
+sheets) and "settings_sha256"; a model with a "look_ahead" block (docs/think-ahead-plan.md 4.1) has that too. An
+iteration's file also holds its "name", such as "I8" (names.py). The settings are those of --settings, else the
+settings.json of the run folder that the version lies in. A file without the two is V1's, which was made before them, if
+it carries V1's own schema stamp (V1_STAMP, all of it and not only its number); any other is refused.
 
     FORMAT = "vespasian-model/1"; DTYPES; MAX_HEADER
     ModelFileError (a ValueError)              names the file and what is wrong with it

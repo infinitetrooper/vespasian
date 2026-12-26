@@ -9,21 +9,21 @@ Everything runs from the main folder, on `main`.
 
 **1. Stop the bot** if it is running: double-click `showdown-live/stop.command`. It finishes its open game.
 
-**2. Pull, and build what the pull changed.** Do this before a trial starts, not during one:
+**2. Pull, and build the encoder**, which V2 changed. Do this before a trial starts, not during one:
 
 ```sh
 cd /Users/akhilvarma/Developer/vespasian
 git pull
-tools/look-ahead/mac-prepare.sh
+.venv/bin/python -m vespasian.rsenc.build
 ```
 
 **3. Start V8 with look-ahead:**
 
 ```sh
-tools/look-ahead/mac-bot.sh
+showdown-live/start.command MD-V1 I8 --look-ahead
 ```
 
-It says `MD-V1 V8 + 1 turn` when it starts. `tools/look-ahead/mac-bot.sh V9` plays another version. `stop.command`, or Ctrl-C, stops it as before, and the same line starts it again.
+It is the usual start command with one option more. `I8` and `V8` are the same model; V1's files keep the name V8, so the bot says `MD-V1 V8 + 1 turn`. `--look-ahead 2` looks two turns ahead. `stop.command`, or Ctrl-C, stops it as before.
 
 **4. Look at the result** whenever you like:
 
