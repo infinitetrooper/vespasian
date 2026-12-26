@@ -1,5 +1,6 @@
-"""TEST TOOLS ONLY: the pinned Showdown server on this computer, a login server for it, and a bot session on them
-(docs/verification/phase-8.md, Part B; checks 8.0a, 8.1b, 8.7). The product (showdown_live, src/) never loads this folder.
+"""Test tools, and what `python showdown-live play` runs on (showdown_live/local.py): the pinned
+Showdown server on this computer, a login server for it, and a bot session on them
+(docs/verification/phase-8.md, Part B; checks 8.0a, 8.1b, 8.7). `start`, the bot that goes online, never loads this folder.
 
     start_server(runtime, login_stub=None) -> Server      the pinned server on 127.0.0.1, a free port
         .host .port .pid .runtime .url .settings() .stop()

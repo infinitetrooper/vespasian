@@ -61,7 +61,9 @@ This changes nothing. It prints what is in place as JSON, lists what is not unde
 
 ## Playing a model file
 
-Put a downloaded model file (`.safetensors`) in `.cache/models/`, then:
+`./play.sh` downloads the published model and plays it on this computer: see [play.md](play.md).
+
+To put a downloaded model file (`.safetensors`) online, move it to `.cache/models/`, then:
 
 ```sh
 uv run python showdown-live start --model-file .cache/models/<name>.safetensors

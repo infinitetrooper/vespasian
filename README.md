@@ -8,7 +8,7 @@ damage numbers, but no human games and no strategy.
 
 **New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
 
-> **Status:** the first release, **Vespasian MD V1**, is not out yet.
+**[Vespasian MD V1](https://huggingface.co/infinitetrooper/vespasian-md)** is the first release.
 
 ## Models
 
@@ -16,7 +16,7 @@ The models are published on Hugging Face, not kept in this repository.
 
 | Model | What it is | Download |
 | --- | --- | --- |
-| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | Coming soon |
+| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | [Hugging Face](https://huggingface.co/infinitetrooper/vespasian-md) |
 
 A model's name says what it plays, then its version: "MD" is Regulation M-D, and "V1" is the first release for it.
 
@@ -53,7 +53,15 @@ It has been tried on an M1 Mac and on x86-64 Linux only. [docs/setup.md](docs/se
 When the bot is online, challenge **Vespasianus** on [Pokémon Showdown](https://play.pokemonshowdown.com) in the format
 `[Gen 9 Champions] VGC 2026 Reg M-D`, or its best-of-three version. It takes one game at a time, and it is not always online.
 
-To run a bot of your own on Showdown with a downloaded model, see [docs/play.md](docs/play.md).
+Or play a published model on your own computer. It needs no account, and gives you a team if you have none. One line gets everything it needs:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
+```
+
+With this repository already on your computer, `./play.sh` does the same.
+
+[docs/play.md](docs/play.md) has more on both, and on running a bot of your own.
 
 ## How it learns
 
