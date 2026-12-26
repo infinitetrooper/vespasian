@@ -4,7 +4,9 @@
         .dress(forms, sheet=None) -> (team, how)    sets for six forms; a form on the open sheet keeps its set from there
         .grow(seed_form) -> [six forms]             teammates drawn one by one by who is played with those already chosen
         .draw_set(form, held, stones_left) -> (mon, how)
-    batch(builder, validate, count, floor, known_ids=(), known_sixes=()) -> [row]
+    batch(builder, validate, count, floor, known_ids=(), known_sixes=(), known_sets=()) -> [row]
+        known_*: of earlier batches. No team is made again, also not with other stat points (known_sets: merge_key
+        "stats"), and no built team repeats a six.
         row: {"id", "six", "team", "packed", "weight", "source", "detail"}; only teams that the validator accepts and
         that are complete (incomplete)
     marks(rows, universe, floor) -> {"problems": [...], ...}       what `check` prints; MARKS are the limits
@@ -227,26 +229,27 @@ class Builder:
         return {"mons": mons}, "+".join(sorted(how))
 
 
-def batch(builder: Builder, validate, count: int, floor: int, known_ids=(), known_sixes=()) -> list[dict]:
+def batch(builder: Builder, validate, count: int, floor: int, known_ids=(), known_sixes=(), known_sets=()) -> list[dict]:
     """With less room for real teams each time the floor does not fit beside them (SHEET_SHARE, then SHARE_STEP less)."""
     share = SHEET_SHARE
     while share > 0:
-        rows = _batch(builder, validate, count, floor, known_ids, known_sixes, share)
+        rows = _batch(builder, validate, count, floor, known_ids, known_sixes, known_sets, share)
         if rows is not None:
             return rows
         share = round(share - SHARE_STEP, 6)
     raise ValueError(f"a floor of {floor} teams for each form needs more than the {count} teams asked for")
 
 
-def _batch(builder: Builder, validate, count: int, floor: int, known_ids, known_sixes, sheet_share: float) -> list[dict] | None:
-    seen_ids, seen_sixes, rows = set(known_ids), set(known_sixes), []
+def _batch(builder: Builder, validate, count: int, floor: int, known_ids, known_sixes, known_sets, sheet_share: float) -> list[dict] | None:
+    seen_ids, seen_sixes, seen_sets, rows = set(known_ids), set(known_sixes), set(known_sets), []
     knowledge_teams = sorted(builder.teams, key=lambda t: (-t["w"], json.dumps(t["sets"], sort_keys=True)))
 
     def add(team, weight, source, detail, new_six) -> bool:
-        i, six = team_id(team), merge_key(team, "six")
-        if i in seen_ids or (new_six and six in seen_sixes):
+        i, six, sets = team_id(team), merge_key(team, "six"), merge_key(team, "stats")
+        if i in seen_ids or sets in seen_sets or (new_six and six in seen_sixes):
             return False
         seen_ids.add(i)
+        seen_sets.add(sets)
         seen_sixes.add(six)
         rows.append({"id": i, "six": six, "team": team, "packed": None, "weight": round(weight, 4), "source": source, "detail": detail})
         return True

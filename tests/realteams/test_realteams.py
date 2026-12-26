@@ -144,9 +144,12 @@ def test_a_batch_holds_the_real_team_keeps_the_floor_and_a_second_one_is_all_new
     real = next(r for r in rows if r["source"] == "replay-sheet")
     assert {m["species"]: m["item"] for m in real["team"]["mons"]}["salamence"] == "salamencite"
     assert all(r["packed"] and r["weight"] > 0 for r in rows)
-    again = build.batch(build.Builder(universe, known, 2), pool.validate, 650, 2, {r["id"] for r in rows}, {r["six"] for r in rows})
+    from vespasian.teambuilder.team import merge_key
+    sets = {merge_key(r["team"], "stats") for r in rows}
+    again = build.batch(build.Builder(universe, known, 2), pool.validate, 650, 2, {r["id"] for r in rows}, {r["six"] for r in rows}, sets)
     assert not {r["id"] for r in again} & {r["id"] for r in rows}
-    assert not {r["six"] for r in again if r["source"] != "replay-sheet"} & {r["six"] for r in rows}
+    assert not {r["six"] for r in again} & {r["six"] for r in rows}             # the real team is not made again with new stat points
+    assert not [r for r in again if r["source"] == "replay-sheet"]
     assert build.batch(build.Builder(universe, known, 1), pool.validate, 700, 2) == rows       # the same seed, the same batch
 
 

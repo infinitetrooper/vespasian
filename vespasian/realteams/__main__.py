@@ -9,6 +9,7 @@ from pathlib import Path
 
 from vespasian.realteams import build, knowledge, sources
 from vespasian.teambuilder import universe as universe_module
+from vespasian.teambuilder.team import merge_key
 
 FORMATS = ("gen9championsvgc2026regmdbo3", "gen9championsvgc2026regmd")
 
@@ -67,7 +68,8 @@ def main(argv=None) -> int:
         old = [r for path in args.known for r in read_detail(path)]
         builder = build.Builder(universe, json.loads((args.data / "knowledge.json").read_text()), args.seed)
         with NodePool() as pool:
-            rows = build.batch(builder, pool.validate, args.count, args.floor, {r["id"] for r in old}, {r["six"] for r in old})
+            rows = build.batch(builder, pool.validate, args.count, args.floor, {r["id"] for r in old}, {r["six"] for r in old},
+                               {merge_key(r["team"], "stats") for r in old})
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text("".join(json.dumps({k: r[k] for k in ("packed", "weight", "source")}) + "\n" for r in rows))
         Path(f"{args.out}.detail").write_text("".join(json.dumps(r) + "\n" for r in rows))
