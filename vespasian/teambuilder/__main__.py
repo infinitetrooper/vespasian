@@ -10,6 +10,7 @@
     report     DIR/report.md, report.json and the teams in Showdown's export format
     all        search, finalists, games, tournament and report, in this order
     pack       the last generation, mutations of it and random teams as one checked file -> OUT/pack.json.gz
+               --teams FILE in place of --run: the teams of a JSONL file, which no judge rated (pack.build_import)
     verify     the cloud checks -> runs/teambuilder/verify.json; exit 0 only if all pass
 
 search, all, pack and calibrate take --settings models/<name>.json: the values of its `builder` block, and the judge's own
@@ -129,7 +130,11 @@ def parser() -> argparse.ArgumentParser:
     tournament_options(a)
     a.set_defaults(source="both")
 
-    k = of_run("pack", "the team pack for training")
+    k = sub.add_parser("pack", help="the team pack for training")
+    source = k.add_mutually_exclusive_group(required=True)
+    source.add_argument("--run", help="the folder of a finished search")
+    source.add_argument("--teams", metavar="FILE", help='a file of teams, one a line: {"packed": ..., "weight": ..., "source": ...}')
+    k.add_argument("--skip-invalid", action="store_true", help="with --teams: leave out teams that are not legal or there twice")
     k.add_argument("--out", required=True, help="the pack's folder; its name is the pack's name")
     k.add_argument("--settings", metavar="FILE", default=None, help="a model's settings file: take its builder.pack and seed")
     k.add_argument("--top", type=int, default=None, help="how many of the global best (default: all the search kept)")
@@ -234,14 +239,17 @@ def asked_judge(a, builder: dict):
     return judge
 
 
-def builder_of(file) -> dict:
-    """The builder block of a settings file ({} without one)."""
+def builder_of(file, imported: bool = False) -> dict:
+    """The builder block of a settings file ({} without one). imported: whether a file of teams is wanted, not a search."""
     from vespasian import models
     if file is None:
         return {}
     block = models.load(file)["builder"]
     if block is None:
         raise ValueError(f"{file}: builder is null, so it does not say how to make teams")
+    if models.is_import(block) != imported:
+        raise ValueError(f"{file}: builder describes " + ("a search with a judge, not a file of teams: use pack --run" if imported else
+                                                          "a pack from a file of teams, so there is no search: use pack --teams FILE"))
     return block
 
 
@@ -312,10 +320,13 @@ def run_calibrate(a) -> None:
 def run_pack(a) -> int:
     import tempfile
 
-    from vespasian import models
     from vespasian.teambuilder import pack as pk
     from vespasian.teambuilder import universe as un
     from vespasian.teambuilder.nodeproc import NodePool
+    if a.teams is not None:
+        return run_pack_import(a)
+    if a.skip_invalid:
+        raise ValueError("--skip-invalid is for --teams")
     file = Path(a.run) / "universe.json"
     universe = un.load(file)
     builder = builder_of(a.settings)
@@ -330,14 +341,44 @@ def run_pack(a) -> int:
         raise ValueError(f"{file} is not today's legal list ({now}): made-up, or from another Showdown")
     with NodePool() as pool:
         made = pk.build(a.run, universe, pool.validate, **sizes, seed=seed, name=Path(a.out).resolve().name, test=a.test)
-        for line in pk.summary(made):
-            print(json.dumps(line))
-        print(json.dumps({"training_games": pk.games(made)}))
-        print(json.dumps({"heldout_top_nearest_train_team": pk.nearest(made)}))
-        if builder:
-            for key, why in models.pack_differences(builder, made):
-                print(f"pack: a real run with {a.settings} will refuse this pack: {key}: {why}", file=sys.stderr)
-        problems = pk.check(made, universe, pool.import_texts)
+        return finish_pack(a, made, builder, universe, pool, file)
+
+
+def run_pack_import(a) -> int:
+    import tempfile
+
+    from vespasian.teambuilder import pack as pk
+    from vespasian.teambuilder import universe as un
+    from vespasian.teambuilder.nodeproc import NodePool
+    if a.top is not None or a.coverage is not None:
+        raise ValueError("--top and --coverage are for a search: every team of --teams is used")
+    builder = builder_of(a.settings, imported=True)
+    sizes = {**PACK_DEFAULTS, **builder.get("pack", {}), **{k: getattr(a, k) for k in PACK_SIZES if getattr(a, k) is not None}}
+    seed = a.seed if a.seed is not None else builder.get("seed", 1)
+    with tempfile.TemporaryDirectory() as d, NodePool() as pool:
+        file = un.build(Path(d) / "universe.json")
+        universe = un.load(file)
+        made = pk.build_import(a.teams, universe, pk.packed_reader(pool.import_texts), pool.validate, **sizes, seed=seed,
+                               name=Path(a.out).resolve().name, test=a.test, skip_invalid=a.skip_invalid)
+        if a.skip_invalid:
+            print(json.dumps({"teams": made["builder"]["teams"], "skipped": made["builder"]["skipped"]}))
+        if builder and builder["teams_sha256"] is None:         # `stamp` takes it from this pack
+            builder = {**builder, "teams_sha256": made["builder"]["teams_sha256"]}
+        return finish_pack(a, made, builder, universe, pool, file)
+
+
+def finish_pack(a, made: dict, builder: dict, universe, pool, file) -> int:
+    """Print what the pack is like, check it, and write it when it has no problem."""
+    from vespasian import models
+    from vespasian.teambuilder import pack as pk
+    for line in pk.summary(made):
+        print(json.dumps(line))
+    print(json.dumps({"training_games": pk.games(made)}))
+    print(json.dumps({"heldout_top_nearest_train_team": pk.nearest(made)}))
+    if builder:
+        for key, why in models.pack_differences(builder, made):
+            print(f"pack: a real run with {a.settings} will refuse this pack: {key}: {why}", file=sys.stderr)
+    problems = pk.check(made, universe, pool.import_texts)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         print(f"pack: {len(problems)} problems; nothing was written", file=sys.stderr)
