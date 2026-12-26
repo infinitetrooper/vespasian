@@ -21,8 +21,9 @@ SEARCH = {
 
 def judged_v2() -> dict:
     """models/md-v2.json with teams from a search that V1 judges, which the settings of a later model may ask for, before the
-    judge and the opponent are stamped: the tests have stand-ins for both."""
+    judge and the opponent are stamped: the tests have stand-ins for both. The packs of a search are drawn by the usual shares."""
     s = {**models.load(V2), "builder": copy.deepcopy(SEARCH)}
+    s["teams"]["mix"] = dict(models.SHARES["mix"])
     s["benchmark"]["opponent_weights_sha256"] = None
     return s
 
