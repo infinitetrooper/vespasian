@@ -93,7 +93,7 @@ def test_it_trains_and_is_held_against_v2(v3):
     assert r["teams"] == models.team_source(models.load(v3 / "md-v2.json")) and r["tainted"] == r["pack"]["tainted"] == 0
     assert set(r["pack"]["by_sheets"]) == {"open", "closed"} and r["pack"]["problems"] == []
     assert not [p for p in r["problems"] if "games" in p], r["problems"]
-    assert r["run"] == {"folder": "run", "version": league["best"], "best": league["best"]}
+    assert r["run"] == {"folder": "run", "names": "iteration", "version": league["best"], "best": league["best"]}
     assert not [p for p in r["problems"] if "training run" in p or "opponent" in p], r["problems"]
 
 
