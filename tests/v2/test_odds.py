@@ -415,9 +415,9 @@ def test_check_finds_nothing_in_a_good_folder_and_names_what_is_wrong(made, tmp_
     assert "missing" in "\n".join(odds.check(PACK, tmp_path))
 
 
-def test_the_mix_is_v2s_and_a_settings_file_can_give_another(tmp_path):
+def test_a_settings_file_can_give_another_mix(tmp_path):
     settings = json.loads((ROOT / "models" / "md-v2.json").read_text())
-    assert odds.MIX == settings["teams"]["mix"] == MIX
+    assert odds.MIX == MIX
     settings["teams"]["mix"] = {"top": 0.4, "mutant": 0.4, "legal": 0.2}
     (tmp_path / "m.json").write_text(json.dumps(settings))
     assert cli.main(["build", "--pack", str(PACK), "--out", str(tmp_path), "--settings", str(tmp_path / "m.json")]) == 0

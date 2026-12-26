@@ -92,7 +92,7 @@ def test_driver_memory_stays_flat_over_updates():
     minibatch has its own distinct-move-row count, so its own shapes. Without the release the driver's memory grew
     ~130 MiB per update (1294, 1430, 1563, 1690, 1821 MiB); now the last update's is not above the first's by more
     than a small margin."""
-    from vespasian.bench import learner5
+    from tests.phase5 import learner5
     from vespasian.selfplay.learner import make_model
     from vespasian.train.ppo import PPOConfig
     from vespasian.train.ppo5 import FastPPOTrainer

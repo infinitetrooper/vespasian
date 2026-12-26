@@ -91,8 +91,8 @@ test('the same seed gives the same team, here and in another process', t => {
 
 function settingsFile(dir, change = () => {}) {
 	const s = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/md-v2.json')));
-	s.teams.pack = PACK;
-	s.odds.buckets = BUCKETS;
+	Object.assign(s.teams, {pack: PACK, pack_sha256: null, mix: MIX});
+	Object.assign(s.odds, {buckets: BUCKETS, buckets_sha256: null});
 	change(s);
 	const file = path.join(dir, 'settings.json');
 	fs.writeFileSync(file, JSON.stringify(s));

@@ -226,7 +226,6 @@ def test_the_bot_loads_no_training_code():
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     loaded = set(r.stdout.split())
-    forbidden = {"vespasian.selfplay.learner", "vespasian.selfplay.ring", "vespasian.selfplay.run",
-                 "vespasian.selfplay.run5", "vespasian.selfplay.actor", "vespasian.selfplay.trajectory",
-                 "vespasian.train", "vespasian.selfplay.snapshots"}
+    forbidden = {"vespasian.selfplay.learner", "vespasian.selfplay.ring", "vespasian.selfplay.actor",
+                 "vespasian.selfplay.trajectory", "vespasian.train"}
     assert not (loaded & forbidden), loaded & forbidden

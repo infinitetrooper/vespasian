@@ -372,8 +372,8 @@ def test_launch_starts_the_copy_and_a_refused_launch_leaves_no_run_folder(projec
 
 
 # ---- the parts of the run that look at folders
-def test_retention_and_the_saved_copy_leave_the_code_out(tmp_path):
-    from vespasian.ops import disk, saved
+def test_retention_leaves_the_code_out(tmp_path):
+    from vespasian.ops import disk
 
     rd = tmp_path / "run"
     (rd / "code/workers").mkdir(parents=True)
@@ -381,6 +381,3 @@ def test_retention_and_the_saved_copy_leave_the_code_out(tmp_path):
     (rd / "metrics").mkdir()
     (rd / "metrics/a.jsonl").write_text("{}\n")
     assert disk._files(rd) == ["metrics/a.jsonl"]
-    (rd / "pin.json").write_text("{}")
-    shutil.copytree(rd, tmp_path / "copy", ignore=saved._ignore(rd))
-    assert sorted(p.name for p in (tmp_path / "copy").iterdir()) == ["metrics"]

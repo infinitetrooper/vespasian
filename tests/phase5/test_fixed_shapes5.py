@@ -5,7 +5,6 @@ precision (2026-12-21)": fixed shapes, maths-preserving).
                             positions, the distinct move rows) is padded to a size on a coarse grid (net.pad_size) with
                             a dummy index whose results nothing reads
     net.plan_rows(b)        the packed, padded index lists found ahead of time (on the CPU) and carried by the batch
-    net.PACK_SMALL_GPU      small GPU batches pack too (off by default)
 
 Checks, CPU fp32 (marks as tests/phase5/test_net5_speed.py: outputs and losses within 2e-5, every gradient entry
 within 2e-5 x the model's largest gradient entry):
@@ -276,19 +275,3 @@ def test_mps_fp32_padding_on_vs_off(model, tbatch, monkeypatch):
         for what, r in (("found", _same(off, on)), ("plan_rows", _same(off, on_plan))):
             print("mps fp32 padding on vs off", what, name, r)
             assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, what, r)
-
-
-@mps
-def test_mps_fp32_small_batch_packing_against_the_answer_key(model, tbatch, monkeypatch):
-    """PACK_SMALL_GPU on: a batch below PACK_MIN_ROWS packs on the GPU (lists from plan_rows, as the actor sends
-    them); the same numbers as the answer key."""
-    import vespasian.model5.net as net
-
-    _switch(monkeypatch, True)
-    monkeypatch.setattr(net, "PACK_SMALL_GPU", True)
-    for name, b in _cases(tbatch).items():
-        assert len(b) < net.PACK_MIN_ROWS
-        r = _same(_run(model, b, "mps", reference_forward, SEED_FIXED_SHAPES + 9),
-                  _run(model, b, "mps", _with_plan, SEED_FIXED_SHAPES + 9))
-        print("mps fp32 small-batch packing vs reference", name, r)
-        assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)

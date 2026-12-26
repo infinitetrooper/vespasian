@@ -24,8 +24,6 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
             raises UnplayableGame (a PauseRun) when an evaluation game could not be played on any of its tries. Nothing is
             committed then: the last checkpoint has the check in progress, and it is played again from its start.
     games_log(run_dir) -> [logged game]          judge_6_8(run_dir, min_promotions=3) -> {"ok", ...}
-    same_vs_same(model, run_seed, checks=5, pairs=500, player=..., max_in_flight=1) -> {"ok", "checks"}   (6.3)
-    measure_gate_cost(model, run_seed, out_dir, sizes=(1, 11, 40), pairs=500, player=..., clock=...)       (6.9)
 
 The Trainer protocol (league/trainer5.py on Phase 5's real self-play; a stand-in on Phase 2's pieces before the
 integration step):
@@ -106,7 +104,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import shutil
 import time
 from pathlib import Path
 
@@ -1116,73 +1113,6 @@ def judge_6_8(run_dir, min_promotions: int = 3) -> dict:
             "ratings": {r["version"]: r.get("rating") for r in recs},
             "schedule_match": (matched / len(log)) if log else None, "games_logged": len(log),
             "feed_counts": feed, "learning_rates": rates_seen(run_dir), "checks": len(d["checks"]), "run_time_s": d["run_time_s"]}
-
-
-# ---------------------------------------------------------------------------------------------- 6.3 and 6.9
-def same_vs_same(model, run_seed: int, checks: int = 5, pairs: int = 500, player=None, max_in_flight: int = 1,
-                 pool=None, log_dir=None) -> dict:
-    """6.3: one checkpoint against itself, `checks` gate checks of 2 x pairs games on the gate schedules 1..checks
-    of `run_seed`: every result within 45-55% [C18] and never promoted."""
-    from vespasian.league import play
-    from vespasian.verify.thresholds6 import THRESHOLDS as T
-
-    player = player or play.play_games
-    lo, hi = T["6.3"]["band"]
-    twin = model_api.build(model_api.config_of(model), seed=0)
-    twin.load_state_dict(model.state_dict())
-    twin.eval()
-    out = []
-    for c in range(1, checks + 1):
-        sched = schedule.schedule(run_seed, "gate", c, pairs=pairs)
-        logged = {}
-
-        def play_fn(opponent, s, sampling, c=c):
-            r = player(model, twin, s, sampling_a=sampling, sampling_b=sampling, max_in_flight=max_in_flight,
-                       pool=pool, record=True, label={"a": "C", "b": "V0", "role": "best", "purpose": "same_vs_same"},
-                       log_dir=log_dir)
-            check_games_against(s, r["games"], f"6.3 check {c}")
-            logged["seconds"] = r.get("seconds")
-            return r["scores"]
-
-        res = gate.run_check(c, 0, [0], sched, play_fn, pause=lambda: None, resume=lambda: None, pairs=pairs)
-        rate_ = res["vs_best"]["rate"]
-        out.append({"check": c, "games": res["vs_best"]["games"], "score": res["vs_best"]["score"], "rate": rate_,
-                    "promoted": res["promoted"], "in_band": lo <= rate_ <= hi, "seconds": logged.get("seconds")})
-    return {"ok": all(x["in_band"] and not x["promoted"] for x in out), "checks": out, "band": [lo, hi]}
-
-
-def measure_gate_cost(model, run_seed: int, out_dir, sizes=(1, 11, 40), pairs: int = 500, player=None,
-                      clock=time.monotonic, max_in_flight: int = 1, pool=None, log_dir=None) -> dict:
-    """6.9's measurement: time of one check at each league size in its worst case (the check against the best
-    passes, so every older version A7 selects is played). The league is made of copies of `model` (the plan: extra
-    versions made by copying), stored as version files in out_dir; every game runs on the engine through `player`."""
-    from vespasian.league import play
-
-    player = player or play.play_games
-    out_dir = Path(out_dir)
-    base = out_dir / "V0.pt"
-    versions.save_version(base, model, version=0, training_step=0)
-    paths = {0: base}
-    check_s, opponents = {}, {}
-    for size in sizes:
-        for v in range(1, size):
-            if v not in paths:
-                paths[v] = out_dir / f"V{v}.pt"
-                shutil.copyfile(base, paths[v])
-        league = list(range(size))
-        best = league[-1]
-        opps = [best] + gate.select_older(league, best)
-        sched = schedule.schedule(run_seed, "gate", size, pairs=pairs)
-        t0 = float(clock())
-        for o in opps:
-            om, _ = versions.load_version(paths[o])
-            r = player(model, om, sched, sampling_a="trimmed", sampling_b="trimmed", max_in_flight=max_in_flight,
-                       pool=pool, record=True, label={"a": "C", "b": f"V{o}", "role": "best" if o == best else "older",
-                                                      "purpose": "gate_cost"}, log_dir=log_dir)
-            check_games_against(sched, r["games"], f"6.9 size {size} vs V{o}")
-        check_s[size] = float(clock()) - t0
-        opponents[size] = len(opps)
-    return {"check_s": check_s, "opponents": opponents, "pairs": pairs}
 
 
 # ---------------------------------------------------------------------------------------------- command line

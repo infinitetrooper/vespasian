@@ -142,25 +142,3 @@ def test_prediction_head_is_not_a_shared_layer(model):
     assert n_bare < model.param_count() == sum(p.numel() for p in model.parameters())
     pred_params = [p for name, p in model.named_parameters() if "pred" in name]
     assert pred_params and not ({id(p) for p in pred_params} & shared)
-
-
-def test_attempt_one_model_has_one_to_two_million_parameters():
-    """Check 2.0b (plan: 'a small transformer (about 1-2M parameters)')."""
-    from vespasian.model.net import ThinNet
-    from vespasian.selfplay.attempt import ATTEMPT_1
-
-    n = ThinNet(width=ATTEMPT_1.width).param_count()
-    assert 1_000_000 <= n <= 2_000_000, n
-
-
-def test_the_model_can_fit_512_fixed_examples():
-    """Checks 2.1a-c at unit level: 512 synthetic positions, small width."""
-    from vespasian.model.batch import synthetic_batch
-    from vespasian.model.fit import fit_check
-
-    batch, t = synthetic_batch(512, seed=2)
-    r = fit_check(batch, t, width=W, max_steps=2000, seed=0)
-    assert r["action_acc"] >= 0.99, r
-    assert r["value_mse"] <= 0.01, r
-    assert r["pred_acc"] >= 0.99, r
-    assert 0 < r["steps"] <= 2000

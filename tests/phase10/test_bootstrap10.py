@@ -180,8 +180,6 @@ def test_cache_is_ignored_by_git():
 
 def test_scanners_stay_clean():
     from vespasian.calc import hygiene
-    from vespasian.ops import codesearch
 
     # cargo's own build output names the toolchain it ran with; it is not project code (calc/target is skipped already)
     assert [h for h in hygiene.forbidden_hits(ROOT) if not h[0].startswith("encoder/target/")] == []
-    assert codesearch.search(ROOT) == []

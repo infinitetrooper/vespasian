@@ -1,6 +1,7 @@
 """Niches: a place in the search for every form (docs/v2-plan.md 1.2 and W3), on the made-up judge."""
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import json
@@ -180,7 +181,7 @@ def test_niche_children_come_from_their_niche(niched):
 
 def test_a_niched_run_repeats_and_resumes(niched, tmp_path):
     settings = se.Settings(**SIZES, niche_keep=2, niche_children=1)
-    cut = go(tmp_path / "cut", RARE, se.replace(settings, generations=2))
+    cut = go(tmp_path / "cut", RARE, dataclasses.replace(settings, generations=2))
     assert contents(go(cut, RARE, settings, resume=True)) == contents(niched)
 
 
@@ -245,7 +246,7 @@ def test_only_the_best_children_of_a_form_are_rated(screened):
 
 def test_a_screened_run_repeats_and_resumes(screened, tmp_path):
     settings = se.Settings(**SIZES, **FULL)
-    cut = go(tmp_path / "cut", RARE, se.replace(settings, generations=2))
+    cut = go(tmp_path / "cut", RARE, dataclasses.replace(settings, generations=2))
     assert contents(go(cut, RARE, settings, resume=True)) == contents(screened[0])
 
 

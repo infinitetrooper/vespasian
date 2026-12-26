@@ -268,7 +268,6 @@ def test_a_skipped_update_changes_nothing(which):
 def test_the_rate_travels_with_the_optimiser_state():
     """The learner's save/load and every checkpoint store opt.state_dict(): a reloaded trainer resumes at the adapted
     rate, not the starting one."""
-    from vespasian.model.net import ThinNet
     from vespasian.train.ppo5 import FastPPOTrainer
 
     cfg = _cfg(lr_schedule="adaptive", target_kl=1e-9, lr_min=1e-4, lr_max=1e-3)
@@ -287,42 +286,7 @@ def test_the_rate_travels_with_the_optimiser_state():
     assert st["lr"] == pytest.approx(lr)
 
 
-# ------------------------------------------------------------------------------------------------ the Phase 5 menu
-def test_menu_defaults_keep_attempts_1_and_2_valid():
-    from vespasian.selfplay.run5 import ATTEMPT5_1, MENU5, attempt_config5
-
-    for k in ("lr_schedule", "target_kl", "lr_min", "lr_max"):
-        assert k in MENU5
-    assert ATTEMPT5_1["lr_schedule"] == "fixed"
-    assert ATTEMPT5_1["target_kl"] is None and ATTEMPT5_1["lr_min"] is None and ATTEMPT5_1["lr_max"] is None
-    m2 = attempt_config5({"lr": 0.0001})
-    assert m2["lr"] == 1e-4 and m2["lr_schedule"] == "fixed"
-
-
-def test_menu_accepts_the_adaptive_settings():
-    from vespasian.selfplay.run5 import attempt_config5, ppo_config5
-
-    m = attempt_config5({"lr": 3e-4, **ADAPT})
-    assert m["lr_schedule"] == "adaptive" and m["target_kl"] == 0.015
-    c = ppo_config5(m, batch_size=8192)
-    assert (c.lr, c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == (3e-4, "adaptive", 0.015, 1e-5, 1e-3)
-    assert c.batch_size == 8192 and c.entropy_coef == 0.01 and c.gae_lambda == 0.95
-
-
-@pytest.mark.parametrize("d", [
-    {"lr_schedule": "adaptive"},
-    {"lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5},
-    {"lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-3, "lr_max": 1e-5},
-    {"target_kl": 0.015},
-    {"lr_schedule": "sometimes"},
-])
-def test_menu_refuses_incomplete_adaptive_settings(d):
-    from vespasian.selfplay.run5 import RunConfigError, attempt_config5
-
-    with pytest.raises(RunConfigError):
-        attempt_config5(d)
-
-
+# ------------------------------------------------------------------------------------------------ the log
 def test_the_learner_logs_the_rate_every_update():
     """Every metrics row carries lr, lr_next and lr_change (the watch reads them)."""
     import inspect
@@ -332,31 +296,3 @@ def test_the_learner_logs_the_rate_every_update():
     src = inspect.getsource(learner)
     for k in ('"lr": st["lr"]', '"lr_next": st["lr_next"]', '"lr_change": st["lr_change"]'):
         assert k in src, k
-
-
-# ------------------------------------------------------------------------------------------------ no attempt cap on 5.5
-def test_5_5_has_no_attempt_cap_but_5_10_keeps_its_three():
-    """User decision 2026-12-22: 5.5 runs attempts until one passes; the full-pool check keeps its 3."""
-    from vespasian.verify import phase5
-    from vespasian.verify.phase5 import AttemptRefused
-
-    assert phase5._k(4, "attempt") == 4 and phase5._k(12, "attempt") == 12
-    assert phase5._k(3, "fullpool") == 3
-    with pytest.raises(AttemptRefused):
-        phase5._k(4, "fullpool")
-    with pytest.raises(AttemptRefused):
-        phase5._k(0, "attempt")
-
-
-def test_passing_5_5_finds_a_pass_beyond_attempt_3(tmp_path):
-    import json
-
-    from vespasian.verify.phase5 import passing_5_5
-
-    for k in (1, 2, 3):
-        (tmp_path / f"attempt-{k}").mkdir()
-        (tmp_path / f"attempt-{k}" / "result.json").write_text(json.dumps({"passed": False, "formal": True}))
-    assert passing_5_5(tmp_path) is None
-    (tmp_path / "attempt-10").mkdir()
-    (tmp_path / "attempt-10" / "result.json").write_text(json.dumps({"passed": True, "formal": True, "attempt": 10}))
-    assert passing_5_5(tmp_path)["attempt"] == 10

@@ -233,7 +233,8 @@ def test_pins_and_hash_move_together_or_not_at_all(tmp_path, spoil):
         w["config"]["k_updates"] = 1
         (root / pf.FINAL_CONFIG).write_text(json.dumps(w))
     else:
-        (root / list(pf.LIVE_PINS)[-1]).write_text("no pin")
+        p = root / list(pf.LIVE_PINS)[-1]
+        p.write_text(p.read_text().replace(old, "0" * 64))
     before = _all(root)
     with pytest.raises(pf.Refused):
         pf.move_pins(root, old, "c" * 64, write=True)

@@ -17,8 +17,6 @@ minutes of training time in a row; an end-to-end smoke run shows the run stoppin
 from __future__ import annotations
 
 import copy
-import dataclasses
-import json
 import math
 
 import pytest
@@ -224,23 +222,3 @@ def test_skip_watch_on_the_first_runs_pattern():
     assert stopped == 773
 
 
-def test_a_run_whose_updates_are_all_skipped_stops_itself_and_says_why(tmp_path, monkeypatch):
-    """End to end (smoke profile, the real actor, learner process and bridge): with a learning rate so large
-    that every update is non-finite and undone, the run stops itself through the health watch, records
-    ended_by "health_stop" and the reason, and the error it raises says why."""
-    from vespasian.selfplay import run as runmod
-    from vespasian.selfplay.attempt import ATTEMPT_1
-
-    monkeypatch.setitem(runmod.PROFILES["smoke"], "health_skip_s", 1.0)
-    monkeypatch.setitem(runmod.PROFILES["smoke"], "train_s", 600.0)   # only the watch can end it early
-    monkeypatch.setitem(runmod.PROFILES["smoke"], "eval_every_s", 600.0)
-    cfg = dataclasses.replace(ATTEMPT_1, width=32, batch_size=512, lr=1e30)
-    with pytest.raises(RuntimeError, match="health watch"):
-        runmod.run_attempt(1, cfg, out_dir=tmp_path, seed=3, profile="smoke")
-    res = json.loads((tmp_path / "attempt-1" / "result.json").read_text())
-    assert res["ended_by"] == "health_stop"
-    assert "health watch" in res["health_stop"] and "NaN or infinite" in res["health_stop"]
-    rows = [json.loads(x) for x in (tmp_path / "attempt-1" / "metrics.jsonl").read_text().splitlines() if x]
-    assert rows and all(r["skipped"] for r in rows)
-    assert rows[-1]["training_s"] >= 1.0 and res["training_s"] < 600.0
-    assert res["checks"]["2.7a"]["status"] != "pass"

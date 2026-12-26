@@ -20,7 +20,6 @@ Interface:
     loop.judge_6_8(run_dir, min_promotions=3) -> {"ok", ...}
     loop.ScheduleMismatch, loop.LeagueError; purity.PurityError for training-data violations
     loop.same_vs_same(model, run_seed, checks, pairs, player, max_in_flight=1) -> {"ok", "checks": [...]}
-    loop.measure_gate_cost(model, run_seed, out_dir, sizes, pairs, player, clock) -> {size: seconds}
 The Trainer protocol: a `paused` attribute, train_updates(n), snapshot() -> {"weights", "optimizer", "step"}, pause(),
 resume(),
 load(weights, optimizer_state), add_opponent(version, path), state() -> JSON-able
@@ -501,44 +500,6 @@ def test_rating_refreshed_at_every_promotion_with_references_v0_v5_v15(tmp_path)
     lg2 = loop.League(lg.run_dir, _cfg(), tr2, player=ScriptedPlayer(tr2), clock=FakeClock())
     assert lg2.ratings.to_json()["references"] == refs
     assert all(x["weights_sha256"] == lg.records[x["version"]]["weights_sha256"] for x in refs)
-
-
-# ---------------------------------------------------------------------------------------------- 6.3, 6.9 helpers
-def test_same_vs_same_judges_every_check(tmp_path):
-    from vespasian.league import loop
-
-    m = model_api.build(model_api.tiny_config(), seed=3)
-    tr = ScriptedTrainer()
-
-    class P(ScriptedPlayer):
-        def __call__(self, a, b, sched, **kw):
-            assert model_api.weights_sha256(a) == model_api.weights_sha256(b)
-            return super().__call__(a, b, sched, **kw)
-
-    ok = loop.same_vs_same(m, SEED, checks=5, pairs=10, player=P(tr, gate={c: 0.5 for c in range(1, 6)}))
-    assert ok["ok"] and len(ok["checks"]) == 5 and not any(c["promoted"] for c in ok["checks"])
-    bad = loop.same_vs_same(m, SEED, checks=5, pairs=10, player=P(tr, gate={1: 0.5, 2: 0.6, 3: 0.5, 4: 0.5,
-                                                                              5: 0.5}))
-    assert not bad["ok"] and bad["checks"][1]["promoted"]
-
-
-def test_gate_cost_measurement_plays_the_worst_case(tmp_path):
-    from vespasian.league import cost, loop
-
-    clock = FakeClock()
-    tr = ScriptedTrainer()
-
-    class Timed(ScriptedPlayer):
-        def __call__(self, a, b, sched, **kw):
-            clock.t += len(sched)            # one second per game
-            return super().__call__(a, b, sched, **kw)
-
-    m = model_api.build(model_api.tiny_config(), seed=3)
-    pl = Timed(tr)
-    r = loop.measure_gate_cost(m, SEED, tmp_path / "cost", sizes=(1, 11, 40), pairs=5, player=pl, clock=clock)
-    for size in (1, 11, 40):
-        assert r["check_s"][size] == 10 * (cost.check_games(size) // 1000)
-    assert r["opponents"][40] == 11
 
 
 @pytest.mark.parametrize("old", [False, True], ids=["new run", "run that began with versions"])

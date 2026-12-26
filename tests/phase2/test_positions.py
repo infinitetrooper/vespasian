@@ -6,7 +6,6 @@ formal ones.
 Contract (vespasian/selfplay/trajectory.py, vespasian/model/encoder.py):
   collect_positions(n, seed, labelled_only=False, distinct=False, encoder=None) -> n rows
       {g, side, q, rq, kind, obs, opts, actions, action, reward, opp, opp_label, opp_q}
-  fit_examples(n, seed) -> (EncodedBatch, targets {action, value, opp_label}, rows)
   label_check(n_decisions, seed) -> {labelled, label_ok, match_fraction, unlabelled_ok_fraction,
       action_ok_fraction, steps_complete, problems, all_ok, ...}
   labels_off_check(n_games, seed) -> {games, same, differ, labels_with_labels_off, all_ok, ...}
@@ -35,13 +34,9 @@ def test_labels_off_gives_the_same_real_training_data():
     assert r["labelled_on"] > 0 and r["labelled_off"] == 0
 
 
-def test_collected_positions_and_fit_examples():
-    import torch
+def test_collected_positions():
+    from vespasian.selfplay.trajectory import collect_positions
 
-    from vespasian.model.encoder import Encoder
-    from vespasian.selfplay.trajectory import collect_positions, fit_examples
-
-    enc = Encoder()
     rows = collect_positions(80, seed=6)
     assert len(rows) == 80
     assert all(len(r["actions"]) == len(r["opts"]) >= 2 and 0 <= r["action"] < len(r["actions"]) for r in rows)
@@ -52,14 +47,6 @@ def test_collected_positions_and_fit_examples():
             assert 0 <= r["opp_label"] < len(r["opp"]["actions"])
         else:
             assert r["opp"] is None
-    batch, targets, ex = fit_examples(40, seed=7, encoder=enc)
-    batch.validate()
-    assert len(batch) == 40 and all(r["opp_label"] >= 0 for r in ex)
-    assert len({enc.encode(r["obs"], r["opts"], None).key() for r in ex}) == 40
-    assert torch.equal(targets["action"], torch.tensor([r["action"] for r in ex]))
-    assert bool((targets["opp_label"] >= 0).all())
-    assert bool((batch.opt_mask.sum(1) > targets["action"]).all())
-    assert bool((batch.oopt_mask.sum(1) > targets["opp_label"]).all())
 
 
 def test_position_key_ignores_order_only():

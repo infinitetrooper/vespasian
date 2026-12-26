@@ -176,7 +176,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def build(run_dir, *, python: str = sys.executable, run_args=(), **kw) -> Supervisor:
     """The supervisor of one run folder: it starts `python -m vespasian.ops.run RUN_DIR [run_args...]` (from the
     project folder, in the run's own process group) and writes its alerts as files in RUN_DIR/alerts (7.5a).
-    run_args: verify's run limits (--witness, --save-before-gate DIR, ...), passed to every run it starts (the Phase 9
+    run_args: verify's run limits (--witness, --max-checks N, ...), passed to every run it starts (the Phase 9
     soak); the final run passes none."""
     from vespasian.ops import alerts, pin
 

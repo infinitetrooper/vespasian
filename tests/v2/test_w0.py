@@ -1,7 +1,7 @@
 """Package W0 of V2 (docs/v2-plan.md): the development switch for the calculator, the frozen V1 fixture and the
 regression script. Written before the code.
 
-    VESPASIAN_CALC_VERIFY=1     model_api.facts_option() and run5's facts option are {"mode": "verify"}, and a worker's
+    VESPASIAN_CALC_VERIFY=1     model_api.facts_option() and the shared facts option are {"mode": "verify"}, and a worker's
                                 max-damage bot uses the verify-mode calculator; any real run is refused while the
                                 variable is set at all. Without it nothing changes.
 """
@@ -25,29 +25,26 @@ SWITCH = "VESPASIAN_CALC_VERIFY"
 # ------------------------------------------------------------------------------------------------ the switch
 def _options() -> list[dict]:
     from vespasian.league import model_api
-    from vespasian.selfplay import run5
 
-    return [model_api.facts_option(), model_api.bridge_options()["facts"], run5._facts_option()]
+    return [model_api.facts_option(), model_api.bridge_options()["facts"]]
 
 
 def test_without_the_variable_the_facts_option_is_what_it_was(monkeypatch, tmp_path):
     from vespasian.league import model_api
-    from vespasian.selfplay import run5
 
     assert (ROOT / "calc" / "manifest.json").exists()
     for value in (None, "", "0", "true"):   # only "1" turns the switch on
         monkeypatch.delenv(SWITCH, raising=False)
         if value is not None:
             monkeypatch.setenv(SWITCH, value)
-        assert _options() == [{"mode": "production"}] * 3, value
+        assert _options() == [{"mode": "production"}] * 2, value
     monkeypatch.setattr(model_api, "ROOT", tmp_path)
-    monkeypatch.setattr(run5, "MANIFEST", tmp_path / "manifest.json")
-    assert model_api.facts_option() == run5._facts_option() == {"mode": "verify"}   # no manifest: verify, as before
+    assert model_api.facts_option() == {"mode": "verify"}   # no manifest: verify, as before
 
 
 def test_with_the_variable_the_facts_option_is_verify(monkeypatch):
     monkeypatch.setenv(SWITCH, "1")
-    assert _options() == [{"mode": "verify"}] * 3
+    assert _options() == [{"mode": "verify"}] * 2
 
 
 def test_a_real_run_is_refused_while_the_variable_is_set(monkeypatch):

@@ -1,4 +1,4 @@
-"""What a move chooser's call asks of the GPU (vespasian/selfplay/actor.py cpu_inputs, one_copy, one_read, past_device;
+"""What a move chooser's call asks of the GPU (vespasian/selfplay/actor.py cpu_inputs, one_copy, one_read;
 vespasian/model5/net.py LEAN_PLAY; decisions.md "Fewer GPU waits and operations per chooser call").
 
 Real self-play is recorded once and replayed on the GPU's path through the actor and the model, run on the CPU
@@ -14,7 +14,7 @@ import torch
 
 from tests.phase5 import tape5
 from tests.phase5.test_actor_tape5 import same
-from vespasian.bench.step_ops import Count, as_on_a_gpu
+from tests.phase5.step_ops import Count, as_on_a_gpu
 from vespasian.model5 import inputs, net
 from vespasian.model5.batch import Batch5, collate5
 from vespasian.selfplay.actor import Actor
@@ -49,38 +49,6 @@ def test_each_switch_alone_changes_nothing(tape, old, on):
                                    {"inference": False}, {"vector": False}], ids=lambda d: "+".join(d) or "defaults")
 def test_all_of_them_change_nothing_with_every_other_switch(tape, old, extra):
     same(tape5.replay(tape, gpu=True, **extra), old)
-
-
-def test_small_batches_that_pack_answer_the_same(tape, monkeypatch):
-    monkeypatch.setattr(net, "PACK_SMALL_GPU", True)          # (computes fewer rows, so a CPU's last bits are its own)
-    old = tape5.replay(tape, gpu=True, **OFF)
-    seen = []
-    real = inputs.make_inputs
-    monkeypatch.setattr(inputs, "make_inputs", lambda *a: seen.append(real(*a)) or seen[-1])
-    new = tape5.replay(tape, gpu=True)
-    same(new, old)
-    assert len(seen) == new.actor.c["forward_passes"] and all(i["pack"] for i in seen)
-
-
-def test_past_versions_on_the_processor_answer_the_same_here(tape, old):
-    """The path only: on one CPU "elsewhere" rounds alike. On the Mac the last bits differ, which is why it is off."""
-    r = tape5.replay(tape, gpu=True, past_device="cpu")
-    same(r, old)
-    past = sum(n for k, (n, _) in r.actor.passes.items() if k != "learner")
-    mine = r.actor.passes["learner"][0]
-    assert past > 0 and r.actor.c["gpu_waits"] == mine                # only the learner's copy went to the "GPU"
-    assert r.actor.c["gpu_copies"] == mine * (3 + 1)
-
-
-def test_the_past_versions_models_are_put_there():
-    a = Actor(None, "meta", 1, options={"past_device": "cpu"})        # (meta: a device that is always there)
-    b = Actor(None, "meta", 1)
-    for actor, want in ((a, "cpu"), (b, "meta")):
-        for key in ("learner", "snap:V3"):
-            m = torch.nn.Linear(2, 2, device="meta" if key == "learner" or want == "meta" else "cpu")
-            actor.set_model(key, m)
-            assert actor._device(key).type == ("meta" if key == "learner" else want)
-            assert next(actor.models[key].parameters()).device == actor._device(key)
 
 
 def test_a_model_that_reads_only_batches_still_gets_one(tape):
@@ -152,11 +120,9 @@ def _count(model, x):
     return sum(c.n.values()), out
 
 
-@pytest.mark.parametrize("pack", [False, True])
-def test_no_preview_no_preview_scorer(model, real_arrays, monkeypatch, pack):
+def test_no_preview_no_preview_scorer(model, real_arrays, monkeypatch):
     """With the inputs made on the CPU it is known whether a position is a team preview; when none is, its scorer stays out.
     The learner's passes (gradients on) keep it: its weights still get their zero gradients."""
-    monkeypatch.setattr(net, "PACK_SMALL_GPU", pack)
     turns = [a for a in real_arrays if not a["preview_mask"].any()]
     pre = [a for a in real_arrays if a["preview_mask"].any()]
     rng = random.Random(SEED)
@@ -188,8 +154,8 @@ def test_no_preview_no_preview_scorer(model, real_arrays, monkeypatch, pack):
     assert all(p.grad is not None for p in model.preview_head.parameters())
 
 
-def test_they_are_on_and_past_device_is_off():
-    assert Actor.cpu_inputs is Actor.one_copy is Actor.one_read is net.LEAN_PLAY is True and Actor.past_device is None
+def test_they_are_on():
+    assert Actor.cpu_inputs is Actor.one_copy is Actor.one_read is net.LEAN_PLAY is True
 
 
 # ------------------------------------------------------------------------------------------------ the Mac's GPU
@@ -223,8 +189,7 @@ def test_mps_a_models_answers_from_windows_are_those_from_single_copies(model, r
 
 
 @mps
-@pytest.mark.parametrize("past", [None, "cpu"])
-def test_mps_an_actors_scores_are_the_old_ways(tape, past):
+def test_mps_an_actors_scores_are_the_old_ways(tape):
     """Real frames through whole actors on the GPU: the numbers every group's sampling sees."""
     msgs = [e[1] for e in tape.events if e[0] == "decide" and len(e[1]) > 2][:12]
     got = []
@@ -234,10 +199,6 @@ def test_mps_an_actors_scores_are_the_old_ways(tape, past):
             m.to("mps")
         a.device = torch.device("mps")
         a.cpu_inputs = a.one_copy = a.one_read = on
-        if on and past:
-            a.past_device = past
-            for k in list(a.models):
-                a.set_model(k, a.models[k])
         out = []
         with tape5.merging(on, on, False):
             for ms in msgs:

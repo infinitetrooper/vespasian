@@ -224,6 +224,7 @@ def test_a_test_pack_or_a_judged_one_is_refused(real):
 def test_training_draws_teams_from_it(real):
     """The engine's own reader, for training seeds (bit 31 clear) and self-test seeds (set)."""
     s = models.stamped(models.load(real / "s.json"))
+    s["teams"]["mix"] = {"top": 0.5, "mutant": 0.3, "legal": 0.2}      # some of each, whatever md-v2 draws
     f = real / "stamped.json"
     f.write_text(models.dumps(s))
     code = ("const p = require('./engine/src/teamgen/pack.js'); const s = p.sourceFrom(process.argv[1], process.argv[2]);"

@@ -11,8 +11,7 @@ The generated inputs (calc/data/dex.json, layout.json, handler-status.json, hand
 `node engine/tools/calc_gen.js inputs` first after a change to the state reader or Showdown.
 
 With --stage (place=False) the addon is left at a staging path next to its place (vespasian_calc.staged.node,
-vespasian_calc_planted.staged.node), its embedded hash checked there, and not moved into place: the bug hunt's
-landing tool (vespasian/verify/hunt_land.py) moves it into place in one rename once both builds have succeeded.
+vespasian_calc_planted.staged.node), its embedded hash checked there, and not moved into place.
 
 build(root=ROOT, planted=False, place=True) -> {"addon", "staged", "build_hash", "embedded_hash", "rustc", "cargo",
                                                 "rustc_path", "cargo_path", "seconds", "command"}

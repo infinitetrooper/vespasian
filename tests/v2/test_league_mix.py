@@ -32,8 +32,9 @@ V2_FLOOR = {"open": 0.45, "closed": 0.45}
 
 
 def v2_settings(**teams) -> dict:
-    """models/md-v2.json on the tiny pack, stamped."""
+    """models/md-v2.json on the tiny pack, stamped, with the shares the generator has unless `teams` says others."""
     s = models.load(ROOT / "models" / "md-v2.json")
+    teams = {"mix": dict(models.SHARES["mix"]), **teams}
     s["pool"]["universe"] = f"{TINY}/universe.json"
     s["teams"].update(pack=f"{TINY}/pack.json.gz", **teams)
     s["odds"] = {"buckets": f"{TINY}/buckets.json.gz", "buckets_sha256": None, "sets": f"{TINY}/sets.json.gz",

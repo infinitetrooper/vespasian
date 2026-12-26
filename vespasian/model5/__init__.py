@@ -10,5 +10,4 @@ parts; until then importing them fails, which is what the tests written first sh
     pack.py     ring records for Rust-frame trajectories: pack5 / unpack5 (part B)
     frames.py   Frames5: the actor's arrays encoder for Phase 5 (decode, keys, opp_part, collate, pack) (part B)
     onepass.py  5.12's one-forward-pass monitor (reused by 6.1 and 8.4) and the no-search scan (part C)
-    routing.py  5.2b's probe model and checker (part C)
 """
