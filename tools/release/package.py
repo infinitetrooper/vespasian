@@ -48,7 +48,7 @@ def results(run_dir, version: int, weights_sha256: str) -> dict:
         raise ReleaseError(f"league.json has no record of version {version}")
     if row["weights_sha256"] != weights_sha256:
         raise ReleaseError(f"version {version}: the stored weights are not the ones league.json tested")
-    out = {"UPDATES": f"{row['training_step']:,}"}
+    out = {}
     for bot in ("random", "maxdamage"):
         y = row["yardstick_detail"][bot]
         out[f"{bot.upper()}_GAMES"], out[f"{bot.upper()}_RATE"] = f"{y['games']:,}", f"{100 * y['rate']:.1f}% won"
@@ -80,15 +80,18 @@ def package(model, run_dir, games_dir, name: str, out) -> dict:
         raise ReleaseError(f"{model} is not a stored version")
     meta = versions.read_meta(src)
     sha, n = meta["weights_sha256"], int(meta["version"])
-    values = {"NAME": name, "ITERATION": f"I{n}", **results(run_dir, n, sha), **showdown(games_dir, sha)}
+    values = {"NAME": name, **results(run_dir, n, sha), **showdown(games_dir, sha)}
     out.mkdir(parents=True)
     try:
         file = out / f"{name}.safetensors"
         export.export_version(src, file)
+        weights = export.load_model_file(file)[0].parameters()
+        values["PARAMETERS"] = f"{sum(p.numel() for p in weights) / 1e6:.1f}"
+        values["SIZE"] = max(1, round(file.stat().st_size / 1e6))
         values["SHA256"] = hashlib.sha256(file.read_bytes()).hexdigest()
         (out / "config.json").write_text(json.dumps({
-            "file": file.name, "sha256": values["SHA256"], "name": name, "iteration": values["ITERATION"],
-            "library_name": "vespasian", "format": export.FORMAT}, indent=1) + "\n")
+            "file": file.name, "sha256": values["SHA256"], "name": name, "library_name": "vespasian",
+            "format": export.FORMAT}, indent=1) + "\n")
         (out / "README.md").write_text(fill(CARD.read_text(), values))
     except BaseException:
         shutil.rmtree(out)

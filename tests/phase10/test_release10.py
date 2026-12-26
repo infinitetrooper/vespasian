@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -53,11 +54,14 @@ def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
     assert sorted(p.name for p in run.out.iterdir()) == ["README.md", "config.json", file.name] and d["iteration"] == 2
     assert export.load_model_file(file)[1]["weights_sha256"] == run.shas[2]
     assert "{{" not in card and hashlib.sha256(file.read_bytes()).hexdigest() in card
-    assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card and "2,000 updates" in card
+    assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card
     assert "| 2 | 1 won, 1 lost |" in card and "| 1 | 0 won, 1 lost |" in card
     config = json.loads((run.out / "config.json").read_text())
     assert config["file"] == file.name and config["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
-    assert "value: 72.0\n" in card and "value: 92.0\n" in card and config["iteration"] == "I2"
+    assert "value: 72.0\n" in card and "value: 92.0\n" in card
+    model = export.load_model_file(file)[0]
+    assert f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f} million parameters" in card
+    assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b|\bV2\b", card)     # the page shows the outcome only
     assert "1080 Elo" in card and "1500" not in card              # look-ahead games are another player
 
 
