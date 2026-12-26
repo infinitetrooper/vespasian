@@ -21,7 +21,6 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
     dumps(settings) -> str                 the form the committed files have
 
 The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
-The optional list "quizzes" names the side quizzes training uses (vespasian/model5/quiz.py, docs/side-quizzes.md); without it: none.
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
 processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
 puts both into the run's trainer block; without them it says nothing about either, and the code's defaults hold.
@@ -161,15 +160,6 @@ def _look_ahead(v, key):
     look_ahead.check(v, key)
 
 
-def _quizzes(v, key):
-    from vespasian.model5 import quiz
-
-    try:
-        quiz.check(v if v is not None else 0)
-    except (TypeError, ValueError) as e:
-        _fail(key, str(e))
-
-
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
@@ -213,12 +203,12 @@ SPEC = _object({
                          "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
         {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
          **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
-}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "speed": SPEED})
+}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "speed": SPEED})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None, "quizzes": None,
+             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None,
              "speed": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
@@ -518,8 +508,6 @@ def _run_block(settings: dict) -> dict:
         from vespasian.lookahead.settings import filled
 
         out["look_ahead"] = filled(settings["look_ahead"])
-    if "quizzes" in settings:
-        out["quizzes"] = settings["quizzes"]
     if "speed" in settings:
         out["speed"] = settings["speed"]
     if "plateau" in settings["gate"]:
@@ -549,7 +537,7 @@ def check_run_block(cfg: dict) -> None:
                                  "sets": _or_null(PATH), "sets_sha256": _or_null(SHA256),
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
-            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "quizzes": _quizzes, "plateau": _whole(1), "speed": SPEED,
+            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "plateau": _whole(1), "speed": SPEED,
              "gate_benchmark": _object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS,
                                         "sheets": _one_of("open", "closed", "mixed"), "pairs": _whole(1)})})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:

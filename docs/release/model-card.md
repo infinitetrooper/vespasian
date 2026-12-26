@@ -88,6 +88,9 @@ On Pokémon Showdown, in rated best-of-one games. With look-ahead, the bot tries
 | Closed team sheets | {{LOOKAHEAD_CLOSED}} | {{SHOWDOWN_CLOSED}} |
 | Ended early by a forfeit or the timer | {{LOOKAHEAD_FORFEITS}} | {{SHOWDOWN_FORFEITS}} |
 
+Look-ahead works with open team sheets only, so with closed ones the bot played without it. The highest Elo came right after a game
+with {{LOOKAHEAD_PEAK_SHEETS}} sheets.
+
 It played three teams with look-ahead and one without, all on the same account. Showdown matches bots only with other bots and with
 people who chose to play bots, so these ratings cannot be compared with ordinary players' ratings.
 
@@ -97,7 +100,7 @@ people who chose to play bots, so these ratings cannot be compared with ordinary
 - **It knows about a third of the legal Pokémon:** the 100 most used in Regulation M-C, the season before. Regulation M-D allows 289, and it
   plays worse with and against the others.
 - **It is made for open team sheets,** and does clearly worse against closed ones.
-- Look-ahead works with open team sheets only, and is an option of the online bot. The play command above runs without it.
+- Look-ahead is an option of the online bot. The play command above runs without it.
 - It does not remember earlier games of a set.
 - Do not use it for advice during rated or tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).

@@ -66,6 +66,7 @@ def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
     assert f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f} million parameters" in card
     assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b|\bV2\b", card)     # the page shows the outcome only
     assert "| **1500** | 1100 |" in card and "| 1470 | 1080 |" in card       # look-ahead games are another player
+    assert "with open sheets." in card
     assert "1900" not in card and "1010" not in card                       # and so is another version
 
 

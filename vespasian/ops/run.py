@@ -240,7 +240,7 @@ def trainer_options(cfg: dict) -> dict:
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
     and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
     ("learner_options"); and look-ahead in training, when the model settings' look_ahead.train has a depth and a share above 0
-    ("look_ahead"), and the side quizzes the model settings name ("quizzes"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
+    ("look_ahead"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
     what they were."""
     from vespasian.ops import runcfg
 
@@ -264,8 +264,6 @@ def trainer_options(cfg: dict) -> dict:
 
         if (train := look_ahead.train(block)) is not None:
             out["look_ahead"] = train
-    if quizzes := (cfg.get("settings") or {}).get("quizzes"):
-        out["quizzes"] = list(quizzes)
     return out
 
 

@@ -4,7 +4,6 @@ Fixed settings (not on the attempt menu; decisions.md "Phase 2 attempt knobs"):
     PPO_PASSES = 2       passes over each batch [B5]; asserted equal to FROZEN["ppo_passes"] when a trainer is made
     CLIP = 0.2           PPO's clip on the probability ratio
     POLICY_WEIGHT = 1.0, VALUE_WEIGHT = 1.0, PRED_WEIGHT = 0.1   loss weights (prediction weight [C9])
-    QUIZ_WEIGHT = 0.1    each side quiz's weight, when the learner has any (below)
     MINIBATCH = 512      samples per optimizer step [B6]
     MAX_GRAD_NORM = 0.5  gradient-norm clip (Phase 0's measured learner step, decisions.md "0.10 harness settings")
 There is no discount anywhere: it is fixed at 1 [C2], so the value output stays a true win chance.
@@ -55,13 +54,6 @@ gets "la": rows, loss (the KL in pass 1, before training on the row) and loss_se
 favourite option is not the target's), grad_share (of the shared layers' gradient, as gradshare; every ADVICE_SHARE_EVERY
 updates, else None), approx_kl_all and approx_kl_advised. Without targets nothing here runs.
 
-Side quizzes (docs/side-quizzes.md; off by default). A model with quiz heads (net.FullNet(quizzes=[...])) and a rollout with
-their labels (Rollout.quiz, vespasian.model5.quiz.labels) add, for each quiz,
-    + QUIZ_WEIGHT x the mean over its parts of the part's cross-entropy over its valid labels (0 for a part without any)
-in fp32. update()'s result then gets "quiz": per quiz quiz_<quiz>_loss (the mean over all minibatches, as pred_loss), per part
-quiz_<quiz>_<part>_loss (the same), _acc (pass 1, before training on the row, as pred_acc_first_pass), _base (what always
-answering the update's commonest class would get) and _labels (how many there were). Without them nothing here runs.
-
 Not-a-number guard: every minibatch's loss and gradient norm, and the parameters after the last step, are
 checked. If any is NaN or infinite, the whole update is undone: parameters and optimizer state are put
 back exactly as they were before it, "skipped" is True and "nonfinite" counts the bad minibatches ("passes",
@@ -87,7 +79,6 @@ CLIP = 0.2
 POLICY_WEIGHT = 1.0
 VALUE_WEIGHT = 1.0
 PRED_WEIGHT = 0.1
-QUIZ_WEIGHT = 0.1
 MINIBATCH = 512
 MAX_GRAD_NORM = 0.5
 ADV_EPS = 1e-8
@@ -215,7 +206,6 @@ class Rollout:
     returns: torch.Tensor
     opp_label: torch.Tensor
     la: tuple | None = None      # look-ahead targets: (Long[B, K] option indices, -1 = none; Float[B, K] probabilities)
-    quiz: torch.Tensor | None = None     # the side quizzes' labels: whole numbers [B, width], -1 = none
 
     def __len__(self) -> int:
         return len(self.batch)
@@ -228,8 +218,6 @@ class Rollout:
                 raise ValueError(f"Rollout.{name} must be a 1-D tensor of length {n}")
         if self.la is not None and not (self.la[0].shape == self.la[1].shape and self.la[0].shape[0] == n):
             raise ValueError(f"Rollout.la must be two tensors of one shape with {n} rows")
-        if self.quiz is not None and (self.quiz.dim() != 2 or self.quiz.shape[0] != n):
-            raise ValueError(f"Rollout.quiz must be [{n}, width], got {tuple(self.quiz.shape)}")
 
 
 # ---------------------------------------------------------------------------------------------- losses
@@ -301,23 +289,6 @@ def _advice_parts(logits, actions, old_logp, idx, p, rows):
     return kl.sum() / rows, stats
 
 
-def quiz_parts_loss(answers: dict, labels, parts) -> tuple:
-    """-> (the quizzes' losses added up, without their weight; stats Float[parts, 3]: each part's mean cross-entropy over its
-    valid labels, how many of them were answered right, how many there are). labels Long[B, width], -1 = none."""
-    losses, stats, of = [], [], {}
-    for p in parts:
-        lab = labels[:, p.start:p.stop].reshape(-1)
-        x = answers[p.name].float().reshape(-1, p.classes)
-        ok = lab >= 0
-        ce = F.cross_entropy(x, lab.clamp(min=0), reduction="none")
-        n = ok.sum().float()
-        losses.append(torch.where(ok, ce, torch.zeros_like(ce)).sum() / n.clamp(min=1.0))
-        of[p.quiz] = of.get(p.quiz, 0) + 1
-        with torch.no_grad():
-            stats.append(torch.stack([losses[-1].detach(), ((x.argmax(-1) == lab) & ok).sum().float(), n]))
-    return sum(v / of[p.quiz] for p, v in zip(parts, losses)), torch.stack(stats)
-
-
 def _total(parts, entropy_coef):
     pg, ent, vl, pr = parts[0], parts[1], parts[2], parts[3]
     rest = POLICY_WEIGHT * pg - entropy_coef * ent + VALUE_WEIGHT * vl
@@ -371,48 +342,6 @@ class _Advised:
         return {**st, "la": la}
 
 
-class _Quizzed:
-    """An update's quiz labels on the trainer's device and what is measured about them (the module docstring)."""
-
-    def __init__(self, trainer, labels):
-        self.parts = tuple(getattr(trainer.model, "_quiz_parts", ()))
-        have = self.parts[-1].stop if self.parts else 0
-        if labels is None or labels.shape[1] != have:
-            raise ValueError(f"the model's side quizzes {list(getattr(trainer.model, 'quizzes', ()))} need {have} labels a row, "
-                             f"the rollout has {0 if labels is None else labels.shape[1]}")
-        self.count = {}
-        for p in self.parts:
-            lab = labels[:, p.start:p.stop].reshape(-1).long()
-            lab = lab[lab >= 0].cpu()
-            if len(lab) and int(lab.max()) >= p.classes:
-                raise ValueError(f"a {p.name} label of {int(lab.max())}, and it has {p.classes} classes")
-            self.count[p.name] = torch.bincount(lab, minlength=p.classes)
-        self.labels = labels.to(trainer.device, torch.long)
-        self.stats = []
-
-    @staticmethod
-    def of(trainer, rollout):
-        """None when neither the model nor the rollout has side quizzes."""
-        if rollout.quiz is None and not getattr(trainer.model, "quizzes", ()):
-            return None
-        return _Quizzed(trainer, rollout.quiz)
-
-    def report(self, st: dict) -> dict:
-        s = torch.stack(self.stats).cpu().double()                       # [minibatches, parts, 3]
-        first, out = s[:len(s) // PPO_PASSES].sum(0), {}
-        mean = s[:, :, 0].mean(0)
-        for quiz in dict.fromkeys(p.quiz for p in self.parts):
-            mine = [i for i, p in enumerate(self.parts) if p.quiz == quiz]
-            out[f"quiz_{quiz}_loss"] = float(mean[mine].mean())
-            for i in mine:
-                name, n, count = f"quiz_{self.parts[i].name}", float(first[i, 2]), self.count[self.parts[i].name]
-                out[f"{name}_loss"] = float(mean[i])
-                out[f"{name}_acc"] = float(first[i, 1]) / n if n else None
-                out[f"{name}_base"] = float(count.max() / count.sum()) if n else None
-                out[f"{name}_labels"] = int(n)
-        return {**st, "quiz": out}
-
-
 class PPOTrainer:
     """PPO with exactly PPO_PASSES passes per batch. No setting changes the number of passes."""
 
@@ -439,7 +368,7 @@ class PPOTrainer:
             self._step_loss = torch.compile(self._loss_eager)
 
     # forward + losses for one minibatch (compiled when compile=True) [B6]
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, quiz=None):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         out = self.model(batch)
         parts = ppo_losses(out, actions, old_logp, adv, ret, label)
         total, _ = _total(parts, entropy_coef)
@@ -447,15 +376,7 @@ class PPOTrainer:
             extra, stats = _advice_parts(out.logits, actions, old_logp, *la)
             total = total + self.advice_weight * extra
             parts = (*parts, stats)
-        if quiz is not None:
-            total, parts = self._add_quiz(out, quiz, total, parts)
         return total, parts
-
-    def _add_quiz(self, out, labels, total, parts):
-        """The loss with the side quizzes' part, and the parts with their statistics as the last one."""
-        with torch.autocast(device_type=self.device.type, enabled=False):
-            extra, stats = quiz_parts_loss(out.quiz, labels, self.model._quiz_parts)
-        return total + QUIZ_WEIGHT * extra, (*parts, stats)
 
     def _autocast(self):
         if self.amp:
@@ -525,7 +446,6 @@ class PPOTrainer:
         dev = self.device
         batch = rollout.batch.to(dev)
         la = _Advised(self, rollout.la) if rollout.la is not None else None
-        quiz = _Quizzed.of(self, rollout)
         adv = rollout.advantages.to(dev, torch.float32)
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch
         t = (rollout.actions.to(dev, torch.long), rollout.old_logp.to(dev, torch.float32), adv,
@@ -551,10 +471,9 @@ class PPOTrainer:
                 idx = perm[start:start + MINIBATCH].to(dev)
                 mb = batch.index(idx)
                 more = la.args(mb, t, idx) if la is not None else ()
-                asked = {} if quiz is None else {"quiz": quiz.labels[idx]}
                 self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more, **asked)
+                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
                 total.backward()
                 gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
                 bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
@@ -562,8 +481,6 @@ class PPOTrainer:
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
-                if asked:
-                    quiz.stats.append(parts[-1])
                 acc += torch.stack([pg.detach(), vl.detach(), pr.detach(), ent.detach(), correct, nlab,
                                     kl, clip, gnorm.detach().float()]).float()
                 if pass_no == 0:
@@ -604,6 +521,4 @@ class PPOTrainer:
             "grad_norm": vals[8] / m,
             "samples": n,
         }
-        if quiz is not None:
-            st = quiz.report(st)
         return st if la is None else la.report(st)

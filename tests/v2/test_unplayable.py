@@ -86,7 +86,7 @@ def test_a_real_game_that_breaks_every_time_is_saved_with_its_record(verify_mode
     def no_answer(self, msgs):
         silent = [self.games[str(m["g"])].spec["seed"] == bad and m["kind"] != "preview" for m in msgs]
         out = iter(real(self, [m for m, s in zip(msgs, silent) if not s]))
-        return [None if s else next(out) for s in silent]
+        return [() if s else next(out) for s in silent]
     monkeypatch.setattr(play.LeaguePlayer, "__call__", no_answer)
     monkeypatch.setattr(server, "BridgeServer", Bridge)
     with pytest.raises(play.UnplayableGame, match=f"battle seed {bad}") as e:
