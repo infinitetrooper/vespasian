@@ -80,7 +80,7 @@ def test_v1_settings_render_the_live_runs_configuration():
 
 @pytest.mark.parametrize("key, value", [
     ("sheets.closed_share", 0.5), ("start_from", "runs/x/V1.pt"), ("gate.slice_floor", {"open": 0.5, "closed": 0.5}),
-    ("odds.buckets", "data/other.json.gz"), ("inputs.schema_version", 2), ("gate.plateau", 20)])
+    ("odds.buckets", "data/other.json.gz"), ("inputs.schema_version", 2), ("gate.plateau", 20), ("speed", {"actor_device": "cpu"})])
 def test_layout_v1_refuses_what_it_would_silently_drop(tmp_path, key, value):
     from vespasian import models
 
@@ -105,7 +105,8 @@ def test_v2_renders_the_plans_shape(stamped):
         "name": "md-v2", "sha256": models.settings_sha256(s), "profile": models.profile(s), "sheets": s["sheets"],
         "teams": s["teams"], "start_from": None, "slice_floor": {"open": 0.45, "closed": 0.45}, "plateau": 20,
         "gate_benchmark": {"opponent": "md-v1", "opponent_weights_sha256": s["benchmark"]["opponent_weights_sha256"],
-                           "teams": "full", "sheets": "open", "pairs": 250}}
+                           "teams": "full", "sheets": "open", "pairs": 250},
+        "speed": {"actor_device": "cpu", "learner": {"flat_adam": True}}}
     assert models.profile(s) == {
         "name": "md-v2", "buckets": s["odds"]["buckets"], "buckets_sha256": s["odds"]["buckets_sha256"],
         "sets": s["odds"]["sets"], "sets_sha256": s["odds"]["sets_sha256"], "closed": "believed"}
@@ -113,8 +114,9 @@ def test_v2_renders_the_plans_shape(stamped):
         "name": "md-v1", "buckets": "data/bucket-table.json.gz",
         "buckets_sha256": hashlib.sha256((ROOT / "data/bucket-table.json.gz").read_bytes()).hexdigest(),
         "sets": None, "sets_sha256": None, "closed": "neutral"}
-    # everything else is the plan's real run, as V1's
+    # everything else is the plan's real run, as V1's, but for the two speed settings
     base = runcfg.template(run_seed=5, k_updates=7, **runcfg.live_builds(ROOT))
+    base["trainer"].update(actor_device="cpu", learner_options={"flat_adam": True})
     assert {k: v for k, v in cfg.items() if k not in ("pool", "settings")} == \
         {k: v for k, v in base.items() if k != "pool"}
 
@@ -175,7 +177,9 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("ppo.lr", 0), ("ppo.batch_size", 81.5), ("gate.pairs", 0), ("gate.slice_floor.open", 2), ("gate.plateau", 0), ("benchmark.gate_pairs", -1),
     ("gate.references", [0, -1]), ("benchmark.min_rate", 0), ("benchmark.sheets", "both"),
     ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
-    ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", [])])
+    ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", []),
+    ("speed", None), ("speed.actor_device", "mps"), ("speed.actor_device", None), ("speed.past_device", "cpu"),
+    ("speed.learner.flat_adam", 1), ("speed.learner.joint_gather", True)])
 def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     from vespasian import models
 
@@ -209,7 +213,7 @@ def test_each_missing_key_is_refused_naming_it(tmp_path):
 
     for path in (V1, V2):
         for key in keys(raw(path)):
-            if key in ("gate.plateau", "benchmark.gate_pairs"):         # left out: 12, and no games
+            if key in ("gate.plateau", "benchmark.gate_pairs") or key.split(".")[0] == "speed":     # may be left out
                 continue
             s = raw(path)
             *parent, last = key.split(".")
@@ -494,6 +498,58 @@ def test_the_next_model_is_only_a_settings_file(stamped, tmp_path):
     cfg = models.render(models.stamp(save(tmp_path / "md-v3.json", s)), run_seed=1, k_updates=1)
     assert cfg["settings"]["name"] == "md-v3" and cfg["settings"]["teams"]["mix"]["top"] == 0.5
     assert run.model_config_of(cfg)["width"] == 256 and run.model_config_of(cfg)["layers"] == 3
+
+
+# ---------------------------------------------------------------------------------------------- the speed settings
+def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped, tmp_path, monkeypatch):
+    """The chooser on the processor and flat_adam (docs/decisions.md): a finalized V2 has them, the run's own checks take
+    them, the trainer gets them, and without the settings asking they stay refused."""
+    from vespasian import models
+    from vespasian.league import model_api
+    from vespasian.ops import launch as mod
+    from vespasian.ops import run, runcfg
+
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)
+    monkeypatch.setattr(model_api, "play_device", lambda: "mps")
+    path = tmp_path / "c.json"
+    mod.finalize_model(stamped, path, run_seed=5, k_updates=7)
+    cfg = json.loads(path.read_text())["config"]
+    assert (cfg["dev"], cfg["trainer"]["device"], cfg["trainer"]["actor_device"]) == (False, "mps", "cpu")
+    assert cfg["trainer"]["learner_options"] == {"flat_adam": True} and "actor" not in cfg["trainer"]
+    assert mod.load_final(path)[0] == cfg                   # what launch checks
+    mod.check_model(stamped, cfg)
+    back = runcfg.load(runcfg.write(tmp_path / "run-config.json", cfg))
+    run.check_settings(back)                                # what every start and resume checks
+    o = run.trainer_options(back)
+    assert (o["device"], o["actor_device"], o["learner_options"]) == ("mps", "cpu", {"flat_adam": True})
+    assert "actor_options" not in o
+
+    def with_(c, **trainer):
+        return dict(c, trainer=dict(c["trainer"], **trainer))
+
+    s = models.load(stamped)
+    del s["speed"]
+    plain = models.render(s, run_seed=5, k_updates=7)
+    assert not {"actor_device", "learner_options"} & set(plain["trainer"]) and "speed" not in plain["settings"]
+    run.check_settings(plain)
+    v1 = models.render(models.load(V1), run_seed=5, k_updates=7)
+    for c in (plain, v1):
+        with pytest.raises(run.Refused, match="actor_device"):
+            run.check_settings(with_(c, actor_device="cpu"))
+        with pytest.raises(run.Refused, match="flat_adam"):
+            run.check_settings(with_(c, learner_options={"flat_adam": True}))
+    # what the settings do not ask for stays refused beside what they do
+    for kw, match in (({"actor": {"past_device": "cpu"}}, "past_device"), ({"actor": {"hold_rows": 4, "hold_ms": 20}}, "hold_rows")):
+        with pytest.raises(run.Refused, match=match):
+            run.check_settings(with_(cfg, **kw))
+    # and a configuration that does not do what its settings say is no configuration
+    for kw, match in (({"actor_device": "mps"}, "trainer.actor_device: "), ({"actor_device": None}, "trainer.actor_device: "),
+                      ({"learner_options": {"flat_adam": False}}, "trainer.learner_options: "),
+                      ({"learner_options": {"flat_adam": True, "joint_gather": True}}, "trainer.learner_options: ")):
+        with pytest.raises(runcfg.ConfigError, match=match):
+            runcfg.validate(with_(cfg, **kw))
+    assert len({runcfg.config_hash(c, ROOT) for c in (cfg, plain, with_(cfg, actor_device="mps"),
+                                                      with_(cfg, learner_options={}))}) == 4
 
 
 # ---------------------------------------------------------------------------------------------- launch

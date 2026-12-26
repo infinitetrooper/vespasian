@@ -125,7 +125,7 @@ def test_a_file_without_the_block_renders_as_before():
         s = models.load(path)
         assert "look_ahead" not in s and "look_ahead" not in canonical(render(s))
     assert set(render(models.load(V2))["settings"]) == {"name", "sha256", "profile", "sheets", "teams", "start_from",
-                                                        "slice_floor"}
+                                                        "slice_floor", "plateau", "gate_benchmark", "speed"}
 
 
 def test_the_block_is_loaded_rendered_and_hashed(tmp_path):
