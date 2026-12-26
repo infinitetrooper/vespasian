@@ -1,7 +1,8 @@
 """Realistic Regulation M-D teams from public team data (docs/realistic-teams.md; decisions.md, "MD V2's training teams
 come from public team data").
 
-    python -m vespasian.realteams fetch DATA        usage files and public replays -> DATA/usage, DATA/replays
+    python -m vespasian.realteams fetch DATA        usage files, public replays and tournament standings
+                                                    -> DATA/usage, DATA/replays, DATA/tournaments
     python -m vespasian.realteams knowledge DATA    what they say about each form   -> DATA/knowledge.json
     python -m vespasian.realteams batch DATA OUT.jsonl --count N --floor K [--known OLD.jsonl ...]
     python -m vespasian.realteams check OUT.jsonl   the marks of a batch; exit 0 only if all hold

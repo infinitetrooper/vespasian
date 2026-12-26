@@ -5,6 +5,9 @@
     parse_log(text) -> [side]      {"side", "player", "rating", "won", "poke": [names], "sets": [set] or None}
         sets: the open team sheet (|showteam|), without stat points: {"species", "item", "ability", "moves", "nature"}
     read_sides(folder) -> yields every side of every log in the folder, with the replay's "id"
+    fetch_tournaments(out, since, name_has="M-D")     Limitless standings of the Regulation M-D tournaments since a date
+    read_entries(folder) -> yields every tournament entry with a full team list as a side: "rating" is None, and
+        "event" is {"placing", "players", "wins", "losses"}
 """
 from __future__ import annotations
 
@@ -18,6 +21,8 @@ from pathlib import Path
 STATS = "https://www.smogon.com/stats"
 REPLAYS = "https://replay.pokemonshowdown.com"
 AGENT = {"User-Agent": "team-research-script"}
+LIMITLESS = "https://play.limitlesstcg.com/api"
+LIMITLESS_WAIT = 6.5        # seconds between requests: 50 in 5 minutes are allowed
 PAGE = 51                   # a full page of the replay search; a shorter one is the last
 
 
@@ -112,3 +117,43 @@ def read_sides(folder):
     for path in sorted(Path(folder).glob("*.log")):
         for side in parse_log(path.read_text(errors="replace")):
             yield {"id": path.stem, **side}
+
+
+def fetch_tournaments(out, since: str, name_has: str = "M-D") -> int:
+    """Tournaments whose format is Regulation M-D, or a custom format with `name_has` in the name; the largest first."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    listed = []
+    for page in range(1, 50):
+        rows = json.loads(get(f"{LIMITLESS}/tournaments?game=VGC&limit=500&page={page}") or b"[]")
+        time.sleep(LIMITLESS_WAIT)
+        listed += rows
+        if not rows or rows[-1]["date"] < since:
+            break
+    mine = [t for t in listed if t["date"] >= since and (t["format"] == "M-D" or (t["format"] == "CUSTOM" and name_has in t["name"].upper()))]
+    (out / "index.json").write_text(json.dumps(mine))
+    for t in sorted(mine, key=lambda t: -t["players"]):
+        path = out / f"{t['id']}.json"
+        if not path.exists():
+            data = get(f"{LIMITLESS}/tournaments/{t['id']}/standings")
+            time.sleep(LIMITLESS_WAIT)
+            if data:
+                path.write_bytes(data)
+    return len(mine)
+
+
+def read_entries(folder):
+    folder = Path(folder)
+    index = folder / "index.json"
+    for t in json.loads(index.read_text()) if index.exists() else []:
+        path = folder / f"{t['id']}.json"
+        for row in json.loads(path.read_text()) if path.exists() else []:
+            team, record = row.get("decklist") or [], row.get("record") or {}
+            if len(team) != 6 or not all(isinstance(m, dict) and m.get("name") for m in team):
+                continue
+            yield {"id": t["id"], "side": row.get("player") or "", "player": to_id(row.get("player") or row.get("name") or ""),
+                   "rating": None, "won": False, "poke": [m["name"] for m in team],
+                   "sets": [{"species": m["name"], "item": to_id(m.get("item") or ""), "ability": to_id(m.get("ability") or ""),
+                             "moves": [to_id(a) for a in m.get("attacks") or [] if a], "nature": to_id(m.get("nature") or "")} for m in team],
+                   "event": {"placing": row.get("placing"), "players": t["players"], "wins": record.get("wins", 0),
+                             "losses": record.get("losses", 0)}}

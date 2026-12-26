@@ -78,6 +78,24 @@ def test_a_log_gives_both_sides_and_the_open_sheet():
     assert (b["player"], b["rating"], b["won"], b["sets"]) == ("bob", 1400, False, None)
 
 
+def test_tournament_entries_are_sides_with_their_result(universe, tmp_path):
+    team = [{"name": n, "item": "Focus Sash", "ability": "Prankster", "attacks": ["Moonblast", "Protect"], "nature": "Timid"}
+            for n in ("Whimsicott", "Sneasler", "Heatran", "Garchomp", "Torkoal", "Venusaur")]
+    (tmp_path / "index.json").write_text(json.dumps([{"id": "t1", "players": 70, "date": "2026-12-20", "format": "M-D", "name": "Cup"}]))
+    (tmp_path / "t1.json").write_text(json.dumps([
+        {"player": "ann", "placing": 2, "record": {"wins": 7, "losses": 1}, "decklist": team},
+        {"player": "bob", "placing": 40, "record": {"wins": 2, "losses": 4}, "decklist": team[:5]},
+        {"player": "cy", "placing": 41, "record": {"wins": 1, "losses": 4}, "decklist": None}]))
+    (side,) = sources.read_entries(tmp_path)
+    assert side["player"] == "ann" and side["poke"][0] == "Whimsicott" and side["event"] == {"placing": 2, "players": 70, "wins": 7, "losses": 1}
+    assert side["sets"][0] == {"species": "Whimsicott", "item": "focussash", "ability": "prankster", "moves": ["moonblast", "protect"], "nature": "timid"}
+    assert knowledge.side_weight(side) == 4.0
+    weights = [knowledge.event_weight({"placing": p, "players": n, "wins": w, "losses": l})
+               for p, n, w, l in ((1, 16, 5, 0), (9, 40, 5, 3), (20, 40, 3, 4), (30, 40, 1, 5), (5, 40, 1, 1))]
+    assert weights == [2.5, 1.5, 1.0, 0.7, 3.0]
+    assert knowledge.side_weight({"rating": 1700}) == 2.0 and knowledge.side_weight({"rating": None}) == 0.7
+
+
 def test_only_champions_stat_points_count_as_a_spread(universe):
     assert knowledge.spread_key("Adamant:2/32/0/0/0/32", universe) == "adamant:2/32/0/0/0/32"
     for bad in ("Adamant:4/252/0/0/0/252", "Adamant:2/33/0/0/0/31", "Nice:2/32/0/0/0/32", "Adamant:2/32"):

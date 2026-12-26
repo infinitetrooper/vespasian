@@ -10,15 +10,16 @@ The model still learns only from its own games.
 |---|---|
 | Public replays of Regulation M-D on Pokémon Showdown, best-of-three with open team sheets | Whole real teams: six Pokémon with item, ability, moves and nature. A sheet does not show stat points. |
 | The same replays' team previews, also without a sheet | Which six Pokémon are played together |
+| Standings of Regulation M-D tournaments on [Limitless](https://play.limitlesstcg.com/) | Whole real teams with their result: wins, losses and place. A team that did well is drawn more often. |
 | [Smogon usage statistics](https://www.smogon.com/stats/) for the Champions formats | Stat spreads, and for Pokémon with few sheets: items, moves, abilities and teammates. Regulation M-C doubles at the 1760 cutoff counts most; the other Champions formats are read only for a Pokémon the doubles files hardly know. |
 
-The downloads stay in a scratch folder outside the repository. Smogon states no licence for its statistics and the
-replays are other people's games, so this repository holds the method and not the files.
+The downloads stay in a scratch folder outside the repository. Smogon states no licence for its statistics, and the
+replays and tournament entries are other people's games, so this repository holds the method and not the files.
 
 ## Commands
 
 ```
-python -m vespasian.realteams fetch DATA --months 2026-11 2026-10 2026-09
+python -m vespasian.realteams fetch DATA --months 2026-11 2026-10 2026-09 --since 2026-12-01
 python -m vespasian.realteams knowledge DATA
 python -m vespasian.realteams batch DATA OUT/teams-0002.jsonl --count 10000 --floor 20 --known OUT/teams-0001.jsonl
 python -m vespasian.realteams check DATA OUT/teams-0002.jsonl --floor 20
@@ -30,8 +31,8 @@ teams. `--floor` is the least number of teams every one of the 289 Pokémon is i
 
 ## How a batch is made
 
-1. **Real teams** (`replay-sheet`): teams from open sheets, the highest rated and most played first, up to 60% of the
-   batch. Stat points are drawn from the usage spreads of that Pokémon with that nature.
+1. **Real teams** (`replay-sheet`, `tournament-sheet`): teams from open sheets and tournament team lists, the best
+   results, highest ratings and most players first, up to 60% of the batch. Stat points are drawn from the usage spreads of that Pokémon with that nature.
 2. **The floor** (`stats-floor`): for every Pokémon in fewer than `--floor` teams, teams are built around it. Each
    teammate is drawn by how often it is played with the Pokémon already chosen. A set is a whole set from an open
    sheet where there are enough, otherwise drawn from usage odds, and by a simple rule for a Pokémon no source knows.

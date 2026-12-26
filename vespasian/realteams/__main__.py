@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -30,6 +31,7 @@ def main(argv=None) -> int:
     p.add_argument("data", type=Path)
     p.add_argument("--months", nargs="+", required=True, help="months of usage files, such as 2026-11 2026-10 2026-09")
     p.add_argument("--pages", type=int, default=3000, help="pages of 50 replays to go back, for each format")
+    p.add_argument("--since", required=True, help="tournaments from this date on, such as 2026-12-01")
     p = sub.add_parser("knowledge", help="DATA/knowledge.json from the downloads")
     p.add_argument("data", type=Path)
     p = sub.add_parser("batch", help="a batch of new teams")
@@ -48,11 +50,13 @@ def main(argv=None) -> int:
     if args.command == "fetch":
         files = sources.fetch_usage(args.data / "usage", args.months)
         found = sources.fetch_replays(args.data / "replays", FORMATS, args.pages)
-        print(f"{len(files)} usage files, {found} replays listed")
+        events = sources.fetch_tournaments(args.data / "tournaments", args.since)
+        print(f"{len(files)} usage files, {found} replays listed, {events} tournaments")
         return 0
     universe = load_universe(args.data)
     if args.command == "knowledge":
-        known = knowledge.build(universe, args.data / "usage", sources.read_sides(args.data / "replays"))
+        sides = itertools.chain(sources.read_sides(args.data / "replays"), sources.read_entries(args.data / "tournaments"))
+        known = knowledge.build(universe, args.data / "usage", sides)
         (args.data / "knowledge.json").write_text(json.dumps(known))
         print(f"{len(known['teams'])} real teams with open sheets, {len(known['sixes'])} real sixes, "
               f"{sum(bool(x['library']) for x in known['forms'].values())} forms with sets from sheets, "

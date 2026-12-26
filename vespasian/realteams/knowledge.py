@@ -1,6 +1,6 @@
 """What the public data says about each form of the legal list.
 
-    build(universe, usage_dir, sides) -> knowledge
+    build(universe, usage_dir, sides) -> knowledge      sides: of replays (sources.read_sides) and tournaments (read_entries)
         {"forms": {id: {"popularity", "usage_n", "replay_n", "variants", "library", "mates_usage", "mates_replay"}},
          "teams": [real teams with open sheets], "sixes": [real sixes]}
     variants: {"" or a Mega Stone: {"n", "abilities", "items", "moves", "spreads"}}, usage weights of what is legal for the
@@ -10,7 +10,8 @@
 
 Usage files count by weight: Regulation M-C doubles of the latest months at the 1760 cutoff first (VGC), all ratings a
 little; a form with next to nothing there also reads the other Champions formats (THIN, OTHER_WEIGHT). A team of a replay
-counts once however often it was played; more players and a higher rating weigh more (team_weight).
+or of a tournament counts once however often it was played; more players, a higher rating, and a better tournament
+result weigh more (side_weight, team_weight).
 """
 from __future__ import annotations
 
@@ -34,8 +35,23 @@ def rating_weight(rating) -> float:
     return 2.0 if rating >= 1600 else 1.5 if rating >= 1450 else 1.0 if rating >= 1250 else 0.7
 
 
-def team_weight(rating, players: int) -> float:
-    return rating_weight(rating) * (1 + math.log2(players))
+def event_weight(event: dict) -> float:
+    """A tournament entry: by its share of wins, and more for a place near the top of a large field."""
+    games = event["wins"] + event["losses"]
+    rate = event["wins"] / games if games >= 3 else 0.0
+    w = 2.5 if rate >= 0.7 else 1.5 if rate >= 0.55 else 1.0 if rate >= 0.4 else 0.7
+    placing = event.get("placing") or 10 ** 9
+    if placing <= 4 and event["players"] >= 64:
+        return 4.0
+    return 3.0 if placing <= 8 and event["players"] >= 32 else w
+
+
+def side_weight(side: dict) -> float:
+    return event_weight(side["event"]) if side.get("event") else rating_weight(side["rating"])
+
+
+def team_weight(best: float, players: int) -> float:
+    return best * (1 + math.log2(players))
 
 
 class Names:
@@ -134,7 +150,7 @@ def build(universe, usage_dir, sides) -> dict:
     for path, weight in other:
         read(path, weight, False, thin)
 
-    teams, sixes = {}, defaultdict(lambda: {"players": set(), "games": 0, "rating": 0})
+    teams, sixes = {}, defaultdict(lambda: {"players": set(), "games": 0, "rating": 0, "best": 0.0})
     for side in sides:
         forms = [names.form(p) for p in side["poke"]]
         if None in forms or len({species[f]["base"] for f in forms}) != 6:
@@ -143,21 +159,27 @@ def build(universe, usage_dir, sides) -> dict:
         six["players"].add(side["player"])
         six["games"] += 1
         six["rating"] = max(six["rating"], side["rating"] or 0)
+        six["best"] = max(six["best"], side_weight(side))
         sets = sheet(side["sets"], names, universe)
         if sets:
-            t = teams.setdefault(json.dumps(sets, sort_keys=True), {"sets": sets, "players": set(), "games": 0, "wins": 0, "rating": 0})
+            t = teams.setdefault(json.dumps(sets, sort_keys=True), {"sets": sets, "players": set(), "games": 0, "wins": 0, "rating": 0,
+                                                                    "best": 0.0, "event": None})
+            event = side.get("event")
             t["players"].add(side["player"])
-            t["games"] += 1
-            t["wins"] += bool(side["won"])
+            t["games"] += event["wins"] + event["losses"] if event else 1
+            t["wins"] += event["wins"] if event else bool(side["won"])
             t["rating"] = max(t["rating"], side["rating"] or 0)
+            t["best"] = max(t["best"], side_weight(side))
+            if event and (t["event"] is None or event_weight(event) > event_weight(t["event"])):
+                t["event"] = event
 
     library, replay_n, replay_mates = defaultdict(Counter), Counter(), defaultdict(Counter)
     for t in teams.values():
-        t["w"] = team_weight(t["rating"], len(t["players"]))
+        t["w"] = team_weight(t["best"], len(t["players"]))
         for s in t["sets"]:
             library[s["species"]][json.dumps([s["item"], s["ability"], s["moves"], s["nature"]])] += t["w"]
     for forms, six in sixes.items():
-        w = team_weight(six["rating"], len(six["players"]))
+        w = team_weight(six["best"], len(six["players"]))
         for f in forms:
             replay_n[f] += w
             for g in forms:
@@ -173,7 +195,7 @@ def build(universe, usage_dir, sides) -> dict:
                       "library": top(library[f], KEEP["library"]), "mates_usage": top(mates[f], KEEP["mates"]),
                       "mates_replay": dict(replay_mates[f])} for f in sorted(species)},
         "teams": [{"sets": t["sets"], "w": t["w"], "players": len(t["players"]), "games": t["games"], "wins": t["wins"],
-                   "rating": t["rating"]} for _, t in sorted(teams.items())],
+                   "rating": t["rating"], "event": t["event"]} for _, t in sorted(teams.items())],
         "sixes": [{"six": list(k), "players": len(e["players"]), "games": e["games"], "rating": e["rating"]}
                   for k, e in sorted(sixes.items())],
     }

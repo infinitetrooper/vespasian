@@ -9,7 +9,8 @@
     marks(rows, universe, floor) -> {"problems": [...], ...}       what `check` prints; MARKS are the limits
 
 Where a batch's teams come from, in this order:
-    replay-sheet  a real team from an open team sheet, best weight first, up to SHEET_SHARE of the batch (less when the
+    replay-sheet, tournament-sheet
+                  a real team from an open team sheet or a tournament's team list, best weight first, up to SHEET_SHARE of the batch (less when the
                   floor needs the room). Its stat points
                   are drawn from the usage spreads of that form with that nature (a sheet does not show them).
     stats-floor   for every form in fewer than `floor` teams: teams grown around it
@@ -258,7 +259,10 @@ def _batch(builder: Builder, validate, count: int, floor: int, known_ids, known_
         if len(rows) >= count * sheet_share:
             break
         team, _ = builder.dress([s["species"] for s in t["sets"]], {s["species"]: s for s in t["sets"]})
-        add(team, t["w"], "replay-sheet", f"players {t['players']}, games {t['games']}, wins {t['wins']}, rating {t['rating']}", False)
+        event = t.get("event")
+        detail = f"players {t['players']}, games {t['games']}, wins {t['wins']}, rating {t['rating']}"
+        add(team, t["w"], "tournament-sheet" if event else "replay-sheet",
+            detail + (f", place {event['placing']} of {event['players']}" if event else ""), False)
     settle()
     for _ in range(100):
         have = Counter(m["species"] for r in rows for m in r["team"]["mons"])
