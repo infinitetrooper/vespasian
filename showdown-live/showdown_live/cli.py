@@ -1,5 +1,7 @@
-"""python showdown-live start [MODEL] [VERSION] | results        (showdown-live/README.md)
+"""python showdown-live play | start [MODEL] [VERSION] | results        (showdown-live/README.md)
 
+    play      a downloaded model against you, on this computer only: no account, no password. Downloads the model the
+              first time, and does what is missing of the project's setup
     start     the bot on Pokemon Showdown, from this folder's .env and team.txt. `start MD-V1 latest` plays the newest
               promoted version and changes to a newer one by itself, between games; `start MD-V1 V7` stays with that
               version; without a name it is the first model in models.json, latest. It plays rated games and takes
@@ -24,6 +26,13 @@ def parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     home = {"default": str(HOME), "help": "the folder with .env, team.txt and games/ (default: showdown-live)"}
+
+    pl = sub.add_parser("play", help="play against a published model on this computer; no account needed")
+    pl.add_argument("--model-file", default=None, help="a model file (.safetensors) you already have; nothing is downloaded")
+    pl.add_argument("--repo", default=None, help="another Hugging Face repository made for this project")
+    pl.add_argument("--team", default=None, help="a file with the bot's team, as Showdown's export text (default: a new "
+                                                 "one for every game, from Pokémon it knows)")
+    pl.add_argument("--no-browser", action="store_true", help="only print the address")
 
     st = sub.add_parser("start", help="put the bot online")
     st.add_argument("which", nargs="*", metavar="MODEL VERSION",
@@ -150,6 +159,26 @@ def cmd_start(a) -> int:
     return code
 
 
+def cmd_play(a) -> int:
+    from showdown_live import Refused, local, run
+    from vespasian.ops import bootstrap
+
+    try:
+        if a.model_file and a.repo:
+            raise Refused("--model-file and --repo are two different models")
+        if a.model_file and not Path(a.model_file).is_file():
+            raise Refused(f"no such file: {a.model_file}")
+        if not bootstrap.check()["ok"] and bootstrap.setup(log=_say):
+            return 1
+        if a.team:
+            run.check_team(a.team)
+        file = a.model_file or local.fetch(a.repo or local.REPO, log=_say, token=os.environ.get("HF_TOKEN"))
+        return local.play(file, team=a.team, browser=not a.no_browser, seed=int.from_bytes(os.urandom(4)), log=_say)
+    except (Refused, ValueError) as e:                      # ValueError: the model file's own words
+        _say(f"refused: {e}", err=True)
+        return 2
+
+
 def cmd_results(a) -> int:
     _print_results(Path(a.home) / "games")
     return 0
@@ -157,4 +186,4 @@ def cmd_results(a) -> int:
 
 def main(argv=None) -> int:
     a = parse(argv)
-    return {"start": cmd_start, "results": cmd_results}[a.cmd](a)
+    return {"play": cmd_play, "start": cmd_start, "results": cmd_results}[a.cmd](a)

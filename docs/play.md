@@ -1,6 +1,23 @@
 # Playing against Vespasian
 
-You play it on Pokémon Showdown: the bot goes online there with its own account, and you or anyone else challenges it.
+There are two ways. On your own computer, which needs no account, or online, where the bot has its own Showdown account and anyone can
+challenge it.
+
+## On your own computer
+
+```sh
+./play.sh
+```
+
+It does what is missing of the [setup](setup.md), downloads the published model, starts the pinned Showdown server on this computer
+only, and opens Showdown's page in your browser. The terminal says what to click, and has a team to paste if you have none. Ctrl-C stops it.
+
+- `--model-file FILE` plays a file you already have, and `--team FILE` gives the bot a team. Without one it takes a new team every game, of
+  Pokémon it trained with.
+- Use Chrome. Safari may not let a web page talk to your own computer; it has not been tried.
+- The page and its pictures come from Showdown's site, so you need the internet. The games stay on your computer, in `.cache/play/games`.
+
+The rest of this page is about the online bot.
 
 ## Before the first time
 

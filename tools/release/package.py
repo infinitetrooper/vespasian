@@ -2,8 +2,9 @@
 
     python tools/release/package.py [--model latest|N] [--run runs/final] [--games showdown-live/games]
                                     [--name vespasian-md-v1] [--out .cache/release/<name>]
-        writes <name>.safetensors (vespasian/league/export.py) and README.md, the model card: docs/release/model-card.md
-        with every {{BLANK}} filled in. Prints JSON {"folder", "iteration", "file", "sha256", "games"}. Reads the run and
+        writes <name>.safetensors (vespasian/league/export.py); config.json, which names it and its checksum (what
+        `showdown-live play` downloads by, and what Hugging Face counts downloads by); and README.md, the model card:
+        docs/release/model-card.md with every {{BLANK}} filled in. Prints JSON {"folder", "iteration", "file", "sha256", "games"}. Reads the run and
         the games only; refuses a folder that already exists, and leaves none behind when something is missing.
 
     fill(template, values) -> text      ReleaseError when a blank has no value or a value has no blank
@@ -51,6 +52,7 @@ def results(run_dir, version: int, weights_sha256: str) -> dict:
     for bot in ("random", "maxdamage"):
         y = row["yardstick_detail"][bot]
         out[f"{bot.upper()}_GAMES"], out[f"{bot.upper()}_RATE"] = f"{y['games']:,}", f"{100 * y['rate']:.1f}% won"
+        out[f"{bot.upper()}_VALUE"] = f"{100 * y['rate']:.1f}"
     return out
 
 
@@ -84,6 +86,9 @@ def package(model, run_dir, games_dir, name: str, out) -> dict:
         file = out / f"{name}.safetensors"
         export.export_version(src, file)
         values["SHA256"] = hashlib.sha256(file.read_bytes()).hexdigest()
+        (out / "config.json").write_text(json.dumps({
+            "file": file.name, "sha256": values["SHA256"], "name": name, "iteration": values["ITERATION"],
+            "library_name": "vespasian", "format": export.FORMAT}, indent=1) + "\n")
         (out / "README.md").write_text(fill(CARD.read_text(), values))
     except BaseException:
         shutil.rmtree(out)

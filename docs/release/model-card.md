@@ -1,40 +1,79 @@
 ---
 license: mit
+library_name: vespasian
+pipeline_tag: reinforcement-learning
 tags:
   - reinforcement-learning
+  - deep-reinforcement-learning
   - self-play
+  - ppo
+  - game-ai
   - pokemon
+  - pokemon-showdown
   - vgc
+model-index:
+  - name: Vespasian MD V1
+    results:
+      - task:
+          type: reinforcement-learning
+          name: Pokémon VGC doubles, Regulation M-D
+        dataset:
+          name: Self-test, 1,000 games against a bot that always picks the most damage
+          type: vespasian-maxdamage
+        metrics:
+          - type: win_rate
+            name: Games won (%)
+            value: {{MAXDAMAGE_VALUE}}
+      - task:
+          type: reinforcement-learning
+          name: Pokémon VGC doubles, Regulation M-D
+        dataset:
+          name: Self-test, 1,000 games against a bot that plays at random
+          type: vespasian-random
+        metrics:
+          - type: win_rate
+            name: Games won (%)
+            value: {{RANDOM_VALUE}}
 ---
 
 # Vespasian MD V1
 
-Vespasian MD V1 plays Pokémon VGC doubles under Regulation M-D of Pokémon Champions. It learned only by playing against
-itself, starting from random moves, on one M1 MacBook Air. [How it learned](https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs)
-explains this for beginners. The code is at [infinitetrooper/vespasian](https://github.com/infinitetrooper/vespasian).
+A small model that plays Pokémon VGC doubles (Pokémon Champions, Regulation M-D). It started from random moves and learned only by
+playing against itself, on one M1 MacBook Air.
 
-## Use it
+**It is an early model: it loses more games than it wins on Pokémon Showdown.** [What comes next](#what-comes-next) says what the
+next ones are built to fix.
 
-Set up the code as its README says, download `{{NAME}}.safetensors` from this page into `.cache/models/`, give the bot a Showdown account and a team (`docs/play.md`), then run:
+- **Play it:** the three lines below
+- **How it learned, for beginners:** [the presentation](https://claude.ai/artifact/BEyfQvV4wyfru9cL1BhqDs)
+- **Code:** [infinitetrooper/vespasian](https://github.com/infinitetrooper/vespasian)
+
+## Play against it
+
+You need a Mac with an M chip or 64-bit Linux, and [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/),
+[Node](https://nodejs.org) 22.18 or newer, [pnpm](https://pnpm.io/installation) and [Rust](https://rustup.rs). Then:
 
 ```sh
-uv run python showdown-live start --model-file .cache/models/{{NAME}}.safetensors
+git clone https://github.com/infinitetrooper/vespasian.git
+cd vespasian
+./play.sh
 ```
 
-It needs this project's code. It does not load in `transformers`.
+The last line sets the project up, downloads this model, starts a private Pokémon Showdown server on your computer, and opens
+Showdown's page in your browser. Challenge **Vespasian** there. You need no account, and it gives you a team to paste if you have none. The first
+start takes several minutes, later ones less than one. Use Chrome if you can.
 
-## Details
+It plays on the processor, so you need no graphics card.
 
-| | |
+| You want to | Do this |
 | --- | --- |
-| Type | Transformer, about 5 million parameters |
-| Input | The battle as one player sees it, with computed damage and speed facts |
-| Output | A choice among the legal actions, and a win chance |
-| Training | PPO self-play, 20% of games against past versions, win or loss as the only reward |
-| Learned from | {{UPDATES}} updates of 8,192 decisions each |
-| Training iteration | {{ITERATION}}, the last and best one of its training run. An iteration is a model that beat the one before it, not a release |
-| Code | Git tag `MD-V1` |
-| File checksum (sha256) | `{{SHA256}}` |
+| Stop it | Ctrl-C in the terminal |
+| Give the bot a team | `./play.sh --team my-team.txt`, with a team from Showdown's Import/Export |
+| Use a file you downloaded yourself | `./play.sh --model-file {{NAME}}.safetensors` |
+| Put it online as a Showdown bot | [docs/play.md](https://github.com/infinitetrooper/vespasian/blob/main/docs/play.md). Showdown wants every bot registered first |
+
+This is not a language model, so Ollama, LM Studio and `transformers` cannot run it. It needs this project's code, which turns a
+battle into the numbers the model reads.
 
 ## Results
 
@@ -57,16 +96,50 @@ Its rating after these games was {{SHOWDOWN_RATING}} Elo. Showdown matches bots 
 to play bots, so this cannot be compared with ordinary players' ratings. Earlier models of the same training run played on the
 same account, so the rating did not start fresh.
 
+## What comes next
+
+Later models are being built to fix what this one gets wrong:
+
+| Where V1 falls short | What is being done |
+| --- | --- |
+| **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before; Regulation M-D allows 289. It plays worse with and against the others. | MD V2 is built to train with every legal Pokémon, item, ability and move. |
+| **It never trained with closed team sheets,** and does clearly worse against them. | MD V2 trains with open and closed sheets. |
+| **By itself it does not look ahead.** | The bot can play each good choice out one turn further before it picks. Results with that will be added here. |
+| **It stopped improving early.** | New training settings are being tested before MD V2 starts its long run. |
+
+MD V2 is not trained yet, so none of this is a result. It will be released only if it beats this model.
+
 ## Limits
 
-- **It loses more games than it wins on Showdown.** It is an experiment in learning on one laptop, not a strong player.
-- **It knows about a third of the legal Pokémon.** It trained with the 100 most used in Regulation M-C, the season before, while
-  Regulation M-D allows 289. Teams often hold one it has never seen, and it plays those worse.
-- **It never trained with closed team sheets,** and does clearly worse against them.
-- By itself it does not look ahead, and it does not remember earlier games of a set. The bot can also play each good choice out one
-  turn further before it picks (`--look-ahead`). Results with that will be added here once it has played a few hundred games.
-- Do not use it for advice during tournament games. Showdown's staff [treat that as
+- It is an experiment in learning on one laptop, not a strong player.
+- It plays Regulation M-D doubles only, and does not remember earlier games of a set.
+- Do not use it for advice during rated or tournament games. Showdown's staff [treat that as
   cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
+
+## Details
+
+| | |
+| --- | --- |
+| Type | Transformer, about 5 million parameters |
+| Input | The battle as one player sees it, with computed damage and speed facts |
+| Output | A choice among the legal actions, and a win chance |
+| Training | PPO self-play, 20% of games against past versions, win or loss as the only reward |
+| Learned from | {{UPDATES}} updates of 8,192 decisions each |
+| Training iteration | {{ITERATION}}, the last and best one of its training run. An iteration is a model that beat the one before it, not a release |
+| Code it was trained with | Git tag `MD-V1` |
+| Files | `{{NAME}}.safetensors`, the model; `config.json`, its name and checksum |
+| Checksum (sha256) | `{{SHA256}}` |
+
+## Citation
+
+```bibtex
+@misc{vespasian-md-v1,
+  title = {Vespasian MD V1: a Pokémon VGC model trained by self-play on one laptop},
+  author = {infinitetrooper},
+  year = {2026},
+  url = {https://huggingface.co/infinitetrooper/vespasian-md}
+}
+```
 
 ## Credits
 

@@ -53,7 +53,13 @@ It has been tried on an M1 Mac and on x86-64 Linux only. [docs/setup.md](docs/se
 When the bot is online, challenge **Vespasianus** on [Pokémon Showdown](https://play.pokemonshowdown.com) in the format
 `[Gen 9 Champions] VGC 2026 Reg M-D`, or its best-of-three version. It takes one game at a time, and it is not always online.
 
-To run a bot of your own on Showdown with a downloaded model, see [docs/play.md](docs/play.md).
+Or play a published model on your own computer. It needs no account, and gives you a team if you have none:
+
+```sh
+./play.sh
+```
+
+[docs/play.md](docs/play.md) has more on both, and on running a bot of your own.
 
 ## How it learns
 

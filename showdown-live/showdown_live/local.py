@@ -1,0 +1,150 @@
+"""`python showdown-live play`: a published model against a person, on this computer only. For whoever downloads a model:
+no bot account, no password, no team of their own. The bot that goes online on Showdown is `start` (run.py).
+
+    fetch(repo, folder, log=print, token=None) -> Path      the repository's model file, downloaded once. config.json there
+        names it: {"file", "sha256", ...}. A file already here with that checksum is kept, and when Hugging Face cannot be
+        reached the last one is used. Refused when the bytes are not the ones config.json names
+    lend_team(seed) -> text                                 a legal team to import, from Pokémon the model knows
+    guide(port, team) -> text                               what the person does next
+    play(model_file, *, team=None, browser=True, seed=0, log=print) -> exit code
+        the pinned Showdown server on 127.0.0.1, a free port, and the bot "Vespasian" on it, until Ctrl-C or a closed
+        terminal. Showdown's own page, opened from the server's address, is what the person plays in; it talks to this
+        server, and to Showdown's site for its pictures and for the name the person picks
+
+Games are saved in .cache/play/games. The server and the session are the ones the tests use (livetest/).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from showdown_live import Refused
+from showdown_live.run import NODE, ROOT, SRC, alive
+
+HUB = "https://huggingface.co"
+REPO = "infinitetrooper/vespasian-md"
+MODELS = ROOT / ".cache" / "models"
+GAMES = ROOT / ".cache" / "play" / "games"
+FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.safetensors")
+
+
+def _open(repo: str, name: str, token: str | None):
+    req = urllib.request.Request(f"{HUB}/{repo}/resolve/main/{name}", headers={"User-Agent": "vespasian"})
+    if token:
+        req.add_unredirected_header("Authorization", f"Bearer {token}")     # not for the storage it redirects to
+    return urllib.request.urlopen(req, timeout=60)
+
+
+def _sha256(file: Path) -> str:
+    with file.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _named(text: bytes, repo: str) -> tuple[str, str]:
+    try:
+        d = json.loads(text)
+        name, sha = d["file"], d["sha256"]
+        if FILE.fullmatch(name) and re.fullmatch(r"[0-9a-f]{64}", sha):
+            return name, sha
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise Refused(f"config.json of {repo} does not name a model file and its checksum")
+
+
+def fetch(repo: str = REPO, folder=MODELS, log=print, token: str | None = None) -> Path:
+    folder = Path(folder)
+    known = folder / (repo.replace("/", "--") + ".json")
+    try:
+        with _open(repo, "config.json", token) as r:
+            text = r.read(1_000_000)
+    except OSError as e:                                    # URLError and HTTPError are OSErrors
+        if not known.is_file():
+            why = "it is not there, or it is private" if getattr(e, "code", None) in (401, 403, 404) else e
+            raise Refused(f"could not download {HUB}/{repo}: {why}") from None
+        log("Hugging Face cannot be reached: using the model that is already here.")
+        text = known.read_bytes()
+    name, sha = _named(text, repo)
+    file = folder / name
+    if not (file.is_file() and _sha256(file) == sha):
+        log(f"Downloading {name} from {HUB}/{repo}")
+        folder.mkdir(parents=True, exist_ok=True)
+        part = folder / f"{name}.{os.getpid()}.partial"
+        try:
+            with _open(repo, name, token) as r, part.open("wb") as f:
+                while block := r.read(1 << 20):
+                    f.write(block)
+            if _sha256(part) != sha:
+                raise Refused(f"{name} came down damaged (its checksum is not the published one): try again")
+            part.replace(file)
+        except OSError as e:
+            raise Refused(f"the download of {name} stopped: {e}") from None
+        finally:
+            part.unlink(missing_ok=True)
+    known.write_bytes(text)
+    return file
+
+
+def lend_team(seed: int) -> str:
+    r = subprocess.run([NODE, str(SRC / "lend_team.js"), "--seed", str(seed)], cwd=ROOT, capture_output=True, text=True,
+                       timeout=120)
+    if r.returncode:
+        raise Refused(f"no team could be made: {r.stderr[-500:]}")
+    return r.stdout.strip()
+
+
+def guide(port: int, team: str) -> str:
+    return f"""
+Vespasian is ready:  http://localhost:{port}
+
+  1. Open that address, in Chrome if you can. It is Showdown's own page, connected to this computer.
+  2. Click "Choose name" and pick any name.
+  3. No team yet? Click Teambuilder, New Team, and Import from text or URL. Paste this team, click Save, and choose the
+     format [Champions] VGC 2026 Reg M-D:
+
+{team}
+
+  4. Back on Home, click "Find a user", type Vespasian, and click Challenge. Choose the same format and your team.
+     When Showdown offers open team sheets, accept: the model learned with them.
+
+Ctrl-C here stops it."""
+
+
+def play(model_file, *, team=None, browser: bool = True, seed: int = 0, log=print) -> int:
+    from livetest.session import LocalSession
+
+    def closed(*_):
+        raise KeyboardInterrupt
+
+    lent = lend_team(seed)
+    before = {s: signal.signal(s, closed) for s in (signal.SIGHUP, signal.SIGTERM)}
+    with tempfile.TemporaryDirectory(prefix="vespasian-play-") as runtime:
+        s = LocalSession(runtime, model_file=model_file, team=team, games_dir=GAMES, seed=seed)
+        try:
+            log("Starting Showdown on this computer. The first time takes up to a minute.")
+            info = s.start(timeout=180)
+            log(guide(info["server_port"], lent))
+            if browser:
+                webbrowser.open(f"http://localhost:{info['server_port']}")
+            while all(alive(p) for p in s.pids()):
+                time.sleep(1)
+            log("The bot or its server stopped by itself: start it again.")
+            return 1
+        except KeyboardInterrupt:
+            log("Stopped.")
+            return 0
+        except RuntimeError as e:
+            raise Refused(f"the game server or the bot did not start: {e}") from None
+        finally:
+            s.stop()
+            for sig, handler in before.items():
+                signal.signal(sig, handler)

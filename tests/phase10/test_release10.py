@@ -50,11 +50,14 @@ def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
 
     d = tool("package").package("latest", run.dir, run.games, "vespasian-md-v1", run.out)
     file, card = run.out / "vespasian-md-v1.safetensors", (run.out / "README.md").read_text()
-    assert sorted(p.name for p in run.out.iterdir()) == ["README.md", file.name] and d["iteration"] == 2
+    assert sorted(p.name for p in run.out.iterdir()) == ["README.md", "config.json", file.name] and d["iteration"] == 2
     assert export.load_model_file(file)[1]["weights_sha256"] == run.shas[2]
     assert "{{" not in card and hashlib.sha256(file.read_bytes()).hexdigest() in card
     assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card and "2,000 updates" in card
     assert "| 2 | 1 won, 1 lost |" in card and "| 1 | 0 won, 1 lost |" in card
+    config = json.loads((run.out / "config.json").read_text())
+    assert config["file"] == file.name and config["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
+    assert "value: 72.0\n" in card and "value: 92.0\n" in card and config["iteration"] == "I2"
     assert "1080 Elo" in card and "1500" not in card              # look-ahead games are another player
 
 
@@ -143,6 +146,11 @@ def test_another_account_or_a_changed_folder_sends_nothing(folder):
     with pytest.raises(u.UploadError, match="must hold"):
         u.upload(hub, folder, REPO)
     (folder / "notes.txt").unlink()
+    good = (folder / "config.json").read_text()
+    (folder / "config.json").write_text(good.replace("vespasian-md-v1.safetensors", "other.safetensors"))
+    with pytest.raises(u.UploadError, match="names another file"):
+        u.upload(hub, folder, REPO)
+    (folder / "config.json").write_text(good)
     (folder / "README.md").write_text("{{SHA256}}")
     with pytest.raises(u.UploadError, match="blanks"):
         u.upload(hub, folder, REPO)

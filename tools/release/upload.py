@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -41,14 +42,17 @@ def _account(api, repo: str) -> None:
 
 
 def check_folder(folder) -> tuple[Path, str]:
-    """The model file and its sha256; the folder holds it and a model card without blanks, and nothing else."""
+    """The model file and its sha256; the folder holds it, config.json and a model card without blanks, and nothing else."""
     folder = Path(folder)
     names = sorted(p.name for p in folder.glob("*")) if folder.is_dir() else []
     files = [n for n in names if n.endswith(".safetensors")]
-    if len(files) != 1 or names != sorted(["README.md", *files]):
-        raise UploadError(f"{folder} must hold README.md and one .safetensors file, and holds {names}")
+    if len(files) != 1 or names != sorted(["README.md", "config.json", *files]):
+        raise UploadError(f"{folder} must hold README.md, config.json and one .safetensors file, and holds {names}")
     card = (folder / "README.md").read_text()
     sha = hashlib.sha256((folder / files[0]).read_bytes()).hexdigest()
+    config = json.loads((folder / "config.json").read_text())
+    if (config.get("file"), config.get("sha256")) != (files[0], sha):
+        raise UploadError(f"{folder}/config.json names another file: make the folder again")
     if "{{" in card or "TBD" in card or sha not in card:
         raise UploadError(f"{folder}/README.md has blanks, or names another file's checksum: make the folder again")
     return folder / files[0], sha

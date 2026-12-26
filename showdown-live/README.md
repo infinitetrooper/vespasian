@@ -1,6 +1,6 @@
 # showdown-live
 
-The bot on Pokémon Showdown. It is the only way to play against Vespasian. How to use it: [docs/play.md](../docs/play.md).
+The bot on Pokémon Showdown, and `play`, which starts a downloaded model on your own computer. How to use both: [docs/play.md](../docs/play.md).
 
 ```sh
 cp showdown-live/.env.example showdown-live/.env      # once: then fill in the name and the password
@@ -9,6 +9,8 @@ showdown-live/start.command      # or double-click it in Finder: the first model
 showdown-live/start.command MD-V1 V7                  # or a model and a version
 showdown-live/stop.command       # finishes the open game first
 uv run python showdown-live results
+
+./play.sh                        # a downloaded model against you, on this computer only: no account
 ```
 
 The project has to be set up first ([docs/setup.md](../docs/setup.md)). `showdown-live/team.txt` holds the bot's team, which must
@@ -41,7 +43,8 @@ be legal in best of one and best of three.
 Chat, names and private messages come from strangers. What they write is never sent back or run: the client builds every
 command itself, from checked room ids and plain user ids, and reads the server's sentences only where the server writes them.
 
-No Showdown server and no web page run on this computer.
+No Showdown server and no web page run on this computer with `start`. `play` runs the pinned Showdown server on 127.0.0.1
+(`showdown_live/local.py`), and Showdown's own page, opened from it, is what you play in.
 
 ## Files
 
@@ -53,7 +56,7 @@ No Showdown server and no web page run on this computer.
 | `games/` | Saved games, one folder each; `results.jsonl`, `ladder.jsonl` (rated games), `messages.jsonl` (everything the bot sent), `bot.log`, `session.lock` while it runs. Git ignores it. |
 | `showdown_live/` | The Python side |
 | `src/` | The Node side |
-| `livetest/` | Test tools only: a local Showdown server, a login server for it and a scripted opponent |
+| `livetest/` | What the tests and `play` run on: a local Showdown server, a login server for it and a scripted opponent |
 | `tests/` | The tests. They connect to this computer only. |
 
 The part that turns Showdown's messages into the model's inputs is `engine/src/bot/`, because training's own checks use it too.
