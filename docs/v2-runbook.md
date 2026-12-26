@@ -50,7 +50,8 @@ JUDGE=runs/final/versions/VN.pt
 .venv/bin/python -m vespasian.league.export --version-file $JUDGE --out .cache/models/md-v1.safetensors
 ```
 
-Write its fingerprint into the settings. From here on, a search, a pack or a run with another judge is refused:
+MD V2's teams come from a file, so it has no judge: skip the next command. Only settings that ask for a search have one. There
+it writes the judge's fingerprint, and from then on a search, a pack or a run with another judge is refused:
 
 ```sh
 .venv/bin/python -m vespasian.models stamp models/md-v2.json --judge $JUDGE
@@ -72,6 +73,10 @@ file is that run's best version, and it is the judge of the line above. If the v
 
 ## 3. Check V1 as a judge
 
+**MD V2 skips steps 3 and 4.** Its teams are realistic ones made from public data, in a file, and V1 doesn't judge them (the owner's decision of 2026-12-27).
+`"origin": "import"` in the `builder` part of `models/md-v2.json` says so. Go on with step 5. These two steps are for a model whose teams come from a search:
+its `builder` part names a judge, as under "Making V3".
+
 **Decides:** how the team builder rates teams: by V1's guess at team preview (fast), or by real games (slow).
 
 ```sh
@@ -87,7 +92,7 @@ about 15,600 real games and prints a verdict for two groups. Only `random` count
 | PASS or WEAK | go on as written |
 | FAIL | rate the teams by real games: change the settings as below |
 
-**The settings file decides, not the command line.** `search` and `pack` read the `builder` part of `models/md-v2.json`, and a pack made with other values is
+**The settings file decides, not the command line.** `search` and `pack` read the `builder` part of the model's settings file, and a pack made with other values is
 refused in step 6. So a change goes into that file, before step 4:
 
 - Leave `"uncounted": true` as it is. The team builder normally leaves out what V1's calculator can't work out, which is 187 of the 289 Pokémon. V2 trains on all 289, so
@@ -97,6 +102,8 @@ refused in step 6. So a change goes into that file, before step 4:
   slower than guesses, so this search is smaller: about 30,000 games in each generation. Divide that by the games a second of the first command before you start.
 
 ## 4. Search for teams
+
+Not for MD V2: see step 3.
 
 **Decides:** the teams V2 learns with. First a short trial, then the real search.
 
@@ -120,17 +127,23 @@ A flag such as `--generations 5` goes before the settings file. Use flags for tr
 
 **Decides:** nothing new. It freezes the teams into one checked file, and counts how often each spread, item, ability and move appears in them.
 
+The file of teams has one team a line: `{"packed": "<Showdown packed team>", "weight": 3.5, "source": "<short text>"}`. `weight` is above 0: a team with twice the
+weight is drawn twice as often, until a cap holds it (no six Pokémon above 2% of the best teams' section, no single Pokémon above `form_cap`). Keep the file in `runs/`, and keep a copy.
+
 ```sh
-.venv/bin/python -m vespasian.teambuilder pack --settings models/md-v2.json --run runs/teambuilder/v2-pack --out data/packs/md-v2
+.venv/bin/python -m vespasian.teambuilder pack --settings models/md-v2.json --teams runs/teambuilder/v2-pack/teams-0001.jsonl --out data/packs/md-v2
 .venv/bin/python -m vespasian.odds build --pack data/packs/md-v2/pack.json.gz --out data/packs/md-v2 --settings models/md-v2.json
 .venv/bin/python -m vespasian.odds check --pack data/packs/md-v2/pack.json.gz --dir data/packs/md-v2
 .venv/bin/python -m vespasian.odds report --dir data/packs/md-v2 --stats data/stats-table.json.gz --out runs/teambuilder/v2-pack/odds-report.md
 ```
 
-On the cloud machine a pack of this size took 1 minute and 4.1 MB. `check` must say `no problems`.
+On the cloud machine a pack from 5,000 made-up teams took 1 minute 12 seconds and 5.3 MB. `check` must say `no problems`.
+
+The file's teams are the section `top`. About one in ten of them is held out for the self-tests, whole sixes at a time, so that every Pokémon is on both sides. The mutants and
+the random legal teams are made as before. A pack from a search is made with `--run` and the search's folder in place of `--teams`.
 
 `pack` prints one line for each group of teams. **Effective teams** is the number to read: how many teams there would be if all were drawn equally often. With the synthetic
-judge of the cloud tests, which is not V1, the lines were:
+judge of the cloud tests, which is not V1, the lines were as below. A pack from a file has no Elo, so its Elo is `null` and that floor does not apply:
 
 | Group | Teams | Effective teams | Effective sixes | Forms | Mean Elo | Floors: teams, sixes, forms |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -158,20 +171,24 @@ It refuses a pack whose groups are too narrow, and names the group, the number a
 **Look at the teams before you go on.** This writes 20 of them, spread evenly over the best section, as text you can paste into Showdown:
 
 ```sh
-node -e "const {Teams} = require('pokemon-showdown'), fs = require('fs'); const p = JSON.parse(require('zlib').gunzipSync(fs.readFileSync('data/packs/md-v2/pack.json.gz'))); const t = p.teams.filter(x => x.section === 'top'); for (let i = 0; i < 20; i++) { const x = t[Math.floor(i * t.length / 20)]; console.log('===', x.id, x.split, 'niche ' + x.niche, 'Elo ' + Math.round(x.elo)); console.log(Teams.export(Teams.unpack(x.packed))); }" > runs/teambuilder/v2-pack/sample-teams.txt
+node -e "const {Teams} = require('pokemon-showdown'), fs = require('fs'); const p = JSON.parse(require('zlib').gunzipSync(fs.readFileSync('data/packs/md-v2/pack.json.gz'))); const t = p.teams.filter(x => x.section === 'top'); for (let i = 0; i < 20; i++) { const x = t[Math.floor(i * t.length / 20)]; console.log('===', x.id, x.split, 'weight ' + x.weight); console.log(Teams.export(Teams.unpack(x.packed))); }" > runs/teambuilder/v2-pack/sample-teams.txt
 ```
 
 Read `sample-teams.txt` and `odds-report.md`. The report shows how far V2's idea of a likely set is from what people use on Showdown. It is
 information, not a test.
 
-- **`pack` stops and names forms or a floor:** the search kept too few different teams. Write 50 for `builder.generations` in the settings file, and go on with the search:
+- **"are not legal or are there twice":** the error names the first five lines and why. Correct the file, or add `--skip-invalid`: it leaves them out and prints how many.
+- **"forms are in fewer than 2 teams", "forms have no team to hold out", or `pack` names a floor:** the file has too few different teams for some Pokémon, or too many that are nearly the same. Add teams to the
+  file and run `pack` again. Do not use `--test`: every real run refuses a pack made with it.
+- **From a search, `pack` stops and names forms or a floor:** the search kept too few different teams. Write 50 for `builder.generations` in the settings file, and go on with the search:
   the same command as in step 4 with `--resume`. Do not use `--test`: a pack made with it is refused by step 6 and by every real run.
 - **`pack` warns that a value differs from the settings:** the search was made with other values. Search again with `--settings`, or correct the settings file.
 - **The teams look wrong** (one idea everywhere, or sets that make no sense): stop. Training for weeks on bad teams cannot be repaired later.
 
 ## 6. Stamp the settings and commit
 
-**Decides:** which exact files V2 is made from. From here on, a changed file is refused everywhere. `stamp` also compares the pack with the `builder` part (judge, seed, every search
+**Decides:** which exact files V2 is made from. From here on, a changed file is refused everywhere. `stamp` writes the fingerprint of the file of teams into `builder.teams_sha256` when that is `null`;
+to change to another file later, set it to `null` first. `stamp` also compares the pack with the `builder` part (the file of teams, seed and pack values; for a search: judge, seed, every search
 and pack value) and both odds files with the pack and `teams.mix`. It names the first value that differs and writes nothing.
 
 ```sh
@@ -264,6 +281,22 @@ or says `WARNING` when it is not there or not the pinned one. Without it the run
 
 It goes on from the last save, at most about 10 minutes back, with the same teams and sheets for every game that is played again.
 
+### Adding teams while it trains
+
+```sh
+.venv/bin/python -m vespasian.league.teampool add runs/md-v2 FILE
+```
+
+No stop, no new settings. The file has one team a line: `{"packed": "<Showdown's packed team>", "weight": 1.0}`. The weight says how often a team is drawn compared with the others of its
+file, so it is also what gives a rare Pokémon its minimum. The command checks every team with Showdown's validator, and refuses the whole file when a team is illegal or already there, or when
+one of the 289 Pokémon is missing. Training draws from the new teams from its next batch of 512 games, and `./status.sh runs/md-v2` then says `Added teams: ... in use`.
+
+- The new teams share the `top` part of `teams.mix` with the starting pack, each file as often as it has teams. The other parts of the mix stay as they are.
+- Self-tests stay on the starting pack's held-out teams, so their results can be compared from the first to the last.
+- The odds of spreads and sets that V2 reads stay those of the starting pack. Another run can be started with odds from all teams.
+- `runs/md-v2/teams` holds the added teams, and `used.json` there says from which game each file was used. Don't change or delete anything in it: after a crash the run
+  plays the same games with the same teams.
+
 ### When a run stops
 
 - `./status.sh runs/md-v2` lists the alerts. They are files in `runs/md-v2/alerts`.
@@ -352,6 +385,7 @@ small training run and a benchmark against a stand-in V2.
 | --- | --- |
 | `name`, `release` | `md-v3`, `Vespasian MD V3` |
 | `pool.universe`, `teams.pack`, `odds.buckets`, `odds.sets` | the same file names under `data/packs/md-v3`. Set every `..._sha256` to `null`; `stamp` fills them |
+| `builder` | MD V2's says `"origin": "import"`: a file of teams. Keep that for another file, with `teams_sha256` `null`, and skip the `builder.judge` rows below. For a search that V2 judges, put the block of `SEARCH` in `tests/v2/packs.py` in its place |
 | `builder.judge` | `md-v2`. The search then shows the judge V2's own inputs, with V2's spread odds, which it reads from `models/md-v2.json` |
 | `builder.judge_weights_sha256` | `null`; step 2's `stamp --judge` fills it |
 | `builder.judge_pool` | `all`, because V2 knows every Pokémon |

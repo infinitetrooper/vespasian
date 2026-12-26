@@ -15,7 +15,8 @@
         .played(key, row)         the action played for `key` came from the row of `row` (None: from no pass)
         .summary() -> {"decisions", "one_pass", "share", "extra_passes": [...], "no_pass": [...],
                        "wrong_row": [...], "forward_passes"}
-    teams_for_seeds(seeds, pool=None) -> {seed: packed team}   the team generator's team for each team seed
+    teams_for_seeds(seeds, pool=None, added=()) -> {seed: packed team}   the team generator's team for each team seed;
+        added: folders of teams that were added to the run (league/teampool.py)
                               (engine/src/harness/teamseeds.js -> teamFromSeed, Phase 4), the same on every call
     play_games(a, b, schedule, *, sampling_a="trimmed", sampling_b="trimmed", max_in_flight=1, pool=None, ...)
         a: a model; b: a model or "random" | "maxdamage". Plays every game of `schedule` (league/schedule.py's game
@@ -177,11 +178,11 @@ def pack_pool(teams: dict, odds: dict):
     return {"source": source, "settings": {"teams": dict(teams), "odds": {k: odds.get(k) for k in ("buckets", "buckets_sha256")}}}
 
 
-def teams_for_seeds(seeds, pool=None) -> dict:
-    return drawn_teams(seeds, pool)[0]
+def teams_for_seeds(seeds, pool=None, added=()) -> dict:
+    return drawn_teams(seeds, pool, added)[0]
 
 
-def drawn_teams(seeds, pool=None) -> tuple:
+def drawn_teams(seeds, pool=None, added=()) -> tuple:
     uniq = sorted({int(s) for s in seeds})
     for s in uniq:
         if not 0 <= s <= 0xFFFFFFFF:
@@ -195,6 +196,8 @@ def drawn_teams(seeds, pool=None) -> tuple:
         if settings is not None:
             (Path(d) / "settings.json").write_text(json.dumps(settings))
             how += ["--settings", str(Path(d) / "settings.json")]
+        if added:
+            how += ["--added", json.dumps([str(Path(p).resolve()) for p in added])]
         p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), *how],
                            cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0:

@@ -40,7 +40,8 @@ def get(d: dict, key: str):
 
 
 def raw(path=V2) -> dict:
-    return json.loads(path.read_text())
+    """The file's settings; md-v2's with a judged search in `builder` (an imported pack: test_import_pack.py)."""
+    return packs.judged_v2() if path == V2 else json.loads(path.read_text())
 
 
 def save(path: Path, s) -> Path:
@@ -418,10 +419,11 @@ def test_stamp_writes_the_judge_before_the_search(tmp_path, capsys):
 
     (good, sha), (other, _), (untrained, _), (wrong, _) = (judge("a.pt", 1, "v1", 5), judge("b.pt", 2, "v1", 5),
                                                           judge("c.pt", 3, "v1", 0), judge("d.pt", 4, None, 5))
-    f = save(tmp_path / "s.json", V2.read_text())
+    f = save(tmp_path / "s.json", raw())
+    text = f.read_text()
     assert main(["stamp", str(f), "--judge", untrained]) == 2 and "stand-in" in capsys.readouterr().err
     assert main(["stamp", str(f), "--judge", wrong]) == 2 and "schema 2" in capsys.readouterr().err
-    assert f.read_text() == V2.read_text()
+    assert f.read_text() == text
     assert main(["stamp", str(f), "--judge", good]) == 0 and sha in capsys.readouterr().out
     want = raw()
     want["builder"]["judge_weights_sha256"] = sha

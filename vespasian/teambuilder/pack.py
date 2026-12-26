@@ -5,6 +5,14 @@
         From the last generation of a finished search: its best `top` teams and each form's best `coverage` (section
         top), one mutation of a train team each (mutant), and random legal teams (legal). The same run and settings
         give the same pack. validate: NodePool.validate.
+    given_teams(file, universe, read, validate) -> ([(Row, weight)], [problem])     the teams of a JSONL file, one a line:
+        {"packed": a Showdown packed team, "weight": above 0, "source": text}. problems: one for each team that is not
+        legal or is there twice; those are not in the first list. read: packed_reader(NodePool.import_texts)
+    build_import(file, universe, read, validate, *, mutants, legal, heldout_share, seed, form_cap=0.5, name=None, test=False,
+                 skip_invalid=False) -> pack
+        The same from such a file in place of a search (docs/decisions.md, 2026-12-27): its teams are section top, nobody
+        rated them, and `builder` says {"origin": "import"}. A file with a problem is refused; skip_invalid leaves those
+        teams out
     check(pack, universe, read=None) -> [problem]     every rule of 2.2; empty means good. read: NodePool.import_texts,
         which passes each packed team through the validator again; None starts a pool of its own
     write(pack, out, universe_file=None) -> Path      out/pack.json.gz, its .sha256, and a copy of the legal list
@@ -19,6 +27,11 @@ none of its kept teams there yet. A six that no top team has is held out by its 
 Weights of section top: half by Elo over the global best, half even over the forms and each form's kept teams; then no six
 above its cap and no single form above form_cap, and what is cut goes to the teams without it (capped).
 
+An imported pack has no Elo and no niches (both null). The file's weight stands in for the Elo where the split needs an order
+(held_sixes): of the sixes in order of weight one of every 1 / heldout_share is held out, then one more for each form without
+any. The weight of a team in section top is the file's, over the sum of its split, under the same two caps. builder.given keeps
+the file's weights, so that check can work all of it out again.
+
     summary(pack) -> [{"section", "split", "teams", "effective", "forms", "elo", ...}]     what each group is like
     games(pack, mix=None) -> {...}          what a training game is like: how often one form or the same four are in it
     nearest(pack) -> {"sets", "forms"}      how much of a held-out top team some train team already has
@@ -31,6 +44,8 @@ import gzip
 import hashlib
 import io
 import json
+import math
+import re
 import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -40,7 +55,7 @@ import numpy as np
 from vespasian.teambuilder.evolve import folder, form_teams, last_generation, read_rows, select, write as write_file
 from vespasian.teambuilder.generate import Row, fill, fill_each, random_team
 from vespasian.teambuilder.mutate import mutate
-from vespasian.teambuilder.team import merge_key, team_id
+from vespasian.teambuilder.team import canonical, merge_key, team_id
 from vespasian.teambuilder.thresholds import PACK, PACK_FLOORS
 from vespasian.teambuilder.universe import ROOT, rng_for
 
@@ -49,10 +64,18 @@ FILE = "pack.json.gz"
 GROUPS = (("top", "train"), ("top", "heldout"), ("mutant", "train"), ("legal", "train"), ("legal", "heldout"))
 HELD_WINDOW = 3             # how many of a form's teams, near in strength, one is held out from
 FORM_CAP = 0.5              # the default of builder.pack.form_cap
+SHOWN = 5                   # how many of a file's bad teams an error names
+# name|species|item|ability|moves|nature|six stat points|gender|IVs|shiny|level|the rest
+PACKED_SET = re.compile(r"(?:[^|\]]*\|){6}\d*(?:,\d*){5}(?:\|[^|\]]*){5}")
 KEYS = {"id", "section", "split", "packed", "forms", "elo", "weight", "niche", "tier", "parent"}
 
 
 # ---- the rules, used by build and check alike ----------------------------------------------------------------------
+
+def imported(pack: dict) -> bool:
+    """Made from a file of teams, not from a search that a judge rated."""
+    return pack["builder"].get("origin") == "import"
+
 
 def modulus(heldout_share: float) -> int:
     n = round(1 / heldout_share) if 0 < heldout_share <= 0.5 else 0
@@ -189,14 +212,18 @@ def kept_teams(tops: list[dict], coverage: int) -> dict[str, list[dict]]:
     return form_teams(ranked(tops), sorted({f for t in tops for f in t["forms"]}), coverage, lambda t: t["forms"])
 
 
-def weights(teams: list[dict], coverage: int, form_cap: float = FORM_CAP) -> dict[str, float]:
-    """{id: weight}; the weights of each (section, split) sum to 1. `niche` must be set: it tells the global best."""
+def weights(teams: list[dict], coverage: int, form_cap: float = FORM_CAP, given: dict | None = None) -> dict[str, float]:
+    """{id: weight}; the weights of each (section, split) sum to 1. `niche` must be set: it tells the global best. given:
+    {id: the file's weight} of an imported pack's top teams, which then takes the place of Elo and forms."""
     out = {}
-    kept = kept_teams([t for t in teams if t["section"] == "top"], coverage)
+    kept = {} if given else kept_teams([t for t in teams if t["section"] == "top"], coverage)
     for section, split in GROUPS:
         group = [t for t in teams if (t["section"], t["split"]) == (section, split)]
         if section != "top":
             mass = {t["id"]: 1.0 for t in group}
+        elif given:
+            whole = math.fsum(given[t["id"]] for t in group)
+            mass = {t["id"]: given[t["id"]] / whole for t in group}
         else:
             mass = dict.fromkeys((t["id"] for t in group), 0.0)
             best = [t for t in group if t["niche"] is None]
@@ -212,6 +239,7 @@ def weights(teams: list[dict], coverage: int, form_cap: float = FORM_CAP) -> dic
                 mine = [t for t in kept[f] if t["split"] == split] or alone[f]
                 for t in mine:
                     mass[t["id"]] += (1 - by_elo) / len(forms) / len(mine)
+        if section == "top":
             mass = capped(mass, {t["id"]: six_of(t["forms"]) for t in group}, PACK["six_cap"][split],
                           {t["id"]: t["forms"] for t in group}, form_cap)
         total = sum(mass.values())
@@ -273,7 +301,7 @@ def tiers(teams: list[dict], universe_forms) -> dict[str, str]:
 
 def summary(pack: dict) -> list[dict]:
     """One line for each (section, split). effective: 1 / the sum of the squared weights, how many teams of equal weight
-    would be as varied; the same for sixes. elo and elo_sd: weighted. form: the largest share of teams that hold one form."""
+    would be as varied; the same for sixes. elo and elo_sd: weighted, None when nobody rated the teams. form: the largest share of teams that hold one form."""
     out = []
     for section, split in GROUPS:
         group = [t for t in pack["teams"] if (t["section"], t["split"]) == (section, split)]
@@ -287,7 +315,7 @@ def summary(pack: dict) -> list[dict]:
                 "sixes": len(six), "effective_sixes": round(1 / sum(w * w for w in six.values()), 1) if group else 0.0,
                 "top_six": round(max(six.values(), default=0), 4), "forms": len(form),
                 "top_form": round(max(form.values(), default=0), 4), "elo": None, "elo_sd": None}
-        if section == "top" and group:
+        if section == "top" and group and not imported(pack):
             mean = sum(t["weight"] * t["elo"] for t in group)
             line |= {"elo": round(mean, 1), "elo_sd": round(sum(t["weight"] * (t["elo"] - mean) ** 2 for t in group) ** 0.5, 1)}
         out.append(line)
@@ -363,6 +391,7 @@ def floors(pack: dict, forms: int) -> list[str]:
             out.append(f"top heldout: {close:.1%} of the teams have five of their six sets from one train team, at most "
                        f"{want['max_near']:.0%} is allowed")
     a, b = found["top", "train"], found["top", "heldout"]
+    # an imported pack has no Elo, so max_elo_gap has nothing to compare and does not apply to it
     if want["max_elo_gap"] is not None and a["elo"] is not None and b["elo"] is not None and abs(a["elo"] - b["elo"]) > want["max_elo_gap"]:
         out.append(f"top: the held-out teams' mean Elo is {b['elo']}, the train teams' {a['elo']}; at most {want['max_elo_gap']} apart is allowed")
     return out
@@ -407,7 +436,32 @@ def build(run, universe, validate, *, top: int, coverage: int, mutants: int, leg
     plain = [{"id": r.id, "forms": species(r), "elo": elo[r.id], "section": "top"} for r in tops]
     sets = {r.id: [set_key(m) for m in r.team["mons"]] for r in tops}
     held = held_sixes(plain, forms, n, top, six_keep, coverage, sets)
-    known = {six_of(t["forms"]) for t in plain}
+    teams = _sections(tops, held, n, sets, elo, lambda teams: derived(teams, forms, top, coverage, six_keep, form_cap), universe,
+                      validate, mutants, legal, seed, config["settings"]["pool"])
+    return _pack_of(teams, universe, name or run.resolve().name, judge_of(config["judge"]), {
+        "run_config_sha256": config_sha256(config), "seed": config["seed"], "generation": last,
+        "settings": config["settings"], "matchups": config["settings"]["matchups"],
+        "pack": {"top": top, "coverage": coverage, "mutants": mutants, "legal": legal,
+                 "heldout_share": heldout_share, "form_cap": form_cap, "seed": seed, "test": test}})
+
+
+def _pack_of(teams: list[dict], universe, name: str, judge: dict, builder: dict) -> dict:
+    return {"format": FORMAT, "name": name, "format_id": universe.data["format"],
+            "showdown_commit": universe.data["showdown_commit"], "universe_sha256": universe.sha256,
+            "judge": judge, "builder": builder, "counts": counts(teams), "teams": teams}
+
+
+def _sections(tops: list[Row], held: set[str], n: int, sets: dict, elo: dict, derive, universe, validate, mutants: int,
+              legal: int, seed: int, pool: str) -> list[dict]:
+    """The pack's teams: section top from `tops`, split by `held`, and the mutants and random teams made for them. derive: the
+    teams -> the same with their niche, weight and tier."""
+    forms = universe.ids()
+    known = {merge_key(r.team, "six") for r in tops}
+
+    def entry(section, split, r) -> dict:
+        return {"id": r.id, "section": section, "split": split, "packed": r.packed, "forms": species(r),
+                "elo": elo.get(r.id) if section == "top" else None, "weight": None, "niche": None, "tier": None,
+                "parent": r.origin.get("parent") if section == "mutant" else None}
 
     def held_out(team) -> bool:
         return side(merge_key(team, "six"), known, held, n) == "heldout"
@@ -416,10 +470,8 @@ def build(run, universe, validate, *, top: int, coverage: int, mutants: int, leg
     parents = [r for _, split, r in rows if split == "train"]
     held_sets = [sets[r.id] for _, split, r in rows if split == "heldout"]
     nearness = dict(zip((r.id for r in parents), shared([sets[r.id] for r in parents], held_sets).max(axis=1, initial=0)))
-    share = derived([{**t, "split": split} for t, (_, split, _) in zip(plain, rows, strict=True)], forms, top, coverage, six_keep, form_cap)
-    chance = [t["weight"] for t in share if t["split"] == "train"]
+    chance = [t["weight"] for t in derive([entry(*x) for x in rows]) if t["split"] == "train"]
     donors = [r.team for r in parents]          # train teams only, so no part of a held-out team reaches training
-    pool = config["settings"]["pool"]
 
     def mutant(i):
         rng = rng_for(seed, "pack-mutant", i)
@@ -446,20 +498,116 @@ def build(run, universe, validate, *, top: int, coverage: int, mutants: int, leg
             rows.append(("legal", "heldout", row))
             covered |= set(species(row))
 
-    teams = [{"id": r.id, "section": section, "split": split, "packed": r.packed, "forms": species(r),
-              "elo": elo.get(r.id) if section == "top" else None, "weight": None, "niche": None, "tier": None,
-              "parent": r.origin.get("parent") if section == "mutant" else None} for section, split, r in rows]
-    teams = derived(teams, forms, top, coverage, six_keep, form_cap)
-    return {
-        "format": FORMAT, "name": name or run.resolve().name, "format_id": universe.data["format"],
-        "showdown_commit": universe.data["showdown_commit"], "universe_sha256": universe.sha256,
-        "judge": judge_of(config["judge"]),
-        "builder": {"run_config_sha256": config_sha256(config), "seed": config["seed"], "generation": last,
-                    "settings": config["settings"], "matchups": config["settings"]["matchups"],
-                    "pack": {"top": top, "coverage": coverage, "mutants": mutants, "legal": legal,
-                             "heldout_share": heldout_share, "form_cap": form_cap, "seed": seed, "test": test}},
-        "counts": counts(teams), "teams": teams,
-    }
+    return derive([entry(*x) for x in rows])
+
+
+# ---- build from a file of teams ------------------------------------------------------------------------------------
+
+def packed_reader(import_texts):
+    """import_texts for lines nobody has checked: text that is not six packed sets is refused here, because Showdown's reader
+    would take it for an export, or stop on it."""
+    def read(texts: list[str]) -> list[dict]:
+        good = [i for i, x in enumerate(texts) if all(map(PACKED_SET.fullmatch, x.split("]")))]
+        out = [{"ok": False, "packed": None, "problems": ["it is not a packed team"], "team": None} for _ in texts]
+        for i, reply in zip(good, import_texts([texts[i] for i in good]), strict=True):
+            out[i] = reply
+        return out
+    return read
+
+
+def _line(text: str) -> tuple[str, float]:
+    """(packed, weight) of one line; ValueError says what is wrong with it."""
+    try:
+        d = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"it is not JSON ({e})") from None
+    if not isinstance(d, dict) or not isinstance(d.get("packed"), str):
+        raise ValueError("it has no text \"packed\"")
+    w = d.get("weight")
+    if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 < w < math.inf:
+        raise ValueError(f"weight must be a number above 0, got {w!r}")
+    return d["packed"], float(w)
+
+
+def given_teams(file, universe, read, validate) -> tuple[list[tuple[Row, float]], list[str]]:
+    lines, wrong = [], {}                       # wrong: {line number: why}
+    for k, text in enumerate(Path(file).read_text(encoding="utf-8").split("\n"), 1):
+        if text.strip():
+            try:
+                lines.append((k, *_line(text)))
+            except ValueError as e:
+                wrong[k] = str(e)
+    found = []
+    for (k, _, weight), reply in zip(lines, read([packed for _, packed, _ in lines]), strict=True):
+        mons = reply["team"]["mons"] if reply["ok"] else []
+        strange = [m["species"] for m in mons if m["species"] not in universe.species]
+        if not reply["ok"]:
+            wrong[k] = "; ".join(reply["problems"])
+        elif len(mons) != 6:
+            wrong[k] = f"it has {len(mons)} Pokemon, not six"
+        elif strange:
+            wrong[k] = f"{', '.join(strange)}: not in the legal list"
+        else:
+            found.append((k, canonical(reply["team"]), weight))
+    out, first = [], {}
+    # packed again from the plain team, as every other team of a pack: nicknames and the like are gone
+    for (k, team, weight), reply in zip(found, validate([team for _, team, _ in found]), strict=True):
+        i = team_id(team)
+        if not reply["ok"]:
+            wrong[k] = "; ".join(reply["problems"])
+        elif i in first:
+            wrong[k] = f"the same team as line {first[i]}"
+        else:
+            first[i] = k
+            out.append((Row(team, {}, reply["packed"], i), weight))
+    return out, [f"line {k}: {why}" for k, why in sorted(wrong.items())]
+
+
+def build_import(file, universe, read, validate, *, mutants: int, legal: int, heldout_share: float, seed: int,
+                 form_cap: float = FORM_CAP, name: str | None = None, test: bool = False, skip_invalid: bool = False) -> dict:
+    n = modulus(heldout_share)
+    if min(mutants, legal) < 1:
+        raise ValueError("mutants and legal must each be at least 1")
+    if not 0 < form_cap <= 1:
+        raise ValueError(f"form_cap must be above 0 and at most 1, got {form_cap}")
+    sha = sha256_of(file)
+    found, wrong = given_teams(file, universe, read, validate)
+    if wrong and not skip_invalid:
+        raise ValueError("\n  ".join([f"{len(wrong)} of the {len(found) + len(wrong)} teams of {file} are not legal or are there "
+                                      "twice (--skip-invalid leaves them out):", *wrong[:SHOWN],
+                                      *([f"and {len(wrong) - SHOWN} more"] if len(wrong) > SHOWN else [])]))
+    found.sort(key=lambda x: (-x[1], x[0].id))
+    tops, given = [r for r, _ in found], {r.id: w for r, w in found}
+    forms, least = universe.ids(), PACK["min_train_top"]
+    of_form = Counter(f for r in tops for f in species(r))
+    short = [f for f in forms if of_form[f] < least]
+    if short:
+        raise ValueError(f"{len(short)} forms are in fewer than {least} teams of {file}: {', '.join(short[:10])}. Every legal form "
+                         "needs some, with different sixes")
+    sets = {r.id: [set_key(m) for m in r.team["mons"]] for r in tops}
+    held = held_import([{"id": r.id, "forms": species(r)} for r in tops], given, forms, n, sets)
+    there = {f for r in tops if merge_key(r.team, "six") in held for f in species(r)}
+    none = [f for f in forms if f not in there]
+    if none and not test:                       # the floor of 100% would refuse the pack later, without their names
+        raise ValueError(f"{len(none)} forms have no team to hold out for the self-test: {', '.join(none[:10])}. Give each of them "
+                         f"teams with more different sixes in {file} (4 were enough in trials)")
+    teams = _sections(tops, held, n, sets, {}, lambda teams: derived_import(teams, forms, form_cap, given), universe, validate,
+                      mutants, legal, seed, "all")
+    judge = {"name": None, "spec": "import", "weights_sha256": None, "inputs": None, "stand_in": False}      # nobody rated them
+    return _pack_of(teams, universe, name or Path(file).stem, judge, {
+        "origin": "import", "teams_sha256": sha, "teams": len(tops), "skipped": len(wrong), "seed": seed, "given": given,
+        "pack": {"mutants": mutants, "legal": legal, "heldout_share": heldout_share, "form_cap": form_cap, "seed": seed,
+                 "test": test}})
+
+
+def held_import(tops: list[dict], given: dict, forms, n: int, sets: dict) -> set[str]:
+    """held_sixes with the file's weight as the order, every team among the best and all of a form's teams kept."""
+    return held_sixes([{**t, "elo": given[t["id"]]} for t in tops], forms, n, len(tops), 0, len(tops), sets)
+
+
+def derived_import(teams: list[dict], forms, form_cap: float, given: dict) -> list[dict]:
+    """derived() for an imported pack: the same without niches, and with the file's weights."""
+    return _weighted([{**t, "niche": None} for t in teams], forms, weights(teams, 0, form_cap, given))
 
 
 def species(row: Row) -> list[str]:
@@ -496,7 +644,10 @@ def derived(teams: list[dict], forms, top: int, coverage: int, six_keep: int, fo
     """The teams with their niche, weight and tier, which follow from the rest."""
     place = niches([t for t in teams if t["section"] == "top"], top, coverage, six_keep)
     teams = [{**t, "niche": place.get(t["id"])} for t in teams]
-    weight = weights(teams, coverage, form_cap)
+    return _weighted(teams, forms, weights(teams, coverage, form_cap))
+
+
+def _weighted(teams: list[dict], forms, weight: dict[str, float]) -> list[dict]:
     teams = [{**t, "weight": weight[t["id"]]} for t in teams]
     tier = tiers(teams, forms)
     return [{**t, "tier": tier[t["id"]]} for t in teams]
@@ -527,7 +678,8 @@ def check(pack: dict, universe, read=None) -> list[str]:
     if out:
         return out                  # the rules below read fields that may not be there
     teams, forms, asked = pack["teams"], universe.ids(), pack["builder"]["pack"]
-    n, six_keep = modulus(asked["heldout_share"]), pack["builder"]["settings"].get("six_keep", 0)
+    n, given = modulus(asked["heldout_share"]), pack["builder"]["given"] if imported(pack) else None
+    six_keep = 0 if given else pack["builder"]["settings"].get("six_keep", 0)
 
     def bad(t, text):
         out.append(f"{t['section']} team {t['id']}: {text}")
@@ -546,10 +698,11 @@ def check(pack: dict, universe, read=None) -> list[str]:
             bad(t, "forms are not the packed team's Pokemon")
 
     tops = [t for t in teams if t["section"] == "top"]
-    if any(t["elo"] is None for t in tops):
+    if not given and any(t["elo"] is None for t in tops):
         return [*out, *(f"top team {t['id']}: elo is for section top, and only there" for t in tops if t["elo"] is None)]
-    held = held_sixes(tops, forms, n, asked["top"], six_keep, asked["coverage"],
-                      {i: [set_key(m) for m in mons] for i, mons in plain.items()})
+    sets = {i: [set_key(m) for m in mons] for i, mons in plain.items()}
+    held = held_import(tops, given, forms, n, sets) if given else \
+        held_sixes(tops, forms, n, asked["top"], six_keep, asked["coverage"], sets)
     known = {six_of(t["forms"]) for t in tops}
     sides = defaultdict(set)
     for t in teams:
@@ -570,7 +723,9 @@ def check(pack: dict, universe, read=None) -> list[str]:
                     bad(t, "is not one mutation of its parent")
         elif t["parent"] is not None:
             bad(t, "only a mutant has a parent")
-        if (t["elo"] is None) == (t["section"] == "top"):
+        if given and t["elo"] is not None:
+            bad(t, "an imported pack has no elo: nobody rated its teams")
+        elif not given and (t["elo"] is None) == (t["section"] == "top"):
             bad(t, "elo is for section top, and only there")
 
     in_train = Counter(f for t in parents.values() for f in t["forms"])
@@ -589,8 +744,9 @@ def check(pack: dict, universe, read=None) -> list[str]:
         if found[section][split] and abs(total - 1) > PACK["weight_error"]:
             out.append(f"the weights of {section} {split} sum to {total}, not 1")
     out += floors(pack, len(forms))
-    for t, want in zip(teams, derived(teams, forms, asked["top"], asked["coverage"], six_keep, asked["form_cap"]),
-                       strict=True):
+    wanted = derived_import(teams, forms, asked["form_cap"], given) if given else \
+        derived(teams, forms, asked["top"], asked["coverage"], six_keep, asked["form_cap"])
+    for t, want in zip(teams, wanted, strict=True):
         if abs(t["weight"] - want["weight"]) > PACK["weight_error"]:
             bad(t, f"weight {t['weight']}, and the rule says {want['weight']}")
         out += [f"{t['section']} team {t['id']}: {k} {t[k]}, and the rule says {want[k]}" for k in ("niche", "tier")
@@ -606,7 +762,9 @@ def _shape(pack: dict, universe) -> list[str]:
             ("universe_sha256", universe.sha256)) if pack.get(k) != want]
     out += [f"{k} is missing" for k in ("name", "judge", "counts", "teams") if not pack.get(k)]
     asked = (pack.get("builder") or {}).get("pack") or {}
-    if any(not asked.get(k) for k in ("top", "coverage", "heldout_share", "form_cap")) or "settings" not in pack["builder"]:
+    given = (pack.get("builder") or {}).get("origin") == "import"
+    needed = ("heldout_share", "form_cap") if given else ("top", "coverage", "heldout_share", "form_cap")
+    if any(not asked.get(k) for k in needed) or ("given" if given else "settings") not in pack["builder"]:
         out.append("builder.pack does not say how the pack was made")
     else:
         try:
@@ -627,6 +785,11 @@ def _shape(pack: dict, universe) -> list[str]:
             out.append(f"team {k}: {t['id']} is in the pack twice")
         else:
             ids.add(t["id"])
+    if given and not out:
+        weight = pack["builder"]["given"]
+        if set(weight) != {t["id"] for t in pack["teams"] if t["section"] == "top"} or \
+                not all(isinstance(w, (int, float)) and 0 < w < math.inf for w in weight.values()):
+            out.append("builder.given does not hold one weight above 0 for each team of section top")
     return out
 
 

@@ -191,7 +191,7 @@ def _opponent_run(path, run_dir, weights: str) -> tuple[dict, list[str]]:
 def _judge_is_opponent(settings: dict, sha) -> str | None:
     """Why the opponent is not the model that judged the teams, when builder.judge and benchmark.opponent name one model."""
     builder, name = settings["builder"], settings["benchmark"]["opponent"]
-    if builder is None or builder["judge"] != name:
+    if builder is None or builder.get("judge") != name:             # an imported pack has no judge
         return None
     judge = builder["judge_weights_sha256"]
     if judge is None:

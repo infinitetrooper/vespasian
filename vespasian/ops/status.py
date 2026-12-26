@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from vespasian.league import names
+from vespasian.league import names, teampool
 from vespasian.ops import alerts as alerts_mod
 from vespasian.ops import pin, procs
 from vespasian.verify.thresholds7 import THRESHOLDS
@@ -134,7 +134,7 @@ def status(run_dir, now=time.time) -> dict:
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
             "caching": cfg.get("caching") if isinstance(cfg, dict) else None,
             "heartbeat": hb if isinstance(hb, dict) else None,
-            "stopped": state.get("stopped") if state else None, "code": _code(rd)}
+            "stopped": state.get("stopped") if state else None, "code": _code(rd), "added_teams": teampool.summary(rd)}
 
 
 def _fmt(v, spec="") -> str:
@@ -176,6 +176,11 @@ def render(d: dict) -> str:
                      + (f"; training so far {n.get('open', 0):,} open, {n.get('closed', 0):,} closed" if n else ""))
         for what, r in sh["rates"].items():
             lines.append(f"  Sheets, last gate {what}: " + ", ".join(f"{k} {_fmt(v, '.3f')}" for k, v in r.items()))
+    at = d.get("added_teams")
+    if at:
+        lines.append(f"Added teams: {at['teams']:,} in use" + (f", the last since game {at['last_from']:,}" if at["packs"] else "")
+                     + (f"; {at['waiting']:,} waiting for the next games" if at["waiting"] else "")
+                     + (f"; DAMAGED, not used: {', '.join(at['left_out'])}" if at["left_out"] else ""))
     lines.append(f"Plateau count (failed checks in a row): {_fmt(d.get('plateau_count'))}    "
                  f"rollbacks: {_fmt(d.get('rollbacks'))}")
     lr = d.get("learning_rate")

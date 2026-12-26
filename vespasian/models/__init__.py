@@ -10,8 +10,8 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
     profile(settings) -> {"name", "buckets", "buckets_sha256", "sets", "sets_sha256", "closed"}   the input profile
     team_source(settings) -> "full" (the V1 generator) or "pack:<path>"
     stamp(path, root=ROOT, judge=None) -> settings     fills every sha256 from its file and rewrites the settings file. A pack
-        that was not made with the values of `builder` is refused (check_pack), and builder.judge_weights_sha256 is taken from
-        it when it is null. judge: a judge's version file; then only that hash is written, before the search
+        that was not made with the values of `builder` is refused (check_pack), and builder.judge_weights_sha256 (of an imported
+        pack: builder.teams_sha256) is taken from it when it is null. judge: a judge's version file; then only that hash is written, before the search
     SHARES                                 the shares a pack is drawn with when nothing else is said (shares.json, read by
                                            engine/src/teamgen/pack.js too)
     search_settings(builder) -> evolve.Settings        the search that a `builder` block asks for
@@ -20,6 +20,7 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
     settings_sha256(settings) -> hex       over the canonical JSON of the content, so layout and key order do not matter
     dumps(settings) -> str                 the form the committed files have
 
+`builder` has two forms (BUILDER): a search that a judge rates, or {"origin": "import", ...}, a file of teams that nobody rated.
 The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
 processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
@@ -165,6 +166,30 @@ SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
 SPEED = _object({}, {"actor_device": _one_of("cpu"), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
 
+PACK_SIZES = {"mutants": _whole(0), "legal": _whole(0), "heldout_share": _number(0, 1, above=True, below=True),
+              "form_cap": _number(0, 1, above=True)}
+# how the pack's best teams come about: "import" is a file of teams (teambuilder pack --teams); without `origin`, a search
+BUILDER = {
+    "import": _object({"origin": _one_of("import"), "teams_sha256": _or_null(SHA256), "seed": _whole(0), "pack": _object(PACK_SIZES)}),
+    "search": _object({
+        "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
+        "judge_sheets": _one_of("open", "closed"), "uncounted": _one_of(True, False), "seed": _whole(0),
+        "generations": _whole(1), "niche_keep": _whole(0), "niche_children": _whole(0),
+        "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
+        "pack": _object({"top": _whole(1), "coverage": _whole(1), **PACK_SIZES})},
+        {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
+         **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))}),
+}
+
+
+def is_import(builder) -> bool:
+    return isinstance(builder, dict) and "origin" in builder
+
+
+def _builder(v, key):
+    BUILDER["import" if is_import(v) else "search"](v, key)
+
+
 SPEC = _object({
     "format": _one_of(FORMAT),
     "name": NAME,
@@ -194,15 +219,7 @@ SPEC = _object({
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
                                    "sheets": _one_of("open", "closed", "mixed")},
                                   {"gate_pairs": _whole(0)})),        # pairs at every gate check too, for the record only
-    "builder": _or_null(_object({
-        "judge": WORDS, "judge_weights_sha256": _or_null(SHA256), "judge_pool": _one_of("default", "all"),
-        "judge_sheets": _one_of("open", "closed"), "uncounted": _one_of(True, False), "seed": _whole(0),
-        "generations": _whole(1), "niche_keep": _whole(0), "niche_children": _whole(0),
-        "niche_screen": _whole(0), "niche_pass": _whole(0), "six_keep": _whole(0),
-        "pack": _object({"top": _whole(1), "coverage": _whole(1), "mutants": _whole(0), "legal": _whole(0),
-                         "heldout_share": _number(0, 1, above=True, below=True), "form_cap": _number(0, 1, above=True)})},
-        {"matchups": _one_of("preview", "games"), "dedup": _one_of("stats", "items", "moves", "six"),
-         **dict.fromkeys(("survivors", "children", "immigrants", "opponents", "refresh", "panel", "shuffles"), _whole(1))})),
+    "builder": _or_null(_builder),
 }, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "speed": SPEED})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
@@ -257,7 +274,7 @@ def check(settings: dict) -> dict:
     for k in ("odds.sets", "start_from"):
         if _get(settings, k) is None and _get(settings, f"{k}_sha256") is not None:
             _fail(f"{k}_sha256", f"must be null while {k} is null")
-    if settings["builder"] is not None:
+    if settings["builder"] is not None and not is_import(settings["builder"]):       # an import has no search and no judge
         b = settings["builder"]
         try:
             search = search_settings(b)
@@ -348,7 +365,10 @@ def stamp(path, root=ROOT, judge=None) -> dict:
     else:
         out = stamped(out, root)
         if out["teams"]["source"] == "pack":
-            if out["builder"] is not None and out["builder"]["judge_weights_sha256"] is None:
+            if is_import(out["builder"]):
+                if out["builder"]["teams_sha256"] is None:
+                    out["builder"]["teams_sha256"] = _pack(out, root)["builder"].get("teams_sha256")
+            elif out["builder"] is not None and out["builder"]["judge_weights_sha256"] is None:
                 out["builder"]["judge_weights_sha256"] = _pack(out, root)["judge"].get("weights_sha256")
             check_pack(out, root)
     _atomic_text(Path(path), dumps(out))
@@ -388,6 +408,19 @@ def pack_differences(builder: dict, pack: dict) -> list[tuple[str, str]]:
         out.append(("teams.pack", f"a stand-in judge ({judge.get('spec')}) rated its teams, so it is good for tests only"))
     if made["pack"].get("test") is not False:
         out.append(("teams.pack", "it is marked as a test pack"))
+    asked = {**builder["pack"], "seed": builder["seed"]}
+    sizes = [(f"builder.pack.{key}" if key != "seed" else "builder.seed",
+              f"is {want!r}, but `pack` was run with {made['pack'].get(key)!r}")
+             for key, want in asked.items() if made["pack"].get(key) != want]
+    if is_import(builder) or "origin" in made:
+        same("origin", builder.get("origin"), made.get("origin"))
+        if out and out[-1][0] == "builder.origin":
+            return out                  # one is a search and the other a file: there is nothing more to compare
+        if builder["teams_sha256"] is None:
+            out.append(("builder.teams_sha256", "is null: run `python -m vespasian.models stamp` on the settings file"))
+        else:
+            same("teams_sha256", builder["teams_sha256"], made.get("teams_sha256"))
+        return out + sizes
     same("judge", builder["judge"], judge.get("name"))
     if builder["judge_weights_sha256"] is None:
         out.append(("builder.judge_weights_sha256", "is null: run `python -m vespasian.models stamp` on the settings file"))
@@ -402,11 +435,7 @@ def pack_differences(builder: dict, pack: dict) -> list[tuple[str, str]]:
     if made["generation"] != builder["generations"]:
         out.append(("builder.generations", f"is {builder['generations']}, but the pack was made after generation {made['generation']}"))
     same("seed", builder["seed"], made["seed"])
-    for key, want in {**builder["pack"], "seed": builder["seed"]}.items():
-        if made["pack"].get(key) != want:
-            out.append((f"builder.pack.{key}" if key != "seed" else "builder.seed",
-                        f"is {want!r}, but `pack` was run with {made['pack'].get(key)!r}"))
-    return out
+    return out + sizes
 
 
 def _gz(settings: dict, key: str, root) -> dict:
@@ -425,7 +454,8 @@ def _gz(settings: dict, key: str, root) -> dict:
 def _pack(settings: dict, root) -> dict:
     pack = _gz(settings, "teams.pack", root)
     if any(not isinstance(pack.get(k), dict) for k in ("judge", "builder")) or \
-            any(k not in pack["builder"] for k in ("settings", "pack", "seed", "generation")):
+            any(k not in pack["builder"] for k in (("teams_sha256", "pack", "seed") if is_import(pack["builder"]) else
+                                                   ("settings", "pack", "seed", "generation"))):
         _fail("teams.pack", "it does not say how it was made; build it again with `python -m vespasian.teambuilder pack`")
     return pack
 
@@ -457,6 +487,8 @@ def _stamp_judge(settings: dict, path, judge) -> None:
 
     if settings["builder"] is None:
         _fail("builder", "is null, so it has no judge")
+    if is_import(settings["builder"]):
+        _fail("builder", "says that the teams are imported, so it has no judge")
     loaded = load_judge(str(judge))
     if judge_of(loaded.describe())["stand_in"]:
         _fail("builder.judge", f"{judge} has random weights: it is a stand-in, not {settings['builder']['judge']}")

@@ -1,12 +1,13 @@
 """Teams for the league's training games, made ahead in the background so that the training loop never waits for them.
 
     TeamSupply(seed_of, fetch, batch=512)
-        seed_of(game_no, "team_a" | "team_b") -> the team's seed; fetch(seeds) -> {seed: packed team} (play.teams_for_seeds)
+        seed_of(game_no, "team_a" | "team_b") -> the team's seed; fetch(seeds, first_game) -> {seed: packed
+        team}, for the batch of games that starts at first_game
     .get(game_no, what) -> packed team
     .waits  how often get() had to wait (once at the start and after a restart; more means the batches are too small)
 
-A team is a pure function of its seed (check 4.6), and the seeds come from the game's number, so when a team is made
-changes no game. Batches are [k * batch, (k + 1) * batch) games; the next one is started in one background thread (which
+A team is a pure function of its seed (check 4.6) and of the packs its batch of games draws from (teampool.py keeps
+those), and the seeds come from the game's number, so when a team is made changes no game. Batches are [k * batch, (k + 1) * batch) games; the next one is started in one background thread (which
 runs one helper process) as soon as a game of the current one is asked for. A failure there is raised at the next get().
 """
 from __future__ import annotations
@@ -29,7 +30,7 @@ class TeamSupply:
     def _make(self, k: int) -> dict:
         keys = [(i, w) for i in range(k * self.batch, (k + 1) * self.batch) for w in WHAT]
         seeds = {key: int(self.seed_of(*key)) for key in keys}
-        made = self.fetch(sorted(set(seeds.values())))
+        made = self.fetch(sorted(set(seeds.values())), k * self.batch)
         return {key: made[s] for key, s in seeds.items()}
 
     def get(self, game_no: int, what: str) -> str:
