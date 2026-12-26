@@ -725,7 +725,7 @@ class TrainProgram:
             self.c["bytes_written"] += len(payload)
 
 
-    def _write_arrays(self, G: _Game, trajs, targets: dict) -> None:
+    def _write_arrays(self, G: _Game, trajs, targets: dict | None = None) -> None:
         """Phase 5: one pack5 record per trajectory from the game's kept Rust frames (see the module docstring)."""
         from vespasian.train.ppo import gae
         enc = G.enc

@@ -10,6 +10,7 @@ import pytest
 
 from vespasian.league import model_api, play
 from vespasian.lookahead import settings
+from vespasian.selfplay import gpufault
 
 SEED = 70501
 
@@ -84,11 +85,11 @@ def test_dropped_gpu_work_leaves_no_trace_in_a_look_ahead(monkeypatch):
             _, waits = planted(mp, bad)
             act, ends, _, _ = _actor_games(model_api.build(model_api.tiny_config(), seed=9), SEED + 5,
                                            settings.play({"play": {"depth": 1}}), train=False)
-        return act, [e["trace"] for e in ends], len(waits)
+        return act, [e["trace"] for e in ends], [w for w in waits if w in gpufault.WAITS_S]     # (time.sleep serves other threads too)
 
     act, plain, none = games(())
     again, dropped, waits = games((3, 9, 10, 30))
-    assert none == 0 and waits == again.retry.drops == 4
+    assert not none and act.retry.drops == 0 and len(waits) == again.retry.drops == 4
     assert dropped == plain and again.look.c["looked"] == act.look.c["looked"] > 5 and not again.look.errors
 
 
