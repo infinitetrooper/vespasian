@@ -22,9 +22,10 @@ test('the page talks to this computer, holds the lent team once, and keeps the v
 	assert.ok(!html.includes('track()') && !/["' ]\/\/play\.pokemonshowdown/.test(html));
 	const [, before] = scripts(html);
 	const kept = {showdown_teams: `gen9y]Mine|Z\ngen9x]${LENT}|OLD`};
-	const ctx = {Config: {}, localStorage: {getItem: k => kept[k], setItem: (k, v) => { kept[k] = v; }}};
+	const ctx = {Config: {roomsFirstOpenScript: () => {}}, localStorage: {getItem: k => kept[k], setItem: (k, v) => { kept[k] = v; }}};
 	ctx.window = ctx;
 	vm.runInNewContext(before, ctx);
+	assert.ok(!ctx.Config.roomsFirstOpenScript);                 // no advertisements
 	assert.equal(ctx.Config.server.port, 4321);
 	assert.equal(ctx.Config.server.host, 'localhost');
 	assert.equal(kept.showdown_teams, `gen9y]Mine|Z\ngen9x]${LENT}|${O.team}`);
@@ -33,21 +34,27 @@ test('the page talks to this computer, holds the lent team once, and keeps the v
 test('the name is taken from the local server, never from Showdown\'s login service', () => {
 	const own = scripts(pageFor(PAGE, O));
 	const sent = [], asked = [];
-	const loaded = [];
+	const loaded = [], bars = [], popups = [];
 	const ctx = {
 		Storage: {whenAppLoaded: f => loaded.push(f)}, setInterval: () => 0, clearInterval: () => {},
 		$: {get: u => asked.push(u), post: u => asked.push(u)},
-		App: function () { this.user = {get: () => ''}; this.send = m => sent.push(m); this.rooms = {}; },
+		App: function () { this.user = {get: () => ''}; this.send = m => sent.push(m); this.rooms = {};
+			this.topbar = {updateUserbar: () => { bars.push(this.user.loaded); }}; this.addPopup = (type, data) => popups.push(data); },
+		LoginPopup: 'login',
 	};
 	ctx.window = ctx;
 	vm.runInNewContext(own.slice(3).join('\n'), ctx);       // before the app, the app, after the app
 	loaded.forEach(f => f());
 	ctx.app.user.receiveChallstr('4|abc');
+	ctx.app.addPopup('login', {name: 'Player', error: 'taken'});       // a second tab
+	ctx.app.addPopup('login');                                         // the visitor clicks the name button
 	ctx.app.user.rename('A|b,c');
 	ctx.$.post('/~~x/action.php', {});
 	ctx.$.get('https://play.pokemonshowdown.com/action.php?act=x');
 	ctx.$.get('/config/colors.json');
-	assert.deepEqual(sent, ['/trn Player,0,', '/trn Abc,0,']);
+	assert.deepEqual(sent, ['/trn Player,0,', '/trn Player 2,0,', '/trn Abc,0,']);
+	assert.deepEqual(bars, [true]);
+	assert.deepEqual(popups, [undefined]);
 	assert.deepEqual(asked, ['/config/colors.json']);
 });
 

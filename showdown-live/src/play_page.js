@@ -7,7 +7,7 @@
 // for, and its scripts and pictures come from there. pageFor() changes these things in it: it runs in Showdown's own test
 // mode (Config.testclient) against the server at --server-port; the visitor is named "Player" by that server, and
 // Showdown's login service is never asked; the lent team is in the teambuilder; the challenge to the bot is open; and its
-// visitor statistics are taken out. When the page has changed so much that this is not possible, the visitor is sent to
+// visitor statistics and advertisements are taken out. When the page has changed so much that this is not possible, the visitor is sent to
 // the server's own address, which opens Showdown's site as any Showdown server does.
 //
 //   pageFor(html, {serverPort, bot, format, team}) -> html, or null when a place to change is missing
@@ -22,6 +22,7 @@ const LENT = 'Lent by Vespasian';
 /* c8 ignore start: these four run in the browser */
 function beforeClient(o) {
 	Config.testclient = true;
+	delete Config.roomsFirstOpenScript;            // it loads the site's advertisements and their trackers
 	window.POKEMON_SHOWDOWN_TESTCLIENT_KEY = 'none';     // else the test mode asks for a developer's login key
 	Config.server = {id: 'localhost', host: 'localhost', port: o.serverPort, httpport: o.serverPort, altport: o.serverPort, registered: false};
 	try {
@@ -48,7 +49,15 @@ function afterApp(o) {
 	app.user.rename = name => app.send('/trn ' + name.replace(/[|,;]+/g, '') + ',0,');
 	app.user.receiveChallstr = function (challstr) {
 		this.challstr = challstr;
+		this.loaded = true;                            // the name button waits for this
+		app.topbar.updateUserbar();
 		this.rename(this.get('named') ? this.get('name') : 'Player');
+	};
+	let players = 1;                                  // a second tab is "Player 2"
+	const addPopup = app.addPopup;
+	app.addPopup = function (type, data) {
+		if (type === LoginPopup && data && data.error && !this.user.get('named') && players < 20) return this.user.rename('Player ' + ++players);
+		return addPopup.apply(this, arguments);
 	};
 	const timer = setInterval(() => {
 		if (!app.user.get('named') || !window.BattleFormats || !BattleFormats[o.format] || !app.rooms['']) return;
