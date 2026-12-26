@@ -10,6 +10,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [architecture.md](architecture.md) | How the parts work |
 | [learn-rl/index.html](learn-rl/index.html) | An interactive course on self-play. Download it and open it in a browser. |
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
+| [realistic-teams.md](realistic-teams.md) | Making MD V2's training teams from public replays and usage statistics |
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
 | [look-ahead-bot.md](look-ahead-bot.md) | V8 with look-ahead on Showdown: how to start it, and how its rating is judged |
