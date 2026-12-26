@@ -192,11 +192,16 @@ class FastPPOTrainer(PPOTrainer):
         self._saved_state = None
         self._eager = not compile
 
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         if not LEAN_LOSS:
-            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef)
-        parts = lean_losses(self.model(batch), actions, old_logp, adv, ret, label)
-        return _lean_total(parts, entropy_coef), parts
+            return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
+        out = self.model(batch)
+        parts = lean_losses(out, actions, old_logp, adv, ret, label)
+        total = _lean_total(parts, entropy_coef)
+        if la is not None:
+            extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
+            total, parts = total + self.advice_weight * extra, (*parts, stats)
+        return total, parts
 
     def _inputs_once(self, batch) -> bool:
         return bool(INPUTS_ONCE and _net.MERGE_INPUTS and PLAN_AHEAD and self._eager
