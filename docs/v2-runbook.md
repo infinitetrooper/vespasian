@@ -264,6 +264,22 @@ or says `WARNING` when it is not there or not the pinned one. Without it the run
 
 It goes on from the last save, at most about 10 minutes back, with the same teams and sheets for every game that is played again.
 
+### Adding teams while it trains
+
+```sh
+.venv/bin/python -m vespasian.league.teampool add runs/md-v2 FILE
+```
+
+No stop, no new settings. The file has one team a line: `{"packed": "<Showdown's packed team>", "weight": 1.0}`. The weight says how often a team is drawn compared with the others of its
+file, so it is also what gives a rare Pokémon its minimum. The command checks every team with Showdown's validator, and refuses the whole file when a team is illegal or already there, or when
+one of the 289 Pokémon is missing. Training draws from the new teams from its next batch of 512 games, and `./status.sh runs/md-v2` then says `Added teams: ... in use`.
+
+- The new teams share the `top` part of `teams.mix` with the starting pack, each file as often as it has teams. The other parts of the mix stay as they are.
+- Self-tests stay on the starting pack's held-out teams, so their results can be compared from the first to the last.
+- The odds of spreads and sets that V2 reads stay those of the starting pack. Another run can be started with odds from all teams.
+- `runs/md-v2/teams` holds the added teams, and `used.json` there says from which game each file was used. Don't change or delete anything in it: after a crash the run
+  plays the same games with the same teams.
+
 ### When a run stops
 
 - `./status.sh runs/md-v2` lists the alerts. They are files in `runs/md-v2/alerts`.

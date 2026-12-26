@@ -56,12 +56,12 @@ def ask(settings, seeds, source=SOURCE) -> dict:
 
 def teams_of(settings):
     """play.teams_for_seeds as W9 will have it: the same answer, from the source."""
-    return lambda seeds, pool=None: {int(k): v for k, v in ask(settings, seeds)["teams"].items()}
+    return lambda seeds, pool=None, added=(): {int(k): v for k, v in ask(settings, seeds)["teams"].items()}
 
 
 def test_the_supply_gives_train_teams_and_a_schedule_held_out_ones(settings, by_id):
     """Every training seed has bit 31 clear and every schedule seed has it set, so the seed alone keeps them apart."""
-    supply = TeamSupply(lambda i, w: schedule.training_seed(RUN_SEED, i, w), teams_of(settings), batch=32)
+    supply = TeamSupply(lambda i, w: schedule.training_seed(RUN_SEED, i, w), lambda seeds, first: teams_of(settings)(seeds), batch=32)
     try:
         got = [supply.get(i, w) for i in range(40) for w in ("team_a", "team_b")]
         assert all(t.count("]") == 5 for t in got)
