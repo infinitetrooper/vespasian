@@ -152,6 +152,8 @@ def test_the_command_starts_a_game_server_and_stops_all_of_it(golden_file, sig):
             game = json.loads(r.stdout.splitlines()[0])
             assert game["ended"] in ("win", "tie") and game["errors"] == game["invalid"] == 0
         p.send_signal(sig)
+        time.sleep(0.05)
+        p.send_signal(sig)                 # `uv run` passes it on as well
         assert p.wait(60) == 0
         time.sleep(0.5)
         assert not [k for k in kids if local.alive(k)]

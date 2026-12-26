@@ -123,10 +123,14 @@ def play(model_file, *, team=None, browser: bool = True, seed: int = 0, log=prin
     from livetest.session import LocalSession
 
     def closed(*_):
+        for x in signals:                   # `uv run` passes a Ctrl-C on, so it can come twice: once is enough
+            signal.signal(x, signal.SIG_IGN)
         raise KeyboardInterrupt
 
     lent = lend_team(seed)
-    before = {s: signal.signal(s, closed) for s in (signal.SIGHUP, signal.SIGTERM)}
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    for x in signals:
+        signal.signal(x, closed)
     with tempfile.TemporaryDirectory(prefix="vespasian-play-") as runtime:
         s = LocalSession(runtime, model_file=model_file, team=team, games_dir=GAMES, seed=seed)
         try:
@@ -146,5 +150,3 @@ def play(model_file, *, team=None, browser: bool = True, seed: int = 0, log=prin
             raise Refused(f"the game server or the bot did not start: {e}") from None
         finally:
             s.stop()
-            for sig, handler in before.items():
-                signal.signal(sig, handler)

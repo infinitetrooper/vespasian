@@ -177,6 +177,9 @@ def cmd_play(a) -> int:
     except (Refused, ValueError) as e:                      # ValueError: the model file's own words
         _say(f"refused: {e}", err=True)
         return 2
+    except KeyboardInterrupt:                               # during the setup or the download
+        _say("Stopped.")
+        return 0
 
 
 def cmd_results(a) -> int:
