@@ -369,6 +369,8 @@ games for the benchmark (`benchmark.RULE`).
 
 Looking ahead before a move is an optional `look_ahead` block in the same file. What it does, an example and what to try first: [look-ahead.md](look-ahead.md).
 
+The side quizzes are an optional list in the same file, `"quizzes": ["game"]` for example. Without it there are none. What each one asks: [side-quizzes.md](side-quizzes.md).
+
 ## Rehearse it on any machine
 
 `tools/v2/smoke.sh` runs the whole chain with random weights: teams, pack, odds, a training run that is killed and goes on, the model file, the benchmark and a soak. It proves

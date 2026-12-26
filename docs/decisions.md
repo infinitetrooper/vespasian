@@ -1270,3 +1270,17 @@ measurements are in [think-ahead-plan.md](think-ahead-plan.md), the checks in [v
 | Every advised row of an update weighs the same | 2026-12-24 | | A minibatch with few targets would shout. |
 | Closed seats that see hidden things as "unknown" (V1's inputs) are not looked ahead | 2026-12-24 | `unsupported:closed`; `compare` refuses the setting. | They make no guesses, so there is nothing to build a battle from. |
 | Stats mixed by Power Split, Guard Split or Speed Swap are not looked ahead | 2026-12-24 | In both kinds of sheets, whoever mixed them, until the Pokémon have left. | Nobody is told the numbers. |
+
+## Side quizzes (2026-12-27)
+
+Three optional side tasks for training, built for a trial. The owner's page is [side-quizzes.md](side-quizzes.md).
+
+| Decision | Date | Choice | Why |
+|---|---|---|---|
+| Side quizzes are built for a trial | 2026-12-27 | **Asked for by the owner.** Three quizzes, `turn`, `game` and `hidden`, off by default, and the arms T, G and H of the learning trial (A plus one quiz each). The reward stays win or loss and no answer picks a move. | The owner wants to see whether an extra question makes the model learn more from the same games. |
+| C9's "no other side tasks" is reopened for the trial only **[C9]** | 2026-12-27 | C9 stands for every real run until the owner says otherwise. Whether a real run uses a quiz, and which, is the owner's decision after the trial. The model settings list `quizzes` can turn one on then. | C9 ruled out next-turn HP guessing and other side tasks, and `turn` is exactly that. |
+| Off means unchanged | 2026-12-27 | Without a quiz the records are the same bytes and an update gives the same numbers as before (compared with the commit before it on the same games, both trainers, full and half precision, on the CPU). | A run that does not use them must not be affected. |
+| The heads live in the learner only | 2026-12-27 | Linear layers on the Pokémon tokens and on the position summary, made last, so that every other weight starts the same with and without them. Published weights and version files have none. The learner's saved state has them, for a resume. A rollback to a version keeps the present ones. | What plays stays the same model, and the arms of a trial start from the same weights. |
+| Weight 0.1 for each quiz | 2026-12-27 | `ppo.QUIZ_WEIGHT`, times the mean of the quiz's parts. The same as the opponent prediction's. | Not tuned. |
+| Labels come from the kept frames and the result | 2026-12-27 | No change to the worker or the encoder. What cannot be known is left out, not guessed. The winner's last frame counts as the end of the game. | A faint of the winner's in the very last turn is missed. A field in the worker's end frame would fix it, and was not needed for a trial. |
+| Speed as a band of its range | 2026-12-27 | The opponent's true Speed in five equal bands between the lowest and highest the species can have. Both ends are in the frame already. | A class needs no scale, and the range is part of the input. |
