@@ -10,8 +10,9 @@
     fill(template, values) -> text      ReleaseError when a blank has no value or a value has no blank
     results(run_dir, version, weights_sha256) -> dict      from league.json: the promotion's own self-test, moves chosen
         as in training
-    showdown(games_dir, weights_sha256) -> dict      rated best-of-one games of exactly these weights (a saved game holds the
-        first 12 digits of their hash). Games played with look-ahead carry a longer mark and are not counted here
+    showdown(games_dir, weights_sha256, look_ahead=False) -> dict      rated best-of-one games of exactly these weights (a saved
+        game holds the first 12 digits of their hash): the highest rating after a game, the last one, and the records. Games
+        with look-ahead carry a longer mark (HASH+la1) and are counted apart
 """
 from __future__ import annotations
 
@@ -56,17 +57,23 @@ def results(run_dir, version: int, weights_sha256: str) -> dict:
     return out
 
 
-def showdown(games_dir, weights_sha256: str) -> dict:
+def showdown(games_dir, weights_sha256: str, look_ahead: bool = False) -> dict:
     from showdown_live.results import ladder_summary
 
-    s = ladder_summary(games_dir, lambda x: x.get("model_sha") == weights_sha256[:12])["bo1"]
+    mark = weights_sha256[:12]
+    mine = (lambda x: (x.get("model_sha") or "").startswith(mark + "+la")) if look_ahead else (lambda x: x.get("model_sha") == mark)
+    s = ladder_summary(games_dir, mine)["bo1"]
+    kinds = ("open", "closed", "forfeits")
     if s["last_rating"] is None or not (s["open"]["games"] and s["closed"]["games"]):
-        raise ReleaseError(f"{games_dir} has no rated games of this model with open and with closed sheets")
-    say = lambda g: f"{g['won']} won, {g['lost']} lost" + (f", {g['tied']} drawn" if g["tied"] else "")
-    out = {"SHOWDOWN_RATING": s["last_rating"]}
-    for k in ("open", "closed", "forfeits"):
-        out[f"SHOWDOWN_{k.upper()}_GAMES"], out[f"SHOWDOWN_{k.upper()}"] = f"{s[k]['games']:,}", say(s[k])
-    return out
+        raise ReleaseError(f"{games_dir} has no rated games of this model with open and with closed sheets"
+                           + (", with look-ahead" if look_ahead else ""))
+    rows = [json.loads(x) for x in (Path(games_dir) / "ladder.jsonl").read_text().splitlines() if x.strip()]
+    say = lambda g: f"{g['won']:,} won, {g['lost']:,} lost" + (f", {g['tied']:,} drawn" if g["tied"] else "")
+    total = {k: sum(s[kind][k] for kind in kinds) for k in ("games", "won", "lost", "tied")}
+    out = {"RATING": s["last_rating"], "ALL": f"{total['games']:,}: {say(total)}",
+           "PEAK": max(x["rating_after"] for x in rows if not x["set"] and mine(x) and x["rating_after"] is not None)}
+    out |= {k.upper(): say(s[k]) for k in kinds}
+    return {("LOOKAHEAD_" if look_ahead else "SHOWDOWN_") + k: v for k, v in out.items()}
 
 
 def package(model, run_dir, games_dir, name: str, out) -> dict:
@@ -80,7 +87,8 @@ def package(model, run_dir, games_dir, name: str, out) -> dict:
         raise ReleaseError(f"{model} is not a stored version")
     meta = versions.read_meta(src)
     sha, n = meta["weights_sha256"], int(meta["version"])
-    values = {"NAME": name, **results(run_dir, n, sha), **showdown(games_dir, sha)}
+    values = {"NAME": name, **results(run_dir, n, sha), **showdown(games_dir, sha),
+              **showdown(games_dir, sha, look_ahead=True)}
     out.mkdir(parents=True)
     try:
         file = out / f"{name}.safetensors"
@@ -97,7 +105,7 @@ def package(model, run_dir, games_dir, name: str, out) -> dict:
         shutil.rmtree(out)
         raise
     return {"folder": str(out), "iteration": n, "file": file.name, "sha256": values["SHA256"],
-            "games": {k: v for k, v in values.items() if k.startswith("SHOWDOWN")}}
+            "games": {k: v for k, v in values.items() if k.startswith(("SHOWDOWN", "LOOKAHEAD"))}}
 
 
 def main(argv=None) -> int:
