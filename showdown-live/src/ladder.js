@@ -2,9 +2,12 @@
 // One game at a time for the bot client: rated games from Showdown's search, and the challenges people send. One
 // search, or one game (Bo1) or set (Bo3), at a time; the client (client.js) plays every battle the same way.
 //
-//   new Ladder(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000,
+//   new Ladder(client, {format, sheets = 'both', maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000,
 //                       ratingWaitMs = 15000, settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000})
 //     format          the rated search's format; challenges are taken in both formats the bot plays
+//     sheets          'open' or 'closed': only games with such team sheets (default 'both'). In best of one the players decide
+//                     after the match is made and one no closes the sheets; best of three always shows them. So 'open' plays
+//                     best of three only, and 'closed' best of one only, where the client says no to open sheets
 //     maxGames        ends after so many games or sets of either kind; null: no limit
 //     rated           false: challenges only
 //     searchDelayMs   between two games (Showdown allows 12 battles and team checks per 3 minutes)
@@ -61,6 +64,8 @@ const LATER = /server is restarting|will be restarting soon|under attack|limited
 const SEARCH_OVER = /no longer looking for a battle|Couldn't search/;
 const REJECT_ECHO = /is not challenging you\. Maybe they cancelled before you rejected/;
 const NOT_FOUND = /^(?:The )?[Uu]ser "?(.*?)"? (?:was )?not found/;
+const ONLY = {open: {bo3: true, says: 'open team sheets only: best of three'},
+	closed: {bo3: false, says: 'closed team sheets only: best of one'}};
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const unescape = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'")
 	.replace(/&amp;/g, '&');
@@ -90,10 +95,13 @@ function isLocal(url) {
 }
 
 class Ladder {
-	constructor(client, {format, maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000,
+	constructor(client, {format, sheets = 'both', maxGames = null, rated = true, searchDelayMs = 15000, replyMs = 60000, ratingWaitMs = 15000,
 		settleMs = 1000, acceptWaitMs = 15000, restartWaitMs = 300000, strangers = null} = {}) {
 		this.format = toID(format);
 		if (!client.formats.includes(this.format)) throw new Error(`ladder: the bot does not play ${format}`);
+		if (sheets !== 'both' && !Object.hasOwn(ONLY, sheets)) throw new Error(`ladder: sheets is open, closed or both, not ${sheets}`);
+		this.sheets = sheets;
+		if (!this._fits(this.format)) throw new Error(`ladder: ${ONLY[sheets].says}, not ${format}`);
 		if (maxGames !== null && (!Number.isInteger(maxGames) || maxGames < 1)) {
 			throw new Error('ladder: maxGames must be a whole number, 1 or more, or null for no limit');
 		}
@@ -114,6 +122,11 @@ class Ladder {
 		this.over = new Set();    // rooms of finished games and sets (the server may list them a moment longer)
 		this.timer = null;
 		this.waiting = false;     // an open game that is not this session's unit holds the next search back
+	}
+
+	/** Can a game in this format have the team sheets this session is for? */
+	_fits(format) {
+		return this.sheets === 'both' || format.endsWith('bo3') === ONLY[this.sheets].bo3;
 	}
 
 	_event(name, data) {
@@ -237,6 +250,7 @@ class Ladder {
 		if ([this.pending, this.accepted].some(c => c && toID(c.from) === who && c.format === format)) return;   // said again
 		const c = {from, format};
 		if (!this.client.formats.includes(format)) return this._decline(c, 'a format it does not play');
+		if (!this._fits(format)) return this._decline(c, ONLY[this.sheets].says);
 		if (body.includes('@@@')) return this._decline(c, 'custom rules');
 		if (this.stopping || this.state === 'done') return this._decline(c, 'stopping');
 		if (this.unit) return this._decline(c, 'in a game');

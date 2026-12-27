@@ -163,7 +163,7 @@ class Game {
 		this.sheets = 'unknown';      // unknown | waiting | open | closed
 		this.sheetsReason = null;
 		this.sheetTimer = null;
-		this.accepted = false;
+		this.answeredSheets = false;
 		this.warned = false;
 		this.ended = null;            // 'win' | 'tie' | 'forfeit' | 'left'
 		this.winner = null;
@@ -594,7 +594,7 @@ class BotClient {
 			break;
 		}
 		case 'uhtml':
-			if (parts[2] === 'otsrequest' && !game.accepted && game.sheets === 'unknown') this._acceptSheets(game);
+			if (parts[2] === 'otsrequest' && !game.answeredSheets && game.sheets === 'unknown') this._answerSheets(game);
 			break;
 		case 'showteam':
 			if (parts[2] === game.oppSide) {
@@ -624,8 +624,12 @@ class BotClient {
 
 	// ---- open team sheets (Bo1) -------------------------------------------------------------------------------
 
-	_acceptSheets(game) {
-		game.accepted = true;
+	_answerSheets(game) {
+		game.answeredSheets = true;
+		if (this.ladder && this.ladder.sheets === 'closed') {
+			this.sendRoom(game.room, '/rejectopenteamsheets');
+			return this._sheetsResolved(game, 'closed', 'closed_only');
+		}
 		game.sheets = 'waiting';
 		this.sendRoom(game.room, '/acceptopenteamsheets');
 		game.sheetTimer = setTimeout(() => {
@@ -641,7 +645,7 @@ class BotClient {
 		game.sheetsReason = reason;
 		if (state === 'closed') {
 			if (reason === 'denied') this.stats.sheetsDenied++;
-			else this.stats.sheetsNoAnswer++;
+			else if (reason === 'no_answer') this.stats.sheetsNoAnswer++;
 			if (game.pipeline && game.pipeline.setRules) game.pipeline.setRules('closed');
 		}
 		this._maybeDecide(game);

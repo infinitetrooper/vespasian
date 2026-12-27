@@ -95,12 +95,19 @@ Useful options:
 | Option | What it does |
 |---|---|
 | `--challenges-only` | No rated games |
+| `--open` | Only games with open team sheets, rated and challenges: best of three |
+| `--close` | Only games with closed team sheets, rated and challenges: best of one |
 | `--max-games 10` | Stops after 10 finished games or sets, rated or not |
 | `--chat-win-chance` | Says "I think I win X%" in the battle chat, and names anything in your team that it rarely saw in training |
 | `--top` | Always plays the move it likes best, instead of sometimes choosing another good one |
 
 It was trained with open team sheets only. In best of one an opponent can keep theirs closed: the bot then plays on what
 it sees, and those games are reported apart. In best of three the sheets are always open.
+
+Without `--open` or `--close` the bot takes both kinds. In best of one, Showdown asks both players about open sheets only after
+the match is made, and one no keeps them closed. So `--open` plays best of three only and turns best-of-one challenges down,
+and `--close` plays best of one only, says no to open sheets, and turns best-of-three challenges down. The two formats have
+ratings of their own. A model that never trained with closed sheets, such as MD V1, does not look ahead in those games.
 
 ## Stop it
 
