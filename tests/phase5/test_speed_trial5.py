@@ -105,6 +105,7 @@ def test_it_asks_macos_before_the_first_arm(out, alone, tmp_path, monkeypatch, c
     assert not match or (match in capsys.readouterr().err and not out.exists())
     assert S.main(["--smoke", "--arms", "AUB", "--dry-run"]) == 0
     assert ("would not start now" in capsys.readouterr().out) is bool(match)
+    monkeypatch.setattr(S, "OUT", out / "second")                           # (a folder is named by the second)
     assert S.main(["--smoke", "--arms", "A"]) == 1                          # an arm that needs nothing of macOS
 
 
