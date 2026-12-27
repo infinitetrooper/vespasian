@@ -395,7 +395,7 @@ small training run and a benchmark against a stand-in V2.
 | `benchmark.sheets` | `open`, `closed` or `mixed` |
 | `benchmark.gate_pairs` | pairs that every self-test also plays against the opponent, for the record only. Its file is looked for in `runs/<opponent>`. `0` or left out: none |
 | `gate.plateau` | misses in a row that stop the run. Left out: 12 |
-| `speed` | `actor_device` `cpu`: training moves are picked on the processor. `learner.flat_adam`: a faster way to do the same learning step. `split`: the learning step shared by the GPU and the processor; not decided, see [speed-trial.md](speed-trial.md). Left out: the code's defaults |
+| `speed` | `actor_device` `cpu`: training moves are picked on the processor. `learner.flat_adam`: a faster way to do the same learning step. Left out: the code's defaults |
 | `start_from` | `null` for random weights, or V2's best iteration's file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
