@@ -67,7 +67,7 @@ Name the model, then one of the iterations its training made, such as I8. V1's t
 ```sh
 showdown-live/start.command MD-V1 --latest     # the newest promoted one; also what a double click plays
 showdown-live/start.command MD-V1 V7           # number 7, and it stays with it
-showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2 (once it is in the list of models)
+showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2
 ```
 
 - **`--latest`** goes on with a newer iteration by itself when training promotes one. It finishes the open game or set first, then
