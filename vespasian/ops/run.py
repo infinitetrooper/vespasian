@@ -239,9 +239,9 @@ def trainer_options(cfg: dict) -> dict:
     configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
     and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
-    ("learner_options") and split step ("learner_split"); and look-ahead in training, when the model settings'
-    look_ahead.train has a depth and a share above 0 ("look_ahead"). A configuration without those keys gives none of
-    them, so its hash and the trainer it describes are what they were."""
+    ("learner_options"); and look-ahead in training, when the model settings' look_ahead.train has a depth and a share above 0
+    ("look_ahead"). A configuration without those keys gives none of them, so its hash and the trainer it describes are
+    what they were."""
     from vespasian.ops import runcfg
 
     opts = _dev_options(cfg)
@@ -256,8 +256,6 @@ def trainer_options(cfg: dict) -> dict:
         out["actor_options"] = dict(tb["actor"])
     if tb.get("learner_options") is not None:
         out["learner_options"] = dict(tb["learner_options"])
-    if tb.get("learner_split") is not None:
-        out["learner_split"] = dict(tb["learner_split"])
     if cfg.get("settings"):
         out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
         out["profile"] = dict(cfg["settings"]["profile"])
@@ -301,10 +299,9 @@ def check_actor_settings(cfg: dict) -> None:
 
 
 def check_learner_settings(cfg: dict) -> None:
-    """Refused unless the trainer block's optional "learner_options" are the learner's speed switches and its optional
-    "learner_split" is a block the split trainer takes. A real configuration may only name what a run without them does, or
-    what its model settings ask for ("speed", vespasian/models): the others that are off wait
-    for a trial on this Mac (docs/decisions.md, "Learner speed work")."""
+    """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
+    may only name what a run without them does, or what its model settings ask for ("speed", vespasian/models): the others
+    that are off wait for a trial on this Mac (docs/decisions.md, "Learner speed work")."""
     from vespasian.selfplay.learner import check_learner_options, learner_options
 
     opts = (cfg.get("trainer") or {}).get("learner_options")
@@ -318,18 +315,6 @@ def check_learner_settings(cfg: dict) -> None:
     changed = {k: v for k, v in opts.items() if v not in (learner_options()[k], asked.get(k))}
     if changed and not cfg.get("dev"):
         raise Refused(f"trainer learner_options sets {changed}; a real run uses the learner's defaults: these are not decided")
-    split = (cfg.get("trainer") or {}).get("learner_split")
-    if split is None:
-        return
-    from vespasian.train.split import check_split
-
-    try:
-        check_split(split)
-    except ValueError as e:
-        raise Refused(f"trainer learner_split: {e}") from None
-    if not cfg.get("dev") and split != _speed(cfg).get("split"):
-        raise Refused(f"trainer learner_split is {split}; a real run splits the learner's step only as its model settings ask "
-                      f"(speed.split)")
 
 
 def check_lr_settings(cfg: dict) -> None:
@@ -356,8 +341,8 @@ def check_settings(cfg: dict, root=ROOT) -> None:
       - the learning-rate settings must be ones the trainer accepts, named in a real configuration (check_lr_settings);
       - the trainer block must name Phase 5's training system with its fast learner; the model kind model_api.KIND;
       - its optional actor_device and actor must be ones the actor takes, in a real one its defaults
-        or what the model settings' "speed" asks for (check_actor_settings); and its optional learner_options and
-        learner_split, the learner's, by the same rule (check_learner_settings);
+        or what the model settings' "speed" asks for (check_actor_settings); and its optional learner_options, the learner's,
+        by the same rule (check_learner_settings);
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
         and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);

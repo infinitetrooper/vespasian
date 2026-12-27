@@ -23,10 +23,8 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
 `builder` has two forms (BUILDER): a search that a judge rates, or {"origin": "import", ...}, a file of teams that nobody rated.
 The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
-processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name, and
-{"split": {"device": "cpu", "share": 0.5, "threads": 4}} splits every training step over the GPU (that share of the rows) and the
-processor, on that many threads (vespasian/train/split.py; without "threads", the learner's usual 2). render() puts them into the
-run's trainer block; without them it says nothing about any, and the code's defaults hold.
+processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
+puts both into the run's trainer block; without them it says nothing about either, and the code's defaults hold.
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
 from __future__ import annotations
@@ -165,11 +163,8 @@ def _look_ahead(v, key):
 
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
-# only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor"),
-# and "split", which waits for its trial on the Mac ("The learner's step split over the GPU and the processor")
-SPEED = _object({}, {"actor_device": _one_of("cpu"), "learner": _object({}, {"flat_adam": _one_of(True, False)}),
-                     "split": _object({"device": _one_of("cpu"), "share": _number(0, 1, above=True, below=True)},
-                                      {"threads": _whole(1)})})
+# only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
 
 PACK_SIZES = {"mutants": _whole(0), "legal": _whole(0), "heldout_share": _number(0, 1, above=True, below=True),
               "form_cap": _number(0, 1, above=True)}
@@ -563,8 +558,6 @@ def _trainer_speed(speed: dict) -> dict:
         out["actor_device"] = speed["actor_device"]
     if speed.get("learner"):
         out["learner_options"] = dict(speed["learner"])
-    if "split" in speed:
-        out["learner_split"] = dict(speed["split"])
     return out
 
 
