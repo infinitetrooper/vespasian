@@ -231,3 +231,38 @@ def test_trainer5_hands_the_learner_its_speed_switches(tmp_path):
         tr.pause()
     finally:
         tr.close()
+
+
+def test_trainer5_with_a_split_learner(tmp_path):
+    """learner_split reaches the learner's process, which says so at its start and in every metrics row; its saved state goes
+    on in a trainer without it. Nothing says "split" without the block."""
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    kw = dict(model_config=model_api.tiny_config(), pool="top25", max_in_flight=4, device="cpu",
+              ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=96, gae_lambda=0.95))
+    block = {"device": "cpu", "share": 0.5, "threads": 1}
+    for bad, match in ((dict(block, share=0), "share"), (dict(block, device="mps"), "device")):
+        with pytest.raises(ValueError, match=match):
+            Trainer5(tmp_path / "no", SEED, learner_split=bad, **kw)
+    assert not (tmp_path / "no" / "trainer" / "ring.json").exists()
+    tr = Trainer5(tmp_path / "a", SEED + 6, learner_split=block, **kw)
+    try:
+        tr.resume()
+        assert tr.live_settings()["learner"]["split"] == block
+        assert tr.train_updates(2)["updates"] == 2 and tr.state()["skipped"] == 0
+        tr.pause()
+        st = tr.snapshot()
+    finally:
+        tr.close()
+    rows = [json.loads(x) for x in (tmp_path / "a" / "trainer" / "metrics.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 and all(r["split"] == block for r in rows)
+    tr = Trainer5(tmp_path / "b", SEED + 7, **kw)
+    try:
+        assert "split" not in tr.learner.info
+        tr.load(st["weights"], st["optimizer"], st["shuffle"])
+        tr.resume()
+        assert tr.train_updates(1)["updates"] == 1 and "split" not in tr.live_settings()["learner"]
+        tr.pause()
+    finally:
+        tr.close()

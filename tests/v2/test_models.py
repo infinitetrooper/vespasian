@@ -180,7 +180,9 @@ def test_a_real_run_needs_the_builds_input_schema(stamped, monkeypatch):
     ("benchmark.opponent_weights_sha256", "V37"), ("benchmark.teams", "good"),
     ("builder.pack.heldout_share", 1), ("builder.niche_keep", -1), ("start_from", 4), ("opponent_mix", []),
     ("speed", None), ("speed.actor_device", "mps"), ("speed.actor_device", None), ("speed.past_device", "cpu"),
-    ("speed.learner.flat_adam", 1), ("speed.learner.joint_gather", True)])
+    ("speed.learner.flat_adam", 1), ("speed.learner.joint_gather", True), ("speed.split", None), ("speed.split", {"share": 0.5}),
+    ("speed.split", {"device": "mps", "share": 0.5}), ("speed.split", {"device": "cpu", "share": 1}),
+    ("speed.split", {"device": "cpu", "share": 0}), ("speed.split", {"device": "cpu", "share": 0.5, "threads": 0})])
 def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     from vespasian import models
 
@@ -188,7 +190,8 @@ def test_each_bad_value_is_refused_naming_its_key(tmp_path, key, value):
     put(s, key, value)
     with pytest.raises(models.SettingsError) as e:
         models.load(save(tmp_path / "s.json", s))
-    assert f": {key}: " in str(e.value) and "s.json" in str(e.value)
+    inner = key == "speed.split" and value                          # (then the message names the wrong key inside it)
+    assert f": {key}{'.' if inner else ': '}" in str(e.value) and "s.json" in str(e.value)
 
 
 @pytest.mark.parametrize("sheets", ["closed", "mixed"])
@@ -630,3 +633,37 @@ def test_launch_model_defaults_never_touch_v1s_files(launch):
     assert a == (ROOT / "config/md-v2-run-config.json", ROOT / "runs/md-v2")
     assert launch.places(V1, None, None)[0] != launch.DEFAULT
     assert launch.places(None, None, None) == (launch.DEFAULT, ROOT / "runs/final")
+
+
+def test_a_real_run_splits_the_learners_step_only_when_the_settings_file_asks(stamped, tmp_path, monkeypatch):
+    """speed.split (docs/decisions.md, "The learner's step split over the GPU and the processor"): off by default; it reaches
+    the trainer, changes the hash, and a configuration may not name it by itself."""
+    from vespasian import models
+    from vespasian.league import model_api
+    from vespasian.ops import run, runcfg
+
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)
+    monkeypatch.setattr(model_api, "play_device", lambda: "mps")
+    s = models.load(stamped)
+    assert "split" not in s["speed"]
+    plain = models.render(s, run_seed=5, k_updates=7)
+    assert "learner_split" not in plain["trainer"] and "learner_split" not in run.trainer_options(plain)
+    block = {"device": "cpu", "share": 0.5, "threads": 4}
+    s["speed"]["split"] = block
+    cfg = models.render(models.load(save(tmp_path / "split.json", s)), run_seed=5, k_updates=7)
+    back = runcfg.load(runcfg.write(tmp_path / "run-config.json", cfg))
+    run.check_settings(back)
+    assert back["trainer"]["learner_split"] == block == run.trainer_options(back)["learner_split"]
+    assert {k: v for k, v in run.trainer_options(back).items() if k != "learner_split"} == run.trainer_options(plain)
+    assert runcfg.config_hash(cfg, ROOT) != runcfg.config_hash(plain, ROOT)
+
+    def with_(c, split):
+        return dict(c, trainer=dict(c["trainer"], learner_split=split))
+
+    with pytest.raises(run.Refused, match="learner_split"):
+        run.check_settings(with_(plain, block))
+    for bad in ({"device": "cpu", "share": 2}, {"device": "cpu", "share": 0.5, "threads": 0}, [1]):
+        with pytest.raises(run.Refused, match="learner_split"):
+            run.check_learner_settings(dict(with_(plain, bad), dev=True))
+    with pytest.raises(runcfg.ConfigError, match="trainer.learner_split: "):
+        runcfg.validate(with_(cfg, dict(block, share=0.6)))

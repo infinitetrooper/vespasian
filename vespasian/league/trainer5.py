@@ -48,7 +48,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=False,
              compile=False, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
-             actor_device=None, actor_options=None, learner_options=None, look_ahead=None)
+             actor_device=None, actor_options=None, learner_options=None, look_ahead=None, learner_split=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -62,6 +62,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
         actor_options selfplay.actor.Actor's options (check_options): its reading switches; None = its defaults
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
+        learner_split {"device": "cpu", "share": x[, "threads": n]}: every training step split over the learner's device and
+                      the processor (vespasian/train/split.py); its threads replace learner_threads. None = not split
         sheets        MD V2: {"closed_share": x}: that share of the training games has closed sheets, by the game's number
                       (mix_rules.training_rules), so a run that goes on gives every game what it would have had. state()
                       then has "games_by_sheets". None = V1's games: all open
@@ -223,7 +225,8 @@ class Trainer5:
                  compile: bool = False, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
-                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None) -> None:
+                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
+                 learner_split: dict | None = None) -> None:
         import dataclasses
 
         from vespasian.league import mix_rules, play
@@ -232,6 +235,7 @@ class Trainer5:
         from vespasian.selfplay.learner import LearnerProc, check_learner_options
         from vespasian.selfplay.ring import Ring
         from vespasian.train.ppo import PPOConfig
+        from vespasian.train.split import check_split
         from vespasian.verify.thresholds5 import THRESHOLDS as T5
 
         self.run_dir = Path(run_dir)
@@ -257,6 +261,10 @@ class Trainer5:
         self.actor_device = str(actor_device or self.device)
         self.actor_options = check_options(actor_options)
         self.learner_options = check_learner_options(learner_options)
+        if learner_split is not None:
+            learner_split = check_split(learner_split)
+            if look_ahead:
+                raise ValueError("a split learner does not train on look-ahead targets")
         self.amp = bool(amp)
         self.compile = bool(compile)
         self.advice = None
@@ -306,7 +314,8 @@ class Trainer5:
                 "metrics_path": str(self.tdir / "metrics.jsonl"), "threads": int(learner_threads),
                 "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates],
                 "learner_options": self.learner_options,
-                **({"advice_weight": look_ahead["weight"]} if look_ahead else {})}
+                **({"advice_weight": look_ahead["weight"]} if look_ahead else {}),
+                **({"split": learner_split} if learner_split else {})}
         self.learner = LearnerProc(spec, self.ring, self.ctx)
         self.learner.ctl["pause"].set()          # held until train_updates
         self.learner.set_until(0)
@@ -600,7 +609,8 @@ class Trainer5:
         info = self.learner.info
         out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
-                          "params": info.get("params"), "options": info.get("options")}
+                          "params": info.get("params"), "options": info.get("options"),
+                          **({"split": info["split"]} if "split" in info else {})}
         out["actor"] = {"device": self.actor_device, **{k: getattr(self.actor, k) for k in option_defaults()},
                         "keep_tables": net.KEEP_TABLES, "from_blocks": frames.FROM_BLOCKS,
                         "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY}
