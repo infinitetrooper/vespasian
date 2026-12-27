@@ -16,8 +16,9 @@ On paper the processor could add a good part of the GPU's power. Nobody has meas
 
 1. Make sure no training runs: `./status.sh runs/md-v2`. The trial refuses to start beside a run, and it never stops one for you.
 2. In Terminal, go to the project folder and look at the plan: `tools/speed/mac-trial.sh --dry-run`
-3. Start it: `tools/speed/mac-trial.sh`
-4. Leave the Mac alone until it ends.
+3. Check the split learner on this Mac's GPU, which no cloud machine could do (about a minute): `.venv/bin/python -m pytest tests/phase5/test_split5.py -q`. If it fails, stop here and report it.
+4. Start it: `tools/speed/mac-trial.sh`
+5. Leave the Mac alone until it ends.
 
 It takes about 75 minutes. `tools/speed/mac-trial.sh --quick` takes about 45, with shakier numbers. Both are estimates; the arms that turn out slow take longer.
 
@@ -55,7 +56,7 @@ The rules were fixed before any number was seen. S or C **wins** only if it beat
 
 `learner busy` and `chooser waited` show who holds up whom. P shows how much room is left: if S comes close to P, a faster learner no longer helps, and the games are the next thing to speed up.
 
-The trial changes no setting. If S wins, you decide whether the run uses it: a `split` line in the `speed` block of `models/md-v2.json`. If it does not win, the split learner and this trial are taken out again.
+The trial changes no setting. If S wins, you decide whether the run uses it: a `split` line in the `speed` block of `models/md-v2.json`. That line changes the run configuration's hash, so the configuration is made final again and the stopped run is moved to the new commit (merge, pull, tag, pin, as for every change to a run) before it goes on. If it does not win, the split learner and this trial are taken out again.
 
 ## What it never touches
 
