@@ -1,4 +1,4 @@
-"""The Mac's trial of what slows the learner (vespasian/bench/speed_trial.py, tools/speed/mac-trial.sh): when it refuses, which
+"""The Mac's trial of mixes of game workers (vespasian/bench/speed_trial.py, tools/speed/mac-trial.sh): when it refuses, which
 files it reads, what its arms change, the rules of its reading, and one small run from end to end that leaves nothing behind.
 Nothing here measures speed.
 """
@@ -70,7 +70,7 @@ def test_it_stops_when_a_run_starts_meanwhile(out, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("args, match", [
-    (["--arms", "AX"], "--arms"), (["--arms", ""], "--arms"), (["--minutes", "0"], "--minutes"),
+    (["--arms", "AB"], "--arms"), (["--arms", ""], "--arms"), (["--minutes", "0"], "--minutes"),
     (["--run", "nowhere"], "no saved iteration")])
 def test_wrong_options_are_refused(out, alone, capsys, args, match):
     assert S.main([*args, "--dry-run"]) == 2
@@ -101,36 +101,23 @@ def _taskpolicy(folder, body, monkeypatch):
 def test_it_asks_macos_before_the_first_arm(out, alone, tmp_path, monkeypatch, capsys, body, match):
     _taskpolicy(tmp_path / "bin", body, monkeypatch)
     monkeypatch.setattr(S.Trial, "one", lambda *a, **k: {"error": "x"})
-    assert S.main(["--smoke", "--arms", "AUB"]) == (2 if match else 1)
-    assert not match or (match in capsys.readouterr().err and not out.exists())
-    assert S.main(["--smoke", "--arms", "AUB", "--dry-run"]) == 0
+    assert S.main(["--smoke", "--arms", "AUX"]) == (2 if match else 1)
+    said = capsys.readouterr().err
+    assert not match or (match in said and "arms U cannot start" in said and not out.exists())
+    assert S.main(["--smoke", "--arms", "AUX", "--dry-run"]) == 0
     assert ("would not start now" in capsys.readouterr().out) is bool(match)
     monkeypatch.setattr(S, "OUT", out / "second")                           # (a folder is named by the second)
     assert S.main(["--smoke", "--arms", "A"]) == 1                          # an arm that needs nothing of macOS
 
 
-@pytest.mark.parametrize("code, now, fine", [(0, S.USER_INTERACTIVE, True), (1, 0x15, False), (0, 0x15, False)])
-def test_the_highest_class_is_asked_for_and_read_back(monkeypatch, code, now, fine):
-    asked = []
-
-    class Call:
-        def __init__(self, answer):
-            self.answer = answer
-
-        def __call__(self, *a):
-            asked.append(a)
-            return self.answer
-
-    lib = type("Lib", (), {"pthread_set_qos_class_self_np": Call(code), "qos_class_self": Call(now)})
-    assert S.first_in_line() is False or S.sys.platform == "darwin"
-    monkeypatch.setattr(S, "MAC", True)
-    monkeypatch.setattr(S.ctypes, "CDLL", lambda name: lib)
-    if fine:
-        assert S.first_in_line() is True and asked == [(0x21, 0), ()]
-        S.check_knobs("Q")
-    else:
-        with pytest.raises(S.Refused, match="arm Q does not work here"):
-            S.check_knobs("LAQ")
+def test_every_class_an_arm_needs_is_asked_for(tmp_path, monkeypatch):
+    log = tmp_path / "asked"
+    _taskpolicy(tmp_path / "bin", f'echo "$1 $2" >> {log}; [ "$2" = utility ] || exit 64; shift 2; exec "$@"', monkeypatch)
+    S.check_knobs("AUVY")
+    assert log.read_text() == "-c utility\n"
+    with pytest.raises(S.Refused, match="arms X, Z cannot start"):
+        S.check_knobs("AUVXYZA")
+    assert log.read_text() == "-c utility\n-c utility\n-c background\n"
 
 
 # ------------------------------------------------------------------------------------------------ what it runs
@@ -158,32 +145,79 @@ def test_the_arms_run_v2s_settings():
     assert (o["device"], o["actor_device"], o["learner_options"]) == ("mps", s["speed"]["actor_device"], s["speed"]["learner"])
     assert o["sheets"]["closed_share"] == s["sheets"]["closed_share"] and o["profile"] == models.profile(s)
     assert o["pool"]["source"] == models.team_source(s) and o["ppo"].batch_size == s["ppo"]["batch_size"] and o["max_in_flight"] == 256
-    assert set(S.ORDER) == set(S.ARMS) and S.ORDER == "LAQUBWA"
+    assert set(S.ORDER) == set(S.ARMS) and S.ORDER == "AUVXYZA"
+    a = S.settle(S.parser().parse_args(["--arms", "a, x z"]))
+    assert (a.arms, a.minutes) == (["A", "X", "Z"], 5) and S.settle(S.parser().parse_args(["--quick"])).minutes == 3
 
 
-@pytest.mark.parametrize("arm", "AQUBW")
-def test_an_arm_changes_one_thing(tmp_path, monkeypatch, arm):
+MIXES = {"A": (0, None, 8), "U": (8, "utility", 0), "V": (6, "utility", 0), "X": (4, "background", 3), "Y": (4, "utility", 3),
+         "Z": (4, "background", 2)}
+
+
+@pytest.mark.parametrize("arm", S.ARMS)
+def test_each_worker_gets_its_own_class(tmp_path, monkeypatch, arm):
+    """Real processes: `node` and taskpolicy are stand-ins that write down how they were called."""
     from vespasian.bridge import server
     from vespasian.config import run_config
-    from vespasian.selfplay import learner
 
-    real, main = server.BridgeServer, learner.learner_main
+    clamped, cls, free = MIXES[arm]
+    log, real, n = tmp_path / "log", server.BridgeServer, clamped + free
     monkeypatch.setattr(server, "BridgeServer", real)                       # (put back afterwards)
-    monkeypatch.setattr(learner, "learner_main", main)
-    if arm in S.CLAMP:
-        _taskpolicy(tmp_path / "bin", "", monkeypatch)
-    S.turn(arm, tmp_path)
-    assert (learner.learner_main is main) is (arm != "Q")
-    assert (server.BridgeServer is real) is (arm in "AQ")
-    srv = server.BridgeServer(run_config(seed=1), mode="match", batch_policy=len, scheduler=len, games_per_worker=32)
-    n = 4 if arm == "W" else 8
-    assert srv.n_workers == len(srv.slots) == n and srv.games_per_worker * n == 256
-    if arm in S.CLAMP:
-        assert srv.node == str(tmp_path / "node") and os.access(srv.node, os.X_OK)
-        assert (tmp_path / "node").read_text().splitlines()[1] == \
-            f'exec {tmp_path / "bin" / "taskpolicy"} -c {dict(U="utility", B="background")[arm]} node "$@"'
-    else:
-        assert srv.node == "node"
+    _taskpolicy(tmp_path / "bin", 'export CLASS="$1 $2"; shift 2; exec "$@"', monkeypatch)
+    fake = tmp_path / "bin" / "node"
+    fake.write_text(f'#!/bin/sh\necho "$$|$CLASS|$2" >> {log}\nexec sleep 60\n')
+    fake.chmod(0o755)
+    class_of = S.turn(arm, tmp_path)
+    assert (server.BridgeServer is real) is (arm == "A")
+
+    class Games:
+        """As the trainer's scheduler: never more than 256 at once."""
+
+        given = 0
+
+        def next_game(self, worker):
+            self.given += self.given < 257
+            return {"g": self.given, "players": {}} if self.given < 257 else None
+
+        def on_end(self, m):
+            pass
+
+    games = Games()
+    srv = server.BridgeServer(run_config(seed=1), mode="match", batch_policy=len, scheduler=games, games_per_worker=32)
+
+    def started(count):
+        until = time.monotonic() + 30
+        while not (log.exists() and len(log.read_text().splitlines()) == count) and time.monotonic() < until:
+            time.sleep(0.02)
+        rows = [line.split("|", 2) for line in log.read_text().splitlines()]
+        assert len(rows) == count
+        return {int(pid): (json.loads(cfg)["worker"], how) for pid, how, cfg in rows}
+
+    srv.start()
+    try:
+        got = started(n)
+        want = [f"-c {cls}"] * clamped + [""] * free
+        assert srv.n_workers == len(srv.slots) == n and [got[s.pid] for s in srv.slots] == list(enumerate(want))
+        assert class_of == {s.pid: cls for s in srv.slots[:clamped]}
+        # a replacement gets the class of the worker it replaces
+        for i in (0, n - 1):
+            srv.kill_worker(i)
+            srv.slots[i].proc.wait()
+            srv._supervise()
+        got = started(n + 2)
+        assert [got[s.pid] for s in srv.slots] == list(enumerate(want))
+        assert {s.pid for s in srv.slots if s.pid in class_of} == {s.pid for s in srv.slots[:clamped]}
+        # 256 games in all, spread evenly
+        srv.started = True
+        for s in srv.slots:
+            s.going, s.conn = True, server._Conn(None)
+        srv._schedule()
+        share = [len(s.issued) for s in srv.slots]
+        assert sum(share) == 256 and max(share) - min(share) <= 1
+        for s in srv.slots:
+            s.conn = None
+    finally:
+        srv.stop(0)
 
 
 def test_processor_seconds_and_a_worker_that_died(monkeypatch):
@@ -202,14 +236,14 @@ def test_processor_seconds_and_a_worker_that_died(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ the reading
-def _arm(arm, rate, own=24.0, cpu=10.0, **kw):
-    base = {"arm": arm, "what": S.ARMS[arm], "knob": "-", "trained_per_s": rate, "played_per_s": rate + 40, "s_per_update": 8192 / rate,
+def _arm(arm, rate, own=20.0, **kw):
+    mix = S.ARMS[arm]
+    groups = {k: v for k, v, there in (("clamped", 50.5, any(mix)), ("free", 36.5, None in mix)) if there}
+    return {"arm": arm, "mix": S.mix(arm), "applied": True, "trained_per_s": rate, "played_per_s": rate + 40, "s_per_update": 8192 / rate,
             "learner_s": own, "each": [own] * 9, "learner_busy": 0.95, "chooser_waited": 0.2,
-            "cpu_s": {"learner": cpu, "main": 20.0, "workers": 90.0}, "priority": {"learner": 31, "workers": 31}, "memory_gb": 5.0,
-            "heat": ["nominal", "fair"], "skipped": 0, "discarded": 0}
-    if arm == "L":
-        base.update(played_per_s=None, chooser_waited=None, cpu_s={"learner": cpu}, priority={"learner": 31})
-    return {**base, **kw}
+            "cpu_s": {"learner": 14.0, "main": 19.0, "workers": sum(groups.values()), **groups},
+            "priority": {"learner": 31, "workers": 31, **{k: {"clamped": 4, "free": 31}[k] for k in groups}},
+            "memory_gb": 5.0, "heat": ["nominal", "fair"], "skipped": 0, "discarded": 0, **kw}
 
 
 def _says(*arms, about):
@@ -217,57 +251,58 @@ def _says(*arms, about):
     return line
 
 
-@pytest.mark.parametrize("last, slows", [(17.5, True), (17.0, False)])
-def test_heat_alone(last, slows):
-    each = [15.0, 15.0, 99.0, 16.0, 16.0, last, last, last]
-    assert ("SLOWS the learner" in _says(_arm("L", 550, 15, each=each), about="Heat alone")) is slows
-    assert "that needs 6" in _says(_arm("L", 550, 15, each=[15.0] * 5), about="Heat alone")
-
-
-@pytest.mark.parametrize("own, cpu, says", [
-    (24, 10.9, "the GPU answered later"), (24, 9.1, "the GPU answered later"), (24, 12.6, "slower or slowed cores"),
-    (18, 12.6, "slower or slowed cores"), (18, 10, "no gap to explain"), (24, 12, "do not settle"), (24, 8, "do not settle")])
-def test_what_the_games_take(own, cpu, says):
-    line = _says(_arm("L", 550, 15, 10), _arm("A", 340, own - 1, cpu), _arm("A", 340, own + 1, cpu), about="With the games")
-    assert says in line
-    assert sum(x in line for x in ("the GPU answered later", "slower or slowed cores", "no gap to explain", "do not settle")) == 1
-
-
 @pytest.mark.parametrize("a1, a2, x, wins", [
     (330, 332, 345, True), (330, 332, 340, False),                    # more than 3% over the better A
     (330, 363, 390, False), (330, 363, 402, True)])                   # the two A runs differ by 10%
-@pytest.mark.parametrize("arm", "QUBW")
+@pytest.mark.parametrize("arm", "UVXYZ")
 def test_an_arm_wins_only_by_the_rule(arm, a1, a2, x, wins):
-    line = _says(_arm("A", a1), _arm(arm, x), _arm("A", a2), about=arm)
+    arms = [_arm("A", a1), _arm(arm, x), _arm("A", a2)]
+    line, best = _says(*arms, about=f"{arm} ("), _says(*arms, about="Best")
     assert ("WINS" in line) is wins and ("does not win" in line) is not wins
+    assert f"Best: {arm} " in best and ("today's settings stay" in best) is not wins
+
+
+@pytest.mark.parametrize("u, x, says, never", [
+    (389, 420, "8.0% above U.", "simpler"), (389, 395, "1.5% above U. That is less than 3%, so U is the simpler choice.", "stay"),
+    (389, 380, "Best: U (8 utility), 389.0 decisions/s trained; no mix beats it.", "above"),
+    (372, 376, "U is the simpler choice, but U does not win by itself.", "stay"),
+    (365, 368, "0.8% above U. It does not win, so today's settings stay.", "simpler"),
+    (365, 360, "no mix beats it. It does not win, so today's settings stay.", "simpler"),
+    (None, 400, "U was not measured.", "above")])
+def test_the_best_arm_is_named_beside_u(u, x, says, never):
+    A = _arm("A", 362)
+    line = _says(A, *([_arm("U", u)] if u else []), _arm("X", x), _arm("Z", 300), A, about="Best")
+    assert says in line and never not in line
 
 
 def test_no_arm_wins_without_two_runs_of_a_or_without_its_change():
-    text = "\n".join(S.reading([_arm("A", 330), _arm("W", 700)]))
-    assert "No arm can win" in text and "WINS" not in text
-    assert "says nothing" in _says(_arm("A", 330), _arm("Q", 700, knob="not applied: this is not macOS"), _arm("A", 330), about="Q")
-    assert S.reading([{"arm": "A", "what": "x", "error": "e"}]) == ["No arm can win: that needs two good runs of A, before and after the others."]
+    text = "\n".join(S.reading([_arm("A", 330), _arm("V", 700)]))
+    assert "No arm can win" in text and "WINS" not in text and "Best: V" in text and "stay" not in text
+    lines = S.reading([_arm("A", 330), _arm("X", 700, applied=False), _arm("A", 330)])
+    assert "says nothing" in lines[1] and len(lines) == 2                  # and it is not the best one either
+    assert S.reading([{"arm": "A", "mix": "x", "error": "e"}]) == ["No arm can win: that needs two good runs of A, before and after the others."]
 
 
-def test_learner_and_games_are_judged_apart():
-    L, A = _arm("L", 550, 15), _arm("A", 340, 25)
-    line = _says(L, A, _arm("B", 200, 16, played_per_s=205, chooser_waited=0.0, learner_busy=0.4), A, about="B")
-    assert "90% of what the games take is given back" in line and "busy only 40%" in line and "all they can play" in line
-    assert "frees the learner but starves the games" in line and "back near its time alone, so what the two share" in line
-    line = _says(L, A, _arm("B", 330, 22), A, about="B")
-    assert "30% of what" in line and "held them back" in line and "starves" not in line and "not back near" in line
-    line = _says(L, A, _arm("U", 420, 18), A, about="U")
-    assert "70% of what" in line and "WINS" in line and "starves" not in line and "near its time alone" not in line
-    assert "given back" not in _says(_arm("L", 550, 24), A, _arm("B", 330, 24), A, about="B")              # no gap, nothing to give
+def test_learner_and_games_are_told_apart():
+    A = _arm("A", 340, 25)
+    line = _says(A, _arm("X", 200, 16, played_per_s=205, chooser_waited=0.0, learner_busy=0.4), A, about="X")
+    assert "16.0 s per update against 25.0 s in A" in line and "busy only 40%" in line and "205 decisions/s played against 380; this is all" in line
+    assert "held them back" in _says(A, _arm("X", 330, 22), A, about="X")
 
 
-def test_the_table_shows_failed_arms_and_fits_a_window():
-    s = {"started": "x", "smoke": False, "minutes": 6.0, "weights": "I5.pt", "notes": ["stopped early, by hand"],
-         "arms": [_arm("L", 550, 15, each=[15.0] * 30), _arm("A", 330), {"arm": "Q", "what": S.ARMS["Q"], "error": "boom"},
-                  _arm("U", 340, knob="taskpolicy -c utility"), _arm("A", 331, skipped=2, discarded=1)]}
+def test_the_table_shows_the_mix_the_groups_and_failed_arms_and_fits_a_window():
+    s = {"started": "x", "smoke": False, "minutes": 5.0, "weights": "I5.pt", "notes": ["stopped early, by hand"],
+         "arms": [_arm("A", 330), _arm("U", 340), {"arm": "V", "mix": S.mix("V"), "error": "boom"}, _arm("X", 350),
+                  _arm("A", 331, skipped=2, discarded=1)]}
     text = S.report(s)
-    assert "! Q failed: boom" in text and "! stopped early, by hand" in text and "Q (" not in text.split("3. What it says")[1]
-    assert "! A: 2 updates skipped" in text and "! A: 1 games discarded" in text and "taskpolicy -c utility" in text
+    speed, used = (part.splitlines() for part in text.split("2. Processor seconds"))
+    row = lambda lines, arm: next(x for x in lines if x.startswith(f"{arm} ")).split("  ")                    # noqa: E731
+    cells = lambda lines, arm: [x.strip() for x in row(lines, arm) if x.strip()]                              # noqa: E731
+    assert cells(speed, "X")[1:5] == ["4 background + 3 free", "350.0", "+6.1%", "390.0"]
+    assert cells(used, "X") == ["X", "4 background + 3 free", "14.0", "19.0", "50.5", "36.5", "31", "4 / 31", "5.0", "nominal-fair"]
+    assert cells(used, "U")[4:8] == ["50.5", "-", "31", "4 / -"] and cells(used, "A")[4:8] == ["-", "36.5", "31", "- / 31"]
+    assert "! V failed: boom" in text and "! stopped early, by hand" in text and "V (" not in text.split("3. What it says")[1]
+    assert "! A: 2 updates skipped" in text and "! A: 1 games discarded" in text
     assert max(map(len, text.splitlines())) <= 130
     assert "3. What it says" not in S.report({**s, "arms": []})
 
@@ -297,25 +332,27 @@ def _kept(out: Path) -> Path:
 def test_the_smoke_run_from_end_to_end(out, alone, capsys):
     """With fewer arms than `--smoke` by itself has: each takes some seconds to start."""
     shared = _shared()
-    assert S.main(["--smoke", "--arms", "LQBW"]) == 0, capsys.readouterr().out
+    assert S.main(["--smoke", "--arms", "AXV"]) == 0, capsys.readouterr().out
     d = _kept(out)
     text, s = (d / "table.txt").read_text(), json.loads((d / "summary.json").read_text())
     assert text.strip() in capsys.readouterr().out and "it measures nothing" in text
-    L, Q, B, W = s["arms"]
-    assert [r["arm"] for r in s["arms"]] == list("LQBW") and [r.get("workers") for r in s["arms"]] == [None, 8, 8, 4]
+    A, X, V = s["arms"]
+    assert [(r["arm"], r["workers"], r["mix"]) for r in s["arms"]] == [("A", 8, "8 free"), ("X", 7, "4 background + 3 free"), ("V", 6, "6 utility")]
     assert all(r["updates"] == len(r["each"]) >= 1 and r["trained_per_s"] > 0 and not r["skipped"] for r in s["arms"])
     assert all(0 < r["learner_busy"] <= 1.05 and r["memory_gb"] > 0 and len(r["heat"]) == 2 for r in s["arms"])
-    assert set(L["cpu_s"]) == {"learner"} and set(W["cpu_s"]) == {"learner", "main", "workers"} and L["played_per_s"] is None
-    assert Q["played_per_s"] > 0 and (S.MAC or Q["knob"] == B["knob"] == "not applied: this is not macOS")
+    assert [set(r["cpu_s"]) - {"learner", "main", "workers"} for r in s["arms"]] == [{"free"}, {"clamped", "free"}, {"clamped"}]
+    assert abs(X["cpu_s"]["clamped"] + X["cpu_s"]["free"] - X["cpu_s"]["workers"]) < 1e-6 and min(X["cpu_s"].values()) > 0
+    assert all(r["played_per_s"] > 0 for r in s["arms"]) and A["applied"] and X["applied"] is V["applied"] is S.MAC
+    assert S.MAC or ("not applied: not macOS" in text and "X (4 background + 3 free) says nothing" in text)
     assert _shared() <= shared and not _jobs()
 
 
 def test_an_arm_that_fails_leaves_nothing_and_the_next_one_runs(out, alone, monkeypatch, capsys, tmp_path):
     shared = _shared()
     monkeypatch.setattr(S, "files_of", lambda run, smoke: [tmp_path / "run" / "iterations" / "I1.pt"])     # (it is not there)
-    assert S.main(["--smoke", "--arms", "LA"]) == 1
+    assert S.main(["--smoke", "--arms", "UA"]) == 1
     text = (_kept(out) / "table.txt").read_text()
-    assert "! L failed" in text and "! A failed" in text and "I1.pt" in text
+    assert "! U failed" in text and "! A failed" in text and "I1.pt" in text
     assert _shared() <= shared and not _jobs()
 
 
