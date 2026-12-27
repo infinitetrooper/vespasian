@@ -110,13 +110,14 @@ def test_start_up_within_60_s_at_nice_10_and_a_stop_leaves_nothing(local, tmp_pa
 
 
 def test_latest_is_the_default_model():
-    from showdown_live import cli, models
+    from showdown_live import cli, models, run
 
     args = cli.parser().parse_args(["start"])
     assert args.model is None and models.pick(args.which, models.read_models()) == ("MD-V1", "latest")
     assert args.calc_mode == "production"
     assert args.top is False
-    assert (args.format, args.challenges_only, args.max_games, args.chat_win_chance) == ("bo1", False, None, False)
+    assert (run.rated_format(args.format, args.sheets), args.sheets) == ("bo1", None)
+    assert (args.challenges_only, args.max_games, args.chat_win_chance) == (False, None, False)
 
 
 def test_server_listens_on_loopback_only_with_its_own_settings(tmp_path):

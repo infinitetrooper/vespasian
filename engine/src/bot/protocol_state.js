@@ -386,6 +386,10 @@ class ProtocolState {
 		if (sd.own) {
 			const byName = sheet.findIndex(s => (s.name || s.species) === name);
 			if (byName >= 0) return byName;
+		} else {
+			// Illusion beside a transformed Ditto it copies: Ditto's name with the species Ditto has turned into
+			const turned = [...sd.mons.values()].find(m => m.onField && m.transformed && m.shownName === name);
+			if (turned) return turned.k;
 		}
 		let k = sheet.findIndex(s => DEX.species.get(s.species).id === sp.id);
 		if (k < 0) k = sheet.findIndex(s => toID(DEX.species.get(s.species).baseSpecies) === toID(sp.baseSpecies));

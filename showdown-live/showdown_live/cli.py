@@ -46,8 +46,13 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--league", default=None,
                     help="the training run's folder, holding league.json and iterations/I<n>.pt (default runs/final); it "
                          "is only read")
-    st.add_argument("--format", choices=("bo1", "bo3"), default="bo1",
+    st.add_argument("--format", choices=("bo1", "bo3"), default=None,
                     help="the format of the rated games (default bo1); challenges are taken in both")
+    sheets = st.add_mutually_exclusive_group()
+    sheets.add_argument("--open", "--open-team-sheets", dest="sheets", action="store_const", const="open",
+                        help="only games with open team sheets: best of three, rated and challenges (default: both kinds)")
+    sheets.add_argument("--close", "--closed", "--closed-team-sheets", dest="sheets", action="store_const", const="closed",
+                        help="only games with closed team sheets: best of one, where the bot says no to open ones")
     st.add_argument("--challenges-only", action="store_true", help="no rated games")
     st.add_argument("--max-games", type=int, default=None,
                     help="end after so many finished games or sets of either kind (default: no limit)")
@@ -135,6 +140,7 @@ def cmd_start(a) -> int:
             raise Refused("--max-games is a whole number, 1 or more")
         if a.stop_grace_s is not None and not a.stop_grace_s >= 0:
             raise Refused("--stop-grace-s is a number of seconds, 0 or more")
+        fmt = run.rated_format(a.format, a.sheets)
         steps = _pauses(a.backoff_s) if a.backoff_s is not None else run.BACKOFF_S
         dev = a.model is not None or a.model_file or a.league
         if a.which and dev:
@@ -159,7 +165,7 @@ def cmd_start(a) -> int:
 
             look = look_ahead.settings(a.look_ahead, getattr(model, "look_ahead", None), model)
         code = run.run(run.LiveConfig(server, login_server, name, a.chat_win_chance), password=password, model=model,
-                       label=label, sha=sha, home=home, team=team, fmt=a.format, rated=not a.challenges_only,
+                       label=label, sha=sha, home=home, team=team, fmt=fmt, sheets=a.sheets, rated=not a.challenges_only,
                        max_games=a.max_games, stop_grace_s=a.stop_grace_s, calc_mode=a.calc_mode,
                        mode="top" if a.top else "trimmed", seed=a.seed, steps=steps,
                        quiet_s=a.quiet_s, look_ahead=look, log=_say, follow=follow)

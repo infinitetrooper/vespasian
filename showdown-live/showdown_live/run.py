@@ -12,6 +12,7 @@ model (models.py Follow) is taken between games: the client ends, and the next o
     start_client(args, password, log) -> the client's process: the password goes in on its standard input, and nowhere
         else (not an argument, not the environment, not a file, not a line of output)
     login_only(config, *, password, timeout) -> {"logged_in", "name"[, "error"]}          one login, then the end
+    rated_format(fmt, sheets) -> "bo1" or "bo3"; Refused when that format cannot have those team sheets
     server_facts(ws_url) / local_facts() / guard(facts, expected)            the version and rules guard (8.12)
     Lock(path)                                 one session per games folder
     redactor(password) -> text -> the same text with every written form of the password replaced
@@ -580,9 +581,19 @@ class _Session:
         return code, min(up, GOOD_S - 1) if unanswered else up      # a server that ignores the search: longer pauses too
 
 
+def rated_format(fmt: str | None, sheets: str | None) -> str:
+    """The rated games' format. In best of one the opponent can keep the sheets closed, and only after the match is made;
+    in best of three they are always open. So one kind of sheets means one format."""
+    want = {"open": "bo3", "closed": "bo1"}.get(sheets)
+    if want and fmt not in (None, want):
+        raise Refused("--open plays best of three only: in best of one the opponent can keep the sheets closed"
+                      if sheets == "open" else "--close plays best of one only: best of three always shows the sheets")
+    return want or fmt or "bo1"
+
+
 def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print, follow=None) -> int:
+        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print, follow=None, sheets=None) -> int:
     label, sha = named(label, sha, look_ahead)
     from showdown_live import brain as brain_mod
 
@@ -604,6 +615,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
             args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
                     calc_mode, "--parent", str(os.getpid()), "--team", str(team), "--ladder", FORMATS[fmt],
                     "--model-label", label, "--model-sha", sha]
+            if sheets:
+                args += ["--sheets", sheets]
             if not rated:
                 args.append("--challenges-only")
             if stop_grace_s is not None:
@@ -611,6 +624,8 @@ def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home,
             if quiet_s is not None:
                 args += ["--quiet-ms", str(round(1000 * quiet_s))]
             what = f"rated {fmt} + challenges" if rated else "challenges only"
+            if sheets:
+                what += f" ({fmt}), {sheets} team sheets only"
             log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
             if look_ahead:
                 log("looking ahead: " + ", ".join(f"{k}={v}" for k, v in look_ahead.items()))

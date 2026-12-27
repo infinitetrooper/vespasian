@@ -5,7 +5,7 @@
 //        [--brain-port N | --random-brain] [--standin-pipeline] [--calc-mode production|verify]
 //        [--team FILE | --team-seed N] [--no-chat] [--no-warn] [--sheet-wait-ms N] [--login-server URL]
 //        [--password-stdin] [--max-games N] [--parent PID] [--login-only] [--record-inputs] [--quiet-ms N]
-//        [--ladder FORMAT --team FILE [--challenges-only] [--max-games N] [--stop-grace-s S] [--search-delay-ms N]]
+//        [--ladder FORMAT --team FILE [--sheets open|closed] [--challenges-only] [--max-games N] [--stop-grace-s S] [--search-delay-ms N]]
 //        [--model-label L --model-sha S]
 //
 //   --brain-port       the model, a TCP server on 127.0.0.1 answering VESB frames with VESP frames
@@ -26,7 +26,8 @@
 //   --ladder FORMAT    rated games in FORMAT and challenges in both formats, one game at a time, until --max-games games
 //                      or sets are over (default: no limit) (ladder.js). The first SIGINT or SIGTERM, or a SIGHUP, cancels
 //                      the search and finishes the open game within --stop-grace-s (default 1200, a Bo3 set 3600); a
-//                      second SIGINT or SIGTERM ends at once. --challenges-only: never searches.
+//                      second SIGINT or SIGTERM ends at once. --challenges-only: never searches. --sheets: only
+//                      games with open, or with closed, team sheets (default: both)
 //
 // Prints one JSON line per event: {"event": "online", "name"}, {"event": "game", ...result.json}, {"event": "stats",
 // ...}; with --ladder also mode, searching, challenge, battle, unit (ladder.js), {"event": "ladder", ...a line of
@@ -105,7 +106,7 @@ async function main() {
 	}
 	const password = flag('password-stdin') ? await passwordFromStdin() : null;
 	const maxGames = arg('max-games') === null ? null : +arg('max-games');
-	const ladder = arg('ladder') && {format: arg('ladder'), maxGames, rated: !flag('challenges-only'),
+	const ladder = arg('ladder') && {format: arg('ladder'), sheets: arg('sheets', 'both'), maxGames, rated: !flag('challenges-only'),
 		searchDelayMs: +arg('search-delay-ms', 15000)};
 	if (ladder && !arg('team')) throw new Error('--ladder needs --team FILE');
 	const client = new BotClient({url, name, password, loginServer: arg('login-server'), brain,
