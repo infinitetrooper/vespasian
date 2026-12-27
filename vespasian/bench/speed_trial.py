@@ -1,45 +1,50 @@
-"""Does a learner step split over the GPU and the processor make training faster on this Mac? One command, started by hand
-while no training runs (tools/speed/mac-trial.sh is this; owner's page: docs/speed-trial.md; what is tried:
-vespasian/train/split.py).
+"""What slows the learner while games are played? One command, started by hand while no training runs
+(tools/speed/mac-trial.sh is this; owner's page: docs/speed-trial.md).
 
-    python -m vespasian.bench.speed_trial [--quick] [--parts 1,2,3] [--arms ASCPA] [--split split50-4] [--minutes M]
-        [--run RUN_FOLDER] [--dry-run] [--smoke]
+    python -m vespasian.bench.speed_trial [--quick] [--arms LAQUBWA] [--minutes M] [--run RUN_FOLDER] [--dry-run] [--smoke]
 
-    part 1, engines       how many GFLOPS the GPU and the processor make on the products a step is made of, each alone and both
-                          at once: what the whole idea rests on
-    part 2, learner       a real learner process on real V2 decisions, one arm after the other, from the same weights on the
-                          same data: one update to warm up, then 3 that count
-    part 3, whole system  games and learning together with MD V2's own settings (models/md-v2.json), M minutes an arm:
-                          A today's settings, S the best split of part 2 (or --split), C the whole learner on the processor (only
-                          if part 2 found that faster than the GPU), P only play (the decisions are thrown away: the most the
-                          game side can make), A again
+On 2026-12-27 the Mac learned 8,192 decisions in 14.7 s alone and played as many in 11.1 s alone, but both at once took about
+24 s: the sum, although one is on the GPU and the other on the processor. Every arm here runs MD V2's own settings
+(models/md-v2.json) for M minutes after 2 updates of warm-up, and changes one thing from outside, without touching the
+product's code or settings:
+
+    L  the learner alone, fed the same real decisions again and again: nothing else runs
+    A  today's settings (first and last of the whole-system arms)
+    Q  the learner's threads ask macOS for the highest class of service (QOS_CLASS_USER_INTERACTIVE)
+    U  every game worker is started under macOS's "utility" clamp (taskpolicy -c utility): the fast cores rather go to others
+    B  every game worker is started under the "background" clamp (taskpolicy -c background): only the slow cores
+    W  4 game workers in place of 8, with as many games in flight
 
 It only reads: the model starts from the newest iteration in RUN_FOLDER (default runs/md-v2 when it is there, else from
 fresh weights) and plays 1 game in 5 against the four before it. It refuses to start (exit 2) while anything of this project
-trains, checks or benches on this machine, stops when such a process appears, and never starts, stops or changes a run. The
-Showdown bot (showdown-live) may go on.
+trains, checks or benches on this machine, or when macOS does not take what an arm asks of it; it stops when such a process
+appears, and never starts, stops or changes a run. The Showdown bot (showdown-live) may go on.
 
 Everything it writes is under .cache/speed-trial/DATE-TIME. At its end, also after an error or Ctrl-C, only table.txt and
 summary.json are left there, and every process it started and its shared memory are gone.
 Exit 1: an arm failed (the table says which) or it was stopped.
 
-    --smoke    tiny model on the CPU, seconds per part: tests the tool, measures nothing
+    --smoke    tiny model on the CPU, seconds per arm: tests the tool, measures nothing. Off macOS, Q, U and B change nothing
+               and the table says so
 
 Every measurement runs in a process of its own (`--job FILE`), so no arm inherits another's memory or threads.
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
 import dataclasses
 import json
 import os
 import pickle
 import re
+import shlex
 import shutil
 import signal
 import statistics
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -48,32 +53,33 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / ".cache" / "speed-trial"
 MODEL = ROOT / "models" / "md-v2.json"
 RUN = ROOT / "runs" / "md-v2"
+MAC = sys.platform == "darwin"
 EXIT_REFUSED = 2
 SEED = 90_421                       # the trial's own games: every arm gets the same teams and battle seeds
 PAST = 4
-WARM = 2                            # updates before a whole-system arm is counted
-GAIN = 0.03                         # an arm wins only by more than this (and by more than the two A runs differ)
-BUSY = 0.9                          # a learner busier than this is the limit; a game side this close to P is, too
+WARM = 2                            # updates before an arm is counted
 GRACE_S = 90                        # how long a stopped arm may take to close its processes
+USER_INTERACTIVE = 0x21             # macOS's QOS_CLASS_USER_INTERACTIVE (sys/qos.h)
 
-# part 2: name -> (what it is, what differs from today's learner)
-LEARNERS = {
-    "gpu": ("today: all on the GPU", {}),
-    "cpu2": ("all on the processor, 2 threads", {"device": "cpu", "threads": 2}),
-    "cpu4": ("all on the processor, 4 threads", {"device": "cpu", "threads": 4}),
-    "split50-2": ("half on each, 2 threads", {"split": {"device": "cpu", "share": 0.5, "threads": 2}}),
-    "split50-4": ("half on each, 4 threads", {"split": {"device": "cpu", "share": 0.5, "threads": 4}}),
-    "split67-4": ("two thirds on the GPU, 4 threads", {"split": {"device": "cpu", "share": 0.67, "threads": 4}}),
-}
-ORDER = [*LEARNERS, "gpu"]
-SPLITS = [k for k, (_, d) in LEARNERS.items() if "split" in d]
-CPUS = [k for k, (_, d) in LEARNERS.items() if "device" in d]
-SYSTEMS = {"A": "today's V2 settings", "S": "the learner's step split", "C": "the whole learner on the processor",
-           "P": "only play, no learning"}
-# (seconds a product is timed for, counted updates per learner arm, minutes per whole-system arm, seconds of rest before an arm)
-FULL = {"engine_s": 4.0, "updates": 3, "minutes": 8.0, "rest_s": 30.0}
-QUICK = {"engine_s": 2.0, "updates": 1, "minutes": 4.0, "rest_s": 15.0}
-SMOKE = {"engine_s": 0.02, "updates": 1, "minutes": 0.1, "rest_s": 0.0}
+ARMS = {"L": "the learner alone", "A": "today's V2 settings", "Q": "learner's threads first in line",
+        "U": "workers rather on slow cores", "B": "workers only on slow cores", "W": "4 workers in place of 8"}
+ORDER = "LAQUBWA"
+CLAMP = {"U": "utility", "B": "background"}
+WORKERS = {"W": 4}
+
+# the reading's rules, fixed before any number was seen (docs/speed-trial.md has them in words)
+GAIN = 0.03                         # an arm wins only by more than this (and by more than the two A runs differ)
+HEAT = 0.15                         # L's last updates slower than its first by more: heat alone slows the learner
+SAME = 0.10                         # numbers this close count as the same
+MORE = 0.25                         # a rise beyond this is one to explain
+BACK = 0.5                          # an arm that gives back this share of what the games take frees the learner
+BUSY = 0.9                          # a learner busy for less of the time also rests the GPU
+FREE = 0.05                         # a chooser that waited for less of the time played all it could
+
+# (minutes counted per arm, seconds of rest before an arm)
+FULL = {"minutes": 6.0, "rest_s": 30.0}
+QUICK = {"minutes": 4.0, "rest_s": 15.0}
+SMOKE = {"minutes": 0.1, "rest_s": 0.0}
 
 
 class Refused(RuntimeError):
@@ -134,62 +140,131 @@ def _live(folders) -> None:
                       + "\n  ".join(live))
 
 
-# ---------------------------------------------------------------------------------------------- the jobs, each in its own process
-SHAPES = (((10240, 224), (224, 896)), ((10240, 896), (896, 224)),          # a trunk layer's two products, forward
-          ((224, 10240), (10240, 896)), ((896, 10240), (10240, 224)))      # and their weights' gradients
+# ---------------------------------------------------------------------------------------------- what an arm changes
+def clamped(arm: str) -> list:
+    """What goes in front of `node` for the arm's workers. Off macOS a stand-in that changes nothing, so that the way in is
+    tested."""
+    if not MAC:
+        return ["nice", "-n", "0"]
+    tool = shutil.which("taskpolicy", path=os.environ.get("PATH", "") + ":/usr/sbin:/usr/bin")
+    if tool is None:
+        raise Refused(f"this Mac has no taskpolicy, which arm {arm} needs (leave it out with --arms)")
+    return [tool, "-c", CLAMP[arm]]
 
 
-def _rate(device: str, shape, seconds: float, until=None) -> float:
-    """GFLOPS of one float32 product, repeated for `seconds` (or until the event is set)."""
-    import torch
-
-    def ready():
-        if device == "mps":
-            torch.mps.synchronize()
-
-    (m, k), (_, n) = shape
-    # (the gradients' products read a transposed matrix, as the backward pass does)
-    a = torch.rand(k, m, device=device).t() if m < k else torch.rand(m, k, device=device)
-    b = torch.rand(k, n, device=device)
-    for _ in range(3):
-        a @ b
-    ready()
-    t0, count = time.perf_counter(), 0
-    while not count or (time.perf_counter() - t0 < seconds if until is None else not until.is_set()):
-        for _ in range(4):
-            a @ b
-        ready()
-        count += 4
-    return 2e-9 * m * k * n * count / (time.perf_counter() - t0)
+def first_in_line() -> bool:
+    """macOS gives the calling thread its highest class of service. False: this is not macOS, nothing was done."""
+    if not MAC:
+        return False
+    lib = ctypes.CDLL(None)
+    lib.pthread_set_qos_class_self_np.argtypes = [ctypes.c_uint, ctypes.c_int]
+    lib.qos_class_self.restype = ctypes.c_uint
+    code, now = lib.pthread_set_qos_class_self_np(USER_INTERACTIVE, 0), lib.qos_class_self()
+    if code or now != USER_INTERACTIVE:
+        raise RuntimeError(f"macOS did not raise the thread's class of service (answer {code}, class {now:#x})")
+    return True
 
 
-def _engines(job: dict) -> dict:
-    import torch
-
-    gpu, s = job["gpu"], job["engine_s"]
-    rows = {}
-    if gpu:
-        rows["GPU"] = [_rate("mps", x, s) for x in SHAPES]
-    for n in (1, 2, 4):
-        torch.set_num_threads(n)
-        rows[f"processor, {n} thread{'s' * (n > 1)}"] = [_rate("cpu", x, s) for x in SHAPES]
-    beside = []
-    for x in SHAPES if gpu else ():                  # the processor (4 threads) while the GPU works, and the GPU meanwhile
-        done, got = threading.Event(), []
-        t = threading.Thread(target=lambda x=x: got.append(_rate("mps", x, s, until=done)))
-        t.start()
+def check_knobs(arms) -> None:
+    """Refused now, not after the arms before it, when this machine does not take what an arm asks of it,
+    or its ps does not say what a process used."""
+    meter = Meter()
+    meter.look({"me": [os.getpid()]})
+    if not meter.used["me"] or not meter.most:
+        raise Refused("ps does not say how much processor time and memory a process used here")
+    for arm in dict.fromkeys(a for a in arms if a in CLAMP):
+        cmd = [*clamped(arm), "node", "-e", "process.stdout.write(String(process.pid))"]
         try:
-            cpu = _rate("cpu", x, s)
-        finally:
-            done.set()
-            t.join()
-        beside.append((got[0], cpu))
-    if beside:
-        rows["GPU, while the processor works too"], rows["processor, 4 threads, while the GPU works"] = map(list, zip(*beside))
-    blas = re.findall(r"BLAS_INFO=\w+|[^\n,]*Accelerate[^\n,]*", torch.__config__.show())
-    return {"gflops": rows, "blas": "; ".join(blas) or "not named", "torch": torch.__version__}
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                out, err = p.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, err = p.communicate()
+        except OSError as e:
+            raise Refused(f"arm {arm} cannot start its workers here: {e}") from None
+        # (the same process number: the workers are found, measured and ended by it)
+        if p.returncode or out != str(p.pid):
+            raise Refused(f"arm {arm} cannot start its workers here (leave it out with --arms): {shlex.join(cmd[:4])} ended with "
+                          f"{p.returncode}, process {out!r} for {p.pid}: {err.strip()[:300]}")
+    if "Q" in arms:
+        wrong = []
+
+        def ask():                                   # (in a thread of its own: this process's others stay as they are)
+            try:
+                first_in_line()
+            except (RuntimeError, AttributeError) as e:
+                wrong.append(e)
+
+        t = threading.Thread(target=ask)
+        t.start()
+        t.join()
+        if wrong:
+            raise Refused(f"arm Q does not work here (leave it out with --arms): {wrong[0]}")
 
 
+def learner_first(spec: dict, ring_handle, ctl: dict, msgq) -> None:
+    """Arm Q's learner process: selfplay.learner.learner_main with this thread and autograd's first in line. (On a GPU the
+    backward pass is run by a thread of autograd's own, which lives as long as the process; a hook reaches it.) torch's helper
+    threads for work on the processor are not reached."""
+    import torch
+
+    from vespasian.selfplay import learner
+
+    got = {"main": first_in_line()}
+
+    def hook(_grad):
+        got["backward"], got["own_thread"] = first_in_line(), threading.get_ident() != me
+
+    me = threading.get_ident()
+    x = torch.ones(1, device=spec["device"], requires_grad=True) * 2
+    x.register_hook(hook)
+    x.sum().backward()
+    Path(spec["metrics_path"]).with_name("first.json").write_text(json.dumps(got))
+    learner.learner_main(spec, ring_handle, ctl, msgq)
+
+
+def turn(arm: str, folder: Path) -> None:
+    """Sets the arm's one change, in this process (which runs nothing else)."""
+    from vespasian.bridge import server
+    from vespasian.selfplay import learner
+
+    if arm == "Q":
+        from vespasian.bench import speed_trial          # (by its name: the learner's process has another __main__)
+
+        learner.learner_main = speed_trial.learner_first
+    if arm not in CLAMP and arm not in WORKERS:
+        return
+    how = {}
+    if arm in CLAMP:
+        start = folder / "node"
+        start.write_text(f'#!/bin/sh\nexec {shlex.join(clamped(arm))} node "$@"\n')
+        start.chmod(0o755)
+        how["node"] = str(start)
+
+    class Workers(server.BridgeServer):
+        def __init__(self, cfg, *args, games_per_worker=32, **kw):
+            most = cfg["workers"]
+            n = WORKERS.get(arm, most)
+            super().__init__(cfg, *args, games_per_worker=games_per_worker * most // n, **{**kw, **how})
+            self.n_workers, self.slots = n, self.slots[:n]
+
+    server.BridgeServer = Workers
+
+
+def knob(arm: str, folder: Path) -> str:
+    """What the arm's change came to, for the table."""
+    if arm == "Q":
+        got = json.loads((folder / "first.json").read_text())
+        if not got["main"]:
+            return "not applied: this is not macOS"
+        return "main thread and " + ("the backward pass's thread" if got["own_thread"] else "backward pass (same thread)")
+    if arm in CLAMP:
+        return f"taskpolicy -c {CLAMP[arm]}" if MAC else "not applied: this is not macOS"
+    return "4 workers" if arm in WORKERS else "-"
+
+
+# ---------------------------------------------------------------------------------------------- the jobs, each in its own process
 def trial_options(smoke: bool) -> dict:
     """Trainer5's keyword arguments as a real run of MD V2 has them; --smoke: the tiny model on the CPU, small batches."""
     from vespasian import models
@@ -204,7 +279,7 @@ def trial_options(smoke: bool) -> dict:
     return o
 
 
-def _no_learner(keep: list | None, specs: list):
+def _no_learner(keep: list, specs: list):
     """A stand-in for learner.LearnerProc that learns nothing: it takes full batches from the ring at once (into `keep`) and
     hands out the weights it was given as each next version. specs: gets the settings a real learner would have started with."""
     from vespasian.selfplay import learner
@@ -230,9 +305,7 @@ def _no_learner(keep: list | None, specs: list):
         def updates(self):
             bs = self.spec["batch_size"]
             while self.done < self.limit and self.ring.backlog() >= bs:
-                got = self.ring.get(bs)
-                if keep is not None:
-                    keep.extend(got)
+                keep.extend(self.ring.get(bs))
                 self.done += 1
             return self.done
 
@@ -261,17 +334,67 @@ def _thermal() -> str:
     return envlog.THERMAL_NAMES.get(envlog.thermal_state_raw(), "unknown")
 
 
-def _memory(pids) -> int:
-    """The resident bytes of these processes together."""
-    out = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(str(p) for p in pids if p)], capture_output=True, text=True).stdout
-    return 1024 * sum(int(x) for x in out.split())
+def cpu_seconds(text: str) -> float:
+    """ps's `time`: macOS writes minutes:seconds.hundredths, Linux [days-]hours:minutes:seconds."""
+    days, _, clock = text.rpartition("-")
+    s = 0.0
+    for part in clock.split(":"):
+        s = 60 * s + float(part)
+    return 86_400 * int(days or 0) + s
 
 
-def _play(job: dict, folder: Path, tick, learner_class=None, **changes):
-    """The league's trainer with V2's settings and `changes`, playing and learning until tick(trainer) raises _TimeUp."""
+class Meter:
+    """What the arm's processes used, by ps: needs no administrator. A worker that died still counts, up to its last look."""
+
+    def __init__(self):
+        self.used, self.priority, self.most, self.looked = {}, {}, 0, 0.0
+
+    def look(self, roles: dict) -> dict:
+        """roles: {name: pids} -> {name: processor seconds since each process began, together}"""
+        self.looked = time.monotonic()
+        pids = sorted({p for r in roles.values() for p in r if p})
+        out = subprocess.run(["ps", "-o", "pid=,rss=,time=,pri=", "-p", ",".join(map(str, pids))], capture_output=True, text=True).stdout
+        rows = {int(r[0]): r for r in (line.split() for line in out.splitlines()) if len(r) > 2}
+        self.most = max(self.most, 1024 * sum(int(r[1]) for r in rows.values()))
+        for name, mine in roles.items():
+            used = self.used.setdefault(name, {})
+            used.update({p: cpu_seconds(rows[p][2]) for p in mine if p in rows})
+            pri = [int(m[0]) for p in mine if p in rows and len(rows[p]) > 3 and (m := re.match(r"-?\d+", rows[p][3]))]
+            self.priority[name] = statistics.median(pri) if pri else None
+        return {name: sum(self.used[name].values()) for name in roles}
+
+
+def _numbers(marks: list, rows: list, batch: int, meter: Meter, heat: list) -> dict:
+    """What an arm measured. marks: one per finished update, {t, updates, cpu} and, with games, {wait, decisions}; rows: the
+    learner's metrics. Counted: from the end of the second update to the last mark."""
+    first, last = next(m for m in marks if m["updates"] >= WARM), marks[-1]
+    seconds, updates = last["t"] - first["t"], last["updates"] - first["updates"]
+    each = [r["update_s"] for r in rows][first["updates"]:last["updates"]]
+    out = {"trained_per_s": updates * batch / seconds, "played_per_s": None, "seconds": seconds, "updates": updates,
+           "s_per_update": seconds / updates, "learner_s": statistics.mean(each), "each": each,
+           "learner_busy": sum(each) / seconds, "chooser_waited": None,
+           "cpu_s": {k: (last["cpu"][k] - first["cpu"][k]) / updates for k in last["cpu"]},
+           "priority": meter.priority, "memory_gb": meter.most / 2 ** 30, "heat": heat, "skipped": sum(r["skipped"] for r in rows)}
+    if "wait" in last:
+        out["chooser_waited"] = (last["wait"] - first["wait"]) / seconds
+        out["played_per_s"] = (last["decisions"] - first["decisions"]) / seconds
+    return out
+
+
+def _done(marks: list, minutes: float, began: float) -> bool:
+    """Whether the counted time is over (at least one counted update)."""
+    now, counted = time.monotonic(), [m for m in marks if m["updates"] >= WARM]
+    if len(counted) > 1 and now - counted[0]["t"] >= 60 * minutes:
+        return True
+    if now - began > 60 * (4 * minutes + 15):
+        raise RuntimeError(f"given up: {marks[-1]['updates'] if marks else 0} updates in {(now - began) / 60:.0f} minutes")
+    return False
+
+
+def _play(job: dict, folder: Path, tick):
+    """The league's trainer with V2's settings, playing and learning until tick(trainer) raises _TimeUp."""
     from vespasian.league import versions
     from vespasian.league.trainer5 import Trainer5
-    from vespasian.selfplay import learner
 
     class Timed(Trainer5):
         """Trainer5 itself; tick is called at every turn of its training loop."""
@@ -284,10 +407,8 @@ def _play(job: dict, folder: Path, tick, learner_class=None, **changes):
                 tick(self)
             return got
 
-    if learner_class is not None:
-        learner.LearnerProc = learner_class          # (this process runs nothing else)
     files = [Path(f) for f in job["files"]]
-    tr = Timed(folder, SEED, **{**trial_options(job["smoke"]), **changes})
+    tr = Timed(folder, SEED, **trial_options(job["smoke"]))
     try:
         if files:
             tr.load(versions.load_version(files[0])[0].state_dict(), versions.load_optimizer_state(files[0]))
@@ -306,20 +427,23 @@ def _play(job: dict, folder: Path, tick, learner_class=None, **changes):
 
 
 def _decisions(job: dict) -> dict:
-    """Two batches of real V2 decisions, as the games wrote them for the learner, and the learner's settings, for part 2."""
+    """Two batches of real V2 decisions, as the games wrote them for the learner, and the learner's settings, for arm L."""
+    from vespasian.selfplay import learner
+
     keep, specs = [], []
 
     def tick(tr):
         if tr.updates >= 2:
             raise _TimeUp
 
-    _play(job, Path(job["folder"]) / "run", tick, _no_learner(keep, specs))
+    learner.LearnerProc = _no_learner(keep, specs)                  # (this process runs nothing else)
+    _play(job, Path(job["folder"]) / "run", tick)
     Path(job["pool"]).write_bytes(pickle.dumps({"records": keep, "spec": specs[0]}))
     return {"decisions": sum(n for _, n in keep), "records": len(keep)}
 
 
 def _learner(job: dict) -> dict:
-    """One learner arm: the learner's own process (selfplay.learner), fed the same records from the same weights."""
+    """Arm L: the learner's own process (selfplay.learner), fed the same records over and over."""
     import multiprocessing as mp
 
     from vespasian.league import versions
@@ -329,16 +453,13 @@ def _learner(job: dict) -> dict:
 
     folder = Path(job["folder"])
     kept = pickle.loads(Path(job["pool"]).read_bytes())            # (written by _decisions, minutes ago, in our own folder)
-    change = dict(job["change"])
-    if job["smoke"]:
-        change.pop("device", None)
-    spec = {**kept["spec"], **change, "weights_path": str(folder / "learner.pt"), "metrics_path": str(folder / "metrics.jsonl")}
-    records, updates = kept["records"], 1 + job["updates"]
+    spec = {**kept["spec"], "weights_path": str(folder / "learner.pt"), "metrics_path": str(folder / "metrics.jsonl")}
+    records = kept["records"]
     ctx = mp.get_context("spawn")
     ring = Ring.create(max(16 << 20, int(2.5 * sum(len(p) for p, _ in records) / 2)), ctx)
     atomic_json(folder / "ring.json", {"name": ring.shm.name})      # (removed by the parent if this process is killed)
     lp = learner.LearnerProc(spec, ring, ctx)
-    most = 0
+    meter, marks, heat, put, began = Meter(), [], [], 0, time.monotonic()
     try:
         lp.ctl["pause"].set()
         lp.start()
@@ -350,19 +471,21 @@ def _learner(job: dict) -> dict:
                        folder / "load.pt")
             lp.pause()
             lp.command({"t": "load", "path": str(folder / "load.pt")})
-        lp.set_until(updates)
         lp.resume()
-        put, looked, start = 0, 0.0, _thermal()
-        while lp.updates() < updates:
+        while not _done(marks, job["minutes"], began):
             lp.check()
-            payload, n = records[put % len(records)]
-            if ring.put(payload, n):
+            n = lp.updates()
+            if n > (marks[-1]["updates"] if marks else 0):
+                t = time.monotonic()
+                marks.append({"t": t, "updates": n, "cpu": meter.look({"learner": [lp.proc.pid]})})
+                if n >= WARM and not heat:
+                    heat.append(_thermal())
+            payload, size = records[put % len(records)]
+            if ring.put(payload, size):
                 put += 1
-                continue
-            time.sleep(0.02)
-            if time.monotonic() - looked > 5:
-                looked = time.monotonic()
-                most = max(most, _memory([lp.proc.pid]))
+            else:
+                time.sleep(0.02)
+        heat.append(_thermal())
         lp.stop()
     finally:
         if lp.proc is not None and lp.proc.is_alive():
@@ -371,48 +494,36 @@ def _learner(job: dict) -> dict:
         ring.close()
         ring.unlink()
     rows = [json.loads(x) for x in (folder / "metrics.jsonl").read_text().splitlines()]
-    took = [r["update_s"] for r in rows[1:]]
-    return {"update_s": statistics.median(took), "each": took, "warm_up_s": rows[0]["update_s"],
-            "decisions_per_s": spec["batch_size"] / statistics.median(took), "skipped": sum(r["skipped"] for r in rows),
-            "memory_gb": most / 2 ** 30, "heat": [start, _thermal()], "split": rows[-1].get("split")}
+    return {**_numbers(marks, rows, spec["batch_size"], meter, heat), "knob": knob("L", folder), "discarded": 0}
 
 
 def _system(job: dict) -> dict:
-    """One whole-system arm. Counted: from the end of its second update to the end of the last one within the time."""
-    marks, most, looked, heat = [], 0, 0.0, []
+    """One whole-system arm."""
+    meter, marks, heat, began = Meter(), [], [], time.monotonic()
+    folder = Path(job["folder"])
+    turn(job["arm"], folder)
 
     def tick(tr):
-        nonlocal most, looked
-        now = time.monotonic()
-        if tr.updates > (marks[-1]["updates"] if marks else 0):
-            marks.append({"t": now, "updates": tr.updates, "wait": tr.learner_wait_s, "decisions": tr.decisions()})
-            if tr.updates >= WARM and not heat:
-                heat.append(_thermal())
-                say(f"    warm after {tr.updates} updates; counting")
-        if now - looked > 10:
-            looked = now
-            most = max(most, _memory({p for role in tr.pids().values() for p in role}))
-        counted = [m for m in marks if m["updates"] >= WARM]
-        if len(counted) > 1 and now - counted[0]["t"] >= 60 * job["minutes"]:
+        new = tr.updates > (marks[-1]["updates"] if marks else 0)
+        if new or time.monotonic() - meter.looked > 10:
+            t, p = time.monotonic(), tr.pids()
+            cpu = meter.look({"learner": p["trainer"], "main": p["inference"], "workers": p["node_worker"]})
+            if new:
+                marks.append({"t": t, "updates": tr.updates, "wait": tr.learner_wait_s, "decisions": tr.decisions(), "cpu": cpu})
+                if tr.updates >= WARM and not heat:
+                    heat.append(_thermal())
+        if _done(marks, job["minutes"], began):
             heat.append(_thermal())
             raise _TimeUp
 
-    change, folder = dict(job["change"]), Path(job["folder"]) / "run"
-    tr = _play(job, folder, tick, _no_learner(None, []) if job["arm"] == "P" else None, **change)
-    first, last = next(m for m in marks if m["updates"] >= WARM), marks[-1]
-    seconds, updates = last["t"] - first["t"], last["updates"] - first["updates"]
-    metrics = folder / "trainer" / "metrics.jsonl"
-    rows = [json.loads(x) for x in metrics.read_text().splitlines()] if metrics.is_file() else []
-    # (rows also has the update that was under way when the time was up)
-    mine = [r["update_s"] for r in rows if not r["skipped"]][first["updates"]:last["updates"]]
-    return {"decisions_per_s": updates * tr.bs / seconds, "seconds": seconds, "updates": updates,
-            "s_per_update": seconds / updates, "learner_busy": sum(mine) / seconds if mine else None,
-            "chooser_waited": (last["wait"] - first["wait"]) / seconds,
-            "played_per_s": (last["decisions"] - first["decisions"]) / seconds, "memory_gb": most / 2 ** 30, "heat": heat,
-            "skipped": tr.skipped, "discarded": tr.discarded, "split": rows[-1].get("split") if rows else None}
+    tr = _play(job, folder / "run", tick)
+    rows = [json.loads(x) for x in (folder / "run" / "trainer" / "metrics.jsonl").read_text().splitlines()]
+    rows = [r for r in rows if not r["skipped"]]                    # (tr.updates counts these)
+    return {**_numbers(marks, rows, tr.bs, meter, heat), "skipped": tr.skipped, "discarded": tr.discarded,
+            "workers": len(meter.used["workers"]), "knob": knob(job["arm"], folder / "run" / "trainer")}
 
 
-JOBS = {"engines": _engines, "decisions": _decisions, "learner": _learner, "system": _system}
+JOBS = {"decisions": _decisions, "learner": _learner, "system": _system}
 
 
 def _job(path: Path) -> None:
@@ -436,8 +547,8 @@ def _job(path: Path) -> None:
 class Trial:
     def __init__(self, a, out: Path, files: list, folders: list):
         self.a, self.out, self.files, self.folders = a, out, files, folders
-        self.summary = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "smoke": a.smoke, "quick": a.quick, "parts": a.parts,
-                        "weights": str(files[0]) if files else "fresh", "engines": None, "learner": [], "system": [], "notes": []}
+        self.summary = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "smoke": a.smoke, "minutes": a.minutes,
+                        "weights": str(files[0]) if files else "fresh", "arms": [], "notes": []}
 
     def save(self) -> str:
         text = report(self.summary)
@@ -500,75 +611,24 @@ class Trial:
             time.sleep(5)
 
     def run(self) -> None:
-        a, s = self.a, self.summary
-        if 1 in a.parts:
-            say("\n== part 1: the two engines")
-            s["engines"] = self.one("engines", "engines", engine_s=a.engine_s, gpu=not a.smoke)
+        for i, arm in enumerate(self.a.arms):
+            r = {}
+            if arm == "L" and not (self.out / "decisions.pickle").exists():
+                say("\nplaying two batches of games for L to learn from")
+                r = self.one("decisions", "decisions")
+            if "error" not in r:
+                self.rest()
+                say(f"\n{arm} ({ARMS[arm]}): {self.a.minutes:g} minutes after its warm-up")
+                r = self.one("learner" if arm == "L" else "system", f"arm-{i}", arm=arm, minutes=self.a.minutes)
+            self.summary["arms"].append({"arm": arm, "what": ARMS[arm], **r})
+            say("    " + (f"{r['trained_per_s']:.1f} decisions/s trained" if "error" not in r else f"failed: {r['error']}"))
             self.save()
-        if 2 in a.parts:
-            say("\n== part 2: the learner alone")
-            say("  playing two batches of games for it")
-            got = self.one("decisions", "decisions")
-            if "error" in got:
-                raise RuntimeError(f"no decisions to learn from: {got['error']}\n{got['log']}")
-            for i, name in enumerate(ORDER):
-                self.rest()
-                r = self.one("learner", f"learner-{i}", change=LEARNERS[name][1], updates=a.updates)
-                s["learner"].append({"arm": name, **r})
-                say(f"  {name}: " + (f"{r['update_s']:.1f} s per update" if "error" not in r else f"failed: {r['error']}"))
-                self.save()
-            (self.out / "decisions.pickle").unlink()
-        if 3 in a.parts:
-            say("\n== part 3: the whole system")
-            for i, arm in enumerate(a.arms):
-                name, change = system_change(arm, s["learner"], a.split)
-                if change is None:
-                    s["notes"].append(name)
-                    say(f"  {arm}: {name}")
-                    continue
-                self.rest()
-                say(f"  {arm} ({name}): {a.minutes:g} minutes after its warm-up")
-                r = self.one("system", f"system-{i}", arm=arm, change=change, minutes=a.minutes)
-                s["system"].append({"arm": arm, "what": name, **r})
-                say("    " + (f"{r['decisions_per_s']:.1f} decisions/s" if "error" not in r else f"failed: {r['error']}"))
-                self.save()
 
     def clean(self) -> None:
         for p in self.out.iterdir():
             if p.name in ("table.txt", "summary.json"):
                 continue
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink()
-
-
-def _times(learner: list) -> dict:
-    """{arm: [seconds per update of each time it ran]}"""
-    out: dict = {}
-    for r in learner:
-        if "error" not in r:
-            out.setdefault(r["arm"], []).append(r["update_s"])
-    return out
-
-
-def best(learner: list, among: list) -> str | None:
-    """The fastest of these arms in part 2."""
-    t = _times(learner)
-    return min((k for k in among if k in t), key=lambda k: min(t[k]), default=None)
-
-
-def system_change(arm: str, learner: list, split: str | None) -> tuple:
-    """-> (what the arm is, Trainer5's changed arguments), or (why it is left out, None)."""
-    if arm in "AP":
-        return SYSTEMS[arm], {}
-    if arm == "S":
-        name = split or best(learner, SPLITS)
-        if name is None:
-            return "S is left out: no split arm of part 2 ran", None
-        return name, {"learner_split": LEARNERS[name][1]["split"]}
-    name, t = best(learner, CPUS), _times(learner)
-    if name is None or "gpu" not in t or min(t[name]) >= min(t["gpu"]):
-        return "C is left out: part 2 did not find the whole learner on the processor faster than on the GPU", None
-    d = LEARNERS[name][1]
-    return name, {"device": d["device"], "learner_threads": d["threads"]}
 
 
 # ---------------------------------------------------------------------------------------------- the table and the reading
@@ -582,83 +642,118 @@ def _pct(x) -> str:
     return "-" if x is None else f"{100 * x:.0f}%"
 
 
-def verdict(system: list) -> list:
-    """What part 3 says, by rules fixed before any number was seen."""
-    rate = {}
-    for r in system:
+def _num(x, digits=0) -> str:
+    return "-" if x is None else f"{x:.{digits}f}"
+
+
+def reading(arms: list) -> list:
+    """What the arms say, by the rules above, which were fixed before any number was seen."""
+    good: dict = {}
+    for r in arms:
         if "error" not in r:
-            rate.setdefault(r["arm"], []).append(r)
-    A = [r["decisions_per_s"] for r in rate.get("A", ())]
-    out, top = [], rate.get("A", [None])[-1]
+            good.setdefault(r["arm"], []).append(r)
+    out, alone, A = [], good.get("L", [None])[0], good.get("A", [])
+
+    # 1. heat with nothing else running
+    if alone:
+        if len(alone["each"]) < 6:
+            out.append(f"Heat alone (L): only {len(alone['each'])} counted updates; that needs 6.")
+        else:
+            a, b = statistics.median(alone["each"][:3]), statistics.median(alone["each"][-3:])
+            slows = b / a - 1 > HEAT
+            out.append(f"Heat alone (L): {a:.1f} s per update at first, {b:.1f} s at the end ({100 * (b / a - 1):+.0f}%). Heat "
+                       + ("SLOWS the learner even with nothing else running." if slows else
+                          f"by itself does not slow the learner (that needs more than {100 * HEAT:.0f}%)."))
+
+    # 2. what the games take from the learner
+    today = statistics.mean(r["learner_s"] for r in A) if A else None
+    gap = None
+    if alone and A:
+        cpu = statistics.mean(r["cpu_s"]["learner"] for r in A)
+        slower, more = today / alone["learner_s"] - 1, cpu / alone["cpu_s"]["learner"] - 1 if alone["cpu_s"]["learner"] else 0.0
+        gap = today - alone["learner_s"] if slower > MORE else None
+        text = (f"With the games (A) an update takes the learner {today:.1f} s against {alone['learner_s']:.1f} s alone "
+                f"({100 * slower:+.0f}%), and {cpu:.1f} s of processor time against {alone['cpu_s']['learner']:.1f} s ({100 * more:+.0f}%). ")
+        if more > MORE:
+            text += "Its own threads ran on slower or slowed cores (or waited for memory, which counts as processor time too)."
+        elif slower <= MORE:
+            text += "The games take little from the learner here: there is no gap to explain."
+        elif abs(more) <= SAME:
+            text += ("It needed no more processor time, so the GPU answered later: that points to heat and energy, or to memory. (Or its "
+                     "thread stood in line for a core, which uses no processor time: then Q brings the time down.)")
+        else:
+            text += "The rules do not settle which it is: the processor time is neither the same nor clearly more."
+        out.append(text)
+
+    # 3. each arm
+    apart = None
     if len(A) < 2:
         out.append("No arm can win: that needs two good runs of A, before and after the others.")
     else:
-        apart = max(A) / min(A) - 1
-        out.append(f"The two runs of A differ by {100 * apart:.1f}%. An arm wins only if it beats both by more than that and by "
-                   f"more than {100 * GAIN:.0f}%.")
-        for k in "SC":
-            for r in rate.get(k, ()):
-                gain = r["decisions_per_s"] / max(A) - 1
-                wins = gain > max(apart, GAIN)
-                out.append(f"{k} ({r['what']}) {'WINS' if wins else 'does not win'}: {100 * gain:+.1f}% against the better A.")
-                if wins and r["decisions_per_s"] > top["decisions_per_s"]:
-                    top = r
-    if top is None:
-        return out
-    name, ceiling = top["arm"], max((r["decisions_per_s"] for r in rate.get("P", ())), default=None)
-    if ceiling:
-        out.append(f"Play alone makes {ceiling:.0f} decisions/s; {name} trains on {_pct(top['decisions_per_s'] / ceiling)} of that.")
-    if (top["learner_busy"] or 0) >= BUSY:
-        out.append(f"Next limit for {name}: still the learner (busy {_pct(top['learner_busy'])} of the time; the chooser waited "
-                   f"{_pct(top['chooser_waited'])}).")
-    elif ceiling and top["decisions_per_s"] >= BUSY * ceiling:
-        out.append(f"Next limit for {name}: the games and the move chooser (the learner is busy {_pct(top['learner_busy'])} of the "
-                   f"time, and play alone is hardly faster).")
-    else:
-        out.append(f"Next limit for {name}: the two share the machine (the learner is busy {_pct(top['learner_busy'])} of the time, the "
-                   f"chooser waited {_pct(top['chooser_waited'])}); neither alone is the limit.")
+        rate = [r["trained_per_s"] for r in A]
+        apart = max(rate) / min(rate) - 1
+        out.append(f"The two runs of A differ by {100 * apart:.1f}%. An arm wins only if it trains on more decisions per second than both, "
+                   f"by more than that and by more than {100 * GAIN:.0f}%.")
+    for k in "QUBW":
+        for r in good.get(k, ()) if A else ():
+            text, won = f"{k} ({r['what']})", False
+            if r["knob"].startswith("not applied"):
+                out.append(f"{text} says nothing: its change was not made, because this is not macOS.")
+                continue
+            if apart is not None:
+                gain = r["trained_per_s"] / max(rate) - 1
+                won = gain > max(apart, GAIN)
+                text += f" {'WINS' if won else 'does not win'}: {100 * gain:+.1f}% against the better A"
+            text += f". Learner: {r['learner_s']:.1f} s per update against {today:.1f} s in A"
+            back = None
+            if gap:
+                back = (today - r["learner_s"]) / gap
+                text += f"; {round(100 * back)}% of what the games take is given back"
+            if r["learner_busy"] < BUSY:
+                text += f" (but it was busy only {_pct(r['learner_busy'])} of the time, which also rests the GPU)"
+            before = statistics.mean(a["played_per_s"] for a in A)
+            full = r["chooser_waited"] < FREE
+            text += (f". Games: {r['played_per_s']:.0f} decisions/s played against {before:.0f}; "
+                     + ("this is all they can play this way." if full else "the learner held them back."))
+            if back is not None and back >= BACK and not won and full and r["played_per_s"] < before:
+                text += " It frees the learner but starves the games."
+            if k == "B" and gap:
+                text += (" The learner is back near its time alone, so what the two share is heat and energy, or the fast cores. (Memory is not "
+                         "ruled out where less was played: that also moves less data.)"
+                         if r["learner_s"] <= (1 + SAME) * alone["learner_s"] else
+                         " The learner is not back near its time alone, so the workers' use of the fast cores is not all of it: memory, "
+                         "or the move chooser, which stays on the fast cores.")
+            out.append(text)
     return out
 
 
 def report(s: dict) -> str:
-    out = [f"Speed trial, started {s['started']}; weights: {s['weights']}"]
+    out = [f"Speed trial, started {s['started']}; {s['minutes']:g} minutes per arm; weights: {s['weights']}"]
     if s["smoke"]:
         out.append("! a smoke run (tiny model, CPU only): it measures nothing")
-    if e := s["engines"]:
-        out += ["", "1. The engines: GFLOPS on a training step's own matrix products"]
-        if "error" in e:
-            out.append(f"failed: {e['error']}")
-        else:
-            cols = ["x".join(map(str, a)) + " x " + "x".join(map(str, b)) for a, b in SHAPES]
-            out += _lines(["engine", "", *cols], [[k, "", *(f"{x:.0f}" for x in v)] for k, v in e["gflops"].items()])
-            out.append(f"torch {e['torch']}; {e['blas']}")
-    if s["learner"]:
-        out += ["", "2. The learner alone: seconds per update of 8,192 decisions (the smoke run: 256)"]
-        t = _times(s["learner"])
-        rows = []
-        for r in s["learner"]:
-            what = LEARNERS[r["arm"]][0]
-            rows.append([r["arm"], what, "failed", "", "", "", ""] if "error" in r else
-                        [r["arm"], what, f"{r['update_s']:.2f}", f"{r['decisions_per_s']:.0f}",
-                         f"{100 * (t['gpu'][0] / r['update_s'] - 1):+.0f}%" if "gpu" in t else "-", f"{r['memory_gb']:.1f}",
-                         "-".join(r["heat"])])
-        out += _lines(["arm", "", "s/update", "decisions/s it could take", "against gpu", "memory GB", "heat"], rows)
-        if len(t.get("gpu", ())) == 2:
-            x, y = t["gpu"]
-            out.append(f"The two gpu runs differ by {100 * (max(x, y) / min(x, y) - 1):.1f}%: a gain no larger says nothing.")
-    if s["system"]:
-        out += ["", "3. The whole system: decisions trained on per second"]
-        first = next((r["decisions_per_s"] for r in s["system"] if r["arm"] == "A" and "error" not in r), None)
+    arms = s["arms"]
+    good = [r for r in arms if "error" not in r]
+    if arms:
+        first = next((r["trained_per_s"] for r in good if r["arm"] == "A"), None)
         rows = [[r["arm"], r["what"], "failed", *[""] * 6] if "error" in r else
-                [r["arm"], r["what"], f"{r['decisions_per_s']:.1f}",
-                 f"{100 * (r['decisions_per_s'] / first - 1):+.1f}%" if first else "-", f"{r['s_per_update']:.1f}",
-                 _pct(r["learner_busy"]), _pct(r["chooser_waited"]), f"{r['memory_gb']:.1f}", "-".join(r["heat"])]
-                for r in s["system"]]
-        out += _lines(["arm", "", "decisions/s", "against A", "s/update", "learner busy", "chooser waited", "memory GB", "heat"], rows)
-        out += ["", *verdict(s["system"])]
-    bad = [(r["arm"], k, r[k]) for r in (*s["learner"], *s["system"]) for k in ("skipped", "discarded") if r.get(k)]
+                [r["arm"], r["what"], f"{r['trained_per_s']:.1f}",
+                 f"{100 * (r['trained_per_s'] / first - 1):+.1f}%" if first and r["arm"] != "L" else "-", _num(r["played_per_s"], 1),
+                 f"{r['s_per_update']:.1f}", f"{r['learner_s']:.1f}", _pct(r["learner_busy"]), _pct(r["chooser_waited"])]
+                for r in arms]
+        out += ["", "1. Speed: decisions per second, and seconds per update of 8,192 decisions (the smoke run: 256)", *_lines(
+            ["arm", "", "trained/s", "against A", "played/s", "s/update", "learner's own s", "learner busy", "chooser waited"], rows)]
+    if good:
+        rows = [[r["arm"], r["knob"], *(_num(r["cpu_s"].get(k), 1) for k in ("learner", "main", "workers")),
+                 *(_num(r["priority"].get(k)) for k in ("learner", "workers")), f"{r['memory_gb']:.1f}", "-".join(r["heat"])] for r in good]
+        out += ["", "2. Processor seconds per update, priority as ps shows it, memory and heat", *_lines(
+            ["arm", "changed", "learner", "main process", "workers", "learner prio", "worker prio", "memory GB", "heat"], rows)]
+        out += [x for r in good if r["arm"] == "L" for x in textwrap.wrap(
+            "L, each update in seconds: " + " ".join(f"{x:.1f}" for x in r["each"]), 120)]
+        out += ["", "3. What it says"]
+        out += [x for text in reading(arms) for x in textwrap.wrap(text, 120, initial_indent="- ", subsequent_indent="  ")]
+    bad = [(r["arm"], k, r[k]) for r in good for k in ("skipped", "discarded") if r.get(k)]
     out += [f"! {arm}: {n} {'updates skipped as not finite' if k == 'skipped' else 'games discarded'}" for arm, k, n in bad]
-    out += [f"! {r['arm']} failed: {r['error']}" for r in (*s["learner"], *s["system"]) if "error" in r]
+    out += [f"! {r['arm']} failed: {r['error']}" for r in arms if "error" in r]
     return "\n".join([*out, *(f"! {n}" for n in s["notes"])])
 
 
@@ -685,35 +780,23 @@ def files_of(run: str | None, smoke: bool) -> list:
 
 
 def plan(a) -> tuple:
-    """(what the parts will do, about how many minutes)"""
-    lines, minutes = [], 0.0
-    if 1 in a.parts:
-        m = 27 * a.engine_s / 60
-        lines.append(f"part 1, the engines: about {max(1, m):.0f} minutes")
-        minutes += m
-    if 2 in a.parts:
-        m = 2 + len(ORDER) * (a.rest_s + 20 + 30 * (1 + a.updates)) / 60
-        lines.append(f"part 2, the learner alone: {', '.join(ORDER)}; {a.updates} counted updates each: about {m:.0f} minutes")
-        minutes += m
-    if 3 in a.parts:
-        m = len(a.arms) * (a.rest_s / 60 + 1.5 + a.minutes)
-        lines.append(f"part 3, the whole system: {', '.join(a.arms)}; {a.minutes:g} minutes each: at most about {m:.0f} minutes")
-        lines += [f"    {k}  {SYSTEMS[k]}{f' ({a.split})' if k == 'S' and a.split else ''}" for k in dict.fromkeys(a.arms)]
-        minutes += m
-    return lines, minutes
+    """(what will run, about how many minutes)"""
+    each = a.rest_s / 60 + 1.2 + a.minutes           # (1.2: starting, and two updates of warm-up)
+    lines = [f"{len(a.arms)} arms, one after the other, {a.minutes:g} minutes each after a warm-up of {WARM} updates: {', '.join(a.arms)}"]
+    lines += [f"    {k}  {ARMS[k]}{' (first two batches of games are played for it)' * (k == 'L')}" for k in dict.fromkeys(a.arms)]
+    return lines, len(a.arms) * each + 1.5 * ("L" in a.arms)
 
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="tools/speed/mac-trial.sh", formatter_class=argparse.RawDescriptionHelpFormatter,
-                                 description="Times a learner step split over the GPU and the processor (docs/speed-trial.md).")
-    ap.add_argument("--quick", action="store_true", help="1 counted update per learner arm, 4 minutes per whole-system arm")
-    ap.add_argument("--parts", default="1,2,3", help="which parts to run (default 1,2,3)")
-    ap.add_argument("--arms", default="ASCPA", help="part 3's arms and their order: " + "; ".join(f"{k} {v}" for k, v in SYSTEMS.items()))
-    ap.add_argument("--split", choices=SPLITS, help="the split S uses (default: the best one of part 2)")
-    ap.add_argument("--minutes", type=float, help="counted minutes per whole-system arm (default 8)")
+                                 description="Finds out what slows the learner while games are played (docs/speed-trial.md).")
+    ap.add_argument("--quick", action="store_true", help=f"{QUICK['minutes']:g} minutes per arm")
+    ap.add_argument("--arms", default=ORDER, help=f"the arms and their order (default {ORDER}): "
+                    + "; ".join(f"{k} {v}" for k, v in ARMS.items()))
+    ap.add_argument("--minutes", type=float, help=f"counted minutes per arm (default {FULL['minutes']:g})")
     ap.add_argument("--run", help="the run's folder, only read (default runs/md-v2 when it is there)")
     ap.add_argument("--dry-run", action="store_true", help="say what it would do, and stop")
-    ap.add_argument("--smoke", action="store_true", help="tiny model, CPU, seconds per part: tests the tool")
+    ap.add_argument("--smoke", action="store_true", help="tiny model, CPU, seconds per arm: tests the tool")
     ap.add_argument("--job", type=Path, help=argparse.SUPPRESS)
     return ap
 
@@ -723,16 +806,11 @@ def settle(a):
     for k, v in (SMOKE if a.smoke else QUICK if a.quick else FULL).items():
         if getattr(a, k, None) is None:
             setattr(a, k, v)
-    if not re.fullmatch(r"[123](,[123])*", a.parts):
-        raise Refused(f"--parts takes numbers of 1 to 3 with commas between, got {a.parts!r}")
-    a.parts = sorted({int(x) for x in a.parts.split(",")})
     a.arms = list(re.sub(r"[\s,]", "", a.arms).upper())
-    if not a.arms or set(a.arms) - set(SYSTEMS):
-        raise Refused(f"--arms takes letters of {', '.join(SYSTEMS)}, got {''.join(a.arms)!r}")
+    if not a.arms or set(a.arms) - set(ARMS):
+        raise Refused(f"--arms takes letters of {', '.join(ARMS)}, got {''.join(a.arms)!r}")
     if not a.minutes > 0:
         raise Refused("--minutes must be above 0")
-    if 3 in a.parts and 2 not in a.parts and "S" in a.arms and not a.split:
-        raise Refused("without part 2 nothing says which split is best: name it with --split")
     return a
 
 
@@ -748,24 +826,26 @@ def run(a) -> int:
     folders = [files[0].parents[1]] if files else []
     lines, minutes = plan(a)
     say("\n".join(lines))
-    say("a smoke run: about three minutes in all" if a.smoke else f"about {max(1, minutes):.0f} minutes in all")
+    say("a smoke run: a few minutes in all" if a.smoke else f"about {max(1, minutes):.0f} minutes in all")
     say(f"weights: {files[0] if files else 'fresh ones'}; plays against: {', '.join(f.stem for f in files[1:]) or 'itself only'}")
     if a.dry_run:
         try:
             _live(folders)
+            check_knobs(a.arms)
         except Refused as e:
             say(f"it would not start now: {e}")
         return 0
     _live(folders)
     if not a.smoke and model_api.play_device() != "mps":
         raise Refused("this machine has no Mac GPU to time (--smoke tests the tool on the CPU)")
+    check_knobs(a.arms)
     out = OUT / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True)
     trial, code = Trial(a, out, files, folders), 0
     was = {k: signal.signal(k, _on_signal) for k in (signal.SIGTERM, signal.SIGHUP)}
     try:
         trial.run()
-        code = int(any("error" in r for r in (*trial.summary["learner"], *trial.summary["system"], trial.summary["engines"] or {})))
+        code = int(any("error" in r for r in trial.summary["arms"]))
     except Refused as e:                             # (something of the project was started meanwhile)
         trial.summary["notes"].append(f"stopped early: {e}")
         code = EXIT_REFUSED

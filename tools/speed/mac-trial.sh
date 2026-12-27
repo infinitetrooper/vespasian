@@ -1,6 +1,6 @@
 #!/bin/bash
-# Is training faster when the GPU and the processor share the learner's work? Run by hand while no training runs:
-#   tools/speed/mac-trial.sh [--quick] [--dry-run] [--parts 1,2,3] [--arms ASCPA] [--split split50-4] [--minutes M] [--run FOLDER]
+# What slows the learner while games are played? Run by hand while no training runs:
+#   tools/speed/mac-trial.sh [--quick] [--dry-run] [--arms LAQUBWA] [--minutes M] [--run FOLDER]
 # (what it does: docs/speed-trial.md, vespasian/bench/speed_trial.py or --help). It refuses while a run is live, never stops,
 # starts or changes one, and removes what it made except its table.
 # SPEED_TRIAL_PYTHON: another Python than this folder's .venv (tests).
