@@ -101,24 +101,22 @@ INPUTS_ONCE = True      # needs net.MERGE_INPUTS, PLAN_AHEAD, an eager trainer a
 LEAN_LOSS = True
 
 
-def lean_losses(out, actions, old_logp, adv, ret, label, whole=None):
+def lean_losses(out, actions, old_logp, adv, ret, label):
     """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
-    masked twice or multiplied by one. whole: (rows, labels) of the minibatch when these rows are only a part of it: every
-    number is then the part's share, and the parts' numbers and gradients add up to the minibatch's (train/split.py)."""
-    mean = torch.mean if whole is None else lambda x: x.sum() / whole[0]
+    masked twice or multiplied by one."""
     logits = out.logits.float()
     zero = _net._const("zero", logits.device, lambda d: torch.zeros((), device=d))
     logp_all = F.log_softmax(logits, dim=-1)
     diff = logp_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
     safe = torch.where(logits - logits == 0, logp_all, zero)            # (x - x is 0 exactly when x is finite)
-    entropy = -mean((safe.exp() * safe).sum(-1))
+    entropy = -(safe.exp() * safe).sum(-1).mean()
     ratio = torch.exp(diff)
-    pg = -mean(torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv))
-    value_loss = mean((out.value.float() - ret).pow(2))
+    pg = -torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv).mean()
+    value_loss = (out.value.float() - ret).pow(2).mean()
     with torch.no_grad():
         off = ratio - 1.0
-        approx_kl = mean(off - diff)
-        clip_frac = mean((off.abs() > CLIP).float())
+        approx_kl = (off - diff).mean()
+        clip_frac = (off.abs() > CLIP).float().mean()
     pl = out.pred_logits
     if pl is None or pl.shape[-1] == 0:
         z = value_loss.new_zeros(())
@@ -127,7 +125,7 @@ def lean_losses(out, actions, old_logp, adv, ret, label, whole=None):
     has = label >= 0
     ce = F.cross_entropy(torch.where(has.unsqueeze(-1), pl, zero), label.clamp(min=0), reduction="none")
     n_lab = has.sum().float()
-    pred_loss = torch.where(has, ce, zero).sum() / (n_lab.clamp(min=1.0) if whole is None else max(whole[1], 1.0))
+    pred_loss = torch.where(has, ce, zero).sum() / n_lab.clamp(min=1.0)
     with torch.no_grad():
         correct = (pl.argmax(-1) == label).sum().float()                # (no row's best option is a missing label's -1)
     return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
@@ -349,12 +347,6 @@ class FastPPOTrainer(PPOTrainer):
             vals = [*sums, n_bad, float(got[-1]), *sums_first]
         else:
             vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()        # one sync
-        st = self._finish(vals, minibatches, n, grad_share)
-        return st if la is None else la.report(st)
-
-    def _finish(self, vals: list, minibatches: int, n: int, grad_share) -> dict:
-        """The end of an update: undone when anything in it was not finite. vals: the nine sums (_add_up), how many minibatches
-        were not finite, whether the weights are (1.0), and the first pass's correct predictions and labels."""
         nonfinite = int(round(vals[9]))
         if vals[10] < 1.0 and nonfinite == 0:
             nonfinite = 1
@@ -364,7 +356,7 @@ class FastPPOTrainer(PPOTrainer):
             self.skipped_updates += 1
         self.updates += 1
         m = float(minibatches)
-        return {
+        st = {
             "passes": PPO_PASSES,
             "minibatches": minibatches,
             "optimizer_steps": minibatches,
@@ -383,6 +375,7 @@ class FastPPOTrainer(PPOTrainer):
             "grad_norm": vals[8] / m,
             "samples": n,
         }
+        return st if la is None else la.report(st)
 
 
 __all__ = ["FastPPOTrainer", "PPO_PASSES", "MINIBATCH", "CLIP", "POLICY_WEIGHT", "VALUE_WEIGHT", "PRED_WEIGHT",

@@ -24,9 +24,6 @@ Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
     rollout5_from_samples(samples)           the same from unpack5's samples (what learner_main carries over)
     learner_main: spec["learner_options"] ({} default) turns the learner's speed switches on or off in its process
         (LEARNER_OPTIONS, check_learner_options); the start message says which it runs with.
-    learner_main: spec["split"] ({"device": "cpu", "share": 0.5}; none by default) splits every training step over the
-        learner's device and the processor (vespasian/train/split.py, fast trainer and full model only); the start message
-        and every metrics row then carry the block. Its "threads" replaces spec["threads"].
     learner_main: spec["model"] ("thin" default, or "full5" with spec["arch"]) picks the model and the record
         format (pack_samples or pack5); spec["trainer"] ("fast" default = vespasian.train.ppo5.FastPPOTrainer, the
         learner speed-up with the maths unchanged; "reference" = PPOTrainer) picks the trainer. Both trainers give
@@ -75,7 +72,6 @@ reason). One update that trains normally starts the count again.
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import importlib
 import json
@@ -382,14 +378,14 @@ def training_s(clock) -> float:
 def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     """The learner process. spec: width, init_seed, trainer_seed, ppo (PPOConfig fields), batch_size,
     device, amp, compile, weights_path, metrics_path, threads; Phase 5: model ("thin" | "full5"), arch (full5),
-    trainer ("fast" | "reference"), split."""
+    trainer ("fast" | "reference")."""
     from vespasian.config import FROZEN
     from vespasian.selfplay.ring import Ring
     from vespasian.train.ppo import PPO_PASSES, PPOConfig, PPOTrainer
 
     ring = None
     try:
-        torch.set_num_threads(int((spec.get("split") or {}).get("threads", spec.get("threads", 2))))
+        torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
         set_learner_options(spec.get("learner_options"))
         kind = spec.get("model", "thin")
@@ -401,17 +397,10 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         start_sha = weights_sha256(model)
         dev = spec["device"]
         model.to(dev)
-        split = {}
         if tname == "fast":
             from vespasian.train.ppo5 import FastPPOTrainer as Trainer
         else:
             Trainer = PPOTrainer
-        if spec.get("split") is not None:
-            from vespasian.train.split import SplitPPOTrainer, check_split
-            if tname != "fast":
-                raise ValueError(f"only the fast trainer can split its step, not {tname!r}")
-            split = {"split": check_split(spec["split"])}
-            Trainer = functools.partial(SplitPPOTrainer, second=split["split"]["device"], share=split["split"]["share"])
         trainer = Trainer(model, PPOConfig(**spec["ppo"]), device=dev, amp=bool(spec["amp"]),
                           compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
         trainer.advice_weight = float(spec.get("advice_weight", trainer.advice_weight))
@@ -423,7 +412,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         save_weights(cpu_state(model), wpath)
         ctl["version"].value = 0
         msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
-                  "trainer": tname, "options": learner_options(), **split})
+                  "trainer": tname, "options": learner_options()})
         ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")
@@ -487,7 +476,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "pred_acc_train": st["pred_acc"], "grad_share": st["grad_share"], "approx_kl": st["approx_kl"],
                    "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "lr": st["lr"],
                    "lr_next": st["lr_next"], "lr_change": st["lr_change"], "update_s": round(dt, 4),
-                   "version": ctl["version"].value, **split}
+                   "version": ctl["version"].value}
             if "la" in st:                 # the update had rows with a look-ahead's target
                 row.update({f"la_{k}": v for k, v in st["la"].items()})
             mfh.write(json.dumps(_finite_json(row)) + "\n")

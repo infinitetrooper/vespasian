@@ -11,8 +11,6 @@ the Mac's GPU each is a job of its own. Here they are few, and a rollout's are d
     one_copy(d, device) -> (same mapping, copies)     d's tensors on a GPU by one copy per number type, waiting for none
     RolloutInputs(batch, perms, minibatch, device)     a whole rollout's, for the minibatches perms names:
         .minibatch(i, idx) -> Inputs          the i-th one's (idx: its rows, on the device): only reads by index
-    rollout_parts(batch, parts) -> [RolloutInputs]     the same for several devices, the work on the rollout done once: parts
-                                              holds (chunks, device), chunks the rows of each minibatch that device gets
 
 Both give the model the same tensors: every number in them is a copy, a 0 or 1, a count, or one product, so it does not matter
 where or in what company it is worked out. (log1p of the counts is left to the pass: its last bit might.)
@@ -32,7 +30,6 @@ Places are counted with a zero row in front, so "none" is a plain 0 and needs no
 """
 from __future__ import annotations
 
-import copy
 from typing import Optional
 
 import numpy as np
@@ -357,13 +354,11 @@ class RolloutInputs:
     fact row read, option used) go to the device once, and so do, in one copy, the index lists of every minibatch."""
 
     def __init__(self, batch, perms: torch.Tensor, minibatch: int, device):
-        self._place(self._tables(batch), [ic for perm in perms for ic in perm.split(minibatch)], device)
-
-    def _tables(self, batch) -> dict:
-        """The tables, on the CPU, and what _lists reads."""
+        dev = torch.device(device)
         self.batch_keys = [h for h in HEADS if f"{h[1]}sopt_cat" in batch]
         n, Fr = len(batch), batch["fact_cat"].shape[1]
-        self.Fr = Fr
+        self.Fr, self.pad = Fr, N.pads(dev)
+        # ---- the tables ----
         slot, pool_ok = N.fact_slots(batch["fact_cat"], batch["fact_mask"])
         need = N.fact_need(batch, pool_ok)
 
@@ -439,17 +434,13 @@ class RolloutInputs:
         some = torch.from_numpy(pre_at if len(pre_at) else np.zeros(1, dtype=np.int64))
         for h, o, _ in self.batch_keys:
             table[f"{h}_pv"] = batch[f"{o}preview_opt"][some]
-        return table
-
-    def _place(self, table: dict, chunks: list, device) -> None:
-        """The tables on the device, and every minibatch's index lists, in one copy. chunks: each one's rows."""
-        dev = torch.device(device)
-        self.pad = N.pads(dev)
+        # ---- every minibatch's index lists, in one copy ----
         self._sizes, plans = [], []
-        for ic in chunks:
-            lists, size = self._lists(ic.numpy()) if len(ic) else ({}, {})          # (a part may get no row of a short one)
-            plans.append(lists)
-            self._sizes.append(size)
+        for perm in perms:
+            for ic in perm.split(minibatch):
+                lists, size = self._lists(ic.numpy())
+                plans.append(lists)
+                self._sizes.append(size)
         self._plans = [{k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in p.items()} for p in plans]
         if dev.type != "cpu":
             cpu = [v.reshape(-1) for p in self._plans for v in p.values()]
@@ -517,14 +508,4 @@ class RolloutInputs:
         return out
 
 
-def rollout_parts(batch, parts) -> list:
-    first = object.__new__(RolloutInputs)
-    table = first._tables(batch)
-    out = []
-    for chunks, device in parts:
-        out.append(copy.copy(first))
-        out[-1]._place(table, chunks, device)
-    return out
-
-
-__all__ = ["Inputs", "make_inputs", "one_copy", "RolloutInputs", "rollout_parts"]
+__all__ = ["Inputs", "make_inputs", "one_copy", "RolloutInputs"]
