@@ -7,7 +7,7 @@ on the worker processes. If a worker process dies, its games are discarded (coun
 is launched (architecture.md, "Python <-> Node bridge").
 
     srv = BridgeServer(cfg, mode="play" | "echo", policy=..., ...)   cfg from vespasian.config.run_config
-    with srv:                     # launches cfg["workers"] Node workers at default priority, no pinning
+    with srv:                     # launches cfg["workers"] Node workers at default priority, no pinning (or behind worker_prefix)
         srv.wait_ready()          # every worker connected and set up (play: its team pool built)
         srv.go()                  # start play / echo
         srv.pump(timeout)         # run the loop once (also called by run_for / run_until)
@@ -70,6 +70,8 @@ option raises ValueError here, a spec with a wrong name when it is scheduled.
 Showdown finds an event's handlers through engine/src/eventshortcut.js (the same handlers either way; docs/decisions.md,
 "Showdown event lookup speed work"). Without it: the environment variable VESPASIAN_EVENT_SHORTCUT, else
 EVENT_SHORTCUT below.
+`worker_prefix=(program, argument, ...)` goes in front of every worker's command, replacements included; only training's
+bridge has one (vespasian/league/trainer5.py, worker_prefix).
 
 Decisions are counted as S0 counted them: every choice sent to a battle, both sides, forced ones
 included. Python sees each bridged decision when it sends the reply, and the worker reports its forced
@@ -172,7 +174,7 @@ class BridgeServer:
                  log_dir=None, node: str = "node", batch_policy=None, scheduler=None,
                  facts: dict | None = None, obs4: dict | None = None, encoder: dict | None = None,
                  count_steps: bool = False, profiles: dict | None = None, default_profile: str | None = None,
-                 event_shortcut: str | None = None) -> None:
+                 event_shortcut: str | None = None, worker_prefix: tuple[str, ...] = ()) -> None:
         if mode not in ("play", "echo", "match"):
             raise ValueError(f"mode must be 'play', 'echo' or 'match', got {mode!r}")
         if mode == "match" and (batch_policy is None or scheduler is None):
@@ -227,6 +229,7 @@ class BridgeServer:
             raise ValueError(f"the event shortcut must be one of {EVENT_SHORTCUT_MODES}, got {self.event_shortcut!r}")
         self.log_dir = Path(log_dir) if log_dir else None
         self.node = node
+        self.worker_prefix = tuple(worker_prefix)
         self.slots = [_Slot(i) for i in range(self.n_workers)]
         self.sel: selectors.BaseSelector | None = None
         self.lsock: socket.socket | None = None
@@ -296,8 +299,10 @@ class BridgeServer:
         if self.log_dir:
             stderr = open(self.log_dir / f"worker{slot.index}.gen{slot.gen}.stderr.log", "w")
             self._stderr_files.append(stderr)
-        # Default priority, no core pinning: the frozen "full-load" operating point [B8].
-        slot.proc = subprocess.Popen([self.node, str(WORKER_JS), json.dumps(wcfg)], cwd=ROOT,
+        # Default priority, no core pinning: the frozen "full-load" operating point [B8]. Training on macOS alone puts
+        # `taskpolicy -c utility` in front (B8 amended 2026-12-27, trainer5.worker_prefix). A prefix must become the
+        # program it starts, as taskpolicy does: the pid is the worker's.
+        slot.proc = subprocess.Popen([*self.worker_prefix, self.node, str(WORKER_JS), json.dumps(wcfg)], cwd=ROOT,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
         slot.pid = slot.proc.pid
         slot.spawned_at = time.monotonic()

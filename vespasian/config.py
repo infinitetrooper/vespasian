@@ -35,7 +35,8 @@ FROZEN = MappingProxyType({
 })
 
 # How the "full-load" operating point is run (decisions.md row 0.12): all 8 cores, 8 simulator workers
-# launched at default priority, no core pinning. Nothing in the bridge changes priority or affinity.
+# launched at default priority, no core pinning. Nothing changes priority or affinity, but for
+# training's game workers on macOS (row "[B8 amended]" of 2026-12-27; league/trainer5.py, worker_prefix).
 OPERATING_POINT = MappingProxyType({
     "name": "full-load",
     "cores": "all 8 (4 performance + 4 efficiency)",

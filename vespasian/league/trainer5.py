@@ -77,6 +77,8 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import os
+import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -90,6 +92,19 @@ MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
 BYTES_PER_DECISION = 24_000   # ring room per decision: wire blocks measured 14.9 KB mean, 30.5 KB max (49 positions), plus
 #                               the opponent arrays; records vary in size, so the ring holds 2.5 batches of the mean
+
+
+def worker_prefix() -> tuple[str, ...]:
+    """What training's game workers are started with, in front of `node`: on macOS `taskpolicy -c utility`, so that they
+    leave the fast cores to others where possible (measured: docs/decisions.md, 2026-12-27, B8 amended)."""
+    if sys.platform != "darwin":
+        return ()
+    tool = shutil.which("taskpolicy", path=os.pathsep.join((os.environ.get("PATH", os.defpath), "/usr/sbin", "/usr/bin")))
+    if tool is None:
+        print("[workers] this Mac has no taskpolicy: the game workers start at default priority, which trains about 5% "
+              "slower", file=sys.stderr, flush=True)
+        return ()
+    return (os.path.abspath(tool), "-c", "utility")
 
 
 def _atomic_json(path: Path, obj) -> None:
@@ -253,6 +268,7 @@ class Trainer5:
         self.games_by_sheets = {"open": 0, "closed": 0}
         self._profiles = play.bridge_profiles(profile)          # for the training bridge; refuses changed files at once
         self.max_in_flight = int(max_in_flight)
+        self.worker_prefix = worker_prefix()
         self.device = str(device or model_api.play_device())
         self.actor_device = str(actor_device or self.device)
         self.actor_options = check_options(actor_options)
@@ -416,7 +432,8 @@ class Trainer5:
         self.srv = BridgeServer(run_config(seed=subseed(self.run_seed, "bridge", self.game_no)), mode="match",
                                 batch_policy=self.actor, scheduler=self.actor,
                                 games_per_worker=max(1, -(-self.max_in_flight // FROZEN["workers"])),
-                                log_dir=self.run_dir / "trainer-workers", **model_api.bridge_options("training"),
+                                log_dir=self.run_dir / "trainer-workers", worker_prefix=self.worker_prefix,
+                                **model_api.bridge_options("training"),
                                 **self._profiles)
         self.srv.start()
         self.srv.wait_ready(600)
