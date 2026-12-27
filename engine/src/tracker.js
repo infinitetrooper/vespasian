@@ -21,7 +21,8 @@
 // Illusion is read as shown until the lines show it: at its end (|replace|) what was shown under the disguise (HP, status,
 // boosts, effects, item changes) goes to the Pokémon really there, and the Pokémon it was shown as is again what it was
 // before that switch-in (not seen, if it never came in). One shown fainting and then coming in alive likewise.
-// Transform: the types, boosts and ability it copies are read; the species and moves stay the Pokémon's own. An added type
+// Transform: the types, boosts and ability it copies are read; the species and moves stay the Pokémon's own (also when an
+// Illusion user comes in as the transformed Pokémon beside it, whose line gives the species it turned into). An added type
 // (Trick-or-Treat, Forest's Curse) is not in `types`. Lines this file doesn't know are ignored.
 //
 // Leaving the field gives a Pokémon back its own form, types and ability (Showdown's clearVolatile): a form shown with
@@ -191,14 +192,17 @@ class Tracker {
 		m.before = known ? {hp: m.hp, status: m.status, item: m.item, ability: m.ability, species: m.species,
 			level: m.level, fainted: m.fainted, own: m.own, abilityHidden: m.abilityHidden} : null;
 		m.itemLine = m.abilityLine = false;
-		m.species = detailsSpecies(details) || m.species;
+		const shown = DEX.species.get(detailsSpecies(details));
+		// Illusion beside a transformed Ditto it copies: shown under Ditto's name as the species Ditto has turned into
+		const turned = known && shown.exists && shown.baseSpecies !== DEX.species.get(m.own.species).baseSpecies;
+		m.species = turned ? m.own.species : detailsSpecies(details) || m.species;
 		m.own = {...m.own, species: m.species};
 		m.level = detailsLevel(details);
 		m.position = id.position;
 		m.moveActions = 0;
 		m.boosts = passed ? passed.boosts : zeroBoosts();
 		m.volatiles = passed ? passed.volatiles : new Set();
-		m.types = null;
+		m.types = turned ? shown.types.slice() : null;
 		side.active[id.position] = m;
 		this._setCondition(m, condition);
 	}

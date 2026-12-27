@@ -247,6 +247,9 @@ class History {
 		const passed = giver && {protectStreak: giver.protectStreak, taunt: giver.taunt, rampage: giver.rampage};
 		const species = String(details || '').split(',')[0];
 		let key = `${this.rel(p.side)}:${baseKey(species || p.name)}`;
+		// Illusion beside a transformed Ditto it copies: the line has Ditto's name with the species Ditto has turned into
+		const beside = this.active[p.side][1 - p.pos];
+		if (beside && this.mon(beside).name === p.name) key = beside.split('#')[0];
 		// Illusion disguised as the teammate in the other slot: two slots would share one record, so this slot gets
 		// a shadow record ('<key>#<slot>') until the disguise breaks (transfer); the snapshot shows it under the
 		// name the player sees and keeps its counters apart
@@ -271,6 +274,7 @@ class History {
 		m.entryItem = m.items[m.epoch];
 		m.stint = (m.stint || 0) + 1; // which stay on the field a timer's setter acted in
 		if (!m.label) m.label = p.name;
+		m.name = p.name; // as the lines name it in this stay
 		m.hpBefore = m.hp; // restored if this entry turns out to be an Illusion disguise (transfer)
 		m.active = true; m.pos = p.pos; m.moveActions = 0; m.activeTurns = 0; m.lastMove = ''; m.choiceMove = '';
 		m.protectStreak = 0; m.stall = null;

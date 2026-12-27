@@ -1,0 +1,63 @@
+{
+ "choices": [
+  {
+   "choice": "team 1634",
+   "outcome": "accepted",
+   "side": "p2"
+  },
+  {
+   "choice": "team 2314",
+   "outcome": "accepted",
+   "side": "p1"
+  },
+  {
+   "choice": "switch 3, move 1 2",
+   "outcome": "accepted",
+   "side": "p2"
+  },
+  {
+   "choice": "move 2 mega, move 4 2",
+   "outcome": "accepted",
+   "side": "p1"
+  },
+  {
+   "choice": "move 3, move 4",
+   "outcome": "accepted",
+   "side": "p2"
+  },
+  {
+   "choice": "move 4, move 3 2",
+   "outcome": "accepted",
+   "side": "p1"
+  },
+  {
+   "choice": "pass, switch 4",
+   "outcome": "accepted",
+   "side": "p2"
+  },
+  {
+   "choice": "switch 3, move 1 1",
+   "outcome": "accepted",
+   "side": "p2"
+  },
+  {
+   "choice": "move 4, move 1 1",
+   "outcome": "accepted",
+   "side": "p1"
+  },
+  {
+   "choice": "switch 3, pass",
+   "outcome": "accepted",
+   "side": "p2"
+  }
+ ],
+ "formatid": "gen9championsvgc2026regmd",
+ "gameId": "lg602",
+ "result": null,
+ "seed": "sodium,000000000000000000000000f2d7ccf6",
+ "teams": {
+  "p1": "Floette|FloetteEternal|Floettite|FlowerVeil|Moonblast,DazzlingGleam,DrainingKiss,CalmMind|Modest|16,,12,15,,23|F|||50|]Froslass||Froslassite|CursedBody|ShadowBall,AuroraVeil,Protect,Blizzard|Timid|,,1,32,1,32|F|||50|]Sneasler||WhiteHerb|Unburden|GunkShot,Protect,CloseCombat,FakeOut|Adamant|2,32,,,,32||||50|]Flamigo||FocusSash|Scrappy|DualWingbeat,CloseCombat,Detect,Tailwind|Adamant|2,32,,,,32||||50|]Avalugg||Leftovers|Sturdy|Protect,WideGuard,FrostBreath,BodyPress|Careful|30,,11,,25,||||50|]Rotom|RotomFrost|ChoiceScarf|Levitate|VoltSwitch,Thunderbolt,Trick,WillOWisp|Timid|2,,,32,,32|N|||50|",
+  "p2": "Mr. Mime||EjectButton|Soundproof|Psychic,WideGuard,AllySwitch,FakeOut|Calm|32,,2,,32,||||50|]Greninja|GreninjaBond|Greninjite|BattleBond|ShadowSneak,WaterShuriken,SludgeWave,IcyWind|Hasty|,9,,32,,25|M|||50|]Zoroark|ZoroarkHisui|FocusSash|Illusion|NastyPlot,Taunt,Snarl,BitterMalice|Modest|2,,,32,,32||||50|]Ditto||WhiteHerb|Imposter|Transform|Bold|32,,32,,2,|N|||50|]Heatran||Heatranite|FlashFire|FlashCannon,Protect,EarthPower,LavaPlume|Modest|32,,,32,2,||||50|]Scrafty||AssaultVest|Intimidate|KnockOff,FakeOut,CloseCombat,RockSlide|Quiet|9,14,15,,15,13||||50|"
+ },
+ "turnCap": 150
+}
