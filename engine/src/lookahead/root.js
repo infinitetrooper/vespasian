@@ -6,7 +6,8 @@
 //       {v, side, rules, profile, team, input, request, refused, remaining, observer, shadow, timers, beliefs}
 //       refused: the player's choices Showdown refused at this decision (the legal list is the request's without them,
 //       engine/src/actions.js; candidates are indices into that list)
-//   fromPlayer(botPlayer, request, {refused = [], profile = null}) -> string     producer 1: from a BotPlayer
+//   fromPlayer(botPlayer, request, {refused = [], profile = null}) -> string     producer 1: from a BotPlayer, at a turn
+//       or team-preview decision
 //       (engine/src/bot/pipeline.js), right after its decide(request); it holds view lines and requests, no battle
 //   refuseBattle(x, where)              the door: throws on an object with a `battle` or `sides` property
 //
@@ -144,7 +145,7 @@ function fromPlayer(player, request, {refused = [], profile = null, plant = null
 	if (!player.side || !player.obs || !player.state) throw new Error('look-ahead: the player has not decided anything yet');
 	if (!player.narrowing) throw new Error('look-ahead: the player has no calculator, so no remaining spreads');
 	if (player.viewNew.length) throw new Error('look-ahead: call decide(request) first: the player has unread lines');
-	if (legalActions(request, {exclude: refused}).kind !== 'move') throw new Error('look-ahead: only turn decisions are looked ahead');
+	if (!['move', 'preview'].includes(legalActions(request, {exclude: refused}).kind)) throw new Error('look-ahead: only turn and team-preview decisions are looked ahead');
 	const input = player.state.input();
 	return rootText({side: player.side, rules: player.rules, profile, team: player.team, input, request, refused,
 		remaining: remainingOf(player.narrowing.narrowing, input), observer: player.obs, shadow: shadowOf(player),

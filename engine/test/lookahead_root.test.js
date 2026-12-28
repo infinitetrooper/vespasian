@@ -93,7 +93,7 @@ test('the text: fields in their order, plain JSON, both producers equal, the req
 	assert.deepEqual(JSON.parse(fromPlayer(bot, request, {refused: ['move 1, move 1'], profile: 'x'})).refused, ['move 1, move 1']);
 });
 
-test('only turn decisions, only after decide(), and closed sheets only from a player', () => {
+test('only turn and team-preview decisions, only after decide(), and closed sheets only from a player', () => {
 	const {g, seats, bot, request, legal} = atTurn1();
 	g.choose('p1', legal.actions[0].choice);
 	g.choose('p2', g.legal('p2').actions[0].choice);
@@ -103,7 +103,7 @@ test('only turn decisions, only after decide(), and closed sheets only from a pl
 	const fresh = new Game({gameId: 'pv', seed: 5, teams: gameTeams(78, 1, 'generator')});
 	const s2 = new leak.Seats(fresh, loadCalc());
 	s2.observe('p1', fresh.request('p1'));
-	assert.throws(() => s2.text('p1'), /only turn decisions/);
+	assert.ok(JSON.parse(s2.text('p1')).request.teamPreview); // (team preview has a root too: lookahead_preview.test.js)
 	const closed = atTurn1({rules: 'closed'});
 	const root = JSON.parse(fromPlayer(closed.bot, closed.request));
 	assert.equal(root.rules, 'closed');
