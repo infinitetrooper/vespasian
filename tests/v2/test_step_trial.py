@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from multiprocessing import shared_memory
 from pathlib import Path
 
 import pytest
@@ -88,10 +89,14 @@ def test_the_whole_trial_goes_on_after_a_kill_and_leaves_the_run_alone(stopped, 
         assert p.poll() is None, log.read_text()
         os.killpg(p.pid, signal.SIGKILL)                                   # A is done, B is under way
         p.wait()
+    ring = json.loads((out / "B" / "trainer" / "ring.json").read_text())["name"]
     first = (out / "A" / "final.pt").stat().st_mtime_ns
     done = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stdout + done.stderr
     assert (out / "A" / "final.pt").stat().st_mtime_ns == first and tree(stopped) == before
+
+    with pytest.raises(FileNotFoundError):                                 # the killed copy's memory was given back
+        shared_memory.SharedMemory(name=ring, track=False)
 
     got = json.loads((out / "summary.json").read_text())
     assert {a: r["updates"] for a, r in got["arms"].items()} == {"A": 4, "B": 4, "C": 2}

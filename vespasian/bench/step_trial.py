@@ -147,7 +147,7 @@ def _version(path: Path, config: dict, weights: dict, step: int) -> None:
 def train(out: Path, plan: dict, arm: str) -> None:
     from vespasian.league import guard, teampool
     from vespasian.league.loop import _jsonable
-    from vespasian.league.trainer5 import Trainer5
+    from vespasian.league.trainer5 import Trainer5, _remove_stale_ring
 
     cfg, opts = options_of(out)
     opts["ppo"] = arm_ppo(opts["ppo"], arm)
@@ -155,6 +155,7 @@ def train(out: Path, plan: dict, arm: str) -> None:
     d = out / arm
     save, log = d / "save.pt", d / "trainer" / "metrics.jsonl"
     if not save.is_file():                              # nothing of an earlier try is kept
+        _remove_stale_ring(d / "trainer" / "ring.json")  # (the shared memory of a try that was killed)
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir()
         if (out / teampool.FOLDER).is_dir():
