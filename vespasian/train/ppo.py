@@ -14,11 +14,14 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
         delta_t = V(t+1) - V(t), delta_last = reward - V(last); A_t = delta_t + lam * A_(t+1); R_t = A_t + V(t).
     gae_rows(values[E, T], reward[E], lam)   the same for E equal-length games at once (the toy game uses it).
 
-    PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None)
+    PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None,
+              accumulate=1)
         the trainer's menu knobs only (frozen dataclass). lr_schedule "fixed" (the default and the only behaviour before
         2026-12-22): the learning rate never changes. "adaptive" (user decision 2026-12-22, decisions.md "Adaptive
         learning rate"): cfg.lr is the starting rate and after every update next_lr() sets the next one from the
         update's mean approx_kl, within [lr_min, lr_max].
+        accumulate: how many minibatches one optimiser step averages over (their gradients, by rows; the prediction loss is a
+        mean over each minibatch's labelled rows). The same step as from one larger minibatch, in the memory of one of 512.
     next_lr(lr, kl, cfg, fresh=False) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
         kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
         kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
@@ -140,8 +143,11 @@ class PPOConfig:
     target_kl: float | None = None
     lr_min: float | None = None
     lr_max: float | None = None
+    accumulate: int = 1
 
     def __post_init__(self):
+        if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
+            raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
             raise ValueError(f"lr must be a positive number, got {self.lr!r}")
         if not (isinstance(self.entropy_coef, (int, float)) and math.isfinite(self.entropy_coef)
@@ -342,6 +348,15 @@ class _Advised:
         return {**st, "la": la}
 
 
+def step_part(start: int, n: int, size: int, accumulate: int) -> tuple[bool, bool, float]:
+    """The minibatch of `size` rows from row `start` of a pass over n rows: (it begins an optimiser step, it ends one, its
+    share of that step's rows). Without accumulation: (True, True, 1)."""
+    step = accumulate * size
+    first = start - start % step
+    end, rows = min(start + size, n), min(step, n - first)
+    return start == first, end == first + rows, (end - start) / rows
+
+
 class PPOTrainer:
     """PPO with exactly PPO_PASSES passes per batch. No setting changes the number of passes."""
 
@@ -464,20 +479,25 @@ class PPOTrainer:
         acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
         first = torch.zeros(2, dtype=torch.float32, device=dev)  # correct, nlab in pass 1 (before training on them)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
-        minibatches = 0
+        minibatches = steps = 0
         for pass_no in range(PPO_PASSES):
             perm = torch.randperm(n, generator=self.gen)
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH].to(dev)
                 mb = batch.index(idx)
                 more = la.args(mb, t, idx) if la is not None else ()
-                self.opt.zero_grad(set_to_none=True)
+                begins, ends, share = step_part(start, n, MINIBATCH, self.cfg.accumulate)
+                if begins:
+                    self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
-                total.backward()
-                gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
+                (total if share == 1 else total * share).backward()
+                gnorm = torch.zeros((), device=dev)
+                if ends:
+                    gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
+                    self.opt.step()
+                    steps += 1
                 bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
-                self.opt.step()
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
@@ -504,7 +524,7 @@ class PPOTrainer:
         st = {
             "passes": PPO_PASSES,
             "minibatches": minibatches,
-            "optimizer_steps": minibatches,
+            "optimizer_steps": steps,
             "policy_loss": vals[0] / m,
             "value_loss": vals[1] / m,
             "pred_loss": vals[2] / m,
@@ -518,7 +538,7 @@ class PPOTrainer:
             "grad_share": grad_share,
             "approx_kl": vals[6] / m,
             "clip_frac": vals[7] / m,
-            "grad_norm": vals[8] / m,
+            "grad_norm": vals[8] / steps,
             "samples": n,
         }
         return st if la is None else la.report(st)

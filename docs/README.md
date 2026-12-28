@@ -12,6 +12,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
 | [realistic-teams.md](realistic-teams.md) | Making MD V2's training teams from public replays and usage statistics |
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
+| [step-trial.md](step-trial.md) | Testing smaller and cleaner training steps on a stopped run |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
 | [look-ahead-bot.md](look-ahead-bot.md) | V8 with look-ahead on Showdown: how to start it, and how its rating is judged |
 | [release/model-card.md](release/model-card.md) | The draft page for the released model |

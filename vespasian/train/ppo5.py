@@ -59,7 +59,7 @@ from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
-                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised)
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, step_part)
 
 
 def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -303,7 +303,7 @@ class FastPPOTrainer(PPOTrainer):
         first = torch.zeros(2, dtype=torch.float32, device=dev)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
         rows = []            # DEFER_STATS: one row per minibatch instead of the three sums
-        minibatches = 0
+        minibatches = steps = 0
         for pass_no in range(PPO_PASSES):
             perm = perms[pass_no]
             for start in range(0, n, MINIBATCH):
@@ -319,13 +319,18 @@ class FastPPOTrainer(PPOTrainer):
                     for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
                         mb[k] = v.to(dev)
                 more = la.args(mb, t, idx) if la is not None else ()
-                self.opt.zero_grad(set_to_none=True)
+                begins, ends, share = step_part(start, n, MINIBATCH, self.cfg.accumulate)
+                if begins:
+                    self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
                     total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
                                                    self.cfg.entropy_coef, *more)
-                total.backward()
-                gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
+                (total if share == 1 else total * share).backward()
+                gnorm = total.new_zeros(())
+                if ends:
+                    gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
+                    steps += 1
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
@@ -359,7 +364,7 @@ class FastPPOTrainer(PPOTrainer):
         st = {
             "passes": PPO_PASSES,
             "minibatches": minibatches,
-            "optimizer_steps": minibatches,
+            "optimizer_steps": steps,
             "policy_loss": vals[0] / m,
             "value_loss": vals[1] / m,
             "pred_loss": vals[2] / m,
@@ -372,7 +377,7 @@ class FastPPOTrainer(PPOTrainer):
             "grad_share": grad_share,
             "approx_kl": vals[6] / m,
             "clip_frac": vals[7] / m,
-            "grad_norm": vals[8] / m,
+            "grad_norm": vals[8] / steps,
             "samples": n,
         }
         return st if la is None else la.report(st)

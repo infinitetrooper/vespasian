@@ -73,8 +73,9 @@ def test_config_holds_only_the_trainer_knobs():
     from vespasian.train.ppo import PPOConfig
 
     # lr_schedule..lr_max: the adaptive learning rate (user decision 2026-12-22); the default is the fixed rate
+    # accumulate: minibatches per optimiser step (for the step trial, 2026-12-28); the default is the step as it was
     assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda",
-                                                             "lr_schedule", "target_kl", "lr_min", "lr_max"}
+                                                             "lr_schedule", "target_kl", "lr_min", "lr_max", "accumulate"}
     c = PPOConfig()
     assert (c.lr, c.entropy_coef, c.batch_size, c.gae_lambda) == (3e-4, 0.01, 8192, 0.95)
     assert (c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == ("fixed", None, None, None)
