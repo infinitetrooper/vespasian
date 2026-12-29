@@ -38,7 +38,6 @@ def test_what_each_copy_changes_of_v2s_settings():
     def changed(arm):
         a, b = dataclasses.asdict(ppo), dataclasses.asdict(S.arm_ppo(ppo, arm))
         return {k: b[k] for k in a if a[k] != b[k]}
-    assert changed("A") == {}
     assert changed("B") == {"target_kl": 0.005, "entropy_coef": 0.003}
     assert changed("C") == {"batch_size": 16384, "accumulate": 2}
     assert S.DECISIONS % 16384 == 0
@@ -84,28 +83,29 @@ def test_the_whole_trial_goes_on_after_a_kill_and_leaves_the_run_alone(stopped, 
     with open(log, "w") as fh:
         p = subprocess.Popen(args, cwd=ROOT, stdout=fh, stderr=fh, start_new_session=True)
         until = time.monotonic() + 600
-        while not (out / "B" / "trainer" / "metrics.jsonl").is_file() and p.poll() is None and time.monotonic() < until:
+        while not (out / "C" / "trainer" / "metrics.jsonl").is_file() and p.poll() is None and time.monotonic() < until:
             time.sleep(0.05)
         assert p.poll() is None, log.read_text()
-        os.killpg(p.pid, signal.SIGKILL)                                   # A is done, B is under way
+        os.killpg(p.pid, signal.SIGKILL)                                   # B is done, C is under way
         p.wait()
-    ring = json.loads((out / "B" / "trainer" / "ring.json").read_text())["name"]
-    first = (out / "A" / "final.pt").stat().st_mtime_ns
+    ring = json.loads((out / "C" / "trainer" / "ring.json").read_text())["name"]
+    first = (out / "B" / "final.pt").stat().st_mtime_ns
     done = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=600)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (out / "A" / "final.pt").stat().st_mtime_ns == first and tree(stopped) == before
+    assert (out / "B" / "final.pt").stat().st_mtime_ns == first and tree(stopped) == before
 
     with pytest.raises(FileNotFoundError):                                 # the killed copy's memory was given back
         shared_memory.SharedMemory(name=ring, track=False)
 
     got = json.loads((out / "summary.json").read_text())
-    assert {a: r["updates"] for a, r in got["arms"].items()} == {"A": 4, "B": 4, "C": 2}
-    assert {k: m["games"] for k, m in got["matches"].items()} == dict.fromkeys(
-        ("B-vs-A", "C-vs-A", "A-vs-start", "B-vs-start", "C-vs-start"), 4)
-    assert "verdict" in got["matches"]["B-vs-A"] and "verdict" not in got["matches"]["B-vs-start"]
+    assert {a: r["updates"] for a, r in got["arms"].items()} == {"B": 4, "C": 2}
+    assert {k: m["games"] for k, m in got["matches"].items()} == {"B-vs-A": 4, "C-vs-A": 4}
+    assert all("verdict" in m for m in got["matches"].values())
     assert "| C: more games per step | 2 |" in (out / "table.txt").read_text()
     start = torch.load(out / "start.pt", weights_only=True)
-    for a, batch in (("A", BATCH), ("B", BATCH), ("C", 2 * BATCH)):
+    judged = torch.load(out / "A.pt", weights_only=True)["weights"]
+    assert all(torch.equal(judged[k], v) for k, v in start["weights"].items())   # A is the save, untouched
+    for a, batch in (("B", BATCH), ("C", 2 * BATCH)):
         rows = [json.loads(x) for x in (out / a / "trainer" / "metrics.jsonl").read_text().splitlines()]
         assert [r["samples"] for r in rows] == [batch] * got["arms"][a]["updates"]
         assert rows[0]["lr"] == start["state"]["lr"]                       # the save's rate, not the first one of a new run
@@ -121,8 +121,7 @@ def test_a_copy_goes_on_from_its_save_and_keeps_no_later_update(stopped, tmp_pat
     """Stopped after its second save: the rows after it are dropped and the updates made again."""
     out = tmp_path / "trial"
     monkeypatch.setattr(S, "SAVE_EVERY_S", 0.0)
-    monkeypatch.setattr(S, "MATCHES", ())
-    monkeypatch.setattr(S, "ARMS", {"A": "today's settings"})
+    monkeypatch.setattr(S, "ARMS", {"B": "smaller steps"})
     args = [str(stopped), "--out", str(out), "--decisions", str(4 * BATCH), "--pairs", "1"]
     real, calls = S.refuse_live, []
     monkeypatch.setattr(S, "WATCH_EVERY_S", -1.0)
@@ -134,8 +133,8 @@ def test_a_copy_goes_on_from_its_save_and_keeps_no_later_update(stopped, tmp_pat
         real()
     monkeypatch.setattr(S, "refuse_live", stop_at_the_third)
     assert S.main(args) == 2
-    at, log = torch.load(out / "A" / "save.pt", weights_only=True), out / "A" / "trainer" / "metrics.jsonl"
+    at, log = torch.load(out / "B" / "save.pt", weights_only=True), out / "B" / "trainer" / "metrics.jsonl"
     assert (at["done"], at["rows"]) == (2, 2) and len(log.read_text().splitlines()) == 3
     monkeypatch.setattr(S, "refuse_live", real)
     assert S.main(args) == 0
-    assert len(log.read_text().splitlines()) == 4 and torch.load(out / "A" / "save.pt", weights_only=True)["done"] == 4
+    assert len(log.read_text().splitlines()) == 4 and torch.load(out / "B" / "save.pt", weights_only=True)["done"] == 4

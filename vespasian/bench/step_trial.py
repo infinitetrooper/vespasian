@@ -1,25 +1,26 @@
-"""Are smaller or cleaner training steps better, late in a run? Three copies of a stopped run train on from its newest save,
-one after the other, and then play each other. The owner's page is docs/step-trial.md.
+"""Are smaller or cleaner training steps better, late in a run? Two copies of a stopped run train on from its newest
+save, one after the other, and then play that save. The owner's page is docs/step-trial.md.
 
     python -m vespasian.bench.step_trial RUN_DIR [--decisions N] [--pairs N] [--out DIR] [--dry-run]
 
-    A   the run's own settings
+    A   the save itself, not trained further: a run that stopped after 20 misses in a row has shown what its own settings
+        still give it, which is next to nothing in the time a copy gets
     B   smaller steps: target_kl 0.005 and an entropy bonus of 0.003 (MD V2: 0.015 and 0.01). The adaptive rule stays
     C   more games per step: twice the decisions per update, and twice as many averaged in every optimiser step, so an update
         still has as many steps. With only the first, each step would be as noisy as before
 
-Every copy starts with the save's weights, optimiser state, learning rate, shuffle state, opponents and game number, so all
-three are asked to play the same games. Each learns from the same number of decisions (N, about 3 hours on the Mac), so C makes half as many
-updates and a Mac that slows down costs time, not learning.
+Both copies start with the save's weights, optimiser state, learning rate, shuffle state, opponents and game number, so both
+are asked to play the same games. Each learns from the same number of decisions (N, about 1.5 hours on the Mac), so C makes
+half as many updates and a Mac that slows down costs time, not learning.
 
-Then 2 x `pairs` games each, on the run's held-out teams and its mix of sheets: B and C against A, which decides, and A, B and
-C against the save they started from, for the record. The verdict was fixed before any result:
+Then B and C play 2 x `pairs` games each against A, on the run's held-out teams and its mix of sheets. The verdict was fixed
+before any result:
     BETTER   at least 53% against A, and the 95% interval above 50%
     WORSE    the interval below 50%
     SAME     anything else
 The intervals cover the luck of the games, not that of a training run: each copy trains once.
 
-RUN_DIR is only read. DIR (default .cache/step-trial) gets everything: plan.json, start.pt, past/, a folder per copy, table.txt
+RUN_DIR is only read. DIR (default .cache/step-trial) gets everything: plan.json, start.pt, A.pt, past/, a folder per copy, table.txt
 and summary.json. The same command goes on where a stopped trial ended (a copy from its last save, at most 20 minutes back).
 It refuses to start, and stops, while a training run is going on this computer. The Showdown bot may play.
 Exit codes: 0 done, 1 stopped, 2 refused.
@@ -37,9 +38,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / ".cache" / "step-trial"
-ARMS = {"A": "today's settings", "B": "smaller steps", "C": "more games per step"}
-MATCHES = (("B", "A"), ("C", "A"), ("A", "start"), ("B", "start"), ("C", "start"))
-DECISIONS, PAIRS = 432 * 8192, 1000
+ARMS = {"B": "smaller steps", "C": "more games per step"}
+DECISIONS, PAIRS = 216 * 8192, 1000
 SAVE_EVERY_S, WATCH_EVERY_S = 1200.0, 60.0
 MORE = 0.53
 SCHEDULE = 900                          # "final" schedules a run does not use (its round robin has 100 and up)
@@ -59,9 +59,7 @@ def arm_ppo(ppo, arm: str):
     """The run's PPOConfig with what the copy changes, and nothing else."""
     if arm == "B":
         return dataclasses.replace(ppo, target_kl=0.005, entropy_coef=0.003)
-    if arm == "C":
-        return dataclasses.replace(ppo, batch_size=2 * ppo.batch_size, accumulate=2 * ppo.accumulate)
-    return ppo
+    return dataclasses.replace(ppo, batch_size=2 * ppo.batch_size, accumulate=2 * ppo.accumulate)
 
 
 def refuse_live() -> None:
@@ -116,12 +114,12 @@ def prepare(run_dir: Path, out: Path) -> None:
 
 def show_plan(plan: dict) -> None:
     n = plan["decisions"]
-    say(f"three copies, {n:,} decisions each (about {n / DECISIONS_PER_S / 3600:.1f} hours at {DECISIONS_PER_S} a second)")
+    say(f"two copies, {n:,} decisions each (about {n / DECISIONS_PER_S / 3600:.1f} hours at {DECISIONS_PER_S} a second)")
     for a, p in plan["arms"].items():
         say(f"  {a}  {ARMS[a]:<20} {n // p['batch_size']:>4} updates of {p['batch_size']:,}, {512 * p['accumulate']:,} a step, "
             f"KL target {p['target_kl']}, entropy bonus {p['entropy_coef']}")
-    say(f"then {len(MATCHES)} matches of {2 * plan['pairs']:,} games")
-    hours = (3 * n / DECISIONS_PER_S + len(MATCHES) * 2 * plan["pairs"] * GAME_S) / 3600
+    say(f"then each plays {2 * plan['pairs']:,} games against A, the save itself")
+    hours = len(ARMS) * (n / DECISIONS_PER_S + 2 * plan["pairs"] * GAME_S) / 3600
     say(f"about {hours:.1f} hours in all, a guess")
 
 
@@ -203,20 +201,20 @@ def verdict(rate: float, ci) -> str:
     return "WORSE" if ci[1] < 0.5 else "BETTER" if rate >= MORE and ci[0] > 0.5 else "SAME"
 
 
-def play_match(out: Path, plan: dict, a: str, b: str) -> dict:
+def play_match(out: Path, plan: dict, arm: str) -> dict:
     from vespasian.eval.stats import summarize
     from vespasian.league import mix_rules, play, schedule, versions
     from vespasian.ops import run
 
     cfg, opts = options_of(out)
-    models = [versions.load_version(out / "start-version.pt" if x == "start" else out / x / "final.pt")[0] for x in (a, b)]
-    games = schedule.schedule(cfg["run_seed"], "final", SCHEDULE + (b == "start"), pairs=plan["pairs"])
+    models = [versions.load_version(p)[0] for p in (out / arm / "final.pt", out / "A.pt")]
+    games = schedule.schedule(cfg["run_seed"], "final", SCHEDULE, pairs=plan["pairs"])
     more = run.evaluation_options(cfg)
     if more:
         more["inputs"] = dict.fromkeys("AB", more["inputs"]["A"])
     r = play.play_games(*models, games, max_in_flight=opts["max_in_flight"], pool=opts["pool"], log_dir=out / "workers",
                         progress=lambda *_: refuse_live(), **more)
-    s = {**summarize(r["scores"]), "a": a, "b": b, "seconds": r["seconds"]}
+    s = {**summarize(r["scores"]), "a": arm, "b": "A", "seconds": r["seconds"]}
     if more:
         s["slices"] = mix_rules.slices([{**g, "pair": x["pair"]} for x, g in zip(games, r["games"])], r["scores"])
     return s
@@ -234,10 +232,9 @@ def results(out: Path, plan: dict) -> dict:
         got["arms"][a] = {"what": ARMS[a], "updates": at["done"], "skipped": sum(bool(r["skipped"]) for r in rows),
                           "hours": at["seconds"] / 3600, "decisions_per_s": plan["decisions"] / at["seconds"],
                           "lr_next": rows[-1]["lr_next"], **mean}
-    for a, b in MATCHES:
-        if (f := out / f"{a}-vs-{b}.json").is_file():
+        if (f := out / f"{a}-vs-A.json").is_file():
             m = json.loads(f.read_text())
-            got["matches"][f"{a}-vs-{b}"] = {**m, **({"verdict": verdict(m["rate"], m["ci"])} if b == "A" else {})}
+            got["matches"][f"{a}-vs-A"] = {**m, "verdict": verdict(m["rate"], m["ci"])}
     return got
 
 
@@ -249,12 +246,12 @@ def table(got: dict) -> str:
     def num(v, form):
         return "-" if v is None else format(v, form)
 
-    lines = ["| Copy | Updates | Hours | Decisions/s | Learning rate | KL | Entropy | Value loss | Foe guess | vs the save | vs A | Verdict |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Copy | Updates | Hours | Decisions/s | Learning rate | KL | Entropy | Value loss | Foe guess | vs A, the save | Verdict |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for a, r in got["arms"].items():
         cells = [f"{a}: {r['what']}", r["updates"], f"{r['hours']:.2f}", f"{r['decisions_per_s']:.0f}", f"{r['lr_next']:.2e}",
                  num(r.get("approx_kl"), ".4f"), num(r.get("entropy"), ".3f"), num(r.get("value_loss"), ".4f"),
-                 num(r.get("pred_acc"), ".1%"), score(f"{a}-vs-start"), score(f"{a}-vs-A"),
+                 num(r.get("pred_acc"), ".1%"), score(f"{a}-vs-A"),
                  got["matches"].get(f"{a}-vs-A", {}).get("verdict", "-")]
         lines.append("| " + " | ".join(map(str, cells)) + " |")
     lines += ["", "KL to foe guess: means over the last tenth of the updates. Scores: 95% interval in brackets, for the luck of the",
@@ -284,7 +281,7 @@ def go(a) -> int:
         plan = make_plan(out, a.decisions, a.pairs)
         prepare(run_dir, out)
         start = _load(out / "start.pt")
-        _version(out / "start-version.pt", options_of(out)[1]["model_config"], start["weights"], start["state"]["updates"])
+        _version(out / "A.pt", options_of(out)[1]["model_config"], start["weights"], start["state"]["updates"])
         atomic_json(out / "plan.json", {**plan, "run": str(run_dir)})
     plan = json.loads((out / "plan.json").read_text())
     if plan != {**make_plan(out, a.decisions, a.pairs), "run": str(run_dir)}:
@@ -293,10 +290,11 @@ def go(a) -> int:
     for arm in ARMS:
         if not (out / arm / "final.pt").is_file():
             train(out, plan, arm)
-    for x, y in MATCHES:
-        if not (f := out / f"{x}-vs-{y}.json").is_file():
-            say(f"\n== {x} against {y}")
-            atomic_json(f, play_match(out, plan, x, y))
+        if not (f := out / f"{arm}-vs-A.json").is_file():    # (B's answer is there before C trains)
+            say(f"\n== {arm} against A")
+            atomic_json(f, play_match(out, plan, arm))
+            m = results(out, plan)["matches"][f"{arm}-vs-A"]
+            say(f"{arm}: {100 * m['rate']:.1f}% against A, {m['verdict']}")
     got = results(out, plan)
     atomic_json(out / "summary.json", got)
     (out / "table.txt").write_text(table(got) + "\n")
