@@ -1,16 +1,19 @@
-"""The bot on Showdown: everything `python showdown-live start` does after its arguments are read (cli.py).
+"""The bot on Showdown and on vgc.bot: everything `python showdown-live start` does after its arguments are read (cli.py).
 
 One Python process holds the model (on the CPU) and answers the Node client (src/main.js) on 127.0.0.1. The client is
-one connection: when the connection is lost it ends, and a new one is started here after a pause. A newer version of the
+one connection: when the connection is lost it ends, and a new one is started here after a pause. On both sites at once the
+two connections share one Node process (ClientHost) and one copy of the model; each comes and goes by itself. A newer version of the
 model (models.py Follow) is taken between games: the client ends, and the next one plays with the new version.
 
     addresses(server, login_server, env) -> (server, login_server)      the real ones when neither is given; the two
         test addresses go together and must be on this computer; with SHOWDOWN_LIVE_LOOPBACK_ONLY=1 nothing else is
+    vgc_address(vgc_server, server, env) -> address | None      vgc.bot's, by the same rules; None beside a Showdown test server
     check_team(path)                           Refused unless the pinned validator finds the team legal in both formats
     load_model(model, model_file, league, seed, name) -> (model, label, hash)      Refused with the store's own words
     LiveConfig(server, login_server, account, chat_win_chance=False)         bot_args(config) -> the client's arguments
     start_client(args, password, log) -> the client's process: the password goes in on its standard input, and nowhere
         else (not an argument, not the environment, not a file, not a line of output)
+    ClientHost(log).start(args, password) -> a HostedClient, which is used like start_client's process
     login_only(config, *, password, timeout) -> {"logged_in", "name"[, "error"]}          one login, then the end
     rated_format(fmt, sheets) -> "bo1" or "bo3"; Refused when that format cannot have those team sheets
     server_facts(ws_url) / local_facts() / guard(facts, expected)            the version and rules guard (8.12)
@@ -19,7 +22,7 @@ model (models.py Follow) is taken between games: the client ends, and the next o
     Stop() counts the stop signals; a closed terminal (SIGHUP) counts as a first one, never as a second
     say(event) -> the line for one event of the client, or None
     keep_connected(attempt, stop) -> exit code            the pauses between connections
-    run(config, ...) -> exit code: 0 stopped or done, 1 an error, 2 the login was refused, 3 the version guard
+    run(config, ..., vgc=None, vgc_token=None) -> exit code (the first that is not 0): 0 stopped or done, 1 an error, 2 the login was refused, 3 the version guard
 
 While VESPASIAN_CALC_VERIFY is set (development only; vespasian/calc/mode.py) addresses(), run() and login_only() refuse
 every server that is not on this computer: a bot people play uses the approved calculator only.
@@ -28,6 +31,7 @@ Nothing in any test connects to the real Showdown server: they run with SHOWDOWN
 """
 from __future__ import annotations
 
+import copy
 import html
 import json
 import os
@@ -43,6 +47,7 @@ from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
 from showdown_live import Refused
+from showdown_live.results import VGC_NAMES
 from showdown_live.wsclient import WsClient, WsError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +59,10 @@ HOST = "127.0.0.1"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 DEFAULT_SERVER = "wss://sim3.psim.us/showdown/websocket"
 DEFAULT_LOGIN_SERVER = "https://play.pokemonshowdown.com/action.php"
+VGC_SERVER = "wss://vgc.bot/showdown/websocket"
+VGC_ACCOUNT = "https://vgc.bot/account"
+VGC_GAMES = "games-vgc"                                # beside games/
+SITES = {"showdown": "Showdown", "vgc": "vgc.bot"}
 FORMAT_IDS = ("gen9championsvgc2026regmd", "gen9championsvgc2026regmdbo3")
 FORMATS = dict(zip(("bo1", "bo3"), FORMAT_IDS))
 
@@ -157,6 +166,19 @@ def addresses(server, login_server, env) -> tuple[str, str]:
     return server, login_server
 
 
+def vgc_address(vgc_server, server, env) -> str | None:
+    if vgc_server is not None:
+        if not _is_local(vgc_server):
+            raise Refused(f"{vgc_server!r} is not on this computer; --vgc-server is for tests only")
+        return vgc_server
+    if server is not None:
+        return None
+    if env.get("SHOWDOWN_LIVE_LOOPBACK_ONLY") == "1":
+        raise Refused("this is a test run (SHOWDOWN_LIVE_LOOPBACK_ONLY=1): it may only connect to this computer")
+    _refuse_unapproved(VGC_SERVER)
+    return VGC_SERVER
+
+
 def check_team(path) -> None:
     path = Path(path)
     if not path.is_file():
@@ -239,14 +261,15 @@ class Lock:
 # ------------------------------------------------------------------------------------------------- the client
 class LiveConfig(NamedTuple):
     server: str
-    login_server: str
+    login_server: str | None                           # None: vgc.bot, where the token is the login
     account: str
     chat_win_chance: bool = False
 
 
 def bot_args(config: LiveConfig) -> list[str]:
     """The client's arguments for this config. The password is never one of them."""
-    args = ["--url", config.server, "--name", config.account, "--login-server", config.login_server, "--password-stdin"]
+    args = ["--url", config.server, "--name", config.account, "--password-stdin"]
+    args += ["--vgc"] if config.login_server is None else ["--login-server", config.login_server]
     if not config.chat_win_chance:
         args.append("--no-chat")
     return args
@@ -282,6 +305,80 @@ def start_client(args: list[str], password: str, log) -> subprocess.Popen:
     except BrokenPipeError:          # it ended first; its exit code says why
         pass
     return proc
+
+
+class HostedClient:
+    """One client inside a ClientHost: what _Session needs of a process."""
+
+    def __init__(self, tell, number: int):
+        self.tell, self.id, self.lines, self.code = tell, number, queue.Queue(), None
+        self.stdout = iter(self.lines.get, None)
+
+    def end(self, code: int) -> None:
+        if self.code is None:
+            self.code = code
+            self.lines.put(None)
+
+    def wait(self) -> int:                              # called once the lines are over
+        return self.code
+
+    def send_signal(self, sig) -> None:
+        self.tell({"id": self.id, "signal": signal.Signals(sig).name})
+
+    def close(self) -> None:
+        if self.code is None:
+            self.tell({"id": self.id, "drop": True})
+            self.end(LOST)
+
+
+class ClientHost:
+    """The Node process that several clients share. When it ends by itself, each of them has lost its connection; the next
+    start() makes a new one."""
+
+    def __init__(self, log):
+        self.log, self.lock, self.proc, self.clients, self.count = log, threading.Lock(), None, {}, 0
+
+    def start(self, args: list[str], password: str, log=None) -> HostedClient:
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self.proc = subprocess.Popen([NODE, str(MAIN_JS), "--host", "--parent", str(os.getpid())], cwd=ROOT, text=True,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, start_new_session=True)
+                self.clients = {}
+                threading.Thread(target=self._read, args=(self.proc, self.clients), daemon=True).start()
+            self.count += 1
+            proc = self.proc
+            client = self.clients[self.count] = HostedClient(lambda order: self._tell(proc, order), self.count)
+        client.tell({"id": client.id, "start": args, "password": password})
+        if proc.poll() is not None:                     # its reader may have ended before this client was there
+            client.end(LOST)
+        return client
+
+    def _tell(self, proc, order: dict) -> None:
+        with self.lock:
+            try:
+                proc.stdin.write(json.dumps(order) + "\n")
+                proc.stdin.flush()
+            except (OSError, ValueError):               # it is gone: _read ends its clients
+                pass
+
+    def _read(self, proc, clients: dict) -> None:
+        for line in proc.stdout:
+            try:
+                e = json.loads(line)
+                client = clients[e.pop("id")]
+            except (ValueError, KeyError, AttributeError):
+                continue
+            if "exit" in e:
+                client.end(e["exit"])
+            elif client.code is None:
+                client.lines.put(json.dumps(e, ensure_ascii=False) + "\n")
+        proc.wait()
+        for client in list(clients.values()):
+            client.end(LOST)
+
+    def close(self) -> None:
+        if self.proc is not None:
+            terminate(self.proc)
 
 
 def login_only(config: LiveConfig, *, password: str, timeout: float = 60.0) -> dict:
@@ -381,6 +478,11 @@ def say(e: dict) -> str | None:
         return f"online as {e['name']}"
     if kind == "mode":
         return None if e["rated"] else f"rated games: off ({e['reason']}); challenges only"
+    if kind == "vgc":
+        if "problem" in e:
+            return f"vgc.bot says: {e['problem']}"
+        return (f"paused: no new battle starts until you press Resume on {VGC_ACCOUNT}" if e["paused"] else
+                "resumed: vgc.bot starts battles again")
     if kind == "searching":
         return "searching for a rated game"
     if kind == "challenge":
@@ -390,7 +492,7 @@ def say(e: dict) -> str | None:
         return f"{e['room']}: {e['kind']} game against {e['opponent']}" + (" (taken up again)" if e["resumed"] else "")
     if kind == "unit":
         line = f"{e['room']}: {'no winner' if e['won'] is None else 'won' if e['won'] else 'lost'}"
-        line += (f" ({e['ended']})" if e["ended"] != "win" else "") + f", {e['sheets']} sheets"
+        line += (f" ({e['ended']})" if e["ended"] != "win" else "") + f", {VGC_NAMES.get(e.get('format')) if e['kind'] == 'vgc.bot' else e['sheets'] + ' sheets'}"
         if e["kind"] == "rated":
             line += (", no rating seen" if e["rating_after"] is None
                      else f", rating {e['rating_before']} -> {e['rating_after']}")
@@ -461,7 +563,9 @@ def _events(proc, log, redact=str) -> queue.Queue:
 class _Session:
     """The connections of one `start`: the guard, then one client process, each time."""
 
-    def __init__(self, config, password, args, expected, max_games, stop, logfile, log, brain=None, follow=None, look_ahead=None):
+    def __init__(self, config, password, args, expected, max_games, stop, logfile, log, brain=None, follow=None, look_ahead=None,
+                 start=None):
+        self.start = start                             # a ClientHost's; None: a process of its own
         self.config, self.password, self.args, self.expected = config, password, args, expected
         self.left, self.stop, self.logfile, self.log = max_games, stop, logfile, log
         self.redact = redactor(password)
@@ -486,17 +590,20 @@ class _Session:
         if code is not None:
             return code, 0.0
         args = [*self.args, *(["--max-games", str(self.left)] if self.left is not None else [])]
-        proc = start_client(args, self.password, self.logfile)
+        proc = (self.start or start_client)(args, self.password, self.logfile)
         try:
             code, up = self._follow(proc)
         finally:
-            terminate(proc)
+            proc.close() if isinstance(proc, HostedClient) else terminate(proc)
         if code == LOST and self.left == 0:          # the last game ended just before the connection did
             return 0, up
         return code, up
 
     def _guard(self) -> int | None:
-        """None: the server is the one the bot was built for. Asked in a thread, so that a stop need not wait."""
+        """None: the server is the one the bot was built for, or nothing is expected of it (vgc.bot does not answer such
+        questions). Asked in a thread, so that a stop need not wait."""
+        if self.expected is None:
+            return None
         got: list = []
 
         def ask():
@@ -526,7 +633,7 @@ class _Session:
         """One client from its start to its end, with the stop signals handed on: the first lets an open game finish,
         the second ends at once."""
         events, t0 = _events(proc, self.logfile, self.redact), time.monotonic()
-        online, sent, leave_by, error, playing, unanswered = None, 0, None, None, False, False
+        online, sent, leave_by, error, playing, unanswered = None, 0, None, None, set(), False
         look_at, switching = None, False
         while True:
             now = time.monotonic()
@@ -561,9 +668,10 @@ class _Session:
                 online = time.monotonic()
                 look_at = online + NEWER_EVERY_S
             elif e.get("event") == "battle":
-                playing = True
+                playing.add(e["room"])
             elif e.get("event") == "unit":
-                playing, look_at = False, 0.0
+                playing = playing - {e["room"]} if e["kind"] == "vgc.bot" else set()       # there, several may be open
+                look_at = 0.0
                 if e["ended"] not in UNFINISHED and self.left is not None:
                     self.left -= 1
             elif e.get("event") == "end":
@@ -575,7 +683,7 @@ class _Session:
         if error and not (code == LOST and online is not None):      # a lost connection is said by keep_connected
             self.log(self.redact(error))
         if code not in (0, 1, LOGIN_REFUSED, LOST):
-            self.log(f"the Showdown client ended by itself (code {code}); see {self.logfile.name}")
+            self.log(f"the game client ended by itself (code {code}); see {self.logfile.name}")
             code = 1
         up = time.monotonic() - online if online is not None else 0.0
         return code, min(up, GOOD_S - 1) if unanswered else up      # a server that ignores the search: longer pauses too
@@ -591,52 +699,94 @@ def rated_format(fmt: str | None, sheets: str | None) -> str:
     return want or fmt or "bo1"
 
 
-def run(config: LiveConfig, *, password: str, model, label: str, sha: str, home, team, fmt: str = "bo1",
+def _each(sessions: dict, stop, steps, logs: dict) -> int:
+    """Every session in its own thread, until all are over. One that ends leaves the others playing."""
+    codes = {}
+
+    def one(site):
+        try:
+            codes[site] = keep_connected(sessions[site].attempt, stop, steps=steps, log=logs[site])
+        except Exception as e:
+            logs[site](f"ended by an error: {type(e).__name__}: {e}")
+            codes[site] = 1
+        if codes[site] and not stop.count and len(codes) < len(sessions):
+            logs[site]("no more games here. The other site goes on.")
+
+    threads = [threading.Thread(target=one, args=(site,), daemon=True) for site in sessions]
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads):
+        time.sleep(0.2)                                 # the main thread takes the signals
+    return next((codes[site] for site in sessions if codes[site]), 0)
+
+
+def run(config: LiveConfig | None, *, password: str | None, model, label: str, sha: str, home, team, fmt: str = "bo1",
         rated: bool = True, max_games=None, stop_grace_s=None, calc_mode="production", mode="trimmed", seed=0,
-        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print, follow=None, sheets=None) -> int:
+        steps=BACKOFF_S, quiet_s=None, look_ahead=None, log=print, follow=None, sheets=None, vgc: LiveConfig | None = None,
+        vgc_token: str | None = None) -> int:
     label, sha = named(label, sha, look_ahead)
     from showdown_live import brain as brain_mod
 
-    _refuse_unapproved(config.server, config.login_server)
-    expected = local_facts()
-    games = Path(home) / "games"
-    games.mkdir(parents=True, exist_ok=True)
-    lock = Lock(games / "session.lock")
+    sites = {k: (c, secret) for k, c, secret in (("showdown", config, password), ("vgc", vgc, vgc_token)) if c}
+    _refuse_unapproved(*(a for c, _ in sites.values() for a in (c.server, c.login_server) if a))
+    expected = local_facts() if config else None
+    games = {"showdown": Path(home) / "games", "vgc": Path(home) / VGC_GAMES}
+    for site in ("showdown", *sites):                   # games/ also holds the lock
+        games[site].mkdir(parents=True, exist_ok=True)
+    lock = Lock(games["showdown"] / "session.lock")
     stop = Stop()
     handlers = {signal.SIGINT: stop, signal.SIGTERM: stop}
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:           # under nohup a closed terminal means nothing
         handlers[signal.SIGHUP] = stop.hangup
     before = {s: signal.signal(s, h) for s, h in handlers.items()}
+    end = []                                            # what to close, the last one first
     try:
-        player = brain_mod.Brain(model, mode=mode, games_dir=games, chat=config.chat_win_chance, seed=seed,
-                                 look_ahead=look_ahead)
-        brain = brain_mod.serve(player, HOST, 0)
-        try:
-            args = [*bot_args(config), "--games-dir", str(games), "--brain-port", str(brain.port), "--calc-mode",
-                    calc_mode, "--parent", str(os.getpid()), "--team", str(team), "--ladder", FORMATS[fmt],
-                    "--model-label", label, "--model-sha", sha]
-            if sheets:
-                args += ["--sheets", sheets]
-            if not rated:
-                args.append("--challenges-only")
+        both = len(sites) > 1
+        host = None
+        one_at_a_time, sessions, logs = threading.Lock(), {}, {}
+        for site, (c, secret) in sites.items():
+            say_here = logs[site] = (lambda text, name=SITES[site]: log(f"{name}: {text}")) if both else log
+            player = brain_mod.Brain(model, mode=mode, games_dir=games[site], chat=c.chat_win_chance, seed=seed,
+                                     look_ahead=look_ahead, lock=one_at_a_time)
+            brain = brain_mod.serve(player, HOST, 0)
+            end.append(brain.close)
+            logfile = open(games[site] / "bot.log", "a")
+            end.append(logfile.close)
+            args = [*bot_args(c), "--games-dir", str(games[site]), "--brain-port", str(brain.port), "--calc-mode", calc_mode,
+                    "--parent", str(os.getpid()), "--team", str(team), "--model-label", label, "--model-sha", sha]
             if stop_grace_s is not None:
                 args += ["--stop-grace-s", str(stop_grace_s)]
             if quiet_s is not None:
                 args += ["--quiet-ms", str(round(1000 * quiet_s))]
-            what = f"rated {fmt} + challenges" if rated else "challenges only"
-            if sheets:
-                what += f" ({fmt}), {sheets} team sheets only"
-            log(f"{config.account}: model {label} ({sha}), team {team}, {what}, one game at a time.")
-            if look_ahead:
-                log("looking ahead: " + ", ".join(f"{k}={v}" for k, v in look_ahead.items()))
-            if follow:
-                log("It goes on with a newer version by itself when one is promoted, between games.")
-            with open(games / "bot.log", "a") as logfile:
-                s = _Session(config, password, args, expected, max_games, stop, logfile, log, player, follow, look_ahead)
-                return keep_connected(s.attempt, stop, steps=steps, log=log)
-        finally:
-            brain.close()
+            what = f"the ladders its page on {SITES['vgc']} lists"
+            if site == "showdown":
+                args += ["--ladder", FORMATS[fmt], *(["--sheets", sheets] if sheets else []),
+                         *([] if rated else ["--challenges-only"])]
+                what = f"rated {fmt} + challenges" if rated else "challenges only"
+                if sheets:
+                    what += f" ({fmt}), {sheets} team sheets only"
+                what += ", one game at a time"
+            say_here(f"{c.account}: model {label} ({sha}), team {team}, {what}.")
+            if both and host is None:
+                host = ClientHost(logfile)
+                end.append(host.close)
+            # each site changes to a newer version between its own games
+            mine = copy.copy(follow)
+            if mine:
+                mine.log = say_here
+            sessions[site] = _Session(c, secret, args, expected if site == "showdown" else None, max_games, stop, logfile,
+                                      say_here, player, mine, look_ahead, host and host.start)
+        if look_ahead:
+            log("looking ahead: " + ", ".join(f"{k}={v}" for k, v in look_ahead.items()))
+        if follow:
+            log("It goes on with a newer version by itself when one is promoted, between games.")
+        if not both:
+            (site,) = sessions
+            return keep_connected(sessions[site].attempt, stop, steps=steps, log=log)
+        return _each(sessions, stop, steps, logs)
     finally:
+        for close in reversed(end):
+            close()
         lock.release()
         for s, h in before.items():
             signal.signal(s, h)

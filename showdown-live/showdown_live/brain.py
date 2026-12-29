@@ -1,7 +1,7 @@
 """The bot's brain: the model, one forward pass per decision, and the move choice (docs/verification/phase-8.md,
 Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
 
-    Brain(model, *, mode="trimmed", games_dir, chat=True, seed=0, look_ahead=None)
+    Brain(model, *, mode="trimmed", games_dir, chat=True, seed=0, look_ahead=None, lock=None)
         look_ahead: look_ahead.settings(...), or None: every decision is the one forward pass described here, and the
         module look_ahead.py, which describes the rest, is not even loaded
         .decide(head, block) -> reply
@@ -25,6 +25,7 @@ Part C and reading 10; checks 8.4b, 8.5a, 8.6, 8.8b).
                    or None; the bot client asks for it and loads that model's odds. A closed-sheet game is on inputs
                    the model never trained on ("off_training" in odds.jsonl) unless its profile plays closed sheets
         .use(model)   plays with another model, and its profile, from now on (run.py: only between games)
+        lock: shared by the brains of one process, so that one forward pass runs at a time
         .counter (the PassCounter), .played ([{"key", "n", "action", "mode"}], for one_pass_report), .model
     serve(brain, host="127.0.0.1", port=0) -> BrainServer (.host, .port, .close())
         answers each VESB frame (bridge protocol) with a VESP reply, over TCP on the loopback address only (any other
@@ -70,8 +71,8 @@ class BrainError(RuntimeError):
 
 class Brain:
     def __init__(self, model, *, mode: str = "trimmed", games_dir, chat: bool = True, seed: int = 0,
-                 look_ahead: dict | None = None):
-        self.lock = threading.Lock()
+                 look_ahead: dict | None = None, lock=None):
+        self.lock = lock or threading.Lock()
         if mode not in PLAY_MODES:
             raise ValueError(f"unknown play mode {mode!r} (expected one of {PLAY_MODES})")
         assert mode in MODES

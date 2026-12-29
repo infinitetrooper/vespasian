@@ -4,7 +4,8 @@
     read_models(file) -> {name: folder}                  Refused when the file cannot be used
     pick(words, models) -> (name, "latest" | n)          the words after `start`: "MD-V1 latest", "mdv1 v7", "MD-V1-V7", "V7", "MD-V2 I8", none
                                                          (a run's models are its iterations, I8; V1's run says V8)
-    Follow(league, name, log)                            the latest promoted version of a run, also while it trains
+    Follow(league, name, log)                            the latest promoted version of a run, also while it trains. A copy of one
+                                                         (copy.copy) follows by itself, and holds the same model
         .first() -> (model, label, hash)
         .newer() -> the same for a version promoted since, once; None when there is none. A version that cannot be
             played is said once, and the bot goes on with the one it has
@@ -13,12 +14,14 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 
 from showdown_live import Refused
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "showdown-live" / "models.json"
+_LOADING = threading.Lock()
 _VERSION = re.compile(r"latest|[iv]?[1-9]\d*")
 
 
@@ -64,6 +67,7 @@ def pick(words, models) -> tuple:
 class Follow:
     def __init__(self, league, name=None, log=print):
         self.league, self.name, self.log = league, name, log
+        self.shared = {}                       # with its copies: {the newest file loaded: what load_model gave}
         self.file = self.label = self.sha = None
 
     def _load(self, file):
@@ -71,7 +75,12 @@ class Follow:
         from vespasian.league import names
 
         self.file = file                       # looked at once, whatever comes of it
-        got = load_model(names.number(file.stem), None, self.league, 0, self.name)
+        with _LOADING:
+            got = self.shared.get(file)
+            if got is None:
+                got = load_model(names.number(file.stem), None, self.league, 0, self.name)
+                self.shared.clear()
+                self.shared[file] = got
         self.label, self.sha = got[1:]
         return got
 

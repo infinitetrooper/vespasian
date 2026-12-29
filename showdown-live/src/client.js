@@ -18,6 +18,8 @@
 //         then the Ladder, and .onEvent, .onUnit, .onLadderGame and .onLadderEnd are called. Without it every challenge
 //         in the two formats is accepted at once
 //     model, modelSha: the model's label and weights hash, written with every game
+//     vgc: {maxGames, ...}: the server is vgc.bot (vgc.js), which starts the battles itself; .ladder is then its Vgc. The
+//         password is the bot's token, and there is no loginServer
 //   .connect() -> Promise (logged in)      .close()     .handle(text) one server message (tests call it directly)
 //   .send(text)      overridable; the real one writes to the websocket
 //   .stats -> {games, errors, invalid, refusedUnavailable, timeouts, chatLines, sheetsDenied, sheetsNoAnswer,
@@ -44,6 +46,7 @@ const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {Ladder} = require('./ladder');
+const {Vgc} = require('./vgc');
 const {warningLine} = require('./warning');
 const {BotPlayer, decisionRecord} = require('../../engine/src/bot/pipeline');
 
@@ -173,6 +176,7 @@ class Game {
 		this.forfeitBy = null;
 		this.myName = null;
 		this.oppTeam = null;
+		this.held = [];               // vgc.bot, a team handed out: the lines until the bot knows its team
 		this.oppSpecies = [];
 		this.dir = null;
 		this.turnsSeen = 0;
@@ -187,7 +191,7 @@ class Game {
 class BotClient {
 	constructor({url, name, password = null, loginServer = null, brain, pipelineFactory, teams, chat = true,
 		warn = true, gamesDir = null, formats = FORMATS, sheetWaitMs = 60000, log = null, recordInputs = false,
-		ladder = null, model = null, modelSha = null, quietMs = 60000, probeWaitMs = 30000}) {
+		ladder = null, vgc = null, model = null, modelSha = null, quietMs = 60000, probeWaitMs = 30000}) {
 		this.url = url;
 		this.name = name;
 		this.password = password;
@@ -223,7 +227,8 @@ class BotClient {
 		this._ready = null;
 		this._readyResolve = null;
 		this._readyReject = null;
-		this.ladder = ladder ? new Ladder(this, ladder) : null;
+		this.vgc = !!vgc;
+		this.ladder = vgc ? new Vgc(this, vgc) : ladder ? new Ladder(this, ladder) : null;
 		if (this.gamesDir) fs.mkdirSync(this.gamesDir, {recursive: true});
 	}
 
@@ -238,7 +243,8 @@ class BotClient {
 			try { this.handle(String(e.data)); } catch (err) { this._error('handle', err); }
 		};
 		this.ws.onerror = () => { if (!this.loggedIn) this._readyReject(new Error(`cannot connect to ${this.url}`)); };
-		this.ws.onclose = () => {
+		this.ws.onclose = e => {
+			if (this.vgc) this.ladder.closed(e.code, e.reason);
 			if (this.loggedIn) this.lost();
 			else this._readyReject(new Error('connection closed before login'));
 		};
@@ -265,7 +271,7 @@ class BotClient {
 				if (now - this._probed >= this.probeWaitMs * share) this.lost('it stopped answering');
 			} else if (slept || now - this._heard >= this.quietMs * share) {
 				this._probed = now;
-				if (this.ws && this.ws.readyState === 1) this.ws.send(`|/cmd userdetails ${toID(this.name)}`);
+				if (this.ws && this.ws.readyState === 1) this.ws.send(this.vgc ? this.ladder.probe() : `|/cmd userdetails ${toID(this.name)}`);
 			}
 		}, every);
 	}
@@ -352,7 +358,10 @@ class BotClient {
 			}
 			case 'nametaken':
 				this.loginError = parts.slice(3).join('|');
-				if (this._readyReject) this._readyReject(refused(`login refused: ${this.loginError}`));
+				if (this._readyReject) {
+					const e = new Error(`login refused: ${this.loginError}`);
+					this._readyReject(this.vgc && this.ladder.later(this.loginError) ? e : refused(e.message));
+				}
 				break;
 			case 'pm':
 				this._pm(parts[2], parts[3], parts.slice(4).join('|'));
@@ -374,6 +383,9 @@ class BotClient {
 			if (this.password && this.loginServer) {
 				const assertion = await this._assertion(challstr);
 				this.send(`|/trn ${this.name},0,${assertion}`);
+			} else if (this.vgc) {
+				this.send(`|/trn ${this.name},0,${this.password}`);
+				this.password = null;
 			} else {
 				this.send(`|/trn ${this.name},0,`);
 			}
@@ -470,6 +482,10 @@ class BotClient {
 		if (this.gamesDir && game.dir) {
 			try { fs.appendFileSync(path.join(game.dir, 'battle.log'), lines.join('\n') + '\n'); } catch {}
 		}
+		if (!game.pipeline && !game.finished) {
+			const team = this.ladder.dealt(game, lines);
+			if (team) this._dealt(game, team);
+		}
 		const feedLines = [];
 		let requestLine = null;
 		for (const line of lines) {
@@ -484,6 +500,7 @@ class BotClient {
 		}
 		if (game.positionSeen) this._flushChose(game);
 		if (feedLines.length && game.pipeline) game.pipeline.feed(feedLines);
+		else if (!game.finished) game.held.push(...feedLines);
 		if (requestLine) this._request(game, requestLine.slice('|request|'.length));
 		if (game.opponentLeft && !game.ended) this._left(game);
 		if (game.ended && !game.finished) this._finish(game);
@@ -517,7 +534,8 @@ class BotClient {
 
 	_newGame(room) {
 		const format = room.replace(/^battle-/, '').replace(/-\d+(-[a-z0-9]+pw)?$/, '');
-		const team = this.lastTeam || (typeof this.teams === 'function' ? (() => {
+		const dealt = this.vgc && this.ladder.deals(format);
+		const team = dealt ? null : this.lastTeam || (typeof this.teams === 'function' ? (() => {
 			const t = this.teams({format, opponent: null});
 			return t && typeof t === 'object' ? t.team : t;
 		})() : this.teams);
@@ -528,7 +546,7 @@ class BotClient {
 		game.beganOffClosed = !!began && !began.trainedClosed;
 		this.games.set(room, game);
 		this.stats.games++;
-		game.pipeline = this.pipelineFactory({team, rules: 'open'});
+		if (!dealt) game.pipeline = this.pipelineFactory({team, rules: 'open'});
 		if (this.gamesDir) {
 			for (let n = 2; fs.existsSync(path.join(this.gamesDir, game.id, 'battle.log')); n++) game.id = `${room}-r${n}`;
 			game.dir = path.join(this.gamesDir, game.id);
@@ -538,8 +556,26 @@ class BotClient {
 			if (team) fs.writeFileSync(path.join(game.dir, 'team.txt'), String(team) + '\n');
 			if (this.lastTeamMeta) fs.writeFileSync(path.join(game.dir, 'team-meta.json'), JSON.stringify(this.lastTeamMeta) + '\n');
 		}
+		if (this.vgc) this._sheetsByLadder(game);
 		if (this.ladder) this.ladder.battle(game);
 		return game;
+	}
+
+	/** vgc.bot: the ladder says whether the sheets are open; they come with team preview. */
+	_sheetsByLadder(game) {
+		if (!this.ladder.open(game.format)) return this._sheetsResolved(game, 'closed', 'ladder');
+		game.sheets = 'waiting';
+		game.sheetTimer = setTimeout(() => this._sheetsResolved(game, 'closed', 'no_answer'), Math.min(this.sheetWaitMs, 15000));
+	}
+
+	/** The team vgc.bot handed the bot for this game: from here on it can play. */
+	_dealt(game, team) {
+		game.team = team;
+		game.pipeline = this.pipelineFactory({team, rules: 'open'});
+		if (game.sheets === 'closed') game.pipeline.setRules('closed');
+		game.pipeline.feed(game.held);
+		game.held = [];
+		if (game.dir) fs.writeFileSync(path.join(game.dir, 'team.txt'), `${team}\n`);
 	}
 
 	/** The model that began the game of this room in an earlier session, from the game's first folder; null: unknown. */
@@ -661,8 +697,8 @@ class BotClient {
 		if (request.side && request.side.id && !game.side) game.side = request.side.id;
 		const rqid = request.rqid;
 		if (rqid !== game.answered) this._flushChose(game);
-		if (rqid !== undefined && rqid === game.answered) {
-			// the same request sent again after a refusal: ask again at once
+		if (rqid !== undefined && (rqid === game.answered || game.redoTimer)) {
+			// the same request sent again after a refusal (vgc.bot gives it a new number): ask again at once
 			if (game.redoTimer) {
 				clearTimeout(game.redoTimer);
 				game.redoTimer = null;
@@ -678,7 +714,7 @@ class BotClient {
 	}
 
 	_maybeDecide(game) {
-		if (!game.request || game.finished || game.ended) return;
+		if (!game.request || game.finished || game.ended || !game.pipeline) return;
 		if (!game.positionSeen) return;
 		if (game.request.teamPreview && game.sheets === 'waiting') return;
 		if (!game.readyAt) game.readyAt = Date.now();
@@ -793,8 +829,8 @@ class BotClient {
 	}
 
 	_gameError(game, text) {
-		if (/nothing to choose|open team sheets/i.test(text)) return;       // no answer to a choice
-		if (this.ladder && /too late to/i.test(text)) return;      // the second copy after a rename came after the turn
+		if (/nothing (?:for you )?to choose|open team sheets/i.test(text)) return;       // no answer to a choice
+		if (this.ladder && /too late/i.test(text)) return;      // the second copy after a rename came after the turn
 		const last = game.lastChoice;
 		if (last && game.pendingChose && game.pendingChose.rqid === last.rqid) game.pendingChose = null;   // refused
 		const unavailable = text.startsWith('[Unavailable choice]');
@@ -858,13 +894,13 @@ class BotClient {
 
 	/** A session may run for weeks: a finished game keeps only what its late lines need, and old ones are left. */
 	_forget(game) {
-		Object.assign(game, {pipeline: null, request: null, lastChoice: null, pendingChose: null, team: null, oppTeam: null});
+		Object.assign(game, {pipeline: null, held: [], request: null, lastChoice: null, pendingChose: null, team: null, oppTeam: null});
 		game.refused.clear();
 		game.redo.clear();
 		const done = [...this.games.values()].filter(g => g.finished);
 		for (const g of done.slice(0, Math.max(0, done.length - KEEP_GAMES))) {
 			this.games.delete(g.room);
-			this.sendRoom(g.room, '/leave');
+			if (!this.vgc) this.sendRoom(g.room, '/leave');
 		}
 	}
 

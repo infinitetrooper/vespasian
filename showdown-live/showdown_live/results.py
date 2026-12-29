@@ -26,6 +26,8 @@ Either way a closed game's results are never mixed with the open-sheet games' re
         "forfeits" every one ended by a forfeit or by the timer, whichever side; "unfinished" the ones the bot left or
         lost sight of (their result is not known here). The ratings are the server's own, None while none was seen.
     format_ladder_summary(summary) -> its lines; none when no rated game was played
+    vgc_summary(games_dir) -> {label: {ladder's name: {"won", "lost", "tied", "unfinished"}}}      from vgc.bot's own games folder;
+        a forfeit or a loss on time counts there as any other. format_vgc(games_dir) -> its lines; none without a game
 """
 from __future__ import annotations
 
@@ -251,4 +253,34 @@ def format_by_model(games_dir) -> list[str]:
     return out
 
 
-__all__ = ["by_model", "format_by_model", "summarize", "format_summary", "ladder_summary", "format_ladder_summary"]
+VGC_NAMES = {"gen9championsvgc2026regmdots": "open sheets", "gen9championsvgc2026regmdotsrandom": "open sheets, random teams",
+             "gen9championsvgc2026regmd": "closed sheets", "gen9championsvgc2026regmdrandom": "closed sheets, random teams"}
+
+
+def vgc_summary(games_dir) -> dict:
+    lines, label, out = _read(Path(games_dir) / "ladder.jsonl"), _labels(games_dir), {}
+    last = {line["room"]: i for i, line in enumerate(lines)}
+    for i, line in enumerate(lines):
+        if last[line["room"]] > i:
+            continue                    # taken up again after a lost connection: the last line counts
+        ladders = out.setdefault(label(line), {})
+        g = ladders.setdefault(VGC_NAMES.get(line["format"], line["format"]), dict.fromkeys(("won", "lost", "tied", "unfinished"), 0))
+        left = line["ended"] in ("stopped", "dropped", "unknown")
+        g["unfinished" if left else "tied" if line["won"] is None else "won" if line["won"] else "lost"] += 1
+    return out
+
+
+def format_vgc(games_dir) -> list[str]:
+    out = []
+    for label, ladders in vgc_summary(games_dir).items():
+        out.append(f"vgc.bot, model {label}")
+        for name in sorted(ladders, key=[*VGC_NAMES.values(), *ladders].index):
+            g = ladders[name]
+            n = g["won"] + g["lost"] + g["tied"]
+            out.append(f"  {name}: {n} game{'' if n == 1 else 's'}, {g['won']} won, {g['lost']} lost"
+                       + (f", {g['tied']} drawn" if g["tied"] else "") + (f" ({100 * (g['won'] + g['tied'] / 2) / n:.0f}%)" if n else "")
+                       + (f"; left before the end {g['unfinished']}" if g["unfinished"] else ""))
+    return out
+
+
+__all__ = ["by_model", "format_vgc", "vgc_summary", "format_by_model", "summarize", "format_summary", "ladder_summary", "format_ladder_summary"]

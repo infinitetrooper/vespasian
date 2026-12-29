@@ -20,3 +20,4 @@ target/
 !.env.example
 /showdown-live/team.txt
 /showdown-live/games/
+/showdown-live/games-vgc/

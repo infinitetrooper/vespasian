@@ -1,6 +1,6 @@
 # showdown-live
 
-The bot on Pokémon Showdown, and `play`, which starts a downloaded model on your own computer. How to use both: [docs/play.md](../docs/play.md).
+The bot on Pokémon Showdown and vgc.bot, and `play`, which starts a downloaded model on your own computer. How to use both: [docs/play.md](../docs/play.md).
 
 ```sh
 cp showdown-live/.env.example showdown-live/.env      # once: then fill in the name and the password
@@ -39,7 +39,10 @@ be legal in best of one and best of three.
    20 and 10 seconds.
 7. With `latest`, `start` looks for a newer promoted version after each game, and every 30 seconds while none is open. For one, the client
    ends between games as in step 6, and the next one plays with the new version. An open game always keeps its version.
-8. `stop.command`, the first Ctrl-C, or closing the terminal finishes the open game and stops. A second Ctrl-C leaves at once.
+8. With `VGC_BOT_TOKEN` in the project's `.env`, the bot also plays on vgc.bot (`src/vgc.js`). The two connections then share one Node process
+   (`src/main.js --host`) and one copy of the model. Each is made again, stopped and moved to a newer version by itself. Steps 2 and 4
+   do not apply there: the site starts the battles, and says nothing about its version.
+9. `stop.command`, the first Ctrl-C, or closing the terminal finishes the open game and stops. A second Ctrl-C leaves at once.
 
 ## Looking ahead
 
@@ -67,9 +70,10 @@ No Showdown server and no web page run on this computer with `start`. `play` run
 | `.env`, `team.txt` | The account and the team. Yours; git ignores them. |
 | `models.json` | The models `start` knows by name, and their training runs' folders. The first is the default. |
 | `games/` | Saved games, one folder each; `results.jsonl`, `ladder.jsonl` (rated games), `messages.jsonl` (everything the bot sent), `bot.log`, `session.lock` while it runs. Git ignores it. |
+| `games-vgc/` | The same for vgc.bot; its `ladder.jsonl` names each battle's ladder and has no ratings, which are on the site. |
 | `showdown_live/` | The Python side |
 | `src/` | The Node side |
-| `livetest/` | Test tools, never loaded by the product: a login server and a scripted opponent for a local Showdown server |
+| `livetest/` | Test tools, never loaded by the product: a login server and a scripted opponent for a local Showdown server, and a stand-in for vgc.bot (`arena.js`) |
 | `tests/` | The tests. They connect to this computer only. |
 
 The part that turns Showdown's messages into the model's inputs is `engine/src/bot/`, because training's own checks use it too.
