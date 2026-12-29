@@ -2,6 +2,7 @@
 games (showdown_live/models.py)."""
 from __future__ import annotations
 
+import copy
 import json
 import signal
 import subprocess
@@ -219,6 +220,17 @@ def test_the_new_version_plays_only_after_a_clean_end(tmp_path, monkeypatch, cod
         assert args[1][:4] == ["--model-label", "MD-V1 V8", "--model-sha", "8" * 12]
 
 
+def test_copies_follow_by_themselves_and_hold_the_same_model(tmp_path):
+    """Two sites: each changes between its own games, and the newer model is loaded once."""
+    promote(tmp_path, 1)
+    a = models.Follow(tmp_path, "MD-V1", print)
+    first = a.first()
+    b = copy.copy(a)
+    promote(tmp_path, 2)
+    assert a.newer()[0] is b.newer()[0] is not first[0]
+    assert a.newer() is None and b.newer() is None
+
+
 def test_a_promotion_during_a_game_plays_from_the_next_game_on(tmp_path):
     """The whole of it on the private server: V1 finishes the game that is open, V2 plays the next one."""
     league, home = tmp_path / "run", make_home(tmp_path / "home", "vfollow")
@@ -231,7 +243,7 @@ def test_a_promotion_during_a_game_plays_from_the_next_game_on(tmp_path):
                          cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     foe = subprocess.Popen(["node", "showdown-live/livetest/bot_standin.js", "--ladder", "--port", str(srv.port), "--bot",
                             "vfollow", "--seed", str(SEED), "--teams", TEAMS, "--name", "vfollowfoe", "--games", "2",
-                            "--think-ms", "50"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                            "--think-ms", "300"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     try:
         sent, end = home / "games" / "messages.jsonl", time.time() + 120
         while not (sent.is_file() and "/choose move" in sent.read_text()):

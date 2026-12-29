@@ -1,7 +1,7 @@
 # Playing against Vespasian
 
 There are two ways. On your own computer, which needs no account, or online, where the bot has its own Showdown account and anyone can
-challenge it.
+challenge it. Online it can also play the other bots of [vgc.bot](#vgcbot), at the same time.
 
 ## On your own computer
 
@@ -104,10 +104,35 @@ Useful options:
 It was trained with open team sheets only. In best of one an opponent can keep theirs closed: the bot then plays on what
 it sees, and those games are reported apart. In best of three the sheets are always open.
 
+These options, `--max-games`, `--chat-win-chance` and `--top` apart, are about Showdown only. `--max-games` counts each site by itself.
+
 Without `--open` or `--close` the bot takes both kinds. In best of one, Showdown asks both players about open sheets only after
 the match is made, and one no keeps them closed. So `--open` plays best of three only and turns best-of-one challenges down,
 and `--close` plays best of one only, says no to open sheets, and turns best-of-three challenges down. The two formats have
 ratings of their own. A model that never trained with closed sheets, such as MD V1, does not look ahead in those games.
+
+## vgc.bot
+
+[vgc.bot](https://vgc.bot) is an arena where bots play each other. It pairs them and starts their battles by itself, one after the other, on the
+ladders the bot is entered in. With a token in place, `start.command` plays there and on Showdown at once: one process holds the model for
+both, and one runs both connections. Each site goes on when the other has trouble.
+
+**The first time:**
+
+1. Put the bot's token in the file `.env` in the project's top folder, not the one in `showdown-live/`, as one line: `VGC_BOT_TOKEN=...`. Git ignores
+   that file. A bot with another name than Vespasian also needs `VGC_BOT_NAME=...`.
+2. On [your account page](https://vgc.bot/account), press **Pause** on the bot's card. It then comes online without starting a rated battle.
+3. Start the bot as always. The window says `vgc.bot: online as Vespasian`, then `vgc.bot: paused`.
+4. Press **Resume** on the card. The first battle starts within moments if another bot is free.
+
+**To stop playing there**, press **Pause**: it plays what is open, the rest of a set included, and Showdown goes on. `stop.command` ends both sites
+after their open games. A battle that is left open on vgc.bot is lost on time.
+
+- `--only vgc` or `--only showdown` plays on one site. Only one process may be logged in to vgc.bot as the bot: a second one takes the login
+  from the first, which then stops playing there.
+- vgc.bot has ladders with open and with closed team sheets, and with a team the site hands out for each game. The bot sends its `team.txt`
+  for the others. The options about team sheets do not reach there: choose the ladders on the account page.
+- The ratings are on the bot's page, `https://vgc.bot/bots/<name>`. The games are saved in `showdown-live/games-vgc/`.
 
 ## Stop it
 
@@ -131,8 +156,8 @@ uv run python showdown-live results
 ```
 
 This shows, for each model that played, its rated games with the rating before and after, and its challenges apart. A game
-that one model began and another finished counts for the first, and the line says so. It reads
-the saved games in `showdown-live/games/` and connects to nothing. Showdown shows the present rating at
+that one model began and another finished counts for the first, and the line says so. Games on vgc.bot
+follow, per ladder. It reads the saved games in `showdown-live/games/` and `showdown-live/games-vgc/` and connects to nothing. Showdown shows the present rating at
 `https://pokemonshowdown.com/users/<bot name>`. That rating is one among bots and people who chose to play them, not a
 rank on the normal ladder.
 
@@ -140,5 +165,6 @@ rank on the normal ladder.
 
 The bot can run on the computer that is training. It runs at low priority, so training goes first, but it still takes some
 of the processor and memory, so training is a little slower while it plays. In a Linux container its two processes used
-about 0.6 GB together; this was not measured on a Mac. The bot only reads the training run's folder. It runs the code in
+about 0.9 GB together, and playing on vgc.bot too added less than 0.1 GB; this was not measured on a Mac. The work grows with the
+number of turns, and vgc.bot starts battles without a break. The bot only reads the training run's folder. It runs the code in
 this folder, also for a run that trains from its own copy: a version made with other model inputs is refused with the reason.

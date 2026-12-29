@@ -564,4 +564,4 @@ class Ladder {
 	}
 }
 
-module.exports = {Ladder, parseRating};
+module.exports = {Ladder, parseRating, notPlayedOut};
