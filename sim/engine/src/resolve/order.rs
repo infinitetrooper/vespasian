@@ -1473,6 +1473,7 @@ pub(crate) fn copy_volatiles(mon: &mut PokemonState, passed: Passed, dex: &Dex) 
     // The ability and item states are the Pokémon's own, and
     // `choicelock` is `noCopy`.
     c.item_order = own.item_order;
+    c.item_gone = own.item_gone;
     c.ability_state = own.ability_state;
     c.item_state = own.item_state;
     c.choice_lock = own.choice_lock;

@@ -2019,8 +2019,8 @@ pub(crate) fn field_event_handlers(
 }
 
 /// Runs one handler of a `fieldEvent` (`Residual`, `SwitchIn`):
-/// Showdown's loop body. A handler whose state is gone (its ability or item
-/// changed, its volatile ended) is skipped without the `faintMessages`
+/// Showdown's loop body. A handler whose state is gone (its ability changed,
+/// it got another item, its volatile ended) is skipped without the `faintMessages`
 /// that follows every other one: false. Suppressed handlers
 /// (`singleEvent`'s checks) don't run but count as run.
 pub(crate) fn run_field_handler(battle: &mut Battle, event: Event, handler: &Handler) -> bool {
@@ -2038,7 +2038,11 @@ pub(crate) fn run_field_handler(battle: &mut Battle, event: Event, handler: &Han
             mon.ability == a && mon.volatile_counters.ability_order == state
         }
         (Callback::Held { state, .. }, Effect::Item(i)) => {
-            mon.item == Some(i) && mon.volatile_counters.item_order == state
+            // An item that went earlier in this event (Leftovers that
+            // Symbiosis passed on) still has its turn: its state is emptied
+            // but is the same object, until `setItem` makes a new one.
+            let c = &mon.volatile_counters;
+            mon.item == Some(i) && c.item_order == state || c.item_gone == Some(state)
         }
         (_, Effect::Status(s)) => status::kind(mon.status) == Some(s),
         _ => handler.volatile() == 0 || mon.volatiles.has(handler.volatile()),

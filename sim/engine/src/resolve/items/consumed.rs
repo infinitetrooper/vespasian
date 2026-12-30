@@ -497,9 +497,8 @@ fn pop_balloon(battle: &mut Battle, holder: Position, item: ItemId) {
 pub(crate) fn lose_item(battle: &mut Battle, pos: Position) {
     if let Some(m) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
         m.item = None;
-        m.volatile_counters.item_order = 0;
-        m.volatile_counters.item_state = Default::default();
     }
+    super::clear_item_state(battle, pos);
 }
 
 /// The terrain a Terrain Seed reacts to.

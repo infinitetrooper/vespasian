@@ -539,13 +539,15 @@ pub(crate) fn new_item_state(battle: &mut Battle, pos: Position) {
     };
     if let Some(mon) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
         mon.volatile_counters.item_order = order;
+        mon.volatile_counters.item_gone = None;
         mon.volatile_counters.item_state = Default::default();
     }
 }
 
 /// Showdown's `clearEffectState(itemState)`: the item is gone.
-fn clear_item_state(battle: &mut Battle, pos: Position) {
+pub(super) fn clear_item_state(battle: &mut Battle, pos: Position) {
     if let Some(mon) = battle.state.side_mut(pos.side).team.get_mut(pos.slot as usize) {
+        mon.volatile_counters.item_gone = Some(mon.volatile_counters.item_order);
         mon.volatile_counters.item_order = 0;
         mon.volatile_counters.item_state = Default::default();
     }

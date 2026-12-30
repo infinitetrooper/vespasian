@@ -15,7 +15,7 @@ refusal, and winner; where it says draws, also every random draw. What the engin
 | Hidden information: the other side's stat points, unshown moves, items, abilities, bench, and choice changed (over 20,000 places) | the player is sent the same; three planted leaks are found |
 | Every ability and item callback Showdown lists, and every standard move | has code in the engine |
 
-`cargo test` in `sim/` repeats the rest; a sample of 184 of the played games (rows 1, 3, and 4) is in
+`cargo test` in `sim/` repeats the rest; a sample of 184 of the played games (rows 1, 3, and 4), and one that once differed, is in
 `check/played.tsv.xz`.
 
 A separate check of the first version found that a guess could move the shown HP by 1% under Champions' rounding, that
