@@ -153,14 +153,15 @@ def model_config_of(cfg: dict) -> dict:
 
     mb = cfg.get("model") or {}
     name = mb.get("config", "standard")
+    skip = {"skip_empty": True} if mb.get("skip_empty") else {}
     if name == "standard":
-        out = model_api.standard_config()
+        out = {**model_api.standard_config(), **skip}
         for k in ("width", "layers"):
             if mb.get(k) is not None:
                 out[k] = int(mb[k])
         return out
     if name == "tiny":
-        return model_api.tiny_config()
+        return {**model_api.tiny_config(), **skip}
     raise Refused(f"unknown model configuration {name!r} (standard or tiny)")
 
 

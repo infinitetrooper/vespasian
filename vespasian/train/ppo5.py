@@ -341,11 +341,11 @@ class FastPPOTrainer(PPOTrainer):
         perms = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
         # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
-        ready = None
+        ready, skip = None, bool(getattr(self.model, "skip_empty", False))
         if self._inputs_once(batch) and self.cfg.passes == 1:            # (made while the GPU works on the step before)
-            ready = _inputs.InputsAhead(batch, perms[0], size, self.cfg.accumulate, dev)
+            ready = _inputs.InputsAhead(batch, perms[0], size, self.cfg.accumulate, dev, skip)
         elif self._inputs_once(batch):
-            ready = _inputs.RolloutInputs(batch, perms, size, dev, send=False)
+            ready = _inputs.RolloutInputs(batch, perms, size, dev, send=False, skip_empty=skip)
         return Prepared(batch, t, weight, rollout.la, share, perms, ready, before)
 
     def _run(self, p: Prepared) -> dict:

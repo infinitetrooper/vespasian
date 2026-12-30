@@ -4,7 +4,7 @@
 Nearly half of a forward pass's operations used to depend on no weight: one-hot rows, scaled numbers, index arithmetic. On
 the Mac's GPU each is a job of its own. Here they are few, and a rollout's are done once, before its first training step:
 
-    make_inputs(b, device=None) -> Inputs     one batch's (on b's device, for a pass on `device`, default the same). The model
+    make_inputs(b, device=None, skip_empty=False) -> Inputs     one batch's (on b's device, for a pass on `device`, default the same). The model
                                               calls it itself on a plain Batch5. Called on the CPU before the batch goes to a
                                               GPU, it leaves that GPU none of this work: the move chooser does (selfplay.actor,
                                               cpu_inputs).
@@ -223,9 +223,24 @@ def _one(mv4: torch.Tensor) -> torch.Tensor:
 
 
 # ---------------------------------------------------------------------------------------------- one batch
-def make_inputs(b, device=None) -> Inputs:
+def _token_lists(live: torch.Tensor, size) -> dict:
+    """What a pass over the live tokens alone reads (net.live_tokens: live Bool[B, 20]). tok_at Long[size]: the live tokens' places
+    among all B * 20, position by position, then copies of place 0 that nothing reads; tok_seg Long[B, 2]: where each position's
+    begin in it, and how many; tok_back Long[B * 20]: each token's place in it, from 1 (0: left out)."""
+    n, count = live.numel(), live.sum(1)
+    back = live.reshape(-1).cumsum(0) * live.reshape(-1)
+    at = torch.zeros(n + 1, dtype=torch.long, device=live.device).index_copy_(0, back, torch.arange(n, device=live.device))
+    at[0] = 0
+    at = at[1:]
+    if size > n:                                                                # (a padded size may pass the end)
+        at = torch.cat([at, at.new_zeros(size - n)])
+    return {"tok_at": at[:size], "tok_seg": torch.stack([count.cumsum(0) - count, count], dim=1), "tok_back": back}
+
+
+def make_inputs(b, device=None, skip_empty: bool = False) -> Inputs:
     """The inputs of one batch, for a forward pass on `device` (default: the batch's): which rows are computed and padded
-    is decided for it exactly as the model did (net.packs, merges_moves, pads; index lists the batch carries are used)."""
+    is decided for it exactly as the model did (net.packs, merges_moves, pads; index lists the batch carries are used).
+    skip_empty: also what a model with that setting reads."""
     here = b["mon_cat"].device
     dev = here if device is None else torch.device(device)
     B = b["mon_cat"].shape[0]
@@ -271,6 +286,10 @@ def make_inputs(b, device=None) -> Inputs:
         0, key, torch.ones(key.shape[0], device=here))
     out["f_cnt"] = cnt[:B * K].view(B, K, 1).float()
     out["f_cnt1"] = out["f_cnt"].clamp(min=1.0)
+    if skip_empty:
+        live = N.live_tokens(b["mon_cat"], out["f_cnt"])
+        size = int(live.sum()) if pack else live.numel()
+        out.update(_token_lists(live, N.pad_size(size, live.numel()) if pack and pad else size))
     # the heads
     codes = _move_codes(b)
     pre = None
@@ -355,7 +374,7 @@ class RolloutInputs:
     """batch: the rollout's on the CPU; perms Long[passes, n] on the CPU. The tables (one row per position, distinct move,
     fact row read, option used) go to the device once, and so do, in one copy, the index lists of every minibatch."""
 
-    def __init__(self, batch, perms: torch.Tensor, minibatch: int, device, send: bool = True):
+    def __init__(self, batch, perms: torch.Tensor, minibatch: int, device, send: bool = True, skip_empty: bool = False):
         dev = self.dev = torch.device(device)
         self.batch_keys = [h for h in HEADS if f"{h[1]}sopt_cat" in batch]
         n, Fr = len(batch), batch["fact_cat"].shape[1]
@@ -375,6 +394,7 @@ class RolloutInputs:
 
         pos = _chunks(n, positions, _CHUNK)
         table = {k: pos[k] for k in _POS}
+        self._live = N.live_tokens(batch["mon_cat"], pos["f_cnt"]) if skip_empty else None
         self._mon_names = pos["mon_names"].reshape(n, -1).numpy()
         self._act_names, self._mon_desc = pos["act_names"].reshape(n, -1).numpy(), pos["mon_desc"].numpy()
         # move rows
@@ -499,6 +519,9 @@ class RolloutInputs:
             for l in ("1", "2"):
                 r = q[f"l{l}"][g]
                 out[f"{h}_f{l}"] = np.where(r > 0, f_begin[of] + r, 0)
+        if self._live is not None:
+            live = self._live[torch.from_numpy(ic)]
+            out.update({k: v.numpy() for k, v in _token_lists(live, self._padded(int(live.sum()), live.numel())).items()})
         return out, {"B": B, "pack": True}
 
     def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
@@ -523,13 +546,15 @@ class InputsAhead:
     first at once). No copy waits for the GPU, so it learns from one part while the CPU makes the next. (With more passes a row
     would be made in each: RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
 
-    def __init__(self, batch, perm: torch.Tensor, minibatch: int, each: int, device):
+    def __init__(self, batch, perm: torch.Tensor, minibatch: int, each: int, device, skip_empty: bool = False):
         self.batch, self.parts, self.size, self.each, self.dev = batch, perm.split(minibatch * each), minibatch, each, device
+        self.skip_empty = skip_empty
         self.rows, self.now = None, self._part(0)                      # (the first: before the training starts)
 
     def _part(self, part: int) -> RolloutInputs:
         rows = self.parts[part]
-        return RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev, send=False)
+        return RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev, send=False,
+                             skip_empty=self.skip_empty)
 
     def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
         """The i-th minibatch's inputs, asked for in order; idx: its positions in the rollout."""
