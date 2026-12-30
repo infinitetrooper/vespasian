@@ -69,6 +69,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from vespasian.model5 import metal
 from vespasian.model5.layout import N_TOKENS
 
 # ---------------------------------------------------------------------------------------------------- settings
@@ -248,6 +249,23 @@ def _onehot(idx: torch.Tensor, n: int, dtype) -> torch.Tensor:
     return (idx.unsqueeze(-1) == _arange(n, idx.device)).to(dtype)
 
 
+def _side_by_side(places: torch.Tensor) -> torch.Tensor:
+    """inputs' places of the options' tokens (each position: "none", then its 12 tokens by one projection after the other) -> their
+    rows where each token's three projections lie side by side, behind one zero row for every "none"."""
+    n = N_TOKENS
+    at = places % (1 + 3 * n)
+    token, which = (at - 1) % n, torch.div(at - 1, n, rounding_mode="floor")
+    row = (torch.div(places, 1 + 3 * n, rounding_mode="floor") * n + token) * 3 + which + 1
+    return torch.where(at > 0, row, 0)
+
+
+def _ln(layer: nn.LayerNorm, x: torch.Tensor, narrow: bool = False) -> torch.Tensor:
+    """layer(x). narrow: a matrix product reads it next, so under autocast the kernel may give fp16 at once."""
+    if not FAST_GPU:
+        return layer(x)
+    return metal.norm(x, layer.weight, layer.bias, narrow and torch.is_autocast_enabled(x.device.type))
+
+
 class MLP(nn.Module):
     """x + W2 gelu(W1 LN(x)) (a residual feed-forward step)."""
 
@@ -258,6 +276,8 @@ class MLP(nn.Module):
         self.fc2 = nn.Linear(hidden, width)
 
     def forward(self, x):
+        if FAST_GPU:
+            return x + metal.wide(self.fc2, F.gelu(metal.wide(self.fc1, _ln(self.ln, x, True))))
         return x + self.fc2(F.gelu(self.fc1(self.ln(x))))
 
 
@@ -277,6 +297,9 @@ class Block(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, D = x.shape
+        if FAST_GPU:
+            x = x + self.proj(metal.attention(self.qkv(_ln(self.ln1, x, True)), self.heads))
+            return x + self.ff2(F.gelu(self.ff1(_ln(self.ln2, x, True))))
         q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, self.heads, D // self.heads).permute(2, 0, 3, 1, 4)
         # attention written out (softmax(q k^T / sqrt(d)) v, the same maths as F.scaled_dot_product_attention):
         # on the Mac's GPU its backward took 17 ms per layer at B = 512 against 25 ms for the fused call
@@ -452,6 +475,11 @@ MERGE_INPUTS = True
 # operations per chooser call"): the team-preview scorer when the CPU has seen that no position is a preview (its rows were
 # computed and none was read), and the summing over the single name of a history action. Same outputs. Only on worked-out inputs.
 LEAN_PLAY = True
+
+# Our own GPU kernels (switch, default off; decisions.md "Our own GPU kernels for the learner"): layer norm, attention, summed row
+# reads, and the option pairs by vespasian/model5/metal.py, and the moves are never copied out to every Pokémon that has them. The
+# same outputs and gradients up to rounding (tests/phase5/test_metal5.py). Only on worked-out inputs.
+FAST_GPU = False
 
 
 def _sum0(x: torch.Tensor) -> torch.Tensor:
@@ -711,30 +739,47 @@ class OptionScorer(nn.Module):
         h, S, ix = p["h"], i[k + "_S"], i[k + "_ix"]
         B, _, D = h.shape
         # the actor's, target's and switch-in's tokens and the linked fact rows, each "none" a row of zeros
-        actor = self.actor(h)
-        toks = torch.cat([actor.new_zeros(B, 1, D), actor, self.target(h), self.switch(h)], dim=1)
-        e_tok = _sum0(toks.reshape(-1, D).index_select(0, i[k + "_tok"]).view(3, -1, D))
+        if FAST_GPU:        # one product for the three projections; a token's three rows then lie side by side
+            toks = F.linear(h, torch.cat([self.actor.weight, self.target.weight, self.switch.weight])).reshape(-1, D)
+            e_tok = metal.read_sum(torch.cat([toks.new_zeros(1, D), toks]), _side_by_side(i[k + "_tok"]).view(3, -1))
+        else:
+            actor = self.actor(h)
+            toks = torch.cat([actor.new_zeros(B, 1, D), actor, self.target(h), self.switch(h)], dim=1)
+            e_tok = _sum0(toks.reshape(-1, D).index_select(0, i[k + "_tok"]).view(3, -1, D))
         with torch.autocast(device_type=h.device.type, enabled=False):
             at = i[k + "_mv"]
-            mrow = p["mv_z"].index_select(0, at.reshape(-1))
-            if at.dim() == 2:
-                mrow = mrow.view(-1, 4, D).sum(1)
+            if FAST_GPU:
+                mrow = metal.read_sum(p["mv_z"], p["mv_at"].index_select(0, at.reshape(-1)).view(at.shape[0], -1).t())
+            else:
+                mrow = p["mv_z"].index_select(0, at.reshape(-1))
+                if at.dim() == 2:
+                    mrow = mrow.view(-1, 4, D).sum(1)
             e_tok = e_tok + self.props(mrow.float())
-        e_fact = p["rows_z"].index_select(0, i[k + "_f1"]) + p["rows_z"].index_select(0, i[k + "_f2"])
+        if FAST_GPU:
+            e_fact = metal.read_sum(p["rows_z"], torch.stack([i[k + "_f1"], i[k + "_f2"]]))
+            move = metal.read_sum(p["move_table"] * self.move_gain, i[k + "_move"].unsqueeze(0), none=False)
+            vec = metal.read_sum(p["desc"], i[k + "_vec"].unsqueeze(0), none=False)
+        else:
+            e_fact = p["rows_z"].index_select(0, i[k + "_f1"]) + p["rows_z"].index_select(0, i[k + "_f2"])
+            move = F.embedding(i[k + "_move"], p["move_table"]) * self.move_gain
+            vec = F.embedding(i[k + "_vec"], p["desc"])
         e = (self.small.lin(i[k + "_in"])
              + e_tok
              + self.fact(e_fact)
-             + F.embedding(i[k + "_move"], p["move_table"]) * self.move_gain
-             + self.desc(F.embedding(i[k + "_vec"], p["desc"]))
+             + move
+             + self.desc(vec)
              + (p["ctx"] * self.ctx).index_select(0, i[k + "_of"]))
-        e = self.mlp(self.in_ln(e)).float()
+        e = self.mlp(_ln(self.in_ln, e)).float()
         with torch.autocast(device_type=e.device.type, enabled=False):
-            e = self.out_ln(e)
+            e = _ln(self.out_ln, e)
             suv = torch.cat([self.score(e), torch.where(i[k + "_b"], self.v(e), self.u(e))], dim=-1)
             n = B * 2 * S
             if i["pack"]:
                 suv = suv.new_zeros(n + 1, suv.shape[-1]).index_copy(0, i[k + "_at"], suv)[:n]
             a, b = suv.reshape(B, 2, S, -1).unbind(1)
+            if FAST_GPU:
+                s1, s2, inter = metal.pairs(a, b, ix).unbind(0)
+                return torch.stack([s1, s2, inter / self.rank ** 0.5])
             (sa, ua), (sb, vb) = a.split([1, self.rank], dim=-1), b.split([1, self.rank], dim=-1)
             q = torch.bmm(ua, vb.transpose(1, 2))
             ha, hb = _onehot(ix, S, e.dtype).unbind(0)                                                 # [B, N, S]
@@ -801,8 +846,14 @@ class PreviewScorer(nn.Module):
         """The three parts before their soft cap."""
         z = self.mlp(p["h"] + (p["ctx"] * self.ctx).unsqueeze(1)).float()      # [B, 12, D]
         with torch.autocast(device_type=z.device.type, enabled=False):
-            z = self.out_ln(z)
+            z = _ln(self.out_ln, z)
             r = self.rank
+            if FAST_GPU:            # score and both vectors of the leads (their product is taken both ways), the score of the back two
+                u, v, at = self.u(z), self.v(z), (pv - 1).permute(2, 0, 1)
+                lead, back = self.lead(z), self.back(z)
+                l0, l1, both = metal.pairs(torch.cat([lead, u, v], dim=-1), torch.cat([lead, v, u], dim=-1), at[:2]).unbind(0)
+                b0, b1, _ = metal.pairs(back, back, at[2:]).unbind(0)
+                return l0 + l1, b0 + b1, both / (2 * r ** 0.5)
             hot = _onehot(pv - 1, z.shape[1], z.dtype)              # [B, N, 4, 12] (zero rows for "none")
             h0, h1, h2, h3 = hot.unbind(2)
             s1 = torch.bmm(h0 + h1, self.lead(z)).squeeze(-1)       # the two leads' scores, added
@@ -1044,40 +1095,63 @@ class FullNet(nn.Module):
             act_n = (F.embedding(i["act_names"].reshape(-1), act_t) if LEAN_PLAY and not torch.is_grad_enabled() else
                      F.embedding_bag(i["act_names"], act_t, mode="sum"))
         x = (mon_n.view(B, T, D)
-             + torch.einsum("btck,ckd->btd", F.embedding(i["mon_desc"], desc), self.mon_desc)
+             + torch.einsum("btck,ckd->btd", metal.read_sum(desc, i["mon_desc"].reshape(1, -1), none=False).view(B, T, 3, SQUEEZE)
+                            if FAST_GPU else F.embedding(i["mon_desc"], desc), self.mon_desc)
              + self.mon_small.lin(i["mon_in"]) + self.hmon_num.lin(i["hmon_in"]))
         mv = mv_n + self.move_desc(F.embedding(i["mv_vec"], desc)) + self.mv_small.lin(i["mv_in"])
-        mv = self.mv_out_ln(self.mv_mlp(self.mv_ln(mv)))
-        if i["mv_inv"] is not None:
-            mv = mv.index_select(0, i["mv_inv"])
-        mv = mv.reshape(B, T, 4, D)
-        x = x + self.mv_pool((mv * i["mv_w"].to(mv.dtype)).sum(2) / i["mv_n"].to(mv.dtype))
+        mv = _ln(self.mv_out_ln, self.mv_mlp(_ln(self.mv_ln, mv)))
+        if FAST_GPU:        # each distinct move stays one row: mv_at says where a position's "none" and its 48 moves are
+            mv_z, inv = torch.cat([mv.new_zeros(1, D), mv]), i["mv_inv"]
+            at = (_arange(B * T * 4, mv.device) if inv is None else inv).view(B, T * 4) + 1
+            mv_at = torch.cat([at.new_zeros(B, 1), at], dim=1).reshape(-1)
+            has = (at * i["mv_w"].view(B, T * 4).to(at.dtype)).view(-1, 4).t()
+            pool = metal.read_sum(mv_z, has).view(B, T, D) / i["mv_n"]
+        else:
+            if i["mv_inv"] is not None:
+                mv = mv.index_select(0, i["mv_inv"])
+            mv = mv.reshape(B, T, 4, D)
+            mv_z, mv_at = torch.cat([mv.new_zeros(B, 1, D), mv.view(B, T * 4, D)], dim=1).reshape(-1, D), None
+            pool = (mv * i["mv_w"].to(mv.dtype)).sum(2) / i["mv_n"].to(mv.dtype)
+        x = x + self.mv_pool(pool)
         turn = self.turn_small.lin(i["turn_in"])
         act = self.act_small.lin(i["act_in"]) + act_n.view(B, 2, 4, D) + turn.unsqueeze(2)
         act = act.reshape(B, 8, D)
-        x = x + self.act_to_mon(torch.bmm(i["act_to"].to(act.dtype), act))
-        x = self.mon_ln(x)
+        if FAST_GPU:        # (act_to: which of the position's 8 actions are this Pokémon's)
+            at = torch.arange(1, B * 8 + 1, device=act.device).view(B, 1, 8) * i["act_to"].to(torch.long)
+            mine = metal.read_sum(torch.cat([act.new_zeros(1, D), act.reshape(-1, D)]), at.view(-1, 8).t()).view(B, T, D)
+        else:
+            mine = torch.bmm(i["act_to"].to(act.dtype), act)
+        x = x + self.act_to_mon(mine)
+        x = _ln(self.mon_ln, x)
         f = self.field_small.lin(i["field_in"]) + self.hfield_num.lin(i["hfield_in"]) + self.act_to_field(act.sum(1))
-        f = self.field_ln(f).unsqueeze(1)
+        f = _ln(self.field_ln, f).unsqueeze(1)
         att = self.fact_att(x)
         who = torch.cat([att.new_zeros(B, 1, FACT_WIDTH), att, self.fact_tgt(x)], dim=1).reshape(-1, FACT_WIDTH)
-        rows = (self.fact_small.lin(i["f_in"])
-                + F.embedding(i["f_move"], self.fact_move(self._move_table()) if kept is None else kept[2])
-                + F.embedding(i["f_vec"], self.fact_desc(desc) if kept is None else kept[3])
-                + _sum0(who.index_select(0, i["f_who"]).view(2, -1, FACT_WIDTH)))
-        rows = self.fact_mlp(self.fact_ln(rows))
+        move_t, desc_t = (self.fact_move(self._move_table()), self.fact_desc(desc)) if kept is None else kept[2:]
+        if FAST_GPU:
+            rows = (metal.wide(self.fact_small.lin, i["f_in"]) + metal.read_sum(move_t, i["f_move"].unsqueeze(0), none=False)
+                    + metal.read_sum(desc_t, i["f_vec"].unsqueeze(0), none=False)
+                    + metal.read_sum(who, i["f_who"].view(2, -1)))
+        else:
+            rows = (self.fact_small.lin(i["f_in"]) + F.embedding(i["f_move"], move_t) + F.embedding(i["f_vec"], desc_t)
+                    + _sum0(who.index_select(0, i["f_who"]).view(2, -1, FACT_WIDTH)))
+        rows = self.fact_mlp(_ln(self.fact_ln, rows))
         acc = torch.zeros(B * K + 1, FACT_WIDTH, dtype=torch.float32, device=rows.device).index_add(0, i["f_key"], rows.float())
         pooled = (acc[:B * K].view(B, K, -1) / i["f_cnt1"]).to(rows.dtype)
-        ft = self.ftok_ln(self.ftok_lin(pooled) + self.ftok_type + torch.log1p(i["f_cnt"].to(rows.dtype)) * self.ftok_count)
+        ft = _ln(self.ftok_ln, self.ftok_lin(pooled) + self.ftok_type
+                 + torch.log1p(i["f_cnt"].to(rows.dtype)) * self.ftok_count)
         z = torch.cat([x, f, ft], dim=1)
+        # (as many positions at a time as one matrix product takes)
+        parts = z.split(metal.WIDE // z.shape[1]) if FAST_GPU and z.device.type == "mps" else (z,)
         for blk in self.blocks:
-            z = blk(z)
-        h, f, ft = self.norm(z).split([T, 1, K], dim=1)
+            parts = [blk(q) for q in parts]
+        z = torch.cat(parts) if len(parts) > 1 else parts[0]
+        h, f, ft = _ln(self.norm, z).split([T, 1, K], dim=1)
         own, opp = h.split(6, dim=1)
         ctx = self.ctx_proj(torch.cat([own.mean(1), opp.mean(1), f.squeeze(1), ft.mean(1)], dim=-1))
         # the moves and the fact rows with a row of zeros in front: what "none" reads
         return {"h": h, "ctx": ctx, "desc": desc, "move_table": self._move_table(),
-                "mv_z": torch.cat([mv.new_zeros(B, 1, D), mv.view(B, T * 4, D)], dim=1).reshape(-1, D),
+                "mv_z": mv_z, "mv_at": mv_at,
                 "rows_z": torch.cat([rows.new_zeros(1, FACT_WIDTH), rows])}
 
     @staticmethod

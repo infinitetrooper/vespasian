@@ -223,11 +223,11 @@ def test_a_nan_first_seen_at_minibatch_k(tbatch, monkeypatch):
         for on in (False, True):
             real, n = ppo5._clip_grad_norm, []
 
-            def clip(params, max_norm):
+            def clip(params, max_norm, scale):
                 n.append(1)
                 if len(n) == k + 1:
                     params[0].grad[0] = float("inf")
-                return real(params, max_norm)
+                return real(params, max_norm, scale)
 
             with monkeypatch.context() as c:
                 c.setattr(ppo5, "_clip_grad_norm", clip)

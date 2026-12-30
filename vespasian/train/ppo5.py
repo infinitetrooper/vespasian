@@ -41,6 +41,8 @@ What is faster (none of it changes a number the reference computes, except where
     arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
     minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU.
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
+  - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
+  - SCALE_LOSS (off): not for speed. With half precision, keeps small gradients from being rounded away (LOSS_SCALE).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
@@ -62,33 +64,37 @@ from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY
                                  VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, step_part)
 
 
-def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
+def _clip_scale(grads, max_norm: float, scale: float = 1.0) -> tuple[torch.Tensor, torch.Tensor]:
     """torch.nn.utils.clip_grad_norm_'s total norm and factor, from the same per-parameter 2-norms (grouped kernels): the
-    2-norm of their stack, and max_norm / (total + 1e-6) clamped at 1."""
+    2-norm of their stack, and max_norm / (total + 1e-6) clamped at 1. scale: what the gradients are too large by (SCALE_LOSS);
+    the norm is the true one and the factor takes the scale out too."""
     norms = torch._foreach_norm(grads, 2.0)
     total = torch.linalg.vector_norm(torch.stack([n.to(grads[0].device) for n in norms]), 2.0)
+    if scale != 1.0:
+        total = total / scale
+        return total, torch.clamp(max_norm / (total + 1e-6), max=1.0) / scale
     return total, torch.clamp(max_norm / (total + 1e-6), max=1.0)
 
 
-def _clip_grad_norm(params, max_norm: float) -> torch.Tensor:
+def _clip_grad_norm(params, max_norm: float, scale: float = 1.0) -> torch.Tensor:
     """torch.nn.utils.clip_grad_norm_(params, max_norm) with grouped kernels: the same norms, total and factor."""
     grads = [p.grad for p in params if p.grad is not None]
     if not grads:
         return torch.tensor(0.0)
-    total, coef = _clip_scale(grads, max_norm)
+    total, coef = _clip_scale(grads, max_norm, scale)
     torch._foreach_mul_(grads, coef.to(grads[0].device))
     return total
 
 
-def _clip_and_step(params, opt, max_norm: float) -> torch.Tensor:
+def _clip_and_step(params, opt, max_norm: float, scale: float = 1.0) -> torch.Tensor:
     """The gradient clip and the optimiser's step -> the total norm. A FlatAdam gets the scaled gradients as one tensor and
     the parameters' own .grad stay as backward left them (nothing reads them after this)."""
     grad = opt.flat_grad() if isinstance(opt, FlatAdam) else None
     if grad is None:
-        total = _clip_grad_norm(params, max_norm)
+        total = _clip_grad_norm(params, max_norm, scale)
         opt.step()
         return total
-    total, coef = _clip_scale([p.grad for p in params], max_norm)
+    total, coef = _clip_scale([p.grad for p in params], max_norm, scale)
     opt.step_flat(grad.mul_(coef))
     return total
 
@@ -99,6 +105,11 @@ DEFER_STATS = True
 FLAT_ADAM = False
 INPUTS_ONCE = True      # needs net.MERGE_INPUTS, PLAN_AHEAD, an eager trainer and a FullNet; else the batch goes the old way
 LEAN_LOSS = True
+SCALE_LOSS = False      # half precision only: see LOSS_SCALE
+# Half precision holds no number below 6e-8 and few digits below 6e-5. One position's share of a mean over 1,024 is there, so
+# without this small gradients lose their digits or become 0, and Adam, which divides by each weight's usual gradient, makes those
+# errors as large as any other. The loss is multiplied by this before the backward pass and the gradients divided by it after.
+LOSS_SCALE = 1024.0
 
 
 def lean_losses(out, actions, old_logp, adv, ret, label):
@@ -297,6 +308,7 @@ class FastPPOTrainer(PPOTrainer):
         plans = plans_ahead(rollout.batch, perms_cpu, dev) if look and PLAN_AHEAD else None
         masks = _net.row_masks(rollout.batch) if look and plans is None else None
 
+        scale = LOSS_SCALE if SCALE_LOSS and self.amp else 1.0
         self._snapshot()
         self.model.train()
         acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
@@ -326,10 +338,11 @@ class FastPPOTrainer(PPOTrainer):
                     act, lab = whole.index_select(1, idx).unbind(0)
                     total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
                                                    self.cfg.entropy_coef, *more)
-                (total if share == 1 else total * share).backward()
+                by = share * scale
+                (total if by == 1 else total * by).backward()
                 gnorm = total.new_zeros(())
                 if ends:
-                    gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
+                    gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM, scale)
                     steps += 1
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
