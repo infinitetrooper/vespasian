@@ -1123,7 +1123,13 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, guesses: Res
             }
         } else {
             let maxhp = stats[0] as i64;
-            for hp in band(maxhp, pct, mark) {
+            let mut hps = band(maxhp, pct, mark);
+            if let (true, Some([lo, hi])) = (plan == Some(damage::DealtPlan::default()) && !hps.is_empty(), ends) {
+                // nothing but the cap at the HP left: the most HP decides always, the least decides ever
+                at_some_hp = Some((lo >= *hps.end(), hi >= *hps.start()));
+                hps = 1..=0;
+            }
+            for hp in hps {
                 let dealt = match (&plan, ends) {
                     (Some(plan), Some(mut ends)) => {
                         plan.deal(&mut ends, hp, Some(maxhp))?;
