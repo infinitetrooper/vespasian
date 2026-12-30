@@ -16,6 +16,11 @@
     average_worlds(tables, sigmas) -> q float64[K]   the mean over the worlds of each world's q. The opponent's options
         may differ from world to world; "reweight" and "best_reply" take the result as improved(policy, cand, [1.0],
         q[:, None])
+    foreseen(policy, cand, sigma, table, share) -> sigma    the opponent's mix when `share` of it looks ahead too: it knows my
+        policy (trimmed, as I would play it) and reweights its own mix by what each option leaves me
+    solved(policy, cand, sigmas, tables, temperature) -> probs    the turn as a game between both sides: one mix for me over all
+        worlds, one for the opponent in each (it knows what is hidden from me), each a reweighting of its own policy that
+        answers the other's
     target(cand, probs) -> (int16[K], float32[K])    what training stores
 """
 from __future__ import annotations
@@ -24,6 +29,8 @@ import numpy as np
 
 ROUNDS = 600                                            # regret matching+ for the equilibrium
 TIE = 1e-12                                             # averages this close are equal up to rounding
+OPP_TEMPERATURE = 0.03                                  # of an opponent that looks ahead: as ours by default
+SOLVE_ROUNDS = 400
 TRIM_INVERSE = 20.0                                     # 1 / sampling.TRIM_RATIO, exact
 
 
@@ -111,6 +118,32 @@ def average_worlds(tables, sigmas) -> np.ndarray:
     if not len(tables) or len(tables) != len(sigmas) or len({len(t) for t in tables}) != 1:
         raise ValueError("each world needs a table and a sigma, and every table the same candidates")
     return np.mean([_values(s, t)[0] for t, s in zip(tables, sigmas)], axis=0)
+
+
+def _reweighted(prior, gain) -> np.ndarray:
+    with np.errstate(divide="ignore"):
+        w = np.log(prior) + gain
+    p = np.exp(w - w.max())
+    return p / p.sum()
+
+
+def foreseen(policy, cand, sigma, table, share: float) -> np.ndarray:
+    sigma = np.asarray(sigma, np.float64)
+    _, table = _values(sigma, table)
+    mine = trimmed(np.asarray(policy, np.float64)[np.asarray(cand)])
+    return share * _reweighted(sigma, -(mine @ table) / OPP_TEMPERATURE) + (1 - share) * sigma
+
+
+def solved(policy, cand, sigmas, tables, temperature: float) -> np.ndarray:
+    prior = np.asarray(policy, np.float64)[np.asarray(cand)]
+    sigmas = [np.asarray(s, np.float64) for s in sigmas]
+    tables = [_values(s, t)[1] for s, t in zip(sigmas, tables)]
+    x, ys = prior / prior.sum(), sigmas
+    for k in range(SOLVE_ROUNDS):                       # each side moves towards its answer by less and less
+        a = 2 / (k + 3)
+        ys = [(1 - a) * y + a * _reweighted(s, -(x @ t) / OPP_TEMPERATURE) for y, s, t in zip(ys, sigmas, tables)]
+        x = (1 - a) * x + a * _reweighted(prior, np.mean([t @ y for y, t in zip(ys, tables)], axis=0) / temperature)
+    return x
 
 
 def target(cand, probs) -> tuple[np.ndarray, np.ndarray]:

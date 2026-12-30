@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from vespasian.models import SHARE, _fail, _number, _object, _one_of
 
-RULES = ("reweight", "best_reply", "equilibrium")
+RULES = ("reweight", "best_reply", "equilibrium", "solve")
 OPP_MODELS = ("seat", "predict")
 ENGINES = ("js", "rust")
 
@@ -30,21 +30,22 @@ BOTH = {
     "depth": (0, _whole(0, 3)),                         # turns looked ahead; 0 is off
     "my_width": (6, _whole(2, 12)),                     # how many of my options
     "opp_width": (3, _whole(1, 6)),                     # how many of the opponent's
-    "worlds": (1, _whole(1, 64)),                       # sampled worlds a decision
+    "worlds": (1, _whole(1, 4)),                        # sampled worlds a decision
     "temperature": (0.03, _number(0.005, 1)),           # in win chance; lower trusts the looked-ahead values more
     "skip_top_prob": (1.0, _number(0.5, 1)),            # no look-ahead when the favourite has this much; 1 = never skip
-    "max_leaves": (150, _whole(1, 4000)),               # model rows a decision
+    "max_leaves": (150, _whole(1, 400)),                # model rows a decision
 }
 PLAY = {
     **BOTH,
     "rule": ("reweight", _one_of(*RULES)),              # select.improved
     "opp_model": ("seat", _one_of(*OPP_MODELS)),        # where the opponent's mix comes from
+    "opp_looks": (0.0, _number(0, 1)),                  # share of the opponent's mix that looks ahead too (select.foreseen)
     "budget_ms": (0, _whole(0, 60_000)),                # 0 = no time limit
     "engine": ("js", _one_of(*ENGINES)),                # where the simulated turns run: Showdown or the Rust engine; the same results
     # Team preview (open sheets only; docs/look-ahead.md). preview: 0 off; 1 both sides choose and the leads come in; 2, 3:
     # one or two turns are then played on by the model's own policy, as the deeper turns of `depth` are
     "preview": (0, _whole(0, 3)),
-    "preview_worlds": (0, _whole(0, 64)),               # sampled worlds a team-preview decision; 0: as `worlds`
+    "preview_worlds": (0, _whole(0, 16)),               # sampled worlds a team-preview decision; 0: as `worlds`
 }
 TRAIN = {
     **BOTH,

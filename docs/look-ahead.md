@@ -71,15 +71,16 @@ An optional block in `models/<name>.json`. Leave out what you do not want to cha
 | `depth` | 0 | 0 to 3 | turns played out |
 | `my_width` | 6 | 2 to 12 | how many of my choices are tried |
 | `opp_width` | 3 (train: 1) | 1 to 6 | how many answers of the opponent |
-| `worlds` | 1 | 1 to 64 | how many different guesses about what is hidden |
+| `worlds` | 1 | 1 to 4 | how many different guesses about what is hidden |
 | `temperature` | 0.03 (train: 0.2) | 0.005 to 1 | lower trusts the simulated results more, higher trusts the model's first idea more |
 | `skip_top_prob` | 1.0 | 0.5 to 1 | no look-ahead when the first idea is already this sure; 1.0 never skips |
-| `max_leaves` | 150 | 1 to 4000 | most positions judged for one decision |
-| `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium` | how the results become a move |
+| `max_leaves` | 150 | 1 to 400 | most positions judged for one decision |
+| `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium`, `solve` | how the results become a move; `solve` treats the turn as a game between both sides |
+| `opp_looks` (play) | 0.0 | 0 to 1 | how much of the opponent is assumed to look ahead at my likely move too, instead of playing its first idea |
 | `opp_model` (play) | `seat` | `seat`, `predict` | who guesses the opponent's answers: the model in the opponent's seat, or its prediction |
 | `budget_ms` (play) | 0 | 0 to 60000 | time limit; 0 is none. The bot uses 5000 when this is 0, and takes at most 30000 |
 | `preview` (play) | 0 | 0 to 3 | look-ahead at team preview, with open sheets: 0 is off; 1 stops when the leads are in; 2 and 3 play one or two turns on |
-| `preview_worlds` (play) | 0 | 0 to 64 | how many different guesses at team preview; 0 takes `worlds` |
+| `preview_worlds` (play) | 0 | 0 to 16 | how many different guesses at team preview; 0 takes `worlds` |
 | `engine` (play) | `js` | `js`, `rust` | where the simulated turns run: Showdown, or our Rust engine, with the same results in less time. For `rust`, build it once: `.venv/bin/python -m vespasian.rsbattles.build` |
 | `share` (train) | 0.05 | 0 to 1 | part of the turn decisions that get advice |
 | `weight` (train) | 0.3 | 0 to 10 | how strongly the advice pulls |

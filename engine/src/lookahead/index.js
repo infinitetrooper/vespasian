@@ -80,11 +80,11 @@ function settings(cfg) {
 	};
 	whole('depth', 1, 3);
 	whole('opp_width', 1, 6);
-	whole('worlds', 1, 64);
-	whole('max_leaves', 1, 4000);
+	whole('worlds', 1, 4);
+	whole('max_leaves', 1, 400);
 	whole('budget_ms', 0, 60000);
 	whole('preview', 0, 3);
-	whole('preview_worlds', 0, 64);
+	whole('preview_worlds', 0, 16);
 	if (!['seat', 'predict'].includes(c.opp_model)) throw new Error(`look-ahead: unknown opp_model ${c.opp_model}`);
 	if (!['string', 'number'].includes(typeof c.seed) || c.seed === '') throw new Error('look-ahead: a seed is required');
 	if (!(c.value >= 0 && c.value <= 1)) throw new Error(`look-ahead: value must be the root's win chance, got ${c.value}`);

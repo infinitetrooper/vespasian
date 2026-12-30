@@ -80,6 +80,10 @@ def looked(policy, cand, worlds, cfg):
     tables = [np.asarray([tables[w][a] for a in base], np.float64) for w in use]
     sigmas = [worlds[w]["sigma"] for w in use]
     rule, temperature = cfg.get("rule", "reweight"), cfg["temperature"]
+    if rule == "solve":
+        return kept, select.solved(policy, kept, sigmas, [np.round(t, Q_STEP) for t in tables], temperature)
+    if cfg.get("opp_looks"):
+        sigmas = [select.foreseen(policy, kept, s, np.round(t, Q_STEP), cfg["opp_looks"]) for s, t in zip(sigmas, tables)]
     q = select.average_worlds(tables, sigmas)           # (checks every table)
     if rule == "equilibrium":                           # an opponent cannot be averaged over worlds: its options differ
         return kept, np.mean([select.improved(policy, kept, s, np.round(t, Q_STEP), rule=rule)

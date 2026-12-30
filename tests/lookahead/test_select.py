@@ -191,3 +191,48 @@ def test_target_round_trip():
     np.testing.assert_allclose(p.sum(), 1, atol=1e-6)
     with pytest.raises(ValueError, match="target"):
         select.target(CAND, probs[:2])
+
+
+# ---------------------------------------------------------------------------------------------- an opponent that looks ahead too
+def test_foreseen_at_share_0_is_the_opponents_own_mix():
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, RPS, 0), SIGMA, rtol=1e-12)
+
+
+def test_foreseen_is_the_formula():
+    table = np.array([[0.50, 0.60, 0.40], [0.55, 0.52, 0.61], [0.45, 0.70, 0.50]])
+    mine = POLICY[CAND] / POLICY[CAND].sum()
+    theirs = SIGMA * np.exp(-(mine @ table) / select.OPP_TEMPERATURE)
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, table, 1), theirs / theirs.sum(), rtol=1e-12)
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, table, 0.25), 0.25 * theirs / theirs.sum() + 0.75 * SIGMA, rtol=1e-12)
+
+
+def test_foreseen_leaves_out_what_my_policy_never_plays():
+    policy = np.array([0.0, 0.97, 0.0, 0.02, 0.01])             # the last two are under 5% of the favourite
+    table = np.array([[0.9, 0.1, 0.5], [0.0, 1.0, 0.5], [0.0, 1.0, 0.5]])
+    y = select.foreseen(policy, CAND, np.full(3, 1 / 3), table, 1)
+    np.testing.assert_allclose(y, np.exp(-table[0] / 0.03) / np.exp(-table[0] / 0.03).sum(), rtol=1e-9)
+
+
+# ---------------------------------------------------------------------------------------------- the turn as a game
+def test_solved_leaves_equal_rows_at_the_policy():
+    np.testing.assert_allclose(select.solved(POLICY, CAND, [SIGMA], [np.full((3, 3), 0.4)], 0.03), POLICY[CAND] / POLICY[CAND].sum(), rtol=1e-9)
+
+
+def test_solved_mixes_on_rock_paper_scissors():
+    even = np.array([0.0, 1, 0, 1, 1]) / 3
+    p = select.solved(even, CAND, [np.full(3, 1 / 3)] * 2, [RPS, RPS], 0.03)
+    np.testing.assert_allclose(p, 1 / 3, atol=1e-6)
+
+
+def test_solved_is_where_neither_side_wants_to_move():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        tables = [rng.random((3, 4)) * 0.3 + 0.3 for _ in range(3)]
+        sigmas = [rng.dirichlet(np.ones(4)) for _ in range(3)]
+        x = select.solved(POLICY, CAND, sigmas, tables, 0.05)
+        q = np.zeros(3)
+        for s, t in zip(sigmas, tables):
+            y = s * np.exp(-(x @ t) / select.OPP_TEMPERATURE)
+            q += t @ (y / y.sum()) / 3
+        want = POLICY[CAND] * np.exp(q / 0.05)
+        np.testing.assert_allclose(x, want / want.sum(), atol=0.02)

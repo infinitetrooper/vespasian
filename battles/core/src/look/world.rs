@@ -235,6 +235,7 @@ impl Mon {
         for h in &self.hits {
             c.attacked_by |= 1 << (6 * h.by.0 + h.by.1);
             if let Some(damage) = h.damage.filter(|_| h.by.0 != me) {
+                mon.record.damaged_by.retain(|d| (d.side, d.id) != (side(h.by.0), h.by.1)); // (each foe's latest hit, not all)
                 mon.record.damaged_by.push(DamagedBy { side: side(h.by.0), id: h.by.1, slot: slot(&h.slot).ok(), damage, this_turn: false });
             }
         }

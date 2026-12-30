@@ -20,6 +20,7 @@ const {Teams} = require('pokemon-showdown');
 const {Game} = require('../game');
 const {Rng} = require('../rng');
 const {setup, player, breathe} = require('./closed_play');
+const {open} = require('../lookahead');
 const {fromPlayer} = require('../lookahead/root');
 const {sampleHidden, HiddenError} = require('../lookahead/world');
 const {buildWorld} = require('../lookahead/build');
@@ -30,7 +31,6 @@ const closed = require('../lookahead/closed');
 const {legalActions} = require('../actions');
 const {main} = require('./cli');
 
-const {open} = require('../lookahead');
 const PACK = path.resolve(__dirname, '../../..', 'data/packs/md-v2');
 const SIDES = ['p1', 'p2'], OPP = {p1: 'p2', p2: 'p1'};
 const median = xs => (xs.length ? Math.round(xs.sort((a, b) => a - b)[xs.length >> 1]) : null);
