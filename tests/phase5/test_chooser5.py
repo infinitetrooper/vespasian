@@ -148,6 +148,28 @@ def test_the_option_works_on_the_processor_only():
         Actor(model_api.play_encoder(), "cpu", 1, options={"half": True})
 
 
+def test_a_row_that_plays_nothing_scores_zero(model, blocks):
+    """Joint rows of two "none" options (26), with no other position in the batch that names one."""
+    from vespasian.rsenc import wire
+
+    b, n = next((b, n) for b, n in zip(*blocks) if not b[19])
+    a = wire.decode(b)
+    rows = a["joint"][a["joint_mask"].astype(bool)].astype("<u2")
+    at = b.index(rows.tobytes())
+    rows[:] = 26
+    none = b[:at] + rows.tobytes() + b[at + rows.nbytes:]
+    want, logits, value = both(model, [none], [n])
+    agree(want, logits, value)
+    assert (logits[0, :n] == 0).all()
+
+
+def test_weights_made_in_inference_mode(blocks):
+    with torch.inference_mode():
+        m = net.make_model5(SEED + 4).eval()
+    b, n = blocks[0][:3], blocks[1][:3]
+    assert torch.equal(asked(m, b, n).logits, chooser.Chooser(m).run(b, n)[0])
+
+
 @pytest.mark.parametrize("size", [None, 1, 15, 17])
 def test_half_precision_hardly_moves_the_choices(model, blocks, size):
     """Marks, written before the first Mac run: the chances of the moves within a KL of 1e-4 on average and 0.01 at most, win

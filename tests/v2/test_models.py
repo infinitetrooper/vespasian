@@ -539,6 +539,8 @@ def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped
     rust = models.render(s, run_seed=5, k_updates=7)
     run.check_settings(rust)
     assert run.trainer_options(rust)["actor_options"] == {"rust": True}
+    with pytest.raises(run.Refused, match="processor"):
+        run.check_settings(models.render({**s, "speed": {"actor": {"rust": True}}}, run_seed=5, k_updates=7))
     s["speed"]["actor"]["half"] = True                      # half precision waits for the user's word, whatever the settings say
     with pytest.raises(run.Refused, match="full precision"):
         run.check_settings(models.render(s, run_seed=5, k_updates=7))

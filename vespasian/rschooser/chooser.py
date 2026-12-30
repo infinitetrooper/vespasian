@@ -11,7 +11,8 @@
                                         whenever a weight changed: model(Blocks(...), predict=False). The move chooser's
                                         options "rust" and "half" (selfplay/actor.py) ask this way, so whatever wraps the model still sees each pass.
 
-Two threads may call one Chooser at once. New weights need a new Chooser. A block that wire.decode refuses raises ValueError.
+Two threads may call one Chooser at once. New weights need a new Chooser. A block whose sizes, version, or schema are not the
+encoder's raises ValueError; wire.check looks closer.
 """
 from __future__ import annotations
 
@@ -151,7 +152,10 @@ class Blocks(dict):
         """(logits, value) of FullNet `model` for these blocks."""
         weights = tuple(model.state_dict(keep_vars=True).values())
         # (torch counts every write into a tensor but one through .data, as net.KEEP_TABLES says)
-        key = (self.half, *((id(t), t._version) for t in weights))
+        try:
+            key = (self.half, *((id(t), t._version) for t in weights))
+        except RuntimeError:                                  # a weight made in inference mode has no version counter
+            return Chooser(model, self.half).run(self.blocks, self.ns)
         kept = model.__dict__.get(net.KEPT_CHOOSER)
         if kept is None or kept[0] != key:
             kept = model.__dict__[net.KEPT_CHOOSER] = (key, weights, Chooser(model, self.half))

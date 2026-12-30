@@ -8,7 +8,8 @@ to learn. **It is off by default**: MD V2 does not use it, and nothing is chosen
 | `"speed": {"actor": {"rust": true}}` | The whole pass in Rust, in full precision: PyTorch's answers up to rounding |
 | `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers in half precision. Close to the same answers. **A real run refuses it** until the user allows half precision there |
 
-Build it with `python -m vespasian.rschooser.build`. It needs Rust and clang, and downloads nothing.
+Build it with `python -m vespasian.rschooser.build`. It needs Rust and clang, and downloads nothing. Build it again after
+any change in `chooser/`: an old library is used as it is.
 
 ## Where the time goes
 

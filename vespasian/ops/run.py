@@ -290,6 +290,8 @@ def check_actor_settings(cfg: dict) -> None:
         opts = check_options(opts)
     except ValueError as e:
         raise Refused(f"trainer actor: {e}") from None
+    if opts.get("rust") and (dev or tb.get("device")) != "cpu":
+        raise Refused("trainer actor sets rust, which works on the processor: it needs actor_device \"cpu\"")
     if cfg.get("dev"):
         return
     if dev is not None and dev not in (tb.get("device"), _speed(cfg).get("actor_device")):

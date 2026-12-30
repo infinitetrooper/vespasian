@@ -54,6 +54,20 @@ def test_two_minibatches_a_step_are_one_of_twice_the_size(kind, monkeypatch):
     assert _same(small, big, 2e-5) and not _same(start, big, 5e-4)
 
 
+def test_the_minibatch_setting_is_the_twice_as_large_minibatch(monkeypatch):
+    from vespasian.train import ppo, ppo5
+
+    ro = _rollout(2048, 9)
+    _, set_, ref, fast = _pair(_cfg(minibatch=1024, batch_size=2048))
+    with pytest.raises(ValueError, match="only the fast trainer"):
+        ref.update(copy.deepcopy(ro))
+    st = fast.update(copy.deepcopy(ro))
+    monkeypatch.setattr(ppo, "MINIBATCH", 1024)
+    monkeypatch.setattr(ppo5, "MINIBATCH", 1024)
+    _, want, _, fast = _pair(_cfg(batch_size=2048))
+    assert st == fast.update(copy.deepcopy(ro)) and st["optimizer_steps"] == 4 and _same(set_, want, 0.0)
+
+
 def test_the_fast_trainer_still_equals_the_reference():
     a, b, ref, fast = _pair(_cfg(accumulate=2))
     for k in range(2):

@@ -187,6 +187,9 @@ class Actor:
             raise ValueError("the actor's option half needs rust")
         if self.rust and (self._gpu(self.device) or not self.arrays):
             raise ValueError("the actor's option rust works on the processor, for Rust-encoded frames")
+        if self.rust:                                         # a library that is not built stops the run here, not at its first move
+            from vespasian.rschooser.chooser import library
+            library()
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
         self.models: dict = {}

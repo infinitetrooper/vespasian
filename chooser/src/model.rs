@@ -706,7 +706,7 @@ impl Model {
                 }
             }
         }
-        if !opts.is_empty() {
+        if bl.iter().any(|k| k.n_joint > 0) {
             let ho = &self.hot[8];
             let wo = ho.width() + 2;
             let mut needs = [Needed::new(n * TOK), Needed::new(n * TOK), Needed::new(n * TOK)];
