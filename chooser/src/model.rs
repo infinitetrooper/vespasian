@@ -4,6 +4,7 @@
 //! on the weights alone is worked out when they are loaded.
 
 use std::collections::HashMap;
+use std::ffi::c_void;
 
 use crate::math::*;
 use crate::wire::*;
@@ -223,6 +224,7 @@ pub struct Model {
     ftok_count: Vec<f32>,
     ftok_ln: Norm,
     layers: Vec<Layer>,
+    half: Option<Half>, // the layers in half precision, when asked for
     norm: Norm,
     ctx_proj: Linear,
     policy: Scorer,
@@ -234,7 +236,53 @@ pub struct Model {
 /// Working memory a thread keeps between chunks.
 #[derive(Default)]
 pub struct Scratch {
+    half: Option<Room>,
     b: [Vec<f32>; 14],
+}
+
+extern "C" {
+    fn half_new(x: *const f32, layers: i32) -> *mut c_void;
+    fn half_free(h: *mut c_void);
+    fn half_room() -> *mut c_void;
+    fn half_room_free(r: *mut c_void);
+    fn half_layers(h: *const c_void, room: *mut c_void, n: i32, z: *mut f32);
+}
+
+/// half.c's copy of the layers. Only read once made, so threads share it.
+struct Half(*mut c_void);
+unsafe impl Send for Half {}
+unsafe impl Sync for Half {}
+struct Room(*mut c_void);
+
+impl Half {
+    fn new(layers: &[Layer]) -> Half {
+        let mut x = vec![];
+        for l in layers {
+            for (norm, products) in [(&l.ln1, [&l.qkv, &l.proj]), (&l.ln2, [&l.ff1, &l.ff2])] {
+                x.extend([&norm.w[..], &norm.b[..]].concat());
+                products.iter().for_each(|p| x.extend([&p.w[..], &p.b[..]].concat()));
+            }
+        }
+        // SAFETY: x holds what half_new reads for each layer, in its order.
+        Half(unsafe { half_new(x.as_ptr(), layers.len() as i32) })
+    }
+    fn run(&self, n: usize, z: &mut [f32], room: &mut Option<Room>) {
+        assert!(z.len() >= n * TOK * D);
+        // SAFETY: z holds n positions, and the room is this thread's own.
+        unsafe { half_layers(self.0, room.get_or_insert_with(|| Room(half_room())).0, n as i32, z.as_mut_ptr()) }
+    }
+}
+impl Drop for Half {
+    fn drop(&mut self) {
+        // SAFETY: made by half_new, freed once.
+        unsafe { half_free(self.0) }
+    }
+}
+impl Drop for Room {
+    fn drop(&mut self) {
+        // SAFETY: made by half_room, freed once.
+        unsafe { half_room_free(self.0) }
+    }
 }
 
 /// Added to nothing.
@@ -312,7 +360,7 @@ impl Needed {
 }
 
 impl Model {
-    pub fn new(x: &[f32], plan: &[i32], head: [u8; 16]) -> Model {
+    pub fn new(x: &[f32], plan: &[i32], head: [u8; 16], half: bool) -> Model {
         let mut r = Reader { x, plan };
         let (layers, name_rows, desc_rows, active, moves_at, moves) = (r.int(), r.int(), r.int(), r.int(), r.int(), r.int());
         let mon_names = r.names();
@@ -354,7 +402,7 @@ impl Model {
         let (fact_att, fact_tgt) = (r.linear(D, DF, false), r.linear(D, DF, false));
         let (fact_ln, fact_mlp, ftok_lin) = (r.norm(DF), r.mlp(DF), r.linear(DF, D, true));
         let (ftok_type, ftok_count, ftok_ln) = (r.take(K * D), r.take(D), r.norm(D));
-        let layers = (0..layers)
+        let layers: Vec<Layer> = (0..layers)
             .map(|_| Layer {
                 ln1: r.norm(D),
                 qkv: r.linear(D, 3 * D, true),
@@ -364,6 +412,7 @@ impl Model {
                 ff2: r.linear(4 * D, D, true),
             })
             .collect();
+        let half = half.then(|| Half::new(&layers));
         let (norm, ctx_proj) = (r.norm(D), r.linear(4 * D, D, true));
         let policy = Scorer {
             move_gain: r.take(D),
@@ -395,7 +444,7 @@ impl Model {
             head, active, names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
             hot, mon_small, mv_small, mv_ln, mv_mlp, mv_out_ln, mv_pool, hmon, mon_ln, act_small, turn_small, act_to_mon,
             act_to_field, field_small, hfield, field_ln, fact_small, fact_move, fact_desc, fact_att, fact_tgt, fact_ln, fact_mlp,
-            ftok_lin, ftok_type, ftok_count, ftok_ln, layers, norm, ctx_proj, policy, preview, value0, value2,
+            ftok_lin, ftok_type, ftok_count, ftok_ln, layers, half, norm, ctx_proj, policy, preview, value0, value2,
         }
     }
 
@@ -616,8 +665,12 @@ impl Model {
 
         // ---- the transformer ----
         let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
-        for l in &self.layers {
-            l.run(n, z, &mut shift, a, b, c);
+        if let Some(half) = &self.half {
+            half.run(n, z, &mut s.half);
+        } else {
+            for l in &self.layers {
+                l.run(n, z, &mut shift, a, b, c);
+            }
         }
         layer_norm(z, &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
         let four = zeros(a, n * 4 * D);

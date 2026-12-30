@@ -13,15 +13,16 @@ use model::{Model, Scratch};
 /// The number of positions that go through the model together: their token rows and widest layer stay in the processor's cache.
 const CHUNK: usize = 64;
 
-/// The weights and how to read a position (chooser.py writes both), and the 16 bytes every block must start with. Null on an error.
+/// The weights and how to read a position (chooser.py writes both), the 16 bytes every block must start with, and whether the
+/// transformer's layers run in half precision. Null on an error.
 ///
 /// # Safety
 /// `x`, `plan` and `head` point to nx, np and 16 values.
 #[no_mangle]
-pub unsafe extern "C" fn chooser_new(x: *const f32, nx: usize, plan: *const i32, np: usize, head: *const u8) -> *mut Model {
+pub unsafe extern "C" fn chooser_new(x: *const f32, nx: usize, plan: *const i32, np: usize, head: *const u8, half: i32) -> *mut Model {
     catch_unwind(|| {
         let (x, plan) = (std::slice::from_raw_parts(x, nx), std::slice::from_raw_parts(plan, np));
-        Box::into_raw(Box::new(Model::new(x, plan, *(head as *const [u8; 16]))))
+        Box::into_raw(Box::new(Model::new(x, plan, *(head as *const [u8; 16]), half != 0)))
     })
     .unwrap_or(std::ptr::null_mut())
 }

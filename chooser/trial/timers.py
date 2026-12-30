@@ -20,7 +20,8 @@ d = (r / "model.rs").read_text()
 a = "for (qkv, out) in b[..rows * 3 * D].chunks_exact(TOK * 3 * D)"
 assert d.count(a) == 1
 d = d.replace(a, "let l4 = lap(4);\n        " + a).replace("        self.proj.add_to(rows, a, z);", "        drop(l4);\n        self.proj.add_to(rows, a, z);")
-assert "drop(l4)" in d
+d = d.replace("            half.run(", "            let _l5 = lap(5);\n            half.run(")
+assert "drop(l4)" in d and "lap(5)" in d
 (r / "model.rs").write_text(d)
 l = (r / "lib.rs").read_text()
 l = l.replace("const CHUNK: usize = 64;", "").replace("        let m = &*m;\n", "        let m = &*m;\n        let _lap = math::lap(0);\n        #[allow(non_snake_case)] let CHUNK: usize = std::env::var(\"CHUNK\").map_or(64, |x| x.parse().unwrap());\n")

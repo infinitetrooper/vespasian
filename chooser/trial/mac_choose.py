@@ -51,7 +51,14 @@ def chooser(job):
         for p, _ in pickle.loads(Path(job["pool"]).read_bytes()):
             b, n = unpack5_raw(p)[:2]
             bl += b; ns += [int(x) for x in n]
-        c = Chooser(net.make_model5(1))
+        w = torch.load(job["weights"], map_location="cpu", weights_only=True)
+        m = net.make_model5(1); m.load_state_dict(w.get("weights", w))
+        c, kl = Chooser(m, job["half"]), None
+        if job["half"]:                                  # the matrix unit's answers against full precision's
+            (l, v), (h, u) = Chooser(m).run(bl[:512], ns[:512]), c.run(bl[:512], ns[:512])
+            f, x, y = torch.isfinite(l), l.double().log_softmax(-1), h.double().log_softmax(-1)
+            k = torch.where(f, x.exp() * (x - y), 0).sum(-1)
+            kl = f"KL mean {k.mean():.1e} max {k.max():.1e}, win chance off {(u - v).abs().max():.1e}"
         def step():
             i = torch.randperm(len(bl))[:K].tolist()
             l, v = c.run([bl[x] for x in i], [ns[x] for x in i], T)
@@ -63,9 +70,10 @@ def chooser(job):
     r = mb.timed(step, job["seconds"], "cpu", 0.25)
     out = {"per_s": r["late"]}
     if job["how"] == "rust":
+        out["kl"] = kl
         k = (ctypes.c_uint64 * 6)()
         c._lib.chooser_clock(k)
-        out["share"] = {n: round(k[i] / k[0], 3) for i, n in enumerate(("whole", "products", "gelu", "norms", "attention"))}
+        out["share"] = {n: round(k[i] / k[0], 3) for i, n in enumerate(("whole", "products", "gelu", "norms", "attention", "half layers"))}
     return out
 
 def ready(job, me):
@@ -104,7 +112,7 @@ def main():
         if p.wait(timeout=600) or not (folder / f"{kind}.out").exists():
             raise RuntimeError(f"{kind} failed:\n" + (folder / f"{kind}.log").read_text()[-1500:])
         return json.loads((folder / f"{kind}.out").read_text())
-    def arm(name, games=0, learn=True, gpu=0.0, keep=1.0, how=None, T=1, K=1024, chunk=64, secs=40, first=False):
+    def arm(name, games=0, learn=True, gpu=0.0, keep=1.0, half=False, how=None, T=1, K=1024, chunk=64, secs=40, first=False):
         K = 64 if a.smoke else K
         secs = 5 if a.smoke else secs
         who = (["learner"] if learn else []) + (["chooser"] if how else [])
@@ -113,7 +121,7 @@ def main():
         mine.extend(calcs)
         try:
             ps = ([("learner", start("learner", gpu_share=gpu, keep=keep, who=who, seconds=secs))] if learn else []) + \
-                 ([("chooser", start("chooser", how=how, threads=T, rows=K, chunk=chunk, first=first, who=who, seconds=secs))] if how else [])
+                 ([("chooser", start("chooser", how=how, half=half, threads=T, rows=K, chunk=chunk, first=first, who=who, seconds=secs))] if how else [])
             time.sleep(0.6 * secs)
             busy = subprocess.run(["ps", "-Arc" if sys.platform == "darwin" else "-A", "-o", "%cpu=,comm="], capture_output=True, text=True).stdout.splitlines()
             out = {k: finish(k, p) for k, p in ps}
@@ -122,7 +130,7 @@ def main():
         l = LEARNED / out["learner"]["per_s"] if learn else None
         c = CHOSEN * (1 - gpu) / out["chooser"]["per_s"] if how else None
         print(f"{name:36s} | GPU {l and round(l, 2)} | choosing {c and round(c, 2)} | calculator {rate and round(CHOSEN / rate, 1)} | "
-              f"{out.get('learner', {}).get('heat', '')} {out.get('chooser', {}).get('share', '')}", flush=True)
+              f"{out.get('learner', {}).get('heat', '')} {out.get('chooser', {}).get('share', '')} {out.get('chooser', {}).get('kl') or ''}", flush=True)
         print("     busy:", "; ".join(" ".join(x.split()) for x in busy[:8]), flush=True)
         return c
     began = time.time()
@@ -130,19 +138,21 @@ def main():
         print("seconds per 1,000 games" + (" (SMOKE: means nothing)" if a.smoke else ""), flush=True)
         finish("prepare", start("prepare"))
         only = a.only.split(",")
+        h = dict(how="rust", half=True)
         if "solo" in only:
-            for ch in (16, 32, 64): arm(f"rust 1 thread/{ch}", learn=False, how="rust", chunk=ch, secs=8)
+            arm("full precision, alone", learn=False, how="rust", secs=8)
+            for again in ("", " again"): arm("half precision, alone" + again, learn=False, secs=8, **h)
+            arm("half precision, 2 threads, alone", learn=False, secs=8, T=2, **h)
         if "both" in only:
-            for n in (0, 2):
-                arm(f"rust +{n}", n, how="rust")
-                arm(f"rust first +{n}", n, how="rust", first=True)
+            arm("2 calculators alone", 2, learn=False, secs=20)
+            arm("2 calculators, half precision", 2, learn=False, secs=20, **h)
             half = dict(games=2, keep=0.5)
-            arm("half learned +2, no choosing", **half)
-            arm("half learned +2, GPU chooses", gpu=1.0, **half)
-            arm("half learned +2, rust first", how="rust", first=True, **half)
-            for again in ("", " again"):
-                arm("half learned +2, rust 1/2" + again, gpu=0.5, how="rust", **half)
-                arm("half learned +2, rust first 1/2" + again, gpu=0.5, how="rust", first=True, **half)
+            arm("half learned +0, half precision", keep=0.5, **h)
+            for again in ("", " again"): arm("half learned +1, half precision" + again, 1, keep=0.5, **h)
+            arm("half learned +1, full precision", 1, keep=0.5, how="rust")
+            for again in ("", " again"): arm("half learned +2, half precision" + again, **half, **h)
+            arm("half learned +2, half precision 3/4", gpu=0.25, **half, **h)
+            arm("half learned +2, full precision", how="rust", **half)
         print(f"took {(time.time() - began) / 60:.0f} minutes", flush=True)
     finally:
         for p in mine:

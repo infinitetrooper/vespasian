@@ -37,7 +37,7 @@ _PLACES = {"fact_cat": ("group", "attacker", "target", "move", "move_vec"), "mov
 def library() -> ctypes.CDLL:
     lib = ctypes.CDLL(str(LIBRARY))
     P, S = ctypes.c_void_p, ctypes.c_size_t
-    lib.chooser_new.restype, lib.chooser_new.argtypes = P, [P, S, P, S, P]
+    lib.chooser_new.restype, lib.chooser_new.argtypes = P, [P, S, P, S, P, ctypes.c_int32]
     lib.chooser_free.restype, lib.chooser_free.argtypes = None, [P]
     lib.chooser_run.restype, lib.chooser_run.argtypes = ctypes.c_int64, [P, P, P, S, S, S, P, P]
     return lib
@@ -103,7 +103,7 @@ def _width(ns) -> int:
 
 
 class Chooser:
-    def __init__(self, model):
+    def __init__(self, model, half: bool = False):
         state = model if isinstance(model, dict) else model.state_dict()
         layers = 1 + max(int(k.split(".")[1]) for k in state if k.startswith("blocks."))
         order = _order(layers)
@@ -118,7 +118,7 @@ class Chooser:
         p = wire._plan()
         head = wire._HEAD.pack(wire.MAGIC, wire.WIRE_VERSION, p["schema_version"], p["schema_id"], *[0] * 7, bytes(12), 0)[:16]
         self._lib, self._at = library(), None
-        self._at = self._lib.chooser_new(x.ctypes.data, x.size, plan.ctypes.data, plan.size, head)
+        self._at = self._lib.chooser_new(x.ctypes.data, x.size, plan.ctypes.data, plan.size, head, int(half))
         if not self._at:
             raise ValueError("the chooser refused the weights")
 

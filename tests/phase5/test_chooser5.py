@@ -137,6 +137,21 @@ def test_the_option_works_on_the_processor_only():
         Actor(model_api.play_encoder(), "mps", 1, options={"rust": True})
 
 
+@pytest.mark.parametrize("size", [None, 1, 15, 17])
+def test_half_precision_hardly_moves_the_choices(model, blocks, size):
+    """Marks, written before the first Mac run: the chances of the moves within a KL of 1e-4 on average and 0.01 at most, win
+    chances within 0.01. (torch's own half precision sums in full precision inside a product: about 2e-6.)"""
+    b, n = blocks[0][:size], blocks[1][:size]
+    with torch.inference_mode():
+        want = model(batch_from_blocks(b, n, None), predict=False)
+    logits, value = chooser.Chooser(model, half=True).run(b, n)
+    there = torch.isfinite(want.logits)
+    assert torch.equal(there, torch.isfinite(logits)) and torch.isfinite(value).all()
+    x, y = want.logits.double().log_softmax(-1), logits.double().log_softmax(-1)
+    kl = torch.where(there, x.exp() * (x - y), 0).sum(-1)
+    assert kl.mean() < 1e-4 and kl.max() < 0.01 and (value - want.value).abs().max() < 0.01
+
+
 def test_a_bad_block_is_refused(model, blocks):
     c, (b, n) = chooser.Chooser(model), blocks
     for bad in (b[1][:-1], b[1] + b"\0", b"X" + b[1][1:], b[1][:39], b""):
