@@ -134,7 +134,7 @@ impl Narrowing {
         let Some(Some(e)) = self.entries.get(k) else { return Ok(()) };
         let mon = battle::side(input, seen.hidden_slot.0).mons.get(k).ok_or_else(|| format!("no Pokémon {k}"))?;
         let species = hidden::stats_species(mon);
-        let stats = hidden::row_stats(&e.row, species)?;
+        let stats = hidden::table()?.row_stats(&e.row, species)?;
         let (lens, flat) = &stats.different;
         let left: Vec<u32> = e.left.iter().map(|&b| b as u32).collect();
         let (_, kept) = hidden::narrow_order(input.clone(), extra, seen, lens, flat, &left).map_err(|e| e.to_string())?;

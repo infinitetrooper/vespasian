@@ -957,28 +957,29 @@ fn ends_of(rolls: &Rolls) -> Option<[i64; 2]> {
     Some([*rolls.iter().min()?, *rolls.iter().max()?])
 }
 
-/// A usage row's spreads as stats of the species: worked out once per process, as the table is.
-pub fn row_stats(row: &str, species: Sym) -> Result<Arc<RowStats>, String> {
-    let table = table()?;
-    let known = table.stats.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
-    if let Some((_, stats)) = known.read().unwrap().iter().find(|x| x.0 == species) {
-        return Ok(stats.clone());
+impl Table {
+    /// A usage row's spreads as stats of the species: worked out once per process, as the table is.
+    pub fn row_stats(&self, row: &str, species: Sym) -> Result<Arc<RowStats>, String> {
+        let known = self.stats.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
+        if let Some((_, stats)) = known.read().unwrap().iter().find(|x| x.0 == species) {
+            return Ok(stats.clone());
+        }
+        let buckets = &self.rows[row];
+        let members = buckets.iter().map(|b| b.members.iter().map(|m| spread_stats(species, m.nature, &m.sp)).collect::<Option<Vec<_>>>());
+        let members = members.collect::<Option<Vec<_>>>().ok_or_else(|| CAUSE_NO_SPECIES.to_string())?;
+        let mut different = (Vec::new(), Vec::new());
+        for list in &members {
+            let mut list = list.clone();
+            list.sort_unstable();
+            list.dedup();
+            different.0.push(list.len() as u32);
+            different.1.extend(list.into_iter().flatten());
+        }
+        let reps = buckets.iter().zip(&members).map(|(b, list)| list[b.rep]).collect();
+        let stats = Arc::new(RowStats { reps, members, different });
+        known.write().unwrap().push((species, stats.clone()));
+        Ok(stats)
     }
-    let buckets = &table.rows[row];
-    let members = buckets.iter().map(|b| b.members.iter().map(|m| spread_stats(species, m.nature, &m.sp)).collect::<Option<Vec<_>>>());
-    let members = members.collect::<Option<Vec<_>>>().ok_or_else(|| CAUSE_NO_SPECIES.to_string())?;
-    let mut different = (Vec::new(), Vec::new());
-    for list in &members {
-        let mut list = list.clone();
-        list.sort_unstable();
-        list.dedup();
-        different.0.push(list.len() as u32);
-        different.1.extend(list.into_iter().flatten());
-    }
-    let reps = buckets.iter().zip(&members).map(|(b, list)| list[b.rep]).collect();
-    let stats = Arc::new(RowStats { reps, members, different });
-    known.write().unwrap().push((species, stats.clone()));
-    Ok(stats)
 }
 
 /// For each listed bucket, whether its representative's hit always and whether it ever knocks the target out, without a
@@ -1248,12 +1249,14 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
         Observation::Exact { .. } => (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark)),
     };
     let mut g = Guesser::new(input, h);
-    let stats = row_stats(row, g.species)?;
+    let stats = t.row_stats(row, g.species)?;
+    // a guess that another Pokémon's stats are taken for reads differently (`Shared`): then every case goes one by one
+    let apart = !remaining.iter().filter_map(|&b| stats.members.get(b)).flatten().any(|s| g.mistaken(&five_of(&stats_of(s))));
     // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
     let mut cache: Vec<(u8, HashMap<Key, Dealt, FxBuild>)> = Vec::new();
     let mut shared = Shared::new();
-    // what became of a member (`Template::tries`), by the stats the hit reads and the max HP
+    // what became of a member (`Hit::tries`), by the stats the hit reads and the max HP
     let mut tried: Vec<([i32; 5], i64, Tried)> = Vec::new();
     let mut evaluations = 0;
     let mut members_checked = 0;
@@ -1269,8 +1272,8 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
             let stats = stats.members[b][i];
             let maxhp = stats[0] as i64;
             let five = [stats[1], stats[2], stats[3], stats[4], stats[5]];
-            // one hit stands for every member whose stats another Pokémon doesn't have: no need for the cases one by one
-            let hit = if g.mistaken(&five) { None } else { shared.template.0.iter().find(|x| !x.reads.exact_hp) };
+            // one hit stands for every member: no need for the cases one by one
+            let hit = if apart { shared.template.0.iter().find(|x| !x.reads.exact_hp) } else { None };
             if let Some(hit) = hit {
                 let read = masked5(hit.reads.mask, &five);
                 let known = tried.iter().find(|x| (x.0, x.1) == (read, maxhp)).map(|x| x.2);
@@ -1344,7 +1347,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
                     }
                 }
             }
-            if let Some(hit) = shared.template.0.iter().find(|x| !x.reads.exact_hp).filter(|_| !g.mistaken(&five)) {
+            if let Some(hit) = shared.template.0.iter().find(|x| !x.reads.exact_hp).filter(|_| apart) {
                 let t = if nc { Tried::NotComputed } else if consistent { Tried::Fits } else { Tried::Ruled };
                 tried.push((masked5(hit.reads.mask, &five), maxhp, t));
             }

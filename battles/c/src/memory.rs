@@ -82,7 +82,7 @@ unsafe impl GlobalAlloc for Keeping {
         let Some(i) = shelf(was.size(), was.align()) else { return System.dealloc(block, was) };
         SHELVES.with(|s| {
             let count = s[i].count.get();
-            if count as usize * size_of_shelf(i) >= KEEP {
+            if (count as usize + 1) * size_of_shelf(i) > KEEP {
                 return System.dealloc(block, layout(i));
             }
             let kept: *mut Kept = block.cast();

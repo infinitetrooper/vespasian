@@ -380,7 +380,7 @@ impl<'a> Ctx<'a> {
         }
         let Some(name) = self.opts.rows.get(index).and_then(|r| r.as_deref()) else { return Ok(None) };
         let weights = self.data.weights.get(name).ok_or_else(|| format!("no bucket weights for {name}"))?;
-        let by_spread = hidden::row_stats(name, m.species_id);
+        let by_spread = hidden::table().and_then(|t| t.row_stats(name, m.species_id));
         let remaining = match self.opts.remaining.get(index).and_then(|r| r.as_ref()) {
             Some(r) if !r.is_empty() => r.clone(),
             _ => (0..weights.len()).collect(),
