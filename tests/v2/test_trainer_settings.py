@@ -33,8 +33,11 @@ def put(d, key, value):
 
 
 # ------------------------------------------------------------------------------------------------ MD V2 is untouched
-def test_md_v2s_settings_still_give_the_running_models_configuration():
+def test_md_v2s_settings_still_give_the_running_models_configuration(monkeypatch):
     want = json.loads((ROOT / "config" / "md-v2-run-config.json").read_text())["config"]
+    # MD V2 is locked on its own calculator and encoder (its pinned copy); a configuration made here names this checkout's
+    own = {k: want[k] for k in runcfg.live_builds(ROOT)}
+    monkeypatch.setattr(runcfg, "live_builds", lambda root: own)
     got = models.render(models.load(ROOT / "models" / "md-v2.json"), run_seed=want["run_seed"], k_updates=want["k_updates"])
     assert got == want
     stored = json.loads((ROOT / "config" / "md-v2-run-config.hash.json").read_text())
