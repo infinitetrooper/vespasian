@@ -386,6 +386,12 @@ impl Guesser {
         (self.hidden.side, self.hidden.index) == (h.side, h.index)
     }
 
+    /// Whether another Pokémon's five stats are all legal for the hidden one (`mistaken` of some guess).
+    fn mistakable(&self) -> bool {
+        let legal = |five: &[i32; 5]| self.legal.is_none_or(|l| five.iter().zip(&l[1..]).all(|(v, (lo, hi))| (lo..=hi).contains(&v)));
+        self.others.iter().any(legal)
+    }
+
     /// Whether another Pokémon's five stats could be a corner of the legal ones (`mistaken` of some corner).
     fn mistaken_corner(&self, legal: &[(i32, i32); 6]) -> bool {
         self.others.iter().any(|five| five.iter().zip(&legal[1..]).all(|(&v, &(lo, hi))| v == lo || v == hi))
@@ -1181,12 +1187,37 @@ enum Tried {
 }
 
 impl Hit {
+    /// Whether what was seen lies below the hit's lowest value or above its highest at every one of these HPs. Only for a
+    /// hit whose damage step leaves alone everything but the cap at the HP left.
+    fn out_of_reach(&self, role: Role, stats: &Stats, maxhp: i64, hps: &std::ops::RangeInclusive<i64>, obs: Observation) -> bool {
+        if self.formulas.plan != damage::DealtPlan::default() || hps.is_empty() {
+            return false;
+        }
+        match obs {
+            Observation::Exact { loss, crit } => {
+                let Some(hp) = self.formulas.target_hp.0.filter(|&hp| hp > 0) else { return false };
+                let [lo, hi] = self.ends(role, stats, crit).map(|v| v.min(hp as i64));
+                loss < lo || loss > hi
+            }
+            Observation::Shown { after, crit, .. } => {
+                let [lo, hi] = self.ends(role, stats, crit);
+                // the most HP it can be left with, and the least
+                let left = |hp: i64, v: i64| shown(hp - v.min(hp), maxhp).0;
+                after.0 > left(*hps.end(), lo) || after.0 < left(*hps.start(), hi)
+            }
+        }
+    }
+
     /// One member against an observed hit, and at how many HPs it was tried (they go up to the first that settles it).
     fn tries(&self, role: Role, stats: &Stats, maxhp: i64, (pct, mark): (i64, u8), obs: Observation) -> (Tried, usize) {
         let (Observation::Exact { crit, .. } | Observation::Shown { crit, .. }) = obs;
+        let hps_shown = band(maxhp, pct, mark);
+        if self.out_of_reach(role, stats, maxhp, &hps_shown, obs) {
+            return (Tried::Ruled, hps_shown.count());
+        }
         let rolls = self.formulas.states[crit as usize].rolls(role == Role::Target, stats);
         let mut hps = 0;
-        for hp in band(maxhp, pct, mark) {
+        for hp in hps_shown {
             hps += 1;
             let at = if role == Role::Target { (Some(hp as i32), Some(maxhp as i32)) } else { self.formulas.target_hp };
             match self.formulas.plan.dealt_at(&rolls, at) {
@@ -1323,7 +1354,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
     let mut g = Guesser::new(input, h);
     let stats = t.row_stats(row, g.species)?;
     // a guess that another Pokémon's stats are taken for reads differently (`Shared`): then every case goes one by one
-    let apart = !remaining.iter().filter_map(|&b| stats.members.get(b)).flatten().any(|s| g.mistaken(&five_of(&stats_of(s))));
+    let apart = !g.mistakable() || !remaining.iter().filter_map(|&b| stats.members.get(b)).flatten().any(|s| g.mistaken(&five_of(&stats_of(s))));
     // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
     let mut cache: Vec<(u8, HashMap<Key, Dealt, FxBuild>)> = Vec::new();
@@ -1344,6 +1375,12 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
             let stats = stats.members[b][i];
             let maxhp = stats[0] as i64;
             let five = [stats[1], stats[2], stats[3], stats[4], stats[5]];
+            if let (true, Some(hp)) = (apart && members_checked == 1, band(maxhp, pct, mark).next()) {
+                // the first member's hit, for all of them when it has a formula
+                g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
+                let (mut out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear)).map_err(|e| e.to_string())?;
+                shared.template.learn(&g, &mut out, &reads);
+            }
             // one hit stands for every member: no need for the cases one by one
             let hit = if apart { shared.template.0.iter().find(|x| !x.reads.exact_hp) } else { None };
             if let Some(hit) = hit {
