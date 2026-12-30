@@ -878,17 +878,17 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request, formulas_only: b
         Ok(a) => a,
         Err(cause) => return Ok(DamageOut::not_computed(&cause)),
     };
-    ctx.attacker = formed.as_ref().unwrap_or(ctx.attacker);
+    ctx.attacker = formed.as_deref().unwrap_or(ctx.attacker);
     //    then the move's own singleEvent TryMove (Electro Shot in rain raises its user's Sp. Atk before it hits; the
     //    second turn of Fly, Dig, Dive, Bounce and Phantom Force ends its user's semi-invulnerability)
     moved = moves::try_move(&ctx);
-    ctx.attacker = moved.as_ref().unwrap_or(ctx.attacker);
+    ctx.attacker = moved.as_deref().unwrap_or(ctx.attacker);
     // 2. the spread flag (getMoveTargets), then the move's own singleEvent PrepareHit (Fling, U8), then
     //    runEvent('PrepareHit') (Protean, Libero, Parental Bond)
     let spread = spread_hit(&ctx);
     moves::prepare_hit(&mut ctx);
     changed = abilities::prepare_hit(&mut ctx, spread);
-    ctx.attacker = changed.as_ref().unwrap_or(ctx.attacker);
+    ctx.attacker = changed.as_deref().unwrap_or(ctx.attacker);
     // 3. runEvent('TryHit', [target], attacker, move): Quick Guard, Wide Guard, Psychic Terrain (4), the Protect
     //    family (3: its effects on a contact attacker, U8), the abilities (1, 0, U7; not run once a handler above
     //    stopped the event); the result is ignored, its side effects stay
@@ -908,12 +908,12 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request, formulas_only: b
         Err(cause) => return Ok(DamageOut::not_computed(&cause)),
     };
     // a target changed by its own TryHit (a heal, a stat raise) stays in the battle a shield's effect changed
-    if let (Some(inp), Some(t)) = (shielded.as_mut(), hit.as_ref()) {
+    if let (Some(inp), Some(t)) = (shielded.as_mut(), hit.as_deref()) {
         if let Some(m) = active_slot_mut(inp, req.target) {
             *m = t.clone();
         }
     }
-    ctx.target = hit.as_ref().unwrap_or(ctx.target);
+    ctx.target = hit.as_deref().unwrap_or(ctx.target);
     match compute(&mut ctx, spread, shielded, formulas_only) {
         Ok(out) => Ok(out),
         Err(cause) => Ok(DamageOut::not_computed(&cause)),
@@ -1127,13 +1127,13 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
     let mut stat_events: Option<(Event, Event)> = None;
     // the steps differ by the critical hit alone, and the ModifyDamage event seldom at all
     let (mut first, mut damage_event): (Option<Steps>, Option<Event>) = (None, None);
-    let mut states: [(Rolls, Option<Formula>); 2] = [(Rolls::NONE, None), (Rolls::NONE, None)];
+    let (mut lists, mut formulas) = ([Rolls::NONE, Rolls::NONE], [None::<Formula>; 2]);
     for state in 0..2 {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
         ctx.crit = state == 1 && critical_hit_event(ctx);
         if state == 1 && !ctx.crit {
-            states[1] = states[0].clone(); // no critical hit after all: the same computation
+            (lists[1], formulas[1]) = (lists[0].clone(), formulas[0]); // no critical hit after all: the same computation
             continue;
         }
         let mut atk_boost = moves::boost_of(if foul_play { ctx.target } else { ctx.attacker }, atk_stat);
@@ -1174,8 +1174,8 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
         }
         let damage_event = damage_event.as_ref().expect("the first state made it");
         let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-        let formula = Formula::new(steps, attack, defense, [atk_event, def_event, damage_event]);
-        let rolls = if formulas_only && formula.is_some() {
+        formulas[state] = Formula::new(steps, attack, defense, [atk_event, def_event, damage_event]);
+        lists[state] = if formulas_only && formulas[state].is_some() {
             Rolls::NONE
         } else {
             steps.all_rolls(steps.before_roll(atk_value, def_value), |d| damage_event.apply(ctx, Ev::ModifyDamage, d))?
@@ -1183,12 +1183,13 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
         if let Some(t0) = t0 {
             cost::add_rolls(t0.elapsed().as_nanos() as u64);
         }
-        states[state] = (rolls, formula);
     }
-    let [(rolls, formula), (crit_rolls, crit_formula)] = states;
+    let [rolls, crit_rolls] = lists;
     let plan = DealtPlan::new(ctx, true);
-    let formulas = formula.zip(crit_formula)
-        .map(|(plain, crit)| Box::new(Formulas { states: [plain, crit], plan, target_hp: (ctx.target.hp, ctx.target.maxhp) }));
+    let formulas = match formulas {
+        [Some(plain), Some(crit)] => Some(Box::new(Formulas { states: [plain, crit], plan, target_hp: (ctx.target.hp, ctx.target.maxhp) })),
+        _ => None,
+    };
     if formulas_only {
         if formulas.is_none() {
             return values(ctx, acc, spread, false);
