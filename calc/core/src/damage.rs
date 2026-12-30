@@ -247,6 +247,8 @@ fn immune(ctx: &Ctx) -> bool {
 fn effectiveness(ctx: &Ctx) -> Result<i64, String> {
     let mv = &ctx.mv;
     let mut total = 0;
+    // which handlers are present does not depend on the type
+    let handlers = handlers::listeners(ctx, Ev::Effectiveness(Sym::EMPTY))?;
     for t in types_of(ctx.target, true, plant(22)) {
         let mut type_mod = 0;
         if mv.type_idx >= 0 {
@@ -260,7 +262,8 @@ fn effectiveness(ctx: &Ctx) -> Result<i64, String> {
         }
         // the move's own onEffectiveness (singleEvent, U8: Flying Press, Freeze-Dry), then the Effectiveness event
         let type_mod = moves::effectiveness_single(ctx, t, type_mod);
-        total += handlers::run(ctx, Ev::Effectiveness(t), type_mod)?;
+        let ev = Ev::Effectiveness(t);
+        total += crate::events::run_numeric(&handlers, type_mod, |h, v, c| handlers::apply(ctx, ev, h, v, c))?;
     }
     Ok(if plant(11) { -total } else { total })
 }

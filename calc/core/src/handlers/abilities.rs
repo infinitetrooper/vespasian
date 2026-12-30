@@ -827,8 +827,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if att_has(ctx, ids::RECKLESS) && traits & (move_traits::RECOIL | move_traits::CRASH_DAMAGE) != 0 {
                 push(out, 23, A::Chain(4915, 4096));
             }
-            for holder in holders(ctx, ids::STEELYSPIRIT) {
-                if holder.0 == ctx.att.0 && move_is(ctx, type_idx!("Steel")) {
+            if move_is(ctx, type_idx!("Steel")) {
+                for _ in holders(ctx, ids::STEELYSPIRIT).filter(|holder| holder.0 == ctx.att.0) {
                     push(out, 22, A::ChainF(1.5));
                 }
             }
@@ -851,8 +851,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                     push(out, 21, A::Chain(5325, 4096));
                 }
             }
-            let sand = battle::field_effective_weather(ctx.input) == ids::SANDSTORM;
-            if att_has(ctx, ids::SANDFORCE) && sand && (move_is(ctx, type_idx!("Rock")) || move_is(ctx, type_idx!("Ground")) || move_is(ctx, type_idx!("Steel"))) {
+            let sand = || battle::field_effective_weather(ctx.input) == ids::SANDSTORM;
+            if att_has(ctx, ids::SANDFORCE) && sand() && (move_is(ctx, type_idx!("Rock")) || move_is(ctx, type_idx!("Ground")) || move_is(ctx, type_idx!("Steel"))) {
                 push(out, 21, A::Chain(5325, 4096));
             }
             let sf = ctx.mv.abil.has_sheer_force || dex::move_traits_of(ctx.mv.id) & move_traits::SHEER_FORCE_BOOST != 0;
@@ -941,8 +941,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                         push(out, 5, A::ChainF(1.5));
                     }
                 }
-                let w = battle::field_effective_weather(ctx.input);
-                if att_has(ctx, ids::SOLARPOWER) && (w == ids::SUNNYDAY || w == ids::DESOLATELAND) {
+                let sun = || [ids::SUNNYDAY, ids::DESOLATELAND].contains(&battle::field_effective_weather(ctx.input));
+                if att_has(ctx, ids::SOLARPOWER) && sun() {
                     push(out, 5, A::ChainF(1.5));
                 }
             }
@@ -1013,11 +1013,11 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             }
         }
         Ev::ModifyAccuracy => {
-            let w = battle::field_effective_weather(ctx.input);
-            if tgt_has(ctx, ids::SANDVEIL) && w == ids::SANDSTORM {
+            let weather = || battle::field_effective_weather(ctx.input);
+            if tgt_has(ctx, ids::SANDVEIL) && weather() == ids::SANDSTORM {
                 push(out, -1, A::Chain(3277, 4096));
             }
-            if tgt_has(ctx, ids::SNOWCLOAK) && (w == ids::SNOWSCAPE || opt_sym!("hail") == Some(w)) {
+            if tgt_has(ctx, ids::SNOWCLOAK) && (weather() == ids::SNOWSCAPE || opt_sym!("hail") == Some(weather())) {
                 push(out, -1, A::Chain(3277, 4096));
             }
             if tgt_has(ctx, ids::TANGLEDFEET) && has_volatile(t, ids::CONFUSION) {
