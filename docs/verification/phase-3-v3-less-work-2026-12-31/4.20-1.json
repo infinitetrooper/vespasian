@@ -1,0 +1,89 @@
+{
+ "check": "4.20",
+ "attempt_status": "pass",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "pass",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 97555,
+   "truthRuledOut": 0,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5404,
+   "phase3_passed_all_shards": true,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
+   "builds": [
+    "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e"
+   ],
+   "processes": 4,
+   "hit_skipped": {},
+   "illusion_hits": {
+    "observations": 228,
+    "leftOut": 228,
+    "shownTruthRuledOut": 0,
+    "identified": 8
+   },
+   "teams": {
+    "byPart": {
+     "random": 2823,
+     "archetype": 1177
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 6907018188467116863,
+   "narrow": 298851791
+  },
+  "run_seed": 6907018188467116863,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 30,
+    "all_on_ac": false,
+    "on_battery": true,
+    "thermal_states": {
+     "unknown": 30
+    },
+    "first": {
+     "at": "2026-12-30T22:07:57.622+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "last": {
+     "at": "2026-12-30T22:22:21.921+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "log": "/home/user/vespasian/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-30T22:07:57+00:00",
+  "finished": "2026-12-30T22:22:21+00:00",
+  "seconds": 864.3,
+  "build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e"
+ },
+ "git": {
+  "head": "85f2228654fa151670726e49d5c8b7b7b0f034f7",
+  "branch": "claude/project-thread-z3f4v4",
+  "dirty": true,
+  "status_lines": 1
+ }
+}
