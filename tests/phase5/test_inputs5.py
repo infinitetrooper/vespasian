@@ -221,6 +221,23 @@ def test_a_nan_is_skipped_and_undone_the_same(tbatch, monkeypatch):
     same_training(off, on)
 
 
+@pytest.mark.parametrize("path", ["cpu", "padded"])
+@pytest.mark.parametrize("cfg", [{}, {"accumulate": 2}, {"accumulate": 2, "keep": 0.5}, {"minibatch": 96}])
+def test_one_pass_makes_its_inputs_step_by_step(tbatch, monkeypatch, cfg, path):
+    """The same training to the last bit as on the old path, with only one step's rows worked out at a time."""
+    _path(monkeypatch, path)
+    monkeypatch.setattr(ppo, "MINIBATCH", 48)
+    b, cfg = _repeat(tbatch, 192, 4), {"passes": 1, **cfg}
+    off = _trained(b, monkeypatch, (False, False, "keep" in cfg), updates=2, cfg=cfg)      # (keep needs LEAN_LOSS)
+    made, real = [], inputs.RolloutInputs.__init__
+    monkeypatch.setattr(inputs.RolloutInputs, "__init__", lambda self, b, *a: made.append(len(b)) or real(self, b, *a))
+    same_training(off, _trained(b, monkeypatch, (True,) * 3, updates=2, cfg=cfg))
+    step = cfg.get("minibatch", 48) * cfg.get("accumulate", 1)
+    assert made == [step] * (2 * int(192 * cfg.get("keep", 1)) // step)
+    same_training(_trained(_repeat(tbatch, 150, 4), monkeypatch, (False,) * 3, cfg={"passes": 1}),
+                  _trained(_repeat(tbatch, 150, 4), monkeypatch, (True,) * 3, cfg={"passes": 1}))      # a short last one
+
+
 def test_twin_moves_train_the_same(tbatch, monkeypatch):
     b = _mixed(tbatch)
     same_training(_trained(b, monkeypatch, (False,) * 3), _trained(b, monkeypatch, (True,) * 3))
@@ -299,6 +316,10 @@ def test_mps_the_inputs_are_the_same_bits(tbatch, monkeypatch):
         a, c = (inputs.RolloutInputs(b, perms, 64, d).minibatch(int(n > 64), which.to(d)) for d in ("cpu", "mps"))
         for k in ("mon_in", "act_in", "p_in", "o_in", "p_ix", "f_cnt", "mon_names"):
             assert torch.equal(a[k], c[k].cpu()), (n, k)
+        steps = [inputs.InputsAhead(b, perms[0], 64, 1, d) for d in ("cpu", "mps")]
+        for i, ic in enumerate(perms[0].split(64)):
+            a, c = (s.minibatch(i, ic.to(d)) for s, d in zip(steps, ("cpu", "mps")))
+            assert all(torch.equal(v, c[k].cpu()) for k, v in a.items() if torch.is_tensor(v) and v.dtype != torch.int64), n
 
 
 @mps

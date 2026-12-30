@@ -39,7 +39,8 @@ What is faster (none of it changes a number the reference computes, except where
     there is nothing to gain there.
   - INPUTS_ONCE (on): everything the model computes from the batch alone (one-hot rows, scaled numbers, masks, index
     arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
-    minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU.
+    minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU. With one pass, each
+    optimizer step's are worked out while the GPU is on the step before (inputs.InputsAhead).
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
   - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
   - PPOConfig.keep (1 = all): not the same training. Learn from this share of a batch, the decisions that teach most, each
@@ -157,18 +158,18 @@ def _lean_total(parts, entropy_coef):
     return parts[0] - entropy_coef * parts[1] + parts[2] + PRED_WEIGHT * parts[3]
 
 
-def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
+def plans_ahead(batch, perms: torch.Tensor, dev: torch.device, size: int | None = None) -> list:
     """The index lists of every minibatch of an update, in the order they are trained on: {batch key: Long on dev} each (and
     net.PROPS_ONE when it holds for the whole rollout), the same lists as unique_move_rows, pad_index and plan_from_masks
     give one minibatch at a time. batch: the rollout's on the CPU; perms Long[passes, n] on the CPU. The whole rollout's move
     rows get their ids once (one pass over them in Python instead of one per minibatch); all lists go to dev in one copy and
-    are cut there."""
+    are cut there. size: rows per minibatch (MINIBATCH)."""
     ids, count = _net.move_row_ids(batch["move_cat"], batch["move_num"])
     masks = _net.row_masks(batch)
     pad = _net.pads(dev)
     plans = []
     for perm in perms:
-        for ic in perm.split(MINIBATCH):
+        for ic in perm.split(size or MINIBATCH):
             first, inv = _net.first_inv(ids[ic.numpy()].reshape(-1), count)
             plans.append({MOVE_FIRST: _net.pad_index(first, inv.shape[0], pad), MOVE_INV: inv,
                           **_net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev)})
@@ -285,10 +286,12 @@ class FastPPOTrainer(PPOTrainer):
         n = len(rollout)
         if n == 0:
             raise ValueError("empty rollout")
-        dev = self.device
+        dev, size = self.device, self.cfg.minibatch or MINIBATCH
         once = self._inputs_once(rollout.batch)
         batch = None if once else rollout.batch.to(dev)
         la = _Advised(self, rollout.la) if rollout.la is not None else None      # look-ahead targets (ppo's docstring)
+        if la is not None and size != MINIBATCH:
+            raise ValueError("another minibatch does not go with look-ahead targets")
         fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
                           rollout.returns.to(torch.float32)]).to(dev)
         lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
@@ -307,7 +310,7 @@ class FastPPOTrainer(PPOTrainer):
                 grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
             else:
                 grad_share = self._measure_share(batch, t, idx.to(dev))
-        weight, step = None, MINIBATCH * self.cfg.accumulate
+        weight, step = None, size * self.cfg.accumulate
         m = int(self.cfg.keep * n) // step * step                     # whole steps; a batch too small for one is kept whole
         if self.cfg.keep < 1.0 and m:
             if la is not None:
@@ -327,9 +330,13 @@ class FastPPOTrainer(PPOTrainer):
         moves = _cpu_move_rows(rollout.batch)
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
         # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
-        ready = _inputs.RolloutInputs(rollout.batch, perms_cpu, MINIBATCH, dev) if once else None
+        ready = None
+        if once and self.cfg.passes == 1:                                # (made while the GPU works on the step before)
+            ready = _inputs.InputsAhead(rollout.batch, perms_cpu[0], size, self.cfg.accumulate, dev)
+        elif once:
+            ready = _inputs.RolloutInputs(rollout.batch, perms_cpu, size, dev)
         look = moves is not None and not once
-        plans = plans_ahead(rollout.batch, perms_cpu, dev) if look and PLAN_AHEAD else None
+        plans = plans_ahead(rollout.batch, perms_cpu, dev, size) if look and PLAN_AHEAD else None
         masks = _net.row_masks(rollout.batch) if look and plans is None else None
 
         scale = LOSS_SCALE if SCALE_LOSS and self.amp else 1.0
@@ -342,20 +349,20 @@ class FastPPOTrainer(PPOTrainer):
         minibatches = steps = 0
         for pass_no in range(self.cfg.passes):
             perm = perms[pass_no]
-            for start in range(0, n, MINIBATCH):
-                idx = perm[start:start + MINIBATCH]
+            for start in range(0, n, size):
+                idx = perm[start:start + size]
                 mb = ready.minibatch(minibatches, idx) if once else batch.index(idx)
                 if plans is not None:
                     mb.update(plans[minibatches])
                 elif masks is not None:   # the minibatch's distinct move rows, found on the CPU ahead of the GPU
-                    ic = perms_cpu[pass_no, start:start + MINIBATCH]
+                    ic = perms_cpu[pass_no, start:start + size]
                     mv_first, mv_inv = unique_move_rows(moves[0][ic], moves[1][ic])
                     mv_first = _net.pad_index(mv_first, mv_inv.shape[0], _net.pads(dev))
                     mb[MOVE_FIRST], mb[MOVE_INV] = mv_first.to(dev), mv_inv.to(dev)
                     for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
                         mb[k] = v.to(dev)
                 more = la.args(mb, t, idx) if la is not None else ()
-                begins, ends, share = step_part(start, n, MINIBATCH, self.cfg.accumulate)
+                begins, ends, share = step_part(start, n, size, self.cfg.accumulate)
                 if begins:
                     self.opt.zero_grad(set_to_none=True)
                 with self._autocast():

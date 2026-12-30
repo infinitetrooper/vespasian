@@ -20,7 +20,7 @@ from vespasian.league.scripted import ScriptedTrainer
 from vespasian.ops import run, runcfg
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW = {"ppo.passes": 1, "ppo.keep": 0.5, "ppo.accumulate": 2, "opponent_mix.floor": 0.01, "opponent_mix.half_life": 200,
+NEW = {"ppo.passes": 1, "ppo.keep": 0.5, "ppo.minibatch": 1024, "ppo.accumulate": 2, "opponent_mix.floor": 0.01, "opponent_mix.half_life": 200,
        "opponent_mix.redraw_every": 1000, "speed.games_in_flight": 2048,
        "gate.min_gain": {"points": 20, "doublings": 2, "first_games": 1000, "checks": 5}}
 
@@ -78,7 +78,7 @@ def test_every_new_setting_reaches_the_trainer_and_the_loop():
 
 
 @pytest.mark.parametrize("key, value", [
-    ("ppo.keep", 0.2), ("ppo.keep", 1.5), ("ppo.passes", 3), ("ppo.passes", 0), ("ppo.passes", True), ("ppo.accumulate", 0), ("opponent_mix.floor", 0),
+    ("ppo.keep", 0.2), ("ppo.minibatch", 2048), ("ppo.keep", 1.5), ("ppo.passes", 3), ("ppo.passes", 0), ("ppo.passes", True), ("ppo.accumulate", 0), ("opponent_mix.floor", 0),
     ("opponent_mix.half_life", 0), ("opponent_mix.redraw_every", 0), ("opponent_mix.weighting", "hardest"),
     ("opponent_mix.past_share", 1.5), ("speed.games_in_flight", 0), ("gate.min_gain.points", 0), ("gate.min_gain.checks", 0)])
 def test_a_bad_value_is_refused_by_its_name(key, value):
