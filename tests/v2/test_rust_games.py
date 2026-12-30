@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,7 +13,8 @@ import torch
 
 from tests.v2.test_league_mix import PACK, PROFILE, SEED, v2_config, v2_settings
 from vespasian import models
-from vespasian.league import model_api, trainer5, versions
+from vespasian.bridge import server
+from vespasian.league import model_api, play, schedule, trainer5, versions
 from vespasian.model.sampling import TRIM_RATIO, fixed_distributions, full_probs, trimmed
 from vespasian.model5 import pack
 from vespasian.ops import disk, run, runcfg
@@ -242,3 +244,47 @@ def test_a_development_run_learns_from_rust_games_and_goes_on_after_a_stop(tmp_p
     assert not any("trainer-workers" in x for x in trained)
     record = json.loads((rd / "start-record.json").read_text())
     assert record["equal"] is False and record["mismatches"] == ["workers"]       # it says that no Node worker played
+
+
+# ------------------------------------------------------------------------------------------------ self-test games
+def self_test(b, inputs, threads, games: int = 40) -> dict:
+    a = model_api.build(model_api.tiny_config(), seed=1)
+    sched = schedule.schedule(SEED, "gate", 1, pairs=games // 2)
+    return play.play_games(a, b, sched, max_in_flight=16, pool=PACK, device="cpu", record=True, inputs=inputs, rust_threads=threads,
+                           rules=lambda g: ("open", "closed")[g["pair"] % 2])
+
+
+@built
+def test_self_test_games_between_two_models_are_the_same_in_rust(monkeypatch):
+    monkeypatch.setenv("VESPASIAN_CALC_VERIFY", "1")
+    b, inputs = model_api.build(model_api.tiny_config(), seed=2), {"A": PROFILE, "B": PROFILE}
+    node = self_test(b, inputs, None)
+    monkeypatch.setattr(server, "BridgeServer", None)
+    rust = self_test(b, inputs, 2)
+    for r in (node, rust):
+        assert len({x["replay"].pop("gameId") for x in r["games"]}) == 40      # (the workers' own order)
+    assert rust["games"] == node["games"] and rust["scores"] == node["scores"]
+    assert rust["decisions"] == node["decisions"] and rust["one_pass_share"] == node["one_pass_share"] == 1.0
+    assert all(g["teams_ok"] for g in rust["games"]) and {g["rules"] for g in rust["games"]} == {"open", "closed"}
+
+
+@built
+def test_games_against_a_bot_or_other_inputs_stay_with_the_workers(monkeypatch):
+    class Asked(Exception):
+        pass
+
+    def refuse(*a, **k):
+        raise Asked
+
+    monkeypatch.setattr(server, "BridgeServer", refuse)
+    with pytest.raises(Asked):
+        self_test("random", {"A": PROFILE}, 2)
+    with pytest.raises(Asked):
+        self_test(model_api.build(model_api.tiny_config(), seed=2), {"A": PROFILE, "B": {**PROFILE, "name": "other"}}, 2)
+
+
+def test_a_run_with_training_games_in_rust_plays_its_self_tests_there_too():
+    for speed, threads in (({"rust_game_threads": 2}, run.SELF_TEST_THREADS), ({}, None)):
+        me = SimpleNamespace(cfg=models.render(with_speed(**speed), run_seed=1, k_updates=2, dev=True), opts={})
+        player = run.Run._build_player(me)
+        assert getattr(player, "keywords", {}).get("rust_threads") == threads

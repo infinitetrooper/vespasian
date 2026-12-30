@@ -196,16 +196,20 @@ def check_model(model, cfg: dict, root=ROOT) -> dict:
 def published_line(cfg: dict, root=ROOT) -> str | None:
     """Whether the published model that every self-test also plays is there; None for a run without one. Not a refusal: the
     match is for the record only, and a run without the file trains the same."""
+    s = cfg.get("settings") or {}
+    blocks = [b for b in (s.get("gate_benchmark"), *s.get("gate_benchmark_also", [])) if b is not None]
+    return "\n".join(_published_line(b, root, s.get("record_every", 1)) for b in blocks) or None
+
+
+def _published_line(block: dict, root, every: int) -> str:
     from vespasian.league import benchmark
 
-    block = (cfg.get("settings") or {}).get("gate_benchmark")
-    if block is None:
-        return None
+    when = "every self-test" if every == 1 else f"one self-test in {every}"
     try:
         path = benchmark.published(block, root)[0]
     except Exception as e:  # noqa: BLE001
-        return f"WARNING: every self-test will skip its games against {block['opponent']}: {e}"
-    return f"every self-test also plays {2 * block['pairs']} games against {block['opponent']}, for the record only: {path}"
+        return f"WARNING: {when} will skip its games against {block['opponent']}: {e}"
+    return f"{when} also plays {2 * block['pairs']} games against {block['opponent']}, for the record only: {path}"
 
 
 def _start(run_dir: Path, cfg: dict, settings: dict | None = None) -> int:

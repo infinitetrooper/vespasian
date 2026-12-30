@@ -86,9 +86,13 @@ const maker = args => (args.source !== undefined ? fromPack : fromPool)(args);
 async function serve(args) {
 	if (args.seeds !== undefined || args.added !== undefined) throw new Error('--serve is asked for --seeds and --added line by line');
 	const make = maker(args);
-	for await (const line of readline.createInterface({input: process.stdin})) {
-		const {seeds, added = []} = JSON.parse(line);
-		process.stdout.write(`${JSON.stringify(make(seedsOf(seeds.join()), added))}\n`);
+	try {
+		for await (const line of readline.createInterface({input: process.stdin})) {
+			const {seeds, added = []} = JSON.parse(line);
+			process.stdout.write(`${JSON.stringify(make(seedsOf(seeds.join()), added))}\n`);
+		}
+	} finally {
+		process.stdin.destroy();             // after a failure too: an open stdin would keep the process, and whoever asked waiting
 	}
 	return {served: true};
 }

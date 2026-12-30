@@ -116,11 +116,16 @@ def _text(pattern: str, what: str):
     return check_text
 
 
-def _versions(v, key):
-    if not isinstance(v, list) or not v:
-        _fail(key, f"must be a list of version numbers, got {v!r}")
-    for x in v:
-        _whole(0)(x, key)
+def _list_of(checker):
+    def check_list(v, key):
+        if not isinstance(v, list) or not v:
+            _fail(key, f"must be a list with something in it, got {v!r}")
+        for x in v:
+            checker(x, key)
+    return check_list
+
+
+_versions = _list_of(_whole(0))
 
 
 SHARE = _number(0, 1)
@@ -176,6 +181,10 @@ LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fas
 SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}),
                      "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "rust_game_threads": _whole(1)})
 
+_updates = _list_of(_whole(1))
+_PUBLISHED = {"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS, "sheets": _one_of("open", "closed", "mixed")}
+_opponents = _list_of(_object(_PUBLISHED))
+GATE_BENCHMARK = _object({**_PUBLISHED, "pairs": _whole(1)})
 MIN_GAIN = _object({"points": _number(0, above=True), "doublings": _whole(1), "first_games": _whole(1), "checks": _whole(1)})
 
 PACK_SIZES = {"mutants": _whole(0), "legal": _whole(0), "heldout_share": _number(0, 1, above=True, below=True),
@@ -228,18 +237,21 @@ SPEC = _object({
     "start_from": _or_null(PATH),
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},
-                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False), "plateau": _whole(1), "min_gain": MIN_GAIN}),
+                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False), "plateau": _whole(1), "min_gain": MIN_GAIN,
+                     "first_updates": _updates, "record_every": _whole(1), "misses_join": _one_of(True, False)}),
     "benchmark": _or_null(_object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
                                    "sheets": _one_of("open", "closed", "mixed")},
-                                  {"gate_pairs": _whole(0)})),        # pairs at every gate check too, for the record only
+                                  {"gate_pairs": _whole(0),          # pairs at the checks of gate.record_every too, for the record only
+                                   "gate_also": _opponents})),       # and more published models, as many pairs each
     "builder": _or_null(_builder),
 }, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "speed": SPEED})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "gate.min_gain": None, "benchmark.gate_pairs": None, "look_ahead": None,
+             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "gate.min_gain": None, "gate.first_updates": None, "gate.record_every": None, "gate.misses_join": None, "benchmark.gate_pairs": None,
+             "benchmark.gate_also": None, "look_ahead": None,
              "speed": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
@@ -557,11 +569,13 @@ def _run_block(settings: dict) -> dict:
         out["look_ahead"] = filled(settings["look_ahead"])
     if "speed" in settings:
         out["speed"] = settings["speed"]
-    out.update({k: settings["gate"][k] for k in ("plateau", "min_gain") if k in settings["gate"]})
+    out.update({k: settings["gate"][k] for k in ("plateau", "min_gain", "first_updates", "record_every", "misses_join") if k in settings["gate"]})
     b = settings["benchmark"]
     if b is not None and b.get("gate_pairs"):
         out["gate_benchmark"] = {**{k: b[k] for k in ("opponent", "opponent_weights_sha256", "teams", "sheets")},
                                  "pairs": b["gate_pairs"]}
+        if b.get("gate_also"):
+            out["gate_benchmark_also"] = [{**x, "pairs": b["gate_pairs"]} for x in b["gate_also"]]
     return copy.deepcopy(out)
 
 
@@ -590,8 +604,8 @@ def check_run_block(cfg: dict) -> None:
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
             {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "plateau": _whole(1), "min_gain": MIN_GAIN, "speed": SPEED,
-             "gate_benchmark": _object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS,
-                                        "sheets": _one_of("open", "closed", "mixed"), "pairs": _whole(1)})})(b, "settings")
+             "first_updates": _updates, "record_every": _whole(1), "misses_join": _one_of(True, False), "gate_benchmark": GATE_BENCHMARK,
+             "gate_benchmark_also": _list_of(GATE_BENCHMARK)})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
         _fail("settings.profile.closed", f"is {b['profile']['closed']!r}, but settings.sheets.closed_facts is "
                                          f"{b['sheets']['closed_facts']!r}")
