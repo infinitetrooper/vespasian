@@ -32,86 +32,86 @@
   "sim/pokemon.ts": "d94a6fdee0990f49f800fdf7320e17ea3aeb5c1cd0fff6133fe10ed3077504aa",
   "sim/side.ts": "789e9ddfd76bb38b17c00d99faa6d835fbefe737cf35dd6e694e6a5dca18b9c1"
  },
- "build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
+ "build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
  "verify_run_seed": null,
- "written": "2026-12-30T18:45:10+00:00",
+ "written": "2026-12-30T23:21:05+00:00",
  "focused_recheck": {
-  "basis": "V3's calculator, user decision 2026-12-31",
-  "previous_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+  "basis": "V3's calculator with less work, user decision 2026-12-31",
+  "previous_build": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
   "previous_verify_run_seed": null,
   "reviewed": {
-   "commit": "5075a34939d1127d53791003aad06d91563c1467",
-   "calc_source_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47"
+   "commit": "85f2228654fa151670726e49d5c8b7b7b0f034f7",
+   "calc_source_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e"
   },
   "record": {
-   "path": "docs/verification/phase-3-v3-calculator-2026-12-30/record.json",
-   "sha256": "38522e9a90bb14fe210dc2522cb360b4b2b9f559fc876f4524b3f63593075c22"
+   "path": "docs/verification/phase-3-v3-less-work-2026-12-31/record.json",
+   "sha256": "b21f2b9d0d1ca54955e3060ea0ec99494f9b7bf54f3c55d7d2fc6df77c779143"
   },
   "evidence": [
    {
     "check": "oldnew-legal",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-legal-1.json",
-    "sha256": "b62ecb3ef2d4bcdcfde10ca279d691d0308fb1292591ef0942bd06bf9fa1859a"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/oldnew-legal-1.json",
+    "sha256": "8d6edb20546a1abec0a61ceb91fb76c95a0748d8a455a8211508ff4bc715e524"
    },
    {
     "check": "oldnew-diff",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-diff-1.json",
-    "sha256": "f78a0b64d05ec238639abddca9e853021f4e43dc993b24e38a5d0acb74580c1d"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/oldnew-diff-1.json",
+    "sha256": "ee5fd0b8b99ec6b1e3d7778974f155f75e826d2b5c50beda6fe25e7b65781fe8"
    },
    {
     "check": "oldnew-games",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-games-1.json",
-    "sha256": "f552345cf9f1834dc8e86ffe6c6956603f57528bacd4d5284e70dfe8ef1c1ee8"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/oldnew-games-1.json",
+    "sha256": "5344a005c6adad9e78c3a5551c435f83e12034fabaaff05c5465c80c9dce31a7"
    },
    {
     "check": "oldnew-control",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-control-1.json",
-    "sha256": "ec44584841fa1619eaaef2d8ca5cfdc9be3878208b1a0143cd304d21f0414dfa"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/oldnew-control-1.json",
+    "sha256": "78a1607e0fd38025e545b1347d2865db35a65f63f9aff83f732747a74b3a609b"
    },
    {
     "check": "electroshot",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/electroshot-1.json",
-    "sha256": "b0e39217abf3317d3cbd47bf7e72b6c95bf777c871d17b87887796ee1c9a9851"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/electroshot-1.json",
+    "sha256": "7d4af9ba53e7fabe9fddf0bb96fd98c6dc9e6a68a9f525df14e0f59732e22477"
    },
    {
     "check": "electroshot-control",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/electroshot-control-1.json",
-    "sha256": "702f77ef392a17d6c03207f6746a8f4f2adf44c2a3f440c167bfdc50b9bd851e"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/electroshot-control-1.json",
+    "sha256": "5c53a63163e93b04a584e0116d93640713575fdf900810a8691c466d426fd0f4"
    },
    {
     "check": "charged-legal",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-legal-1.json",
-    "sha256": "3f66d6ac5a293106ffdd08e5ffcedd721f11743ecb8ac27f88f51e030422faaf"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/charged-legal-1.json",
+    "sha256": "a6aacbf2f894411bd0f57f3d4ff05cc5189676d720abaa280d233e373b99d9ae"
    },
    {
     "check": "charged-legal-control",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-legal-control-1.json",
-    "sha256": "42389f18328e3b9ada1c4ae1858ccf005ad391803e7ec9ec4adaf0174b75e8ca"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/charged-legal-control-1.json",
+    "sha256": "4ee22d0abbc7b6f330b8e2d74e33b618a2a8f036f88c4b834042fdb6d81c4c60"
    },
    {
     "check": "charged-given",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-given-1.json",
-    "sha256": "3028924f5690bd2ab36f45df34eae71b0d5af0ba0b6a0ef9c8244b34dc959274"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/charged-given-1.json",
+    "sha256": "83ab0396343c6061f73c091b98251f9547b1edc3d675f06c0b059dcecd44bb6f"
    },
    {
     "check": "charged-given-control",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-given-control-1.json",
-    "sha256": "346809d76b6e6def85e6af4d7bce363402f6f7aa1858331732e2a1fc68813da4"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/charged-given-control-1.json",
+    "sha256": "a5e50b0f551ca0a3e6ca57c352972db9ea6c109b3340fed15d4a392650bfc252"
    },
    {
     "check": "calc-fast-tests",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/calc-fast-tests-1.json",
-    "sha256": "44de991bf2007be3ec30ba34915bcc8f913d8bb5ffa78644c104b6dd965edd41"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/calc-fast-tests-1.json",
+    "sha256": "600e9d86f5305cfbd8b303a7094edeebd93992c7bb3861558ce3f140c30e995d"
    },
    {
     "check": "3.1c",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/3.1c-1.json",
-    "sha256": "9e2f2a2789c787c83791e3595c260e55e300b943ee637a6cb4ab10404e3bf6cf"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/3.1c-1.json",
+    "sha256": "86eddf02deb6999abeec27107efaca2e41d7fc1af244999b6a4f8e350400c0c5"
    },
    {
     "check": "4.20",
-    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/4.20-1.json",
-    "sha256": "5ae69e132a9a2cb492082ecf171344f651ebeb5fb0130b328b8154876e8f65f6"
+    "path": "docs/verification/phase-3-v3-less-work-2026-12-31/4.20-1.json",
+    "sha256": "cb4fe0db6a11e2ed0a63c0cb519c4f79163156c889b5863421be73fec84bd70b"
    }
   ],
   "earlier_attempts": []
