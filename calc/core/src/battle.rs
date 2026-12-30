@@ -189,7 +189,7 @@ pub fn suppressing_weather(input: &Input) -> bool {
 
 /// `Field.effectiveWeather()`.
 pub fn field_effective_weather(input: &Input) -> Sym {
-    if suppressing_weather(input) {
+    if input.field.weather.is_empty() || suppressing_weather(input) {
         Sym::EMPTY
     } else {
         input.field.weather

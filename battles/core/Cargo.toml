@@ -1,0 +1,16 @@
+[package]
+name = "vespasian_battles"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "V3's games: many battles at once, with the model's input rows of every decision"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+pikapro = { path = "../../sim/engine" }
+pikapro-protocol = { path = "../../sim/protocol" }
+serde_json = "1"
+vespasian_encoder = { path = "../../encoder/core" }
+vespasian_inputs = { path = "../../inputs/core" }

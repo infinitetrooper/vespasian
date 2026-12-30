@@ -237,7 +237,7 @@ impl Block<'_> {
         } else if let Some(f) = shown_form {
             let form = *ids.dex.species(f).ok_or("a Mega form that is no species")?;
             let [t1, t2] = self.types(form.types.list())?;
-            let [ability, text] = rows.ability(Some(form.ability), ids)?;
+            let [ability, text] = rows.ability(Some(form.ability()), ids)?;
             cat[MEGA..MEGA + 5].copy_from_slice(&[rows.species(f, ids)?, t1, t2, ability, text]);
             for (i, x) in form.stats.iter().enumerate() {
                 num[MEGA_BASE + i] = (*x as f64 / BASE_SCALE) as f32;
@@ -705,7 +705,7 @@ impl Block<'_> {
             time(h.tailwind(rel), c!(HIST_FIELD_NUM, "own_tailwind_turns_left") + rel, false)?;
         }
         for i in 0..3 {
-            time(h.screen(0, i), c!(HIST_FIELD_NUM, "own_reflect_turns_left") + i, false)?;
+            time(Some(h.own_screen(i)), c!(HIST_FIELD_NUM, "own_reflect_turns_left") + i, false)?;
             time(h.screen(1, i), c!(HIST_FIELD_NUM, "opp_reflect_turns_left") + 2 * i, true)?;
         }
         Ok(())
@@ -733,11 +733,15 @@ impl Block<'_> {
 
     /// The block of wire.rs: its header, then the arrays in the order of their names.
     fn write(&self, hidden: bool, out: &mut Vec<u8>) {
-        fn cat<'a>(out: &mut Vec<u8>, xs: impl IntoIterator<Item = &'a u16>) {
-            xs.into_iter().for_each(|x| out.extend_from_slice(&x.to_le_bytes()));
+        fn cat(out: &mut Vec<u8>, xs: &[u16]) {
+            let from = out.len();
+            out.resize(from + 2 * xs.len(), 0);
+            out[from..].chunks_exact_mut(2).zip(xs).for_each(|(to, x)| to.copy_from_slice(&x.to_le_bytes()));
         }
-        fn num<'a>(out: &mut Vec<u8>, xs: impl IntoIterator<Item = &'a f32>) {
-            xs.into_iter().for_each(|x| out.extend_from_slice(&x.to_le_bytes()));
+        fn num(out: &mut Vec<u8>, xs: &[f32]) {
+            let from = out.len();
+            out.resize(from + 4 * xs.len(), 0);
+            out[from..].chunks_exact_mut(4).zip(xs).for_each(|(to, x)| to.copy_from_slice(&x.to_le_bytes()));
         }
         out.extend_from_slice(wire::MAGIC);
         out.extend_from_slice(&wire::WIRE_VERSION.to_le_bytes());
@@ -749,25 +753,25 @@ impl Block<'_> {
         out.extend_from_slice(&(self.dropped.min(65_535) as u16).to_le_bytes());
         out.extend_from_slice(&self.n_moves);
         out.extend_from_slice(&[0, 0]);
-        cat(out, self.facts.iter().flat_map(|f| &f.cat));
-        num(out, self.facts.iter().flat_map(|f| &f.num));
+        self.facts.iter().for_each(|f| cat(out, &f.cat));
+        self.facts.iter().for_each(|f| num(out, &f.num));
         cat(out, &self.field_cat);
         num(out, &self.field_num);
-        cat(out, self.act_cat.iter().flatten());
-        num(out, self.act_num.iter().flatten());
+        cat(out, self.act_cat.as_flattened());
+        num(out, self.act_num.as_flattened());
         num(out, &self.times);
-        cat(out, self.past_cat.iter().flatten());
-        num(out, self.past_num.iter().flatten());
+        cat(out, self.past_cat.as_flattened());
+        num(out, self.past_num.as_flattened());
         cat(out, &self.turn_cat);
         num(out, &self.turn_num);
-        cat(out, self.joint.iter().flatten());
-        cat(out, self.mon_cat.iter().flatten());
-        num(out, self.mon_num.iter().flatten());
-        cat(out, self.move_cat.iter().flatten().flatten());
-        num(out, self.move_num.iter().flatten().flatten());
-        cat(out, self.preview.iter().flatten());
-        cat(out, self.options.iter().flatten().flat_map(|o| &o.0));
-        num(out, self.options.iter().flatten().map(|o| &o.1));
+        cat(out, self.joint.as_flattened());
+        cat(out, self.mon_cat.as_flattened());
+        num(out, self.mon_num.as_flattened());
+        cat(out, self.move_cat.as_flattened().as_flattened());
+        num(out, self.move_num.as_flattened().as_flattened());
+        cat(out, self.preview.as_flattened());
+        self.options.iter().flatten().for_each(|o| cat(out, &o.0));
+        self.options.iter().flatten().for_each(|o| num(out, &[o.1]));
     }
 }
 

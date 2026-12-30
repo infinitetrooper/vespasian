@@ -741,7 +741,7 @@ pub fn modify_stab(ctx: &Ctx, stab: f64) -> f64 {
 /// defender's effectiveWeather both 'sunnyday' (Pokemon.effectiveWeather: battle.activePokemon has Mega Sol and the
 /// source effect is Mega Sol). It runs whatever the weather, Cloud Nine included. None when the attacker has no
 /// active Mega Sol (the weather's own handler then runs: conditions::weather_modify_damage).
-pub fn mega_sol_weather(ctx: &Ctx, damage: i64) -> Option<i64> {
+pub fn mega_sol_weather(ctx: &Ctx) -> Option<Chain> {
     if !att_has(ctx, ids::MEGASOL) {
         return None;
     }
@@ -753,7 +753,7 @@ pub fn mega_sol_weather(ctx: &Ctx, damage: i64) -> Option<i64> {
     } else if move_is(ctx, type_idx!("Water")) {
         chain.chain_f(0.5, 1.0);
     }
-    Some(chain.apply(damage))
+    Some(chain)
 }
 
 /// What the target's ability does in the Damage event of a move's hit (Battle.spreadDamage), for the values after

@@ -465,8 +465,10 @@ pub fn mega_evolve(input: &Input, s: usize, index: usize, data: &FactData, extra
     }
     {
         let sd = side_mut(&mut out, s);
-        for x in sd.mons.iter_mut() {
-            x.can_mega = Sym::EMPTY;
+        for k in 0..sd.mons.len() {
+            if !sd.mons[k].can_mega.is_empty() {
+                sd.mons[k].can_mega = Sym::EMPTY;
+            }
         }
         sd.mega_used = true;
     }

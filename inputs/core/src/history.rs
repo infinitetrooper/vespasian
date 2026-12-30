@@ -465,6 +465,14 @@ impl History {
         self.left(SCREENS + rel * 3 + i)
     }
 
+    /// The turns that the player's own screen has left for certain. One that Court Change brought over may have been made to last
+    /// by an item not shown: it is counted as one that was not, until it outlasts that. (The row has no mark for a time that is
+    /// not known: today's encoder refuses the decision.)
+    pub fn own_screen(&self, i: usize) -> f64 {
+        let sure = self.timers[SCREENS + i].as_ref().map_or(0.0, |t| t.base - t.elapsed);
+        self.screen(0, i).unwrap_or(sure)
+    }
+
     /// Illusion resolved: the timers `from` set in its current stay (all of them for a shadow) were set by `to`.
     fn move_setter(&mut self, from: Key, to: Key) {
         let Some(a) = self.find(from) else { return };
