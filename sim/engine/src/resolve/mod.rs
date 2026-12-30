@@ -1432,6 +1432,38 @@ pub(crate) fn end(battle: &mut Battle, winner: Option<SideId>, reason: EndReason
     battle.result = Some(BattleResult { winner, reason, turns: battle.state.turn });
 }
 
+/// Updates the stored speed of an active Pokémon whose set was replaced
+/// (`Battle::with_guesses`).
+pub(crate) fn guessed_speed(battle: &mut Battle, side: SideId, id: u8) {
+    if battle.state.side(side).position_of(id).is_some_and(|at| battle.state.side(side).is_active(at as u8)) {
+        update_speed_of(battle, MonRef { side, id });
+    }
+}
+
+/// Whether the Pokémon still has `move_id` queued this turn.
+pub(crate) fn queued_move(battle: &Battle, side: SideId, id: u8, move_id: MoveId) -> bool {
+    battle.queue.as_slice().iter().any(|a| {
+        a.mon == Some(MonRef { side, id }) && matches!(a.kind, ActionKind::Move { move_id: m, .. } if m == move_id)
+    })
+}
+
+/// The part of `endTurn` that says what each active Pokémon may choose: its
+/// disabled moves and whether it is trapped. Run again after a battle's
+/// state was set (`Battle::from_setup`).
+pub(crate) fn choosable(battle: &mut Battle) {
+    for side in SideId::BOTH {
+        for slot in 0..battle.format.active_per_side() {
+            let pos = Position::new(side, slot as u8);
+            volatiles::disable_moves(battle, pos);
+            if battle.state.at(pos).is_some() {
+                conditions::trap_pokemon_event(battle, pos);
+            }
+        }
+    }
+    // Gravity disables moves.
+    field::end_turn(battle);
+}
+
 /// Showdown's `endTurn`.
 fn next_turn(battle: &mut Battle) {
     battle.state.turn += 1;

@@ -9,25 +9,12 @@
 //! A failure here means a change altered behaviour that previously matched
 //! Showdown exactly. Investigate with `rerecord` (sim/README.md).
 
+mod common;
+
 use pikapro_check::{
     check_replay_channels, compare_request_lists, fixture, normalize, panic_message, render_raw, replay, requests,
     silent_replay_differs,
 };
-
-/// The recorded games, unpacked from `fixtures.tar.xz` once per test run.
-fn unpacked() -> std::path::PathBuf {
-    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixtures");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a directory for the fixtures");
-        let archive = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures.tar.xz");
-        let tar = std::process::Command::new("tar").args(["-xJf", archive, "-C"]).arg(&dir).status();
-        assert!(tar.is_ok_and(|s| s.success()), "tar could not unpack {archive}");
-        dir
-    })
-    .clone()
-}
 
 /// Runs `f`, turning a panic (a recorded choice pikapro rejects) into an
 /// error, so one fixture that can't replay doesn't hide the others.
@@ -38,7 +25,7 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 
 #[test]
 fn golden_fixtures_match_showdown() {
-    let dir = unpacked();
+    let dir = common::unpacked();
     // Fixtures are never deleted: the manifest lists every one.
     let paths = fixture::check_manifest(&dir, "txt").unwrap_or_else(|e| panic!("{e}"));
 
@@ -144,7 +131,7 @@ fn endless_battle_scenarios_end_as_recorded() {
         ("entrainment-and-floral-healing", &["|tie"]),
         ("wandering-spirit", &["|tie"]),
     ];
-    let dir = unpacked();
+    let dir = common::unpacked();
     for (name, ending) in scenarios {
         let path = dir.join(format!("gen9ou-scripted-endless-{name}.txt"));
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

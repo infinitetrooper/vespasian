@@ -78,6 +78,8 @@
 //! | [`format`](mod@format) | [`Format`] / ruleset: game type, clauses, gimmicks, level rules |
 //! | [`team`]      | Team *input* ([`PokemonSet`], [`Team`]) and validation |
 //! | [`rng`]       | [`BattleRng`]: the only source of randomness |
+//! | [`setup`]     | Battles that start in the middle: [`Battle::from_setup`], [`Battle::with_state`] |
+//! | [`guess`]     | Guessed sets for look-ahead: [`Battle::with_guesses`] |
 //! | [`event`]     | Structured [`BattleEvent`] log (rendered to text by `pikapro-protocol`) |
 //! | [`result`]    | [`BattleResult`] |
 //! | [`stats`]     | Stat formulas: stats from a set, stages, 4096-based modifiers |
@@ -94,11 +96,13 @@ pub mod battle;
 pub mod choice;
 pub mod event;
 pub mod format;
+pub mod guess;
 pub mod legal;
 pub mod request;
 pub(crate) mod resolve;
 pub mod result;
 pub mod rng;
+pub mod setup;
 pub mod state;
 pub mod stats;
 pub mod team;
@@ -112,11 +116,13 @@ pub use battle::{Battle, BattleOptions, Progress};
 pub use choice::{Choice, ChoiceError, SlotAction, Target, TeamOrder};
 pub use event::{BattleEvent, EventLog};
 pub use format::{Clauses, Format, GameType, Gimmick, Gimmicks, LevelRule, Mechanics, StatSystem, TeamPreview};
+pub use guess::{GuessError, SetGuess};
 pub use legal::LegalActions;
 pub use pikapro_data::{Regulation, RegulationFormatKind};
 pub use request::Request;
 pub use result::{BattleResult, EndReason};
 pub use rng::{BattleRng, Seed};
+pub use setup::{Setup, SetupError};
 pub use state::{
     BattleState, EndlessState, FieldState, MAX_ACTIVE, MAX_MOVES, MAX_TEAM, MoveSlot, PokemonState, Position,
     SideConditions, SideId, SideState, Staleness, Status,
