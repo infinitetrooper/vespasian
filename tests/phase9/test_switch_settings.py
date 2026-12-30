@@ -59,6 +59,7 @@ def planted(tmp_path_factory):
     dev = {"trainer": "scripted", "player": "scripted", "scripted": {"update_sleep_s": 0.05}, "max_checks": 500, "disk_root": "run_dir"}
     cfg = models.render(s, run_seed=7727, k_updates=6, dev=True, dev_run=dev, root=w.proj)
     cfg["checkpoint_every_s"] = 1
+    cfg["trainer"]["device"] = "mps"                    # a rehearsal on the Mac: a development run that learns on the GPU
     runcfg.write(w.rd / "run-config.json", cfg)
     pin.create(w.proj, w.rd)
     w.train(3)
@@ -89,7 +90,7 @@ def test_settings_change_and_training_goes_on_and_undo_brings_them_back(world):
     assert "ppo.gae_lambda: 0.95 -> 0.9" in p.stdout and "ppo.keep: not set -> 0.5" in p.stdout and "k_updates: 6 -> 8" in p.stdout
     new = runcfg.load(world.rd / "run-config.json")
     assert (new["ppo"]["keep"], new["opponent_mix"]["past_share"], new["settings"]["plateau"], new["k_updates"]) == (0.5, 0.3, 12, 8)
-    assert new["run_seed"] == old["run_seed"] and new["checkpoint_every_s"] == 1 and new["battles_build_hash"] == old["battles_build_hash"]
+    assert new["trainer"]["device"] == "mps" and new["run_seed"] == old["run_seed"] and new["checkpoint_every_s"] == 1 and new["battles_build_hash"] == old["battles_build_hash"]
     assert json.loads((world.rd / "settings.json").read_text())["ppo"]["keep"] == 0.5
     assert world.segments()[-1]["reason"] == "a trial's result"
     world.train()                                                       # start.sh, and no override
