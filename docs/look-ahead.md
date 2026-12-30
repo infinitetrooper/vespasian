@@ -20,6 +20,33 @@ and with closed sheets items, abilities and moves) is filled with likely guesses
 
 The closed result comes from a model that was never trained on closed sheets, on a small set of teams. It says little about V2.
 
+## Team preview
+
+Which four to bring, and who leads, can be looked ahead too. It is off unless `preview` is above 0, and it needs open sheets.
+
+The model takes its 6 best choices of four and the opponent's 3 most likely ones. For each pair a fresh battle is started from both sheets, with the opponent's Stat Points
+guessed, and both choices are entered. With `preview` 1 the model judges the position as soon as the leads are in. With 2 or 3, one or two turns are then played on by the
+model's own choices before it judges. `preview_worlds` repeats all of this with other guesses and other luck, and the results are averaged.
+
+| V2 I8 against itself with look-ahead at depth 1, open sheets, V2's teams | Score | 95% interval |
+|---|---|---|
+| Stop when the leads are in (`preview` 1) | 51.5% | 48.8 to 54.2: no gain shown (500 pairs) |
+| One turn played on (`preview` 2), 4 worlds | 54.2% | 50.8 to 57.6 (300 pairs) |
+| Two turns played on (`preview` 3), 4 worlds | 56.8% | 53.1 to 60.6 (300 pairs) |
+| The same again on new games | **53.8%** | 50.9 to 56.7 (500 pairs). The mark, set beforehand: 53% and an interval above 50% |
+
+Measured in the cloud on 2026-12-28. Both sides look ahead at depth 1 on their turns; only side A looks ahead at team preview. Against people the gain is likely smaller, because the
+model's guess of the opponent's four fits itself best.
+
+```json
+"look_ahead": {"play": {"depth": 1, "preview": 3, "preview_worlds": 4, "max_leaves": 400}}
+```
+
+With these settings one team-preview decision asks the model about 364 positions and plays 216 simulated turns. `max_leaves` must be raised to 400 for it: at 150 only one world fits.
+With closed sheets the model plays its first idea at team preview, and the reason is counted as `unsupported:preview-closed`.
+
+Looking ahead at the replacement after a faint was built and tested the same day: 48.7% (45.2 to 52.1, 300 pairs). No gain, so it was taken out again.
+
 ## Two ways to use it
 
 | | `play` | `train` |
@@ -51,6 +78,8 @@ An optional block in `models/<name>.json`. Leave out what you do not want to cha
 | `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium` | how the results become a move |
 | `opp_model` (play) | `seat` | `seat`, `predict` | who guesses the opponent's answers: the model in the opponent's seat, or its prediction |
 | `budget_ms` (play) | 0 | 0 to 60000 | time limit; 0 is none. The bot uses 5000 when this is 0, and takes at most 30000 |
+| `preview` (play) | 0 | 0 to 3 | look-ahead at team preview, with open sheets: 0 is off; 1 stops when the leads are in; 2 and 3 play one or two turns on |
+| `preview_worlds` (play) | 0 | 0 to 16 | how many different guesses at team preview; 0 takes `worlds` |
 | `share` (train) | 0.05 | 0 to 1 | part of the turn decisions that get advice |
 | `weight` (train) | 0.3 | 0 to 10 | how strongly the advice pulls |
 
@@ -68,6 +97,9 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
 
 # the Showdown bot
 .venv/bin/python showdown-live start --look-ahead
+
+# the Showdown bot, also looking ahead at team preview (open sheets)
+.venv/bin/python showdown-live start --open --look-ahead depth=1,preview=3,preview_worlds=4,max_leaves=400
 ```
 
 - `--rules` is `open` or `closed`. Closed sheets with look-ahead need `--settings-a` and `--settings-b`, and a model that guesses what is hidden (V2, not V1).
