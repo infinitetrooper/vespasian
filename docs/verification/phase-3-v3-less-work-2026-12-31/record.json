@@ -2,14 +2,14 @@
  "format": "vespasian-focused-recheck/2",
  "name": "phase-3-v3-less-work-2026-12-31",
  "directory": "docs/verification/phase-3-v3-less-work-2026-12-31",
- "basis": "V3's calculator with less work, waiting for the user's approval",
+ "basis": "V3's calculator with less work, user decision 2026-12-31",
  "previous_build": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
  "reviewed": {
-  "commit": null,
+  "commit": "85f2228654fa151670726e49d5c8b7b7b0f034f7",
   "calc_source_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e"
  },
  "build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
- "created": "2026-12-30T23:20:46+00:00",
+ "created": "2026-12-30T23:21:05+00:00",
  "ledger_sha256": "b4416e4f1e0a0dbcc7eb4c32bf744ba8a0cd4768d8791c97107f0e1d13460c16",
  "checks": {
   "oldnew-legal": {
