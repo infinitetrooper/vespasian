@@ -199,7 +199,7 @@ class Pieces:
         z = m.norm(z)
         ctx = m.ctx_proj(torch.cat([z[:, :SIX].mean(1), z[:, SIX:2 * SIX].mean(1), z[:, 2 * SIX],
                                     z[:, 2 * SIX + 1:].mean(1)], dim=-1))
-        return m.win(ctx)[0]
+        return torch.sigmoid(m.value_head(ctx).squeeze(-1))
 
 
 class Sets:

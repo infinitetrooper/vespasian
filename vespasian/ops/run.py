@@ -157,7 +157,7 @@ def model_config_of(cfg: dict) -> dict:
     name = mb.get("config", "standard")
     if name == "standard":
         out = model_api.standard_config()
-        for k in ("width", "layers", "win_bins"):
+        for k in ("width", "layers"):
             if mb.get(k) is not None:
                 out[k] = int(mb[k])
         return out
