@@ -183,4 +183,5 @@ def test_scanners_stay_clean():
     from vespasian.calc import hygiene
 
     # cargo's own build output names the toolchain it ran with; it is not project code (calc/target is skipped already)
-    assert [h for h in hygiene.forbidden_hits(ROOT) if not h[0].startswith("encoder/target/")] == []
+    built = tuple(f"{crate}/target/" for crate in ("encoder", "inputs", "battles", "sim", "chooser"))
+    assert [h for h in hygiene.forbidden_hits(ROOT) if not h[0].startswith(built)] == []

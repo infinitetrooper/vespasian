@@ -18,8 +18,7 @@ run again on the new Showdown, and showdown-games plays the same games on both c
 the old Showdown installed.
 
 A fourth entry, V3_BASIS (2026-12-30): V3's calculator, which shares work between guesses, in place of the build SPEED_BASIS
-approved. The same thirteen checks as SPEED_BASIS. The user has not said yes: its reviewed_commit is None, so nothing can be
-written from it.
+approved. The same thirteen checks as SPEED_BASIS.
 
 DIRECTORY/attempts.json, the ledger: one entry per run of a check, written BEFORE the run starts and finished after it:
     {check, n, build_hash, seed, started, finished, status: "started" | "finished" | "error", error, evidence: "<id>-<n>.json",
@@ -51,7 +50,7 @@ FORMAT = "vespasian-focused-recheck/2"
 BASIS = "focused re-check, user decision 2026-12-22"
 SPEED_BASIS = "speed re-check, user decision 2026-12-24"
 SHOWDOWN_BASIS = "the same build on another Showdown commit, user decision 2026-12-26"
-V3_BASIS = "V3's calculator, waiting for the user's approval"
+V3_BASIS = "V3's calculator, user decision 2026-12-31"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -145,7 +144,7 @@ APPROVED[V3_BASIS] = {
     "to_build": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
     # main as it was with the build it replaces (exported by git for oldnew-games)
     "old_commit": "607b31fb31b188200f1a07c957731a3512100f14",
-    "reviewed_commit": None,
+    "reviewed_commit": "5075a34939d1127d53791003aad06d91563c1467",
     "checks": {**APPROVED[SPEED_BASIS]["checks"], "calc-fast-tests": APPROVED[SHOWDOWN_BASIS]["checks"]["calc-fast-tests"]},
     "left_out": APPROVED[SHOWDOWN_BASIS]["left_out"],
     "reviewed_files": APPROVED[SPEED_BASIS]["reviewed_files"],

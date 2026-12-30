@@ -2,14 +2,14 @@
  "format": "vespasian-focused-recheck/2",
  "name": "phase-3-v3-calculator-2026-12-30",
  "directory": "docs/verification/phase-3-v3-calculator-2026-12-30",
- "basis": "V3's calculator, waiting for the user's approval",
+ "basis": "V3's calculator, user decision 2026-12-31",
  "previous_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
  "reviewed": {
-  "commit": null,
+  "commit": "5075a34939d1127d53791003aad06d91563c1467",
   "calc_source_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47"
  },
  "build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
- "created": "2026-12-30T18:27:37+00:00",
+ "created": "2026-12-30T18:45:10+00:00",
  "ledger_sha256": "1bd6ea7e5fb132dff10c1c51055ffc249b86b2c99a700badeb41fe34454f05eb",
  "checks": {
   "oldnew-legal": {
