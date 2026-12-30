@@ -401,7 +401,8 @@ test('50 positions with the real encoder and calculator: every table is the plai
 	let cells = 0;
 	for (const [i, p] of list.entries()) {
 		const want = await reference(p.text, cfgOf(p.text, {depth: 1 + i % 3, worlds: i % 5 ? 1 : 2, max_leaves: 400}), {calc, encoder, evaluate: fakeModel(12).evaluate});
-		assert.deepEqual(results[i].worlds, want.worlds);
+		assert.ok(results[i].worlds.every(w => !w.names || (w.names.length === w.opp.length && new Set(w.names).size === w.opp.length)));
+		assert.deepEqual(results[i].worlds.map(({names, ...w}) => w), want.worlds); // (names: only with several worlds)
 		assert.deepEqual([results[i].rows, results[i].steps], [want.rows, want.steps]);
 		cells += want.worlds.reduce((n, w) => n + w.table.length * w.opp.length, 0);
 	}
