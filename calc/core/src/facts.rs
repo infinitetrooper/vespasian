@@ -325,10 +325,10 @@ pub enum Faster {
 pub struct Values {
     pub kind: Kind,
     pub range: Option<RangeV>,
-    pub rolls: Option<Rolls>,
-    pub crit_rolls: Option<Rolls>,
-    pub dealt: Option<Rolls>,
-    pub crit_dealt: Option<Rolls>,
+    pub rolls: Option<Box<Rolls>>,
+    pub crit_rolls: Option<Box<Rolls>>,
+    pub dealt: Option<Box<Rolls>>,
+    pub crit_dealt: Option<Box<Rolls>>,
     pub certain: bool,
     pub possible: bool,
     pub prob: Prob,
@@ -687,10 +687,10 @@ fn pair_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), mv:
         return Ok(Body::Computed(Values {
             kind: out.kind,
             range,
-            rolls: if dmg { Some(out.rolls) } else { None },
-            crit_rolls: if dmg { Some(out.crit_rolls) } else { None },
-            dealt: if has_dealt { Some(out.dealt) } else { None },
-            crit_dealt: if has_crit_dealt { Some(out.crit_dealt) } else { None },
+            rolls: if dmg { Some(Box::new(out.rolls)) } else { None },
+            crit_rolls: if dmg { Some(Box::new(out.crit_rolls)) } else { None },
+            dealt: if has_dealt { Some(Box::new(out.dealt)) } else { None },
+            crit_dealt: if has_crit_dealt { Some(Box::new(out.crit_dealt)) } else { None },
             certain,
             possible,
             prob: Prob::Exact(certain, possible),
@@ -1064,7 +1064,7 @@ fn nc_json(out: &mut String, cause: &str) {
     out.push('}');
 }
 
-fn list_json(out: &mut String, v: &Option<Rolls>) {
+fn list_json(out: &mut String, v: &Option<Box<Rolls>>) {
     match v {
         None => out.push_str("null"),
         Some(v) => {
