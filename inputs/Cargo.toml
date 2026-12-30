@@ -1,0 +1,12 @@
+# V3's inputs builder: from a player's view of a battle to the model's input rows in one Rust path (docs/inputs.md).
+# A workspace of its own, beside calc/ and encoder/, whose crates it uses as they are: neither's build hash changes
+# because of it. Built through   python -m vespasian.rsinputs.build
+[workspace]
+members = ["core", "node"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "fat"
+codegen-units = 1

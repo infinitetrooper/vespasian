@@ -1,0 +1,15 @@
+[package]
+name = "vespasian_inputs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "V3's inputs builder: the model's input rows from a player's view of a battle, byte-identical to engine/src/obs4 and encoder/"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vespasian_calc = { path = "../../calc/core" }
+vespasian_encoder = { path = "../../encoder/core" }
