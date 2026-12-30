@@ -94,6 +94,17 @@ function packedSpread(packed, k) {
 	return `${f[5]}:${spreads.STATS.map((_, i) => Number(points[i]) || 0).join('/')}`;
 }
 
+/** Showdown makes a rule's object anew each time a set is checked against it, a third of the validator's time. They are only
+ * read, so each is made once here. */
+function keepRules(validator) {
+	const {formats} = validator.dex;
+	for (const rule of validator.ruleTable.keys()) {
+		const made = formats.get(rule);
+		if (made.exists && !formats.rulesetCache.has(made.id)) formats.rulesetCache.set(made.id, made);
+	}
+	return validator;
+}
+
 class PackSource {
 	constructor(file, bucketsFile, mix, kinds) {
 		const raw = readChecked(file);
@@ -114,7 +125,7 @@ class PackSource {
 			mix, spreads: kinds};
 		this.mix = mix;
 		this.kinds = new Weighted(Object.keys(SPREADS), k => kinds[k]);
-		this.validator = TeamValidator.get(FORMAT_ID);
+		this.validator = keepRules(TeamValidator.get(FORMAT_ID));
 
 		const group = (section, split) => {
 			const teams = pack.teams.filter(t => t.section === section && t.split === split);
@@ -192,6 +203,9 @@ function loadSource(spec, {mix = MIX, spreads: kinds = SPREADS, buckets = null} 
 }
 
 function addTeams(source, folders) {
+	const names = folders.join('\n');               // (a folder's files never change)
+	if (source.addedFrom === names) return;
+	source.addedFrom = names;
 	const own = source.sections.train.items.find(x => x.section === 'top');
 	source.added = own && folders.length ?
 		new Weighted([null, ...folders.map(f => new AddedTeams(f))], a => (a ? a.size : own.teams.items.length)) : null;

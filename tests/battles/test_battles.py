@@ -162,9 +162,9 @@ def test_the_server_plays_a_schedulers_games(teams):
 
     s, asked = Scheduler(), []
 
-    def policy(msgs):
-        asked.extend(msgs)
-        return [m["q"] % m["n"] for m in msgs]
+    def policy(batch, names):
+        asked.extend(zip(names, batch.rows))
+        return batch.rows["q"] % batch.rows["n"], None
 
     with Server(policy, s, threads=2, games=4) as server:
         server.go()
@@ -174,8 +174,7 @@ def test_the_server_plays_a_schedulers_games(teams):
         totals = server.totals()
     assert s.begun == 9 and {e["g"] for e in s.ends} == {f"x{i}" for i in range(9)} and totals["games_finished"] == 9
     assert totals["decisions"] == sum(e["decisions"] for e in s.ends) and totals["replies"] == len(asked)
-    m = asked[0]
-    assert m["t"] == "decide" and m["kind"] == "preview" and len(m["tk"]) == 12 and wire.decode(m["enc"])
+    assert asked[0][0] == "x8" and {name for name, _ in asked} == {f"x{i}" for i in range(9)}
 
 
 @built
@@ -185,7 +184,7 @@ def test_the_server_refuses_a_game_it_cannot_play(teams, more):
         def next_game(self, worker):
             return {"g": 1, "seed": 1, "teams": {"p1": teams[1], "p2": teams[2]}, "players": {"p1": "py", "p2": "py"}, **more}
 
-    with Server(lambda msgs: [], Scheduler(), threads=1, games=1) as server:
+    with Server(lambda batch, names: ([], None), Scheduler(), threads=1, games=1) as server:
         server.go()
         with pytest.raises(ValueError):
             server.pump()
