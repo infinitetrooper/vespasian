@@ -1,6 +1,6 @@
 """From the table of looked-ahead win chances to the move (docs/think-ahead-plan.md 4.2). Pure functions on numpy arrays.
 
-    improved(policy, cand, sigma, table, *, rule="reweight", temperature=0.03) -> probs float64[K] over cand, sum 1
+    improved(policy, cand, sigma, table, *, rule="reweight", temperature=0.03, opp_temperature=0.1) -> probs float64[K] over cand, sum 1
         policy  float[n]     the raw model's probabilities over the legal list
         cand    int[K]       my candidates, as indices into the legal list
         sigma   float[M]     the opponent's mix over its candidates, sum 1
@@ -9,6 +9,10 @@
         "reweight"     proportional to policy[cand[a]] * exp(q[a] / temperature)
         "best_reply"   1 on the highest q (a tie: the one the policy likes more), 0 elsewhere
         "equilibrium"  my mix at the equilibrium of the zero-sum table; sigma is not used
+        "anchored"     between "reweight" and "equilibrium": both sides lean from their own mix (policy, sigma) towards what is
+                       good against the other: mine is proportional to policy * exp(table @ theirs / temperature), theirs to
+                       sigma * exp(-(mine @ table) / opp_temperature), solved together. opp_temperature -> infinity is
+                       "reweight"
     choose(policy, cand, probs, mode, rng) -> int    the legal index to play, always one of cand
         mode as in vespasian.model.sampling: "train" samples probs, "trimmed" samples trimmed(probs), "top" takes the
         favourite (a tie: the one the policy likes more). rng: a numpy Generator ("top" uses none)
@@ -62,7 +66,25 @@ def _equilibrium(table: np.ndarray) -> np.ndarray:
     return total / total.sum()
 
 
-def improved(policy, cand, sigma, table, *, rule: str = "reweight", temperature: float = 0.03) -> np.ndarray:
+def _tilt(prior: np.ndarray, gain: np.ndarray) -> np.ndarray:
+    with np.errstate(divide="ignore"):
+        w = np.log(prior) + gain
+    p = np.exp(w - w.max())
+    return p / p.sum()
+
+
+def _anchored(prior, sigma, table, mine_t: float, theirs_t: float) -> np.ndarray:
+    """The row player's mix: each side's running average answered by the other's tilted mix (smoothed fictitious play)."""
+    x, y = prior / prior.sum(), sigma / sigma.sum()
+    for t in range(1, ROUNDS + 1):
+        step = 2 / (t + 2)
+        x = x + step * (_tilt(prior, table @ y / mine_t) - x)
+        y = y + step * (_tilt(sigma, -(x @ table) / theirs_t) - y)
+    return _tilt(prior, table @ y / mine_t)
+
+
+def improved(policy, cand, sigma, table, *, rule: str = "reweight", temperature: float = 0.03,
+             opp_temperature: float = 0.1) -> np.ndarray:
     prior = np.asarray(policy, np.float64)[np.asarray(cand)]
     q, table = _values(sigma, table)
     if q.shape != prior.shape:
@@ -82,7 +104,13 @@ def improved(policy, cand, sigma, table, *, rule: str = "reweight", temperature:
         return p
     if rule == "equilibrium":
         return _equilibrium(table)
-    raise ValueError(f"unknown rule {rule!r} (reweight, best_reply or equilibrium)")
+    if rule == "anchored":
+        if not (temperature > 0 and opp_temperature > 0):
+            raise ValueError(f"temperatures must be above 0, got {temperature!r} and {opp_temperature!r}")
+        if not prior.sum() > 0:
+            raise ValueError("the policy gives every candidate 0")
+        return _anchored(prior, np.asarray(sigma, np.float64), table, temperature, opp_temperature)
+    raise ValueError(f"unknown rule {rule!r} (reweight, best_reply, anchored or equilibrium)")
 
 
 def trimmed(probs) -> np.ndarray:

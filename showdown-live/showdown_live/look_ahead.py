@@ -13,7 +13,7 @@ is exactly the brain without it.
 What goes over the link, for a turn decision (g, q), and for the team-preview decision when `preview` is above 0. The raw policy has answered it before any of this, as at depth 0: the
 win chance that is said and saved is the raw one, and so is the move whenever something is missing.
 
-    decide {..., "look": true}  ->  la {g, q, cand, value, seed, i, chat}      i: the raw policy's move
+    decide {..., "look": true}  ->  la {g, q, cand, value, seed, prior?, i, chat}      i: the raw policy's move
     la_eval {g, q, id, want, n, m, ...} + block  ->  la_val {g, q, id, v, top}     the rows of a round are answered from shared
                                                        forward passes (up to ROWS each)
     la_done {g, q, worlds, skipped, ...}  ->  act {g, q, i, ...}                   the move from the table
@@ -104,7 +104,7 @@ class Looks:
         for old in [k for k in self.open if k[0] == g]:  # (its la_played never came)
             self._played(*old, None)
         self.open[g, q] = {"line": line, "reply": reply, "played": played, "record": None}
-        return {**{k: frame[k] for k in ("cand", "value", "seed")}, "t": "la", "g": g, "q": q, "i": reply["i"],
+        return {**{k: frame[k] for k in ("cand", "value", "seed", "prior") if k in frame}, "t": "la", "g": g, "q": q, "i": reply["i"],
                 "chat": reply["chat"]}
 
     # ---- the other frames

@@ -53,7 +53,7 @@ import numpy as np
 from vespasian.lookahead import select
 
 Q_STEP = 5                                              # decimals the averages and the ranking keep
-ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms", "preview", "preview_worlds")   # what the worker needs
+ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms", "preview", "preview_worlds", "replies", "switches")   # what the worker needs
 
 
 class Incomplete(ValueError):
@@ -81,10 +81,22 @@ def looked(policy, cand, worlds, cfg):
     sigmas = [worlds[w]["sigma"] for w in use]
     rule, temperature = cfg.get("rule", "reweight"), cfg["temperature"]
     q = select.average_worlds(tables, sigmas)           # (checks every table)
-    if rule == "equilibrium":                           # an opponent cannot be averaged over worlds: its options differ
-        return kept, np.mean([select.improved(policy, kept, s, np.round(t, Q_STEP), rule=rule)
-                              for t, s in zip(tables, sigmas)], axis=0)
+    if rule in ("equilibrium", "anchored"):             # the opponent answers: one table, averaged over the worlds
+        sigma, table = pooled([worlds[w].get("names", worlds[w]["opp"]) for w in use], sigmas, tables)
+        return kept, select.improved(policy, kept, sigma, np.round(table, Q_STEP), rule=rule, temperature=temperature,
+                                     opp_temperature=cfg.get("opp_temperature", 0.1))
     return kept, select.improved(policy, kept, [1.0], np.round(q, Q_STEP)[:, None], rule=rule, temperature=temperature)
+
+
+def pooled(names, sigmas, tables):
+    """One table over the worlds: the opponent's options matched by name, each cell the mean over the worlds that have it. The
+    opponent is then not taken to know the world, nor the luck that was drawn in it."""
+    column: dict = {}
+    for w, opts in enumerate(names):
+        for j, name in enumerate(opts):
+            column.setdefault(name, []).append((w, j))
+    sigma = np.array([sum(sigmas[w][j] for w, j in at) for at in column.values()]) / len(tables)
+    return sigma, np.stack([np.mean([tables[w][:, j] for w, j in at], axis=0) for at in column.values()], axis=1)
 
 
 def gain(prior, probs, temperature: float) -> float:
@@ -171,8 +183,13 @@ class Driver:
         p.raw, p.then, p.entry, p.t0 = raw, then, entry, time.monotonic()
         self.pending[key] = p
         self.c["started"] += 1
-        return {"t": "la", "w": w, "g": key[0], "s": key[1], "q": key[2], "cand": p.cand, "value": value, "seed": seed,
-                "mode": mode}
+        frame = {"t": "la", "w": w, "g": key[0], "s": key[1], "q": key[2], "cand": p.cand, "value": value, "seed": seed,
+                 "mode": mode}
+        if cfg.get("replies") == "cover":      # the worker picks among all my choices
+            with np.errstate(divide="ignore"):
+                lp = np.maximum(np.log(p.policy), -50.0)
+            frame["prior"] = [[i, float(lp[i])] for i in _top(p.policy, len(p.policy))]
+        return frame
 
     def decide(self, m: dict, policy, value: float, sampling: str, *, raw: int, then=None, entry=None):
         g, s = str(m["g"]), m["s"]
@@ -239,6 +256,10 @@ class Driver:
 
     def done(self, m: dict) -> tuple:
         p = self.pending.pop((str(m["g"]), m["s"], int(m["q"])))
+        if m.get("worlds"):                             # the worker may have added candidates
+            p.cand = [int(i) for i in m.get("cand", p.cand)]
+            if p.entry is not None:
+                p.entry["look"]["cand"] = p.cand
         info = {k: m.get(k) for k in ("rows", "steps", "finished", "refused", "cut", "ms", "check") if k in m}
         info["wait_ms"] = 1000 * (time.monotonic() - p.t0)
         self.c["steps"] += m.get("steps") or 0

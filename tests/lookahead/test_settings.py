@@ -22,7 +22,8 @@ from vespasian.lookahead import settings as la
 ROOT = Path(__file__).resolve().parents[2]
 V1, V2 = ROOT / "models/md-v1.json", ROOT / "models/md-v2.json"
 PLAY = {"depth": 0, "my_width": 6, "opp_width": 3, "worlds": 1, "rule": "reweight", "temperature": 0.03,
-        "opp_model": "seat", "skip_top_prob": 1.0, "max_leaves": 150, "budget_ms": 0, "preview": 0, "preview_worlds": 0}
+        "opp_model": "seat", "skip_top_prob": 1.0, "max_leaves": 150, "budget_ms": 0, "preview": 0, "preview_worlds": 0,
+        "replies": "top", "switches": "random", "opp_temperature": 0.1}
 TRAIN = {"depth": 0, "share": 0.05, "weight": 0.3, "my_width": 6, "opp_width": 1, "worlds": 1, "temperature": 0.2,
          "skip_top_prob": 1.0, "max_leaves": 150}   # opp_width, temperature and weight differ from play's: LA6b.md
 # key -> (values inside the limits, values outside), the table of the plan
@@ -36,9 +37,11 @@ SHARED = {
     "max_leaves": ([1, 400], [0, 401]),
 }
 LIMITS = {
-    "play": {**SHARED, "rule": (["reweight", "best_reply", "equilibrium"], ["best", None]),
+    "play": {**SHARED, "rule": (["reweight", "best_reply", "equilibrium", "anchored"], ["best", None]),
              "opp_model": (["seat", "predict"], ["head", 1]), "budget_ms": ([0, 60000], [-1, 60001, 0.5]),
-             "preview": ([0, 1, 3], [-1, 4, True, 1.0]), "preview_worlds": ([0, 4, 16], [-1, 17])},
+             "preview": ([0, 1, 3], [-1, 4, True, 1.0]), "preview_worlds": ([0, 4, 16], [-1, 17]),
+             "replies": (["top", "cover"], ["all", None]), "switches": (["random", "model"], ["best", 1]),
+             "opp_temperature": ([0.005, 0.1, 1], [0.0049, 1.01, True])},
     "train": {**SHARED, "share": ([0, 1], [-0.01, 1.01, True]), "weight": ([0, 10], [-0.1, 10.1])},
 }
 CASES = [(part, key, *values) for part, table in LIMITS.items() for key, values in table.items()]

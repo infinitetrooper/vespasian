@@ -110,7 +110,7 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 			const {name, table, odds} = inputsOf(st, m.s);
 			const text = textOf(st, m.s, name);
 			run.search = open({calc, encoder, table, odds, hideNames: !!st.hidden, evaluate: rows => ask(run, rows)})
-				.run(text, {...st.la.cfg[m.s], cand: m.cand, value: m.value, seed: m.seed});
+				.run(text, {...st.la.cfg[m.s], cand: m.cand, prior: m.prior || null, value: m.value, seed: m.seed});
 			run.search.then(done).catch(failed);
 		} catch (e) {
 			failed(e);

@@ -75,11 +75,14 @@ An optional block in `models/<name>.json`. Leave out what you do not want to cha
 | `temperature` | 0.03 (train: 0.2) | 0.005 to 1 | lower trusts the simulated results more, higher trusts the model's first idea more |
 | `skip_top_prob` | 1.0 | 0.5 to 1 | no look-ahead when the first idea is already this sure; 1.0 never skips |
 | `max_leaves` | 150 | 1 to 400 | most positions judged for one decision |
-| `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium` | how the results become a move |
+| `rule` (play) | `reweight` | `reweight`, `best_reply`, `equilibrium`, `anchored` | how the results become a move. `reweight`: the opponent plays by habit; `equilibrium`: it answers me perfectly; `anchored`: in between, set by `opp_temperature` |
 | `opp_model` (play) | `seat` | `seat`, `predict` | who guesses the opponent's answers: the model in the opponent's seat, or its prediction |
 | `budget_ms` (play) | 0 | 0 to 60000 | time limit; 0 is none. The bot uses 5000 when this is 0, and takes at most 30000 |
 | `preview` (play) | 0 | 0 to 3 | look-ahead at team preview, with open sheets: 0 is off; 1 stops when the leads are in; 2 and 3 play one or two turns on |
 | `preview_worlds` (play) | 0 | 0 to 16 | how many different guesses at team preview; 0 takes `worlds` |
+| `replies` (play) | `top` | `top`, `cover` | which answers of the opponent: only the likeliest, or also a Protect and a switch for each of its Pokémon, every other answer counted with the one most like it. `cover` adds my own Protect and switches too |
+| `opp_temperature` (play) | 0.1 | 0.005 to 1 | for `rule` `anchored`: lower takes the opponent to answer me better, higher to stick to its habits |
+| `switches` (play) | `random` | `random`, `model` | who comes in for a fainted Pokémon in a simulated turn: drawn, or the model's pick |
 | `share` (train) | 0.05 | 0 to 1 | part of the turn decisions that get advice |
 | `weight` (train) | 0.3 | 0 to 10 | how strongly the advice pulls |
 

@@ -191,3 +191,20 @@ def test_target_round_trip():
     np.testing.assert_allclose(p.sum(), 1, atol=1e-6)
     with pytest.raises(ValueError, match="target"):
         select.target(CAND, probs[:2])
+
+
+# ---------------------------------------------------------------------------------------------- anchored
+def test_anchored_lies_between_reweight_and_the_answering_opponent():
+    policy, cand, sigma = np.array([0.5, 0.3, 0.2]), np.arange(3), np.array([0.9, 0.1])
+    table = np.array([[0.7, 0.2], [0.6, 0.55], [0.3, 0.3]])    # the favourite is good only against the habit
+    args = policy, cand, sigma, table
+
+    def mix(t):
+        return select.improved(*args, rule="anchored", opp_temperature=t)
+    np.testing.assert_allclose(mix(1e6), select.improved(*args), atol=1e-4)
+    assert mix(1e6)[0] > 0.6 and mix(0.1)[1] > mix(1e6)[1] and mix(0.02)[1] > mix(0.1)[1]
+    x = mix(0.1)                                                # both mixes answer each other
+    y = select._tilt(sigma, -(x @ table) / 0.1)
+    np.testing.assert_allclose(x, select._tilt(policy, table @ y / 0.03), atol=1e-3)
+    with pytest.raises(ValueError):
+        mix(0)

@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from vespasian.lookahead import settings
-from vespasian.lookahead.driver import Driver, looked
+from vespasian.lookahead.driver import Driver, looked, pooled
 
 CFG = settings.play({"play": {"depth": 1, "my_width": 3}})
 POLICY = torch.tensor([0.05, 0.4, 0.3, 0.05, 0.2], dtype=torch.float64)
@@ -128,11 +128,31 @@ def test_worlds():
     assert list(both) == [1, 0, 0]                                       # 0.6, 0.5, 0.4 on average
     # a world cut short does not count beside a complete one, and does not take candidates away
     assert np.array_equal(looked(pol, c, [full, cut], CFG)[1], looked(pol, c, [full], CFG)[1])
-    # equilibrium: the mean of each world's mix
+    # equilibrium and anchored: one table, the opponent's options matched by name, the mean of the worlds that have one
     rps = [{"opp": list("abc"), "sigma": [1, 0, 0], "table": [[.5, 0, 1], [1, .5, 0], [0, 1, .5]]},
            {"opp": list("abc"), "sigma": [1, 0, 0], "table": [[1, 1, 1], [0, 0, 0], [0, 0, 0]]}]
-    p = looked(pol, c, rps, {**CFG, "rule": "equilibrium"})[1]
-    assert np.allclose(p, [2 / 3, 1 / 6, 1 / 6], atol=0.02)
+    assert looked(pol, c, rps, {**CFG, "rule": "equilibrium"})[1][0] > 0.99
+    assert np.allclose(looked(pol, c, rps[:1], {**CFG, "rule": "equilibrium"})[1], 1 / 3, atol=0.02)
+    named = [{**rps[0], "names": ["x", "y", "z"]}, {**rps[1], "opp": list("ab"), "names": ["z", "w"], "sigma": [.5, .5],
+                                                    "table": [[1, 1], [0, 0], [0, 0]]}]
+    sigma, table = pooled([w["names"] for w in named], [w["sigma"] for w in named], [np.array(w["table"], float) for w in named])
+    assert np.allclose(sigma, [.5, 0, .25, .25]) and np.allclose(table, [[.5, 0, 1, 1], [1, .5, 0, 0], [0, 1, .25, 0]])
+
+
+def test_cover_sends_every_choice_and_takes_the_workers_candidates():
+    for replies in ("top", "cover"):
+        d = Driver()
+        spec = {"g": "g1", "seed": 5}
+        d.open(spec, {"p1": settings.play({"play": {"depth": 1, "my_width": 2, "replies": replies}}), "p2": None})
+        entry = {}
+        frame = d.decide(msg(), POLICY, 0.5, "trimmed", raw=0, entry=entry)
+        assert ("prior" in frame) == (replies == "cover")
+    assert [i for i, _ in frame["prior"]] == np.argsort(-np.asarray(POLICY), kind="stable").tolist()
+    cand = [i for i, _ in frame["prior"]][:3]
+    best = cand[2]
+    d.frame({"t": "la_done", "w": 0, "g": "g1", "s": "p1", "q": 1, "cand": cand, "skipped": None, "cut": None,
+             "worlds": [{"opp": ["a"], "sigma": [1.0], "table": [[0.0], [0.0], [1.0]]}]}, "A", 0)
+    assert entry["action"] == best and entry["look"]["cand"] == cand
 
 
 def test_evaluation_rows_are_answered_with_value_and_top():

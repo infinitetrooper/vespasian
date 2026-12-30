@@ -10,6 +10,8 @@
 //                                   answered by a uniform draw from `rng` among the legal ones. Stops as soon as both
 //                                   sides owe a move ('move'), the game is over or past the turn cap ('ended'). 'refused':
 //                                   a choice was not accepted; the battle is then of no use
+//                                   ask = true: a forced switch with a choice in it is not drawn; the turn stops ('switch') and
+//                                   goes on with playOn(battle, rng, ask) after battle.choose(owing(battle).id, ...)
 //   outcome(battle, side) -> 1 | 0 | 0.5     of an ended battle
 //   position(env, battle, side, observer, remaining) -> {block, n, actions, tk}
 //                                   what the model is given for `side`'s decision: as the worker makes it (advanceMatch in
@@ -159,10 +161,18 @@ function forcedSwitch(battle, side, rng) {
 	return false;
 }
 
-function playTurn(battle, choices, rng) {
+function playTurn(battle, choices, rng, ask = false) {
 	for (const s of ['p1', 'p2']) if (!battle.choose(s, choices[s])) return 'refused';
+	return playOn(battle, rng, ask);
+}
+
+/** The rest of a turn. ask: stops at a forced switch with a choice in it ('switch'; owing() tells whose). */
+function playOn(battle, rng, ask = false) {
 	// asked again after every single answer: the last one lets the turn end, and both sides then owe a move of their own
-	for (let n = 0, side; (side = owing(battle)); n++) if (n >= MAX_FORCED || !forcedSwitch(battle, side, rng)) return 'refused';
+	for (let n = 0, side; (side = owing(battle)); n++) {
+		if (ask && legalActions(side.activeRequest).actions.length > 1) return 'switch';
+		if (n >= MAX_FORCED || !forcedSwitch(battle, side, rng)) return 'refused';
+	}
 	if (battle.ended || battle.turn > TURN_CAP) return 'ended';
 	if (battle.requestState !== 'move') throw new Error(`look-ahead: a turn ended in the state ${battle.requestState || 'none'}`);
 	return 'move';
@@ -297,4 +307,4 @@ function seats(root, battle, hidden, rng, table) {
 	};
 }
 
-module.exports = {clone, quicken, playTurn, outcome, position, shown, seats, allSpreads, previewRequest, exactHp, historyKey};
+module.exports = {clone, quicken, playTurn, playOn, owing, outcome, position, shown, seats, allSpreads, previewRequest, exactHp, historyKey};

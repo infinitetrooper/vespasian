@@ -71,7 +71,7 @@ class LookAhead {
 				const time = Math.floor(left() - reserve(budget));
 				if (time < 1) done = {skipped: 'budget', worlds: []};
 				else {
-					run.search = la.run(text, {...cfg, budget_ms: time, cand: raw.cand, value: raw.value, seed: raw.seed});
+					run.search = la.run(text, {...cfg, budget_ms: time, cand: raw.cand, prior: raw.prior || null, value: raw.value, seed: raw.seed});
 					done = await run.search;
 				}
 			} catch (e) {
