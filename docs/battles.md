@@ -67,15 +67,31 @@ game instead.
 
 `python -m vespasian.rsbattles.bench [--threads N]`: games between MD V2's teams, half open and half closed, moves drawn at random, no
 model. Counted are decisions the model would be asked. Median (and range) of 5 runs each on a shared cloud machine with 4 cores, 30 December
-2026:
+2026. 1,000 games are 18,900 decisions, V2's count:
 
-| Threads | Decisions a second | Microseconds for a decision, per thread |
-| --- | --- | --- |
-| 1 | 1,307 (1,116 to 1,445) | 765 (692 to 896) |
-| 4 | 3,980 (3,476 to 5,023) | 1,005 (796 to 1,151) |
+| Threads | Microseconds for a decision, per thread | Seconds for 1,000 games | Before the speed work |
+| --- | --- | --- | --- |
+| 1 | 392 (380 to 572) | 7.4 | 14.5 |
+| 2 | 416 (412 to 421) | 3.9 | not measured |
+| 4 | 445 (444 to 469) | 2.1 | 4.7 |
 
-**The mark, 700 on one core, was not met** in this set of runs. The machine's speed swings: earlier that day, a build with the same work
-on one core took 609 to 702. Today's Node worker took 3,054 on another cloud machine (the V3 speed design), so this is about 4 times faster. The calculator is
-about 60% of what is left, reading the battle's lines about 17%.
+The mark, 700 on one core, is met. Old and new taking turns on one core, 8 times: 712 and 364. Not measured on the Mac.
+
+What the speed work changed, with the seconds each saves for 1,000 games on one core (the 7.1 saved, split by instructions counted):
+
+| Change | Saves |
+| --- | --- |
+| Small blocks of memory are kept by the thread that frees them (`battles/c/src/memory.rs`) | 1.8 |
+| Knockout odds once for each different stat; a move powered by HP once for each power | 1.7 |
+| The guaranteed range answers for every bucket's knockout when it can (`hidden.rs` `one_ko`) | 1.5 |
+| One context for each hit, nothing copied; fixed tables and what an input gives looked up once | 1.1 |
+| A usage row's spreads as stats once for each process (`hidden.rs` `RowStats`) | 0.5 |
+| Rows written array by array; names by id; team sheets shared | 0.4 |
+
+The rows are the same bytes as before it: 536,139 decisions of 16,000 games, by the hash of all rows. The whole-game comparison above ran again
+on the final code with seeds 910 to 940: 20,000 games, 789,773 decisions, 0 different.
+
+Tried and dropped: keeping hits from one decision to the next (about 1 in 100 comes back unchanged). mimalloc crashes in a library
+that Python loads.
 
 A game stays with one thread, and about 128 games for each thread are enough: more of them only cost cache.
