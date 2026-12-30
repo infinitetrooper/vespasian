@@ -327,7 +327,7 @@ class FastPPOTrainer(PPOTrainer):
             share = rollout.batch.index(idx), tuple(x[idx] for x in t)
         batch, weight, step = rollout.batch, None, size * self.cfg.accumulate
         want = self.cfg.keep * n                                     # to the nearest whole step; too few for one: kept whole
-        m = int(want / step + 0.5) * step if want >= step else 0
+        m = int(want / step + 0.5) * step if self.cfg.keep < 1.0 and want >= step else 0
         if 0 < m < n:
             if rollout.la is not None:
                 raise ValueError("learning from a share of the decisions (keep) does not go with look-ahead targets")
