@@ -4,7 +4,7 @@
 model's input rows (`inputs/`), and the damage calculator (`calc/`). One call plays many games on and hands back every decision the model
 has to make, with its input rows, in one piece of memory.
 
-**Nothing trains on it yet.** MD V2 and the Showdown bot keep their Node workers.
+A development run can train on it ([below](#in-a-training-run)); a real run can't yet. MD V2 and the Showdown bot keep their Node workers.
 
 ## Using it
 
@@ -23,7 +23,7 @@ while len(batch):
 ```
 
 `vespasian/rsbattles/pool.py` says what each field is. `Server`, in the same file, puts a pool behind the match mode of
-`BridgeServer`, so the self-play actor's scheduler and batch policy work with it unchanged.
+`BridgeServer`; its policy answers a whole batch at once.
 
 - Python's lock is free during a step, so the model can run on one batch while the next is made.
 - A decision with one choice only is made inside.
@@ -33,6 +33,38 @@ while len(batch):
 - A game that fails (the engine stops loudly when it has no rule for something) ends with reason `crash` and its error. The others play on.
 
 Every player here is the model's. Games against the two simple bots, look-ahead, and the bot on Showdown stay on the Node workers.
+
+## In a training run
+
+`"speed": {"rust_game_threads": 2}` in `models/<name>.json` has the training games played here by two threads, in the trainer's own
+process. Left out, the Node workers play them and nothing changes. It needs believed closed sheets and has no look-ahead. A real run
+refuses it for now. Self-test games stay on the Node workers.
+
+Three jobs run side by side:
+
+| Job | Where |
+| --- | --- |
+| Play half of the games on, and write the learner's records of those that end | the pool's threads |
+| Choose the moves of the other half (`vespasian/rsbattles/actor.py`) | the trainer's main thread, or the GPU |
+| Learn | the learner's process, on the GPU |
+
+When both halves are done they swap. A game keeps its own decisions, answers, and win estimates, so Python copies nothing per decision: at a
+game's end Rust writes its record (`battles/core/src/record.rs`), and Python only puts it into the ring. Seconds per 1,000 games on one
+cloud core, for what that thread does besides the model: 0.12, where the same work in Python took about 2.5 (games of 25 decisions, a
+stand-in for the model). The learner reads the records in 0.25 instead of 0.56.
+
+**Seeing who waits.** Every learner update adds a line to `trainer/waits.jsonl`: how long each job worked, and how long it waited for
+the others. `python -m vespasian.league.waits RUN_DIR` gives the run's seconds per 1,000 games. A development run started with
+`vespasian.ops.run` plays and learns in turn, so its times are not those of a real run.
+
+**How it is checked** (`tests/v2/test_rust_games.py`):
+
+- The learner reads the same samples whichever side plays the same games: 0 of the test's 60 games differ.
+- 3,000 games against the Node path: 32 of 76,711 decisions differ, in 15 games, all with open sheets and of the two kinds in
+  [inputs.md](inputs.md). The Node path also gave up one game that is played to its end here.
+- The records against today's way of making them (`fastend.py`, `pack5`) on the same answers: 20,100 games, 331,539 decisions learned
+  from, 0 different.
+- The draw of a move follows `sampling.py`'s chances, on the 20 distributions of check 2.8. The random numbers are others.
 
 ## Hidden information
 
