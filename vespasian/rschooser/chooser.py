@@ -1,7 +1,7 @@
 """The move chooser on the processor: FullNet's playing pass, written in Rust (chooser/), over the encoder's blocks.
 
     Chooser(model, half=False)          a copy of the model's weights as they are now (a FullNet, or its state_dict); half: the
-                                        transformer's layers in half precision, for an M1's matrix unit (chooser/src/half.c),
+                                        transformer's layers and the wide feed-forwards in half precision, for an M1's matrix unit (chooser/src/half.c),
                                         whose answers are close and not the same (docs/chooser.md)
         .run(blocks, ns, threads=1)     -> (logits Float[B, N], value Float[B]): what model(batch, predict=False) gives for
                                         collate5 of those blocks, to the last few bits; N is ns' largest, rounded up to

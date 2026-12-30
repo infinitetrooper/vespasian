@@ -6,10 +6,14 @@ to learn. **It is off by default**: MD V2 does not use it, and nothing is chosen
 | Setting in `models/<name>.json`, beside `"actor_device": "cpu"` | What it does |
 | --- | --- |
 | `"speed": {"actor": {"rust": true}}` | The whole pass in Rust, in full precision: PyTorch's answers up to rounding |
-| `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers in half precision. Close to the same answers. **A real run refuses it** until the user allows half precision there |
+| `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers, and the feed-forwards for moves, options, and team preview, in half precision. Close to the same answers. The user's yes for real runs is tentative (below) |
 
 Build it with `python -m vespasian.rschooser.build`. It needs Rust and clang, and downloads nothing. Build it again after
 any change in `chooser/`: an old library is used as it is.
+
+**Half precision in a real run.** The user said a tentative yes on 31 December 2026, for choosing moves only; the final word comes
+after V3's full training. A real run uses it only when its settings file has `"half": true`. To turn it back, take that out: the
+pass is then in full precision, and nothing else changes. Learning stays in full precision in a real run.
 
 ## Where the time goes
 
@@ -27,12 +31,12 @@ Against PyTorch in full precision, on real choices of MD V2 I11:
 
 | 8,192 choices | Full precision | Half precision |
 | --- | --- | --- |
-| Largest difference in a score | 0.00006 | 0.16 |
+| Largest difference in a score | 0.00006 | 0.18 |
 | Largest difference in a win chance | 0.000002 | 0.003 |
-| Chance that moves to other options, on average | not measured | 0.17% |
-| Choices whose favourite changes | not measured | 0.2% |
-| KL, average | not measured | 0.00002 |
-| KL, largest | 0.0000000006 | 0.003 |
+| Chance that moves to other options, on average | not measured | 0.21% |
+| Choices whose favourite changes | not measured | 0.3% |
+| KL, average | not measured | 0.00003 |
+| KL, largest | 0.0000000006 | 0.0009 |
 
 PyTorch's own half precision is about ten times closer (KL 0.000002 on 512 choices), because it adds up each product in full precision. The matrix
 unit adds up in half.
@@ -40,7 +44,8 @@ unit adds up in half.
 ## Speed on the user's M1 (30 December 2026)
 
 Seconds to choose the moves of 1,000 games on one core. The learner learned from half of the decisions (`ppo.keep` 0.5) in half
-precision on the GPU. The busy cores ran V2's damage calculator, not V3's game maker.
+precision on the GPU. The busy cores ran V2's damage calculator, not V3's game
+maker. Half precision was timed before the feed-forwards for moves, options, and team preview moved to it.
 
 | Beside it | PyTorch | Rust | Rust, half precision | The learner on the GPU |
 | --- | --- | --- | --- | --- |

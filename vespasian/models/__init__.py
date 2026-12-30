@@ -28,7 +28,7 @@ processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} i
 puts all into the run's trainer block; without them it says nothing about them, and the code's defaults hold.
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
-choosing moves in Rust (chooser/); "half": true beside it, its layers in half precision, which a real run refuses for now.
+choosing moves in Rust (chooser/); "half": true beside it, most of it in half precision (the user's tentative yes, 2026-12-31).
 {"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
 for now. {"end_decided": 0.95} beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in
 development runs only: it changes what is learned.
