@@ -535,6 +535,14 @@ def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped
         return dict(c, trainer=dict(c["trainer"], **trainer))
 
     s = models.load(stamped)
+    s["speed"]["actor"] = {"rust": True}
+    rust = models.render(s, run_seed=5, k_updates=7)
+    run.check_settings(rust)
+    assert run.trainer_options(rust)["actor_options"] == {"rust": True}
+    with pytest.raises(run.Refused, match="rust"):          # nobody asked for it
+        run.check_settings(with_(cfg, actor={"rust": True}))
+    with pytest.raises(runcfg.ConfigError, match="trainer.actor: "):
+        runcfg.validate(with_(rust, actor={"rust": False}))
     del s["speed"]
     plain = models.render(s, run_seed=5, k_updates=7)
     assert not {"actor_device", "learner_options"} & set(plain["trainer"]) and "speed" not in plain["settings"]

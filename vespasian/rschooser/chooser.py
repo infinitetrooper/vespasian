@@ -5,6 +5,10 @@
                                         collate5 of those blocks, to the last few bits; N is ns' largest, rounded up to
                                         collate5's step. Python's lock is free while it works.
 
+    Blocks(blocks, ns)                  a batch of them that a FullNet on the processor plays with its own Chooser, made anew
+                                        whenever a weight changed: model(Blocks(...), predict=False). The move chooser's option
+                                        "rust" (selfplay/actor.py) asks this way, so whatever wraps the model still sees each pass.
+
 Two threads may call one Chooser at once. New weights need a new Chooser. A block that wire.decode refuses raises ValueError.
 """
 from __future__ import annotations
@@ -17,7 +21,7 @@ import numpy as np
 import torch
 
 from vespasian.model5 import inputs, net
-from vespasian.model5.layout import ROW_BUCKETS
+from vespasian.model5.layout import N_LEGAL, OPT_MASK, ROW_BUCKETS
 from vespasian.rsenc import wire
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,6 +97,11 @@ def _order(layers: int) -> list:
             + w("preview_head.u", "preview_head.v") + wb("value_head.0", "value_head.2"))
 
 
+def _width(ns) -> int:
+    step = ROW_BUCKETS["legal"]
+    return max(-(-max(ns, default=1) // step), 1) * step
+
+
 class Chooser:
     def __init__(self, model):
         state = model if isinstance(model, dict) else model.state_dict()
@@ -119,8 +128,7 @@ class Chooser:
             self._at = None
 
     def run(self, blocks, ns, threads: int = 1) -> tuple:
-        B, step = len(blocks), ROW_BUCKETS["legal"]
-        N = max(-(-max(ns, default=1) // step), 1) * step
+        B, N = len(blocks), _width(ns)
         views = [np.frombuffer(b, np.uint8) for b in blocks]
         at = np.array([v.ctypes.data for v in views], np.uintp)
         size = np.array([v.size for v in views], np.uintp)
@@ -129,3 +137,20 @@ class Chooser:
         if bad:
             raise ValueError(f"block {bad - 1} is not one the encoder writes" if bad > 0 else "the chooser failed")
         return torch.from_numpy(logits), torch.from_numpy(value)
+
+
+class Blocks(dict):
+    def __init__(self, blocks, ns):
+        self.blocks, self.ns = blocks, ns
+        n = torch.tensor(ns, dtype=torch.long)
+        super().__init__({N_LEGAL: n, OPT_MASK: torch.arange(_width(ns))[None, :] < n[:, None]})
+
+    def play(self, model) -> tuple:
+        """(logits, value) of FullNet `model` for these blocks."""
+        weights = tuple(model.state_dict(keep_vars=True).values())
+        # (torch counts every write into a tensor but one through .data, as net.KEEP_TABLES says)
+        key = tuple((id(t), t._version) for t in weights)
+        kept = model.__dict__.get(net.KEPT_CHOOSER)
+        if kept is None or kept[0] != key:
+            kept = model.__dict__[net.KEPT_CHOOSER] = (key, weights, Chooser(model))
+        return kept[2].run(self.blocks, self.ns)

@@ -11,6 +11,7 @@ import subprocess
 import pytest
 import torch
 
+from tests.phase5 import tape5
 from tests.phase5.test_fastbatch5 import raw  # noqa: F401 - a fixture
 from vespasian.model5 import net
 from vespasian.model5.fastbatch import batch_from_blocks
@@ -80,6 +81,60 @@ def test_new_weights_are_a_new_chooser(model, blocks):
     other = net.make_model5(SEED + 1).eval()
     agree(*both(other, *blocks))
     assert all(torch.equal(x, y) for x, y in zip(before, old.run(*blocks)))
+
+
+def asked(model, blocks, ns):
+    with torch.inference_mode():
+        return model(chooser.Blocks(blocks, ns), predict=False)
+
+
+def test_a_model_plays_blocks_with_its_newest_weights(blocks):
+    """Every way the trainer changes the move chooser's weights is noticed; unchanged weights keep the copy; none is saved."""
+    m = net.make_model5(SEED + 2).eval()
+    b, n = blocks[0][:32], blocks[1][:32]
+
+    def right():
+        out = asked(m, b, n)
+        with torch.inference_mode():
+            agree(m(batch_from_blocks(b, n, None), predict=False), out.logits, out.value)
+        assert out.pred_logits is None
+        return out.logits
+
+    first = right()
+    kept = m.__dict__[net.KEPT_CHOOSER]
+    assert torch.equal(right(), first) and m.__dict__[net.KEPT_CHOOSER] is kept
+    m.load_state_dict(net.make_model5(SEED + 3).state_dict())
+    second = right()
+    assert not torch.equal(second, first)
+    with torch.no_grad():
+        for p in m.parameters():
+            p.mul_(1.1)
+    assert not torch.equal(right(), second)
+    assert net.KEPT_CHOOSER not in m.__getstate__()
+    m.train()
+    m.clear_tables()
+    assert net.KEPT_CHOOSER not in m.__dict__
+
+
+def test_a_whole_run_of_self_play(monkeypatch):
+    """The move chooser's option "rust": every move, draw and game as without it, and log-probs and win chances to rounding."""
+    monkeypatch.setattr(tape5, "models", lambda seed: {"learner": net.make_model5(seed), tape5.PAST: net.make_model5(seed + 1)})
+    tape = tape5.record(SEED, games=2)
+    old, new = tape5.replay(tape), tape5.replay(tape, rust=True)
+    assert all(net.KEPT_CHOOSER in m.__dict__ for k, m in new.actor.models.items() if k in new.actor.passes)
+    assert [r[:4] for r in new.records] == [r[:4] for r in old.records] and len(old.records) > 40
+    assert torch.equal(new.actor.gen.get_state(), old.actor.gen.get_state())
+    for col, mark in ((4, 1e-4), (5, 1e-5), (6, 1e-4)):
+        assert max(abs(x[col] - y[col]) for x, y in zip(new.records, old.records)) < mark
+    assert new.actor.c["forward_passes"] == old.actor.c["forward_passes"] and len(new.ring) == len(old.ring)
+
+
+def test_the_option_works_on_the_processor_only():
+    from vespasian.league import model_api
+    from vespasian.selfplay.actor import Actor
+
+    with pytest.raises(ValueError, match="rust"):
+        Actor(model_api.play_encoder(), "mps", 1, options={"rust": True})
 
 
 def test_a_bad_block_is_refused(model, blocks):

@@ -295,9 +295,10 @@ def check_actor_settings(cfg: dict) -> None:
     if dev is not None and dev not in (tb.get("device"), _speed(cfg).get("actor_device")):
         raise Refused(f"trainer actor_device is {dev!r}; a real run's actor uses the learner's device "
                       f"({tb.get('device')!r}) unless its model settings ask for another (speed.actor_device)")
-    changed = {k: v for k, v in opts.items() if v != option_defaults()[k]}
+    changed = {k: v for k, v in opts.items() if v not in (option_defaults()[k], (_speed(cfg).get("actor") or {}).get(k))}
     if changed:
-        raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults: these are not decided")
+        raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults unless its model settings ask for "
+                      "another (speed.actor)")
 
 
 def check_learner_settings(cfg: dict) -> None:
