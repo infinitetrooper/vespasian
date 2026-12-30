@@ -11,6 +11,7 @@
 //                 a is what was chosen, sha the sha256 of the input rows. sha null: today's encoder refuses the position (a screen of
 //                 unknown length)
 //      end:       the end frame of worker.js, with the record}
+//   A game that today's path can't finish gives {spec, kind, failed: why} instead, and is not one of the N.
 
 const crypto = require('node:crypto');
 const {Teams} = require('pokemon-showdown');
@@ -57,6 +58,15 @@ function teamsOf(kit, kind, rng) {
 function play(kit, {closed, kind}, rng) {
 	const teams = teamsOf(kit, kind, rng), training = rng.int(4) > 0;
 	const seed = rng.u32(), hidden = kit.encoder.hidesNames(seed, training ? 'training' : 'evaluation');
+	const spec = {seed, teams: SIDES.map(s => teams[s]), closed, training, shuffle: true, record: true};
+	try {
+		return {spec, kind, ...played(kit, {kind, teams, seed, closed, hidden}, rng)};
+	} catch (e) {
+		return {spec, kind, failed: e.stack.split('\n').slice(0, 3).join(' ')};
+	}
+}
+
+function played(kit, {kind, teams, seed, closed, hidden}, rng) {
 	const game = new Game({gameId: 'battle', seed, teams: gameShuffle(teams, seed)});
 	const players = Object.fromEntries(SIDES.map(s => [s, new Player(kit, game, s, {closed, hidden})]));
 	const greedy = {p1: rng.int(2) === 1, p2: rng.int(2) === 1}; // (else at random)
@@ -90,16 +100,17 @@ function play(kit, {closed, kind}, rng) {
 	}
 	const {winner, draw, turns, reason} = game.result;
 	const {gameId, ...record} = game.record();
-	return {spec: {seed, teams: SIDES.map(s => teams[s]), closed, training, shuffle: true, record: true}, kind,
-		events: Object.keys(EVENTS).filter(e => game.battle.log.some(l => EVENTS[e].test(l))), asks,
+	return {events: Object.keys(EVENTS).filter(e => game.battle.log.some(l => EVENTS[e].test(l))), asks,
 		end: {t: 'end', reason, result: {winner, draw, turns}, decisions: trace.length, trace, record}};
 }
 
 async function main({games, seed}) {
 	const kit = kitOf(), rng = new Rng(seed);
-	for (let i = 0; i < games; i++) {
+	for (let i = 0, whole = 0; whole < games; i++) {
 		const game = play(kit, {closed: MODES[i % MODES.length] !== 'open', 
 			kind: i % LONG === LONG - 1 ? 'long' : KINDS[Math.floor(i / MODES.length) % KINDS.length]}, rng);
+		whole += !game.failed;
+		if (i - whole > games / 100 + 1) throw new Error(`too many games fail: ${game.failed}`);
 		if (!process.stdout.write(`${JSON.stringify(game)}\n`)) await new Promise(done => process.stdout.once('drain', done));
 		await breathe();
 	}

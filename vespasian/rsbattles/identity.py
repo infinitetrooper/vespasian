@@ -6,7 +6,7 @@ engine/src/harness/battles_games.js plays games on today's path and writes down 
 same answers, many at a time. Compared: every decision (whose, round, number, kind, how many choices, names hidden, token keys, input
 rows), every choice sent, forced ones and refusals too, the end, and the replay record. One JSON report; exit code 1 when anything
 differs. `different` holds the first of them. `screens`: decisions today's encoder refuses, so their rows can't be compared
-(docs/inputs.md, Court Change).
+(docs/inputs.md, Court Change). `today failed`: games that today's path could not finish; another is played in place of each.
 """
 from __future__ import annotations
 
@@ -91,8 +91,8 @@ def compare(games: list[dict], pool: Pool, r: Counter, different: list) -> None:
             answers = [a for a in answers if a[0] not in gone]
 
 
-def _job(games: int, seed: int, control: str | None) -> tuple[Counter, list]:
-    r, different, held = Counter(), [], []
+def _job(games: int, seed: int, control: str | None) -> tuple[Counter, list, list]:
+    r, different, held, failed = Counter(), [], [], []
     p = subprocess.Popen(["node", "engine/src/harness/battles_games.js", "--games", str(games), "--seed", str(seed)], cwd=ROOT,
                          stdout=subprocess.PIPE, text=True)
     def flush() -> None:
@@ -102,6 +102,9 @@ def _job(games: int, seed: int, control: str | None) -> tuple[Counter, list]:
         held.clear()
     for line in p.stdout:
         game = json.loads(line)
+        if "failed" in game:
+            failed.append({k: game[k] for k in ("failed", "kind", "spec")})
+            continue
         r.update(f"event {e}" for e in game["events"])
         held.append(CONTROLS[control](game) if control else game)
         if len(held) == AT_ONCE:
@@ -109,7 +112,7 @@ def _job(games: int, seed: int, control: str | None) -> tuple[Counter, list]:
     flush()
     if p.wait():
         raise RuntimeError(f"battles_games.js ended with code {p.returncode}")
-    return r, different
+    return r, different, failed
 
 
 def run(games: int, seed: int, jobs: int = 1, control: str | None = None) -> dict:
@@ -119,7 +122,7 @@ def run(games: int, seed: int, jobs: int = 1, control: str | None = None) -> dic
     r = sum((p[0] for p in parts), Counter())
     different = [d for p in parts for d in p[1]]
     return {"same": not different and r["games"] >= games and r["ends the same"] == r["games"], **dict(sorted(r.items())), "different": different[:20],
-            "seconds": round(time.monotonic() - start)}
+            "today failed": [f for p in parts for f in p[2]], "seconds": round(time.monotonic() - start)}
 
 
 if __name__ == "__main__":
