@@ -7,6 +7,7 @@
 //! in the dictionary, or -(1 + k) for the k-th string of the per-input list; lists as a count then the items;
 //! a nullable value as 0 (null) or 1 then the value; an object's fields in schema order.
 
+use std::sync::Arc;
 use serde_json::Value;
 
 pub const NULL_INT: i32 = i32::MIN;
@@ -116,10 +117,12 @@ pub struct FxHasher(u64);
 impl std::hash::Hasher for FxHasher {
     fn write(&mut self, bytes: &[u8]) {
         const K: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-        for chunk in bytes.chunks(8) {
-            let mut b = [0u8; 8];
-            b[..chunk.len()].copy_from_slice(chunk);
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(b)).wrapping_mul(K);
+        let mut add = |x: u64| self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(K);
+        let words = bytes.chunks_exact(8);
+        let rest = words.remainder();
+        words.for_each(|w| add(u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]])));
+        if !rest.is_empty() {
+            add(rest.iter().rev().fold(0, |x, &b| x << 8 | b as u64));
         }
     }
     fn write_u8(&mut self, i: u8) {
@@ -199,6 +202,52 @@ impl<'a> Reader<'a> {
 }
 
 include!(concat!(env!("OUT_DIR"), "/input_gen.rs"));
+
+/// A side's Pokémon, used as a list of them. A copy of a battle shares them, and copies one only when it is changed: the
+/// what-ifs and the spread guesses copy the battle for every change of one or two Pokémon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mons(Vec<Arc<Mon>>);
+
+impl From<Vec<Mon>> for Mons {
+    fn from(mons: Vec<Mon>) -> Self {
+        Mons(mons.into_iter().map(Arc::new).collect())
+    }
+}
+
+impl Mons {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Mon> + Clone {
+        self.0.iter().map(|m| &**m)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Mon> {
+        self.0.iter_mut().map(Arc::make_mut)
+    }
+
+    pub fn get(&self, k: usize) -> Option<&Mon> {
+        self.0.get(k).map(|m| &**m)
+    }
+
+    pub fn get_mut(&mut self, k: usize) -> Option<&mut Mon> {
+        self.0.get_mut(k).map(Arc::make_mut)
+    }
+}
+
+impl std::ops::Index<usize> for Mons {
+    type Output = Mon;
+    fn index(&self, k: usize) -> &Mon {
+        &self.0[k]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Mons {
+    fn index_mut(&mut self, k: usize) -> &mut Mon {
+        Arc::make_mut(&mut self.0[k])
+    }
+}
 
 /// Decodes a whole packed input (every int must be used).
 pub fn decode(ints: &[i32], extra: &[String]) -> Result<Input, InputError> {

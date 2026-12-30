@@ -44,6 +44,8 @@
         vespasian.lookahead.driver.Driver.summary()}, and each entry of "games" has "depth" {"A", "B"}. Always: "depth" {"A", "B"},
         0 for a side that does not look ahead. A side in a closed game needs inputs that play by guesses. keep: a list that gets every look-ahead's record. on_result(i, r):
         called as each game ends, with its index in the schedule and its result.
+        rust_threads: games of two models with the same believed inputs and no look-ahead are played by that many threads of this
+        process (vespasian/rsbattles) in place of the Node workers: the same games. Any others are the workers' as without it.
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
 
@@ -76,6 +78,7 @@ import math
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -183,31 +186,89 @@ def teams_for_seeds(seeds, pool=None, added=()) -> dict:
 
 
 def drawn_teams(seeds, pool=None, added=()) -> tuple:
+    if not (uniq := _seeds(seeds)):
+        return {}, {}
+    with TeamMaker(pool) as maker:
+        return maker.drawn(uniq, added)
+
+
+def _seeds(seeds) -> list[int]:
     uniq = sorted({int(s) for s in seeds})
     for s in uniq:
         if not 0 <= s <= 0xFFFFFFFF:
             raise ValueError(f"team seed must be a 32-bit unsigned integer, got {s}")
-    if not uniq:
-        return {}, {}
-    settings = pool["settings"] if isinstance(pool, dict) else None
-    source = pool["source"] if isinstance(pool, dict) else pool
-    with tempfile.TemporaryDirectory(prefix="vespasian-teams-") as d:
+    return uniq
+
+
+class TeamMaker:
+    """The teams of team seeds, from one helper process (teamseeds.js --serve) that starts at the first ask and stays until
+    close(): starting it and reading its pack takes about a second. One ask at a time."""
+
+    def __init__(self, pool=None) -> None:
+        self.pool = pool
+        self._p = self._dir = None
+        self._closed = False
+        self._lock = threading.Lock()                         # starting and closing may come from two threads
+
+    def __enter__(self) -> "TeamMaker":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _start(self) -> None:
+        settings = self.pool["settings"] if isinstance(self.pool, dict) else None
+        source = self.pool["source"] if isinstance(self.pool, dict) else self.pool
+        self._dir = tempfile.TemporaryDirectory(prefix="vespasian-teams-")
         how = ["--source", source] if isinstance(source, str) and source.startswith(PACK) else ["--pool", _pool_arg(source)]
         if settings is not None:
-            (Path(d) / "settings.json").write_text(json.dumps(settings))
-            how += ["--settings", str(Path(d) / "settings.json")]
-        if added:
-            how += ["--added", json.dumps([str(Path(p).resolve()) for p in added])]
-        p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), *how],
-                           cwd=ROOT, capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"teamseeds.js failed: {p.stderr[-2000:]}")
-    out = json.loads(p.stdout.strip().splitlines()[-1])
-    teams = {int(k): v for k, v in out["teams"].items()}
-    missing = [s for s in uniq if s not in teams]
-    if missing:
-        raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
-    return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+            (Path(self._dir.name) / "settings.json").write_text(json.dumps(settings))
+            how += ["--settings", str(Path(self._dir.name) / "settings.json")]
+        with open(Path(self._dir.name) / "errors", "wb") as errors:
+            self._p = subprocess.Popen(["node", str(TEAMSEEDS_JS), "--serve", *how], cwd=ROOT, text=True, stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=errors)
+
+    def drawn(self, seeds, added=()) -> tuple:
+        """({seed: packed team}, {seed: where it came from})."""
+        if not (uniq := _seeds(seeds)):
+            return {}, {}
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("the team maker is closed")
+            if self._p is None:
+                self._start()
+            p, folder, line = self._p, self._dir, ""
+        with contextlib.suppress(BrokenPipeError):
+            p.stdin.write(json.dumps({"seeds": uniq, "added": [str(Path(a).resolve()) for a in added]}) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+        if not line.endswith("\n"):
+            p.wait()
+            errors = Path(folder.name) / "errors"
+            why = errors.read_text(errors="replace")[-2000:] if errors.exists() else "it was closed"
+            self._end()
+            raise RuntimeError(f"teamseeds.js failed: {why}")
+        out = json.loads(line)
+        teams = {int(k): v for k, v in out["teams"].items()}
+        missing = [s for s in uniq if s not in teams]
+        if missing:
+            raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
+        return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+
+    def close(self) -> None:
+        self._closed = True
+        self._end()
+
+    def _end(self) -> None:
+        with self._lock:
+            p, self._p = self._p, None
+        if p is not None:
+            p.kill()                                          # first: an ask that waits on another thread ends with it
+            p.wait()
+            for pipe in (p.stdin, p.stdout):
+                with contextlib.suppress(BrokenPipeError):
+                    pipe.close()
+            self._dir.cleanup()
 
 
 # ---------------------------------------------------------------------------------------------- sheets and inputs (MD V2)
@@ -227,6 +288,11 @@ def bridge_profiles(*profiles) -> dict:
     return {"profiles": {name: {"buckets": str(ROOT / p["buckets"]), "sets": None if p["sets"] is None else str(ROOT / p["sets"]),
                                 "closed": p["closed"]} for name, p in out.items()},
             "default_profile": next(iter(out))}
+
+
+def _one_believed(inputs: dict | None) -> bool:
+    """Whether both sides have the same inputs, of the kind that the games in Rust make."""
+    return bool(inputs) and inputs["A"] == inputs["B"] and inputs["A"]["closed"] == "believed"
 
 
 def rules_of(schedule: list, rules, players=()) -> list:
@@ -543,7 +609,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
                log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None,
                rules="open", inputs: dict | None = None, look_ahead: dict | None = None, keep: list | None = None,
-               on_result=None) -> dict:
+               on_result=None, rust_threads: int | None = None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -611,9 +677,15 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
     try:
-        srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
-                           games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
-                           **model_api.bridge_options(), **profiles)
+        if rust_threads is not None and look is None and not isinstance(b, str) and _one_believed(inputs):
+            from vespasian.rsbattles.pool import Server, decide_frames
+
+            srv = Server(lambda batch, names: (player(decide_frames(batch, names)), None), player, threads=rust_threads,
+                         games=int(max_in_flight), profile=inputs["A"], purpose="evaluation")
+        else:
+            srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
+                               games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
+                               **model_api.bridge_options(), **profiles)
         with srv:
             srv.wait_ready()
             srv.go()
@@ -628,7 +700,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                         told.add(i)
                         on_result(i, player.results[i])
                 if now - player.last_end > stall_s:
-                    stuck = sorted({G.worker for G in player.games.values()})
+                    stuck = sorted({G.worker for G in player.games.values()}) if isinstance(srv, BridgeServer) else []
                     if not stuck:
                         raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
                                            f"{len(schedule)} done)")

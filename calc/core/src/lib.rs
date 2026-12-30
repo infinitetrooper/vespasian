@@ -126,6 +126,9 @@ pub struct DamageOut {
     /// The damage step of this hit, for kind Damage: gives `dealt` and `crit_dealt` for another HP of the target from
     /// the same rolls (hidden.rs; not part of the answer the binding gives).
     pub dealt_plan: Option<damage::DealtPlan>,
+    /// The hit without and with a critical hit, ready to be repeated with other stats (hidden.rs; not part of the answer
+    /// either). None when it cannot be (damage.rs `Formula`).
+    pub formulas: Option<Box<damage::Formulas>>,
 }
 
 impl DamageOut {
@@ -140,6 +143,7 @@ impl DamageOut {
             dealt: Rolls::NONE,
             crit_dealt: Rolls::NONE,
             dealt_plan: None,
+            formulas: None,
         }
     }
 

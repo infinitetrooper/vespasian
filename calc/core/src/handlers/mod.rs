@@ -101,20 +101,21 @@ pub enum H {
 }
 
 impl H {
-    /// Whether the handler only chains modifiers, the same ones whatever the event's value and the chain so far: it
-    /// returns nothing, and its `apply` does not read `relay` or `chain` (items and moves name them unused; a new
-    /// kind of condition or ability handler has to be put on one side here).
-    pub fn only_chains(&self) -> bool {
+    /// Whether the handler does the same to every value (events.rs `Steady`): it chains the same modifiers, or returns
+    /// `modify(value, x)` with the same x, whatever the event's value and the chain so far (items and moves name both
+    /// unused in their `apply`; a new kind of condition or ability handler has to be put on one side here).
+    pub fn steady(&self) -> bool {
         use {abilities::A, conditions::C};
         match self {
-            H::Cond(C::Sandstorm | C::Snowscape | C::DeltaStream) => false,
+            H::Cond(C::DeltaStream) => false,
             H::Cond(
                 C::Gem | C::HelpingHand(_) | C::Charge | C::ElectricTerrain | C::GrassyTerrain | C::MistyTerrain
-                | C::PsychicTerrain | C::Reflect(_) | C::LightScreen(_) | C::AuroraVeil(_) | C::Gravity,
+                | C::PsychicTerrain | C::Reflect(_) | C::LightScreen(_) | C::AuroraVeil(_) | C::Gravity | C::Sandstorm
+                | C::Snowscape,
             ) => true,
             H::Item(_) | H::Move(_) => true,
-            H::Abil(A::Chain(..) | A::ChainF(_)) => true,
-            H::Abil(A::Modify(_) | A::Technician | A::Value(_)) => false,
+            H::Abil(A::Chain(..) | A::ChainF(_) | A::Modify(_)) => true,
+            H::Abil(A::Technician | A::Value(_)) => false,
         }
     }
 }

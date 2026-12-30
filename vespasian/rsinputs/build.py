@@ -27,7 +27,9 @@ def build() -> None:
     new = ADDON.with_name(ADDON.name + ".tmp")
     shutil.copy2(ADDON.with_name(library), new)
     os.replace(new, ADDON)
-    subprocess.run(["node", "-e", "require('./engine/src/inputs').load()"], cwd=ROOT, check=True)
+    pack = "data/packs/md-v2"
+    subprocess.run(["node", "-e", f"require('./engine/src/inputs').load({{buckets: '{pack}/buckets.json.gz', sets: '{pack}/sets.json.gz'}})"],
+                   cwd=ROOT, check=True)
     print(f"built {ADDON}")
 
 

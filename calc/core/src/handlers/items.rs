@@ -573,8 +573,9 @@ pub fn apply(ctx: &Ctx, ev: Ev, i: &I, relay: i64, chain: &mut Chain) -> Ret {
 }
 
 /// An item that acts on the value in the Damage step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Focus {
+    #[default]
     None,
     /// leaves 1 HP from full HP (`sash`)
     Sash,
