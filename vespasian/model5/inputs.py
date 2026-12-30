@@ -11,6 +11,8 @@ the Mac's GPU each is a job of its own. Here they are few, and a rollout's are d
     one_copy(d, device) -> (same mapping, copies)     d's tensors on a GPU by one copy per number type, waiting for none
     RolloutInputs(batch, perms, minibatch, device)     a whole rollout's, for the minibatches perms names:
         .minibatch(i, idx) -> Inputs          the i-th one's (idx: its rows, on the device): only reads by index
+    InputsAhead(batch, perm, minibatch, each, device)     the same for one pass, `each` minibatches at a time: the GPU works on
+        the first ones while the CPU makes the next
 
 Both give the model the same tensors: every number in them is a copy, a 0 or 1, a count, or one product, so it does not matter
 where or in what company it is worked out. (log1p of the counts is left to the pass: its last bit might.)
@@ -444,13 +446,13 @@ class RolloutInputs:
         self._plans = [{k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in p.items()} for p in plans]
         if dev.type != "cpu":
             cpu = [v.reshape(-1) for p in self._plans for v in p.values()]
-            cut = iter(torch.cat(cpu).to(dev).split([v.shape[0] for v in cpu]))
+            cut = iter(torch.cat(cpu).to(dev, non_blocking=True).split([v.shape[0] for v in cpu]))
             # (windows on the packed copy, no job each: what reads them, index_select, index_add, index_copy, embedding and
             # embedding_bag and their backward passes, are kernels that start at a buffer's offset in torch 2.15's source)
             self._plans = [{k: next(cut).view(v.shape) for k, v in p.items()} for p in self._plans]
         self.table_bytes = sum(v.numel() * v.element_size() for v in table.values())
         self.list_bytes = 8 * sum(v.numel() for p in self._plans for v in p.values())
-        self.table = {k: v.to(dev) for k, v in table.items()}
+        self.table = one_copy(table, dev)[0] if dev.type != "cpu" else table      # (waits for none, as the lists' copy)
 
     def _padded(self, count: int, n: int) -> int:
         return max(count, N.pad_size(count, n)) if self.pad and n > 0 else count
@@ -508,4 +510,22 @@ class RolloutInputs:
         return out
 
 
-__all__ = ["Inputs", "make_inputs", "one_copy", "RolloutInputs"]
+class InputsAhead:
+    """A rollout's inputs for one pass over it, made `each` minibatches at a time, when the first of them is asked for. No copy
+    waits for the GPU, so it learns from one part while the CPU makes the next. (With more passes a row would be made in each:
+    RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
+
+    def __init__(self, batch, perm: torch.Tensor, minibatch: int, each: int, device):
+        self.batch, self.parts, self.size, self.each, self.dev = batch, perm.split(minibatch * each), minibatch, each, device
+        self.rows = torch.arange(minibatch * each, device=device)
+
+    def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
+        """The i-th minibatch's inputs, asked for in order; idx: its positions in the rollout."""
+        part, k = divmod(i, self.each)
+        if k == 0:
+            rows = self.parts[part]
+            self.now = RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev)
+        return self.now.minibatch(k, self.rows[k * self.size:k * self.size + len(idx)])
+
+
+__all__ = ["Inputs", "make_inputs", "one_copy", "RolloutInputs", "InputsAhead"]
