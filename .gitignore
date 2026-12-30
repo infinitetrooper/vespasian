@@ -12,6 +12,8 @@ runs/
 .mypy_cache/
 *.egg-info/
 target/
+# Tests on the Mac write only here, and leave it empty when they end (decisions.md, 31 December 2026)
+/tmp/
 # Phase 8: games played against the bot in local mode (decisions.md, "Phase 8 saved games")
 /games/
 # showdown-live: the bot account's password, the team it plays, the games it played
