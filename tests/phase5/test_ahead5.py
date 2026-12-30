@@ -275,6 +275,7 @@ def test_the_learner_learns_what_a_plain_loop_learns(records, ring, tmp_path, sm
         ln.to(5)
         same_rows(ln.rows(), stats)
         assert [r["skipped"] for r in ln.rows()] == [False, True, False, False, False]
+        assert all(0 <= r["wait_data_s"] <= r["wait_s"] and r["batch_s"] > 0 for r in ln.rows())
         want = learner.weights_sha256(tr.model)
         got = weights.SharedWeights(ring, tr.model.state_dict()).read()
         assert learner.weights_sha256(got) == want and ln.ctl["version"].value == 5
@@ -320,3 +321,22 @@ def test_the_learner_ends_while_it_waits_for_data(ring, tmp_path, small):
     time.sleep(0.2)
     ln.end()
     assert ln.ctl["updates"].value == 0 and [m["t"] for m in ln.msgs.queue] == ["start", "stopped"]
+
+
+def test_the_log_tells_waiting_for_data_from_making_the_batch(records, ring, tmp_path, small, monkeypatch):
+    real = learner.rollout5_from_raw
+    monkeypatch.setattr(learner, "rollout5_from_raw", lambda *a, **k: time.sleep(0.3) or real(*a, **k))
+    fill(ring, feed(records, BS))
+    ln = Learner(ring, tmp_path, CFG)
+    try:
+        ln.to(1)
+        time.sleep(0.5)                                                # held: counts as neither
+        ln.ctl["until"].value = 2
+        time.sleep(0.5)                                                # no data
+        fill(ring, feed(records, BS))
+        ln.to(2)
+        a, b = ln.rows()
+        assert a["wait_data_s"] < 0.2 and a["wait_s"] >= 0.3 and a["batch_s"] >= 0.3
+        assert 0.4 <= b["wait_data_s"] <= 0.9 and b["wait_s"] >= b["wait_data_s"] + 0.3
+    finally:
+        ln.end()

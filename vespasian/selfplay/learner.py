@@ -36,7 +36,9 @@ batch's moves, over its decisions, all of which are non-forced: 2.7b), train_ent
 (minibatches with NaN or infinity: 2.7a), skipped, the losses, pred_acc (pass 1 only: each minibatch scored
 by weights that haven't trained on it yet), pred_acc_train (both passes), grad_share (every 100 updates,
 counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, lr (this update's learning rate),
-lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version. An update
+lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s (the update alone), version,
+wait_s (how long the learner had nothing to do before it, not counting a hold), wait_data_s (the part of that before its data
+was in the ring), batch_s (making its batch, on a thread, mostly beside the update before). An update
 with look-ahead targets adds la_*: ppo.PPOTrainer.update's "la" (docs/think-ahead-plan.md 3.7; spec["advice_weight"]).
 
 Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
@@ -459,9 +461,11 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
         share_at = lambda later=0: (trainer.updates + later) % GRAD_SHARE_EVERY == 0      # noqa: E731
         ahead = Ahead(ring, bs, unpack, build)
+        free_at = None                     # since when the learner could have begun the next update (None: it is held)
         while not stop.is_set():
             if pause.is_set() or (until is not None and 0 <= until.value <= update):
                 ahead.rest()
+                free_at = None
                 idle.set()
                 while (pause.is_set() or (until is not None and 0 <= until.value <= update)) and not stop.is_set():
                     if cmdq is not None:
@@ -477,11 +481,13 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                         time.sleep(0.005)
                 idle.clear()
                 continue
+            free_at = free_at or time.monotonic()
             ahead.start(update, share_at())
             if not ahead.ready():
                 continue
             t0 = time.monotonic()
             ro, entropy = ahead.take()
+            waited = {"wait_s": t0 - free_at, "wait_data_s": max(0.0, ahead.data_at - free_at), "batch_s": ahead.made_s}
             share = share_at()
             ahead.start(update + 1, share_at(1))
             st = trainer.update(ro, measure_share=share)
@@ -493,6 +499,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             decisions += bs
             dt = time.monotonic() - t0
             ctl["last_update_s"].value = dt
+            free_at = time.monotonic()
             row = {"update": update, "training_s": round(training_s(ctl["clock"]), 3),
                    "wall_s": round(time.monotonic() - t_start, 3), "decisions": decisions,
                    "samples": st["samples"], "passes": st["passes"], "entropy": entropy,
@@ -502,7 +509,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "pred_acc_train": st["pred_acc"], "grad_share": st["grad_share"], "approx_kl": st["approx_kl"],
                    "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "lr": st["lr"],
                    "lr_next": st["lr_next"], "lr_change": st["lr_change"], "update_s": round(dt, 4),
-                   "version": ctl["version"].value}
+                   "version": ctl["version"].value, **{k: round(v, 4) for k, v in waited.items()}}
             if "la" in st:                 # the update had rows with a look-ahead's target
                 row.update({f"la_{k}": v for k, v in st["la"].items()})
             mfh.write(json.dumps(_finite_json(row)) + "\n")
