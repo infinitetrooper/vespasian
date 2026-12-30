@@ -294,6 +294,7 @@ def test_a_missed_challenger_joins_the_past_opponents_and_nothing_it_decides_cha
     (tmp_path / "run" / "run-config.json").write_text(json.dumps({"run_seed": SEED}))
     kept = disk._Records(tmp_path / "run")
     assert {f"checks/check-000{c}.pt" for c in (2, 5, 6)} <= kept.required()
+    assert kept.deletable("checks/check-0005.pt.optim.pt", 1)
     assert not kept.deletable("checks/check-0005.pt", 1) and kept.deletable("checks/check-0003.pt", 1)
     model, _ = versions.load_version(tmp_path / "run" / "checks" / "check-0005.pt")
     assert model_api.weights_sha256(model) == lg.checks[4]["challenger_sha256"]

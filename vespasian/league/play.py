@@ -238,7 +238,7 @@ class TeamMaker:
             if self._p is None:
                 self._start()
             p, folder, line = self._p, self._dir, ""
-        with contextlib.suppress(BrokenPipeError):
+        with contextlib.suppress(BrokenPipeError, ValueError):         # ValueError: closed by another thread
             p.stdin.write(json.dumps({"seeds": uniq, "added": [str(Path(a).resolve()) for a in added]}) + "\n")
             p.stdin.flush()
             line = p.stdout.readline()

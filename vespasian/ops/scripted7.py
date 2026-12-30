@@ -154,7 +154,7 @@ class ScriptedTrainer7:
         self.draws, self.capped, self.discarded = int(d["draws"]), int(d["capped"]), int(d["discarded"])
         self.mix = mix.OpponentMix.from_json(d["mix"])
         self.guard = guard.NanGuard.from_json(d["nan_guard"], _NO_ALERTS, clock=(self.clock or (lambda: 0.0)))
-        self.paths = {int(k): v for k, v in d["paths"].items()}
+        self.paths = {int(k) if k.isdecimal() else k: v for k, v in d["paths"].items()}
         self.feed = purity.TrainingFeed()
         self.feed.counts = {k: int(n) for k, n in d["feed_counts"].items()}
 
