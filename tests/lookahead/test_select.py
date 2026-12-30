@@ -211,28 +211,3 @@ def test_foreseen_leaves_out_what_my_policy_never_plays():
     table = np.array([[0.9, 0.1, 0.5], [0.0, 1.0, 0.5], [0.0, 1.0, 0.5]])
     y = select.foreseen(policy, CAND, np.full(3, 1 / 3), table, 1)
     np.testing.assert_allclose(y, np.exp(-table[0] / 0.03) / np.exp(-table[0] / 0.03).sum(), rtol=1e-9)
-
-
-# ---------------------------------------------------------------------------------------------- the turn as a game
-def test_solved_leaves_equal_rows_at_the_policy():
-    np.testing.assert_allclose(select.solved(POLICY, CAND, [SIGMA], [np.full((3, 3), 0.4)], 0.03), POLICY[CAND] / POLICY[CAND].sum(), rtol=1e-9)
-
-
-def test_solved_mixes_on_rock_paper_scissors():
-    even = np.array([0.0, 1, 0, 1, 1]) / 3
-    p = select.solved(even, CAND, [np.full(3, 1 / 3)] * 2, [RPS, RPS], 0.03)
-    np.testing.assert_allclose(p, 1 / 3, atol=1e-6)
-
-
-def test_solved_is_where_neither_side_wants_to_move():
-    rng = np.random.default_rng(1)
-    for _ in range(20):
-        tables = [rng.random((3, 4)) * 0.3 + 0.3 for _ in range(3)]
-        sigmas = [rng.dirichlet(np.ones(4)) for _ in range(3)]
-        x = select.solved(POLICY, CAND, sigmas, tables, 0.05)
-        q = np.zeros(3)
-        for s, t in zip(sigmas, tables):
-            y = s * np.exp(-(x @ t) / select.OPP_TEMPERATURE)
-            q += t @ (y / y.sum()) / 3
-        want = POLICY[CAND] * np.exp(q / 0.05)
-        np.testing.assert_allclose(x, want / want.sum(), atol=0.02)

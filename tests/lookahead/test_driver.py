@@ -135,7 +135,7 @@ def test_worlds():
     assert np.allclose(p, [2 / 3, 1 / 6, 1 / 6], atol=0.02)
 
 
-def test_an_opponent_that_looks_ahead_too_and_the_solved_turn():
+def test_an_opponent_that_looks_ahead_too():
     pol, c = np.array([0.05, 0.4, 0.3, 0.05, 0.2]), [1, 2, 4]
     worlds = [{"opp": ["a", "b"], "sigma": [0.9, 0.1], "table": [[0.8, 0.3], [0.5, 0.5], [0.4, 0.6]]},
               {"opp": ["a", "b"], "sigma": [0.7, 0.3], "table": [[0.7, 0.2], [0.5, 0.6], [0.4, 0.6]]}]
@@ -143,7 +143,6 @@ def test_an_opponent_that_looks_ahead_too_and_the_solved_turn():
     want = select.improved(pol, c, [1.0], np.mean([t @ select.foreseen(pol, c, s, t, 0.5) for t, s in zip(tables, sigmas)], 0)[:, None])
     assert np.allclose(looked(pol, c, worlds, {**CFG, "opp_looks": 0.5})[1], want, atol=1e-3)
     assert np.array_equal(looked(pol, c, worlds, {**CFG, "opp_looks": 0})[1], looked(pol, c, worlds, CFG)[1])
-    assert np.allclose(looked(pol, c, worlds, {**CFG, "rule": "solve"})[1], select.solved(pol, c, sigmas, tables, CFG["temperature"]))
 
 
 def test_evaluation_rows_are_answered_with_value_and_top():

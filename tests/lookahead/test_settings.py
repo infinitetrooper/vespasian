@@ -37,7 +37,7 @@ SHARED = {
     "max_leaves": ([1, 400], [0, 401]),
 }
 LIMITS = {
-    "play": {**SHARED, "rule": (["reweight", "best_reply", "equilibrium", "solve"], ["best", None]),
+    "play": {**SHARED, "rule": (["reweight", "best_reply", "equilibrium"], ["best", None]),
              "opp_model": (["seat", "predict"], ["head", 1]), "budget_ms": ([0, 60000], [-1, 60001, 0.5]),
              "preview": ([0, 1, 3], [-1, 4, True, 1.0]), "preview_worlds": ([0, 4, 16], [-1, 17]),
              "engine": (["js", "rust"], ["showdown", None]), "opp_looks": ([0, 0.5, 1], [-0.1, 1.1, "all"])},
