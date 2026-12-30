@@ -142,7 +142,7 @@ def collate5(positions: Sequence, *, ns: Optional[Iterable[int]] = None, opp: Op
     return out
 
 
-def _collate_opp(opp: Sequence, B: int, pad: bool) -> dict:
+def _collate_opp(opp: Sequence, B: int, pad: bool, rows: int = 0) -> dict:
     if len(opp) != B:
         raise ValueError(f"{len(opp)} opponent entries for {B} positions")
     on = []
@@ -157,7 +157,7 @@ def _collate_opp(opp: Sequence, B: int, pad: bool) -> dict:
             raise ValueError(f"opponent entry {i}: o_n {k} but {held} joint rows and {held_p} preview rows")
         on.append(k)
     if pad:
-        P = max(_round_up(max(max(on), 1), ROW_BUCKETS["opp_legal"]), ROW_BUCKETS["opp_legal"])
+        P = max(_round_up(max(max(on), 1, rows), ROW_BUCKETS["opp_legal"]), ROW_BUCKETS["opp_legal"])
     else:
         P = max(max(on), 1)
     o_sopt_cat = np.zeros((B, 2, N_SOPT, 9), dtype=np.int64)

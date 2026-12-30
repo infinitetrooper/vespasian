@@ -41,6 +41,9 @@ What is faster (none of it changes a number the reference computes, except where
     arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
     minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU. With one pass, each
     optimizer step's are worked out while the GPU is on the step before (inputs.InputsAhead).
+  - prepare(rollout): all of an update that needs neither the weights nor the GPU, for a thread beside the update before
+    (selfplay/ahead.py). update() takes its result; without it update() calls it itself. The advantages are normalised on the
+    CPU, so on the GPU they may differ from the reference's in the last bit.
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
   - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
   - PPOConfig.keep (1 = all): not the same training. Learn from this share of a batch, the decisions that teach most, each
@@ -50,8 +53,8 @@ Losses and statistics stay on the device and are read once per update, as in the
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
 benchmark's numbers): a larger minibatch, a smaller model, precision beyond the decided fp16
-autocast, and prefetching the next batch from the ring while the current one trains (it would let the actor run one
-more batch ahead, so training data would be one weight version older).
+autocast, and taking the next batch out of the ring while the current one trains (it would let the actor run one
+more batch ahead, so training data would be one weight version older; selfplay/ahead.py leaves it in the ring).
 """
 from __future__ import annotations
 
@@ -200,6 +203,22 @@ def _cpu_move_rows(batch):
     return batch["move_cat"], batch["move_num"]
 
 
+@dataclasses.dataclass(eq=False)
+class Prepared:
+    """An update ready to be made (FastPPOTrainer.prepare), all of it on the CPU."""
+    batch: object                # the decisions learned from
+    t: tuple                     # their actions, old log-probabilities, normalised advantages, returns and labels
+    weight: torch.Tensor | None  # with keep: what each counts
+    la: tuple | None
+    share: tuple | None          # the sample the prediction's share of the gradient is measured on: (batch, t)
+    perms: torch.Tensor          # Long[passes, n]
+    ready: object                # its inputs, worked out (INPUTS_ONCE)
+    before: torch.Tensor         # the generator's state before this update's draws
+
+    def __len__(self) -> int:
+        return len(self.batch)
+
+
 class FastPPOTrainer(PPOTrainer):
     def __init__(self, model, cfg: PPOConfig, device="cpu", amp: bool = False, compile: bool = False,
                  seed: int | None = None):
@@ -281,63 +300,74 @@ class FastPPOTrainer(PPOTrainer):
                     else:
                         cur[k] = v.clone() if torch.is_tensor(v) else v
 
-    def _update(self, rollout: Rollout, measure_share: bool = False) -> dict:   # PPOTrainer.update calls it
+    def _update(self, rollout, measure_share: bool = False) -> dict:   # PPOTrainer.update calls it
+        return self._run(rollout if isinstance(rollout, Prepared) else self.prepare(rollout, measure_share))
+
+    def prepare(self, rollout: Rollout, measure_share: bool = False) -> Prepared:
+        """All of an update that needs neither the weights nor the GPU: which decisions are learned from and in which order, and the
+        first inputs. update() takes the result in place of the rollout. It may be made on a thread beside the update before,
+        while the one before runs. It draws from the generator, so updates are prepared in the order they are made;
+        .before is the generator's state without this one's draws, for a save made or an update dropped before it runs."""
+        before = self.gen.get_state()
         rollout.validate()
         n = len(rollout)
         if n == 0:
             raise ValueError("empty rollout")
         dev, size = self.device, self.cfg.minibatch or MINIBATCH
-        once = self._inputs_once(rollout.batch)
-        batch = None if once else rollout.batch.to(dev)
-        la = _Advised(self, rollout.la) if rollout.la is not None else None      # look-ahead targets (ppo's docstring)
-        if la is not None and size != MINIBATCH:
+        if rollout.la is not None and size != MINIBATCH:
             raise ValueError("another minibatch does not go with look-ahead targets")
-        fl = torch.stack([rollout.old_logp.to(torch.float32), rollout.advantages.to(torch.float32),
-                          rollout.returns.to(torch.float32)]).to(dev)
-        lo = torch.stack([rollout.actions.to(torch.long), rollout.opp_label.to(torch.long)]).to(dev)
-        old_logp, adv, ret = fl[0], fl[1], fl[2]
-        actions, label = lo[0], lo[1]
+        adv = rollout.advantages.to(torch.float32)
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch (as the reference)
-        t = (actions, old_logp, adv, ret, label)
-
+        t = (rollout.actions.to(torch.long), rollout.old_logp.to(torch.float32), adv, rollout.returns.to(torch.float32),
+             rollout.opp_label.to(torch.long))
         # the generator is drawn in the reference's order: the share's sample first, then one order per pass
-        grad_share = None
+        share = None
         if measure_share:
             idx = torch.randperm(n, generator=self.gen)[:MINIBATCH]
-            if once:                                                     # (only these rows of the batch go to the device)
-                few = rollout.batch.index(idx).to(dev)
-                idx = idx.to(dev)
-                grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
-            else:
-                grad_share = self._measure_share(batch, t, idx.to(dev))
-        weight, step = None, size * self.cfg.accumulate
-        m = int(self.cfg.keep * n) // step * step                     # whole steps; a batch too small for one is kept whole
-        if self.cfg.keep < 1.0 and m:
-            if la is not None:
+            share = rollout.batch.index(idx), tuple(x[idx] for x in t)
+        batch, weight, step = rollout.batch, None, size * self.cfg.accumulate
+        want = self.cfg.keep * n                                     # to the nearest whole step; too few for one: kept whole
+        m = int(want / step + 0.5) * step if self.cfg.keep < 1.0 and want >= step else 0
+        if 0 < m < n:
+            if rollout.la is not None:
                 raise ValueError("learning from a share of the decisions (keep) does not go with look-ahead targets")
-            chance = rollout.old_logp.double().exp()
-            teaches = adv.cpu().double().abs() * (1.0 - chance) + (rollout.returns - rollout.old_value).double().abs()
+            teaches = (adv.double().abs() * (1.0 - rollout.old_logp.double().exp())
+                       + (rollout.returns - rollout.old_value).double().abs())
             # (a number gone bad is kept, so that the update sees it and is skipped)
             kept, weight = pick_rows(teaches.nan_to_num(1e6, 1e6), m, self.gen)
-            rollout = dataclasses.replace(rollout, batch=rollout.batch.index(kept), **{
-                k: getattr(rollout, k)[kept] for k in ("actions", "old_logp", "old_value", "advantages", "returns", "opp_label")})
-            on = kept.to(dev)
-            old_logp, adv, ret, lo, weight, n = old_logp[on], adv[on], ret[on], lo[:, on], weight.to(dev), m
-            batch = None if once else rollout.batch.to(dev)
-        floats, whole = torch.stack([old_logp, adv, ret] + ([] if weight is None else [weight])), lo      # (one read by index each)
-        perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
-        perms = perms_cpu.to(dev)
-        moves = _cpu_move_rows(rollout.batch)
+            batch, t, n = batch.index(kept), tuple(x[kept] for x in t), m
+        elif hasattr(batch, "whole"):                                    # (blocks not decoded yet: learner.RawBatch)
+            batch = batch.whole()
+        perms = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
         # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
-        ready = None
-        if once and self.cfg.passes == 1:                                # (made while the GPU works on the step before)
-            ready = _inputs.InputsAhead(rollout.batch, perms_cpu[0], size, self.cfg.accumulate, dev)
-        elif once:
-            ready = _inputs.RolloutInputs(rollout.batch, perms_cpu, size, dev)
+        ready, skip = None, bool(getattr(self.model, "skip_empty", False))
+        if self._inputs_once(batch) and self.cfg.passes == 1:            # (made while the GPU works on the step before)
+            ready = _inputs.InputsAhead(batch, perms[0], size, self.cfg.accumulate, dev, skip)
+        elif self._inputs_once(batch):
+            ready = _inputs.RolloutInputs(batch, perms, size, dev, send=False, skip_empty=skip)
+        return Prepared(batch, t, weight, rollout.la, share, perms, ready, before)
+
+    def _run(self, p: Prepared) -> dict:
+        dev, size, n, perms_cpu, ready = self.device, self.cfg.minibatch or MINIBATCH, len(p.batch), p.perms, p.ready
+        once, weight = ready is not None, p.weight
+        batch = None if once else p.batch.to(dev)
+        la = _Advised(self, p.la) if p.la is not None else None          # look-ahead targets (ppo's docstring)
+        actions, old_logp, adv, ret, label = p.t
+        floats = torch.stack([old_logp, adv, ret] + ([] if weight is None else [weight])).to(dev)          # (one read by index each)
+        whole = torch.stack([actions, label]).to(dev)
+        t = (whole[0], floats[0], floats[1], floats[2], whole[1])
+        grad_share = None
+        if p.share is not None:
+            few, x = p.share
+            grad_share = self._measure_share(few.to(dev), tuple(v.to(dev) for v in x), torch.arange(len(few), device=dev))
+        if isinstance(ready, _inputs.RolloutInputs):
+            ready.send()
+        perms = perms_cpu.to(dev)
+        moves = _cpu_move_rows(p.batch)
         look = moves is not None and not once
-        plans = plans_ahead(rollout.batch, perms_cpu, dev, size) if look and PLAN_AHEAD else None
-        masks = _net.row_masks(rollout.batch) if look and plans is None else None
+        plans = plans_ahead(p.batch, perms_cpu, dev, size) if look and PLAN_AHEAD else None
+        masks = _net.row_masks(p.batch) if look and plans is None else None
 
         scale = LOSS_SCALE if SCALE_LOSS and self.amp else 1.0
         self._snapshot()
@@ -428,5 +458,5 @@ class FastPPOTrainer(PPOTrainer):
         return st if la is None else la.report(st)
 
 
-__all__ = ["FastPPOTrainer", "PPO_PASSES", "MINIBATCH", "CLIP", "POLICY_WEIGHT", "VALUE_WEIGHT", "PRED_WEIGHT",
+__all__ = ["FastPPOTrainer", "Prepared", "PPO_PASSES", "MINIBATCH", "CLIP", "POLICY_WEIGHT", "VALUE_WEIGHT", "PRED_WEIGHT",
            "MAX_GRAD_NORM", "ADV_EPS", "ppo"]

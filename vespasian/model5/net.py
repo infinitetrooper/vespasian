@@ -2,7 +2,7 @@
 
     make_model5(seed, arch=None, *, any_size=False) -> FullNet
         Fresh random weights from the seed, on the CPU, the same in every process (the global random state is left as
-        it was). arch None = DEFAULT_ARCH. The attempt menu may change "width" and "layers" only, and the model must
+        it was). arch None = DEFAULT_ARCH. The attempt menu may change "width" and "layers" only (and "skip_empty": live_tokens), and the model must
         then have 4.5-5.5M parameters [B6] (check_arch; any_size=True skips the size check, for tools only).
     FullNet.forward(batch, predict=True) -> NetOut5(logits, value, pred_logits) with .policy = .logits
         logits      Float[B, N]   legal option i's score at index i (row i of joint / preview_opt), -inf where
@@ -75,7 +75,7 @@ from vespasian.model5.layout import N_TOKENS
 # ---------------------------------------------------------------------------------------------------- settings
 # DEFAULT_ARCH: width 224 (7 heads of 32) at 4 layers: 5,014,343 parameters (check 5.1a; decisions.md, Phase 5 block).
 DEFAULT_ARCH = {"width": 224, "layers": 4}
-ARCH_KEYS = frozenset(DEFAULT_ARCH)     # the attempt menu may change these two only
+ARCH_KEYS = frozenset({*DEFAULT_ARCH, "skip_empty"})     # the attempt menu may change these only
 PARAM_RANGE = (4_500_000, 5_500_000)    # [B6] about 5M
 HEAD_DIM = 32
 RANK = 16                               # the interaction terms' rank
@@ -281,6 +281,24 @@ class MLP(nn.Module):
         return x + self.fc2(F.gelu(self.fc1(self.ln(x))))
 
 
+def live_tokens(mon_cat: torch.Tensor, facts: torch.Tensor) -> torch.Tensor:
+    """What a model with skip_empty shows its transformer, Bool[B, 20]: every token but the player's own Pokémon that were not
+    brought, and the fact tokens without a fact (facts [B, 7] or [B, 7, 1]: how many each has). The first fact token stays when
+    none has one, so that a position always has 12 to 20 tokens and their average exists. Fainted and all opposing Pokémon stay."""
+    out = _schema()["vocabs"]["state"].index("not_brought")
+    f = facts.reshape(facts.shape[0], N_FACT_TOKENS) > 0
+    first = f[:, :1] | ~f.any(1, keepdim=True)
+    side = mon_cat[:, :6, _cols("mon_cat")["state"]] != out
+    return torch.cat([side, side.new_ones(side.shape[0], N_TOKENS - 6 + 1), first, f[:, 1:]], dim=1)
+
+
+def _mean(x: torch.Tensor, live: Optional[torch.Tensor], first: int) -> torch.Tensor:
+    """The average of tokens x [B, k, D] (the first-th on), over the live ones; the others are zeros."""
+    if live is None:
+        return x.mean(1)
+    return x.sum(1) / live[:, first:first + x.shape[1]].sum(1, keepdim=True).clamp(min=1).to(x.dtype)
+
+
 class Block(nn.Module):
     """Pre-norm transformer block: self-attention over the 20 tokens, then a 4x feed-forward."""
 
@@ -295,17 +313,27 @@ class Block(nn.Module):
         self.ff1 = nn.Linear(width, 4 * width)
         self.ff2 = nn.Linear(4 * width, width)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, live: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """live Bool[B, T]: the tokens the others look at (None: all)."""
         B, T, D = x.shape
-        if FAST_GPU:
+        if FAST_GPU and live is None:
             x = x + self.proj(metal.attention(self.qkv(_ln(self.ln1, x, True)), self.heads))
             return x + self.ff2(F.gelu(self.ff1(_ln(self.ln2, x, True))))
         q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, self.heads, D // self.heads).permute(2, 0, 3, 1, 4)
         # attention written out (softmax(q k^T / sqrt(d)) v, the same maths as F.scaled_dot_product_attention):
         # on the Mac's GPU its backward took 17 ms per layer at B = 512 against 25 ms for the fused call
-        a = torch.softmax((q @ k.transpose(-1, -2)) * self.scale, dim=-1) @ v
+        s = (q @ k.transpose(-1, -2)) * self.scale
+        if live is not None:
+            s = s.masked_fill(~live[:, None, None], float("-inf"))
+        a = torch.softmax(s, dim=-1) @ v
         x = x + self.proj(a.transpose(1, 2).reshape(B, T, D))
         return x + self.ff2(F.gelu(self.ff1(self.ln2(x))))
+
+    def some(self, x: torch.Tensor, seg: torch.Tensor) -> torch.Tensor:
+        """The same for the live tokens alone, those of every position in one list: x [P, D], seg as metal.attention_some's."""
+        y = metal.attention_some(metal.wide(self.qkv, _ln(self.ln1, x, True)), self.heads, seg, FAST_GPU)
+        x = x + metal.wide(self.proj, y)
+        return x + metal.wide(self.ff2, F.gelu(metal.wide(self.ff1, _ln(self.ln2, x, True))))
 
 
 class MultiHot(nn.Module):
@@ -870,8 +898,9 @@ class PreviewScorer(nn.Module):
 class FullNet(nn.Module):
     reads_inputs = True             # forward takes inputs.make_inputs' result as well as a batch
 
-    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"]):
+    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"], skip_empty: bool = False):
         super().__init__()
+        self.skip_empty = bool(skip_empty)         # the transformer leaves the empty tokens out (live_tokens)
         if width <= 0 or width % HEAD_DIM:
             raise ArchError(f"width must be a positive multiple of {HEAD_DIM}, got {width}")
         if layers < 1:
@@ -1059,12 +1088,15 @@ class FullNet(nn.Module):
         ft = self.ftok_ln(self.ftok_lin(pooled) + self.ftok_type + torch.log1p(cnt) * self.ftok_count)
         # transformer over 12 + 1 + 7 tokens
         z = torch.cat([x, f, ft], dim=1)
+        live = live_tokens(mc, cnt) if self.skip_empty else None
         for blk in self.blocks:
-            z = blk(z)
+            z = blk(z, live)
         z = self.norm(z)
+        if live is not None:
+            z = z * live.unsqueeze(-1)
         h = z[:, :N_TOKENS]
-        ctx = self.ctx_proj(torch.cat([h[:, :6].mean(1), h[:, 6:].mean(1), z[:, N_TOKENS],
-                                       z[:, N_TOKENS + 1:].mean(1)], dim=-1))
+        ctx = self.ctx_proj(torch.cat([_mean(h[:, :6], live, 0), h[:, 6:].mean(1), z[:, N_TOKENS],
+                                       _mean(z[:, N_TOKENS + 1:], live, N_TOKENS + 1)], dim=-1))
         return {"h": h, "mv": mv, "mv_id": vc[..., cv["move"]], "mv_vec": vc[..., cv["move_vec"]], "mv_mask": mmask,
                 "rows_p": rows, "row_map": row_map, "Fr": Fr, "ctx": ctx, "desc": desc, "pack": pack,
                 "props_one": bool(b.get(PROPS_ONE, False)), "move_table": self._move_table()}
@@ -1077,7 +1109,7 @@ class FullNet(nn.Module):
             return b
         if not MERGE_INPUTS or torch.compiler.is_compiling():
             return None
-        return inputs.make_inputs(b)
+        return inputs.make_inputs(b, skip_empty=self.skip_empty)
 
     def _trunk_in(self, i: dict) -> dict:
         """trunk for worked-out inputs i: each line does what trunk's does, in its order (gradients are summed in it)."""
@@ -1142,14 +1174,24 @@ class FullNet(nn.Module):
         ft = _ln(self.ftok_ln, self.ftok_lin(pooled) + self.ftok_type
                  + torch.log1p(i["f_cnt"].to(rows.dtype)) * self.ftok_count)
         z = torch.cat([x, f, ft], dim=1)
-        # (as many positions at a time as one matrix product takes)
-        parts = z.split(metal.WIDE // z.shape[1]) if FAST_GPU and z.device.type == "mps" else (z,)
-        for blk in self.blocks:
-            parts = [blk(q) for q in parts]
-        z = torch.cat(parts) if len(parts) > 1 else parts[0]
-        h, f, ft = _ln(self.norm, z).split([T, 1, K], dim=1)
+        live = None
+        if self.skip_empty:
+            z = z.reshape(-1, D).index_select(0, i["tok_at"])
+            for blk in self.blocks:
+                z = blk.some(z, i["tok_seg"])
+            z = _ln(self.norm, z)
+            z, back = torch.cat([z.new_zeros(1, D), z]), i["tok_back"]
+            z = (metal.read_sum(z, back.unsqueeze(0)) if FAST_GPU else z.index_select(0, back)).view(B, T + 1 + K, D)
+            live = back.view(B, -1) > 0
+        else:
+            # (as many positions at a time as one matrix product takes)
+            parts = z.split(metal.WIDE // z.shape[1]) if FAST_GPU and z.device.type == "mps" else (z,)
+            for blk in self.blocks:
+                parts = [blk(q) for q in parts]
+            z = _ln(self.norm, torch.cat(parts) if len(parts) > 1 else parts[0])
+        h, f, ft = z.split([T, 1, K], dim=1)
         own, opp = h.split(6, dim=1)
-        ctx = self.ctx_proj(torch.cat([own.mean(1), opp.mean(1), f.squeeze(1), ft.mean(1)], dim=-1))
+        ctx = self.ctx_proj(torch.cat([_mean(own, live, 0), opp.mean(1), f.squeeze(1), _mean(ft, live, T + 1)], dim=-1))
         # the moves and the fact rows with a row of zeros in front: what "none" reads
         return {"h": h, "ctx": ctx, "desc": desc, "move_table": self._move_table(),
                 "mv_z": mv_z, "mv_at": mv_at,
@@ -1352,7 +1394,7 @@ def _arch(arch: Optional[dict]) -> dict:
     if arch:
         extra = set(arch) - ARCH_KEYS
         if extra:
-            raise ArchError(f"arch keys {sorted(extra)} are not on the attempt menu (only width and layers)")
+            raise ArchError(f"arch keys {sorted(extra)} are not on the attempt menu (only width, layers, and skip_empty)")
         a.update({k: int(v) for k, v in arch.items()})
     return a
 
@@ -1360,7 +1402,7 @@ def _arch(arch: Optional[dict]) -> dict:
 def arch_param_count(arch: Optional[dict] = None) -> int:
     a = _arch(arch)
     with torch.device("meta"):
-        m = FullNet(width=a["width"], layers=a["layers"])
+        m = FullNet(**a)
     return m.param_count()
 
 
@@ -1381,7 +1423,7 @@ def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = Fals
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(width=a["width"], layers=a["layers"])
+        return FullNet(**a)
     finally:
         torch.random.set_rng_state(state)
 

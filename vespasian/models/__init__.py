@@ -32,7 +32,7 @@ choosing moves in Rust (chooser/); "half": true beside it, most of it in half pr
 {"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
 for now. {"end_decided": 0.95} beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in
 development runs only: it changes what is learned.
-Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
+Other optional keys (absent = as MD V2): model.skip_empty (the transformer leaves empty tokens out: net.live_tokens), ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
@@ -226,7 +226,7 @@ SPEC = _object({
     "inputs": _object({"schema_version": _whole(1), "names_hidden_share": SHARE}),
     "model": _object({"config": _one_of("standard", "tiny"), "kind": WORDS, "params_min": _whole(1),
                       "params_max": _whole(1)},
-                     {"width": _or_null(_whole(1)), "layers": _or_null(_whole(1))}),
+                     {"width": _or_null(_whole(1)), "layers": _or_null(_whole(1)), "skip_empty": _one_of(True, False)}),
     "ppo": _object({"lr": _number(0, above=True), "clip": _number(0, above=True), "discount": SHARE,
                     "entropy_coef": _number(0), "gae_lambda": SHARE, "batch_size": _whole(1),
                     "lr_schedule": _one_of("adaptive", "fixed"), "target_kl": _or_null(_number(0, above=True)),
