@@ -14,7 +14,8 @@ def learner(job):
     from vespasian.train import ppo5
     net.FAST_GPU = ppo5.SCALE_LOSS = job["dev"] == "mps"
     torch.set_num_threads(1)
-    L = mb.V2Learner(mb.rollout(job, 1024 if job["smoke"] else None), job["dev"], 1024, True)
+    small = job["smoke"]     # (half precision on a cloud processor takes minutes a step)
+    L = mb.V2Learner(mb.rollout(job, 512 if small else None), job["dev"], 128 if small else 1024, not small)
     if job["keep"] < 1:
         import dataclasses
         L.tr.cfg = dataclasses.replace(L.tr.cfg, keep=job["keep"], passes=1)
