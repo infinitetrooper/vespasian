@@ -237,7 +237,7 @@ impl Block<'_> {
         } else if let Some(f) = shown_form {
             let form = *ids.dex.species(f).ok_or("a Mega form that is no species")?;
             let [t1, t2] = self.types(form.types.list())?;
-            let [ability, text] = rows.ability(Some(form.ability), ids)?;
+            let [ability, text] = rows.ability(Some(form.ability()), ids)?;
             cat[MEGA..MEGA + 5].copy_from_slice(&[rows.species(f, ids)?, t1, t2, ability, text]);
             for (i, x) in form.stats.iter().enumerate() {
                 num[MEGA_BASE + i] = (*x as f64 / BASE_SCALE) as f32;
@@ -705,7 +705,7 @@ impl Block<'_> {
             time(h.tailwind(rel), c!(HIST_FIELD_NUM, "own_tailwind_turns_left") + rel, false)?;
         }
         for i in 0..3 {
-            time(h.screen(0, i), c!(HIST_FIELD_NUM, "own_reflect_turns_left") + i, false)?;
+            time(Some(h.own_screen(i)), c!(HIST_FIELD_NUM, "own_reflect_turns_left") + i, false)?;
             time(h.screen(1, i), c!(HIST_FIELD_NUM, "opp_reflect_turns_left") + 2 * i, true)?;
         }
         Ok(())
