@@ -98,7 +98,13 @@ def test_the_effect_of_a_switch_comes_back_from_a_crossed_trial(tmp_path):
         got = report.switches(tmp_path)["rating"]
         hits += sum(abs(got[f"s{j}"][0] - t) < got[f"s{j}"][1] for j, t in enumerate(true))
         of += 7
-    assert .92 <= hits / of <= .98 and "| rating |" in report.switches_table({"rating": got})
+    assert .92 <= hits / of <= .98 and "| Rating |" in report.switches_table({"rating": got})
+
+
+def test_the_switches_lead_with_the_guess_against_the_panel():
+    row = {"a": (0.1, 0.05)}
+    lines = report.switches_table({"other": row, "itself_guess_excess": row, "rating": row, "guess_excess": row}).splitlines()[4:]
+    assert [x.split(":")[0].split(" |")[0].strip("| ") for x in lines] == ["Panel", "Rating", "Itself", "other"]
 
 
 # ------------------------------------------------------------------------------------------------ whole games
