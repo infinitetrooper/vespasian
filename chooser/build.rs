@@ -7,7 +7,8 @@ fn main() {
     let cpu: &[&str] = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
         &["-mcpu=apple-m1"]
     } else {
-        &["-march=native", "-Xclang", "-ffloat16-excess-precision=none"]
+        // (not the machine's own processor: clang 18 crashes on some with half-precision instructions)
+        &["-march=x86-64-v3", "-Xclang", "-ffloat16-excess-precision=none"]
     };
     let ok = Command::new("clang")
         .args(["-c", "-O3", "-fPIC", "-Wall", "-Werror", "-ffp-contract=fast", "src/half.c", "-o", &out]).args(cpu).status();

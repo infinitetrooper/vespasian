@@ -12,8 +12,9 @@ guard and the training log (Phase 2; checks 2.2b in a real run, 2.7a-b, 2.9c-d, 
     learner_main(...)                        the loop: wait for batch_size decisions in the ring, take exactly
                                              batch_size (whole trajectories; the rest is kept for the next
                                              batch), one PPOTrainer.update (2 passes [B5], or the settings' 1),
-                                             publish, log one metrics.jsonl row
-    make_model(width, seed, kind="thin", arch=None) / weights_sha256(model) / save_weights / load_weights
+                                             publish (selfplay.weights), log one metrics.jsonl row. The next batch
+                                             is made on a thread meanwhile (selfplay.ahead)
+    make_model(width, seed, kind="thin", arch=None) / weights_sha256(model)
     pack_samples(...) / unpack_samples(...)  the ring's record format: one trajectory's positions and arrays
 
 Phase 5 (the full model on Rust frames; docs/verification/phase-5.md, part B):
@@ -35,7 +36,9 @@ batch's moves, over its decisions, all of which are non-forced: 2.7b), train_ent
 (minibatches with NaN or infinity: 2.7a), skipped, the losses, pred_acc (pass 1 only: each minibatch scored
 by weights that haven't trained on it yet), pred_acc_train (both passes), grad_share (every 100 updates,
 counting from update 0: 2.9d; None otherwise), approx_kl, clip_frac, grad_norm, lr (this update's learning rate),
-lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s, version. An update
+lr_next, lr_change (the adaptive rule's step: ppo.next_lr; "fixed" on the fixed schedule), update_s (the update alone), version,
+wait_s (how long the learner had nothing to do before it, not counting a hold), wait_data_s (the part of that before its data
+was in the ring), batch_s (making its batch, on a thread, mostly beside the update before). An update
 with look-ahead targets adds la_*: ppo.PPOTrainer.update's "la" (docs/think-ahead-plan.md 3.7; spec["advice_weight"]).
 
 Phase 6 (the league's trainer, vespasian/league/trainer5.py; docs/verification/phase-6.md "Integration with Phase 5").
@@ -76,12 +79,10 @@ import hashlib
 import importlib
 import json
 import math
-import os
 import pickle
 import queue
 import time
 import traceback
-from pathlib import Path
 
 import numpy as np
 import torch
@@ -174,17 +175,6 @@ def weights_sha256(model_or_state) -> str:
 
 def cpu_state(model) -> dict:
     return {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
-
-
-def save_weights(state: dict, path) -> None:
-    path = Path(path)
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
-    torch.save(state, tmp)
-    os.replace(tmp, path)
-
-
-def load_weights(path) -> dict:
-    return torch.load(path, map_location="cpu", weights_only=True)
 
 
 # ---------------------------------------------------------------------------------------------- ring records
@@ -295,12 +285,12 @@ def _rollout5(batch, nums):
 
 def raw_samples5(payload) -> list:
     """One record of pack5 or of V3's games -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy, target), ...] without decoding
-    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays). target: a
-    look-ahead's (option indices, probabilities) or None."""
+    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays) or the opponent's
+    rows (opp as pack5 keeps them). target: a look-ahead's (option indices, probabilities) or None."""
     from vespasian.model5.pack import FLAT, read_flat, unpack5_raw
     if payload[:len(FLAT)] == FLAT:
         return read_flat(payload)
-    blocks, ns, opp, nums = unpack5_raw(payload)
+    blocks, ns, opp, nums = unpack5_raw(payload, expand=False)
     la = nums.get("la", {})
     return [(blocks[i], ns[i], opp[i], int(nums["action"][i]), float(nums["logp"][i]), float(nums["value"][i]),
              float(nums["adv"][i]), float(nums["ret"][i]), int(nums["opp_label"][i]), float(nums["entropy"][i]),
@@ -313,22 +303,52 @@ def raw_samples5(payload) -> list:
 FAST_COLLATE = True
 
 
-def rollout5_from_raw(raw):
-    """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
-    decoder the actor used), then rollout5_from_samples; or, the same, in one pass (FAST_COLLATE)."""
+class RawBatch:
+    """A batch whose blocks are decoded only for the rows asked for: index(rows) and whole() are those of rollout5_from_raw's
+    Batch5, tensor for tensor and at the same padded sizes. With ppo.keep half of the blocks are never decoded."""
+
+    def __init__(self, raw, facts):
+        self.raw = raw
+        self.least = (max(s[1] for s in raw), int(facts.max()), max(s[2][0] if s[8] >= 0 else 0 for s in raw))
+
+    def __len__(self) -> int:
+        return len(self.raw)
+
+    def index(self, rows):
+        return _batch5([self.raw[i] for i in rows.tolist()], self.least)
+
+    def whole(self):
+        return _batch5(self.raw, self.least)
+
+
+def _batch5(raw, least=(0, 0, 0)):
     from vespasian.model5 import fastbatch
+    from vespasian.model5.pack import _expand
+    return fastbatch.batch_from_blocks([s[0] for s in raw], [s[1] for s in raw],
+                                       [_expand(s[2]) if s[8] >= 0 else None for s in raw], least)
+
+
+def rollout5_from_raw(raw, later: bool = False):
+    """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
+    decoder the actor used), then rollout5_from_samples; or, the same, in one pass (FAST_COLLATE). later: with FAST_COLLATE
+    the batch is a RawBatch."""
+    from vespasian.model5 import fastbatch
+    from vespasian.model5.pack import _expand
     from vespasian.rsenc import wire
     if FAST_COLLATE and raw:
-        batch = fastbatch.batch_from_blocks([s[0] for s in raw], [s[1] for s in raw],
-                                            [s[2] if s[8] >= 0 else None for s in raw])
+        if later:
+            facts = fastbatch.fact_counts([s[0] for s in raw], [s[1] for s in raw])
+            batch = None if facts is None else RawBatch(raw, facts)
+        else:
+            batch = _batch5(raw)
         if batch is not None:
             return _rollout5(batch, [s[3:] for s in raw])
     samples = []
-    for b, n, *rest in raw:
+    for b, n, opp, *rest in raw:
         a = wire.decode(b)
         a.n = int(n)
         a.kind = "preview" if a["preview_mask"].any() else "turn"
-        samples.append((a, *rest))
+        samples.append((a, _expand(opp), *rest))
     return rollout5_from_samples(samples)
 
 
@@ -380,13 +400,15 @@ def training_s(clock) -> float:
 
 def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
     """The learner process. spec: width, init_seed, trainer_seed, ppo (PPOConfig fields), batch_size,
-    device, amp, compile, weights_path, metrics_path, threads; Phase 5: model ("thin" | "full5"), arch (full5),
+    device, amp, compile, metrics_path, threads; Phase 5: model ("thin" | "full5"), arch (full5),
     trainer ("fast" | "reference")."""
     from vespasian.config import FROZEN
+    from vespasian.selfplay.ahead import Ahead
     from vespasian.selfplay.ring import Ring
+    from vespasian.selfplay.weights import SharedWeights
     from vespasian.train.ppo import PPO_PASSES, PPOConfig, PPOTrainer
 
-    ring = None
+    ring = ahead = None
     try:
         torch.set_num_threads(int(spec.get("threads", 2)))
         assert PPO_PASSES == FROZEN["ppo_passes"] == 2
@@ -411,15 +433,14 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             unpack = raw_samples5
         else:
             unpack = unpack_samples
-        wpath = Path(spec["weights_path"])
-        save_weights(cpu_state(model), wpath)
+        ring = Ring.attach(ring_handle)
+        shared = SharedWeights(ring, model.state_dict())
+        shared.write(model.state_dict())
         ctl["version"].value = 0
         msgq.put({"t": "start", "sha256": start_sha, "params": model.param_count(), "device": dev, "model": kind,
                   "trainer": tname, "options": learner_options()})
-        ring = Ring.attach(ring_handle)
         bs = int(spec["batch_size"])
         mfh = open(spec["metrics_path"], "a", encoding="utf-8")
-        carry: list = []
         update = 0
         decisions = 0
         offset = 0                         # published version = update + 1 + offset (offset grows only at a load)
@@ -428,8 +449,25 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         watch = SkipWatch(float(spec.get("health_skip_s", HEALTH_SKIP_S)))
         stop, pause, idle = ctl["stop"], ctl["pause"], ctl["idle"]
         until, cmdq = ctl.get("until"), ctl.get("cmdq")
+
+        def build(samples, number: int, share: bool):
+            """Update `number`'s batch, and all of the update that needs neither the weights nor the GPU."""
+            if kind == "full5":
+                ro, entropy = rollout5_from_raw(samples, later=trainer.cfg.keep < 1.0)
+            else:
+                ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
+            if number in nan_updates:      # checks 6.12 only (see the module docstring)
+                ro.returns[0] = float("nan")
+            return (trainer.prepare(ro, share) if hasattr(trainer, "prepare") else ro), entropy
+
+        # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
+        share_at = lambda later=0: (trainer.updates + later) % GRAD_SHARE_EVERY == 0      # noqa: E731
+        ahead = Ahead(ring, bs, unpack, build)
+        free_at = None                     # since when the learner could have begun the next update (None: it is held)
         while not stop.is_set():
             if pause.is_set() or (until is not None and 0 <= until.value <= update):
+                ahead.rest()
+                free_at = None
                 idle.set()
                 while (pause.is_set() or (until is not None and 0 <= until.value <= update)) and not stop.is_set():
                     if cmdq is not None:
@@ -437,7 +475,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                             cmd = cmdq.get(timeout=0.005)
                         except queue.Empty:
                             continue
-                        reply = _command(cmd, model, trainer, wpath, ctl, carry, update)
+                        reply = _command(cmd, model, trainer, shared, ctl, ahead, update)
                         if reply.pop("_published", False):
                             offset = ctl["version"].value - update
                         msgq.put({"t": "reply", "id": cmd.get("id"), **reply})
@@ -445,31 +483,25 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                         time.sleep(0.005)
                 idle.clear()
                 continue
-            need = bs - len(carry)
-            if need > 0:
-                if ring.backlog() < need:
-                    time.sleep(0.003)
-                    continue
-                for payload, _n in ring.get(need):
-                    carry.extend(unpack(payload))
-            samples, carry = carry[:bs], carry[bs:]
+            free_at = free_at or time.monotonic()
+            ahead.start(update, share_at())
+            if not ahead.ready():
+                continue
             t0 = time.monotonic()
-            if kind == "full5":
-                ro, entropy = rollout5_from_raw(samples)
-            else:
-                ro, entropy = make_rollout(samples, pad=bool(spec["compile"]))
-            if update in nan_updates:      # checks 6.12 only (see the module docstring)
-                ro.returns[0] = float("nan")
-            # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
-            st = trainer.update(ro, measure_share=(trainer.updates % GRAD_SHARE_EVERY == 0))
+            ro, entropy = ahead.take()
+            waited = {"wait_s": t0 - free_at, "wait_data_s": max(0.0, ahead.data_at - free_at), "batch_s": ahead.made_s}
+            share = share_at()
+            ahead.start(update + 1, share_at(1))
+            st = trainer.update(ro, measure_share=share)
             if not st["skipped"]:
-                save_weights(cpu_state(model), wpath)
+                shared.write(model.state_dict())
                 ctl["version"].value = update + 1 + offset
             elif "skipped" in ctl:
                 ctl["skipped"].value += 1
-            decisions += len(samples)
+            decisions += bs
             dt = time.monotonic() - t0
             ctl["last_update_s"].value = dt
+            free_at = time.monotonic()
             row = {"update": update, "training_s": round(training_s(ctl["clock"]), 3),
                    "wall_s": round(time.monotonic() - t_start, 3), "decisions": decisions,
                    "samples": st["samples"], "passes": st["passes"], "entropy": entropy,
@@ -479,7 +511,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                    "pred_acc_train": st["pred_acc"], "grad_share": st["grad_share"], "approx_kl": st["approx_kl"],
                    "clip_frac": st["clip_frac"], "grad_norm": st["grad_norm"], "lr": st["lr"],
                    "lr_next": st["lr_next"], "lr_change": st["lr_change"], "update_s": round(dt, 4),
-                   "version": ctl["version"].value}
+                   "version": ctl["version"].value, **{k: round(v, 4) for k, v in waited.items()}}
             if "la" in st:                 # the update had rows with a look-ahead's target
                 row.update({f"la_{k}": v for k, v in st["la"].items()})
             mfh.write(json.dumps(_finite_json(row)) + "\n")
@@ -493,26 +525,33 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                           "training_s": row["training_s"]})
                 break
         mfh.close()
-        msgq.put({"t": "stopped", "updates": update, "decisions": decisions, "carry": len(carry)})
+        msgq.put({"t": "stopped", "updates": update, "decisions": decisions, "carry": len(ahead.carry)})
     except BaseException:
         msgq.put({"t": "error", "traceback": traceback.format_exc()})
         raise
     finally:
+        if ahead is not None:
+            ahead.close()
         if ring is not None:
             ring.close()
 
 
-def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) -> dict:
+def _command(cmd: dict, model, trainer, shared, ctl, ahead, update: int) -> dict:
     """One league command while the learner holds (see the module docstring). -> the reply (without its id)."""
     from vespasian.league import guard
     t = cmd.get("t")
     try:
+        ahead.settle()                    # a batch may be ready for the next update, its draws from the generator made
+        ready = ahead.pending[0] if ahead.pending is not None and hasattr(trainer, "prepare") else None
         if t == "save":
+            shuffle = trainer.shuffle_state()
+            if ready is not None:
+                shuffle["generator"] = ready.before
             weights = cpu_state(model)
             opt = guard._cpu(trainer.opt.state_dict())
             guard.assert_finite(weights, "learner weights")
             guard.assert_finite(opt, "learner optimiser state")
-            guard.atomic_torch_save({"weights": weights, "optimizer": opt, "shuffle": trainer.shuffle_state(),
+            guard.atomic_torch_save({"weights": weights, "optimizer": opt, "shuffle": shuffle,
                                      "update": update,
                                      "version": int(ctl["version"].value)}, cmd["path"])
             return {"ok": True, "update": update, "version": int(ctl["version"].value), "lr": trainer.current_lr()}
@@ -523,12 +562,14 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             if raw.get("optimizer") is not None:
                 guard.assert_finite(raw["optimizer"], "optimiser state to load")
                 trainer.opt.load_state_dict(raw["optimizer"])
+            if ready is not None:
+                trainer.gen.set_state(ready.before)
             if raw.get("shuffle") is not None:
                 trainer.load_shuffle_state(raw["shuffle"])
-            dropped = len(carry)
-            carry.clear()
+            dropped = len(ahead.carry)
+            ahead.drop()
             trainer.fresh = True          # no sample of older weights is left: the next KL reads low (ppo.next_lr)
-            save_weights(cpu_state(model), wpath)
+            shared.write(model.state_dict())
             ctl["version"].value = int(ctl["version"].value) + 1
             return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,
                     "lr": trainer.current_lr()}

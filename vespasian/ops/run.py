@@ -155,14 +155,15 @@ def model_config_of(cfg: dict) -> dict:
 
     mb = cfg.get("model") or {}
     name = mb.get("config", "standard")
+    skip = {"skip_empty": True} if mb.get("skip_empty") else {}
     if name == "standard":
-        out = model_api.standard_config()
+        out = {**model_api.standard_config(), **skip}
         for k in ("width", "layers"):
             if mb.get(k) is not None:
                 out[k] = int(mb[k])
         return out
     if name == "tiny":
-        return model_api.tiny_config()
+        return {**model_api.tiny_config(), **skip}
     raise Refused(f"unknown model configuration {name!r} (standard or tiny)")
 
 
@@ -301,8 +302,6 @@ def check_actor_settings(cfg: dict) -> None:
     if dev is not None and dev not in (tb.get("device"), _speed(cfg).get("actor_device")):
         raise Refused(f"trainer actor_device is {dev!r}; a real run's actor uses the learner's device "
                       f"({tb.get('device')!r}) unless its model settings ask for another (speed.actor_device)")
-    if opts.get("half"):
-        raise Refused("trainer actor sets half: a real run chooses its moves in full precision, as the user decided (2026-12-21)")
     changed = {k: v for k, v in opts.items() if v not in (option_defaults()[k], (_speed(cfg).get("actor") or {}).get(k))}
     if changed:
         raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults unless its model settings ask for "
