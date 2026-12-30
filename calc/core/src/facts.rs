@@ -358,12 +358,11 @@ struct Ctx<'a> {
 struct SheetRow<'a> {
     index: usize,
     species: Sym,
-    name: &'a str,
     weights: &'a [f64],
-    /// every bucket's representative as stats of the species (odds.memberStats), or why there are none
-    by_spread: Result<Arc<hidden::RowStats>, String>,
     /// the buckets the narrowing left, or all of them
-    remaining: Vec<usize>,
+    remaining: Rc<[usize]>,
+    /// their representatives as stats of the species (odds.memberStats), or why there are none
+    guesses: Result<hidden::Guesses<'a>, String>,
     /// their weights' sum, or why there are no odds
     whole: Result<f64, String>,
 }
@@ -380,13 +379,14 @@ impl<'a> Ctx<'a> {
         }
         let Some(name) = self.opts.rows.get(index).and_then(|r| r.as_deref()) else { return Ok(None) };
         let weights = self.data.weights.get(name).ok_or_else(|| format!("no bucket weights for {name}"))?;
-        let by_spread = hidden::table().and_then(|t| t.row_stats(name, m.species_id));
-        let remaining = match self.opts.remaining.get(index).and_then(|r| r.as_ref()) {
-            Some(r) if !r.is_empty() => r.clone(),
+        let remaining: Rc<[usize]> = match self.opts.remaining.get(index).and_then(|r| r.as_ref()) {
+            Some(r) if !r.is_empty() => r[..].into(),
             _ => (0..weights.len()).collect(),
         };
         let whole = whole(weights, &remaining);
-        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, by_spread, remaining, whole });
+        let guesses = hidden::table().and_then(|t| t.row_stats(name, m.species_id))
+            .and_then(|stats| hidden::Guesses::new(name, stats, remaining.clone()));
+        let row = Rc::new(SheetRow { index, species: m.species_id, weights, remaining, guesses, whole });
         self.rows.borrow_mut().push(row.clone());
         Ok(Some(row))
     }
@@ -524,10 +524,7 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
     let at = match sc.guessed_speeds.iter().position(|(slot, _)| *slot == theirs) {
         Some(at) => at,
         None => {
-            let reps = &row.by_spread.as_ref()?.reps;
-            if let Some(b) = row.remaining.iter().find(|b| **b >= reps.len()) {
-                return Err(format!("row {} has no bucket {b}", row.name));
-            }
+            let reps = &row.guesses.as_ref()?.stats.reps;
             let speeds = speed::stats_with(input, theirs.0, hm, row.remaining.iter().map(|&b| reps[b][5] as i64));
             sc.guessed_speeds.push((theirs, speeds));
             sc.guessed_speeds.len() - 1
@@ -632,11 +629,11 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Re
         return Ok(OddsOut::Odds(PairOdds { range,
             prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
     };
-    let reps = row.by_spread.as_ref().map(|s| &s.reps[..]).map_err(String::as_str);
-    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, reps, &row.remaining, &range, &mut memo);
-    let prob = match prob {
+    let guesses = row.guesses.as_ref().map_err(String::as_str);
+    let prob = match hidden::bucket_kos(g, ctx.extra, req, guesses, &range, &mut memo) {
         Err(c) => Err(c),
-        Ok(kos) => Ok((row.odds(|i| kos[i].0)?, row.odds(|i| kos[i].1)?)),
+        Ok(hidden::Kos::Same((all, any))) => row.whole.clone().map(|_| (all as u8 as f64, any as u8 as f64)).map(Ok)?,
+        Ok(hidden::Kos::Each(kos)) => Ok((row.odds(|i| kos[i].0)?, row.odds(|i| kos[i].1)?)),
     };
     Ok(OddsOut::Odds(PairOdds { range, prob }))
 }

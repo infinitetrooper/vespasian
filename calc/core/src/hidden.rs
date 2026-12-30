@@ -32,6 +32,7 @@ use crate::damage;
 use crate::input::{self, opt_sym, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -631,6 +632,11 @@ impl Memo {
         Ok((o, reads.mask))
     }
 
+    /// The computation without an HP that read none of the hidden Pokémon's stats, when there was one: it is every guess's.
+    fn statless(&self) -> Option<&DamageOut> {
+        self.entries.iter().find(|x| x.0 == 0).and_then(|(_, map)| map.get(&([0; 5], None, None))).map(|o| &**o)
+    }
+
     fn keep(&mut self, g: &Guesser, o: Rc<DamageOut>, mask: u8) {
         let m = mon(&g.input, g.hidden.side, g.hidden.index);
         let five = five_of(m.stats.as_ref().expect("a guess is set"));
@@ -891,8 +897,7 @@ impl Template {
 
     /// `bucket_kos`'s answer when it is the same for every bucket whatever its stats: the lowest value any legal spread
     /// gives reaches the most HP the target can have, or the highest one doesn't reach the least.
-    fn one_ko(&self, role: Role, range: &Range, target_hp: Option<i32>, reps: &[[i32; 6]], which: &[usize], (pct, mark): (i64, u8))
-        -> Option<(bool, bool)> {
+    fn one_ko(&self, role: Role, range: &Range, target_hp: Option<i32>, guesses: &Guesses, shown: (i64, u8)) -> Option<(bool, bool)> {
         let hit = &self.0[self.stands((None, None))?];
         let ((lo, hi), (least, most)) = if role == Role::Attacker {
             let (lo, hi, ..) = range.dealt?;
@@ -902,17 +907,9 @@ impl Template {
             if hit.plan? != damage::DealtPlan::default() {
                 return None;
             }
-            let mut hps = (i64::MAX, 0);
-            for &b in which {
-                let band = band(reps.get(b)?[0] as i64, pct, mark);
-                if band.is_empty() {
-                    return None;
-                }
-                hps = (hps.0.min(*band.start()), hps.1.max(*band.end()));
-            }
-            ((range.lo, range.hi), hps)
+            ((range.lo, range.hi), guesses.hps(shown)?)
         };
-        if least <= 0 || which.iter().any(|&b| b >= reps.len()) {
+        if least <= 0 {
             None
         } else if lo >= most {
             Some((true, true))
@@ -921,6 +918,37 @@ impl Template {
         } else {
             None
         }
+    }
+}
+
+/// The buckets of a usage row that a hidden Pokémon may still have, for all the hits of one call.
+pub struct Guesses<'a> {
+    row: &'a str,
+    /// the row's `row_stats` for its species
+    pub stats: Arc<RowStats>,
+    which: Rc<[usize]>,
+    /// `hps` of the shown HPs asked for so far
+    hps: RefCell<Vec<((i64, u8), Option<(i64, i64)>)>>,
+}
+
+impl<'a> Guesses<'a> {
+    pub fn new(row: &'a str, stats: Arc<RowStats>, which: Rc<[usize]>) -> Result<Self, String> {
+        match which.iter().find(|&&b| b >= stats.reps.len()) {
+            Some(b) => Err(format!("row {row} has no bucket {b}")),
+            None => Ok(Guesses { row, stats, which, hps: RefCell::default() }),
+        }
+    }
+
+    /// The least and the most HP the shown percentage and mark allow with any of the buckets; None when one allows none.
+    fn hps(&self, shown: (i64, u8)) -> Option<(i64, i64)> {
+        if let Some(x) = self.hps.borrow().iter().find(|x| x.0 == shown) {
+            return x.1;
+        }
+        let bands = self.which.iter().map(|&b| band(self.stats.reps[b][0] as i64, shown.0, shown.1));
+        let hps = bands.map(|b| (!b.is_empty()).then(|| (*b.start(), *b.end())))
+            .try_fold((i64::MAX, 0), |all, one| one.map(|b| (all.0.min(b.0), all.1.max(b.1))));
+        self.hps.borrow_mut().push((shown, hps));
+        hps
     }
 }
 
@@ -1027,33 +1055,41 @@ impl Table {
 
 /// For each listed bucket, whether its representative's hit always and whether it ever knocks the target out, without a
 /// critical hit and at some HP the shown percentage allows (index.js koStatements on `bucket_values_with`, a hit's
-/// lowest and highest value standing for all 16). `reps`: the row's `row_stats`. Err: the cause when one of them is
-/// 'not computed'. `range`: the pair's guaranteed range, from the same `memo`; it often answers for every bucket at once.
-#[allow(clippy::too_many_arguments)]
-pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, reps: Result<&[[i32; 6]], &str>,
-    which: &[usize], range: &Result<Range, String>, memo: &mut Memo) -> Result<Vec<(bool, bool)>, String> {
+/// lowest and highest value standing for all 16). Err: the cause when one of them is 'not computed'. `range`: the pair's
+/// guaranteed range, from the same `memo`; it often answers for every bucket at once.
+pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, guesses: Result<&Guesses, &str>, range: &Result<Range, String>,
+    memo: &mut Memo) -> Result<Kos, String> {
     if let Some(c) = g.blocker {
         return Err(c.to_string());
     }
-    let reps = reps?;
-    let table = table()?;
-    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
+    let guesses = guesses?;
+    let (row, reps, which) = (guesses.row, &guesses.stats.reps, &guesses.which);
     let role = g.hidden.role;
     let hm = mon(&g.input, g.hidden.side, g.hidden.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let target_hp = battle::active_mon(&g.input, req.target.0, req.target.1).and_then(|t| t.hp);
-    if let Some(ko) = range.as_ref().ok().and_then(|r| memo.template.one_ko(role, r, target_hp, reps, which, (pct, mark))) {
-        return Ok(vec![ko; which.len()]);
+    if let Some(ko) = range.as_ref().ok().and_then(|r| memo.template.one_ko(role, r, target_hp, guesses, (pct, mark))) {
+        return Ok(Kos::Same(ko));
     }
     let mut kos = Vec::with_capacity(which.len());
     // the hit that stands for the buckets; those that agree on the stats it read (and, when they are hit, on the max HP)
     // have one answer
     let hit = memo.template.stands((None, None));
+    // without one, the range's computation often read no stat (an immune target, a power from the exact HP): every bucket's is that one
+    if let Some(o) = memo.statless().filter(|_| hit.is_none()) {
+        match (&o.not_computed, o.kind) {
+            (Some(c), _) => return Err(c.clone()),
+            (None, Kind::Damage) => {}
+            _ => return Ok(Kos::Same((false, false))),
+        }
+    }
+    let table = table()?;
+    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
     let mut done: Vec<([i32; 5], i32, (bool, bool))> = Vec::with_capacity(which.len());
     // the first bucket's own cause gives way to an error of the damage step in a later one, as in `bucket_values_with`
     let mut cause: Option<String> = None;
-    for &b in which {
-        let stats = reps.get(b).ok_or_else(|| format!("row {row} has no bucket {b}"))?;
+    for &b in which.iter() {
+        let stats = &reps[b];
         let rep = &buckets[b].members[buckets[b].rep];
         let key = hit.map(|i| {
             let read = masked5(memo.template.0[i].reads.mask, &five_of(&stats_of(stats)));
@@ -1127,7 +1163,15 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
             }
         }
     }
-    cause.map_or(Ok(kos), Err)
+    cause.map_or(Ok(Kos::Each(kos)), Err)
+}
+
+/// `bucket_kos`: whether each bucket's hit always and whether it ever knocks out.
+#[derive(Debug, PartialEq)]
+pub enum Kos {
+    /// the same for every one of them
+    Same((bool, bool)),
+    Each(Vec<(bool, bool)>),
 }
 
 // ---------------------------------------------------------------------------------------------------------
