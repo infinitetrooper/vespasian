@@ -258,6 +258,8 @@ def trainer_options(cfg: dict) -> dict:
         out["actor_options"] = dict(tb["actor"])
     if tb.get("learner_options") is not None:
         out["learner_options"] = dict(tb["learner_options"])
+    if tb.get("rust_game_threads") is not None:
+        out["rust_game_threads"] = tb["rust_game_threads"]
     if cfg.get("settings"):
         out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
         out["profile"] = dict(cfg["settings"]["profile"])
@@ -298,6 +300,13 @@ def check_actor_settings(cfg: dict) -> None:
     changed = {k: v for k, v in opts.items() if v != option_defaults()[k]}
     if changed:
         raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults: these are not decided")
+
+
+def check_game_settings(cfg: dict) -> None:
+    """Refused when a real run asks for its training games in Rust ("rust_game_threads"): the user hasn't approved them, and the
+    configuration's hash doesn't cover their build."""
+    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("rust_game_threads") is not None:
+        raise Refused("trainer rust_game_threads: training games in Rust are for development runs until the user approves them")
 
 
 def check_learner_settings(cfg: dict) -> None:
@@ -379,6 +388,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
                           f"fast learner ({key} {want!r})")
     check_actor_settings(cfg)
     check_learner_settings(cfg)
+    check_game_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:
         raise Refused(f"model kind is {mk!r}, but the model behind the league is {model_api.KIND!r}")

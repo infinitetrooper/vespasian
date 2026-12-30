@@ -20,13 +20,14 @@
 What comes back is the same for any number of threads.
 
     Server(batch_policy, scheduler, ...)    the pool behind BridgeServer's match mode: a scheduler and a batch policy of
-                                            vespasian.selfplay.actor work with it unchanged
+                                            vespasian.selfplay.actor work with it unchanged (league/trainer5.py, rust_game_threads)
 """
 from __future__ import annotations
 
 import ctypes
 import gzip
 import json
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import cached_property, lru_cache
 
 import numpy as np
@@ -113,6 +114,9 @@ class Pool:
         self._pool = None
         self._lib = library()
         profile = profile or PROFILE
+        if not profile["sets"] or profile.get("closed", "believed") != "believed":
+            raise ValueError("the pool's players fill in the likeliest hidden sets of a closed game: the profile needs set odds and closed "
+                             "\"believed\"")
         texts = [str(ROOT).encode()] + [gzip.decompress((ROOT / profile[k]).read_bytes()) for k in ("buckets", "sets")]
         error = ctypes.c_void_p()
         pool = self._lib.vb_open(*(x for t in texts for x in (t, len(t))), threads, ctypes.byref(error))
@@ -153,14 +157,21 @@ class Pool:
 class Server:
     """A pool with the face of vespasian.bridge.server.BridgeServer's match mode: `batch_policy(msgs) -> indices` gets every waiting
     decision as a decide frame, `scheduler.next_game(0)` gives the games (as many as `games` at a time), and its on_begin and on_end
-    hear of them. All of a game's players are the model's ('py'); rules and purpose are the server's unless the game names its own."""
+    hear of them. All of a game's players are the model's ('py'); rules and purpose are the server's unless the game names its own.
+
+    `beside`: the games are played on in a thread of their own while the policy answers. They then fall into two halves by themselves: one
+    half's decisions are answered while the other half plays on, and they swap when both are done. Scheduler and policy are called from
+    the pumping thread only, and in an order that no timing changes."""
 
     def __init__(self, batch_policy, scheduler, *, threads: int, games: int, profile: dict | None = None, rules: str = "open",
-                 purpose: str = "training") -> None:
+                 purpose: str = "training", beside: bool = False) -> None:
         self.batch_policy, self.scheduler, self.games = batch_policy, scheduler, games
         self.threads, self.profile, self.rules, self.purpose = threads, profile, rules, purpose
         self.pool: Pool | None = None
-        self.batch: Batch | None = None
+        self.batch: Batch | None = None     # its decisions wait for the policy
+        self.beside = beside
+        self.thread: ThreadPoolExecutor | None = None
+        self.step: Future | None = None     # beside: the step that is being played
         self.names: dict[int, object] = {}  # the scheduler's name of each game
         self.started = 0
         self.going = False
@@ -175,6 +186,8 @@ class Server:
 
     def start(self) -> None:
         self.pool = Pool(self.threads, self.profile)
+        if self.beside:
+            self.thread = ThreadPoolExecutor(1)
 
     def wait_ready(self, timeout_s: float = 0.0) -> None:
         """(the pool is ready once it is made)"""
@@ -183,6 +196,9 @@ class Server:
         self.going = True
 
     def stop(self) -> None:
+        if self.thread is not None:
+            self.thread.shutdown()          # (the pool closes after its last step)
+            self.thread = self.step = None
         if self.pool is not None:
             self.pool.close()
         self.pool = self.batch = None
@@ -195,8 +211,8 @@ class Server:
     def _game(self, g: dict) -> dict:
         if set(g["players"].values()) != {"py"} or g.get("la"):
             raise ValueError(f"game {g['g']}: every player here is the model's, without look-ahead")
-        if g.get("inputs"):
-            raise ValueError(f"game {g['g']} names inputs: every player's are made with the pool's profile")
+        if set((g.get("inputs") or {}).values()) - {(self.profile or {}).get("name")}:
+            raise ValueError(f"game {g['g']} names other inputs: every player's are made with the pool's profile")
         rules, purpose = g.get("rules", self.rules), g.get("purpose", self.purpose)
         if rules not in ("open", "closed") or purpose not in ("training", "evaluation"):
             raise ValueError(f"game {g['g']}: bad rules {rules!r} or purpose {purpose!r}")
@@ -208,27 +224,46 @@ class Server:
                 "closed": rules == "closed", "training": purpose == "training",
                 "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record"))}
 
-    def pump(self, timeout: float = 0.0) -> None:
-        """Has the waiting decisions answered, and plays on."""
-        answers = ()
-        if self.batch is not None and len(self.batch):
-            b = self.batch
-            msgs = [{"t": "decide", "w": 0, "g": self.names[g], "s": SIDES[side], "q": q, "kind": KINDS[kind], "rq": rq, "n": n,
-                     "hidden": bool(hidden), "tk": b.places(i), "enc": bytes(b.block(i))}
-                    for i, (g, _, _, rq, q, n, side, kind, hidden) in enumerate(b.rows.tolist())]
-            choices = list(self.batch_policy(msgs))
-            if len(choices) != len(msgs):
-                raise RuntimeError(f"batch_policy returned {len(choices)} answers for {len(msgs)} decide frames")
-            answers = np.empty(len(msgs), dtype=ANSWER)
-            answers["game"], answers["q"], answers["choice"] = b.rows["game"], b.rows["q"], choices
-            self.c["replies"] += len(msgs)
+    def _answers(self):
+        """The policy's answers to the decisions that wait."""
+        b = self.batch
+        if b is None or not len(b):
+            return ()
+        msgs = [{"t": "decide", "w": 0, "g": self.names[g], "s": SIDES[side], "q": q, "kind": KINDS[kind], "rq": rq, "n": n,
+                 "hidden": bool(hidden), "tk": b.places(i), "enc": bytes(b.block(i))}
+                for i, (g, _, _, rq, q, n, side, kind, hidden) in enumerate(b.rows.tolist())]
+        choices = list(self.batch_policy(msgs))
+        if len(choices) != len(msgs):
+            raise RuntimeError(f"batch_policy returned {len(choices)} answers for {len(msgs)} decide frames")
+        answers = np.empty(len(msgs), dtype=ANSWER)
+        answers["game"], answers["q"], answers["choice"] = b.rows["game"], b.rows["q"], choices
+        self.c["replies"] += len(msgs)
+        return answers
+
+    def _new(self) -> list[dict]:
+        most = -(-self.games // 2) if self.beside else self.games  # (each half starts its own)
         new = []
-        while self.going and len(self.names) < self.games and (g := self.scheduler.next_game(0)) is not None:
+        while self.going and len(new) < most and len(self.names) < self.games and (g := self.scheduler.next_game(0)) is not None:
             new.append(self._game(g))
-        self.batch = self.pool.step(answers, new)
-        self.c["forced"] += self.batch.forced
-        for end in self.batch.ends:
+        return new
+
+    def _take(self, batch: Batch) -> None:
+        self.batch = batch
+        self.c["forced"] += batch.forced
+        for end in batch.ends:
             reason = end["reason"]
             self.c["ends"][reason] = self.c["ends"].get(reason, 0) + 1
             self.c["games_finished"] += reason in ("win", "tie", "turncap")
             self.scheduler.on_end({**end, "w": 0, "g": self.names.pop(int(end["g"]))})
+
+    def pump(self, timeout: float = 0.0) -> None:
+        """Has the waiting decisions answered, and plays on. Every game of a step plays until it waits or ends, so a batch has all there
+        is to ask of them."""
+        answers = self._answers()
+        if not self.beside:
+            return self._take(self.pool.step(answers, self._new()))
+        done = None if self.step is None else self.step.result()
+        self.step = self.thread.submit(self.pool.step, answers, self._new())
+        self.batch = None
+        if done is not None:  # (after the submit: the next half plays on while the ended games are written down)
+            self._take(done)
