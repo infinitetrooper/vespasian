@@ -138,7 +138,8 @@ def test_settings_that_are_not_committed_are_refused(world):
 
 def test_a_snapshot_that_would_reach_the_disk_limit_is_refused(world, tmp_path, monkeypatch):
     du = tmp_path / "du"
-    du.write_text("#!/bin/sh\necho 60000000 all\n")                     # 61 GB in the project folder
+    # 61 GB in the project folder, and every other folder as it is
+    du.write_text(f'#!/bin/sh\ncase "$*" in *"{world.proj}") echo "60000000 all";; *) exec {shutil.which("du")} "$@";; esac\n')
     du.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{ts.os.environ['PATH']}")
     _set(world, ppo__keep=0.5)
