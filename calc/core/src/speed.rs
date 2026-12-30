@@ -228,6 +228,16 @@ fn apply(input: &Input, m: &Mon, h: &S, relay: i64, chain: &mut Chain) -> Ret {
 /// at 10000. Err(cause) when Showdown's order of tied handlers would change the value (it never does for the pinned
 /// handlers, whose modifiers chain exactly).
 pub fn stat_with(input: &Input, s: usize, m: &Mon, stored: i64, active: bool) -> Result<i64, String> {
+    stat_from(input, m, &listeners(input, s, m, active), stored)
+}
+
+/// `stat_with` (active) for each of these stored stats: what acts on the Speed never depends on it.
+pub fn stats_with(input: &Input, s: usize, m: &Mon, stored: impl Iterator<Item = i64>) -> Result<Vec<i64>, String> {
+    let handlers = listeners(input, s, m, true);
+    stored.map(|x| stat_from(input, m, &handlers, x)).collect()
+}
+
+fn stat_from(input: &Input, m: &Mon, handlers: &[(Key, S)], stored: i64) -> Result<i64, String> {
     const TABLE: [f64; 7] = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
     let b = m.boosts.spe.clamp(-6, 6);
     let mut stat = if b >= 0 {
@@ -235,8 +245,7 @@ pub fn stat_with(input: &Input, s: usize, m: &Mon, stored: i64, active: bool) ->
     } else {
         (stored as f64 / TABLE[(-b) as usize]).floor() as i64
     };
-    let ls = listeners(input, s, m, active);
-    stat = events::run_numeric(&ls, stat, |h, v, c| apply(input, m, h, v, c))?;
+    stat = events::run_numeric(handlers, stat, |h, v, c| apply(input, m, h, v, c))?;
     if stat > 10000 {
         stat = 10000;
     }

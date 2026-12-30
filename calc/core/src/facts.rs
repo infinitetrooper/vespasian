@@ -361,9 +361,11 @@ struct SheetRow<'a> {
     name: &'a str,
     weights: &'a [f64],
     /// every bucket's representative as stats of the species (odds.memberStats), or why there are none
-    reps: Result<Vec<[i32; 6]>, String>,
+    reps: Result<hidden::RepStats, String>,
     /// the buckets the narrowing left, or all of them
     remaining: Vec<usize>,
+    /// their weights' sum, or why there are no odds
+    whole: Result<f64, String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -383,7 +385,8 @@ impl<'a> Ctx<'a> {
             Some(r) if !r.is_empty() => r.clone(),
             _ => (0..weights.len()).collect(),
         };
-        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, reps, remaining });
+        let whole = whole(weights, &remaining);
+        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, reps, remaining, whole });
         self.rows.borrow_mut().push(row.clone());
         Ok(Some(row))
     }
@@ -392,7 +395,13 @@ impl<'a> Ctx<'a> {
 impl SheetRow<'_> {
     /// The share of the remaining buckets, by weight, whose answer (one per remaining bucket) is true.
     fn odds(&self, holds: impl Fn(usize) -> bool) -> Result<f64, String> {
-        probability(self.weights, &self.remaining, holds)
+        let whole = self.whole.clone()?;
+        // all of them or none, the usual cases, need no sum
+        let holds: Vec<bool> = (0..self.remaining.len()).map(holds).collect();
+        if holds.iter().all(|&h| h == holds[0]) {
+            return Ok(holds[0] as u8 as f64);
+        }
+        Ok(fsum(self.remaining.iter().zip(&holds).filter(|x| *x.1).map(|(&b, _)| self.weights[b])) / whole)
     }
 }
 
@@ -519,8 +528,8 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
             if let Some(b) = row.remaining.iter().find(|b| **b >= reps.len()) {
                 return Err(format!("row {} has no bucket {b}", row.name));
             }
-            let speeds = row.remaining.iter().map(|&b| speed::stat_with(input, theirs.0, hm, reps[b][5] as i64, true));
-            sc.guessed_speeds.push((theirs, speeds.collect()));
+            let speeds = speed::stats_with(input, theirs.0, hm, row.remaining.iter().map(|&b| reps[b][5] as i64));
+            sc.guessed_speeds.push((theirs, speeds));
             sc.guessed_speeds.len() - 1
         }
     };
@@ -548,8 +557,8 @@ fn fsum(xs: impl Iterator<Item = f64>) -> f64 {
     s + c
 }
 
-/// odds.js `probability`; `holds` gets a place in `remaining`.
-fn probability(weights: &[f64], remaining: &[usize], holds: impl Fn(usize) -> bool) -> Result<f64, String> {
+/// odds.js `probability`'s divisor.
+fn whole(weights: &[f64], remaining: &[usize]) -> Result<f64, String> {
     if remaining.is_empty() {
         return Err("probability: no bucket remains (reset to the prior first)".to_string());
     }
@@ -560,8 +569,7 @@ fn probability(weights: &[f64], remaining: &[usize], holds: impl Fn(usize) -> bo
     if !(den > 0.0) {
         return Err("probability: the remaining buckets weigh 0".to_string());
     }
-    let num = fsum(remaining.iter().enumerate().filter(|(i, _)| holds(*i)).map(|(_, &b)| weights[b]));
-    Ok(num / den)
+    Ok(den)
 }
 
 /// What the facts of one input share inside one call: its speed answers (index.js Ctx.speeds), and the copy of the
@@ -574,9 +582,20 @@ struct InputCache {
     guesser: Option<Guesser>,
     /// speed_fact's answers: every move of a pair has the same one
     faster: Vec<(((usize, usize), (usize, usize)), Option<Faster>)>,
+    /// `legal_hp_bounds` of the targets asked for
+    hp_bounds: Vec<((usize, usize), Option<(i64, i64)>)>,
 }
 
 impl InputCache {
+    fn hp_bounds(&mut self, ctx: &Ctx, target: &Mon, slot: (usize, usize)) -> Option<(i64, i64)> {
+        if let Some((_, b)) = self.hp_bounds.iter().find(|x| x.0 == slot) {
+            return *b;
+        }
+        let b = legal_hp_bounds(target, ctx.data, ctx.extra);
+        self.hp_bounds.push((slot, b));
+        b
+    }
+
     fn guesser(&mut self, input: &Input, h: Hidden) -> &mut Guesser {
         let g = self.guesser.get_or_insert_with(|| Guesser::new(input, h));
         g.aim(h);
@@ -698,7 +717,7 @@ fn pair_fact(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), mv:
                 let hp = hp as i64;
                 (dlo.min(dclo) >= hp, multi || dhi.max(dchi) >= hp)
             }
-            _ => match legal_hp_bounds(tm, ctx.data, ctx.extra) {
+            _ => match sc.hp_bounds(ctx, tm, t) {
                 None => (false, true),
                 Some((hlo, hhi)) => {
                     let (sv_certain, sv_maybe) = survives(input, am, t.0, active_k(input, t.0, t.1).unwrap(), mi);
@@ -751,6 +770,7 @@ fn pairs_on(ctx: &Ctx, input: &Input, from: &[(usize, usize)], to: &[(usize, usi
             Some(m) => damaging_moves(&m, ctx.data),
             None => damaging_moves(slot_mon(input, a.0, a.1).ok_or("pairsOn: no attacker")?, ctx.data),
         };
+        out.reserve(moves.len() * to.len());
         for mv in moves {
             for &t in to {
                 let id = Identity { attacker: label(a), target: label(t), mv, group, target_status, what_if };

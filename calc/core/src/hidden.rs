@@ -164,7 +164,12 @@ pub struct Bucket {
 pub struct Table {
     pub sha256: String,
     pub rows: HashMap<String, Vec<Bucket>>,
+    /// `rep_stats` of the rows and species asked for so far
+    reps: HashMap<String, RwLock<Vec<(Sym, RepStats)>>>,
 }
+
+/// A row's representatives as stats of a species, one per bucket.
+pub type RepStats = Arc<Vec<[i32; 6]>>;
 
 static TABLE: RwLock<Option<Arc<Table>>> = RwLock::new(None);
 
@@ -214,7 +219,8 @@ pub fn load_table(json_text: &str) -> Result<usize, String> {
         rows.insert(name.clone(), buckets);
     }
     let n = rows.len();
-    *TABLE.write().unwrap() = Some(Arc::new(Table { sha256: sha, rows }));
+    let reps = rows.keys().map(|name| (name.clone(), RwLock::default())).collect();
+    *TABLE.write().unwrap() = Some(Arc::new(Table { sha256: sha, rows, reps }));
     Ok(n)
 }
 
@@ -333,6 +339,8 @@ pub struct Guesser {
     own: (Option<Spread>, Option<Stats>, Option<i32>, Option<i32>),
     /// the five stats of every other Pokémon of the input that has them
     others: Vec<[i32; 5]>,
+    /// `damage::rows_clear` of the input (no row is about a spread)
+    clear: bool,
 }
 
 pub fn stats_of(s: &[i32; 6]) -> Stats {
@@ -346,7 +354,7 @@ fn five_of(s: &Stats) -> [i32; 5] {
 impl Guesser {
     pub fn new(input: &Input, hidden: Hidden) -> Self {
         let mut g = Guesser { input: input.clone(), hidden, species: Sym::EMPTY, blocker: None, own: (None, None, None, None),
-            others: Vec::new() };
+            others: Vec::new(), clear: damage::rows_clear(input) };
         g.look();
         g
     }
@@ -557,7 +565,7 @@ impl Memo {
 
     /// Computes the first guess of a pair, set on `g`: as the hit the others repeat, without its own values, when they can.
     fn start(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(), InputError> {
-        let (out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req))?;
+        let (out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear))?;
         if out.formulas.is_some() {
             self.template.learn(g, &out, &reads);
         } else {
@@ -942,11 +950,16 @@ fn ends_of(rolls: &Rolls) -> Option<[i64; 2]> {
 }
 
 /// Every bucket's representative of a usage row as stats of the species.
-pub fn rep_stats(row: &str, species: Sym) -> Result<Vec<[i32; 6]>, String> {
+pub fn rep_stats(row: &str, species: Sym) -> Result<RepStats, String> {
     let table = table()?;
-    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
-    let reps = buckets.iter().map(|b| spread_stats(species, b.members[b.rep].nature, &b.members[b.rep].sp));
-    reps.collect::<Option<_>>().ok_or_else(|| CAUSE_NO_SPECIES.to_string())
+    let known = table.reps.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
+    if let Some((_, reps)) = known.read().unwrap().iter().find(|x| x.0 == species) {
+        return Ok(reps.clone());
+    }
+    let reps = table.rows[row].iter().map(|b| spread_stats(species, b.members[b.rep].nature, &b.members[b.rep].sp));
+    let reps: RepStats = Arc::new(reps.collect::<Option<_>>().ok_or_else(|| CAUSE_NO_SPECIES.to_string())?);
+    known.write().unwrap().push((species, reps.clone()));
+    Ok(reps)
 }
 
 /// For each listed bucket, whether its representative's hit always and whether it ever knocks the target out, without a
@@ -954,7 +967,7 @@ pub fn rep_stats(row: &str, species: Sym) -> Result<Vec<[i32; 6]>, String> {
 /// lowest and highest value standing for all 16). `reps`: the row's `rep_stats`. Err: the cause when one of them is
 /// 'not computed'. `range`: the pair's guaranteed range, from the same `memo`; it often answers for every bucket at once.
 #[allow(clippy::too_many_arguments)]
-pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, reps: &Result<Vec<[i32; 6]>, String>,
+pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, reps: &Result<RepStats, String>,
     which: &[usize], range: &Result<Range, String>, memo: &mut Memo) -> Result<Vec<(bool, bool)>, String> {
     if let Some(c) = g.blocker {
         return Err(c.to_string());
