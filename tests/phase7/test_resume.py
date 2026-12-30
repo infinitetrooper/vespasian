@@ -467,3 +467,49 @@ def test_a_resumed_run_keeps_the_weekly_reports_starting_point_from_its_checkpoi
     assert r["promotions_this_week"] == r["promotions"] == 2       # both promotions before the kill are counted
     assert r["rating_gained"] == r["rating_gained_total"] == r["rating"] > 0
     assert r["games_this_week"] == r["games"] - v0["games"]
+
+
+class GoesOn(ScriptedTrainer7):
+    """A trainer that has made `ahead` more updates by the time the loop looks again, as the learner's process may."""
+
+    more = 0
+
+    def train_updates(self, n, ahead=0):
+        seen = min(self.more, n)
+        out = super().train_updates(n - seen)
+        out = {**out, "updates": self.more + n - seen}
+        super().train_updates(ahead)
+        self.more = ahead
+        return out
+
+    def settle(self):
+        more, self.more = self.more, 0
+        return more
+
+    def pause(self):
+        assert self.more == 0, "held with updates the segment does not know of"
+        super().pause()
+
+    def snapshot(self):
+        assert self.more == 0
+        return super().snapshot()
+
+
+@pytest.mark.parametrize("every", [600.0, 1.0, 100.0])
+def test_a_trainer_that_goes_on_between_chunks_makes_exactly_the_segments_updates(tmp_path, every):
+    """Also with a checkpoint before each chunk, and over a pause in the middle of a segment."""
+    from vespasian.league import loop
+
+    class Pauser(loop.LoopHooks):
+        def after_chunk(self, league, info):
+            if info["step"] >= 8:
+                raise loop.PauseRun("disk_cap")
+
+    run, clock = tmp_path / "run", FakeClock()
+    with pytest.raises(loop.PauseRun):
+        _league(run, GoesOn(seed=1, clock=clock, advance_s=37.0), clock, k=5, every=every, hooks=Pauser()).run(checks=3)
+    clock = FakeClock()
+    lg = _league(run, GoesOn(seed=1, clock=clock, advance_s=37.0), clock, k=5, every=every)
+    assert 8 <= lg.trainer.updates <= 10
+    lg.run(checks=2)
+    assert lg.trainer.updates == 15 and [s["updates"] for s in lg.segments] == [5, 5, 5]

@@ -7,11 +7,15 @@ workers while a whole batch is already waiting (`backlog() >= batch_size`), so t
 batch ahead of the one being trained on and generation can't run ahead of learning.
 
     ring = Ring.create(capacity_bytes, ctx)      in the actor (ctx = a multiprocessing context)
+        extra=n                                  n more bytes in the same shared memory, ring.extra (selfplay.weights)
     ring.handle()                                picklable; Ring.attach(handle) in the learner process
     ring.put(payload, n_decisions, wait=None)    False if the record can't fit now (wait() is called while
                                                  waiting for room, if given, and may raise to give up)
     ring.get(min_decisions)                      [(payload, n), ...]: whole records, oldest first, until at
                                                  least min_decisions are taken (or all there are)
+    ring.peek(min_decisions)                     (the same records, a mark): nothing is taken, so the writer sees no new
+                                                 room, until
+    ring.take(mark)                              takes all records up to the mark
     ring.backlog()                               decisions written and not yet taken
     ring.stats()                                 counters
     ring.close(); ring.unlink()                  (unlink only in the creating process)
@@ -45,36 +49,38 @@ class RingError(RuntimeError):
 
 
 class Ring:
-    def __init__(self, shm: shared_memory.SharedMemory, capacity: int, lock, owner: bool):
+    def __init__(self, shm: shared_memory.SharedMemory, capacity: int, lock, owner: bool, extra: int = 0):
         self.shm = shm
         self.capacity = int(capacity)
         self.lock = lock
         self.owner = owner
         self.buf = shm.buf
+        self.extra = shm.buf[HDR_BYTES + self.capacity:HDR_BYTES + self.capacity + extra]
         self.waits = 0
         self.wait_s = 0.0
 
     # ---- life cycle
     @classmethod
-    def create(cls, capacity: int, ctx) -> "Ring":
+    def create(cls, capacity: int, ctx, extra: int = 0) -> "Ring":
         capacity = _pad(int(capacity))
         if capacity < 1024:
             raise ValueError("ring capacity must be at least 1 KiB")
-        shm = shared_memory.SharedMemory(create=True, size=HDR_BYTES + capacity)
+        shm = shared_memory.SharedMemory(create=True, size=HDR_BYTES + capacity + extra)
         shm.buf[:HDR_BYTES] = bytes(HDR_BYTES)
-        return cls(shm, capacity, ctx.Lock(), owner=True)
+        return cls(shm, capacity, ctx.Lock(), owner=True, extra=extra)
 
     def handle(self) -> tuple:
-        return (self.shm.name, self.capacity, self.lock)
+        return (self.shm.name, self.capacity, self.lock, len(self.extra))
 
     @classmethod
     def attach(cls, handle) -> "Ring":
-        name, capacity, lock = handle
+        name, capacity, lock, extra = handle
         shm = shared_memory.SharedMemory(name=name, track=False)
-        return cls(shm, capacity, lock, owner=False)
+        return cls(shm, capacity, lock, owner=False, extra=extra)
 
     def close(self) -> None:
         if self.buf is not None:
+            self.extra.release()
             self.buf.release()
             self.buf = None
             self.shm.close()
@@ -144,6 +150,11 @@ class Ring:
 
     # ---- reader
     def get(self, min_decisions: int) -> list:
+        out, mark = self.peek(min_decisions)
+        self.take(mark)
+        return out
+
+    def peek(self, min_decisions: int) -> tuple:
         with self.lock:
             w, r = self._hdr()[:2]
         out = []
@@ -163,6 +174,10 @@ class Ring:
             r += _REC.size + _pad(n)
             taken += d
             recs += 1
+        return out, (r, recs, taken)
+
+    def take(self, mark: tuple) -> None:
+        r, recs, taken = mark
         if recs:
             with self.lock:
                 h = self._hdr()
@@ -170,4 +185,3 @@ class Ring:
                 h[3] += recs
                 h[5] += taken
                 self._set(h)
-        return out

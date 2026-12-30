@@ -31,9 +31,11 @@ integration step):
     paused (bool attribute; every evaluation game asserts it)
     train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"[, "shuffle"]}
     pause() / resume()                                load(weights, optimizer_state)
-    add_opponent(version, path)   (a promoted version joins the mix)
+    add_opponent(version, path)   (a promoted version joins the mix; with misses_join also "C<check>")
     state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"; "lr" (the rate the next
         update uses) and "entropy_coef" when the trainer reports them
+    train_updates(n, ahead=k) and settle() -> updates  (optional, both) the trainer may go on with k more updates between two
+        calls; settle() holds it and tells how many it made since its last answer. The loop never lets it past a segment's end
     learner_hparams()                                  (optional) the live learner's {"param_group_lrs", ...}
     saves_shuffle = True                               (optional) snapshot() carries "shuffle", the state of the trainer's
         minibatch-shuffle generator, and load() takes it as a third argument
@@ -87,7 +89,13 @@ MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files in
             "sheets", "pairs"}: every check's challenger also plays that published model, as the benchmark plays it
             (benchmark.at_gate), and the check's record gains "benchmark". For the record only: nothing reads it but
             the progress line and `status`, and a match that can't be played is recorded as {"skipped": why}. Its games are not
-            in games.jsonl or eval_games.
+            in games.jsonl or eval_games. gate_benchmark_also: more such models; the record then has "benchmark_also" too.
+        first_updates: the updates before each of the first checks, [170, 170, 330] say; k_updates before every later one. Early
+            checks give a run its first past versions. record_every: only one check in this many plays the bots and the published
+            models, counted from the last of the first checks; the others have empty "yardsticks", but a promoted version always
+            meets the bots. misses_join: a challenger that missed its check (but for a rollback) stays on disk and joins the past
+            opponents of the training games as "C<check>", so their number grows when promotions get rare. Nothing else changes:
+            promotion, the count of misses and rollbacks are what they were, and it is never an opponent in a check.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
 
@@ -212,12 +220,16 @@ class LoopConfig:
     plateau: int = PLATEAU               # failed checks in a row that stop the run
     min_gain: dict | None = None         # the rating a doubling of the training games must bring (rating.gains)
     fixed_lr: float | None = None
-    gate_benchmark: dict | None = None   # a published model to play at every check, for the record only
+    gate_benchmark: dict | None = None   # a published model to play at the checks of record_every, for the record only
+    gate_benchmark_also: list | None = None      # and more of them
+    first_updates: list | None = None    # the updates before each of the first checks; k_updates before every later one
+    misses_join: bool = False            # a challenger that missed its check joins the past opponents too
+    record_every: int = 1                # the bots and the published models are played at one check in this many
 
     def __post_init__(self):
         if self.model_config is None:
             self.model_config = model_api.standard_config()
-        for name in ("k_updates", "pairs", "eval_pairs", "rating_pairs", "max_in_flight", "plateau"):
+        for name in ("k_updates", "pairs", "eval_pairs", "rating_pairs", "max_in_flight", "plateau", "record_every"):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ValueError(f"{name} must be a positive integer, got {v!r}")
@@ -238,6 +250,15 @@ class LoopConfig:
         if not self.closed_share and self.slice_floor is None and self.profile is None:
             return None
         return {"closed_share": self.closed_share, "slice_floor": self.slice_floor, "profile": self.profile}
+
+    def updates_before(self, check: int) -> int:
+        first = self.first_updates or []
+        return int(first[check - 1] if check <= len(first) else self.k_updates)
+
+    def for_the_record(self, check: int) -> bool:
+        """Whether a check also plays the games that decide nothing: the last of the first checks, and one in record_every after it."""
+        after = check - len(self.first_updates or [])
+        return after >= 0 and after % self.record_every == 0
 
     def rules_of(self, game: dict) -> str:
         return mix_rules.schedule_rules(game, self.closed_share)
@@ -589,22 +610,36 @@ class League:
         chunk and a rolling checkpoint whenever the next chunk could take the run past the interval."""
         seg = self._seg
         if seg is None or seg.get("check") != c:
-            seg = {"check": c, "target": int(self.cfg.k_updates), "done": 0, "updates": 0, "games": 0}
+            seg = {"check": c, "target": self.cfg.updates_before(c), "done": 0, "updates": 0, "games": 0}
         self._seg = seg
+        settle = getattr(self.trainer, "settle", None)          # a trainer that can go on training between two chunks
+
+        def hold() -> None:
+            """Before the trainer is held anyway: the updates it made since its last answer belong to this segment."""
+            if settle is not None:
+                more = settle()
+                seg["done"] += more
+                seg["updates"] = int(seg.get("updates") or 0) + more
+
         while seg["done"] < seg["target"]:
             if self.store is not None and self._checkpoint_due():
+                hold()
                 self._commit("interval")
             try:
                 self.hooks.before_chunk(self)
             except PauseRun as e:
+                hold()
                 self._pause(e)
                 raise
             n = min(self.chunk_updates, seg["target"] - seg["done"])
             t0 = float(self.clock())
-            tr = self.trainer.train_updates(n) or {}
+            if settle is None:
+                tr = self.trainer.train_updates(n) or {}
+            else:                                               # (never past the segment's end)
+                tr = self.trainer.train_updates(n, ahead=min(self.chunk_updates, seg["target"] - seg["done"] - n))
             chunk_s = max(0.0, float(self.clock()) - t0)
             self._last_chunk_s = chunk_s
-            seg["done"] += n
+            seg["done"] += n if settle is None else int(tr["updates"])
             seg["updates"] = int(seg.get("updates") or 0) + int(tr.get("updates", n) or 0)
             seg["games"] = int(seg.get("games") or 0) + int(tr.get("games", 0) or 0)
             if self._hooked:
@@ -617,6 +652,7 @@ class League:
                 try:
                     self.hooks.after_chunk(self, info)
                 except PauseRun as e:
+                    hold()
                     self._pause(e)
                     raise
         self._seg = None
@@ -782,8 +818,10 @@ class League:
         self.trainer.pause()
         res = gate.run_check(c, self.best, league, sched, play, pause=lambda: None, resume=lambda: None,
                              pairs=self.cfg.pairs, rules_of=self.cfg.rules_of, slice_floor=self.cfg.slice_floor)
-        yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS}
-        published = self._against_published(cand, c)         # before anything of this check counts, and it counts for nothing
+        record = self.cfg.for_the_record(c)
+        yard = {bot: self._yardstick(cand, label, bot, check=c, attempt=attempt) for bot in BOTS} if record or res["promoted"] else {}
+        blocks = [b for b in (self.cfg.gate_benchmark, *(self.cfg.gate_benchmark_also or [])) if b is not None] if record else []
+        published = [self._against_published(cand, c, b) for b in blocks]    # before anything of this check counts, and they count for nothing
         actions = self.state.on_gate(res, plateau=self.cfg.plateau)
         rec = {"check": c, "attempt": attempt, "session": self.session, "challenger_sha256": ip["challenger_sha256"], "step": ip["step"],
                "vs_best": res["vs_best"], "vs_older": res["vs_older"], "older_selected": res["older_selected"],
@@ -791,7 +829,8 @@ class League:
                "yardsticks": {b: y["rate"] for b, y in yard.items()}, "yardstick_detail": yard,
                "actions": actions,
                "schedule_fingerprint": schedule.fingerprint(sched),
-               **({} if published is None else {"benchmark": published})}
+               **({"benchmark": published[0]} if published else {}),
+               **({"benchmark_also": published[1:]} if published[1:] else {})}
         if self.cfg.min_gain is not None:
             rec["training_games"] = int(self.trainer_state["games"])
         keep_candidate = False
@@ -812,6 +851,10 @@ class League:
         if "stop" in actions:
             keep_candidate = True
             self._event({"check": c, "event": "stop", "reason": self.state.stopped})
+        joins = self.cfg.misses_join and not {"promote", "rollback"} & set(actions)
+        if joins:
+            self.trainer.add_opponent(label, ip["path"])
+            rec["joined"] = True                                      # ops/disk.py keeps its file
         rec["eval_seconds"] = round(time.monotonic() - t0, 3)
         self.trainer_state = self._trainer_state()
         self._assert_purity()
@@ -827,12 +870,12 @@ class League:
         drop = list(self._drop_after_commit)
         self._drop_after_commit.clear()
         if not keep_candidate:
-            drop += [Path(ip["path"]), versions.optim_path(ip["path"])]
+            drop += [versions.optim_path(ip["path"]), *([] if joins else [Path(ip["path"])])]
         for p in drop:
             p.unlink(missing_ok=True)
         self.hooks.on_check(self, rec)
         self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}"
-                      + ("" if published is None else f"; {names.published_line(published)}"))
+                      + "".join(f"; {names.published_line(r)}" for r in published))
         return actions
 
     def _gains(self, checks: list) -> list:
@@ -844,12 +887,9 @@ class League:
                 f"{' and '.join(format(g['gain'], '.0f') for g in last)} points, each less than the {self.cfg.min_gain['points']:g} "
                 f"asked for ({last[-1]['games']:,} training games so far)")
 
-    def _against_published(self, cand, c: int) -> dict | None:
-        """The challenger against the published model of cfg.gate_benchmark, or None without one. Never raises for a match
-        that fails: a self-test must not stop a run over a number nobody decides by."""
-        block = self.cfg.gate_benchmark
-        if block is None:
-            return None
+    def _against_published(self, cand, c: int, block: dict) -> dict:
+        """The challenger against a published model. Never raises for a match that fails: a self-test must not stop a run over a
+        number nobody decides by."""
         from vespasian.league import benchmark
 
         try:
@@ -1027,7 +1067,7 @@ class League:
                 c = self.state.last_check + 1
                 self.trainer.resume()
                 if self.store is None and not self._hooked:          # Phase 6: one call per check
-                    tr = self.trainer.train_updates(self.cfg.k_updates)
+                    tr = self.trainer.train_updates(self.cfg.updates_before(c))
                 else:                                                # Phase 7: chunks, hooks, rolling checkpoints
                     tr = self._train_segment(c)
                 self.trainer.pause()

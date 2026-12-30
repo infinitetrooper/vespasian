@@ -1,7 +1,8 @@
 """The move chooser on the processor: FullNet's playing pass, written in Rust (chooser/), over the encoder's blocks.
 
-    Chooser(model, half=False)          a copy of the model's weights as they are now (a FullNet, or its state_dict); half: the
-                                        transformer's layers in half precision, for an M1's matrix unit (chooser/src/half.c),
+    Chooser(model, half=False)          a copy of the model's weights as they are now (a FullNet, or its state_dict,
+                                        which cannot say skip_empty: then every token is used); half: the
+                                        transformer's layers and the wide feed-forwards in half precision, for an M1's matrix unit (chooser/src/half.c),
                                         whose answers are close and not the same (docs/chooser.md)
         .run(blocks, ns, threads=1)     -> (logits Float[B, N], value Float[B]): what model(batch, predict=False) gives for
                                         collate5 of those blocks, to the last few bits; N is ns' largest, rounded up to
@@ -53,7 +54,7 @@ def _names(tensor: str, spec, off: dict) -> list:
 
 
 @lru_cache(maxsize=None)
-def _plan(layers: int) -> tuple:
+def _plan(layers: int, skip: bool) -> tuple:
     """(what the Rust side must know of the schema, as whole numbers; the numbers' scales, per input)"""
     for t, names in _PLACES.items():
         c = net._cols(t)
@@ -64,7 +65,8 @@ def _plan(layers: int) -> tuple:
         off[v] = n
         n += net._dictionary().capacity(v)
     plan = [layers, n, net._desc_rows() + 1, net._schema()["vocabs"]["fact_group"].index("active"), off["moves"],
-            net._dictionary().capacity("moves")]
+            net._dictionary().capacity("moves"), int(skip), net._cols("mon_cat")["state"],
+            net._schema()["vocabs"]["state"].index("not_brought")]
     plan += _names("mon_cat", [s for s in net.MON_NAMES if s[3] is None], off)
     plan += _names("hist_mon_cat", [s for s in net.MON_NAMES if s[3] is not None], off)
     plan += _names("move_cat", net.MOVE_NAMES, off) + _names("hist_act_cat", net.ACT_NAMES, off)
@@ -115,7 +117,7 @@ class Chooser:
             raise ValueError(f"chooser/src/model.rs does not know this model: {sorted(left)[:5]}")
         if state["gain"].shape != (15, 224):
             raise ValueError(f"the chooser is written for a width of 224, not {state['gain'].shape[1]}")
-        plan, scales = _plan(layers)
+        plan, scales = _plan(layers, bool(getattr(model, "skip_empty", False)))
         x = torch.cat([t.detach().reshape(-1).to("cpu", torch.float32) for t in
                        (scales, torch.from_numpy(np.array(net._desc_table())), *(state[k] for k in order))]).numpy()
         p = wire._plan()
