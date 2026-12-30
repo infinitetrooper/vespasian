@@ -285,8 +285,8 @@ def _rollout5(batch, nums):
 
 def raw_samples5(payload) -> list:
     """One record of pack5 or of V3's games -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy, target), ...] without decoding
-    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays) or the
-    opponent's rows (opp as packed). target: a look-ahead's (option indices, probabilities) or None."""
+    the wire blocks (the learner's carry-over holds these: a block is about a fifth of its decoded arrays) or the opponent's
+    rows (opp as pack5 keeps them). target: a look-ahead's (option indices, probabilities) or None."""
     from vespasian.model5.pack import FLAT, read_flat, unpack5_raw
     if payload[:len(FLAT)] == FLAT:
         return read_flat(payload)

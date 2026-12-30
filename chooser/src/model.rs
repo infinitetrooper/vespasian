@@ -186,6 +186,7 @@ struct Preview {
 pub struct Model {
     head: [u8; 16],
     active: usize,
+    skip: Option<(usize, usize)>, // leave the empty tokens out (net.live_tokens): the Pokémon's state column, and "not brought" in it
     names: Vec<f32>,
     moves_at: usize, // where the moves' names start
     gain: Vec<f32>,
@@ -248,7 +249,7 @@ extern "C" {
     fn half_mlp_new(x: *const f32) -> *mut c_void;
     fn half_mlp_free(m: *mut c_void);
     fn half_mlp(m: *const c_void, room: *mut c_void, rows: i32, x: *mut f32);
-    fn half_layers(h: *const c_void, room: *mut c_void, n: i32, z: *mut f32);
+    fn half_layers(h: *const c_void, room: *mut c_void, n: i32, count: *const i32, z: *mut f32);
 }
 
 /// half.c's copy of the transformer (its layers and the norm after them) and of three feed-forwards, each with the norm after it.
@@ -403,6 +404,7 @@ impl Model {
     pub fn new(x: &[f32], plan: &[i32], head: [u8; 16], half: bool) -> Model {
         let mut r = Reader { x, plan };
         let (layers, name_rows, desc_rows, active, moves_at, moves) = (r.int(), r.int(), r.int(), r.int(), r.int(), r.int());
+        let skip = (r.int() == 1, (r.int(), r.int()));
         let mon_names = r.names();
         let hist_names = r.names();
         let move_names = r.names();
@@ -483,7 +485,7 @@ impl Model {
         });
         assert!(r.x.is_empty() && r.plan.is_empty(), "weights left over");
         Model {
-            head, active, names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
+            head, active, skip: skip.0.then_some(skip.1), names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
             hot, mon_small, mv_small, mv_ln, mv_mlp, mv_out_ln, mv_pool, hmon, mon_ln, act_small, turn_small, act_to_mon,
             act_to_field, field_small, hfield, field_ln, fact_small, fact_move, fact_desc, fact_att, fact_tgt, fact_ln, fact_mlp,
             ftok_lin, ftok_type, ftok_count, ftok_ln, layers, half, norm, ctx_proj, policy, preview, value0, value2,
@@ -704,23 +706,49 @@ impl Model {
             z[(i * TOK + T + 1) * D..(i + 1) * TOK * D].copy_from_slice(&b[i * K * D..(i + 1) * K * D]);
         }
 
-        // ---- the transformer ----
+        // ---- the transformer: over the live tokens alone, those of all positions in one list ----
+        let live = |i: usize, t: usize| match self.skip {
+            None => true,
+            Some((col, out)) if t < 6 => bl[i].mon_cat.at(t * MON_C + col) != out,
+            // (the first fact token stays when none has a fact)
+            Some(_) if t > T => count[i * K + t - T - 1] > 0.0 || t == T + 1 && count[i * K..(i + 1) * K].iter().all(|c| *c == 0.0),
+            Some(_) => true,
+        };
+        let places: Vec<usize> = (0..n * TOK).filter(|p| live(p / TOK, p % TOK)).collect();
+        let mut tokens = vec![0i32; n];
+        for (row, p) in places.iter().enumerate() {
+            tokens[p / TOK] += 1;
+            if row != *p {
+                z.copy_within(p * D..(p + 1) * D, row * D);
+            }
+        }
+        let rows = places.len();
         if let Some(half) = &self.half {
-            // SAFETY: z holds n positions, and the room is this thread's own.
-            unsafe { half_layers(half.layers, Room::of(&mut s.half), n as i32, z.as_mut_ptr()) }
+            // SAFETY: z holds the n positions' tokens, 12 to 20 of each, and the room is this thread's own.
+            unsafe { half_layers(half.layers, Room::of(&mut s.half), n as i32, tokens.as_ptr(), z.as_mut_ptr()) }
             std::mem::swap(h, z);
         } else {
             let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
             for l in &self.layers {
-                l.run(n, z, &mut shift, a, b, c);
+                l.run(&tokens, &mut z[..rows * D], &mut shift, a, b, c);
             }
-            layer_norm(z, &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
+            layer_norm(&z[..rows * D], &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
+        }
+        // (back to their places, the last first; zeros for those left out)
+        let mut end = n * TOK;
+        for (row, p) in places.iter().enumerate().rev() {
+            if row == *p && end == p + 1 {
+                break;
+            }
+            h.copy_within(row * D..(row + 1) * D, p * D);
+            h[(p + 1) * D..end * D].fill(0.0);
+            end = *p;
         }
         let four = zeros(a, n * 4 * D);
-        for (h, y) in h[..n * TOK * D].chunks_exact(TOK * D).zip(four.chunks_exact_mut(4 * D)) {
-            for t in 0..TOK {
-                let (part, s) = if t < 6 { (0, 6.0) } else if t < T { (1, 6.0) } else if t == T { (2, 1.0) } else { (3, K as f32) };
-                add_scaled(row_mut(y, part, D), row(h, t, D), 1.0 / s);
+        for (i, (h, y)) in h[..n * TOK * D].chunks_exact(TOK * D).zip(four.chunks_exact_mut(4 * D)).enumerate() {
+            for (part, of) in [0..6, 6..T, T..T + 1, T + 1..TOK].into_iter().enumerate() {
+                let s = of.clone().filter(|t| live(i, *t)).count().max(1) as f32;
+                of.for_each(|t| add_scaled(row_mut(y, part, D), row(h, t, D), 1.0 / s));
             }
         }
         self.ctx_proj.apply(n, four, ctx);
@@ -869,16 +897,18 @@ impl Model {
 }
 
 impl Layer {
-    /// One transformer block over z [n * TOK, D] + shift.
-    fn run(&self, n: usize, z: &mut [f32], shift: &mut [f32; D], a: &mut Vec<f32>, b: &mut Vec<f32>, c: &mut Vec<f32>) {
-        let rows = n * TOK;
+    /// One transformer block over z [rows, D] + shift, tokens[i] rows of position i.
+    fn run(&self, tokens: &[i32], z: &mut [f32], shift: &mut [f32; D], a: &mut Vec<f32>, b: &mut Vec<f32>, c: &mut Vec<f32>) {
+        let rows = z.len() / D;
         let out = grow(a, rows * D);
         layer_norm(z, shift, out, &self.ln1.w, &self.ln1.b);
         self.qkv.product(rows, out, b);
-        for (qkv, out) in b[..rows * 3 * D].chunks_exact(TOK * 3 * D).zip(out.chunks_exact_mut(TOK * D)) {
+        let mut from = 0;
+        for n in tokens.iter().map(|n| *n as usize) {
             for hd in 0..HEADS {
-                attend(qkv, &self.qkv.b, out, hd * HD);
+                attend(n, &b[from * 3 * D..], &self.qkv.b, &mut out[from * D..], hd * HD);
             }
+            from += n;
         }
         self.proj.add_to(rows, a, z);
         add(shift, &self.proj.b);
@@ -893,23 +923,23 @@ impl Layer {
     }
 }
 
-/// One head's attention of one position: softmax(q k^T / sqrt(32)) v, for the 32 columns that start at `at`, the bias still to
+/// One head's attention of one position's n tokens: softmax(q k^T / sqrt(32)) v, for the 32 columns that start at `at`, the bias still to
 /// be added to q, k and v. Four queries at a time, then two: as many running sums as the processor has registers for.
-fn attend(qkv: &[f32], bias: &[f32], out: &mut [f32], at: usize) {
+fn attend(n: usize, qkv: &[f32], bias: &[f32], out: &mut [f32], at: usize) {
     let part = |t: usize, which: usize| -> &[f32; HD] { qkv[t * 3 * D + which * D + at..][..HD].try_into().unwrap() };
     let bias = |which: usize| -> &[f32; HD] { bias[which * D + at..][..HD].try_into().unwrap() };
     // k turned on its side, so a query's scores are sums of rows. (k's bias adds the same to all of a query's scores: softmax
     // does not see it)
     let mut k = [[0f32; TOK]; HD];
-    for t in 0..TOK {
+    for t in 0..n {
         for (k, x) in k.iter_mut().zip(part(t, 1)) {
             k[t] = *x;
         }
     }
     let mut s = [[0f32; TOK]; TOK];
-    for (g, s) in s.chunks_exact_mut(4).enumerate() {
+    for (g, s) in s.chunks_exact_mut(4).enumerate().take(n.div_ceil(4)) {
         let q: [[f32; HD]; 4] = std::array::from_fn(|j| {
-            let mut q = *part(g * 4 + j, 0);
+            let mut q = *part((g * 4 + j).min(n - 1), 0); // (past the last one: nothing reads it)
             add(&mut q, bias(0));
             q
         });
@@ -922,17 +952,17 @@ fn attend(qkv: &[f32], bias: &[f32], out: &mut [f32], at: usize) {
         s.copy_from_slice(&sum);
     }
     let scale = 1.0 / (HD as f32).sqrt();
-    s.iter_mut().for_each(|s| softmax(s, scale));
+    s[..n].iter_mut().for_each(|s| softmax(&mut s[..n], scale));
     // (a query's shares add up to 1, so v's bias goes in once)
-    for (g, s) in s.chunks_exact(2).enumerate() {
+    for (g, s) in s[..n].chunks(2).enumerate() {
         let mut sum = [*bias(2); 2];
-        for t in 0..TOK {
+        for t in 0..n {
             let v = part(t, 2);
             for (sum, s) in sum.iter_mut().zip(s) {
                 add_scaled(sum, v, s[t]);
             }
         }
-        for (j, sum) in sum.iter().enumerate() {
+        for (j, sum) in sum.iter().take(s.len()).enumerate() {
             out[(g * 2 + j) * D + at..][..HD].copy_from_slice(sum);
         }
     }

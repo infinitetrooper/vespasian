@@ -154,7 +154,7 @@ fn exp1(x: f32) -> f32 {
 
 /// softmax(x * scale), in place
 #[inline]
-pub fn softmax<const N: usize>(x: &mut [f32; N], scale: f32) {
+pub fn softmax(x: &mut [f32], scale: f32) {
     let mut top = [f32::NEG_INFINITY; 4];
     for x in x.chunks(4) {
         for (t, x) in top.iter_mut().zip(x) {

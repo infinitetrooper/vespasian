@@ -194,13 +194,6 @@ def test_the_setting_is_off_and_reaches_the_model():
     assert net.arch_param_count({"skip_empty": True}) == net.arch_param_count()
 
 
-def test_the_rust_chooser_refuses_it_by_name(small):
-    from vespasian.rschooser import chooser
-
-    with pytest.raises(ValueError, match="skip_empty"):
-        chooser.Chooser(small)
-
-
 # ------------------------------------------------------------------------------------------------ the kernel, on a Mac
 @mps
 @KINDS
