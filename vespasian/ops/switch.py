@@ -15,8 +15,8 @@ the folder the run was launched from:
     python -m vespasian.ops.switch plan RUN_DIR --commit SHA [--snapshots DIR] [--node-packages]
         every check, a line each; changes nothing
     python -m vespasian.ops.switch to   RUN_DIR --commit SHA --reason TEXT [--snapshots DIR] [--node-packages]
-        the checks, a snapshot of the run folder, then the move. DIR (default: PROJECT-snapshots beside the project folder)
-        lies outside the project folder, whose size the disk limits measure, and on the run's own volume
+        the checks, a snapshot of the run folder, then the move. DIR (default: runs/snapshots in the project folder, which git
+        ignores) lies outside the run folder and on the run's own volume. The disk limits count what is in the project folder
     python -m vespasian.ops.switch undo RUN_DIR
         no save since the move: the run folder exactly as it was. With new saves: they stay, and the old code and the old
         stamp come back under another segment of the run's history
@@ -56,6 +56,7 @@ from pathlib import Path
 
 from vespasian.ops import ctl, pin, runcfg
 from vespasian.ops.ckpt import RollingStore, sha256_file
+from vespasian.ops.disk import project_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE = "switch-new"
@@ -474,10 +475,9 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False, model=
         return "both load in production mode"
 
     def disk():
-        out = Path(snapshots).resolve() if snapshots else \
-            Path(f["project"]).resolve().with_name(Path(f["project"]).resolve().name + "-snapshots")
-        refuse_if(out.is_relative_to(Path(f["project"]).resolve()) or out.is_relative_to(rd),
-                  f"{out} lies in the project folder, whose size the disk limits measure; name another with --snapshots")
+        project = Path(f["project"]).resolve()
+        out = Path(snapshots).resolve() if snapshots else project / "runs" / "snapshots"
+        refuse_if(out.is_relative_to(rd), f"{out} lies in the run folder, which is what gets copied; name another with --snapshots")
         there = next(p for p in (out, *out.parents) if p.exists())
         refuse_if(os.stat(there).st_dev != os.stat(rd).st_dev, f"{out} is not on the run's volume")
         need = sum(_bytes(p) for p in rd.iterdir() if p.name not in NOT_RUN) + \
@@ -485,6 +485,9 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False, model=
         free, floor = shutil.disk_usage(there).free, f["cfg"]["disk"]["min_free_bytes"]
         refuse_if(free - need < floor, f"{need / 1e9:.1f} GB may be needed and {floor / 1e9:.1f} GB must stay free; "
                                        f"{free / 1e9:.1f} GB are free")
+        used, cap = project_bytes(project), f["cfg"]["disk"]["cap_bytes"]
+        refuse_if(out.is_relative_to(project) and used + need >= cap, f"{need / 1e9:.1f} GB may be needed, the project folder holds "
+                  f"{used / 1e9:.1f} GB, and the run stops at {cap / 1e9:.1f} GB")
         f["out"] = out
         return f"at most {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free; the snapshot goes to {out}"
 
@@ -852,7 +855,7 @@ def main(argv=None) -> int:
         s.add_argument("run_dir")
         if name != "undo":
             s.add_argument("--commit", required=True, help="the commit to move to; this folder must be checked out at it")
-            s.add_argument("--snapshots", help="where snapshots go (default: PROJECT-snapshots, beside the project folder)")
+            s.add_argument("--snapshots", help="where snapshots go (default: runs/snapshots in the project folder)")
             s.add_argument("--node-packages", action="store_true",
                            help=f"only {NODE_LOCK} changes, and what the game workers load is compared file by file")
             s.add_argument("--model", help="move to the settings of this file, models/NAME.json")

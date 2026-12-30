@@ -134,3 +134,14 @@ def test_settings_that_are_not_committed_are_refused(world):
     _git(world.proj, "commit", "-q", "--allow-empty", "-m", "one more")
     p = world.switch("to", world.rd, "--commit", "HEAD", "--reason", "x", "--model", new)
     assert p.returncode == 2 and "is not in the commit" in p.stdout
+
+
+def test_a_snapshot_that_would_reach_the_disk_limit_is_refused(world, tmp_path, monkeypatch):
+    du = tmp_path / "du"
+    du.write_text("#!/bin/sh\necho 60000000 all\n")                     # 61 GB in the project folder
+    du.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{ts.os.environ['PATH']}")
+    _set(world, ppo__keep=0.5)
+    p = _to(world)
+    assert p.returncode == 2 and "the run stops at 50.0 GB" in p.stdout + p.stderr, p.stdout + p.stderr
+    assert not (world.proj / "runs/snapshots").exists()

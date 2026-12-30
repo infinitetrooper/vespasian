@@ -131,7 +131,7 @@ def _launch(proj: Path) -> Path:
 class World:
     def __init__(self, w: Path):
         self.w, self.proj, self.new, self.rd = w, w / "proj", w / "new", w / "proj/runs/final"
-        self.snaps = w / "proj-snapshots"
+        self.snaps = w / "proj/runs/snapshots"
 
     def sh(self, script, *args, env=None):
         return subprocess.run([str(self.proj / script), *args], cwd="/", capture_output=True, text=True, timeout=200)
@@ -353,7 +353,7 @@ def test_more_refusals(world):
         assert p.returncode == 2 and why in p.stdout + p.stderr, p.stdout + p.stderr
         assert _files(world.w) == before
 
-    refused(world.to("--snapshots", world.proj / "backups"), "lies in the project folder")
+    refused(world.to("--snapshots", world.rd / "backups"), "lies in the run folder")
     refused(world.switch("to", world.rd, "--commit", "HEAD", "--reason", " "), "--reason")
     refused(world.switch("to", world.rd, "--commit", "nonsense", "--reason", "x"), "rev-parse")
     refused(world.undo(), "nothing to undo")
