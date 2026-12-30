@@ -173,8 +173,9 @@ def test_play_sh_is_the_same_command():
 
 def test_a_model_is_found_by_its_name():
     first = local.published()
-    assert first[0] == "MD-V1" and first == local.published("md-v1") == local.published("mdv1")
-    assert first[1:] == ("infinitetrooper/vespasian-md", "MD-V1")
+    assert first[0] == "MD-V2" and first == local.published("md-v2") == local.published("mdv2")     # the newest comes first
+    assert first[1:] == ("infinitetrooper/vespasian-md", "MD-V2")
+    assert local.published("mdv1") == ("MD-V1", "infinitetrooper/vespasian-md", "MD-V1")
 
 
 def test_every_published_model_has_its_own_one_line_start():

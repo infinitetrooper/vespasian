@@ -26,7 +26,7 @@ def tool(name):
 
 @pytest.fixture()
 def run(tmp_path):
-    """A run with two versions, the second the best, and a bot that played both, one of them also with look-ahead."""
+    """A run with two versions, the second the best, and a bot that played both, with and without look-ahead, and another release."""
     from vespasian.league import export, model_api, versions      # (V1's files carry the inputs of its own schema)
 
     d, records, shas = tmp_path / "run", [], {}
@@ -39,35 +39,33 @@ def run(tmp_path):
     (d / "league.json").write_text(json.dumps({"best": 2, "records": records}))
     games = tmp_path / "games"
     games.mkdir()
-    rows = [(1, "", "open", True, 1010), (2, "", "open", True, 1100), (2, "", "open", False, 1090), (2, "", "closed", False, 1080),
-            (2, "+la1", "open", True, 1500), (2, "+la1", "closed", False, 1470), (1, "+la1", "open", True, 1900)]
+    rows = [(2, 2, "", "open", True, 1950), (2, 1, "+la1", "open", True, 1500), (2, 2, "+la1", "closed", False, 1470),
+            (2, 2, "+la1", "open", True, 1490), (1, 2, "+la1", "open", True, 1900)]
     (games / "ladder.jsonl").write_text("".join(json.dumps({
         "t": i, "set": False, "room": f"r{i}", "sheets": sheets, "won": won, "ended": "win", "rating_before": 1000,
-        "rating_after": after, "model": f"V{n}", "model_sha": shas[n][:12] + mark}) + "\n"
-        for i, (n, mark, sheets, won, after) in enumerate(rows)))
+        "rating_after": after, "model": f"MD-V{r}" + (" I%d" % n) + (" + 1 turn" if mark else ""), "model_sha": shas[n][:12] + mark}) + "\n"
+        for i, (r, n, mark, sheets, won, after) in enumerate(rows)))
     return NS(dir=d, games=games, shas=shas, out=tmp_path / "out")
 
 
 def test_the_card_holds_the_best_versions_own_results_and_the_file_loads(run):
     from vespasian.league import export
 
-    d = tool("package").package("latest", run.dir, run.games, "vespasian-md", run.out)
+    d = tool("package").package("MD-V2", "latest", run.dir, run.games, "vespasian-md", run.out)
     file, card = run.out / "vespasian-md.safetensors", (run.out / "README.md").read_text()
     assert sorted(p.name for p in run.out.iterdir()) == ["README.md", "config.json", file.name] and d["iteration"] == 2
     assert export.load_model_file(file)[1]["weights_sha256"] == run.shas[2]
     assert "{{" not in card and hashlib.sha256(file.read_bytes()).hexdigest() in card
-    assert "| 1,000 | 72.0% won |" in card and "| 1,000 | 92.0% won |" in card
-    assert "| 1 won, 0 lost | 1 won, 1 lost |" in card and "| 0 won, 1 lost | 0 won, 1 lost |" in card
-    assert "| 2: 1 won, 1 lost | 3: 1 won, 2 lost |" in card
+    assert "**72.0%** of 1,000 games" in card
     config = json.loads((run.out / "config.json").read_text())
     assert config["file"] == file.name and config["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest()
-    assert "value: 72.0\n" in card and "value: 92.0\n" in card
+    assert "value: 72.0\n" in card and "92.0" not in card and "random" not in card
     model = export.load_model_file(file)[0]
     assert f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f} million parameters" in card
-    assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b|\bV2\b", card)     # the page shows the outcome only
-    assert "| **1500** | 1100 |" in card and "| 1470 | 1080 |" in card       # look-ahead games are another player
-    assert "with open sheets." in card
-    assert "1900" not in card and "1010" not in card                       # and so is another version
+    assert "iteration" not in config and not re.search(r"\biterations?\b|\bI2\b", card)     # the page shows the outcome only
+    assert "is **1500**" in card and "1490" not in card      # every iteration of the release counts
+    assert "value: 1500\n" in card
+    assert "1900" not in card and "1950" not in card                       # another release, and games without look-ahead, do not
 
 
 def test_nothing_is_made_when_something_is_missing(run, tmp_path):
@@ -75,16 +73,16 @@ def test_nothing_is_made_when_something_is_missing(run, tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     with pytest.raises(p.ReleaseError, match="no rated games"):
-        p.package("latest", run.dir, empty, "x", run.out)
+        p.package("MD-V2", "latest", run.dir, empty, "x", run.out)
     d = json.loads((run.dir / "league.json").read_text())
     d["records"][1]["weights_sha256"] = "0" * 64
     (run.dir / "league.json").write_text(json.dumps(d))
     with pytest.raises(p.ReleaseError, match="not the ones"):
-        p.package("latest", run.dir, run.games, "x", run.out)
+        p.package("MD-V2", "latest", run.dir, run.games, "x", run.out)
     assert not run.out.exists()
     run.out.mkdir()
     with pytest.raises(p.ReleaseError, match="already exists"):
-        p.package("latest", run.dir, run.games, "x", run.out)
+        p.package("MD-V2", "latest", run.dir, run.games, "x", run.out)
 
 
 def test_a_blank_without_a_value_is_refused():
@@ -140,7 +138,7 @@ REPO = "infinitetrooper/vespasian-md"
 
 @pytest.fixture()
 def folder(run):
-    tool("package").package("latest", run.dir, run.games, "vespasian-md", run.out)
+    tool("package").package("MD-V2", "latest", run.dir, run.games, "vespasian-md", run.out)
     return run.out
 
 

@@ -355,6 +355,9 @@ If it stops, the same command goes on where it was. `--also pack` plays a second
 
 ## 11. Publish, only after a PASS
 
+**MD V2 is published without one:** the owner's exception of 2026-12-30 ([decisions.md](decisions.md)). It skips step 10 and the command below, and goes
+straight to [release/mac-checklist.md](release/mac-checklist.md).
+
 ```sh
 .venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-IM && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
 ```
@@ -395,7 +398,11 @@ small training run and a benchmark against a stand-in V2.
 | `benchmark.sheets` | `open`, `closed` or `mixed` |
 | `benchmark.gate_pairs` | pairs that every self-test also plays against the opponent, for the record only. Its file is looked for in `runs/<opponent>`. `0` or left out: none |
 | `gate.plateau` | misses in a row that stop the run. Left out: 12 |
-| `speed` | `actor_device` `cpu`: training moves are picked on the processor. `learner.flat_adam`: a faster way to do the same learning step. Left out: the code's defaults |
+| `gate.min_gain` | a second stop rule, `{"points": 20, "doublings": 2, "first_games": 1000000, "checks": 5}`: stop when 2 doublings in a row of the training games each raised the rating by less than 20 points. Measured from `first_games` on, each time over the last 5 self-tests. Whichever stop rule fires first ends the run, so raise `gate.plateau` too. Left out: no such rule |
+| `ppo.passes`, `ppo.accumulate` | how often each batch is learned from (2, or 1), and how many groups of 512 decisions make one learning step. Left out: 2 and 1. With `accumulate` 2 a step has 1,024 decisions and needs no more graphics memory; `batch_size` must be whole steps |
+| `ppo.lr_schedule` | `fixed` with only `lr` (`target_kl`, `lr_min`, and `lr_max` `null`) for a steady learning rate; `adaptive` as MD V2 has it |
+| `opponent_mix` | `past_share`: the share of games against past versions. `max_loaded`: how many of them at a time. Optional: `half_life`, games against a version after which an old result counts half (left out: all count alike); `floor`, the least weight of a version the model beats (left out: 0.05; lower sends more games to the ones that still win); `redraw_every`, past games between two choices of the loaded versions (left out: 50; raise it with `games_in_flight`) |
+| `speed` | `actor_device` `cpu`: training moves are picked on the processor. `learner.flat_adam`: a faster way to do the same learning step. `games_in_flight`: training games at once (left out: 256). Without `actor_device` the GPU picks the moves, in larger batches the more games there are. Left out: the code's defaults |
 | `start_from` | `null` for random weights, or V2's best iteration's file to go on from it |
 | `teams.mix`, `teams.spreads`, `sheets`, `gate.slice_floor`, `ppo`, `builder` | whatever V3 should try |
 
@@ -406,7 +413,7 @@ Then use this page with `md-v3` for `md-v2`, and `md-v2` for `md-v1`. In step 3 
 .venv/bin/python -m vespasian.models check models/md-v2.json
 ```
 
-`check` on the new file names the first key that is wrong. Some values are fixed by the code (the opponent mix, the prediction weight, the share of hidden names). Another value
+`check` on the new file names the first key that is wrong. Some values are fixed by the code (the prediction weight, the share of hidden names). Another value
 there is refused by name, not ignored. These do need code: another regulation or Showdown version, new inputs for the model, another network, and another bar or number of
 games for the benchmark (`benchmark.RULE`).
 

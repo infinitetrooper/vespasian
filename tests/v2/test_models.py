@@ -237,7 +237,6 @@ def test_a_key_given_twice_and_a_broken_file_are_refused(tmp_path):
 
 @pytest.mark.parametrize("key, value", [
     ("ppo.clip", 0.3), ("ppo.discount", 0.99), ("ppo.opp_pred_weight", 0.2), ("model.kind", "thin"),
-    ("opponent_mix.past_share", 0.3), ("opponent_mix.weighting", "uniform"), ("opponent_mix.max_loaded", 8),
     ("gate.references", [0, 5]), ("inputs.names_hidden_share", 0.5)])
 def test_a_value_the_code_would_ignore_is_refused_naming_it(stamped, key, value):
     from vespasian import models

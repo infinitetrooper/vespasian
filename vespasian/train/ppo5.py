@@ -10,7 +10,7 @@ added; decisions.md "Phase 5 learner speed-up (maths unchanged)").
 
 What is faster (none of it changes a number the reference computes, except where noted and proven):
   - Host-to-device copies: the rollout's six per-sample tensors travel as two stacked tensors (floats, integers)
-    instead of five, once per update; every minibatch index order of both passes is drawn on the CPU generator as the
+    instead of five, once per update; every minibatch index order of every pass is drawn on the CPU generator as the
     reference draws it and copied to the device in one go (the reference copies 32 index tensors one by one).
   - The not-a-number guard's snapshot of the weights and of Adam's state goes into buffers allocated once and filled
     by one grouped copy (the reference clones every tensor and deep-copies the optimizer state each update); restoring
@@ -39,12 +39,12 @@ What is faster (none of it changes a number the reference computes, except where
     there is nothing to gain there.
   - INPUTS_ONCE (on): everything the model computes from the batch alone (one-hot rows, scaled numbers, masks, index
     arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
-    minibatch reads its rows of it, in both passes. The rollout's own tensors then stay on the CPU.
+    minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU.
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
 Not done here (they change how the model learns; listed for the user in docs/verification/phase-5.md with the
-benchmark's numbers): a larger minibatch, fewer passes (frozen [B5]), a smaller model, precision beyond the decided fp16
+benchmark's numbers): a larger minibatch, a smaller model, precision beyond the decided fp16
 autocast, and prefetching the next batch from the ring while the current one trains (it would let the actor run one
 more batch ahead, so training data would be one weight version older).
 """
@@ -59,7 +59,7 @@ from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
-                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised)
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, step_part)
 
 
 def _clip_scale(grads, max_norm: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -159,14 +159,14 @@ def plans_ahead(batch, perms: torch.Tensor, dev: torch.device) -> list:
     return [{**{k: next(cut).clone() for k in p}, **says} for p in plans]
 
 
-def _add_up(rows: torch.Tensor) -> tuple[list, float, list]:
+def _add_up(rows: torch.Tensor, passes: int) -> tuple[list, float, list]:
     """The sums the trainer keeps when it adds up on the device, from the minibatches' rows [M, 10] (total loss, pg, vl, pr,
     ent, correct, nlab, kl, clip, gnorm) read to the CPU: the nine statistics, how many minibatches had a non-finite loss or
     gradient, and correct and nlab over the first pass. float32, one row after the other, as there."""
     acc, first = torch.zeros(9, dtype=torch.float32), torch.zeros(2, dtype=torch.float32)
     for i, r in enumerate(rows):
         acc += r[1:]
-        if i < len(rows) // PPO_PASSES:
+        if i < len(rows) // passes:
             first += r[5:7]
     bad = (~torch.isfinite(rows[:, 0]) | ~torch.isfinite(rows[:, 9])).sum().float()
     return acc.tolist(), float(bad), first.tolist()
@@ -287,7 +287,7 @@ class FastPPOTrainer(PPOTrainer):
                 grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
             else:
                 grad_share = self._measure_share(batch, t, idx.to(dev))
-        perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(PPO_PASSES)])
+        perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
@@ -303,8 +303,8 @@ class FastPPOTrainer(PPOTrainer):
         first = torch.zeros(2, dtype=torch.float32, device=dev)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
         rows = []            # DEFER_STATS: one row per minibatch instead of the three sums
-        minibatches = 0
-        for pass_no in range(PPO_PASSES):
+        minibatches = steps = 0
+        for pass_no in range(self.cfg.passes):
             perm = perms[pass_no]
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH]
@@ -319,13 +319,18 @@ class FastPPOTrainer(PPOTrainer):
                     for k, v in _net.plan_from_masks({k: m[ic] for k, m in masks.items()}, dev).items():
                         mb[k] = v.to(dev)
                 more = la.args(mb, t, idx) if la is not None else ()
-                self.opt.zero_grad(set_to_none=True)
+                begins, ends, share = step_part(start, n, MINIBATCH, self.cfg.accumulate)
+                if begins:
+                    self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
                     total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
                                                    self.cfg.entropy_coef, *more)
-                total.backward()
-                gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
+                (total if share == 1 else total * share).backward()
+                gnorm = total.new_zeros(())
+                if ends:
+                    gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM)
+                    steps += 1
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
@@ -343,7 +348,7 @@ class FastPPOTrainer(PPOTrainer):
             params_ok = torch.isfinite(torch.cat([p.detach().reshape(-1) for p in self.params])).all()
         if DEFER_STATS:
             got = torch.cat([*rows, params_ok.float().reshape(1)]).cpu()                                 # one sync
-            sums, n_bad, sums_first = _add_up(got[:-1].reshape(minibatches, -1))
+            sums, n_bad, sums_first = _add_up(got[:-1].reshape(minibatches, -1), self.cfg.passes)
             vals = [*sums, n_bad, float(got[-1]), *sums_first]
         else:
             vals = torch.cat([acc, bad.reshape(1), params_ok.float().reshape(1), first]).tolist()        # one sync
@@ -357,9 +362,9 @@ class FastPPOTrainer(PPOTrainer):
         self.updates += 1
         m = float(minibatches)
         st = {
-            "passes": PPO_PASSES,
+            "passes": self.cfg.passes,
             "minibatches": minibatches,
-            "optimizer_steps": minibatches,
+            "optimizer_steps": steps,
             "policy_loss": vals[0] / m,
             "value_loss": vals[1] / m,
             "pred_loss": vals[2] / m,
@@ -372,7 +377,7 @@ class FastPPOTrainer(PPOTrainer):
             "grad_share": grad_share,
             "approx_kl": vals[6] / m,
             "clip_frac": vals[7] / m,
-            "grad_norm": vals[8] / m,
+            "grad_norm": vals[8] / steps,
             "samples": n,
         }
         return st if la is None else la.report(st)

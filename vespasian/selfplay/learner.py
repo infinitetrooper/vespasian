@@ -11,7 +11,7 @@ guard and the training log (Phase 2; checks 2.2b in a real run, 2.7a-b, 2.9c-d, 
         .check()                             raises LearnerError if the process died or reported an error
     learner_main(...)                        the loop: wait for batch_size decisions in the ring, take exactly
                                              batch_size (whole trajectories; the rest is kept for the next
-                                             batch), one PPOTrainer.update with exactly 2 passes [B5],
+                                             batch), one PPOTrainer.update (2 passes [B5], or the settings' 1),
                                              publish, log one metrics.jsonl row
     make_model(width, seed, kind="thin", arch=None) / weights_sha256(model) / save_weights / load_weights
     pack_samples(...) / unpack_samples(...)  the ring's record format: one trajectory's positions and arrays

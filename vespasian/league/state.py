@@ -37,6 +37,7 @@ FORMAT_WITH_STEPDOWN = "vespasian-league-state-v1"
 PLATEAU = _T["6.7"]["plateau"]                  # 12
 SLICES_IN_A_ROW = PLATEAU                       # MD V2: checks in a row that failed on a slice only
 SLICE_STOP = "slice_floor"                      # ... and the reason of that stop
+GAIN_STOP = "rating_gain"                       # the stop of a run with gate.min_gain (rating.gains, halt)
 BELOW_RATE = _T["6.11"]["below_rate"]            # 0.45
 IN_A_ROW = _T["6.11"]["in_a_row"]                # 2
 ACTION_ORDER = ("promote", "rollback", "stop")
@@ -47,7 +48,7 @@ _STAMP = ("consecutive_failures", "below45_streak", "rollbacks", "checks", "prom
 
 
 class Halted(RuntimeError):
-    """The run has stopped on the plateau rule or on SLICE_STOP; continue_after_plateau() is needed before another check."""
+    """The run has stopped on the plateau rule, on SLICE_STOP or on GAIN_STOP; continue_after_plateau() is needed before another check."""
 
 
 class LeagueState:
@@ -189,8 +190,13 @@ class LeagueState:
         assert actions == [a for a in ACTION_ORDER if a in actions]
         return actions
 
+    def halt(self, reason: str) -> None:
+        """Stop after the check just applied, for a reason judged outside this state (GAIN_STOP)."""
+        self.stopped = reason
+        self.history[-1]["actions"].append("stop")
+
     def continue_after_plateau(self, reason: str) -> None:
-        """Continue a run that stopped on the plateau rule or SLICE_STOP: resets the count of failed checks (reading 10)."""
+        """Continue a run that stopped on the plateau rule, SLICE_STOP or GAIN_STOP: resets the count of failed checks (reading 10)."""
         if self.stopped is None:
             raise ValueError("the run has not stopped; nothing to continue")
         if not isinstance(reason, str) or not reason.strip():

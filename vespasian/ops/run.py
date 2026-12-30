@@ -188,7 +188,7 @@ def league_options(cfg: dict) -> dict:
         return {}
     return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
             "start_from": None if s["start_from"] is None else str(_file(s["start_from"])),
-            **{k: s[k] for k in ("plateau", "gate_benchmark") if k in s}}
+            **{k: s[k] for k in ("plateau", "min_gain", "gate_benchmark") if k in s}}
 
 
 def evaluation_options(cfg: dict) -> dict:
@@ -236,7 +236,8 @@ def max_in_flight_of(cfg: dict) -> int:
 def trainer_options(cfg: dict) -> dict:
     """Trainer5's keyword arguments, every one read from the configuration (so the configuration hash stamped into
     every checkpoint describes the trainer that really ran, 7.9): the model, the PPO settings (a development
-    configuration's dev_run "batch" replaces the batch size), the pool, the games in flight and the trainer block's
+    configuration's dev_run "batch" replaces the batch size), the opponent mix, the pool, the games in flight (the
+    trainer block's "games_in_flight", else as many as a self-test plays at once) and the trainer block's
     device, half precision, compilation and lockstep, and, when it names them, the actor's own device ("actor_device")
     and options ("actor": Actor's holding of rows and its reading switches) and the learner's speed switches
     ("learner_options"); and look-ahead in training, when the model settings' look_ahead.train has a depth and a share above 0
@@ -248,7 +249,8 @@ def trainer_options(cfg: dict) -> dict:
     tb = cfg.get("trainer") or {}
     out = {"model_config": model_config_of(cfg),
            "ppo": runcfg.ppo_config(cfg["ppo"], batch_size=opts.get("batch")),
-           "pool": pool_of(cfg), "max_in_flight": max_in_flight_of(cfg), "device": tb.get("device"),
+           "opponent_mix": dict(cfg["opponent_mix"]),
+           "pool": pool_of(cfg), "max_in_flight": tb.get("games_in_flight", max_in_flight_of(cfg)), "device": tb.get("device"),
            "amp": tb.get("amp"), "compile": tb.get("compile"), "lockstep": bool(tb.get("lockstep", False))}
     if tb.get("actor_device") is not None:
         out["actor_device"] = tb["actor_device"]
@@ -318,15 +320,15 @@ def check_learner_settings(cfg: dict) -> None:
 
 
 def check_lr_settings(cfg: dict) -> None:
-    """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand. A real configuration must say
-    "adaptive": the KL-adaptive rule is the only one a real run uses (user decision 2026-12-22); "fixed", or no schedule at
-    all (the trainer's default is the fixed rate), is for development configurations and tests."""
+    """Refused unless the trainer accepts the ppo block's learning-rate settings as they stand. A real configuration must name
+    its schedule: "adaptive" (user decision 2026-12-22) or "fixed", a steady rate. No schedule at all (the trainer's default
+    is the fixed rate) is for development configurations and tests."""
     from vespasian.ops import runcfg
 
     p = cfg.get("ppo") or {}
-    if not cfg.get("dev") and p.get("lr_schedule") != "adaptive":
-        raise Refused(f"ppo lr_schedule is {p.get('lr_schedule')!r}; a real run uses \"adaptive\" (with target_kl, lr_min, "
-                      f"lr_max), the only rule that may change its learning rate (user decision 2026-12-22)")
+    if not cfg.get("dev") and p.get("lr_schedule") is None:
+        raise Refused("the ppo block names no lr_schedule; a real run must: \"adaptive\" (with target_kl, lr_min, lr_max) or "
+                      "\"fixed\"")
     try:
         runcfg.ppo_config(p)
     except (KeyError, TypeError, ValueError) as e:
@@ -696,7 +698,8 @@ class Run:
                 max_checks=self.limits.get("max_checks", self.opts.get("max_checks")),
                 max_seconds=self.limits.get("max_seconds", self.opts.get("max_seconds")),
                 top_choice=bool(g.get("top_choice", True)),
-                lr_bounds=(ppo.lr_min, ppo.lr_max) if ppo.lr_schedule == "adaptive" else None, **v2)
+                lr_bounds=(ppo.lr_min, ppo.lr_max) if ppo.lr_schedule == "adaptive" else None,
+                fixed_lr=ppo.lr if ppo.lr_schedule == "fixed" else None, **v2)
         except ValueError as e:
             if not v2:
                 raise
@@ -995,7 +998,7 @@ class Run:
     # ---- driving ------------------------------------------------------------------------------------------------
     def go(self) -> int:
         from vespasian.league.loop import PauseRun
-        from vespasian.league.state import SLICE_STOP, Halted
+        from vespasian.league.state import GAIN_STOP, SLICE_STOP, Halted
 
         try:
             try:
@@ -1019,6 +1022,13 @@ class Run:
                 self.alert("plateau", f"the run stopped on the plateau rule at check {out['checks']}; the best "
                                       f"{self.league.names.word} is {self.league.names.name(out['best'])} (summary.md in the run folder; `python -m "
                                       f"vespasian.league.loop continue {self.rd} --reason ...` continues it)",
+                           checks=out["checks"], best=out["best"])
+                self.beat("stopped")
+                return EXIT_STOP
+            if out["ended_by"] == GAIN_STOP:
+                self.alert(GAIN_STOP, f"the run stopped at check {out['checks']}: {self.league.gain_reason()}; the best "
+                                      f"{self.league.names.word} is {self.league.names.name(out['best'])} (plateau-summary.md in the run folder; `python "
+                                      f"-m vespasian.league.loop continue {self.rd} --reason ...` continues it)",
                            checks=out["checks"], best=out["best"])
                 self.beat("stopped")
                 return EXIT_STOP
