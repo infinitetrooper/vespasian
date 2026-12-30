@@ -15,6 +15,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
 | [battles.md](battles.md) | MD V3's games in Rust: how to use them, how they were checked, and their speed |
 | [inputs.md](inputs.md) | How MD V3's input rows are made from what a player sees, and how that was checked |
+| [scoring.md](scoring.md) | Giving every trial model of MD V3 the same scores |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
 | [look-ahead-bot.md](look-ahead-bot.md) | V8 with look-ahead on Showdown: how to start it, and how its rating is judged |
 | [release/model-card.md](release/model-card.md) | The draft page for the released model |
