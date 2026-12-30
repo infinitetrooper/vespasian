@@ -85,7 +85,7 @@ import torch
 
 from vespasian.config import FROZEN
 from vespasian.league import guard, mix, model_api, purity, schedule, teampool, teamsupply, versions
-from vespasian.selfplay import gpufault
+from vespasian.selfplay import gpufault, weights
 
 MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
@@ -307,15 +307,16 @@ class Trainer5:
         self.ctx = mp.get_context("spawn")
         self.ring_record = self.tdir / "ring.json"
         self.stale_ring_removed = _remove_stale_ring(self.ring_record)
-        self.ring = Ring.create(ring_bytes(self.bs, self.max_in_flight), self.ctx)
+        self.model = model_api.build(self.config, seed=0)      # (the actor's copy; it gets the learner's weights below)
+        self.ring = Ring.create(ring_bytes(self.bs, self.max_in_flight), self.ctx, extra=weights.room(self.model.state_dict()))
+        self.shared = weights.SharedWeights(self.ring, self.model.state_dict())
         _atomic_json(self.ring_record, {"name": self.ring.shm.name, "pid": os.getpid(), "time": time.time()})
-        self.wpath = self.tdir / "learner.pt"
         mpath = self.tdir / "metrics.jsonl"
         self._metrics_pos = mpath.stat().st_size if mpath.exists() else 0   # an earlier session's rows are not ours
         spec = {"width": 0, "model": "full5", "arch": arch, "any_size": not self.full_size, "trainer": "fast",
                 "init_seed": self.init_seed, "trainer_seed": subseed(self.run_seed, "trainer"),
                 "ppo": dataclasses.asdict(self.ppo_cfg), "batch_size": self.bs, "device": self.device,
-                "amp": self.amp, "compile": self.compile, "weights_path": str(self.wpath),
+                "amp": self.amp, "compile": self.compile,
                 "metrics_path": str(self.tdir / "metrics.jsonl"), "threads": int(learner_threads),
                 "health_skip_s": T5["5.0c"]["health_skip_s"], "nan_updates": [int(x) for x in nan_updates],
                 "learner_options": self.learner_options,
@@ -325,7 +326,6 @@ class Trainer5:
         self.learner.set_until(0)
         try:
             self.learner.start()
-            self.model = model_api.build(self.config, seed=0)
             gpufault.mark(self.model)                # before it goes to the GPU: dropped work there can be computed again
             self.model = self.model.to(self.actor_device)
             self.loaded_version = -1
@@ -336,11 +336,9 @@ class Trainer5:
 
     # ---- weights, teams, frozen opponents --------------------------------------------------------------------
     def _refresh(self) -> None:
-        from vespasian.selfplay.learner import load_weights
-
         v = self.learner.version()
         if v != self.loaded_version and v >= 0:
-            state = load_weights(self.wpath)
+            state = self.shared.read()
             gpufault.unmark_weights(self.model)
             self.model.load_state_dict(state)
             self.model.eval()
@@ -407,6 +405,7 @@ class Trainer5:
     def _hold(self) -> None:
         self.learner.set_until(self.learner.updates())
         self.learner.pause()
+        self.learner.clock_stop()
         self._observe()
         self._refresh()
 
@@ -463,16 +462,21 @@ class Trainer5:
         self._refresh()
         self.srv.pump(0.005)
 
-    def train_updates(self, n: int) -> dict:
+    def train_updates(self, n: int, ahead: int = 0) -> dict:
+        """Until n more updates were made. ahead: the learner may go on with that many more while the caller does what it does
+        between two calls, instead of being held until the next one; they count in the next call's answer, or settle()'s."""
         if self.paused:
             raise RuntimeError("train_updates while paused: resume() first")
         u0, g0, s0 = self.updates, self.games, self.skipped
         target = u0 + int(n)
         bad_in_a_row = 0
-        self.learner.set_until(self.learner.updates())
+        if self.lockstep:
+            self.learner.set_until(self.learner.updates())
         self.learner.resume()
         self.learner.clock_run()
         while self.updates < target:
+            if not self.lockstep:               # (counted from the updates seen here: one made since then is one of them)
+                self.learner.set_until(self._last_good + self._last_skipped + (target - self.updates) + ahead)
             self.learner.check()
             dg, ds = self._observe()
             if dg:
@@ -483,8 +487,8 @@ class Trainer5:
                 raise RuntimeError(f"{bad_in_a_row} updates in a row were skipped as non-finite")
             if self.updates >= target:
                 break
-            tot = self.learner.updates()
             if self.lockstep:
+                tot = self.learner.updates()
                 if self.ring.backlog() >= self.bs:          # one update's data is there: train it, play nothing
                     self.learner.set_until(tot + 1)
                     while self.learner.updates() < tot + 1:
@@ -493,7 +497,6 @@ class Trainer5:
                     continue
                 self._pump()
             else:
-                self.learner.set_until(tot + (target - self.updates))
                 self._refresh()
                 if self.ring.backlog() >= self.bs:          # back-pressure, as Phase 5's runs
                     t0 = time.perf_counter()
@@ -501,11 +504,19 @@ class Trainer5:
                     self.learner_wait_s += time.perf_counter() - t0
                 else:
                     self.srv.pump(0.005)
-        self.learner.set_until(self.learner.updates())
-        self.learner.clock_stop()               # the training clock stands still while the league's games are played
+        if not ahead or self.lockstep:
+            self.learner.set_until(self.learner.updates())
+            self.learner.clock_stop()           # the training clock stands still while the league's games are played
         self._refresh()
         self._read_losses()
         return {"updates": self.updates - u0, "games": self.games - g0, "skipped": self.skipped - s0}
+
+    def settle(self) -> int:
+        """Holds the learner if train_updates let it go on: how many updates it made since that call answered."""
+        u0 = self.updates
+        self._hold()
+        self._read_losses()
+        return self.updates - u0
 
     def snapshot(self) -> dict:
         self._hold()

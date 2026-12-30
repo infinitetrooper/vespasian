@@ -205,7 +205,7 @@ def test_three_updates_are_bit_for_bit_the_same(tbatch, monkeypatch, amp, path):
     b = _repeat(tbatch, 200, 4)
     made = []
     real = inputs.RolloutInputs.__init__
-    monkeypatch.setattr(inputs.RolloutInputs, "__init__", lambda self, *a: made.append(1) or real(self, *a))
+    monkeypatch.setattr(inputs.RolloutInputs, "__init__", lambda self, *a, **k: made.append(1) or real(self, *a, **k))
     off = _trained(b, monkeypatch, (False, False, False), amp=amp, updates=3)
     assert not made and not any(s["skipped"] for s in off[1])
     for on in ((True, False, False), (False, False, True), (True, True, False), (True, True, True)):
@@ -230,7 +230,7 @@ def test_one_pass_makes_its_inputs_step_by_step(tbatch, monkeypatch, cfg, path):
     b, cfg = _repeat(tbatch, 192, 4), {"passes": 1, **cfg}
     off = _trained(b, monkeypatch, (False, False, "keep" in cfg), updates=2, cfg=cfg)      # (keep needs LEAN_LOSS)
     made, real = [], inputs.RolloutInputs.__init__
-    monkeypatch.setattr(inputs.RolloutInputs, "__init__", lambda self, b, *a: made.append(len(b)) or real(self, b, *a))
+    monkeypatch.setattr(inputs.RolloutInputs, "__init__", lambda self, b, *a, **k: made.append(len(b)) or real(self, b, *a, **k))
     same_training(off, _trained(b, monkeypatch, (True,) * 3, updates=2, cfg=cfg))
     step = cfg.get("minibatch", 48) * cfg.get("accumulate", 1)
     assert made == [step] * (2 * int(192 * cfg.get("keep", 1)) // step)

@@ -15,7 +15,7 @@ very arrays the model acted on), the opponent-prediction arrays [C9] with only t
         vespasian.model5.opp.no_label() where None was packed); numbers at float32 precision. Refuses (PackError) a
         record of another layout.RING_VERSION or a malformed one. A record with targets gives a tenth item, the step's
         target or None.
-    unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder)
+    unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder); expand=False: opp as packed too
     bytes_per_decision(payload, steps) -> float
 
 Payload: pickle protocol 5 of (head, steps, nums) with head {"version": RING_VERSION, "steps": m}; steps[i] =
@@ -155,7 +155,7 @@ def pack5(blocks, ns, opp, action, logp, value, adv, ret, opp_label, entropy, la
     return payload(steps, nums)
 
 
-def unpack5_raw(payload):
+def unpack5_raw(payload, expand: bool = True):
     try:
         head, steps, nums = pickle.loads(payload)
     except Exception as e:
@@ -166,7 +166,7 @@ def unpack5_raw(payload):
     m = int(head.get("steps", -1))
     if len(steps) != m or any(len(nums[k]) != m for k, _ in _NUMS):
         raise PackError(f"ring record says {m} steps and holds {len(steps)}")
-    return ([s[0] for s in steps], [int(s[1]) for s in steps], [_expand(s[2]) for s in steps], nums)
+    return ([s[0] for s in steps], [int(s[1]) for s in steps], [_expand(s[2]) if expand else s[2] for s in steps], nums)
 
 
 def unpack5(payload) -> list:

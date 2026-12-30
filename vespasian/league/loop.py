@@ -34,6 +34,8 @@ integration step):
     add_opponent(version, path)   (a promoted version joins the mix)
     state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"; "lr" (the rate the next
         update uses) and "entropy_coef" when the trainer reports them
+    train_updates(n, ahead=k) and settle() -> updates  (optional, both) the trainer may go on with k more updates between two
+        calls; settle() holds it and tells how many it made since its last answer. The loop never lets it past a segment's end
     learner_hparams()                                  (optional) the live learner's {"param_group_lrs", ...}
     saves_shuffle = True                               (optional) snapshot() carries "shuffle", the state of the trainer's
         minibatch-shuffle generator, and load() takes it as a third argument
@@ -591,20 +593,34 @@ class League:
         if seg is None or seg.get("check") != c:
             seg = {"check": c, "target": int(self.cfg.k_updates), "done": 0, "updates": 0, "games": 0}
         self._seg = seg
+        settle = getattr(self.trainer, "settle", None)          # a trainer that can go on training between two chunks
+
+        def hold() -> None:
+            """Before the trainer is held anyway: the updates it made since its last answer belong to this segment."""
+            if settle is not None:
+                more = settle()
+                seg["done"] += more
+                seg["updates"] = int(seg.get("updates") or 0) + more
+
         while seg["done"] < seg["target"]:
             if self.store is not None and self._checkpoint_due():
+                hold()
                 self._commit("interval")
             try:
                 self.hooks.before_chunk(self)
             except PauseRun as e:
+                hold()
                 self._pause(e)
                 raise
             n = min(self.chunk_updates, seg["target"] - seg["done"])
             t0 = float(self.clock())
-            tr = self.trainer.train_updates(n) or {}
+            if settle is None:
+                tr = self.trainer.train_updates(n) or {}
+            else:                                               # (never past the segment's end)
+                tr = self.trainer.train_updates(n, ahead=min(self.chunk_updates, seg["target"] - seg["done"] - n))
             chunk_s = max(0.0, float(self.clock()) - t0)
             self._last_chunk_s = chunk_s
-            seg["done"] += n
+            seg["done"] += n if settle is None else int(tr["updates"])
             seg["updates"] = int(seg.get("updates") or 0) + int(tr.get("updates", n) or 0)
             seg["games"] = int(seg.get("games") or 0) + int(tr.get("games", 0) or 0)
             if self._hooked:
@@ -617,6 +633,7 @@ class League:
                 try:
                     self.hooks.after_chunk(self, info)
                 except PauseRun as e:
+                    hold()
                     self._pause(e)
                     raise
         self._seg = None
