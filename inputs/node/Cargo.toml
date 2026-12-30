@@ -1,0 +1,23 @@
+[package]
+name = "vespasian_inputs_node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The napi-rs binding of V3's inputs builder (loaded by engine/src/inputs)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+# (it links against Node's symbols, so it can't be a test binary; the tests are the core crate's and engine/test's)
+test = false
+doctest = false
+
+[dependencies]
+vespasian_inputs = { path = "../core" }
+vespasian_calc = { path = "../../calc/core" }
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+sha2 = "0.10"
