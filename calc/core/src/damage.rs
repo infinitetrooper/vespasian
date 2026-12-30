@@ -703,7 +703,7 @@ impl Formula {
         let stab = steps.stab.map_or(1.0, |s| s as f64 / 4096.0);
         // the steps after the randomizer never raise a value by more than this, their rounding aside (the rest of the
         // 16 bits is for it, and for the planted steps moved there)
-        let most = stab.max(1.0) * 2f64.powi(steps.type_mod.max(0) as i32) * damage_event.most();
+        let most = stab.max(1.0) * (1i64 << steps.type_mod.max(0)) as f64 * damage_event.most();
         Some(Formula { steps, attack, defense, attack_event, defense_event, damage_event, rising: 16384.0 / most })
     }
 
@@ -1130,6 +1130,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
     let mut stat_events: Option<(Event, Event)> = None;
     // the steps differ by the critical hit alone, and the ModifyDamage event seldom at all
     let (mut first, mut damage_event): (Option<Steps>, Option<Event>) = (None, None);
+    let mut numbers: Option<(StatNumber, StatNumber, (i32, i32))> = None;
     let (mut lists, mut formulas) = ([Rolls::NONE, Rolls::NONE], [None::<Formula>; 2]);
     for state in 0..2 {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
@@ -1155,18 +1156,28 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
         // move's user, also for Foul Play) and the target's (statUser: the target) (Unaware, U7; the stat overrides, U8)
         atk_boost = abilities::modify_boost(ctx, StatUser::Attacker, boost_id(atk_stat), atk_boost);
         def_boost = abilities::modify_boost(ctx, StatUser::Target, boost_id(def_stat), def_boost);
-        let attack = StatNumber::new(ctx, if foul_play { t_stats } else { a_stats }, foul_play, atk_stat, atk_boost);
-        let defense = StatNumber::new(ctx, t_stats, true, def_stat, def_boost);
+        // (both states' numbers are the same when their stages are)
+        let (attack, defense) = match numbers {
+            Some((a, d, boosts)) if boosts == (atk_boost, def_boost) => (a, d),
+            _ => (StatNumber::new(ctx, if foul_play { t_stats } else { a_stats }, foul_play, atk_stat, atk_boost),
+                StatNumber::new(ctx, t_stats, true, def_stat, def_boost)),
+        };
+        numbers = Some((attack, defense, (atk_boost, def_boost)));
+        // (a formula has no use for the values, and an event that could be an error has no formula)
+        let value = |event: &Event, ev: Ev, number: &StatNumber| if formulas_only { Ok(0) } else { event.apply(ctx, ev, number.value) };
         let (atk_event, def_event, atk_value) = match &stat_events {
-            Some((a, d)) => (a, d, a.apply(ctx, atk_ev, attack.value)?),
+            Some((a, d)) => (a, d, value(a, atk_ev, &attack)?),
             None => {
                 let a = Event::new(ctx, atk_ev)?;
-                let value = a.apply(ctx, atk_ev, attack.value)?;
+                if formulas_only && a.factor().is_none() {
+                    return values(ctx, acc, spread, false);
+                }
+                let v = value(&a, atk_ev, &attack)?;
                 let (a, d) = stat_events.insert((a, Event::new(ctx, def_ev)?));
-                (&*a, &*d, value)
+                (&*a, &*d, v)
             }
         };
-        let def_value = def_event.apply(ctx, def_ev, defense.value)?;
+        let def_value = value(def_event, def_ev, &defense)?;
         let steps = match first {
             Some(plain) => Steps { crit: ctx.crit, ..plain },
             None => Steps::new(ctx, base_power, spread),
@@ -1176,13 +1187,15 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
             damage_event = Some(Event::new(ctx, Ev::ModifyDamage)?);
         }
         let damage_event = damage_event.as_ref().expect("the first state made it");
-        let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
         formulas[state] = Formula::new(steps, attack, defense, [atk_event, def_event, damage_event]);
-        lists[state] = if formulas_only && formulas[state].is_some() {
-            Rolls::NONE
-        } else {
-            steps.all_rolls(steps.before_roll(atk_value, def_value), |d| damage_event.apply(ctx, Ev::ModifyDamage, d))?
-        };
+        if formulas_only {
+            if formulas[state].is_none() {
+                return values(ctx, acc, spread, false);
+            }
+            continue;
+        }
+        let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
+        lists[state] = steps.all_rolls(steps.before_roll(atk_value, def_value), |d| damage_event.apply(ctx, Ev::ModifyDamage, d))?;
         if let Some(t0) = t0 {
             cost::add_rolls(t0.elapsed().as_nanos() as u64);
         }
@@ -1194,9 +1207,6 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
         _ => None,
     };
     if formulas_only {
-        if formulas.is_none() {
-            return values(ctx, acc, spread, false);
-        }
         return Ok(DamageOut { type_mod: Some(type_mod as i32), dealt_plan: Some(plan), formulas, ..answer(Kind::Damage, Some(acc)) });
     }
     let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
