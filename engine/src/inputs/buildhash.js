@@ -1,5 +1,5 @@
 'use strict';
-// The build hash of the inputs builder's add-on, as inputs/node/build.rs works it out and embeds it (its comment says what
+// The build hash of the inputs builder's add-on, as inputs/node/build.rs embeds it (inputs/node/hash.rs says what
 // is hashed).   buildHash() -> 64 hex characters
 
 const crypto = require('node:crypto');
@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const TOPS = ['calc', 'encoder', 'inputs'];
-const SKIP = new Set(['target', 'tests', 'fixtures', '.cargo']);
+const SKIP = new Set(['target', 'tests', 'fixtures', '.cargo', 'check', 'tools']);
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 function buildHash() {

@@ -1,0 +1,133 @@
+# V3's games
+
+`battles/` plays the games MD V3 learns from, all in Rust: the battle engine (`sim/`), both players' reading of the battle and the
+model's input rows (`inputs/`), and the damage calculator (`calc/`). One call plays many games on and hands back every decision the model
+has to make, with its input rows, in one piece of memory.
+
+A development run can train on it ([below](#in-a-training-run)); a real run can't yet. MD V2 and the Showdown bot keep their Node workers.
+
+## Using it
+
+```
+python -m vespasian.rsbattles.build
+```
+
+```python
+from vespasian.rsbattles.pool import Pool
+
+pool = Pool(threads=4)
+batch = pool.step((), games)                # start games: {id, seed, teams, closed, ...}
+while len(batch):
+    answers = [...]                         # (game, q, choice) for any of the decisions that wait
+    batch = pool.step(answers, new_games)   # batch.rows, batch.block(i), batch.places(i), batch.ends
+```
+
+`vespasian/rsbattles/pool.py` says what each field is. `Server`, in the same file, puts a pool behind the match mode of
+`BridgeServer`; its policy answers a whole batch at once.
+
+- Python's lock is free during a step, so the model can run on one batch while the next is made.
+- A decision with one choice only is made inside.
+- A refused choice comes back as a new decision of the same round.
+- A game past turn 150 is a draw, as today.
+- The number of threads changes nothing in what comes back.
+- A game that fails (the engine stops loudly when it has no rule for something) ends with reason `crash` and its error. The others play on.
+
+Every player here is the model's. Games against the two simple bots, look-ahead, and the bot on Showdown stay on the Node workers.
+
+## In a training run
+
+`"speed": {"rust_game_threads": 2}` in `models/<name>.json` has the training games played here by two threads, in the trainer's own
+process. Left out, the Node workers play them and nothing changes. It needs believed closed sheets and has no look-ahead. A real run
+refuses it for now.
+
+Self-test games between two models with these inputs are played here too, by four threads, because training is paused then
+(`play_games(rust_threads=)`). They are the same games: 400 of 400 between V2's I10 and I8, open and closed, logs included. Games
+against the bots, or against a model with other inputs such as V1, stay on the Node workers.
+
+Three jobs run side by side:
+
+| Job | Where |
+| --- | --- |
+| Play half of the games on, and write the learner's records of those that end | the pool's threads |
+| Choose the moves of the other half (`vespasian/rsbattles/actor.py`) | the trainer's main thread, or the GPU |
+| Learn | the learner's process, on the GPU |
+
+When both halves are done they swap. A game keeps its own decisions, answers, and win estimates, so Python copies nothing per decision: at a
+game's end Rust writes its record (`battles/core/src/record.rs`), and Python only puts it into the ring. Seconds per 1,000 games on one
+cloud core, for what that thread does besides the model: 0.12, where the same work in Python took about 2.5 (games of 25 decisions, a
+stand-in for the model). The learner reads the records in 0.25 instead of 0.56.
+
+**Seeing who waits.** Every learner update adds a line to `trainer/waits.jsonl`: how long each job worked, and how long it waited for
+the others. `python -m vespasian.league.waits RUN_DIR` gives the run's seconds per 1,000 games. A development run started with
+`vespasian.ops.run` plays and learns in turn, so its times are not those of a real run.
+
+**How it is checked** (`tests/v2/test_rust_games.py`):
+
+- The learner reads the same samples whichever side plays the same games: 0 of the test's 60 games differ.
+- 3,000 games against the Node path: 32 of 76,711 decisions differ, in 15 games, all with open sheets and of the two kinds in
+  [inputs.md](inputs.md). The Node path also gave up one game that is played to its end here.
+- The records against today's way of making them (`fastend.py`, `pack5`) on the same answers: 20,100 games, 331,539 decisions learned
+  from, 0 different.
+- The draw of a move follows `sampling.py`'s chances, on the 20 distributions of check 2.8. The random numbers are others.
+
+## Hidden information
+
+A player is given its own request and its own battle lines (the engine's `Renderer` for that side), nothing else. The opponent's
+natures are cut out of an open team sheet, and a closed game's player never reads the sheet. `tests/battles/test_battles.py` changes what
+a player can't see and checks that its rows stay the same to the end of the game, and that nothing in `battles/core` asks the engine for
+the battle's full state.
+
+## How it is checked
+
+The marks were written before the code: `tests/battles/thresholds.json`.
+
+`python -m vespasian.rsbattles.identity --games 20000 --seed 1 --jobs 4` plays whole games on today's path (Showdown, the bot's reader, the
+calculator, the encoder), then the same games here. It compares every decision, every input row, every choice with forced ones and
+refusals, the result, and the replay record. Where today's encoder refuses to write rows ([inputs.md](inputs.md), Court Change), there are
+none to compare.
+
+Results (30 December 2026, `--games 5000` with four seeds each time):
+
+| Run | Games | Decisions | Different |
+| --- | --- | --- | --- |
+| First, seeds 1 to 4 | 20,000 | 797,010 | the rows of 19 decisions, all in one game |
+| After the fix, seeds 11 to 14 | 20,000 | 795,255 | 0 |
+
+The one game was a fault of the engine, now fixed: Symbiosis handed Leftovers over at the end of a turn, and the engine left out the last heal
+of the old holder. That game is in `sim/check/played.tsv.xz`. In the second run, 1,611 choices were refused, 193 games ended at the turn cap,
+4,968 were evaluation games, and 427 decisions had no rows from today's encoder. In the first run, today's reader (`protocol_state.js`) crashed in
+3 games in which a Future Sight landed after two Pokémon had been shown under one name. The comparison plays another
+game instead.
+
+## Speed
+
+`python -m vespasian.rsbattles.bench [--threads N]`: games between MD V2's teams, half open and half closed, moves drawn at random, no
+model. Counted are decisions the model would be asked. Median (and range) of 5 runs each on a shared cloud machine with 4 cores, 30 December
+2026. 1,000 games are 18,900 decisions, V2's count:
+
+| Threads | Microseconds for a decision, per thread | Seconds for 1,000 games | Before the speed work |
+| --- | --- | --- | --- |
+| 1 | 392 (380 to 572) | 7.4 | 14.5 |
+| 2 | 416 (412 to 421) | 3.9 | not measured |
+| 4 | 445 (444 to 469) | 2.1 | 4.7 |
+
+The mark, 700 on one core, is met. Old and new taking turns on one core, 8 times: 712 and 364. Not measured on the Mac.
+
+What the speed work changed, with the seconds each saves for 1,000 games on one core (the 7.1 saved, split by instructions counted):
+
+| Change | Saves |
+| --- | --- |
+| Small blocks of memory are kept by the thread that frees them (`battles/c/src/memory.rs`) | 1.8 |
+| Knockout odds once for each different stat; a move powered by HP once for each power | 1.7 |
+| The guaranteed range answers for every bucket's knockout when it can (`hidden.rs` `one_ko`) | 1.5 |
+| One context for each hit, nothing copied; fixed tables and what an input gives looked up once | 1.1 |
+| A usage row's spreads as stats once for each process (`hidden.rs` `RowStats`) | 0.5 |
+| Rows written array by array; names by id; team sheets shared | 0.4 |
+
+The rows are the same bytes as before it: 536,139 decisions of 16,000 games, by the hash of all rows. The whole-game comparison above ran again
+on the final code with seeds 910 to 940: 20,000 games, 789,773 decisions, 0 different.
+
+Tried and dropped: keeping hits from one decision to the next (about 1 in 100 comes back unchanged). mimalloc crashes in a library
+that Python loads.
+
+A game stays with one thread, and about 128 games for each thread are enough: more of them only cost cache.

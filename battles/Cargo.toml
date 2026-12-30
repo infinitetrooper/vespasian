@@ -1,0 +1,11 @@
+# V3's games: whole battles on the engine in sim/, with both players' model inputs made by inputs/ (docs/battles.md).
+# Built through   python -m vespasian.rsbattles.build
+[workspace]
+members = ["core", "c"]
+resolver = "3"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "fat"
+codegen-units = 1

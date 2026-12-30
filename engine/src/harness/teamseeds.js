@@ -15,8 +15,13 @@
 //     files; without it the shares are pack.js's and the odds are buckets.json.gz beside the pack.
 //     --added: a JSON list of folders with teams that were added to the run (vespasian/league/teampool.py).
 //
+//   node engine/src/harness/teamseeds.js --serve [--pool ... | --source ... [--settings FILE]]
+//     stays: each line {seeds: [...], added: [folders]} on stdin is answered with the JSON line that --seeds and --added
+//     would give; it ends with stdin. The trainer's teams come this way (vespasian/league/play.py, TeamMaker).
+//
 // Each distinct seed is built once; the order of the seeds does not matter (each team is a pure function of its seed).
 
+const readline = require('node:readline');
 const {Teams} = require('pokemon-showdown');
 const {FORMAT_ID, SHOWDOWN_COMMIT} = require('../config');
 const {main} = require('./cli');
@@ -43,32 +48,53 @@ function fromPack(args) {
 	if (args.pool !== undefined) throw new Error('--source and --pool cannot be used together');
 	if (args.source === true || args.settings === true) throw new Error('--source and --settings each need a value');
 	const source = packs.sourceFrom(args.source, args.settings);
-	packs.addTeams(source, args.added === undefined ? [] : JSON.parse(args.added));
-	const out = {teams: {}, sources: {}, meta: {}, pool: args.source, source: source.info,
-		draws: {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}}};
-	for (const seed of seedsOf(args.seeds)) {
-		const t = teamgen.teamFromSeed(seed, {source});
-		out.teams[String(seed)] = Teams.pack(t.team);
-		out.sources[String(seed)] = t.source;
-		out.meta[String(seed)] = packs.metaOf(t);
-		for (const k of ['teams', 'spreadRedraws', 'teamRedraws']) out.draws[k] += t.draws[k];
-		for (const [k, n] of Object.entries(t.draws.reasons)) out.draws.reasons[k] = (out.draws.reasons[k] || 0) + n;
-	}
-	return out;
+	return (seeds, added) => {
+		packs.addTeams(source, added);
+		const out = {teams: {}, sources: {}, meta: {}, pool: args.source, source: source.info,
+			draws: {teams: 0, spreadRedraws: 0, teamRedraws: 0, reasons: {}}, frozen};
+		for (const seed of seeds) {
+			const t = teamgen.teamFromSeed(seed, {source});
+			out.teams[String(seed)] = Teams.pack(t.team);
+			out.sources[String(seed)] = t.source;
+			out.meta[String(seed)] = packs.metaOf(t);
+			for (const k of ['teams', 'spreadRedraws', 'teamRedraws']) out.draws[k] += t.draws[k];
+			for (const [k, n] of Object.entries(t.draws.reasons)) out.draws.reasons[k] = (out.draws.reasons[k] || 0) + n;
+		}
+		return out;
+	};
+}
+
+function fromPool(args) {
+	if (args.settings !== undefined || args.added !== undefined) throw new Error('--settings and --added only say how to draw from a --source');
+	const pool = poolList(args.pool);
+	return seeds => {
+		const teams = {};
+		const sources = {};
+		for (const seed of seeds) {
+			const t = teamgen.teamFromSeed(seed, {pool});
+			teams[String(seed)] = Teams.pack(t.team);
+			sources[String(seed)] = t.source;
+		}
+		return {teams, sources, pool: pool || 'full', frozen};
+	};
 }
 
 const frozen = {format_id: FORMAT_ID, showdown_commit: SHOWDOWN_COMMIT};
+const maker = args => (args.source !== undefined ? fromPack : fromPool)(args);
 
-main(args => {
-	if (args.source !== undefined) return {...fromPack(args), frozen};
-	if (args.settings !== undefined || args.added !== undefined) throw new Error('--settings and --added only say how to draw from a --source');
-	const pool = poolList(args.pool);
-	const teams = {};
-	const sources = {};
-	for (const seed of seedsOf(args.seeds)) {
-		const t = teamgen.teamFromSeed(seed, {pool});
-		teams[String(seed)] = Teams.pack(t.team);
-		sources[String(seed)] = t.source;
+/** Answers each line of stdin until it ends. */
+async function serve(args) {
+	if (args.seeds !== undefined || args.added !== undefined) throw new Error('--serve is asked for --seeds and --added line by line');
+	const make = maker(args);
+	try {
+		for await (const line of readline.createInterface({input: process.stdin})) {
+			const {seeds, added = []} = JSON.parse(line);
+			process.stdout.write(`${JSON.stringify(make(seedsOf(seeds.join()), added))}\n`);
+		}
+	} finally {
+		process.stdin.destroy();             // after a failure too: an open stdin would keep the process, and whoever asked waiting
 	}
-	return {teams, sources, pool: pool || 'full', frozen};
-});
+	return {served: true};
+}
+
+main(args => (args.serve ? serve(args) : maker(args)(seedsOf(args.seeds), args.added === undefined ? [] : JSON.parse(args.added))));

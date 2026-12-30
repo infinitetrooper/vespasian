@@ -1,0 +1,321 @@
+//! One battle and its two players: engine/src/game.js, and what engine/src/worker.js does with it in match mode. A decision with one
+//! legal choice is answered here; every other one waits for the model.
+
+use pikapro::request::RequestKind;
+use pikapro::{Battle, BattleOptions, Format, Progress, SideId};
+use pikapro_protocol::{pack_team, parse_seed, unpack_team, BattleInfo, Perspective, Players, Renderer};
+use serde_json::{json, Value};
+use crate::record::{self, Kept, Numbers, Played};
+use std::sync::Arc;
+use vespasian_encoder::names::hides_names;
+use vespasian_inputs::{request::Request, Player, Shared};
+
+const FORMAT_ID: &str = "gen9championsvgc2026regmd";
+/// A game still running after this many turns is a draw.
+const TURN_CAP: u16 = 150;
+/// A game with more choices than this is stuck.
+const MAX_CHOICES: usize = 20_000;
+const SIDES: [SideId; 2] = [SideId::P1, SideId::P2];
+const NAMES: [&str; 2] = ["p1", "p2"];
+
+#[derive(Clone, Debug)]
+pub struct Spec {
+    /// told apart by this; the caller's own number
+    pub id: u64,
+    pub seed: u32,
+    /// packed
+    pub teams: [String; 2],
+    /// the opponent's sheet is hidden, and what it hides is guessed
+    pub closed: bool,
+    /// a training game hides names in a quarter of the games
+    pub training: bool,
+    /// the order of the teams and of their moves is drawn from the seed
+    pub shuffle: bool,
+    /// its replay record comes with its end
+    pub record: bool,
+    /// whose choices are learned from: the game then keeps what a record needs, and its end comes with one for each of these sides
+    /// (record.rs), and without the trace unless `record`
+    pub learn: [bool; 2],
+    /// the smoothing of those records' advantages
+    pub lam: f64,
+}
+
+/// A decision that waits for the model.
+#[derive(Debug)]
+pub struct Ask {
+    pub side: usize,
+    /// 0 a turn, 1 a forced switch, 2 team preview
+    pub kind: u8,
+    /// counts what is asked of either player at the same moment as one
+    pub round: u32,
+    /// the number of this decision in its game, from 1
+    pub q: u32,
+    /// how many choices it has
+    pub n: u32,
+    /// which Pokémon has which of the 12 places
+    pub places: Vec<String>,
+    /// how long its block is
+    pub len: usize,
+}
+
+/// One choice that was sent to the battle.
+struct Step {
+    side: usize,
+    round: u32,
+    choice: String,
+    outcome: &'static str,
+    /// the decision and the answer, unless there was one choice only
+    answered: Option<(u32, usize)>,
+}
+
+/// How a game ended.
+#[derive(Debug)]
+pub struct End {
+    /// engine/src/worker.js's end frame; a finished game that is learned from has `records`, [side, steps, bytes] for each of `records`,
+    /// `tainted` when the model failed at one of its choices (it then has none), and `unwritable`, the reason, when one can't be made
+    pub frame: Value,
+    pub records: Vec<u8>,
+}
+
+pub struct Game {
+    pub id: u64,
+    pub hidden: bool,
+    seed: u32,
+    record: bool,
+    learn: [bool; 2],
+    lam: f64,
+    /// every decision so far, number q at q - 1, when the game is learned from
+    kept: Vec<Kept>,
+    teams: [String; 2],
+    battle: Battle,
+    shown: [Renderer; 2],
+    choices: Players,
+    players: [Player; 2],
+    /// the player owes a choice
+    owes: [bool; 2],
+    /// the decision it waits for the model with
+    waits: [Option<u32>; 2],
+    /// what the battle has turned down of the choice it owes
+    refused: [Vec<String>; 2],
+    round: u32,
+    q: u32,
+    steps: Vec<Step>,
+    /// choices made here since the pool last asked
+    pub forced: u32,
+    pub asks: Vec<Ask>,
+    /// the blocks of `asks`, one after another
+    pub blocks: Vec<u8>,
+}
+
+/// The end of a game, or None while it waits for the model.
+pub type Outcome = Result<Option<End>, String>;
+
+impl Game {
+    pub fn new(shared: &Arc<Shared>, spec: Spec) -> Result<Game, String> {
+        let mut teams = if spec.shuffle { crate::shuffle::teams(&spec.teams, spec.seed) } else { spec.teams };
+        let format = Format::champions_vgc();
+        let read = |i: usize| unpack_team(&teams[i], &format).map_err(|e| format!("the team of {}: {e}", NAMES[i]));
+        let sheets = [read(0)?, read(1)?];
+        if spec.shuffle {
+            teams = [0, 1].map(|i| pack_team(&sheets[i], &format)); // (as Showdown packs what it has unpacked)
+        }
+        let seed = parse_seed(&seed_text(spec.seed)).ok_or("a seed that can't be read")?;
+        let battle = Battle::new(format.clone(), sheets.clone().map(|s| s.team), BattleOptions::new(seed)).map_err(|e| e.to_string())?;
+        let mut info = BattleInfo::for_format(&format);
+        for (player, name) in info.players.iter_mut().zip(["P1", "P2"]) {
+            player.name = name.into();
+        }
+        let both = [&sheets[0], &sheets[1]];
+        let shown = SIDES.map(|side| Renderer::new(&format, Perspective::Player(side)).with_info(info.clone()).with_sheets(both, &format)
+            .with_open_sheets(both, &battle));
+        let hidden = hides_names(u64::from(spec.seed), if spec.training { "training" } else { "evaluation" })?;
+        let player = |i: usize| Player::new(shared.clone(), i, &teams[i], spec.closed, hidden);
+        let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam,
+            kept: Vec::new(), players: [player(0)?, player(1)?], teams, shown,
+            choices: Players::new(sheets.each_ref().map(|s| s.nicknames(&format))), battle, owes: [false; 2], waits: [None; 2],
+            refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new() };
+        for i in 0..2 {
+            for line in game.shown[i].header() {
+                game.players[i].line(&line)?;
+            }
+        }
+        game.moved_on()?;
+        Ok(game)
+    }
+
+    /// The battle has gone on: both players read what they are shown of it, and new choices are owed.
+    fn moved_on(&mut self) -> Result<(), String> {
+        let events: Vec<_> = self.battle.drain_events().collect();
+        for (i, side) in SIDES.into_iter().enumerate() {
+            let sheet = format!("|showteam|{}|", NAMES[1 - i]);
+            for line in self.shown[i].log(&events) {
+                match line.strip_prefix(&sheet) {
+                    Some(team) => self.players[i].line(&(sheet.clone() + &without_natures(team)))?,
+                    None => self.players[i].line(&line)?,
+                }
+            }
+            self.owes[i] = !self.battle.is_over() && self.battle.request_data(side).kind != RequestKind::Wait;
+        }
+        self.round += 1;
+        Ok(())
+    }
+
+    /// Plays on until both players wait for the model, or the game ends.
+    pub fn play(&mut self) -> Outcome {
+        'on: loop {
+            if self.battle.is_over() {
+                let result = self.battle.result().ok_or("a battle that is over without a result")?;
+                let reason = if result.winner.is_some() { "win" } else { "tie" };
+                return Ok(Some(self.finish(reason, result.winner.map(SideId::index), self.battle.turn())));
+            }
+            if self.battle.turn() > TURN_CAP {
+                return Ok(Some(self.finish("turncap", None, TURN_CAP)));
+            }
+            if self.steps.len() > MAX_CHOICES {
+                return Ok(Some(End { frame: self.end("hang", None, self.battle.turn()), records: Vec::new() }));
+            }
+            if self.owes == [false; 2] {
+                return Err("nobody owes a choice".into());
+            }
+            for i in 0..2 {
+                if self.owes[i] && self.waits[i].is_none() && !self.ask(i)? {
+                    self.choose(i, 0, None)?;
+                    self.forced += 1;
+                    continue 'on; // the battle may have moved on
+                }
+            }
+            return Ok(None);
+        }
+    }
+
+    /// Asks a player for the choice it owes; false when there is only one.
+    fn ask(&mut self, i: usize) -> Result<bool, String> {
+        let mut text = String::with_capacity(2048);
+        self.shown[i].write_request(&self.choices.request(&self.battle, SIDES[i]), &mut text);
+        let refused: Vec<&str> = self.refused[i].iter().map(String::as_str).collect();
+        let request = Request::parse(&text)?;
+        let kind = if request.team_preview { 2 } else { u8::from(request.force_switch.is_some()) };
+        let n = self.players[i].ask(request, &refused)?.len();
+        if n < 2 {
+            return if n == 1 { Ok(false) } else { Err(format!("{} has no legal choice", NAMES[i])) };
+        }
+        let from = self.blocks.len();
+        let places = self.players[i].rows(&mut self.blocks)?;
+        self.q += 1;
+        self.waits[i] = Some(self.q);
+        if self.learn != [false; 2] {
+            self.kept.push(Kept { side: i, round: self.round, n: n as u32, places: places.clone(), block: self.blocks[from..].to_vec(), numbers: None });
+        }
+        self.asks.push(Ask { side: i, kind, round: self.round, q: self.q, n: n as u32, places, len: self.blocks.len() - from });
+        Ok(true)
+    }
+
+    /// Whose decision `q` is, if choice number `a` can be the answer to it.
+    pub fn check(&self, q: u32, a: usize) -> Result<usize, String> {
+        let i = (0..2).find(|i| self.waits[*i] == Some(q)).ok_or_else(|| format!("decision {q} waits for no answer"))?;
+        let n = self.players[i].choices().len();
+        if a < n { Ok(i) } else { Err(format!("answer {a} to a decision with {n} choices")) }
+    }
+
+    /// The model's answer to decision `q`: its choice number `a`, with its numbers when the game is learned from.
+    pub fn answer(&mut self, q: u32, a: usize, numbers: Option<Numbers>) -> Result<(), String> {
+        let i = self.check(q, a)?;
+        if let Some(kept) = self.kept.get_mut(q as usize - 1) {
+            kept.numbers = numbers;
+        }
+        self.waits[i] = None;
+        self.choose(i, a, Some((q, a)))
+    }
+
+    fn choose(&mut self, i: usize, a: usize, answered: Option<(u32, usize)>) -> Result<(), String> {
+        let choice = self.players[i].choices().choice(a);
+        self.players[i].chose(a);
+        let mut step = Step { side: i, round: self.round, choice, outcome: "accepted", answered };
+        match self.choices.choose(&mut self.battle, SIDES[i], &step.choice) {
+            Ok(progress) => {
+                self.steps.push(step);
+                self.owes[i] = false;
+                self.refused[i].clear();
+                if progress == Progress::Resolved {
+                    self.moved_on()?;
+                }
+            }
+            Err(why) => {
+                step.outcome = if why.unavailable { "unavailable" } else { "invalid" };
+                self.refused[i].push(step.choice.clone());
+                self.steps.push(step);
+            }
+        }
+        Ok(())
+    }
+
+    /// The end of a game with a result.
+    fn finish(&self, reason: &str, winner: Option<usize>, turns: u16) -> End {
+        let (mut frame, mut records) = (self.end(reason, winner, turns), Vec::new());
+        if self.learn != [false; 2] {
+            let mut list = Vec::new();
+            if self.kept.iter().any(|k| k.numbers.is_some_and(|x| !x.finite())) {
+                frame["tainted"] = json!(true);
+            } else {
+                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted")
+                    .filter_map(|s| s.answered.map(|(q, choice)| Played { kept: q as usize - 1, choice })).collect();
+                for i in (0..2).filter(|i| self.learn[*i]) {
+                    let (from, reward) = (records.len(), winner.map_or(0.5, |w| f64::from(u8::from(w == i))));
+                    match record::write(&self.kept, &played, i, reward, self.lam, &mut records) {
+                        Ok(0) => {}
+                        Ok(steps) => list.push(json!([NAMES[i], steps, records.len() - from])),
+                        Err(why) => frame["unwritable"] = json!(why),
+                    }
+                }
+            }
+            frame["records"] = json!(list);
+        }
+        End { frame, records }
+    }
+
+    /// Every choice that was sent to the battle.
+    fn trace(&self) -> Vec<Value> {
+        self.steps.iter().map(|s| {
+            let mut e = json!({"s": NAMES[s.side], "rq": s.round, "choice": s.choice, "outcome": s.outcome, "forced": s.answered.is_none(),
+                "q": s.answered.map(|a| a.0)});
+            if let Some((_, a)) = s.answered {
+                e["a"] = json!(a);
+            }
+            e
+        }).collect()
+    }
+
+    /// What worker.js says of an ended game. A game without a result has reason 'crash' or 'hang'.
+    pub fn end(&self, reason: &str, winner: Option<usize>, turns: u16) -> Value {
+        let result = matches!(reason, "win" | "tie" | "turncap")
+            .then(|| json!({"winner": winner.map(|w| NAMES[w]), "draw": winner.is_none(), "turns": turns}));
+        let id = self.id.to_string();
+        let mut end = json!({"t": "end", "g": id, "reason": reason, "result": result, "decisions": self.steps.len()});
+        if self.record || self.learn == [false; 2] {
+            end["trace"] = json!(self.trace());
+        }
+        if self.record {
+            let choices: Vec<Value> = self.steps.iter().map(|s| json!({"side": NAMES[s.side], "choice": s.choice, "outcome": s.outcome})).collect();
+            let score = |i: usize| winner.map_or(0.5, |w| f64::from(u8::from(w == i)));
+            let result = result.map(|_| json!({"winner": winner.map(|w| NAMES[w]), "draw": winner.is_none(), "reason": reason,
+                "score": {"p1": score(0), "p2": score(1)}, "turns": turns}));
+            end["record"] = json!({"gameId": id, "formatid": FORMAT_ID, "seed": seed_text(self.seed), "turnCap": TURN_CAP,
+                "teams": {"p1": self.teams[0], "p2": self.teams[1]}, "choices": choices, "result": result});
+        }
+        end
+    }
+}
+
+/// A game's seed as Showdown takes it.
+fn seed_text(seed: u32) -> String {
+    format!("sodium,{seed:032x}")
+}
+
+/// The place of the nature in a packed set.
+const NATURE: usize = 5;
+
+/// An open sheet as the opponent is shown it.
+fn without_natures(team: &str) -> String {
+    team.split(']').map(|set| set.split('|').enumerate().map(|(i, x)| if i == NATURE { "" } else { x }).collect::<Vec<_>>().join("|"))
+        .collect::<Vec<_>>().join("]")
+}

@@ -177,7 +177,7 @@ impl Tracker {
         Some(if *by == "[from] Shed Tail" {
             ([0; 7], old.volatiles.iter().copied().filter(|v| *v == k.substitute).collect())
         } else {
-            (old.boosts, old.volatiles.iter().copied().filter(|v| ids.dex.passes(*v)).collect())
+            (old.boosts, old.volatiles.iter().copied().filter(|v| ids.dex.condition(*v).is_some_and(|c| c.passes)).collect())
         })
     }
 
@@ -408,7 +408,7 @@ impl Tracker {
                 let m = &mut self.pool[i];
                 m.species = species;
                 m.types = None; // the new form's
-                m.ability = ids.dex.species(species).map(|s| s.ability); // the new form's, until one is shown
+                m.ability = ids.dex.species(species).map(|s| s.ability()); // the new form's, until one is shown
                 // a Mega Evolution that fainted has its first form again, with the ability of its set
                 if let Some(set) = m.sheet.map(|k| &self.sides[side].sheet[k]).filter(|s| s.species == species && known) {
                     m.ability = Some(set.ability);

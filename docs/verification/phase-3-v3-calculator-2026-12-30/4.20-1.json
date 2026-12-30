@@ -1,0 +1,89 @@
+{
+ "check": "4.20",
+ "attempt_status": "pass",
+ "row": {
+  "title": "Narrowing holds on the real generator",
+  "status": "pass",
+  "not_built": null,
+  "measured": {
+   "games": 2000,
+   "observations": 98708,
+   "truthRuledOut": 0,
+   "errors": 0,
+   "unusualNotContained": 0,
+   "unusualChecked": 5580,
+   "phase3_passed_all_shards": true,
+   "phase3_tallies": {
+    "rangeChanged": 0,
+    "refMismatch": null
+   },
+   "ref_check": false,
+   "build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
+   "builds": [
+    "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47"
+   ],
+   "processes": 4,
+   "hit_skipped": {},
+   "illusion_hits": {
+    "observations": 196,
+    "leftOut": 196,
+    "shownTruthRuledOut": 0,
+    "identified": 9
+   },
+   "teams": {
+    "byPart": {
+     "random": 2795,
+     "archetype": 1205
+    }
+   },
+   "shards": 20,
+   "note": "reference cross-check off (3.11 proved it formally; the verdict does not read it): refMismatch not measured, phase3_passed_all_shards covers the rest of Phase 3's tallies only"
+  },
+  "threshold": {
+   "min_games": 2000,
+   "never_ruled_out_fraction": 1.0
+  },
+  "counts": {
+   "games": 2000
+  },
+  "seeds": {
+   "run_seed": 7725371903093874808,
+   "narrow": 2979675702
+  },
+  "run_seed": 7725371903093874808,
+  "formal": true,
+  "env": {
+   "check": {
+    "snapshots": 18,
+    "all_on_ac": false,
+    "on_battery": true,
+    "thermal_states": {
+     "unknown": 18
+    },
+    "first": {
+     "at": "2026-12-30T18:14:44.603+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "last": {
+     "at": "2026-12-30T18:23:03.024+00:00",
+     "thermal_state": "unknown",
+     "ac": false,
+     "low_power_mode": null
+    },
+    "log": "/home/user/recheck/runs/phase-4/env/4.20.jsonl"
+   }
+  },
+  "started": "2026-12-30T18:14:44+00:00",
+  "finished": "2026-12-30T18:23:03+00:00",
+  "seconds": 498.42,
+  "build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47"
+ },
+ "git": {
+  "head": "df4f38e959fa8a9bba3f803f857c574f12217756",
+  "branch": "claude/v3-calculator-recheck-1798652224",
+  "dirty": true,
+  "status_lines": 1
+ }
+}
