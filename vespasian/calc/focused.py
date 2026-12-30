@@ -17,6 +17,10 @@ A third entry, SHOWDOWN_BASIS (2026-12-26): the build stays, Showdown moves from
 run again on the new Showdown, and showdown-games plays the same games on both commits. Its old side is a whole checkout with
 the old Showdown installed.
 
+A fourth entry, V3_BASIS (2026-12-30): V3's calculator, which shares work between guesses, in place of the build SPEED_BASIS
+approved. The same thirteen checks as SPEED_BASIS. The user has not said yes: its reviewed_commit is None, so nothing can be
+written from it.
+
 DIRECTORY/attempts.json, the ledger: one entry per run of a check, written BEFORE the run starts and finished after it:
     {check, n, build_hash, seed, started, finished, status: "started" | "finished" | "error", error, evidence: "<id>-<n>.json",
      classifications: [{class, reason, reviewer, test_fault, at}]}
@@ -47,6 +51,7 @@ FORMAT = "vespasian-focused-recheck/2"
 BASIS = "focused re-check, user decision 2026-12-22"
 SPEED_BASIS = "speed re-check, user decision 2026-12-24"
 SHOWDOWN_BASIS = "the same build on another Showdown commit, user decision 2026-12-26"
+V3_BASIS = "V3's calculator, waiting for the user's approval"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -133,6 +138,18 @@ APPROVED[SHOWDOWN_BASIS] = {
     "reviewed_files": (*APPROVED[SPEED_BASIS]["reviewed_files"], "engine/src/harness/showdown_same.js", "engine/src/harness/legal_teams.js",
                        "engine/tools/showdown_rules.js", "data/showdown-rules.json", "pnpm-lock.yaml"),
     "notes": (*NOTES, "The calculator is the same build before and after. What is checked is that the new Showdown still gives its answers."),
+}
+
+APPROVED[V3_BASIS] = {
+    "from_build": APPROVED[SPEED_BASIS]["to_build"],
+    "to_build": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
+    # main as it was with the build it replaces (exported by git for oldnew-games)
+    "old_commit": "607b31fb31b188200f1a07c957731a3512100f14",
+    "reviewed_commit": None,
+    "checks": {**APPROVED[SPEED_BASIS]["checks"], "calc-fast-tests": APPROVED[SHOWDOWN_BASIS]["checks"]["calc-fast-tests"]},
+    "left_out": APPROVED[SHOWDOWN_BASIS]["left_out"],
+    "reviewed_files": APPROVED[SPEED_BASIS]["reviewed_files"],
+    "notes": (*NOTES, APPROVED[SPEED_BASIS]["notes"][-2]),
 }
 
 
@@ -403,6 +420,8 @@ JUDGES[SHOWDOWN_BASIS] = {"showdown-games": _same(False), "showdown-control": _s
                           "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[SHOWDOWN_BASIS]["left_out"])}
 JUDGES[SPEED_BASIS] = {**{c: _oldnew(SPEED_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")},
                        **JUDGES[BASIS]}
+JUDGES[V3_BASIS] = {**{c: _oldnew(V3_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")}, **JUDGES[BASIS],
+                    "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[V3_BASIS]["left_out"])}
 
 
 def judge(basis: str, check: str, evidence: bytes, build_hash: str, root, seed=None) -> str | None:
