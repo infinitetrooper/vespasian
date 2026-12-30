@@ -17,12 +17,14 @@
 //!     index.js pairFact)
 //!   ko_exact(kind, multi, dealt, crit_dealt, hp) -> (certain, possible)   (index.js koFlags with exact values)
 
-use crate::hidden::{self, Guesser, Hidden, Memo, Role};
+use crate::hidden::{self, Guesser, Hidden, Memo};
 use crate::input::{ids, FxBuild, Input, InputError, Mon, Side, Sym};
 use crate::whatif::{self, Placed, WhatIf};
 use crate::{damage, speed, track, Accuracy, DamageOut, Kind, Request, Rolls};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 // ---------------------------------------------------------------------------------------------------------
@@ -348,6 +350,50 @@ struct Ctx<'a> {
     extra: &'a [String],
     opts: &'a Opts,
     viewer: usize,
+    /// the usage rows of the opponent's Pokémon asked for so far
+    rows: RefCell<Vec<Rc<SheetRow<'a>>>>,
+}
+
+/// A sheet entry's usage row, as one forme of it: worked out once per call.
+struct SheetRow<'a> {
+    index: usize,
+    species: Sym,
+    name: &'a str,
+    weights: &'a [f64],
+    /// every bucket's representative as stats of the species (odds.memberStats), or why there are none
+    reps: Result<Vec<[i32; 6]>, String>,
+    /// the buckets the narrowing left, or all of them
+    remaining: Vec<usize>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(data: &'a FactData, extra: &'a [String], opts: &'a Opts, viewer: usize) -> Self {
+        Ctx { data, extra, opts, viewer, rows: RefCell::new(Vec::new()) }
+    }
+
+    /// The usage row of the opponent's sheet entry `index`, which is `m` on this input (None: it has none).
+    fn row(&self, index: usize, m: &Mon) -> Result<Option<Rc<SheetRow<'a>>>, String> {
+        if let Some(r) = self.rows.borrow().iter().find(|r| r.index == index && r.species == m.species_id) {
+            return Ok(Some(r.clone()));
+        }
+        let Some(name) = self.opts.rows.get(index).and_then(|r| r.as_deref()) else { return Ok(None) };
+        let weights = self.data.weights.get(name).ok_or_else(|| format!("no bucket weights for {name}"))?;
+        let reps = hidden::rep_stats(name, m.species_id);
+        let remaining = match self.opts.remaining.get(index).and_then(|r| r.as_ref()) {
+            Some(r) if !r.is_empty() => r.clone(),
+            _ => (0..weights.len()).collect(),
+        };
+        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, reps, remaining });
+        self.rows.borrow_mut().push(row.clone());
+        Ok(Some(row))
+    }
+}
+
+impl SheetRow<'_> {
+    /// The share of the remaining buckets, by weight, whose answer (one per remaining bucket) is true.
+    fn odds(&self, holds: impl Fn(usize) -> bool) -> Result<f64, String> {
+        probability(self.weights, &self.remaining, holds)
+    }
 }
 
 const MOLD_BREAKERS: [Sym; 3] = [ids::MOLDBREAKER, ids::TERAVOLT, ids::TURBOBLAZE];
@@ -438,34 +484,56 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
     }
     let am = slot_mon(input, a.0, a.1).ok_or("speedFact: no attacker")?;
     let tm = slot_mon(input, t.0, t.1).ok_or("speedFact: no target")?;
+    if sc.speeds.is_none() {
+        sc.speeds = Some(speed::slot_speeds(input, ctx.extra).map_err(|e| e.to_string())?);
+    }
+    let slots = sc.speeds.as_ref().unwrap();
+    let speed_of = |x: (usize, usize)| slots.iter().find(|q| (q.side, q.pos) == x).map(|q| &q.speed);
+    let not_read = || "speed: slot not read".to_string();
     if known(am) && known(tm) {
-        let s = sc.plain(input, ctx.extra)?;
-        let x = s.iter().find(|q| q.side == a.0 && q.pos == a.1);
-        let y = s.iter().find(|q| q.side == t.0 && q.pos == t.1);
-        let (x, y) = match (x, y) {
-            (Some(x), Some(y)) => (x, y),
-            _ => return Ok(Some(Faster::NotComputed("speed: slot not read".to_string()))),
-        };
-        return Ok(Some(match (&x.speed, &y.speed) {
-            (Err(c), _) | (Ok(_), Err(c)) => Faster::NotComputed(c.clone()),
-            (Ok((_, xa)), Ok((_, ya))) => Faster::Exact(xa > ya, xa < ya),
+        return Ok(Some(match (speed_of(a), speed_of(t)) {
+            (Some(Ok((_, xa))), Some(Ok((_, ya)))) => Faster::Exact(xa > ya, xa < ya),
+            (Some(Err(c)), Some(_)) | (Some(Ok(_)), Some(Err(c))) => Faster::NotComputed(c.clone()),
+            _ => Faster::NotComputed(not_read()),
         }));
     }
-    // one of them is the opponent's Pokémon with its spread hidden: the bucket odds [C11]
+    // one of them is the opponent's Pokémon with its spread hidden: the bucket odds [C11] (odds.js `speedOdds`)
     let theirs = if a.0 == ctx.viewer { t } else { a };
     let mine = if theirs == a { t } else { a };
     let hm = slot_mon(input, theirs.0, theirs.1).ok_or("speedFact: no hidden Pokémon")?;
     let k = active_k(input, theirs.0, theirs.1).ok_or("speedFact: no hidden Pokémon")?;
-    let row = match ctx.opts.rows.get(k).and_then(|r| r.as_deref()) {
-        Some(r) => r,
-        None => return Ok(Some(Faster::NotComputed(format!("no usage statistics row for {}", hm.sheet_species.text(ctx.extra))))),
+    let Some(row) = ctx.row(k, hm)? else {
+        return Ok(Some(Faster::NotComputed(format!("no usage statistics row for {}", hm.sheet_species.text(ctx.extra)))));
     };
-    let remaining = ctx.opts.remaining.get(k).and_then(|r| r.as_ref());
-    let so = speed_odds(ctx, input, mine, theirs, k, row, remaining, hm.species_id, sc)?;
-    Ok(Some(match so {
-        Err(c) => Faster::NotComputed(c),
-        Ok((f, s)) => if theirs == a { Faster::Odds(s, f) } else { Faster::Odds(f, s) },
-    }))
+    let my = match (speed_of(mine), speed_of(theirs)) {
+        (Some(Err(c)), _) => return Ok(Some(Faster::NotComputed(c.clone()))),
+        // its own stats are not in the input; any other cause holds for every guess
+        (_, Some(Err(c))) if c != damage::CAUSE_STATS_UNKNOWN => return Ok(Some(Faster::NotComputed(c.clone()))),
+        (Some(Ok((my, _))), Some(_)) => *my,
+        _ => return Ok(Some(Faster::NotComputed(not_read()))),
+    };
+    let at = match sc.guessed_speeds.iter().position(|(slot, _)| *slot == theirs) {
+        Some(at) => at,
+        None => {
+            let reps = row.reps.as_ref()?;
+            if let Some(b) = row.remaining.iter().find(|b| **b >= reps.len()) {
+                return Err(format!("row {} has no bucket {b}", row.name));
+            }
+            let speeds = row.remaining.iter().map(|&b| speed::stat_with(input, theirs.0, hm, reps[b][5] as i64, true));
+            sc.guessed_speeds.push((theirs, speeds.collect()));
+            sc.guessed_speeds.len() - 1
+        }
+    };
+    let their = match &sc.guessed_speeds[at].1 {
+        Ok(speeds) => speeds,
+        Err(c) => return Ok(Some(Faster::NotComputed(c.clone()))),
+    };
+    let mut faster = row.odds(|i| my > their[i])?;
+    let mut slower = row.odds(|i| my < their[i])?;
+    if has_pseudo(input, ids::TRICKROOM) != (theirs == a) {
+        std::mem::swap(&mut faster, &mut slower);
+    }
+    Ok(Some(Faster::Odds(faster, slower)))
 }
 
 /// odds.js `fsum` (Neumaier summation).
@@ -480,7 +548,7 @@ fn fsum(xs: impl Iterator<Item = f64>) -> f64 {
     s + c
 }
 
-/// odds.js `probability`.
+/// odds.js `probability`; `holds` gets a place in `remaining`.
 fn probability(weights: &[f64], remaining: &[usize], holds: impl Fn(usize) -> bool) -> Result<f64, String> {
     if remaining.is_empty() {
         return Err("probability: no bucket remains (reset to the prior first)".to_string());
@@ -492,173 +560,28 @@ fn probability(weights: &[f64], remaining: &[usize], holds: impl Fn(usize) -> bo
     if !(den > 0.0) {
         return Err("probability: the remaining buckets weigh 0".to_string());
     }
-    let num = fsum(remaining.iter().filter(|b| holds(**b)).map(|&b| weights[b]));
+    let num = fsum(remaining.iter().enumerate().filter(|(i, _)| holds(*i)).map(|(_, &b)| weights[b]));
     Ok(num / den)
 }
 
-fn prior(n: usize) -> Vec<usize> {
-    (0..n).collect()
-}
-
-/// What the facts of one input share inside one call: its speed answers (index.js Ctx.speeds and the speedsMany memo),
-/// and per hidden Pokémon the copy of the input its guesses are set on (an input's copy costs more than a hit).
+/// What the facts of one input share inside one call: its speed answers (index.js Ctx.speeds), and the copy of the
+/// input the hidden Pokémon's guesses are set on (an input's copy costs more than a hit).
+#[derive(Default)]
 struct InputCache {
-    plain: Option<Vec<speed::SlotSpeed>>,
-    many: Vec<((usize, usize, Vec<[i32; 6]>), Vec<Result<Vec<speed::SlotSpeed>, String>>)>,
-    guessers: Vec<Guesser>,
+    speeds: Option<Vec<speed::SlotSpeed>>,
+    /// per hidden Pokémon's slot, its Speed with each remaining bucket's representative
+    guessed_speeds: Vec<((usize, usize), Result<Vec<i64>, String>)>,
+    guesser: Option<Guesser>,
     /// speed_fact's answers: every move of a pair has the same one
     faster: Vec<(((usize, usize), (usize, usize)), Option<Faster>)>,
 }
 
 impl InputCache {
-    fn new() -> Self {
-        InputCache { plain: None, many: Vec::new(), guessers: Vec::new(), faster: Vec::new() }
-    }
-
-    fn plain(&mut self, input: &Input, extra: &[String]) -> Result<&Vec<speed::SlotSpeed>, String> {
-        if self.plain.is_none() {
-            self.plain = Some(speed::slot_speeds(input, extra).map_err(|e| e.to_string())?);
-        }
-        Ok(self.plain.as_ref().unwrap())
-    }
-
     fn guesser(&mut self, input: &Input, h: Hidden) -> &mut Guesser {
-        let i = match self.guessers.iter().position(|g| (g.hidden.side, g.hidden.index) == (h.side, h.index)) {
-            Some(i) => i,
-            None => {
-                self.guessers.push(Guesser::new(input, h));
-                self.guessers.len() - 1
-            }
-        };
-        self.guessers[i].aim(h);
-        &mut self.guessers[i]
+        let g = self.guesser.get_or_insert_with(|| Guesser::new(input, h));
+        g.aim(h);
+        g
     }
-
-    /// hidden.rs speeds_guesses, per slot: the answers with sheet entry `index` of side `s` given each guess.
-    fn many(&mut self, input: &Input, extra: &[String], s: usize, index: usize, guesses: Vec<[i32; 6]>)
-        -> Result<&Vec<Result<Vec<speed::SlotSpeed>, String>>, String> {
-        let pos = self.many.iter().position(|(k, _)| k.0 == s && k.1 == index && k.2 == guesses);
-        let i = match pos {
-            Some(i) => i,
-            None => {
-                let v = speeds_guesses(input, extra, s, index, &guesses)?;
-                self.many.push(((s, index, guesses), v));
-                self.many.len() - 1
-            }
-        };
-        Ok(&self.many[i].1)
-    }
-}
-
-/// hidden.rs `speeds_guesses` in per-slot form: the same guesses, the same read-tracking reuse within the call.
-fn speeds_guesses(input: &Input, extra: &[String], s: usize, index: usize, guesses: &[[i32; 6]])
-    -> Result<Vec<Result<Vec<speed::SlotSpeed>, String>>, String> {
-    let mut state = input.clone();
-    if s > 1 || index >= side_of(&state, s).mons.len() {
-        return Err(format!("speeds_guesses: no Pokemon {index} on side {s}"));
-    }
-    let mut memo: Vec<(u8, Vec<([i32; 5], usize)>)> = Vec::new();
-    let mut out: Vec<Result<Vec<speed::SlotSpeed>, String>> = Vec::with_capacity(guesses.len());
-    'guess: for g in guesses {
-        let five = [g[1], g[2], g[3], g[4], g[5]];
-        for (mask, list) in &memo {
-            let key = masked5(*mask, &five);
-            if let Some((_, j)) = list.iter().find(|(k, _)| *k == key) {
-                let v = clone_slots(&out[*j]);
-                out.push(v);
-                continue 'guess;
-            }
-        }
-        let st = hidden::stats_of(g);
-        set_guess_stats(&mut state, s, index, st.clone());
-        track::begin(&st);
-        let r = speed::slot_speeds(&state, extra);
-        let mask = track::end().mask;
-        let v = r.map_err(|e| e.to_string())?;
-        if mask & track::ALL == 0 {
-            let key = masked5(mask, &five);
-            match memo.iter_mut().find(|(mk, _)| *mk == mask) {
-                Some((_, list)) => list.push((key, out.len())),
-                None => memo.push((mask, vec![(key, out.len())])),
-            }
-        }
-        out.push(Ok(v));
-    }
-    Ok(out)
-}
-
-fn clone_slots(v: &Result<Vec<speed::SlotSpeed>, String>) -> Result<Vec<speed::SlotSpeed>, String> {
-    match v {
-        Err(e) => Err(e.clone()),
-        Ok(list) => Ok(list.iter().map(|x| speed::SlotSpeed { side: x.side, pos: x.pos, index: x.index, illusion: x.illusion,
-            speed: x.speed.clone() }).collect()),
-    }
-}
-
-fn masked5(mask: u8, five: &[i32; 5]) -> [i32; 5] {
-    let mut k = [0; 5];
-    for j in 0..5 {
-        if mask & (1 << j) != 0 {
-            k[j] = five[j];
-        }
-    }
-    k
-}
-
-/// Sets a guess's stats on a Pokémon (speeds_guesses; track.rs READ_SITES: runs outside tracking).
-fn set_guess_stats(state: &mut Input, s: usize, index: usize, st: crate::input::Stats) {
-    let sd = if s == 0 { &mut state.sides.p1 } else { &mut state.sides.p2 };
-    sd.mons[index].stats = Some(st);
-}
-
-/// odds.js `speedOdds`: Ok(Ok((faster, slower))) | Ok(Err(cause)).
-#[allow(clippy::too_many_arguments)]
-fn speed_odds(ctx: &Ctx, input: &Input, mine: (usize, usize), theirs: (usize, usize), k: usize, row: &str,
-    remaining: Option<&Vec<usize>>, species: Sym, sc: &mut InputCache) -> Result<Result<(f64, f64), String>, String> {
-    let table = hidden::table()?;
-    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
-    // odds.memberStats (calc.bucketMemberStats): every bucket's representative as stats of the species (an error
-    // for a species the pinned data does not have, as there)
-    let mut reps = Vec::with_capacity(buckets.len());
-    for b in buckets {
-        let rep = &b.members[b.rep];
-        reps.push(hidden::spread_stats(species, rep.nature, &rep.sp).ok_or(hidden::CAUSE_NO_SPECIES)?);
-    }
-    let rem: Vec<usize> = match remaining {
-        Some(r) if !r.is_empty() => r.clone(),
-        _ => prior(buckets.len()),
-    };
-    let guesses: Vec<[i32; 6]> = rem.iter().map(|&b| reps.get(b).copied().ok_or_else(|| format!("row {row} has no bucket {b}")))
-        .collect::<Result<_, _>>()?;
-    let tr = has_pseudo(input, ids::TRICKROOM);
-    let answers = sc.many(input, ctx.extra, theirs.0, k, guesses)?;
-    let mut faster = vec![false; buckets.len()];
-    let mut slower = vec![false; buckets.len()];
-    for (bi, &b) in rem.iter().enumerate() {
-        let s = match &answers[bi] {
-            Err(c) => return Ok(Err(c.clone())),
-            Ok(s) => s,
-        };
-        let my = s.iter().find(|q| q.side == mine.0 && q.pos == mine.1);
-        let their = s.iter().find(|q| q.side == theirs.0 && q.pos == theirs.1);
-        let (my, their) = match (my.map(|x| &x.speed), their.map(|x| &x.speed)) {
-            (Some(Ok((m, _))), Some(Ok((t, _)))) => (*m, *t),
-            (x, y) => {
-                let nc = match (x, y) {
-                    (Some(Err(c)), _) => c.clone(),
-                    (_, Some(Err(c))) => c.clone(),
-                    _ => "speed: slot not read".to_string(),
-                };
-                return Ok(Err(nc));
-            }
-        };
-        faster[b] = if tr { my < their } else { my > their };
-        slower[b] = if tr { my > their } else { my < their };
-    }
-    let w = ctx.data.weights.get(row).ok_or_else(|| format!("no bucket weights for {row}"))?;
-    let f = probability(w, &rem, |b| faster[b])?;
-    let s = probability(w, &rem, |b| slower[b])?;
-    Ok(Ok((f, s)))
 }
 
 /// The odds of one pair against a hidden spread (odds.js pairOdds), as pairFact reads them.
@@ -681,78 +604,21 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Re
         Err(c) => return Ok(OddsOut::NoHidden(Some(c))),
     };
     let sheet = &side_of(input, h.side).mons[h.index];
-    let mut memo = Memo::new();
+    let row = if h.side == ctx.viewer { None } else { ctx.row(h.index, sheet)? };
     let g = sc.guesser(input, h);
-    let blocker = hidden::guess_blocker(input, &h);
-    let row = if h.side == ctx.viewer { None } else { ctx.opts.rows.get(h.index).and_then(|r| r.clone()) };
-    let row = match row {
-        Some(r) => r,
-        None => {
-            // no usage row: the guaranteed range only
-            let range = hidden::range_with(g, ctx.extra, req, &mut memo);
-            return Ok(OddsOut::Odds(PairOdds { range,
-                prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
-        }
-    };
-    let w = ctx.data.weights.get(&row).ok_or_else(|| format!("no bucket weights for {row}"))?;
-    let rem: Vec<usize> = match ctx.opts.remaining.get(h.index).and_then(|r| r.as_ref()) {
-        Some(r) if !r.is_empty() => r.clone(),
-        _ => prior(w.len()),
-    };
+    let mut memo = Memo::new();
     let range = hidden::range_with(g, ctx.extra, req, &mut memo);
-    let buckets = hidden::bucket_values_with(g, ctx.extra, req, &row, &rem, true, &mut memo);
-    if let Some(c) = blocker {
-        return Ok(OddsOut::Odds(PairOdds { range, prob: Err(c.to_string()) }));
-    }
-    let buckets = match buckets {
-        Err(c) => return Ok(OddsOut::Odds(PairOdds { range, prob: Err(c) })),
-        Ok(b) => b,
+    let Some(row) = row else {
+        // no usage row: the guaranteed range only
+        return Ok(OddsOut::Odds(PairOdds { range,
+            prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
     };
-    // koStatements
-    let mut st: Vec<(bool, bool)> = Vec::with_capacity(buckets.len());
-    for b in &buckets {
-        let bv = match b {
-            Err(c) => return Ok(OddsOut::Odds(PairOdds { range, prob: Err(c.clone()) })),
-            Ok(bv) => bv,
-        };
-        let v = &bv.out;
-        if let Some(c) = &v.not_computed {
-            return Ok(OddsOut::Odds(PairOdds { range, prob: Err(c.clone()) }));
-        }
-        let no_values = || "a bucket representative has no values after the damage step".to_string();
-        if v.kind != Kind::Damage {
-            st.push((false, false));
-            continue;
-        }
-        if h.role == Role::Attacker {
-            let t = slot_mon(input, req.target.0, req.target.1);
-            let hp = match t.and_then(|t| t.hp) {
-                Some(hp) if !v.dealt.is_empty() => hp as f64,
-                _ => return Ok(OddsOut::Odds(PairOdds { range, prob: Err(no_values()) })),
-            };
-            st.push((min_all(&v.dealt, &[]) >= hp, max_all(&v.dealt, &[]) >= hp));
-        } else {
-            if bv.band.is_empty() {
-                return Ok(OddsOut::Odds(PairOdds { range, prob: Err(no_values()) }));
-            }
-            let certain = bv.band.iter().all(|(hp, d, _)| min_all(d, &[]) >= *hp as f64);
-            let possible = bv.band.iter().any(|(hp, d, _)| max_all(d, &[]) >= *hp as f64);
-            st.push((certain, possible));
-        }
-    }
-    if st.len() != rem.len() {
-        return Err("pairOdds: the bucket values do not match the remaining buckets".to_string());
-    }
-    let n = w.len();
-    let mut hc = vec![false; n.max(1 + rem.iter().copied().max().unwrap_or(0))];
-    let mut hp_ = hc.clone();
-    for (i, &b) in rem.iter().enumerate() {
-        hc[b] = st[i].0;
-        hp_[b] = st[i].1;
-    }
-    let c = probability(w, &rem, |b| hc[b])?;
-    let p = probability(w, &rem, |b| hp_[b])?;
-    Ok(OddsOut::Odds(PairOdds { range, prob: Ok((c, p)) }))
+    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, &row.reps, &row.remaining, &mut memo);
+    let prob = match prob {
+        Err(c) => Err(c),
+        Ok(kos) => Ok((row.odds(|i| kos[i].0)?, row.odds(|i| kos[i].1)?)),
+    };
+    Ok(OddsOut::Odds(PairOdds { range, prob }))
 }
 
 /// The fact of one pair on `input` (index.js pairFact).
@@ -921,7 +787,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
         "p2" => 1,
         v => return Err(format!("facts: input side {v}")),
     };
-    let ctx = Ctx { data: &data, extra, opts, viewer };
+    let ctx = Ctx::new(&data, extra, opts, viewer);
     let side = viewer;
     let opp = 1 - side;
     let illusion: Option<&str> = if side_of(input, opp).illusion { Some("illusion") } else { None };
@@ -944,7 +810,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
                 let label = |x: (usize, usize)| if x == my_slot { Label::Sheet(side, i) } else if x == their_slot { Label::Sheet(opp, j) } else { Label::Slot(x.0, x.1) };
                 let mon = |x: (usize, usize)| if x == my_slot { Some(side_of(input, side).mons[i].clone()) }
                     else if x == their_slot { Some(side_of(input, opp).mons[j].clone()) } else { None };
-                let mut sc = InputCache::new();
+                let mut sc = InputCache::default();
                 pairs_on(&ctx, on_ref, &[my_slot], &[their_slot], "preview", &label, None, Some(w), cause.as_deref(), &mon, &mut sc, &mut list)?;
                 pairs_on(&ctx, on_ref, &[their_slot], &[my_slot], "preview", &label, None, Some(w), cause.as_deref(), &mon, &mut sc, &mut list)?;
             }
@@ -955,7 +821,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
 
     let mine = standing_slots(input, side);
     let theirs = standing_slots(input, opp);
-    let mut sc0 = InputCache::new();
+    let mut sc0 = InputCache::default();
     let mut active = Vec::new();
     pairs_on(&ctx, input, &mine, &theirs, "active", &slot_label, None, None, illusion, &no_mon, &mut sc0, &mut active)?;
     pairs_on(&ctx, input, &theirs, &mine, "active", &slot_label, None, None, illusion, &no_mon, &mut sc0, &mut active)?;
@@ -977,7 +843,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
         let on_ref = on.as_ref().unwrap_or(input);
         let cause = illusion.map(|x| x.to_string()).or(wcause);
         let label = |x: (usize, usize)| if x == slot { Label::Sheet(side, k) } else { Label::Slot(x.0, x.1) };
-        let mut sc = InputCache::new();
+        let mut sc = InputCache::default();
         pairs_on(&ctx, on_ref, &from, &[slot], "theirToMyBench", &label, None, Some(w), cause.as_deref(), &no_mon, &mut sc, &mut bench)?;
     }
     groups[1] = Some(bench);
@@ -1002,7 +868,7 @@ pub fn compute(input: &Input, extra: &[String], opts: &Opts) -> Result<Facts, St
         let cause = illusion.map(|x| x.to_string()).or(wcause);
         let status = if m.in_play { "seen" } else if all_brought { "brought" } else { "unseen" };
         let label = |x: (usize, usize)| if x == slot { Label::Sheet(opp, k) } else { Label::Slot(x.0, x.1) };
-        let mut sc = InputCache::new();
+        let mut sc = InputCache::default();
         pairs_on(&ctx, on_ref, &from, &[slot], "myToTheirNonActive", &label, Some(status), Some(w), cause.as_deref(), &no_mon,
             &mut sc, &mut non_active)?;
     }
@@ -1061,7 +927,7 @@ fn mega_group(ctx: &Ctx, input: &Input, side: usize, s: usize, group: &'static s
             }
             continue;
         }
-        let mut sc = InputCache::new();
+        let mut sc = InputCache::default();
         pairs_on(ctx, on_ref, &[slot], &others, group, &label, None, Some(w), None, &|_| None, &mut sc, &mut list)?;
         pairs_on(ctx, on_ref, &others, &[slot], group, &label, None, Some(w), None, &|_| None, &mut sc, &mut list)?;
     }
@@ -1104,6 +970,13 @@ pub fn js_number(out: &mut String, x: f64) {
         out.push('-');
     }
     let ax = x.abs();
+    if ax >= 1e-4 && ax < 1e15 {
+        // serde_json writes the same digits (the shortest ones that read back, the closest of them), and in this range the
+        // same way but for a whole number's ".0"
+        let text = serde_json::to_string(&ax).expect("a finite number serializes");
+        out.push_str(text.strip_suffix(".0").unwrap_or(&text));
+        return;
+    }
     // the shortest digit count that reads back as the same double ({:e}); of the decimals with that many digits,
     // ECMA-262 takes the one closest to the double, which the exactly rounded form {:.*e} is (when it reads back)
     let short = format!("{:e}", ax);
@@ -1380,8 +1253,8 @@ pub fn pair_fact_text(input: &Input, extra: &[String], a: (usize, usize), t: (us
         "p2" => 1,
         v => return Err(format!("facts: input side {v}")),
     };
-    let ctx = Ctx { data: &data, extra, opts, viewer };
-    let mut sc = InputCache::new();
+    let ctx = Ctx::new(&data, extra, opts, viewer);
+    let mut sc = InputCache::default();
     let body = pair_fact(&ctx, input, a, t, mv, &mut sc)?;
     let mut row = String::from("[");
     values_json(&mut row, &body);

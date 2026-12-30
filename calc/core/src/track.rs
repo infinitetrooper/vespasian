@@ -66,11 +66,12 @@ pub const HP_READ_SITES: &[(&str, &str)] = &[
     ("speed.rs", "full_hp"),
     // the damage step: what else it reads is the DealtPlan, which gives its values for any HP
     ("damage.rs", "dealt_lists"),
+    // the HP that step runs on, kept with a hit that other guesses repeat (hidden.rs `Hit`)
+    ("damage.rs", "values"),
     // these run between computations, never inside one
     ("facts.rs", "known"),
     ("facts.rs", "survives"),
     ("facts.rs", "legal_hp_bounds"),
-    ("facts.rs", "pair_odds"),
     ("facts.rs", "pair_fact"),
     ("whatif.rs", "standing"),
     ("whatif.rs", "place_in"),

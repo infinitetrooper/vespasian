@@ -93,6 +93,24 @@ test('U12 one pair at a time (pairFact, koOnly too) equals the JavaScript form',
 	assert.ok(n > 200, `${n} pairs`);
 });
 
+test('a pair whose species or bucket is not in the data gets its cause, as in the JavaScript form', () => {
+	const c = calc();
+	const {turnOne} = require('./helpers/calc_fixtures');
+	const {readState} = require('../src/calc/state');
+	const pair = {attacker: 'p1a', target: 'p2a', move: 'bodyslam', identity: {}};
+	const same = (input, narrowing, cause) => {
+		const f = index.pairFact(c, input, pair, 'p1', {koOnly: true, narrowing});
+		assert.deepEqual(f, JSON.parse(JSON.stringify(ref.pairFact(c, input, pair, 'p1', {koOnly: true, narrowing}))));
+		assert.match(JSON.stringify(f), cause);
+	};
+	const input = () => readState(turnOne().battle, 'p1');
+	const k = input().sides.p2.active[0];
+	same(input(), {remaining: i => (i === k ? [0, 999] : null)}, /has no bucket 999/);
+	const strange = input();
+	strange.sides.p2.mons[k].speciesId = 'nosuchmon';
+	same(strange, undefined, /species is not in the pinned data/);
+});
+
 test('U12 koFlags on exact values equals the JavaScript rule', () => {
 	const c = calc();
 	const rng = new Rng(1213);

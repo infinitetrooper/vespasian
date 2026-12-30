@@ -355,10 +355,10 @@ fn terrain_boost(chain: &mut Chain) {
 
 /// The WeatherModifyDamage priority event (one weather at a time; skipped while the weather is suppressed):
 /// Rain Dance, Sunny Day, Primordial Sea, Desolate Land, each testing the defender's effective weather.
-pub fn weather_modify_damage(ctx: &Ctx, damage: i64) -> i64 {
+pub fn weather_modify_damage(ctx: &Ctx) -> Option<Chain> {
     let w = ctx.input.field.weather;
     if w.is_empty() || battle::suppressing_weather(ctx.input) {
-        return damage;
+        return None;
     }
     let mut chain = Chain::new();
     let a = ctx.attacker;
@@ -392,7 +392,7 @@ pub fn weather_modify_damage(ctx: &Ctx, damage: i64) -> i64 {
             chain.chain_f(1.5, 1.0);
         }
     }
-    chain.apply(damage)
+    Some(chain)
 }
 
 /// The ModifyMove event's condition handlers (prepareMove runs it before damage): Freeze's onModifyMove thaws
