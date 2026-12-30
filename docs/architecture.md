@@ -82,7 +82,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
   - Against PyTorch: about 1.5× slower per call at very small batches (about 5.5 ms against 3.5 ms at batch 1), which doesn't matter for batched self-play.
 - **Inference at 5M** (positions/s, batch 256–1024): PyTorch 7.1–8.2k, MLX 6.4–8.6k. Either is far above what the simulator produces.
 
-**Caveats.** Heat matters more than the framework: the fanless MacBook Air lost about 40% of its speed over the benchmark's 2-hour run (on battery), and Phase 0 saw the GPU slow down after 8–14 minutes in every combined-load run. The joint action head **[A5, C6]** is bigger than the benchmark's 2 × 64 head but adds well under 2% compute. MLX would be worth a second look only if training speed became the limit and a short test showed its pure-fp16 training is stable; changing the framework is the user's decision.
+**Caveats.** Heat matters more than the framework: the fanless MacBook Air lost about 40% of its speed over the benchmark's 2-hour run (on battery), and Phase 0 saw the GPU slow down after 8–14 minutes in every combined-load run. The joint action head **[A5, C6]** is bigger than the benchmark's 2 × 64 head but adds well under 2% compute. MLX got its second look on 2026-12-30, with V2's real model and our own Metal kernels in both: about even overall, slower at learning and faster at choosing moves ([decisions.md](decisions.md), "B6 checked again for V3"). Changing the framework is the user's decision.
 
 ## Components
 
