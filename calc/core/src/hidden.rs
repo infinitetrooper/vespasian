@@ -487,7 +487,15 @@ impl Template {
 
     /// The hit that stands for a guess with these stats, HP and max HP.
     fn find(&self, g: &Guesser, stats: &Stats, hp: (Option<i32>, Option<i32>)) -> Option<&Hit> {
-        self.0.iter().find(|x| !x.reads.exact_hp || x.hp == hp).filter(|_| !g.mistaken(&five_of(stats)))
+        self.stands(hp).filter(|_| !g.mistaken(&five_of(stats))).map(|i| &self.0[i])
+    }
+
+    /// Which hit has the values of a guess with this HP and max HP, whatever its stats. (Another Pokémon with the guess's
+    /// stats changes what is recorded as read, never the values.)
+    fn stands(&self, hp: (Option<i32>, Option<i32>)) -> Option<usize> {
+        self.0.iter().position(|x| {
+            !x.reads.exact_hp || x.hp == hp || x.reads.hp_power.is_some_and(|p| crate::handlers::moves::same_hp_power(p, x.hp, hp))
+        })
     }
 }
 
@@ -924,13 +932,25 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let target_hp = battle::active_mon(&g.input, req.target.0, req.target.1).and_then(|t| t.hp);
     let mut kos = Vec::with_capacity(which.len());
+    // the hit that stands for the buckets; those that agree on the stats it read (and, when they are hit, on the max HP)
+    // have one answer
+    let hit = memo.template.stands((None, None));
+    let mut done: Vec<([i32; 5], i32, (bool, bool))> = Vec::with_capacity(which.len());
     // the first bucket's own cause gives way to an error of the damage step in a later one, as in `bucket_values_with`
     let mut cause: Option<String> = None;
     for &b in which {
         let stats = reps.get(b).ok_or_else(|| format!("row {row} has no bucket {b}"))?;
         let rep = &buckets[b].members[buckets[b].rep];
+        let key = hit.map(|i| {
+            let read = masked5(memo.template.0[i].reads.mask, &five_of(&stats_of(stats)));
+            (read, if role == Role::Target { stats[0] } else { 0 })
+        });
+        if let Some((.., ko)) = key.and_then(|k| done.iter().find(|x| (x.0, x.1) == k)) {
+            kos.push(*ko);
+            continue;
+        }
         // an attacker's values are the ones after the damage step, on the target's own HP
-        let (kind, ends, plan) = match memo.template.find(g, &stats_of(stats), (None, None)) {
+        let (kind, ends, plan) = match hit.map(|i| &memo.template.0[i]) {
             Some(hit) => {
                 let ends = hit.ends(role, &stats_of(stats), false);
                 match if role == Role::Attacker { hit.dealt_ends(ends) } else { Ok(Some(ends)) } {
@@ -984,7 +1004,10 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
             }
         }
         match at_some_hp {
-            Some(ko) => kos.push(ko),
+            Some(ko) => {
+                kos.push(ko);
+                done.extend(key.map(|(read, maxhp)| (read, maxhp, ko)));
+            }
             None => {
                 cause.get_or_insert_with(|| "a bucket representative has no values after the damage step".to_string());
             }
