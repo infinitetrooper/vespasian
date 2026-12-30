@@ -183,31 +183,79 @@ def teams_for_seeds(seeds, pool=None, added=()) -> dict:
 
 
 def drawn_teams(seeds, pool=None, added=()) -> tuple:
+    if not (uniq := _seeds(seeds)):
+        return {}, {}
+    with TeamMaker(pool) as maker:
+        return maker.drawn(uniq, added)
+
+
+def _seeds(seeds) -> list[int]:
     uniq = sorted({int(s) for s in seeds})
     for s in uniq:
         if not 0 <= s <= 0xFFFFFFFF:
             raise ValueError(f"team seed must be a 32-bit unsigned integer, got {s}")
-    if not uniq:
-        return {}, {}
-    settings = pool["settings"] if isinstance(pool, dict) else None
-    source = pool["source"] if isinstance(pool, dict) else pool
-    with tempfile.TemporaryDirectory(prefix="vespasian-teams-") as d:
+    return uniq
+
+
+class TeamMaker:
+    """The teams of team seeds, from one helper process (teamseeds.js --serve) that starts at the first ask and stays until
+    close(): starting it and reading its pack takes about a second. One ask at a time."""
+
+    def __init__(self, pool=None) -> None:
+        self.pool = pool
+        self._p = self._dir = None
+
+    def __enter__(self) -> "TeamMaker":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _start(self) -> None:
+        settings = self.pool["settings"] if isinstance(self.pool, dict) else None
+        source = self.pool["source"] if isinstance(self.pool, dict) else self.pool
+        self._dir = tempfile.TemporaryDirectory(prefix="vespasian-teams-")
         how = ["--source", source] if isinstance(source, str) and source.startswith(PACK) else ["--pool", _pool_arg(source)]
         if settings is not None:
-            (Path(d) / "settings.json").write_text(json.dumps(settings))
-            how += ["--settings", str(Path(d) / "settings.json")]
-        if added:
-            how += ["--added", json.dumps([str(Path(p).resolve()) for p in added])]
-        p = subprocess.run(["node", str(TEAMSEEDS_JS), "--seeds", ",".join(map(str, uniq)), *how],
-                           cwd=ROOT, capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"teamseeds.js failed: {p.stderr[-2000:]}")
-    out = json.loads(p.stdout.strip().splitlines()[-1])
-    teams = {int(k): v for k, v in out["teams"].items()}
-    missing = [s for s in uniq if s not in teams]
-    if missing:
-        raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
-    return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+            (Path(self._dir.name) / "settings.json").write_text(json.dumps(settings))
+            how += ["--settings", str(Path(self._dir.name) / "settings.json")]
+        with open(Path(self._dir.name) / "errors", "wb") as errors:
+            self._p = subprocess.Popen(["node", str(TEAMSEEDS_JS), "--serve", *how], cwd=ROOT, text=True, stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=errors)
+
+    def drawn(self, seeds, added=()) -> tuple:
+        """({seed: packed team}, {seed: where it came from})."""
+        if not (uniq := _seeds(seeds)):
+            return {}, {}
+        if self._p is None:
+            self._start()
+        p, folder, line = self._p, self._dir, ""
+        with contextlib.suppress(BrokenPipeError):
+            p.stdin.write(json.dumps({"seeds": uniq, "added": [str(Path(a).resolve()) for a in added]}) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+        if not line.endswith("\n"):
+            p.wait()
+            errors = Path(folder.name) / "errors"
+            why = errors.read_text(errors="replace")[-2000:] if errors.exists() else "it was closed"
+            self.close()
+            raise RuntimeError(f"teamseeds.js failed: {why}")
+        out = json.loads(line)
+        teams = {int(k): v for k, v in out["teams"].items()}
+        missing = [s for s in uniq if s not in teams]
+        if missing:
+            raise RuntimeError(f"teamseeds.js returned no team for seeds {missing[:5]}")
+        return teams, {int(k): v for k, v in out.get("meta", {}).items()}
+
+    def close(self) -> None:
+        p, self._p = self._p, None
+        if p is not None:
+            p.kill()                                          # first: an ask that waits on another thread ends with it
+            p.wait()
+            for pipe in (p.stdin, p.stdout):
+                with contextlib.suppress(BrokenPipeError):
+                    pipe.close()
+            self._dir.cleanup()
 
 
 # ---------------------------------------------------------------------------------------------- sheets and inputs (MD V2)

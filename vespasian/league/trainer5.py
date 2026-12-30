@@ -293,6 +293,7 @@ class Trainer5:
         self.paths: dict = {}
         from_pack = isinstance(pool, dict) or str(pool).startswith(play.PACK)
         self.team_pool = teampool.TeamPool(self.run_dir) if from_pack else None      # teams added while it trains
+        self.team_maker = play.TeamMaker(pool)
         self.teams = teamsupply.TeamSupply(lambda i, w: schedule.training_seed(self.run_seed, i, w),
                                            self._make_teams, batch=self.teams_batch)
         self.feed_counts: dict = {}
@@ -358,8 +359,8 @@ class Trainer5:
         from vespasian.league import play
 
         if self.team_pool is None:
-            return play.teams_for_seeds(seeds, pool=self.pool)
-        return play.teams_for_seeds(seeds, pool=self.pool, added=self.team_pool.packs_for(first_game, self.teams_batch))
+            return self.team_maker.drawn(seeds)[0]
+        return self.team_maker.drawn(seeds, self.team_pool.packs_for(first_game, self.teams_batch))[0]
 
     def _frozen_key(self, v) -> str:
         """The actor's key of past version v, loading it (frozen) when needed. The mix's set (at most 4) fills the
@@ -692,6 +693,7 @@ class Trainer5:
                     self.paused = True
         finally:
             self.teams.close()
+            self.team_maker.close()
             if self.ring is not None:
                 self._close_learner()
             if self._threads:

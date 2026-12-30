@@ -413,3 +413,19 @@ test('games with pack teams end, and their records hold the teams that were give
 		assert.deepEqual(g.record().teams, teams);
 	}
 });
+
+test('the rules kept for the validator are the objects Showdown would make each time', () => {
+	const {validator} = loadSource('pack:data/packs/md-v2/pack.json.gz');
+	const {formats} = validator.dex;
+	const kept = [...validator.ruleTable.keys()].map(r => formats.get(r)).filter(r => r.exists);
+	assert.ok(kept.length > 5);
+	const shown = r => JSON.stringify(r, (k, v) => (typeof v === 'function' ? String(v) : k === 'ruleTable' ? undefined : v));
+	for (const rule of kept) {
+		assert.equal(formats.get(rule.id), rule);
+		formats.rulesetCache.delete(rule.id);
+		const fresh = formats.get(rule.id);
+		formats.rulesetCache.set(rule.id, rule);
+		assert.notEqual(fresh, rule);
+		assert.equal(shown(fresh), shown(rule));
+	}
+});
