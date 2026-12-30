@@ -155,14 +155,15 @@ def model_config_of(cfg: dict) -> dict:
 
     mb = cfg.get("model") or {}
     name = mb.get("config", "standard")
+    skip = {"skip_empty": True} if mb.get("skip_empty") else {}
     if name == "standard":
-        out = model_api.standard_config()
+        out = {**model_api.standard_config(), **skip}
         for k in ("width", "layers"):
             if mb.get(k) is not None:
                 out[k] = int(mb[k])
         return out
     if name == "tiny":
-        return model_api.tiny_config()
+        return {**model_api.tiny_config(), **skip}
     raise Refused(f"unknown model configuration {name!r} (standard or tiny)")
 
 
@@ -262,9 +263,13 @@ def trainer_options(cfg: dict) -> dict:
         out["learner_options"] = dict(tb["learner_options"])
     if tb.get("rust_game_threads") is not None:
         out["rust_game_threads"] = tb["rust_game_threads"]
+    if tb.get("end_decided") is not None:
+        out["end_decided"] = tb["end_decided"]
     if cfg.get("settings"):
         out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
         out["profile"] = dict(cfg["settings"]["profile"])
+        if "mid_battle_share" in cfg["settings"]:
+            out["mid_battle_share"] = cfg["settings"]["mid_battle_share"]
     if (block := (cfg.get("settings") or {}).get("look_ahead")) is not None:
         from vespasian.lookahead import settings as look_ahead
 
@@ -301,8 +306,6 @@ def check_actor_settings(cfg: dict) -> None:
     if dev is not None and dev not in (tb.get("device"), _speed(cfg).get("actor_device")):
         raise Refused(f"trainer actor_device is {dev!r}; a real run's actor uses the learner's device "
                       f"({tb.get('device')!r}) unless its model settings ask for another (speed.actor_device)")
-    if opts.get("half"):
-        raise Refused("trainer actor sets half: a real run chooses its moves in full precision, as the user decided (2026-12-21)")
     changed = {k: v for k, v in opts.items() if v not in (option_defaults()[k], (_speed(cfg).get("actor") or {}).get(k))}
     if changed:
         raise Refused(f"trainer actor sets {changed}; a real run uses the actor's defaults unless its model settings ask for "
@@ -310,10 +313,16 @@ def check_actor_settings(cfg: dict) -> None:
 
 
 def check_game_settings(cfg: dict) -> None:
-    """Refused when a real run asks for its training games in Rust ("rust_game_threads"): the user hasn't approved them, and the
+    """Refused when a real run asks for decided games to end early ("end_decided"), or for its training games in Rust ("rust_game_threads"), or for a setting
+    that only those have and whose learning test has not passed ("mid_battle_share", "value_lambda"): the user hasn't approved them, and the
     configuration's hash doesn't cover their build."""
     if not cfg.get("dev") and (cfg.get("trainer") or {}).get("rust_game_threads") is not None:
         raise Refused("trainer rust_game_threads: training games in Rust are for development runs until the user approves them")
+    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None:
+        raise Refused("trainer end_decided: ending decided games early is for development runs until its learning test has passed")
+    for name, block in (("mid_battle_share", "settings"), ("value_lambda", "ppo")):
+        if not cfg.get("dev") and (cfg.get(block) or {}).get(name) is not None:
+            raise Refused(f"{block} {name}: for development runs until its learning test has passed")
 
 
 def check_learner_settings(cfg: dict) -> None:

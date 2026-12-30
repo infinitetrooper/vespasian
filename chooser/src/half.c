@@ -1,8 +1,10 @@
-// The transformer's layers in half precision, for one core of an Apple M1: the matrix products on its matrix unit, the rest on
-// the ordinary vector unit. model.rs calls half_layers; the rest of the model stays in full precision.
+// The transformer's layers, and the feed-forwards around them, in half precision, for one core of an Apple M1: the matrix products
+// on its matrix unit, the rest on the ordinary vector unit. model.rs calls half_layers and half_mlp; what is left of the model stays
+// in full precision.
 //
-// Token rows lie on their side: x[feature][token], so that 32 tokens of a feature are read at once. PLACES positions go through all
-// layers together (they stay in the cache). A row is STRIDE long: reads and writes of 32 tokens may run past the last one.
+// Token rows lie on their side: x[feature][token], so that 32 tokens of a feature are read at once. As many whole positions as SOME
+// tokens hold go through all layers together (they stay in the cache): 16 of 20 tokens, more when a model leaves empty ones out.
+// A row is STRIDE long: reads and writes of 32 tokens may run past the last one.
 // A product's bias is one more input row, of ones.
 //
 // The matrix unit's instructions are Apple's own and undocumented (github.com/corsix/amx describes them); M4 and later do not have
@@ -11,12 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { D = 224, TOK = 20, HEADS = 7, HD = 32, PLACES = 16, STRIDE = PLACES * TOK + 32, WIDE = 4 * D };
+enum { D = 224, TOK = 20, HEADS = 7, HD = 32, SOME = 16 * TOK, STRIDE = SOME + 32, WIDE = 4 * D, PLACES = 32 };
 typedef _Float16 half;
 typedef half h8 __attribute__((vector_size(16), aligned(2)));
 typedef short s8 __attribute__((vector_size(16), aligned(2)));
 typedef float f4 __attribute__((vector_size(16)));
 typedef float f8 __attribute__((vector_size(32)));
+typedef float u8 __attribute__((vector_size(32), aligned(4)));
 
 #if defined(__APPLE__) && defined(__aarch64__)
 #define OP(op, gpr) __asm__ volatile(".word (0x201000 + (" #op " << 5) + 0%0 - ((0%0 >> 4) * 6))" : : "r"((uint64_t)(gpr)) : "memory")
@@ -59,7 +62,8 @@ static void unit(int op, uint64_t g) {
 typedef struct { half *w; int k, f; } Product;             // panels of 64 features: [k + 1][64], the bias last
 typedef struct { half w[D], b[D]; } Norm;
 typedef struct { Norm ln1, ln2; Product q, k, v, proj, ff1, ff2; } Layer;
-typedef struct { int layers; Layer *l; half *room; } Half;
+typedef struct { int layers; Layer *l; Norm last; } Half;
+typedef struct { Norm ln, out; Product fc1, fc2; } Mlp;      // 224 -> 448 -> 224
 
 static void *room(size_t n) {
     void *p;
@@ -193,57 +197,102 @@ static inline h8 fall(h8 x) {
     return (h8)(((s8)p + (n << 10)) & (s8)(x > low));
 }
 
-// s[a][q]: position by position, softmax over the 20 tokens a that q looks at
-static void shares(half s[TOK][32]) {
+// s[a][q] of one position: softmax over its `count` tokens a that q looks at; no share for the rows after them
+static void shares(int count, half s[TOK][32]) {
     for (int i = 0; i < 3; i++) {
         h8 top = *(h8 *)&s[0][8 * i], sum = all(0);
-        for (int a = 1; a < TOK; a++) top = bigger(top, *(h8 *)&s[a][8 * i]);
-        for (int a = 0; a < TOK; a++) {
+        for (int a = 1; a < count; a++) top = bigger(top, *(h8 *)&s[a][8 * i]);
+        for (int a = 0; a < count; a++) {
             h8 *p = (h8 *)&s[a][8 * i];
             *p = fall(*p - top);
             sum += *p;
         }
         h8 by = all(1) / sum;
-        for (int a = 0; a < TOK; a++) *(h8 *)&s[a][8 * i] *= by;
+        for (int a = 0; a < count; a++) *(h8 *)&s[a][8 * i] *= by;
     }
+    memset(s[count], 0, (TOK - count) * sizeof *s);
 }
 
-// one head: q and k on their side, v upright; out on its side
-static void attend(int n, const half *q, const half *k, const half *v, half *out, half s[PLACES][TOK][32]) {
+// one head: q and k on their side, v upright; out on its side. Position p's tokens are at[p] to at[p + 1], and at[n + 1] = at[n]
+static void attend(int n, const int *at, const half *q, const half *k, const half *v, half *out, half s[PLACES][TOK][32]) {
     for (int p = 0; p < n; p += 2) {
         uint64_t fresh = FRESH;
         for (int d = 0; d < HD; d++) {
-            const half *x = q + d * STRIDE + p * TOK, *y = k + d * STRIDE + p * TOK;
-            LDX(x);
-            LDY(y);
-            LDX((uint64_t)(x + TOK) | R1);
-            LDY((uint64_t)(y + TOK) | R1);
+            const half *x = q + d * STRIDE, *y = k + d * STRIDE;
+            LDX(x + at[p]);
+            LDY(y + at[p]);
+            LDX((uint64_t)(x + at[p + 1]) | R1);
+            LDY((uint64_t)(y + at[p + 1]) | R1);
             FMA(fresh);
             FMA(fresh | TILE | X1 | Y1);
             fresh = 0;
         }
-        for (int a = 0; a < TOK; a++) {
-            STZ(s[p][a], 2 * a);
-            STZ(s[p + 1][a], 2 * a + 1);
-        }
+        for (int a = 0; a < at[p + 1] - at[p]; a++) STZ(s[p][a], 2 * a);
+        for (int a = 0; a < at[p + 2] - at[p + 1]; a++) STZ(s[p + 1][a], 2 * a + 1);
     }
-    for (int p = 0; p < n; p++) shares(s[p]);
+    for (int p = 0; p < n + n % 2; p++) shares(at[p + 1] - at[p], s[p]);
     for (int p = 0; p < n; p += 2) {
+        int one = at[p + 1] - at[p], two = at[p + 2] - at[p + 1], most = one > two ? one : two;
         uint64_t fresh = FRESH;
-        for (int a = 0; a < TOK; a++) {
+        for (int a = 0; a < most; a++) {
             LDX((uint64_t)s[p][a]);
-            LDY(v + (p * TOK + a) * 256);
+            LDY(v + (at[p] + a) * 256);
             LDX((uint64_t)s[p + 1][a] | R1);
-            LDY((uint64_t)(v + ((p + 1) * TOK + a) * 256) | R1);
+            LDY((uint64_t)(v + (at[p + 1] + a) * 256) | R1);
             FMA(fresh);
             FMA(fresh | TILE | X1 | Y1);
             fresh = 0;
         }
         for (int d = 0; d < HD; d++) {                      // (the first writes over the second's place, which then puts its own there)
-            STZ(out + d * STRIDE + p * TOK, 2 * d);
-            STZ(out + d * STRIDE + (p + 1) * TOK, 2 * d + 1);
+            STZ(out + d * STRIDE + at[p], 2 * d);
+            STZ(out + d * STRIDE + at[p + 1], 2 * d + 1);
         }
     }
+}
+
+// ---------------------------------------------------------------- in and out
+static inline void turn(h8 r[8]) {                          // 8 rows of 8, transposed
+    h8 a[8], b[8];
+    for (int i = 0; i < 4; i++) {
+        a[2 * i] = __builtin_shufflevector(r[i], r[i + 4], 0, 8, 1, 9, 2, 10, 3, 11);
+        a[2 * i + 1] = __builtin_shufflevector(r[i], r[i + 4], 4, 12, 5, 13, 6, 14, 7, 15);
+    }
+    for (int i = 0; i < 4; i++) {
+        b[2 * i] = __builtin_shufflevector(a[i], a[i + 4], 0, 8, 1, 9, 2, 10, 3, 11);
+        b[2 * i + 1] = __builtin_shufflevector(a[i], a[i + 4], 4, 12, 5, 13, 6, 14, 7, 15);
+    }
+    for (int i = 0; i < 4; i++) {
+        r[2 * i] = __builtin_shufflevector(b[i], b[i + 4], 0, 8, 1, 9, 2, 10, 3, 11);
+        r[2 * i + 1] = __builtin_shufflevector(b[i], b[i + 4], 4, 12, 5, 13, 6, 14, 7, 15);
+    }
+}
+
+// x [rows][D] in full precision -> z on its side
+static void enter(int rows, const float *x, half *z) {
+    int t = 0;
+    for (; t + 8 <= rows; t += 8)
+        for (int d = 0; d < D; d += 8) {
+            h8 r[8];
+            for (int i = 0; i < 8; i++) r[i] = __builtin_convertvector(*(const u8 *)(x + (size_t)(t + i) * D + d), h8);
+            turn(r);
+            for (int i = 0; i < 8; i++) *(h8 *)(z + (size_t)(d + i) * STRIDE + t) = r[i];
+        }
+    for (; t < rows; t++)
+        for (int d = 0; d < D; d++) z[(size_t)d * STRIDE + t] = (half)x[(size_t)t * D + d];
+}
+
+// and back
+static void leave(int rows, const half *z, float *x) {
+    int t = 0;
+    for (; t + 8 <= rows; t += 8)
+        for (int d = 0; d < D; d += 8) {
+            h8 r[8];
+            for (int i = 0; i < 8; i++) r[i] = *(const h8 *)(z + (size_t)(d + i) * STRIDE + t);
+            turn(r);
+            for (int i = 0; i < 8; i++) *(u8 *)(x + (size_t)(t + i) * D + d) = __builtin_convertvector(r[i], u8);
+        }
+    for (; t < rows; t++)
+        for (int d = 0; d < D; d++) x[(size_t)t * D + d] = (float)z[(size_t)d * STRIDE + t];
 }
 
 // ---------------------------------------------------------------- weights
@@ -260,7 +309,7 @@ static Product pack(const float *w, const float *b, int k, int whole, int from, 
     return m;
 }
 
-// x: for each layer ln1 (w, b), qkv (w [in][out], b), proj, ln2, ff1, ff2
+// x: for each layer ln1 (w, b), qkv (w [in][out], b), proj, ln2, ff1, ff2; then the norm after them
 void *half_new(const float *x, int layers) {
     Half *h = malloc(sizeof *h);
     h->layers = layers;
@@ -279,7 +328,26 @@ void *half_new(const float *x, int layers) {
         l->ff2 = pack(x, x + WIDE * D, WIDE, D, 0, D, 1);
         x += WIDE * D + D;
     }
+    read_norm(&h->last, x);
     return h;
+}
+
+// x: ln, fc1, fc2, and the norm after them
+void *half_mlp_new(const float *x) {
+    Mlp *m = room(sizeof *m);
+    x = read_norm(&m->ln, x);
+    m->fc1 = pack(x, x + D * 2 * D, D, 2 * D, 0, 2 * D, 1);
+    x += D * 2 * D + 2 * D;
+    m->fc2 = pack(x, x + 2 * D * D, 2 * D, D, 0, D, 1);
+    read_norm(&m->out, x + 2 * D * D + D);
+    return m;
+}
+
+void half_mlp_free(void *p) {
+    Mlp *m = p;
+    free(m->fc1.w);
+    free(m->fc2.w);
+    free(m);
 }
 
 void half_free(void *p) {
@@ -292,33 +360,35 @@ void half_free(void *p) {
     free(h);
 }
 
-// Working memory for half_layers: a thread's own.
+// Working memory for half_layers and half_mlp: a thread's own.
 typedef struct {
     half z[(D + 1) * STRIDE], a[(D + 1) * STRIDE], q[D * STRIDE], k[D * STRIDE], o[(D + 32) * STRIDE], h[(WIDE + 1) * STRIDE];
-    half v[(PLACES * TOK + 32) * 256], s[PLACES][TOK][32];
+    half g[(2 * D + 1) * STRIDE], v[(SOME + TOK) * 256], s[PLACES][TOK][32];
 } Room;
 void *half_room(void) {
     Room *r = room(sizeof *r);
-    for (int t = 0; t < STRIDE; t++) r->a[D * STRIDE + t] = r->o[D * STRIDE + t] = r->h[WIDE * STRIDE + t] = 1;
+    for (int t = 0; t < STRIDE; t++) r->a[D * STRIDE + t] = r->o[D * STRIDE + t] = r->h[WIDE * STRIDE + t] = r->g[2 * D * STRIDE + t] = 1;
     return r;
 }
 void half_room_free(void *r) { free(r); }
 
-// z [n * TOK][D], through every layer, in place
-void half_layers(const void *model, void *work, int n, float *z) {
+// z [the sum of count][D], count[p] (1 to TOK) rows for each of n positions, through every layer and the norm after them, in place
+void half_layers(const void *model, void *work, int n, const int *count, float *z) {
     const Half *m = model;
     Room *r = work;
-    for (int at = 0; at < n; at += PLACES, z += PLACES * TOK * D) {
-        int here = n - at < PLACES ? n - at : PLACES, rows = here * TOK, T = (rows + 31) / 32 * 32;
-        for (int t = 0; t < rows; t++)
-            for (int d = 0; d < D; d++) r->z[d * STRIDE + t] = (half)z[t * D + d];
+    while (n > 0) {
+        int at[PLACES + 2] = {0}, here = 0;
+        for (; here < n && here < PLACES && at[here] + count[here] <= SOME; here++) at[here + 1] = at[here] + count[here];
+        int rows = at[here], T = (rows + 31) / 32 * 32;
+        at[here + 1] = rows;
+        enter(rows, z, r->z);
         SET();
         for (const Layer *l = m->l; l < m->l + m->layers; l++) {
             norm(&l->ln1, T, r->z, r->a);
             product(&l->q, T, r->a, r->q);
             product(&l->k, T, r->a, r->k);
             upright(&l->v, T, r->a, r->v);
-            for (int i = 0; i < D; i += HD) attend(here, r->q + i * STRIDE, r->k + i * STRIDE, r->v + i, r->o + i * STRIDE, r->s);
+            for (int i = 0; i < D; i += HD) attend(here, at, r->q + i * STRIDE, r->k + i * STRIDE, r->v + i, r->o + i * STRIDE, r->s);
             product(&l->proj, T, r->o, r->a);
             join(T, r->a, r->z);
             norm(&l->ln2, T, r->z, r->a);
@@ -328,7 +398,29 @@ void half_layers(const void *model, void *work, int n, float *z) {
             join(T, r->a, r->z);
         }
         CLR();
-        for (int t = 0; t < rows; t++)
-            for (int d = 0; d < D; d++) z[t * D + d] = (float)r->z[d * STRIDE + t];
+        norm(&m->last, T, r->z, r->a);
+        leave(rows, r->a, z);
+        z += (size_t)rows * D;
+        n -= here;
+        count += here;
+    }
+}
+
+// x [rows][D] -> out(x + fc2(gelu(fc1(ln(x))))), in place
+void half_mlp(const void *model, void *work, int rows, float *x) {
+    const Mlp *m = model;
+    Room *r = work;
+    for (int at = 0; at < rows; at += SOME, x += SOME * D) {
+        int here = rows - at < SOME ? rows - at : SOME, T = (here + 31) / 32 * 32;
+        enter(here, x, r->z);
+        SET();
+        norm(&m->ln, T, r->z, r->a);
+        product(&m->fc1, T, r->a, r->g);
+        gelu(2 * D, T, r->g);
+        product(&m->fc2, T, r->g, r->a);
+        join(T, r->a, r->z);
+        CLR();
+        norm(&m->out, T, r->z, r->a);
+        leave(here, r->a, x);
     }
 }

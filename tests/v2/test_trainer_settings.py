@@ -20,7 +20,7 @@ from vespasian.league.scripted import ScriptedTrainer
 from vespasian.ops import run, runcfg
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW = {"ppo.passes": 1, "ppo.keep": 0.5, "ppo.minibatch": 1024, "ppo.accumulate": 2, "opponent_mix.floor": 0.01, "opponent_mix.half_life": 200,
+NEW = {"ppo.passes": 1, "ppo.keep": 0.5, "ppo.minibatch": 1024, "ppo.value_weight": 3, "ppo.accumulate": 2, "opponent_mix.floor": 0.01, "opponent_mix.half_life": 200,
        "opponent_mix.redraw_every": 1000, "speed.games_in_flight": 2048,
        "gate.min_gain": {"points": 20, "doublings": 2, "first_games": 1000, "checks": 5}}
 
@@ -72,7 +72,7 @@ def test_every_new_setting_reaches_the_trainer_and_the_loop():
     cfg = models.render(s, run_seed=1, k_updates=2, dev=True)
     kw = run.trainer_options(cfg)
     assert (kw["ppo"].passes, kw["ppo"].accumulate, kw["ppo"].batch_size, kw["ppo"].lr_schedule) == (1, 2, 16384, "fixed")
-    assert kw["ppo"].keep == 0.5
+    assert (kw["ppo"].keep, kw["ppo"].value_weight) == (0.5, 3)
     assert kw["opponent_mix"] == {"past_share": 0.5, "weighting": "struggle", "max_loaded": 4, "floor": 0.01, "half_life": 200,
                                   "redraw_every": 1000}
     assert kw["max_in_flight"] == 2048 and "actor_device" not in kw                       # the learner's GPU chooses the moves
@@ -81,7 +81,7 @@ def test_every_new_setting_reaches_the_trainer_and_the_loop():
 
 
 @pytest.mark.parametrize("key, value", [
-    ("ppo.keep", 0.2), ("ppo.minibatch", 2048), ("ppo.keep", 1.5), ("ppo.passes", 3), ("ppo.passes", 0), ("ppo.passes", True), ("ppo.accumulate", 0), ("opponent_mix.floor", 0),
+    ("ppo.value_weight", 0), ("ppo.value_weight", None), ("ppo.keep", 0.2), ("ppo.minibatch", 2048), ("ppo.keep", 1.5), ("ppo.passes", 3), ("ppo.passes", 0), ("ppo.passes", True), ("ppo.accumulate", 0), ("opponent_mix.floor", 0),
     ("opponent_mix.half_life", 0), ("opponent_mix.redraw_every", 0), ("opponent_mix.weighting", "hardest"),
     ("opponent_mix.past_share", 1.5), ("speed.games_in_flight", 0), ("gate.min_gain.points", 0), ("gate.min_gain.checks", 0)])
 def test_a_bad_value_is_refused_by_its_name(key, value):

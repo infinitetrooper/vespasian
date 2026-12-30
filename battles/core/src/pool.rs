@@ -33,7 +33,7 @@ pub struct Row {
 }
 
 /// What came of one `step`.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Batch {
     pub rows: Vec<Row>,
     pub blocks: Vec<u8>,
@@ -47,6 +47,8 @@ pub struct Pool {
     shared: Arc<Shared>,
     /// each game, and the thread it stays with
     games: HashMap<u64, (Box<Game>, usize)>,
+    /// the turns that ended games kept, until a game starts from them
+    saved: HashMap<u64, Box<Game>>,
     /// how many games were started
     started: usize,
     /// the threads besides the caller's own, which is number 0
@@ -83,6 +85,8 @@ impl Step {
 /// One game's part of a step.
 enum Work {
     New(Spec),
+    /// from a turn that another game kept
+    From(Box<Game>, Spec),
     On(Box<Game>, Vec<Answer>),
     Done { game: Option<Box<Game>>, end: Option<End>, forced: u32 },
 }
@@ -106,7 +110,7 @@ impl Pool {
             });
             Helper { tasks, thread }
         };
-        Pool { shared, games: HashMap::new(), started: 0, helpers: (1..threads).map(helper).collect(), finished }
+        Pool { shared, games: HashMap::new(), saved: HashMap::new(), started: 0, helpers: (1..threads).map(helper).collect(), finished }
     }
 
     /// How many games are being played.
@@ -140,6 +144,14 @@ impl Pool {
         if let Some(id) = ids.iter().find(|id| self.games.contains_key(id)).or(ids.windows(2).find(|w| w[0] == w[1]).map(|w| &w[0])) {
             return Err(format!("game {id} is being played already"));
         }
+        let mut from: Vec<u64> = new.iter().filter_map(|s| s.from_turn_of).collect();
+        from.sort_unstable();
+        if let Some(id) = from.iter().find(|id| !self.saved.contains_key(id)).or(from.windows(2).find(|w| w[0] == w[1]).map(|w| &w[0])) {
+            return Err(format!("game {id} kept no turn that a game can start from, or it is taken"));
+        }
+        if let Some(s) = new.iter().find(|s| s.from_turn_of.is_some() && (s.record || s.keep_turn)) {
+            return Err(format!("game {} starts in the middle of another: it has no replay record, and keeps no turn", s.id));
+        }
 
         let threads = self.helpers.len() + 1;
         let mut lists = vec![Vec::new(); threads];
@@ -156,7 +168,11 @@ impl Pool {
             self.started += 1;
             lists[home].push(work.len());
             homes.push(home);
-            work.push(Mutex::new(Work::New(spec)));
+            let saved = spec.from_turn_of.and_then(|id| self.saved.remove(&id));
+            work.push(Mutex::new(match saved {
+                Some(turn) => Work::From(turn, spec),
+                None => Work::New(spec),
+            }));
         }
         let lists = lists.into_iter().map(|l| (l, AtomicUsize::new(0))).collect();
         let step = Arc::new(Step { shared: Arc::clone(&self.shared), work, lists });
@@ -175,7 +191,10 @@ impl Pool {
         for (item, home) in work.into_iter().zip(homes) {
             let Work::Done { game, end, forced } = item else { continue };
             batch.forced += u64::from(forced);
-            batch.ends.extend(end);
+            if let Some(mut end) = end {
+                self.saved.extend(end.saved.take().map(|turn| (turn.id, turn)));
+                batch.ends.push(end);
+            }
             if let Some(mut game) = game {
                 batch.blocks.append(&mut game.blocks);
                 let (id, hidden) = (game.id, game.hidden);
@@ -199,13 +218,14 @@ impl Drop for Pool {
 /// Plays one game on. A game that fails, or whose battle panics (the engine does when it lacks a rule), ends as a crash.
 fn play(shared: &Arc<Shared>, work: Work) -> Work {
     let (id, mut game) = match &work {
-        Work::New(spec) => (spec.id, None),
+        Work::New(spec) | Work::From(_, spec) => (spec.id, None),
         Work::On(game, _) => (game.id, None),
         Work::Done { .. } => return work,
     };
     let played = catch_unwind(AssertUnwindSafe(|| -> Result<Option<End>, String> {
         let game: &mut Box<Game> = match work {
             Work::New(spec) => game.insert(Box::new(Game::new(shared, spec)?)),
+            Work::From(turn, spec) => game.insert(Box::new(Game::from_turn(*turn, &spec)?)),
             Work::On(on, answers) => {
                 let on = game.insert(on);
                 for a in answers {
@@ -230,5 +250,5 @@ fn play(shared: &Arc<Shared>, work: Work) -> Work {
         None => json!({"t": "end", "g": id.to_string(), "reason": "crash", "result": null, "decisions": 0, "trace": []}),
     };
     frame["error"] = json!(why);
-    Work::Done { game: None, end: Some(End { frame, records: Vec::new() }), forced }
+    Work::Done { game: None, end: Some(End { frame, records: Vec::new(), saved: None }), forced }
 }

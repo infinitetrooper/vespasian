@@ -12,7 +12,7 @@ import pytest
 import torch
 
 from tests.phase5.test_pack5 import _traj
-from vespasian.model5 import fastbatch
+from vespasian.model5 import fastbatch, pack
 from vespasian.model5.pack import pack5
 from vespasian.rsenc import wire
 from vespasian.selfplay import learner
@@ -187,7 +187,8 @@ def test_of_two_errors_the_first_is_told(monkeypatch, raw):
     count, magic = _bad_counts()["n too small"][0], _bad_blocks()["magic"][0]
     refused_alike([count, *raw[:3], magic], monkeypatch, "magic")
     refused_alike([raw[0], count, _bad_counts()["negative n"][0]], monkeypatch, "position 1:")
-    opp = dict(next(s[2] for s in raw if s[8] >= 0), o_n=np.array(10 ** 4))
+    opp = dict(pack._expand(next(s[2] for s in raw if s[8] >= 0)), o_n=np.array(10 ** 4))
+    monkeypatch.setattr(pack, "_expand", lambda o: o)
     wrong = sample(raw[0][0], raw[0][1], opp, 0)
     refused_alike([wrong], monkeypatch, "opponent entry 0: o_n 10000")
     refused_alike([wrong, count], monkeypatch, "position 1:")

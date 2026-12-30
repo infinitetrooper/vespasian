@@ -28,10 +28,15 @@ processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} i
 puts all into the run's trainer block; without them it says nothing about them, and the code's defaults hold.
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
-choosing moves in Rust (chooser/); "half": true beside it, its layers in half precision, which a real run refuses for now.
+choosing moves in Rust (chooser/); "half": true beside it, most of it in half precision (the user's tentative yes, 2026-12-31).
 {"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
-for now.
-Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
+for now. {"end_decided": 0.95} beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in
+development runs only: it changes what is learned.
+"mid_battle_share": 0.15 starts that share of the training games in the middle of earlier ones, and ppo.value_lambda gives what the win
+estimate is trained towards a smoothing of its own beside gae_lambda; both need rust_game_threads (docs/battles.md) and are for
+development runs only until their learning test has passed.
+Other optional keys (absent = as MD V2): model.skip_empty (the transformer leaves empty tokens out: net.live_tokens), ppo.passes (1 or 2),
+ppo.accumulate, ppo.value_weight (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
@@ -179,8 +184,9 @@ SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
 LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fast_gpu", "scale_loss")})
 SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}),
-                     "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "rust_game_threads": _whole(1)})
+                     "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "rust_game_threads": _whole(1), "end_decided": _number(0.5, 1, above=True, below=True)})
 
+MID_BATTLE = _number(0, 0.5, above=True)
 _updates = _list_of(_whole(1))
 _PUBLISHED = {"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS, "sheets": _one_of("open", "closed", "mixed")}
 _opponents = _list_of(_object(_PUBLISHED))
@@ -225,13 +231,14 @@ SPEC = _object({
     "inputs": _object({"schema_version": _whole(1), "names_hidden_share": SHARE}),
     "model": _object({"config": _one_of("standard", "tiny"), "kind": WORDS, "params_min": _whole(1),
                       "params_max": _whole(1)},
-                     {"width": _or_null(_whole(1)), "layers": _or_null(_whole(1))}),
+                     {"width": _or_null(_whole(1)), "layers": _or_null(_whole(1)), "skip_empty": _one_of(True, False)}),
     "ppo": _object({"lr": _number(0, above=True), "clip": _number(0, above=True), "discount": SHARE,
                     "entropy_coef": _number(0), "gae_lambda": SHARE, "batch_size": _whole(1),
                     "lr_schedule": _one_of("adaptive", "fixed"), "target_kl": _or_null(_number(0, above=True)),
                     "lr_min": _or_null(_number(0, above=True)), "lr_max": _or_null(_number(0, above=True)),
                     "opp_pred_weight": _number(0)}, {"passes": _one_of(1, 2), "accumulate": _whole(1), "keep": _number(0.25, 1),
-                                              "minibatch": _one_of(512, 1024)}),
+                                              "minibatch": _one_of(512, 1024), "value_lambda": SHARE,
+                                              "value_weight": _number(0, above=True)}),
     "opponent_mix": _object({"past_share": SHARE, "weighting": _one_of("struggle", "uniform"), "max_loaded": _whole(1)},
                             {"floor": _number(0, 1, above=True), "half_life": _whole(1), "redraw_every": _whole(1)}),
     "start_from": _or_null(PATH),
@@ -245,14 +252,14 @@ SPEC = _object({
                                   {"gate_pairs": _whole(0),          # pairs at the checks of gate.record_every too, for the record only
                                    "gate_also": _opponents})),       # and more published models, as many pairs each
     "builder": _or_null(_builder),
-}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "speed": SPEED})
+}, {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "speed": SPEED, "mid_battle_share": MID_BATTLE})
 
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
              "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "gate.min_gain": None, "gate.first_updates": None, "gate.record_every": None, "gate.misses_join": None, "benchmark.gate_pairs": None,
              "benchmark.gate_also": None, "look_ahead": None,
-             "speed": None}
+             "speed": None, "mid_battle_share": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
 # (or refuses another value), so another value would only look as if it did something.
@@ -298,6 +305,11 @@ def check(settings: dict) -> dict:
         _fail("odds.sets", "sheets.closed_facts 'believed' needs a set-odds file, got null")
     if _get(settings, "speed.rust_game_threads") is not None and settings["sheets"]["closed_facts"] != "believed":
         _fail("speed.rust_game_threads", "games in Rust fill in the likeliest hidden sets, so sheets.closed_facts must be 'believed'")
+    if _get(settings, "speed.end_decided") is not None and _get(settings, "speed.rust_game_threads") is None:
+        _fail("speed.end_decided", "only the games in Rust can end early, so speed.rust_game_threads must be set")
+    for k in ("mid_battle_share", "ppo.value_lambda"):
+        if _get(settings, k) is not None and _get(settings, "speed.rust_game_threads") is None:
+            _fail(k, "only the games in Rust have it, so speed.rust_game_threads must be set")
     for k in ("odds.sets", "start_from"):
         if _get(settings, k) is None and _get(settings, f"{k}_sha256") is not None:
             _fail(f"{k}_sha256", f"must be null while {k} is null")
@@ -569,6 +581,8 @@ def _run_block(settings: dict) -> dict:
         out["look_ahead"] = filled(settings["look_ahead"])
     if "speed" in settings:
         out["speed"] = settings["speed"]
+    if "mid_battle_share" in settings:
+        out["mid_battle_share"] = settings["mid_battle_share"]
     out.update({k: settings["gate"][k] for k in ("plateau", "min_gain", "first_updates", "record_every", "misses_join") if k in settings["gate"]})
     b = settings["benchmark"]
     if b is not None and b.get("gate_pairs"):
@@ -590,6 +604,8 @@ def _trainer_speed(speed: dict) -> dict:
         out["games_in_flight"] = speed["games_in_flight"]
     if "rust_game_threads" in speed:
         out["rust_game_threads"] = speed["rust_game_threads"]
+    if "end_decided" in speed:
+        out["end_decided"] = speed["end_decided"]
     if speed.get("learner"):
         out["learner_options"] = dict(speed["learner"])
     return out
@@ -604,6 +620,7 @@ def check_run_block(cfg: dict) -> None:
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
             {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "plateau": _whole(1), "min_gain": MIN_GAIN, "speed": SPEED,
+             "mid_battle_share": MID_BATTLE,
              "first_updates": _updates, "record_every": _whole(1), "misses_join": _one_of(True, False), "gate_benchmark": GATE_BENCHMARK,
              "gate_benchmark_also": _list_of(GATE_BENCHMARK)})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
@@ -615,7 +632,7 @@ def check_run_block(cfg: dict) -> None:
         got = (cfg.get("trainer") or {}).get(key)
         if got != want:
             _fail(f"trainer.{key}", f"is {got!r}, but settings.speed asks for {want!r}")
-    for key in ("games_in_flight", "rust_game_threads"):
+    for key in ("games_in_flight", "rust_game_threads", "end_decided"):
         if key in (cfg.get("trainer") or {}) and key not in (b.get("speed") or {}):
             _fail(f"trainer.{key}", "is set, but settings.speed does not ask for it")
     if not cfg["dev"]:

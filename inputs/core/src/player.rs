@@ -40,6 +40,7 @@ impl Shared {
 }
 
 /// What the player has worked out and believes of the opponent's team.
+#[derive(Clone)]
 pub struct Knowledge {
     shared: Arc<Shared>,
     pub narrowing: Narrowing,
@@ -85,6 +86,7 @@ impl Knowledge {
     }
 }
 
+#[derive(Clone)]
 pub struct Player {
     shared: Arc<Shared>,
     reader: Reader,

@@ -11,7 +11,7 @@ Contract (vespasian/train/ppo.py):
   Rollout(batch, actions, old_logp, old_value, advantages, returns, opp_label): batch is any object with
       __len__, index(idx) and to(device); opp_label -1 = no label (left out of the prediction loss).
   PPOTrainer(model, cfg, device="cpu", amp=False, compile=False); trainer.update(rollout, measure_share=False)
-      -> stats {"passes", "minibatches", "optimizer_steps", "policy_loss", "value_loss", "pred_loss",
+      -> stats {"passes", "minibatches", "optimizer_steps", "policy_loss", "pred_loss",
                 "entropy", "pred_acc", "nonfinite", "skipped", "grad_share" (None unless measured)}
       Exactly PPO_PASSES passes; in each pass every sample is in exactly one minibatch of at most MINIBATCH;
       the model is called once per minibatch (and, only when measure_share=True, once more to measure the
@@ -76,7 +76,7 @@ def test_config_holds_only_the_trainer_knobs():
     # accumulate: minibatches per optimiser step; passes: 2 unless a model's settings say 1. The defaults are as before both
     assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda",
                                                              "lr_schedule", "target_kl", "lr_min", "lr_max", "accumulate",
-                                                             "passes", "keep", "minibatch"}
+                                                             "passes", "keep", "minibatch", "value_lambda", "value_weight"}
     c = PPOConfig()
     assert (c.lr, c.entropy_coef, c.batch_size, c.gae_lambda) == (3e-4, 0.01, 8192, 0.95)
     assert (c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == ("fixed", None, None, None)

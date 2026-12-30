@@ -2,6 +2,7 @@
 //! legal choice is answered here; every other one waits for the model.
 
 use pikapro::request::RequestKind;
+use pikapro::setup::Change;
 use pikapro::{Battle, BattleOptions, Format, Progress, SideId};
 use pikapro_protocol::{pack_team, parse_seed, unpack_team, BattleInfo, Perspective, Players, Renderer};
 use serde_json::{json, Value};
@@ -15,6 +16,12 @@ const FORMAT_ID: &str = "gen9championsvgc2026regmd";
 const TURN_CAP: u16 = 150;
 /// A game with more choices than this is stuck.
 const MAX_CHOICES: usize = 20_000;
+/// One game in this many is played out although it is decided, so the model goes on seeing endings and its estimate of them is tested.
+const PLAYED_OUT: u64 = 5;
+/// A turn that both players give one of them this chance to win isn't kept to start another game from.
+const LOST: f64 = 0.95;
+/// The first turn that can be kept: the one before it is only the start of a game.
+const KEEP_FROM: u16 = 2;
 const SIDES: [SideId; 2] = [SideId::P1, SideId::P2];
 const NAMES: [&str; 2] = ["p1", "p2"];
 
@@ -23,7 +30,7 @@ pub struct Spec {
     /// told apart by this; the caller's own number
     pub id: u64,
     pub seed: u32,
-    /// packed
+    /// packed; not used with `from_turn_of`
     pub teams: [String; 2],
     /// the opponent's sheet is hidden, and what it hides is guessed
     pub closed: bool,
@@ -38,10 +45,20 @@ pub struct Spec {
     pub learn: [bool; 2],
     /// the smoothing of those records' advantages
     pub lam: f64,
+    /// and of their returns, what the win estimate is trained towards
+    pub lam_value: f64,
+    /// both players' win estimates agreeing by this much at the start of a turn end the game, with each side's own estimate as its
+    /// result; 0 never. A game with a replay record and one in `PLAYED_OUT` are played to their end
+    pub decided: f64,
+    /// one of its turns, any with the same chance, is kept to start another game from (`End::saved`)
+    pub keep_turn: bool,
+    /// starts from the turn that this ended game kept, with its teams, sheets and what both players know, but luck of its own and, in half
+    /// of the games, one change that both players see (`change`)
+    pub from_turn_of: Option<u64>,
 }
 
 /// A decision that waits for the model.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Ask {
     pub side: usize,
     /// 0 a turn, 1 a forced switch, 2 team preview
@@ -59,6 +76,7 @@ pub struct Ask {
 }
 
 /// One choice that was sent to the battle.
+#[derive(Clone)]
 struct Step {
     side: usize,
     round: u32,
@@ -69,14 +87,16 @@ struct Step {
 }
 
 /// How a game ended.
-#[derive(Debug)]
 pub struct End {
     /// engine/src/worker.js's end frame; a finished game that is learned from has `records`, [side, steps, bytes] for each of `records`,
     /// `tainted` when the model failed at one of its choices (it then has none), and `unwritable`, the reason, when one can't be made
     pub frame: Value,
     pub records: Vec<u8>,
+    /// the turn it kept (`Spec::keep_turn`), as it was before either player chose
+    pub saved: Option<Box<Game>>,
 }
 
+#[derive(Clone)]
 pub struct Game {
     pub id: u64,
     pub hidden: bool,
@@ -84,6 +104,13 @@ pub struct Game {
     record: bool,
     learn: [bool; 2],
     lam: f64,
+    lam_value: f64,
+    /// `Spec::decided`, 0 when this game is played out
+    decided: f64,
+    /// each player's latest win estimate
+    estimates: [f64; 2],
+    /// the game was ended as decided, for this player
+    ahead: Option<usize>,
     /// every decision so far, number q at q - 1, when the game is learned from
     kept: Vec<Kept>,
     teams: [String; 2],
@@ -100,6 +127,11 @@ pub struct Game {
     round: u32,
     q: u32,
     steps: Vec<Step>,
+    /// turns that could be kept so far, when one is
+    keep: Option<u64>,
+    /// the turn being played, when it is the one to keep unless it turns out to be lost, and the one kept so far
+    candidate: Option<Box<Game>>,
+    saved: Option<Box<Game>>,
     /// choices made here since the pool last asked
     pub forced: u32,
     pub asks: Vec<Ask>,
@@ -130,10 +162,12 @@ impl Game {
             .with_open_sheets(both, &battle));
         let hidden = hides_names(u64::from(spec.seed), if spec.training { "training" } else { "evaluation" })?;
         let player = |i: usize| Player::new(shared.clone(), i, &teams[i], spec.closed, hidden);
-        let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam,
+        let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam, lam_value: spec.lam_value,
+            decided: if spec.record || plays_out(spec.seed) { 0.0 } else { spec.decided }, estimates: [f64::NAN; 2], ahead: None,
             kept: Vec::new(), players: [player(0)?, player(1)?], teams, shown,
             choices: Players::new(sheets.each_ref().map(|s| s.nicknames(&format))), battle, owes: [false; 2], waits: [None; 2],
-            refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new() };
+            refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new(),
+            keep: spec.keep_turn.then_some(0), candidate: None, saved: None };
         for i in 0..2 {
             for line in game.shown[i].header() {
                 game.players[i].line(&line)?;
@@ -141,6 +175,37 @@ impl Game {
         }
         game.moved_on()?;
         Ok(game)
+    }
+
+    /// A game that goes on from the turn `saved` stands at (`Spec::from_turn_of`).
+    pub fn from_turn(saved: Game, spec: &Spec) -> Result<Game, String> {
+        let seed = parse_seed(&seed_text(spec.seed)).ok_or("a seed that can't be read")?;
+        let mut game = Game { id: spec.id, seed: spec.seed, record: false, learn: spec.learn, lam: spec.lam, lam_value: spec.lam_value,
+            decided: if plays_out(spec.seed) { 0.0 } else { spec.decided }, battle: saved.battle.restart(seed, change(spec.seed)), ..saved };
+        game.moved_on()?;
+        Ok(game)
+    }
+
+    /// At the start of a turn that could be kept: keeps it with a chance of 1 in as many as there were, so each has the same.
+    fn keep_turn(&mut self) {
+        let turns = self.battle.turn() >= KEEP_FROM && self.owes == [true; 2] && self.waits == [None; 2] && self.refused.iter().all(Vec::is_empty)
+            && SIDES.iter().all(|s| matches!(self.battle.request_data(*s).kind, RequestKind::Move { .. }));
+        let Some(so_far) = self.keep.as_mut().filter(|_| turns) else { return };
+        *so_far += 1;
+        if draw(self.seed, *so_far) % *so_far != 0 {
+            return;
+        }
+        // (what is only for this game's own end stays here)
+        let own = (std::mem::take(&mut self.kept), std::mem::take(&mut self.steps), std::mem::take(&mut self.saved), self.keep.take());
+        self.candidate = None;
+        let turn = Game { asks: Vec::new(), blocks: Vec::new(), q: 0, forced: 0, ..self.clone() };
+        (self.kept, self.steps, self.saved, self.keep) = own;
+        self.candidate = Some(Box::new(turn));
+    }
+
+    /// Who both players' estimates of this turn say wins, with at least this chance.
+    fn agreed(&self, chance: f64) -> Option<usize> {
+        (0..2).find(|w| self.estimates[*w] >= chance && self.estimates[1 - w] <= 1.0 - chance)
     }
 
     /// The battle has gone on: both players read what they are shown of it, and new choices are owed.
@@ -157,12 +222,20 @@ impl Game {
             self.owes[i] = !self.battle.is_over() && self.battle.request_data(side).kind != RequestKind::Wait;
         }
         self.round += 1;
+        if self.agreed(LOST).is_none() {
+            self.saved = self.candidate.take().or(self.saved.take());
+        }
+        self.candidate = None;
+        self.estimates = [f64::NAN; 2]; // (a player with a single choice is not asked, and an older estimate must not end the game)
         Ok(())
     }
 
     /// Plays on until both players wait for the model, or the game ends.
     pub fn play(&mut self) -> Outcome {
         'on: loop {
+            if self.ahead.is_some() {
+                return Ok(Some(self.finish("decided", self.ahead, self.battle.turn())));
+            }
             if self.battle.is_over() {
                 let result = self.battle.result().ok_or("a battle that is over without a result")?;
                 let reason = if result.winner.is_some() { "win" } else { "tie" };
@@ -172,11 +245,12 @@ impl Game {
                 return Ok(Some(self.finish("turncap", None, TURN_CAP)));
             }
             if self.steps.len() > MAX_CHOICES {
-                return Ok(Some(End { frame: self.end("hang", None, self.battle.turn()), records: Vec::new() }));
+                return Ok(Some(End { frame: self.end("hang", None, self.battle.turn()), records: Vec::new(), saved: None }));
             }
             if self.owes == [false; 2] {
                 return Err("nobody owes a choice".into());
             }
+            self.keep_turn();
             for i in 0..2 {
                 if self.owes[i] && self.waits[i].is_none() && !self.ask(i)? {
                     self.choose(i, 0, None)?;
@@ -224,6 +298,13 @@ impl Game {
             kept.numbers = numbers;
         }
         self.waits[i] = None;
+        self.estimates[i] = numbers.map_or(f64::NAN, |x| x.value);
+        if self.decided > 0.0 && self.waits == [None; 2] && matches!(self.battle.request_data(SIDES[i]).kind, RequestKind::Move { .. }) {
+            self.ahead = self.agreed(self.decided);
+            if self.ahead.is_some() {
+                return Ok(()); // (the choices of this turn are not made)
+            }
+        }
         self.choose(i, a, Some((q, a)))
     }
 
@@ -250,18 +331,20 @@ impl Game {
     }
 
     /// The end of a game with a result.
-    fn finish(&self, reason: &str, winner: Option<usize>, turns: u16) -> End {
+    fn finish(&mut self, reason: &str, winner: Option<usize>, turns: u16) -> End {
         let (mut frame, mut records) = (self.end(reason, winner, turns), Vec::new());
         if self.learn != [false; 2] {
             let mut list = Vec::new();
             if self.kept.iter().any(|k| k.numbers.is_some_and(|x| !x.finite())) {
                 frame["tainted"] = json!(true);
             } else {
-                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted")
+                // (a decided game's last turn was never played: its estimates are the result of what came before)
+                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted" && (self.ahead.is_none() || s.round < self.round))
                     .filter_map(|s| s.answered.map(|(q, choice)| Played { kept: q as usize - 1, choice })).collect();
                 for i in (0..2).filter(|i| self.learn[*i]) {
-                    let (from, reward) = (records.len(), winner.map_or(0.5, |w| f64::from(u8::from(w == i))));
-                    match record::write(&self.kept, &played, i, reward, self.lam, &mut records) {
+                    let result = winner.map_or(0.5, |w| f64::from(u8::from(w == i)));
+                    let (from, reward) = (records.len(), if self.ahead.is_some() { self.estimates[i] } else { result });
+                    match record::write(&self.kept, &played, i, reward, [self.lam, self.lam_value], &mut records) {
                         Ok(0) => {}
                         Ok(steps) => list.push(json!([NAMES[i], steps, records.len() - from])),
                         Err(why) => frame["unwritable"] = json!(why),
@@ -270,7 +353,10 @@ impl Game {
             }
             frame["records"] = json!(list);
         }
-        End { frame, records }
+        if self.saved.is_some() {
+            frame["saved"] = json!(true);
+        }
+        End { frame, records, saved: self.saved.take() }
     }
 
     /// Every choice that was sent to the battle.
@@ -287,7 +373,7 @@ impl Game {
 
     /// What worker.js says of an ended game. A game without a result has reason 'crash' or 'hang'.
     pub fn end(&self, reason: &str, winner: Option<usize>, turns: u16) -> Value {
-        let result = matches!(reason, "win" | "tie" | "turncap")
+        let result = matches!(reason, "win" | "tie" | "turncap" | "decided")
             .then(|| json!({"winner": winner.map(|w| NAMES[w]), "draw": winner.is_none(), "turns": turns}));
         let id = self.id.to_string();
         let mut end = json!({"t": "end", "g": id, "reason": reason, "result": result, "decisions": self.steps.len()});
@@ -303,6 +389,31 @@ impl Game {
                 "teams": {"p1": self.teams[0], "p2": self.teams[1]}, "choices": choices, "result": result});
         }
         end
+    }
+}
+
+/// Whether the game with this seed is played out even when it is decided.
+fn plays_out(seed: u32) -> bool {
+    (u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) % PLAYED_OUT == 0
+}
+
+/// A number that depends on a game's seed and `i` alone.
+fn draw(seed: u32, i: u64) -> u64 {
+    let mut x = (u64::from(seed) << 32 | i).wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// What is changed of the turn that the game with this seed starts from: in half of the games nothing, else Trick Room comes up, a
+/// Tailwind on either side, or everyone on the field has half its HP left.
+fn change(seed: u32) -> Option<Change> {
+    match draw(seed, 0) % 12 {
+        0 | 1 => Some(Change::TrickRoom),
+        2 => Some(Change::Tailwind(SideId::P1)),
+        3 => Some(Change::Tailwind(SideId::P2)),
+        4 | 5 => Some(Change::HalfHp),
+        _ => None,
     }
 }
 
