@@ -190,7 +190,7 @@ def league_options(cfg: dict) -> dict:
         return {}
     return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
             "start_from": None if s["start_from"] is None else str(_file(s["start_from"])),
-            **{k: s[k] for k in ("plateau", "min_gain", "gate_benchmark") if k in s}}
+            **{k: s[k] for k in ("plateau", "min_gain", "first_updates", "record_every", "misses_join", "gate_benchmark", "gate_benchmark_also") if k in s}}
 
 
 def evaluation_options(cfg: dict) -> dict:
@@ -977,7 +977,8 @@ class Run:
                          {"rate": vb.get("rate"), "games": vb.get("games"), "promoted": rec.get("promoted"),
                           "failed_rule": rec.get("failed_rule"), "attempt": rec.get("attempt"),
                           **({"slices": vb["slices"]} if "slices" in vb else {})})
-        self.metrics.log("yardstick_win_rates", int(rec["check"]), rec.get("yardsticks"))
+        if rec.get("yardsticks"):
+            self.metrics.log("yardstick_win_rates", int(rec["check"]), rec["yardsticks"])
 
     def _backfill_metrics(self) -> None:
         """Check-, version- and V0-keyed series: anything committed but not yet logged (a fresh run's V0, or a check

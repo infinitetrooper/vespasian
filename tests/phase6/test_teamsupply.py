@@ -134,3 +134,22 @@ def test_close_ends_an_ask_that_waits():
     maker.close()
     t.join(10)
     assert not t.is_alive() and seen and maker._p is None
+
+
+def test_an_ask_that_fails_says_why_and_the_next_one_gets_a_new_helper():
+    from vespasian.league import play
+
+    with play.TeamMaker(PACK) as maker:
+        with pytest.raises(RuntimeError, match="nofolder"):
+            maker.drawn([3], ["/nofolder"])
+        assert list(maker.drawn([3])[0]) == [3]
+
+
+def test_nothing_starts_after_close():
+    from vespasian.league import play
+
+    maker = play.TeamMaker(PACK)
+    maker.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        maker.drawn([3])
+    assert maker._p is None

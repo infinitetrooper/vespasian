@@ -78,6 +78,7 @@ import math
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -206,6 +207,8 @@ class TeamMaker:
     def __init__(self, pool=None) -> None:
         self.pool = pool
         self._p = self._dir = None
+        self._closed = False
+        self._lock = threading.Lock()                         # starting and closing may come from two threads
 
     def __enter__(self) -> "TeamMaker":
         return self
@@ -229,9 +232,12 @@ class TeamMaker:
         """({seed: packed team}, {seed: where it came from})."""
         if not (uniq := _seeds(seeds)):
             return {}, {}
-        if self._p is None:
-            self._start()
-        p, folder, line = self._p, self._dir, ""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("the team maker is closed")
+            if self._p is None:
+                self._start()
+            p, folder, line = self._p, self._dir, ""
         with contextlib.suppress(BrokenPipeError):
             p.stdin.write(json.dumps({"seeds": uniq, "added": [str(Path(a).resolve()) for a in added]}) + "\n")
             p.stdin.flush()
@@ -240,7 +246,7 @@ class TeamMaker:
             p.wait()
             errors = Path(folder.name) / "errors"
             why = errors.read_text(errors="replace")[-2000:] if errors.exists() else "it was closed"
-            self.close()
+            self._end()
             raise RuntimeError(f"teamseeds.js failed: {why}")
         out = json.loads(line)
         teams = {int(k): v for k, v in out["teams"].items()}
@@ -250,7 +256,12 @@ class TeamMaker:
         return teams, {int(k): v for k, v in out.get("meta", {}).items()}
 
     def close(self) -> None:
-        p, self._p = self._p, None
+        self._closed = True
+        self._end()
+
+    def _end(self) -> None:
+        with self._lock:
+            p, self._p = self._p, None
         if p is not None:
             p.kill()                                          # first: an ask that waits on another thread ends with it
             p.wait()
@@ -689,7 +700,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                         told.add(i)
                         on_result(i, player.results[i])
                 if now - player.last_end > stall_s:
-                    stuck = sorted({G.worker for G in player.games.values()})
+                    stuck = sorted({G.worker for G in player.games.values()}) if isinstance(srv, BridgeServer) else []
                     if not stuck:
                         raise RuntimeError(f"no league game ended for {stall_s:.0f} s ({len(player.results)} of "
                                            f"{len(schedule)} done)")
