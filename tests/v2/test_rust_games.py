@@ -185,6 +185,7 @@ def test_ending_decided_games_is_a_setting_of_development_runs():
 
 def lopsided(decided: float, games: int = 60, from_round: int = 7, record: bool = False, values=(0.97, 0.02)) -> tuple:
     """Games with scripted answers, both sides learning. From `from_round` on p1 gives itself values[0] and p2 values[1], before that both 0.5.
+    `values` can also be a function of the game, the side, and the round.
     -> ({game: (end frame, {side: samples})}, {(game, side, round): (kind, value)})."""
     from tests.battles.test_battles import specs
     from vespasian.rsbattles.pool import ANSWER, Pool
@@ -198,7 +199,7 @@ def lopsided(decided: float, games: int = 60, from_round: int = 7, record: bool 
             ends[int(e["g"])] = e, {side: raw_samples5(bytes(r)) for side, _, r in e["records"]}
         answers, numbers = np.empty(len(batch), ANSWER), np.empty((len(batch), 3))
         for i, (g, _, _, rq, q, n, side, kind, _) in enumerate(batch.rows.tolist()):
-            v = values[side] if rq >= from_round else 0.5
+            v = values(g, side, rq) if callable(values) else values[side] if rq >= from_round else 0.5
             asked[g, side, rq] = kind, v
             answers[i], numbers[i] = (g, q, (g * 31 + rq * 17 + side * 5) % n), (-1.0, v, 0.1)
     pool.close()
@@ -216,13 +217,13 @@ def test_a_decided_game_ends_with_the_estimates_as_its_result():
         end, sides = cut[g]
         assert end["result"]["winner"] == "p1" and not end["result"]["draw"]
         last = max(rq for h, _, rq in asked if h == g)
-        assert all(asked[g, s, last][0] == 0 for s in (0, 1) if (g, s, last) in asked) and last >= 7
+        assert all(asked[g, s, last][0] == 0 for s in (0, 1)) and last >= 7      # both were asked for a move at that moment
         for side, result in (("p1", 0.97), ("p2", 0.02)):
             got, whole = sides[side], full[g][1][side]
             assert 0 < len(got) < len(whole)
             assert [(bytes(x[0]), x[1], x[3], x[4], x[5]) for x in got] == [(bytes(x[0]), x[1], x[3], x[4], x[5]) for x in whole[:len(got)]]
             assert got[-1][7] == pytest.approx(result, abs=1e-6)               # the last played choice led to a position worth `result`
-            assert (g, 0 if side == "p1" else 1, last) not in asked or len(got) == sum(1 for h, s, rq in asked if h == g and s == (side == "p2") and rq < last)
+            assert len(got) == sum(1 for h, s, rq in asked if h == g and s == (side == "p2") and rq < last)
 
 
 @built
@@ -233,6 +234,16 @@ def test_what_does_not_end_early():
     assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, record=True)[0].values())
     assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, values=(0.97, 0.06))[0].values())     # only one side is sure
     assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, values=(0.97, 0.97))[0].values())     # both think they win
+
+
+@built
+def test_an_estimate_of_an_earlier_moment_does_not_end_a_game():
+    # p2 always says it loses. p1 says it wins only on turns where p2 has a single choice and is not asked, so the two never agree at one moment.
+    _, asked = lopsided(0, games=300)
+    alone = {(g, rq) for (g, side, rq), (kind, _) in asked.items() if side == 0 and kind == 0 and (g, 1, rq) not in asked}
+    assert len(alone) > 20
+    ends, _ = lopsided(0.95, games=300, values=lambda g, side, rq: 0.02 if side else 0.97 if (g, rq) in alone else 0.5)
+    assert not [g for g, (e, _) in ends.items() if e["reason"] == "decided"]
 
 
 @built

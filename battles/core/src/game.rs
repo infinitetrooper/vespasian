@@ -169,6 +169,7 @@ impl Game {
             self.owes[i] = !self.battle.is_over() && self.battle.request_data(side).kind != RequestKind::Wait;
         }
         self.round += 1;
+        self.estimates = [f64::NAN; 2]; // (a player with a single choice is not asked, and an older estimate must not end the game)
         Ok(())
     }
 
