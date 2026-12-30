@@ -27,7 +27,9 @@ processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} i
 "fast_gpu", our own GPU kernels, and "scale_loss", which half precision needs to keep small gradients (docs/decisions.md). render()
 puts all into the run's trainer block; without them it says nothing about them, and the code's defaults hold.
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
-the more games wait for one, the larger its batches. {"rust_game_threads": 2} has the training games played in Rust by that many
+the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
+choosing moves in Rust (chooser/); "half": true beside it, its layers in half precision, which a real run refuses for now.
+{"rust_game_threads": 2} has the training games played in Rust by that many
 threads (vespasian/rsbattles), in development runs only for now.
 Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
@@ -171,8 +173,8 @@ SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "bel
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
 LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fast_gpu", "scale_loss")})
-SPEED = _object({}, {"actor_device": _one_of("cpu"), "games_in_flight": _whole(8), "learner": LEARNER_SPEED,
-                     "rust_game_threads": _whole(1)})
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}),
+                     "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "rust_game_threads": _whole(1)})
 
 MIN_GAIN = _object({"points": _number(0, above=True), "doublings": _whole(1), "first_games": _whole(1), "checks": _whole(1)})
 
@@ -568,6 +570,8 @@ def _trainer_speed(speed: dict) -> dict:
     out = {}
     if "actor_device" in speed:
         out["actor_device"] = speed["actor_device"]
+    if speed.get("actor"):
+        out["actor"] = dict(speed["actor"])
     if "games_in_flight" in speed:
         out["games_in_flight"] = speed["games_in_flight"]
     if "rust_game_threads" in speed:

@@ -450,6 +450,7 @@ KEEP_TABLES = True
 VERIFY_TABLES = False                                    # tests: make them again at every use and compare
 TABLE_COUNTS = {"kept": 0, "made": 0, "not_kept": 0}     # forward passes that read them, made them to keep, made their own
 _KEPT = "_kept_tables"
+KEPT_CHOOSER = "_kept_chooser"                            # rschooser.chooser: the weights as the Rust chooser holds them
 
 
 class KeptTablesError(RuntimeError):
@@ -1226,9 +1227,10 @@ class FullNet(nn.Module):
 
     def clear_tables(self) -> None:
         self.__dict__.pop(_KEPT, None)
+        self.__dict__.pop(KEPT_CHOOSER, None)
 
     def __getstate__(self) -> dict:                       # copies and pickles carry no kept table
-        return {k: v for k, v in self.__dict__.items() if k != _KEPT}
+        return {k: v for k, v in self.__dict__.items() if k not in (_KEPT, KEPT_CHOOSER)}
 
     def load_state_dict(self, *args, **kw):
         self.clear_tables()
@@ -1312,6 +1314,8 @@ class FullNet(nn.Module):
         return self._policy_parts(b, self.trunk(b))
 
     def forward(self, b, predict: bool = True) -> NetOut5:
+        if hasattr(b, "play"):                                # rschooser.chooser.Blocks: the same pass, in Rust
+            return NetOut5(*b.play(self), None)
         i = self._inputs(b)
         if i is not None:
             return self._forward_in(i, predict)
