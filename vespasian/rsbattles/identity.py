@@ -44,7 +44,7 @@ def compare(games: list[dict], pool: Pool, r: Counter, different: list) -> None:
     def note(i: int, what: str, old, new) -> None:
         r[what] += 1
         if len(different) < 20:
-            different.append({"what": what, "kind": games[i]["kind"], "closed": games[i]["spec"]["closed"], "seed": games[i]["spec"]["seed"],
+            different.append({"what": what, "kind": games[i]["kind"], "spec": games[i]["spec"],
                               "old": old, "new": new})
 
     new, answers = [{**g["spec"], "id": i} for i, g in enumerate(games)], []
