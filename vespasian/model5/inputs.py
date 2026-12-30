@@ -355,8 +355,8 @@ class RolloutInputs:
     """batch: the rollout's on the CPU; perms Long[passes, n] on the CPU. The tables (one row per position, distinct move,
     fact row read, option used) go to the device once, and so do, in one copy, the index lists of every minibatch."""
 
-    def __init__(self, batch, perms: torch.Tensor, minibatch: int, device):
-        dev = torch.device(device)
+    def __init__(self, batch, perms: torch.Tensor, minibatch: int, device, send: bool = True):
+        dev = self.dev = torch.device(device)
         self.batch_keys = [h for h in HEADS if f"{h[1]}sopt_cat" in batch]
         n, Fr = len(batch), batch["fact_cat"].shape[1]
         self.Fr, self.pad = Fr, N.pads(dev)
@@ -444,15 +444,23 @@ class RolloutInputs:
                 plans.append(lists)
                 self._sizes.append(size)
         self._plans = [{k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in p.items()} for p in plans]
+        self.table_bytes = sum(v.numel() * v.element_size() for v in table.values())
+        self.list_bytes = 8 * sum(v.numel() for p in self._plans for v in p.values())
+        self.table = table
+        if send:
+            self.send()
+
+    def send(self) -> None:
+        """To the device, waiting for none of it. (send=False leaves it to the caller: a thread beside the training may work the
+        inputs out, but only the training's own thread uses the GPU.)"""
+        dev = self.dev
         if dev.type != "cpu":
             cpu = [v.reshape(-1) for p in self._plans for v in p.values()]
             cut = iter(torch.cat(cpu).to(dev, non_blocking=True).split([v.shape[0] for v in cpu]))
             # (windows on the packed copy, no job each: what reads them, index_select, index_add, index_copy, embedding and
             # embedding_bag and their backward passes, are kernels that start at a buffer's offset in torch 2.15's source)
             self._plans = [{k: next(cut).view(v.shape) for k, v in p.items()} for p in self._plans]
-        self.table_bytes = sum(v.numel() * v.element_size() for v in table.values())
-        self.list_bytes = 8 * sum(v.numel() for p in self._plans for v in p.values())
-        self.table = one_copy(table, dev)[0] if dev.type != "cpu" else table      # (waits for none, as the lists' copy)
+            self.table = one_copy(self.table, dev)[0]
 
     def _padded(self, count: int, n: int) -> int:
         return max(count, N.pad_size(count, n)) if self.pad and n > 0 else count
@@ -511,20 +519,27 @@ class RolloutInputs:
 
 
 class InputsAhead:
-    """A rollout's inputs for one pass over it, made `each` minibatches at a time, when the first of them is asked for. No copy
-    waits for the GPU, so it learns from one part while the CPU makes the next. (With more passes a row would be made in each:
-    RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
+    """A rollout's inputs for one pass over it, made `each` minibatches at a time, when the first of them is asked for (the very
+    first at once). No copy waits for the GPU, so it learns from one part while the CPU makes the next. (With more passes a row
+    would be made in each: RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
 
     def __init__(self, batch, perm: torch.Tensor, minibatch: int, each: int, device):
         self.batch, self.parts, self.size, self.each, self.dev = batch, perm.split(minibatch * each), minibatch, each, device
-        self.rows = torch.arange(minibatch * each, device=device)
+        self.rows, self.now = None, self._part(0)                      # (the first: before the training starts)
+
+    def _part(self, part: int) -> RolloutInputs:
+        rows = self.parts[part]
+        return RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev, send=False)
 
     def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
         """The i-th minibatch's inputs, asked for in order; idx: its positions in the rollout."""
         part, k = divmod(i, self.each)
         if k == 0:
-            rows = self.parts[part]
-            self.now = RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev)
+            if part:
+                self.now = self._part(part)
+            else:
+                self.rows = torch.arange(self.size * self.each, device=self.dev)
+            self.now.send()
         return self.now.minibatch(k, self.rows[k * self.size:k * self.size + len(idx)])
 
 

@@ -328,17 +328,20 @@ def test_the_learners_save_and_load_commands_swap_the_two_kinds(tbatch, monkeypa
     from types import SimpleNamespace
 
     from vespasian.selfplay import learner
+    from vespasian.selfplay.ahead import Ahead
 
     b = _repeat(tbatch, 200, 14)
     off, on = _pair(b, monkeypatch, updates=2)
     ctl = {"version": SimpleNamespace(value=3)}
     for (tr, _), name in ((off, "plain"), (on, "flat")):
-        r = learner._command({"t": "save", "path": str(tmp_path / name)}, tr.model, tr, tmp_path / "w.pt", ctl, [], 2)
+        r = learner._command({"t": "save", "path": str(tmp_path / name)}, tr.model, tr, SimpleNamespace(write=lambda state: None), ctl,
+                             Ahead(None, 1, None, None), 2)
         assert r["ok"], r
     sizes = [(tmp_path / x).stat().st_size for x in ("plain", "flat")]
     assert abs(sizes[0] - sizes[1]) <= 0.01 * sizes[0]
     for (tr, _), name in ((off, "flat"), (on, "plain")):
-        r = learner._command({"t": "load", "path": str(tmp_path / name)}, tr.model, tr, tmp_path / "w.pt", ctl, [], 2)
+        r = learner._command({"t": "load", "path": str(tmp_path / name)}, tr.model, tr, SimpleNamespace(write=lambda state: None), ctl,
+                             Ahead(None, 1, None, None), 2)
         assert r["ok"], r
     from tests.phase5.test_plan_ahead5 import _rollout
 

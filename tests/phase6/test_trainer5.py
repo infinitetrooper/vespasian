@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing as mp
+import time
 
 import pytest
 import torch
@@ -176,7 +177,7 @@ def test_trainer5_with_its_own_actor_device(tmp_path):
         live = tr.live_settings()["actor"]
         assert live == {"device": "cpu", "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True,
                         "one_read": True,
-                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True}
+                        "rust": False, "half": False, "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True}
         assert tr.live_settings()["event_shortcut"] == "on"
         while tr.state()["feed_counts"].get("train_past", 0) < 2:
             tr.train_updates(1)
@@ -186,6 +187,37 @@ def test_trainer5_with_its_own_actor_device(tmp_path):
         st = tr.state()
         assert not actor.games and not srv._decides and st["discarded"] == 0 and srv.c["deaths"] == 0
         assert st["sampling"] == {"learner_train": ["train"], "snapshot": ["trimmed"]}
+    finally:
+        tr.close()
+
+
+def test_trainer5_goes_on_between_two_calls_and_never_past_its_limit(tmp_path):
+    """train_updates(n, ahead=1): the learner is not held when the call answers, makes at most one more, and every update is
+    counted once: in the next call's answer or in settle()'s."""
+    from vespasian.league.trainer5 import Trainer5
+    from vespasian.train.ppo import PPOConfig
+
+    tr = Trainer5(tmp_path, SEED + 6, model_config=model_api.tiny_config(), pool="top25", max_in_flight=8, device="cpu",
+                  ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=96, gae_lambda=0.95))
+    try:
+        tr.resume()
+        got = 0
+        for _ in range(3):
+            got += tr.train_updates(1, ahead=1)["updates"]
+            assert tr.learner.ctl["until"].value == got + 1 and got == tr.updates
+        clock, t0 = tr.learner.training_s(), time.monotonic()
+        while tr.learner.updates() < got + 1:                 # it goes on by itself, as far as it may
+            tr.srv.pump(0.005)
+            assert time.monotonic() - t0 < 60
+        time.sleep(0.3)
+        assert tr.learner.updates() == got + 1 and tr.learner.training_s() > clock
+        assert tr.settle() == 1 and tr.settle() == 0 and tr.updates == got + 1 and tr.loaded_version == got + 1
+        stopped = tr.learner.training_s()
+        assert model_api.weights_sha256(tr.snapshot()["weights"]) == model_api.weights_sha256(tr.model)
+        assert tr.learner.training_s() == stopped
+        assert tr.train_updates(2)["updates"] == 2 and tr.learner.ctl["until"].value == got + 3
+        tr.pause()
+        assert tr.learner.updates() == tr.updates == got + 3 and not (tmp_path / "trainer" / "learner.pt").exists()
     finally:
         tr.close()
 

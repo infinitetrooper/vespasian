@@ -16,6 +16,7 @@ What is pinned here:
 from __future__ import annotations
 
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -23,10 +24,14 @@ import torch
 
 from tests.phase7.helpers7 import (ADAPTIVE, Died, FakeClock, ScriptedPlayer, ScriptedTrainer7, gate_script,
                                    loop_config, scripted_kl)
+from vespasian.selfplay.ahead import Ahead
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = ("lr_schedule", "target_kl", "lr_min", "lr_max")
 ATTEMPT_3 = {"lr": 0.0003, "lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 0.00001, "lr_max": 0.001}
+
+NO_WEIGHTS = types.SimpleNamespace(write=lambda state: None)      # the learner's command handler alone: nobody reads its weights,
+NO_BATCH = Ahead(None, 1, None, None)                             # and no next batch was made
 
 
 def _league(run_dir, trainer, clock, *, script=None, k=5, every=600.0):
@@ -228,7 +233,6 @@ def test_the_learners_save_and_load_carry_the_rate_and_training_goes_on_identica
     trainer (the starting rate, another shuffle seed), the next updates use the same rates and give the same weights as
     without a break: nothing is copied by hand. A state whose shuffle generator was dropped gives other weights."""
     import copy
-    import types
 
     from tests.phase5.test_adaptive_lr5 import _rollout
     from vespasian.model.net import ThinNet
@@ -250,26 +254,26 @@ def test_the_learners_save_and_load_carry_the_rate_and_training_goes_on_identica
 
     rows = [up(a, 40 + i) for i in range(2)]
     assert rows[-1]["lr_next"] != 3e-4
-    r = _command({"t": "save", "path": str(tmp_path / "s.pt")}, m, a, tmp_path / "w.pt", ctl, [], 2)
+    r = _command({"t": "save", "path": str(tmp_path / "s.pt")}, m, a, NO_WEIGHTS, ctl, NO_BATCH, 2)
     assert r["ok"] and r["lr"] == a.current_lr()
     assert b.current_lr() == 3e-4
-    r = _command({"t": "load", "path": str(tmp_path / "s.pt")}, m2, b, tmp_path / "w2.pt", ctl, [], 0)
+    r = _command({"t": "load", "path": str(tmp_path / "s.pt")}, m2, b, NO_WEIGHTS, ctl, NO_BATCH, 0)
     assert r["ok"] and r["lr"] == b.current_lr() == a.current_lr()
     assert torch.equal(a.gen.get_state(), b.gen.get_state()) and a.updates == b.updates == 2
     raw = torch.load(tmp_path / "s.pt", weights_only=True)
     del raw["shuffle"]
     torch.save(raw, tmp_path / "dropped.pt")
-    assert _command({"t": "load", "path": str(tmp_path / "dropped.pt")}, m3, dropped, tmp_path / "w3.pt", ctl, [], 0)["ok"]
+    assert _command({"t": "load", "path": str(tmp_path / "dropped.pt")}, m3, dropped, NO_WEIGHTS, ctl, NO_BATCH, 0)["ok"]
     for i in range(3):
         x, y, _ = up(a, 60 + i), up(b, 60 + i), up(dropped, 60 + i)
         assert (x["lr"], x["lr_next"], x["lr_change"]) == (y["lr"], y["lr_next"], y["lr_change"])
         assert {k: v for k, v in x.items()} == {k: v for k, v in y.items()}
     assert all(torch.equal(p, q) for p, q in zip(m.state_dict().values(), m2.state_dict().values()))
     assert not all(torch.equal(p, q) for p, q in zip(m.state_dict().values(), m3.state_dict().values()))   # the control
-    q = _command({"t": "hparams?"}, m2, b, tmp_path / "w2.pt", ctl, [], 3)
+    q = _command({"t": "hparams?"}, m2, b, NO_WEIGHTS, ctl, NO_BATCH, 3)
     assert q["lr"] == b.current_lr() and set(q["param_group_lrs"]) == {q["lr"]} and q["entropy_coef"] == 0.01
     assert [q[k] for k in KEYS] == ["adaptive", 0.015, 1e-5, 1e-3]
-    bad = _command({"t": "hparams", "lr": 1e-3, "entropy_coef": 0.0}, m2, b, tmp_path / "w2.pt", ctl, [], 3)
+    bad = _command({"t": "hparams", "lr": 1e-3, "entropy_coef": 0.0}, m2, b, NO_WEIGHTS, ctl, NO_BATCH, 3)
     assert not bad["ok"] and b.current_lr() == q["lr"] and b.cfg.entropy_coef == 0.01
 
 
@@ -306,12 +310,12 @@ def test_the_first_update_after_a_load_cannot_raise_the_rate(tmp_path, which, sh
         return st["lr_change"], st["lr_next"]
 
     def load():
-        assert _command({"t": "load", "path": str(p)}, m, t, tmp_path / "w.pt", ctl, [], 0)["ok"]
+        assert _command({"t": "load", "path": str(p)}, m, t, NO_WEIGHTS, ctl, NO_BATCH, 0)["ok"]
 
     p = tmp_path / "s.pt"
     assert up(0.0074) == ("up", pytest.approx(4.5e-4))              # an uninterrupted run: the rule as it was
     assert up(0.05) == ("down", pytest.approx(3e-4))
-    assert _command({"t": "save", "path": str(p)}, m, t, tmp_path / "w.pt", ctl, [], 2)["ok"]
+    assert _command({"t": "save", "path": str(p)}, m, t, NO_WEIGHTS, ctl, NO_BATCH, 2)["ok"]
     if not shuffle:
         raw = torch.load(p, weights_only=True)
         del raw["shuffle"]
