@@ -44,6 +44,20 @@ def test_only_turn_decisions_of_a_seat_that_looks_ahead():
     assert d.c["started"] == 0
 
 
+def test_team_preview_is_looked_ahead_only_when_the_block_says_so():
+    cfg = settings.play({"play": {"depth": 1, "my_width": 3, "preview": 2, "preview_worlds": 4}})
+    d, spec = driver(cfg)
+    assert (spec["la"]["p1"]["preview"], spec["la"]["p1"]["preview_worlds"]) == (2, 4)
+    assert d.wants(("g1", "p1", 1), cfg, "preview", POLICY) and not d.wants(("g1", "p1", 1), cfg, "switch", POLICY)
+    frame = d.decide(msg(kind="preview"), POLICY, 0.5, "trimmed", raw=4)
+    assert frame["t"] == "la" and frame["cand"] == [1, 2, 4]
+    assert d.frame(done(), "A", 0) in (1, 2, 4) and d.summary()["looked"] == 1
+    assert d.decide(msg(q=2, kind="switch"), POLICY, 0.5, "trimmed", raw=4) == 4
+    advice = settings.train({"train": {"depth": 1, "share": 1.0}})                 # advice has no team preview
+    a, _ = driver(advice, mode="advice")
+    assert a.decide(msg(kind="preview"), POLICY, 0.5, "train", raw=4) == 4 and a.c["turns"] == 0
+
+
 def test_skip_top_prob():
     cfg = {**CFG, "skip_top_prob": 0.8}
     d, _ = driver(cfg)

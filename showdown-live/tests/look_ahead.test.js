@@ -25,6 +25,16 @@ function atTurn(rules = 'open') {
 	}
 }
 
+/** A real player at team preview. */
+function atPreview(rules = 'open') {
+	const kit = setup();
+	const game = new Game({gameId: 'la', seed: 11, teams: {p1: Teams.unpack(TEAMS[0]), p2: Teams.unpack(TEAMS[1])}});
+	const seat = new Seat(kit, game, 'p1', {rules});
+	const out = seat.look();
+	assert.equal(out.kind, 'preview');
+	return {pipe: seat.bot, request: seat.request, refused: [], out};
+}
+
 /** A brain that answers rows with the engine's fake model; `on` changes what it does with a frame. */
 function brainOf(on = {}) {
 	const model = fakeModel(1);
@@ -63,6 +73,24 @@ test('the move comes from the table; the win chance and the chat stay the raw mo
 		assert.deepEqual(told, [{t: 'la_played', g: 'g', q: 3, i: 4}]);
 		const done = asked.find(m => m.t === 'la_done');
 		assert.equal(done.worlds[0].table.length, 6);
+	}
+});
+
+test('team preview is looked ahead when `preview` is above 0, with open sheets', async () => {
+	const off = new LookAhead({brain: brainOf().brain, settings: SETTINGS});
+	const on = {...SETTINGS, preview: 2, preview_worlds: 2};
+	assert.equal(off.wants(atPreview().out), false);
+	for (const [rules, reason, i] of [['open', null, 4], ['closed', 'unsupported:preview-closed', 2]]) {
+		const b = brainOf();
+		const la = new LookAhead({brain: b.brain, settings: on});
+		const at = atPreview(rules);
+		assert.equal(la.wants(at.out), true);
+		const {reply, look} = await la.decide({...at, head: {t: 'decide', g: 'g', q: 1, n: at.out.n, kind: 'preview'}, t0: Date.now()});
+		assert.deepEqual([reply.i, look.reason, look.raw], [i, reason, 2]);
+		const done = b.asked.find(m => m.t === 'la_done');
+		if (reason) continue;
+		assert.equal(done.worlds.length, 2);
+		assert.ok(done.worlds.every(w => w.opp.every(c => c.startsWith('team ')) && w.table.length === 6 && w.table.every(row => row.every(v => v !== null))));
 	}
 });
 
