@@ -42,6 +42,8 @@ What is faster (none of it changes a number the reference computes, except where
     minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU.
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
   - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
+  - PPOConfig.keep (1 = all): not the same training. Learn from this share of a batch, the decisions that teach most, each
+    weighted so that the average step is that of the whole batch (ppo.pick_rows).
   - SCALE_LOSS (off): not for speed. With half precision, keeps small gradients from being rounded away (LOSS_SCALE).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
@@ -52,6 +54,8 @@ more batch ahead, so training data would be one weight version older).
 """
 from __future__ import annotations
 
+import dataclasses
+
 import torch
 import torch.nn.functional as F
 
@@ -61,7 +65,7 @@ from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
-                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, step_part)
+                                 VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, pick_rows, step_part)
 
 
 def _clip_scale(grads, max_norm: float, scale: float = 1.0) -> tuple[torch.Tensor, torch.Tensor]:
@@ -112,22 +116,23 @@ SCALE_LOSS = False      # half precision only: see LOSS_SCALE
 LOSS_SCALE = 1024.0
 
 
-def lean_losses(out, actions, old_logp, adv, ret, label):
+def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
     """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
-    masked twice or multiplied by one."""
+    masked twice or multiplied by one. weight: what each row counts (ppo.pick_rows); None = all the same."""
+    mean = torch.mean if weight is None else lambda x: (x * weight).mean()
     logits = out.logits.float()
     zero = _net._const("zero", logits.device, lambda d: torch.zeros((), device=d))
     logp_all = F.log_softmax(logits, dim=-1)
     diff = logp_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
     safe = torch.where(logits - logits == 0, logp_all, zero)            # (x - x is 0 exactly when x is finite)
-    entropy = -(safe.exp() * safe).sum(-1).mean()
+    entropy = -mean((safe.exp() * safe).sum(-1))
     ratio = torch.exp(diff)
-    pg = -torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv).mean()
-    value_loss = (out.value.float() - ret).pow(2).mean()
+    pg = -mean(torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv))
+    value_loss = mean((out.value.float() - ret).pow(2))
     with torch.no_grad():
         off = ratio - 1.0
-        approx_kl = (off - diff).mean()
-        clip_frac = (off.abs() > CLIP).float().mean()
+        approx_kl = mean(off - diff)
+        clip_frac = mean((off.abs() > CLIP).float())
     pl = out.pred_logits
     if pl is None or pl.shape[-1] == 0:
         z = value_loss.new_zeros(())
@@ -136,7 +141,10 @@ def lean_losses(out, actions, old_logp, adv, ret, label):
     has = label >= 0
     ce = F.cross_entropy(torch.where(has.unsqueeze(-1), pl, zero), label.clamp(min=0), reduction="none")
     n_lab = has.sum().float()
-    pred_loss = torch.where(has, ce, zero).sum() / n_lab.clamp(min=1.0)
+    if weight is None:
+        pred_loss = torch.where(has, ce, zero).sum() / n_lab.clamp(min=1.0)
+    else:
+        pred_loss = torch.where(has, ce * weight, zero).sum() / torch.where(has, weight, zero).sum().clamp(min=1e-6)
     with torch.no_grad():
         correct = (pl.argmax(-1) == label).sum().float()                # (no row's best option is a missing label's -1)
     return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
@@ -203,11 +211,13 @@ class FastPPOTrainer(PPOTrainer):
         self._saved_state = None
         self._eager = not compile
 
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, weight=None):
         if not LEAN_LOSS:
+            if weight is not None:
+                raise ValueError("learning from a share of the decisions (keep) needs LEAN_LOSS")
             return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
         out = self.model(batch)
-        parts = lean_losses(out, actions, old_logp, adv, ret, label)
+        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
         total = _lean_total(parts, entropy_coef)
         if la is not None:
             extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
@@ -286,7 +296,6 @@ class FastPPOTrainer(PPOTrainer):
         actions, label = lo[0], lo[1]
         adv = (adv - adv.mean()) / (adv.std(unbiased=False) + ADV_EPS)   # normalised once per batch (as the reference)
         t = (actions, old_logp, adv, ret, label)
-        floats, whole = torch.stack([old_logp, adv, ret]), lo         # (one read by index each per minibatch)
 
         # the generator is drawn in the reference's order: the share's sample first, then one order per pass
         grad_share = None
@@ -298,6 +307,21 @@ class FastPPOTrainer(PPOTrainer):
                 grad_share = self._measure_share(few, tuple(x[idx] for x in t), torch.arange(len(few), device=dev))
             else:
                 grad_share = self._measure_share(batch, t, idx.to(dev))
+        weight, step = None, MINIBATCH * self.cfg.accumulate
+        m = int(self.cfg.keep * n) // step * step                     # whole steps; a batch too small for one is kept whole
+        if self.cfg.keep < 1.0 and m:
+            if la is not None:
+                raise ValueError("learning from a share of the decisions (keep) does not go with look-ahead targets")
+            chance = rollout.old_logp.double().exp()
+            teaches = adv.cpu().double().abs() * (1.0 - chance) + (rollout.returns - rollout.old_value).double().abs()
+            # (a number gone bad is kept, so that the update sees it and is skipped)
+            kept, weight = pick_rows(teaches.nan_to_num(1e6, 1e6), m, self.gen)
+            rollout = dataclasses.replace(rollout, batch=rollout.batch.index(kept), **{
+                k: getattr(rollout, k)[kept] for k in ("actions", "old_logp", "old_value", "advantages", "returns", "opp_label")})
+            on = kept.to(dev)
+            old_logp, adv, ret, lo, weight, n = old_logp[on], adv[on], ret[on], lo[:, on], weight.to(dev), m
+            batch = None if once else rollout.batch.to(dev)
+        floats, whole = torch.stack([old_logp, adv, ret] + ([] if weight is None else [weight])), lo      # (one read by index each)
         perms_cpu = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
         perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(rollout.batch)
@@ -336,8 +360,9 @@ class FastPPOTrainer(PPOTrainer):
                     self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
-                    total, parts = self._step_loss(mb, act, *floats.index_select(1, idx).unbind(0), lab,
-                                                   self.cfg.entropy_coef, *more)
+                    old, gain, won, *each = floats.index_select(1, idx).unbind(0)
+                    total, parts = self._step_loss(mb, act, old, gain, won, lab, self.cfg.entropy_coef, *more,
+                                                   **({"weight": each[0]} if each else {}))
                 by = share * scale
                 (total if by == 1 else total * by).backward()
                 gnorm = total.new_zeros(())

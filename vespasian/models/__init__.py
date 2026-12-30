@@ -217,7 +217,7 @@ SPEC = _object({
                     "entropy_coef": _number(0), "gae_lambda": SHARE, "batch_size": _whole(1),
                     "lr_schedule": _one_of("adaptive", "fixed"), "target_kl": _or_null(_number(0, above=True)),
                     "lr_min": _or_null(_number(0, above=True)), "lr_max": _or_null(_number(0, above=True)),
-                    "opp_pred_weight": _number(0)}, {"passes": _one_of(1, 2), "accumulate": _whole(1)}),
+                    "opp_pred_weight": _number(0)}, {"passes": _one_of(1, 2), "accumulate": _whole(1), "keep": _number(0.25, 1)}),
     "opponent_mix": _object({"past_share": SHARE, "weighting": _one_of("struggle", "uniform"), "max_loaded": _whole(1)},
                             {"floor": _number(0, 1, above=True), "half_life": _whole(1), "redraw_every": _whole(1)}),
     "start_from": _or_null(PATH),
