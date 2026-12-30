@@ -27,10 +27,16 @@ A choice as text goes through `Players::choose`. It answers what Showdown answer
 `Players::request` gives the request Showdown sends again. `Renderer::with_open_sheets` shows both teams at team preview,
 as our training format does.
 
+As in Showdown, a request can still give something away: a trapping ability, or an active Imprison, when the player has
+another Pokémon left to choose for. `check/tests/hidden.rs` changes everything else the other side hides, and what the
+player is sent stays the same.
+
 ## Starting in the middle, and guessing
 
 `Battle::setup` and `Battle::from_setup` save a battle between two turns and start one there. `Battle::with_guesses` puts
-guessed sets on one side for look-ahead: it keeps all that was shown, and says no when a guess contradicts it.
+guessed sets on one side for look-ahead. HP as shown, status, boosts, and used moves stay, and a guess without a used move or
+a Mega Evolution's stone is refused. Don't guess what the player was told (an announced ability, an item shown or lost,
+anything on an open team sheet): the battle can't know that.
 
 A rule can't be missing without notice: an ability or item asked for a callback the engine has no code for stops the
 battle with "no rule for", and tests ask for all of them, and for every move.
@@ -48,7 +54,7 @@ a file like the others without its `expect` lines, and run
 archive only if all of them agree.
 
 `cargo run --profile checked -p pikapro-check --bin played -- FILE` compares games our own bot played, choice by choice,
-through `engine/src/game.js`: every line, request, and refusal, and the winner.
+through `engine/src/game.js`: every line, request, and refusal, and the winner. It fails on a game that wasn't played to its end.
 
 ## Moving to another Showdown
 

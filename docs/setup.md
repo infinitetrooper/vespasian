@@ -97,3 +97,4 @@ commit with the pin's fingerprint still load.
 4. Run `node engine/tools/dict_build.js` and `node engine/tools/calc_gen.js`. Only `calc/data/sources.json` should change.
 5. Play the same games on both versions: `node engine/src/harness/showdown_same.js --old <checkout with the old Showdown>`.
 6. Check the calculator again and write its manifest: `python -m vespasian.verify.phase3_focused --basis showdown`.
+7. Move the Rust engine: [sim/README.md](../sim/README.md#moving-to-another-showdown).

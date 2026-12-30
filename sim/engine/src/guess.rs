@@ -2,20 +2,22 @@
 //! [`Battle::with_guesses`].
 
 use pikapro_data::gen9::{abilities, items};
-use pikapro_data::{AbilityId, Dex, ItemId, MoveId, Nature, SpeciesId, Stat, Stats};
+use pikapro_data::{AbilityId, ItemId, MoveId, Nature, SpeciesId, Stat, Stats};
 
 use crate::battle::{Battle, move_max_pp};
-use crate::format::{Gimmick, StatSystem};
+use crate::format::{Format, Gimmick, Mechanics, StatSystem};
 use crate::resolve;
 use crate::rng::Seed;
 use crate::state::{AbilityState, ItemState, MAX_MOVES, MoveSlot, PokemonState, SideId, Volatiles};
-use crate::stats::calc_stat;
+use crate::stats::{calc_stat, hp_shown};
 use crate::team::{Investment, PokemonSet, SetError};
 use crate::util::StackVec;
 
-/// The hidden parts of a set, as guessed. `None` leaves a part as it is,
-/// which is right only for what the player has seen: the battle a guess goes
-/// into may be the real one, and then what is left alone is the truth.
+/// The hidden parts of a set, as guessed. `None` leaves a part as it is.
+/// That is right only for what the player has seen (an ability that
+/// announced itself, an item shown or lost, everything on an open team
+/// sheet): the battle a guess goes into may be the real one, and then what
+/// is left alone is the truth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SetGuess {
     /// The set's ability. A Mega Evolved Pokémon keeps its Mega's, and one
@@ -76,7 +78,10 @@ impl Battle {
     ///
     /// # Errors
     ///
-    /// A [`GuessError`] when a guess contradicts what has happened.
+    /// A [`GuessError`] when a guess is no set the format could have, or
+    /// lacks a move that was used or the stone of a Mega Evolution. What was
+    /// only told (an ability announced, an item knocked off, a move Taunt
+    /// stopped) isn't in the battle's state: the caller doesn't guess it.
     pub fn with_guesses(&self, side: SideId, guesses: &[(u8, SetGuess)], seed: Seed) -> Result<Battle, GuessError> {
         let mut state = self.state;
         for (id, guess) in guesses {
@@ -109,7 +114,7 @@ impl Battle {
         };
         set.check(&self.format).map_err(GuessError::Set)?;
         if let Some(spread) = guess.spread {
-            guess_spread(self.format.dex, mon, spread)?;
+            guess_spread(&self.format, mon, spread)?;
         }
         if let Some(ability) = guess.ability {
             guess_ability(mon, ability);
@@ -125,12 +130,12 @@ impl Battle {
 }
 
 fn guess_spread(
-    dex: &Dex,
+    format: &Format,
     mon: &mut PokemonState,
     (nature, investment): (Nature, Investment),
 ) -> Result<(), GuessError> {
     let stats_of = |mon: &PokemonState, species: SpeciesId| {
-        let base = &dex.species(species).base_stats;
+        let base = &format.dex.species(species).base_stats;
         let mut stats = Stats::splat(0);
         for s in Stat::ALL {
             stats[s] = calc_stat(s, base[s], mon.ivs[s], mon.evs[s], mon.level, mon.nature);
@@ -155,22 +160,23 @@ fn guess_spread(
         }
         None => mon.stats = stats,
     }
-    mon.hp = same_shown_hp(mon.hp, max, stats[Stat::Hp]);
+    mon.hp = same_shown_hp(format.mechanics, mon.hp, max, stats[Stat::Hp]);
     Ok(())
 }
 
-/// The HP out of `new` that shows as `hp` out of `max` does (a percentage,
-/// rounded up, but 100 only when unhurt), nearest to the same fraction.
-fn same_shown_hp(hp: u16, max: u16, new: u16) -> u16 {
-    let shown = |hp: u16, max: u16| match (100 * hp as u32).div_ceil(max as u32) {
-        100 if hp < max => 99,
-        percent => percent,
-    };
-    let want = shown(hp, max);
+/// The HP out of `new` that shows as `hp` out of `max` does ([`hp_shown`]),
+/// nearest to the same fraction.
+fn same_shown_hp(mechanics: Mechanics, hp: u16, max: u16, new: u16) -> u16 {
+    let (percent, hint) = hp_shown(mechanics, hp, max);
     let near = (hp as u32 * new as u32 + max as u32 / 2) / max as u32;
-    // Below 100 max HP some percentages have no HP: then the nearest.
+    // Not every max HP can show the same (below 100 some percentages are
+    // missing, and only an even one has an exact half): then the nearest.
     let all = (0..=new).filter(|&h| (h == 0) == (hp == 0));
-    all.min_by_key(|&h| (shown(h, new).abs_diff(want), (h as u32).abs_diff(near))).unwrap_or(new)
+    let far = |h: u16| {
+        let (p, c) = hp_shown(mechanics, h, new);
+        (p.abs_diff(percent), c != hint, (h as u32).abs_diff(near))
+    };
+    all.min_by_key(|&h| far(h)).unwrap_or(new)
 }
 
 fn guess_ability(mon: &mut PokemonState, ability: AbilityId) {

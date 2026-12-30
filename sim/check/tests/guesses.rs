@@ -7,7 +7,9 @@ mod common;
 use pikapro::data::Stat;
 use pikapro::data::gen9::moves;
 use pikapro::state::Volatiles;
-use pikapro::{Battle, BattleOptions, BattleRng, GuessError, PokemonSet, PokemonState, Seed, SetGuess, SideId, Team};
+use pikapro::{
+    Battle, BattleOptions, BattleRng, GuessError, PokemonSet, PokemonState, Seed, SetGuess, SideId, Team, hp_shown,
+};
 
 fn guess_of(set: &PokemonSet, mon: &PokemonState) -> SetGuess {
     SetGuess {
@@ -43,12 +45,6 @@ fn the_true_sets_change_nothing() {
         }
         Ok(())
     });
-}
-
-/// What a viewer sees of a Pokémon's HP.
-fn shown_hp(m: &PokemonState) -> u32 {
-    let percent = (100 * m.hp as u32).div_ceil(m.max_hp() as u32);
-    if percent == 100 && m.hp < m.max_hp() { 99 } else { percent }
 }
 
 #[test]
@@ -95,8 +91,11 @@ fn any_other_guess_keeps_what_was_shown_and_plays_on() {
                 v.clear(Volatiles::CHOICE_LOCK);
                 v
             };
-            // (With fewer than 100 max HP not every percentage exists.)
-            let hp = shown_hp(a) == shown_hp(b) || b.max_hp() < 100 && (a.hp == 0) == (b.hp == 0);
+            // (Not every max HP can show the same: exactly half, say.)
+            let shown = |hp: u16, max: u16| hp_shown(s.format.mechanics, hp, max);
+            let (want, max) = (shown(a.hp, a.max_hp()), b.max_hp());
+            let hp =
+                shown(b.hp, max) == want || !(0..=max).any(|h| shown(h, max) == want) && (a.hp == 0) == (b.hp == 0);
             let same = (a.species, a.status, a.boosts, a.types, lock(a.volatiles), a.last_move)
                 == (b.species, b.status, b.boosts, b.types, lock(b.volatiles), b.last_move);
             if !hp || !same {

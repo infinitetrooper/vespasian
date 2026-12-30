@@ -1,5 +1,6 @@
 //! Stat formulas (Gen 3+). Pure integer functions.
 
+use crate::format::Mechanics;
 use pikapro_data::{Nature, Stat};
 
 /// Computes a permanent stat from base stat, IV, EV, level and nature.
@@ -46,6 +47,73 @@ pub fn apply_stage(value: u16, stage: i8) -> u16 {
 #[inline]
 pub fn modify(value: u32, modifier: u32) -> u32 {
     (value * modifier + 2047) / 4096
+}
+
+/// The colour hint the Champions health bar adds to a percentage on one
+/// of its colour boundaries (`20/100y`), so that a client colours the bar
+/// as the exact HP would: green above 50%, yellow above 20%, red below.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HpHint {
+    /// No hint: the percentage alone says the colour.
+    #[default]
+    None,
+    /// `g`: shown as 50%, but above half.
+    Green,
+    /// `y`: shown as 50% at exactly half or less, or as 20% but above a
+    /// fifth.
+    Yellow,
+    /// `r`: shown as 20% at exactly a fifth or less.
+    Red,
+}
+
+impl HpHint {
+    /// The suffix the protocol writes after `/100` (empty for none).
+    pub fn suffix(self) -> &'static str {
+        match self {
+            HpHint::None => "",
+            HpHint::Green => "g",
+            HpHint::Yellow => "y",
+            HpHint::Red => "r",
+        }
+    }
+}
+
+/// HP as everyone but its owner sees it (the shared line of an HP report,
+/// Showdown's `getHealth` without `reportExactHP`): a percentage in
+/// `0..=100` and, under Champions mechanics, the health bar's colour hint.
+///
+/// * Scarlet/Violet (Gen 7+): `ceil(100 * hp / max)`, but never 100 while
+///   hurt (99).
+/// * Champions: `floor(100 * hp / max)`, at least 1 while standing, with a
+///   [`HpHint`] at 20% and 50%.
+///
+/// A fainted Pokémon (`hp == 0`) is `(0, None)`; the protocol writes it as
+/// `0 fnt` without calling this. HP past `max_hp` counts as `max_hp`, so
+/// the percentage stays in `0..=100` whatever the input.
+pub fn hp_shown(mechanics: Mechanics, hp: u16, max_hp: u16) -> (u8, HpHint) {
+    if hp == 0 || max_hp == 0 {
+        return (0, HpHint::None);
+    }
+    // HP past the max (none the engine reports) shows as full.
+    let (hp, max) = (hp.min(max_hp) as u32, max_hp as u32);
+    match mechanics {
+        Mechanics::ScarletViolet => {
+            let pct = (100 * hp).div_ceil(max);
+            let pct = if pct == 100 && hp < max { 99 } else { pct };
+            (pct as u8, HpHint::None)
+        }
+        Mechanics::Champions => {
+            let pct = (100 * hp / max).max(1);
+            let hint = match pct {
+                20 if hp * 5 > max => HpHint::Yellow,
+                20 => HpHint::Red,
+                50 if hp * 2 > max => HpHint::Green,
+                50 => HpHint::Yellow,
+                _ => HpHint::None,
+            };
+            (pct as u8, hint)
+        }
+    }
 }
 
 #[cfg(test)]

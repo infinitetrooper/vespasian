@@ -33,8 +33,7 @@ pub use choice::{
 };
 pub use js::{json_string, push_json_string};
 pub use log::{
-    BattleInfo, Entry, HpHint, Perspective, PlayerInfo, Renderer, details_species, extract_channel, hp_shown,
-    preview_wildcard, side_id,
+    BattleInfo, Entry, Perspective, PlayerInfo, Renderer, details_species, extract_channel, preview_wildcard, side_id,
 };
 pub use players::Players;
 pub use seed::parse_seed;

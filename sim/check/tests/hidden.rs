@@ -4,8 +4,9 @@
 //! parts (stat points, unshown moves, items, abilities) are changed. The
 //! request must stay the same, letter by letter. Pokémon that have never come
 //! out are changed too and the battle played on: every line and request must
-//! stay the same until one of them comes out. (That the lines themselves are
-//! those Showdown sends is `golden.rs`'s check.)
+//! stay the same until one of them comes out. The other side's choice must not
+//! show either. That lines about Pokémon that are out tell only what
+//! Showdown's do is checked line by line in `golden.rs` and `played.rs`.
 
 mod common;
 
@@ -26,20 +27,20 @@ fn sent(s: &Scenario, battle: &Battle, side: SideId) -> String {
 }
 
 /// Hidden parts of `mon` changed, within what its species can have.
+///
+/// Showdown's own requests give two things away, unless the viewer's Pokémon
+/// is its last to choose for: a trapping ability (it is `trapped`), and an
+/// active Imprison (the moves shared with its user are disabled). Those two
+/// are left as they are.
 fn change(s: &Scenario, mon: &PokemonState, rng: &mut BattleRng) -> SetGuess {
-    let abilities = &s.format.dex.species(mon.set_species).abilities;
-    let own: Vec<_> = [Some(abilities.primary), abilities.secondary, abilities.hidden].into_iter().flatten().collect();
-    SetGuess { ability: Some(*rng.sample(&own)), ..common::any_guess(&s.format, mon, rng) }
-}
-
-/// Showdown's own requests give two things away: a trapping ability (a
-/// Pokémon is `trapped`, or no longer only maybe), and an active Imprison
-/// (the moves shared with its user are disabled). Changes to them are left
-/// out.
-fn told_by_showdown(s: &Scenario, mon: &PokemonState, guess: &SetGuess) -> bool {
     let dex = s.format.dex;
+    let abilities = &dex.species(mon.set_species).abilities;
+    let own: Vec<_> = [Some(abilities.primary), abilities.secondary, abilities.hidden].into_iter().flatten().collect();
     let traps = |a| ["Shadow Tag", "Arena Trap", "Magnet Pull"].map(|n| dex.ability_by_name(n)).contains(&Some(a));
-    traps(mon.ability) || guess.ability.is_some_and(traps) || mon.volatiles.has(Volatiles::IMPRISON)
+    let mut guess = common::any_guess(&s.format, mon, rng);
+    guess.ability = Some(*rng.sample(&own)).filter(|&a| !traps(a) && !traps(mon.ability));
+    guess.moves = guess.moves.filter(|_| !mon.volatiles.has(Volatiles::IMPRISON));
+    guess
 }
 
 /// Looks at one decision in `every`. Returns how many changes were looked at,
@@ -67,8 +68,7 @@ fn leaks(view: View, every: u64) -> (usize, usize, usize, Vec<String>) {
             let mut all = Vec::new();
             for m in &battle.state().side(foe).team {
                 let guess = change(s, m, &mut rng);
-                if !told_by_showdown(s, m, &guess) && same.with_guesses(foe, &[(m.id, guess)], Seed::fast(seed)).is_ok()
-                {
+                if same.with_guesses(foe, &[(m.id, guess)], Seed::fast(seed)).is_ok() {
                     all.push((m.id, guess));
                 }
             }
@@ -77,6 +77,18 @@ fn leaks(view: View, every: u64) -> (usize, usize, usize, Vec<String>) {
             let (a, b) = (view(s, &same, viewer), view(s, &other, viewer));
             if a != b {
                 leak(format!("turn {}, {viewer:?}:\n  {a}\n  {b}", battle.turn()));
+            }
+
+            // Nor does the other side's choice show (at team preview, whom
+            // it brings), when this side still has to choose.
+            if !same.legal_actions(viewer).is_waiting() && !same.legal_actions(foe).is_waiting() {
+                let mut chosen = same.with_state(*same.state(), Seed::fast(seed));
+                chosen.set_logging(true);
+                chosen.submit(foe, same.legal_actions(foe).sample(&mut rng)).expect("legal");
+                let c = view(s, &chosen, viewer);
+                if a != c {
+                    leak(format!("chosen, turn {}, {viewer:?}:\n  {a}\n  {c}", battle.turn()));
+                }
             }
 
             let unseen = |b: &Battle, id: u8| {
