@@ -439,7 +439,7 @@ class Actor:
                 if self.cpu_inputs and net5.MERGE_INPUTS and getattr(self.models.get(key), "reads_inputs", False):
                     # everything that depends on no weight, the packed index lists too
                     with torch.inference_mode() if self.inference else torch.no_grad():
-                        batch = inputs.make_inputs(batch, dev)
+                        batch = inputs.make_inputs(batch, dev, getattr(self.models[key], "skip_empty", False))
                 elif net5.packs(dev, len(positions)):
                     # the packed index lists, found on the CPU before the copy (no host sync in the forward pass)
                     batch.update(net5.plan_rows(batch, dev))

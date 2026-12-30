@@ -107,6 +107,8 @@ def _width(ns) -> int:
 
 class Chooser:
     def __init__(self, model, half: bool = False):
+        if getattr(model, "skip_empty", False):
+            raise ValueError("the Rust chooser can't play a model with skip_empty yet: it would show it the empty tokens")
         state = model if isinstance(model, dict) else model.state_dict()
         layers = 1 + max(int(k.split(".")[1]) for k in state if k.startswith("blocks."))
         order = _order(layers)

@@ -128,7 +128,7 @@ def scripted(monkeypatch):
 
 def plain(record) -> list:
     """What the learner reads of a record, in a form that compares."""
-    return [(bytes(block), n, {k: (v.dtype.str, v.shape, v.tobytes()) for k, v in opp.items()}, *rest) for block, n, opp, *rest in raw_samples5(record)]
+    return [(bytes(block), n, {k: (v.dtype.str, v.shape, v.tobytes()) for k, v in pack._expand(opp).items()}, *rest) for block, n, opp, *rest in raw_samples5(record)]
 
 
 @built

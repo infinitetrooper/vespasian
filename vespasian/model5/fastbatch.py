@@ -6,6 +6,9 @@
         batch). None when any block or legal count is not one those two accept: the caller then goes their way, which refuses
         it with its own words. A wrong opponent entry is refused here, by the same function as there.
 
+    batch_from_blocks(..., least=(legal, facts, opponent rows))     padded as if a position with so many were in it: some rows
+        of a larger batch, at that batch's shapes (selfplay.learner.RawBatch)
+
 wire.decode makes 24 small arrays per position and collate5 stacks them. Here every tensor of the batch is made once, at its
 padded size, and all blocks' bytes for it are copied in with one numpy call: a block is a header, then tensors in a fixed
 order, either of a fixed size or with as many rows as the header counts, so the counts alone say where each block's part of
@@ -58,7 +61,7 @@ def _rows_of(name: str, c: dict, shape):
     return c[wire.PADDED[name]] if name in wire.PADDED else shape[0]
 
 
-def batch_from_blocks(blocks, ns, opp) -> Batch5 | None:
+def batch_from_blocks(blocks, ns, opp, least=(0, 0, 0)) -> Batch5 | None:
     p = wire._plan()
     views = [memoryview(b) for b in blocks]
     B = len(views)
@@ -66,8 +69,8 @@ def batch_from_blocks(blocks, ns, opp) -> Batch5 | None:
     c = _headers(views, n)
     if c is None:
         return None
-    N = _round_up(max(int(n.max()), 1), ROW_BUCKETS["legal"])
-    Fr = min(_round_up(max(int(c["facts"].max()), 1), ROW_BUCKETS["facts"]), N_FACTS)
+    N = _round_up(max(int(n.max()), 1, least[0]), ROW_BUCKETS["legal"])
+    Fr = min(_round_up(max(int(c["facts"].max()), 1, least[1]), ROW_BUCKETS["facts"]), N_FACTS)
     first = lambda count, rows: np.arange(rows) < count[..., None]                                     # noqa: E731
     masks = {"move_mask": first(c["moves"], p["masks"]["move_mask"][1]), "fact_mask": first(c["facts"], Fr),
              "sopt_mask": first(c["slot"], p["masks"]["sopt_mask"][1]), "joint_mask": first(c["joint"], N),
@@ -92,8 +95,14 @@ def batch_from_blocks(blocks, ns, opp) -> Batch5 | None:
     batch[OPT_MASK] = torch.from_numpy(first(n, N))
     batch[PREVIEW] = torch.from_numpy(c["preview"] > 0)
     if opp is not None:
-        batch.update(_collate_opp(opp, B, True))
+        batch.update(_collate_opp(opp, B, True, least[2]))
     return batch
 
 
-__all__ = ["batch_from_blocks"]
+def fact_counts(blocks, ns) -> np.ndarray | None:
+    """How many fact rows each block holds; None when a header is not one batch_from_blocks takes."""
+    c = _headers([memoryview(b) for b in blocks], np.array([int(x) for x in ns], dtype=np.int64))
+    return None if c is None else c["facts"]
+
+
+__all__ = ["batch_from_blocks", "fact_counts"]

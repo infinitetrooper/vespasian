@@ -55,7 +55,7 @@ KIND = "full5"
 POOL_SEED = 60410
 POOL_GAMES = 5
 
-_KEYS = {"kind", "width", "layers", "predict"}
+_KEYS = {"kind", "width", "layers", "predict", "skip_empty"}
 
 
 def standard_config() -> dict:
@@ -81,6 +81,8 @@ def _check_config(config: dict) -> dict:
             raise ValueError(f"model configuration needs a positive integer {k!r}, got {cfg.get(k)!r}")
     if "predict" in cfg and cfg["predict"] is not False:
         raise ValueError(f"'predict' is only ever False (a model without the prediction head), got {cfg['predict']!r}")
+    if "skip_empty" in cfg and cfg["skip_empty"] is not True:
+        raise ValueError(f"'skip_empty' is only ever True (left out: every token is used), got {cfg['skip_empty']!r}")
     extra = set(cfg) - _KEYS
     if extra:
         raise ValueError(f"unknown model configuration keys {sorted(extra)}")
@@ -89,7 +91,7 @@ def _check_config(config: dict) -> dict:
 
 def arch_of(config: dict) -> dict:
     cfg = _check_config(config)
-    return {"width": cfg["width"], "layers": cfg["layers"]}
+    return {k: cfg[k] for k in ("width", "layers", "skip_empty") if k in cfg}
 
 
 def build(config: dict, seed: int):
