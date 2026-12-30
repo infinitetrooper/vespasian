@@ -361,7 +361,7 @@ struct SheetRow<'a> {
     name: &'a str,
     weights: &'a [f64],
     /// every bucket's representative as stats of the species (odds.memberStats), or why there are none
-    reps: Result<hidden::RepStats, String>,
+    stats: Result<Arc<hidden::RowStats>, String>,
     /// the buckets the narrowing left, or all of them
     remaining: Vec<usize>,
     /// their weights' sum, or why there are no odds
@@ -380,13 +380,13 @@ impl<'a> Ctx<'a> {
         }
         let Some(name) = self.opts.rows.get(index).and_then(|r| r.as_deref()) else { return Ok(None) };
         let weights = self.data.weights.get(name).ok_or_else(|| format!("no bucket weights for {name}"))?;
-        let reps = hidden::rep_stats(name, m.species_id);
+        let stats = hidden::row_stats(name, m.species_id);
         let remaining = match self.opts.remaining.get(index).and_then(|r| r.as_ref()) {
             Some(r) if !r.is_empty() => r.clone(),
             _ => (0..weights.len()).collect(),
         };
         let whole = whole(weights, &remaining);
-        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, reps, remaining, whole });
+        let row = Rc::new(SheetRow { index, species: m.species_id, name, weights, stats, remaining, whole });
         self.rows.borrow_mut().push(row.clone());
         Ok(Some(row))
     }
@@ -524,7 +524,7 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
     let at = match sc.guessed_speeds.iter().position(|(slot, _)| *slot == theirs) {
         Some(at) => at,
         None => {
-            let reps = row.reps.as_ref()?;
+            let reps = &row.stats.as_ref()?.reps;
             if let Some(b) = row.remaining.iter().find(|b| **b >= reps.len()) {
                 return Err(format!("row {} has no bucket {b}", row.name));
             }
@@ -632,7 +632,8 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Re
         return Ok(OddsOut::Odds(PairOdds { range,
             prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
     };
-    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, &row.reps, &row.remaining, &range, &mut memo);
+    let reps = row.stats.as_ref().map(|s| &s.reps[..]).map_err(String::as_str);
+    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, reps, &row.remaining, &range, &mut memo);
     let prob = match prob {
         Err(c) => Err(c),
         Ok(kos) => Ok((row.odds(|i| kos[i].0)?, row.odds(|i| kos[i].1)?)),

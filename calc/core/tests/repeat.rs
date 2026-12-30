@@ -139,7 +139,7 @@ fn check(name: &str, input: &Input, req: &Request, h: Hidden, seen: &mut Seen) {
     }
     let (mut g, mut memo) = (Guesser::new(input, h), Memo::new());
     assert_eq!(hidden::range_with(&mut g, &[], req, &mut memo), range, "{name}: the same range again");
-    assert_eq!(hidden::bucket_kos(&mut g, &[], req, ROW, &Ok(reps.into()), &all, &range, &mut memo), kos, "{name}: knockouts, hidden {:?}", h.role);
+    assert_eq!(hidden::bucket_kos(&mut g, &[], req, ROW, Ok(&reps), &all, &range, &mut memo), kos, "{name}: knockouts, hidden {:?}", h.role);
     seen.kos += kos.is_ok() as usize;
 
     // a range found at the corners holds the lowest and the highest value of all 32 corners of the five stats

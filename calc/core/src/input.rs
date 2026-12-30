@@ -117,10 +117,12 @@ pub struct FxHasher(u64);
 impl std::hash::Hasher for FxHasher {
     fn write(&mut self, bytes: &[u8]) {
         const K: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-        for chunk in bytes.chunks(8) {
-            let mut b = [0u8; 8];
-            b[..chunk.len()].copy_from_slice(chunk);
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(b)).wrapping_mul(K);
+        let mut add = |x: u64| self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(K);
+        let words = bytes.chunks_exact(8);
+        let rest = words.remainder();
+        words.for_each(|w| add(u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]])));
+        if !rest.is_empty() {
+            add(rest.iter().rev().fold(0, |x, &b| x << 8 | b as u64));
         }
     }
     fn write_u8(&mut self, i: u8) {
