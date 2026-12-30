@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn gelu_and_exp_are_close() {
-        for i in -8000..8000 {
+        for i in -8000..8000i32 {
             let x = i as f32 / 1000.0;
             // Phi by its own series and continued fraction would be another program: the reference is torch, in the Python tests
             assert!((gelu1(x) - x.max(0.0)).abs() < 0.171);
