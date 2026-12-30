@@ -135,6 +135,26 @@ What the speed work changed, with the seconds each saves for 1,000 games on one 
 The rows are the same bytes as before it: 536,139 decisions of 16,000 games, by the hash of all rows. The whole-game comparison above ran again
 on the final code with seeds 910 to 940: 20,000 games, 789,773 decisions, 0 different.
 
+A second round (31 December 2026) was about the calculator alone: it does a fifth less work (1,018 to 813 million instructions for
+the same 24 games). Old and new taking turns on the same machine, busier that day than for the first table:
+
+| Threads | Turns | Microseconds for a decision, per thread, before | After |
+| --- | --- | --- | --- |
+| 1 | 9 | 534 (489 to 598) | 449 (415 to 554) |
+| 2 | 5 | 501 (484 to 559) | 405 (387 to 511) |
+| 4 | 5 | 528 (494 to 692) | 423 (409 to 548) |
+
+What it changed:
+
+- A hidden Pokémon's damage range comes from its lowest and highest legal stats, not from every guess (`Formula::span`, `Template::range`).
+- Narrowing rules out a guess whose lowest and highest damage miss what was seen, without its rolls (`Hit::out_of_reach`).
+- One table of guesses for each hidden Pokémon, with its HPs looked at once (`Guesses`); Speeds and HP bounds from both ends first.
+- The weather, an ally's ability, and a formula's values are worked out only when something asks.
+- A usage row's stats are kept for its last 6 species only (`SPECIES_KEPT`): a check that asks for every species ran out of memory.
+
+The rows are the same bytes: 604,296 decisions of 18,000 games, by the hash of all rows. Against today's path, 1,900 more whole games
+(75,296 decisions): 0 different.
+
 Tried and dropped: keeping hits from one decision to the next (about 1 in 100 comes back unchanged). mimalloc crashes in a library
 that Python loads.
 

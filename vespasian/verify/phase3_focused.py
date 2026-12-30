@@ -3,13 +3,14 @@ vespasian/calc/focused.py). --basis names which; it goes before the command:
     fixes   the two fixes of 2026-12-22 (user decision, decisions.md "Four approvals after the overnight run"); used up
     speed   the faster calculator of 2026-12-23; used up
     showdown  the same calculator on Showdown 54ec6f0 (2026-12-26)
-    v3        V3's calculator (2026-12-30)
+    v3        V3's calculator (2026-12-30); used up
+    v3-less   the same calculator doing less work (2026-12-31)
 
     python -m vespasian.verify.phase3_focused --basis B run [--only id,id] [--old-addon FILE] [--jobs N]
         runs the approved checks but 4.20 on the current build (both addons built, neither stale). Every run is a new
         attempt in DIR/attempts.json, entered before it starts with its seed; its evidence is DIR/<id>-<n>.json. Fresh seeds,
         registered before use, refused if any register or attempt holds them.
-        speed, v3: --old-addon (or VESPASIAN_OLD_ADDON) is the add-on of the build it replaces, for this machine; that build's
+        speed, v3, v3-less: --old-addon (or VESPASIAN_OLD_ADDON) is the add-on of the build it replaces, for this machine; that build's
         tree is exported fresh from git. --jobs: how many processes at once (2)
         showdown: --old-tree (or VESPASIAN_OLD_TREE) is a checkout of old_commit with its own Showdown installed and its
         calculator built (tools/v2/cloud_env.sh)
@@ -27,8 +28,8 @@ vespasian/calc/focused.py). --basis names which; it goes before the command:
         config/final-run-config.hash.json made again (the configuration names the build, so its hash changes); refused until
         bot-tests passed on it
     DIR: docs/verification/phase-3-focused-recheck-2026-12-22 (fixes), phase-3-speed-recheck-2026-12-24 (speed),
-        phase-3-showdown-2026-12-24 (showdown), phase-3-v3-calculator-2026-12-30 (v3); committed: the manifest names these
-        files
+        phase-3-showdown-2026-12-24 (showdown), phase-3-v3-calculator-2026-12-30 (v3),
+        phase-3-v3-less-work-2026-12-31 (v3-less); committed: the manifest names these files
 
 LIVE_PINS are the places that must name the approved build now. Left alone on purpose, as records of past results: the
 rows of docs/decisions.md, docs/verification/phase-3*.
@@ -63,7 +64,8 @@ DIR = ROOT / "docs" / "verification" / "phase-3-focused-recheck-2026-12-22"
 BASES = {"fixes": (focused.BASIS, DIR),
          "speed": (focused.SPEED_BASIS, ROOT / "docs" / "verification" / "phase-3-speed-recheck-2026-12-24"),
          "showdown": (focused.SHOWDOWN_BASIS, ROOT / "docs" / "verification" / "phase-3-showdown-2026-12-24"),
-         "v3": (focused.V3_BASIS, ROOT / "docs" / "verification" / "phase-3-v3-calculator-2026-12-30")}
+         "v3": (focused.V3_BASIS, ROOT / "docs" / "verification" / "phase-3-v3-calculator-2026-12-30"),
+         "v3-less": (focused.V3_LESS_BASIS, ROOT / "docs" / "verification" / "phase-3-v3-less-work-2026-12-31")}
 SHOT, CHARGED = "engine/src/harness/electroshot_check.js", "engine/src/harness/charged_check.js"
 # (script, arguments); a control stops at 300 hits of the fixed case, which the planted error gets wrong
 GAMES = {

@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use vespasian_calc::hidden::{self, Guesser, Hidden, Memo, Role};
+use vespasian_calc::hidden::{self, Guesser, Guesses, Hidden, Kos, Memo, Role};
 use vespasian_calc::input::{decode, Input, Mon};
 use vespasian_calc::{damage, decode_request, DamageOut, Kind, Request};
 
@@ -66,6 +66,7 @@ fn lists(o: &DamageOut) -> Lists {
 struct Seen {
     repeated: usize,
     ranges: usize,
+    powers: usize,
     kos: usize,
 }
 
@@ -138,15 +139,27 @@ fn check(name: &str, input: &Input, req: &Request, h: Hidden, seen: &mut Seen) {
         kos = Err(cause);
     }
     let (mut g, mut memo) = (Guesser::new(input, h), Memo::new());
+    let species = hidden::stats_species(&(if h.side == 0 { &input.sides.p1 } else { &input.sides.p2 }).mons[h.index]);
+    let guesses = Guesses::new(ROW, table.row_stats(ROW, species).unwrap(), all.clone().into()).unwrap();
     assert_eq!(hidden::range_with(&mut g, &[], req, &mut memo), range, "{name}: the same range again");
-    assert_eq!(hidden::bucket_kos(&mut g, &[], req, ROW, Ok(&reps), &all, &range, &mut memo), kos, "{name}: knockouts, hidden {:?}", h.role);
+    assert_eq!(hidden::bucket_kos(&mut g, &[], req, Ok(&guesses), &range, &mut memo).map(|k| match k {
+        Kos::Same(ko) => vec![ko; all.len()],
+        Kos::Each(list) => list,
+    }), kos, "{name}: knockouts, hidden {:?}", h.role);
     seen.kos += kos.is_ok() as usize;
 
     // a range found at the corners holds the lowest and the highest value of all 32 corners of the five stats
     let Ok(range) = range else { return };
-    if range.kind != Kind::Damage || range.method.every_value || range.method.every_hp {
+    if range.kind != Kind::Damage || range.method.every_value {
         return;
     }
+    // a power from the hidden HP: also at every HP the shown percentage allows
+    let hps: Vec<Option<(i64, i64)>> = if range.method.every_hp {
+        let (least, most) = guess_corners(&g)[0];
+        (least..=most).flat_map(|m| hidden::band(m as i64, shown.0, shown.1).map(move |hp| Some((hp, m as i64)))).collect()
+    } else {
+        vec![None]
+    };
     let lows = guess_corners(&g);
     let mut found: Option<[(i64, i64); 4]> = None;
     for corner in 0..32 {
@@ -156,11 +169,13 @@ fn check(name: &str, input: &Input, req: &Request, h: Hidden, seen: &mut Seen) {
                 s[i + 1] = lows[i + 1].1;
             }
         }
-        g.set_stats(&s);
-        let out = damage::damage(&g.input, &[], req).unwrap();
-        let ends = [&out.rolls, &out.crit_rolls, &out.dealt, &out.crit_dealt]
-            .map(|l| (l.iter().copied().min().unwrap_or(i64::MAX), l.iter().copied().max().unwrap_or(i64::MIN)));
-        found = Some(found.map_or(ends, |f| [0, 1, 2, 3].map(|i| (f[i].0.min(ends[i].0), f[i].1.max(ends[i].1)))));
+        for hp in &hps {
+            g.set(vespasian_calc::input::sym_of("Serious").unwrap(), &[0; 6], &s, *hp);
+            let out = damage::damage(&g.input, &[], req).unwrap();
+            let ends = [&out.rolls, &out.crit_rolls, &out.dealt, &out.crit_dealt]
+                .map(|l| (l.iter().copied().min().unwrap_or(i64::MAX), l.iter().copied().max().unwrap_or(i64::MIN)));
+            found = Some(found.map_or(ends, |f| [0, 1, 2, 3].map(|i| (f[i].0.min(ends[i].0), f[i].1.max(ends[i].1)))));
+        }
     }
     let f = found.unwrap();
     assert_eq!([(range.lo, range.hi), (range.crit_lo, range.crit_hi)], [f[0], f[1]], "{name}: range, hidden {:?}", h.role);
@@ -168,6 +183,7 @@ fn check(name: &str, input: &Input, req: &Request, h: Hidden, seen: &mut Seen) {
         assert_eq!([(lo, hi), (crit_lo, crit_hi)], [f[2], f[3]], "{name}: range after the damage step");
     }
     seen.ranges += 1;
+    seen.powers += range.method.every_hp as usize;
 }
 
 /// Each stat's lowest and highest legal value (hp atk def spa spd spe) for the Guesser's Pokémon.
@@ -200,8 +216,8 @@ fn a_shared_hit_gives_what_each_guess_gives_alone() {
             }
         }
     }
-    assert!(seen.repeated > 5000 && seen.ranges > 500 && seen.kos > 500, "{} guesses that repeat a hit, {} ranges, {} knockouts",
-        seen.repeated, seen.ranges, seen.kos);
+    assert!(seen.repeated > 5000 && seen.ranges > 500 && seen.kos > 500 && seen.powers > 0, "{} guesses that repeat a hit, {} ranges, {} of them over powers, {} knockouts",
+        seen.repeated, seen.ranges, seen.powers, seen.kos);
 }
 
 /// The lowest and the highest roll stand for all 16, also for a hit so large that 16 bits cut its higher rolls.
@@ -229,7 +245,7 @@ fn the_ends_of_a_hit_are_its_lowest_and_highest_roll() {
                     vespasian_calc::track::begin(&stats);
                     let out = damage::damage(&input, &[], req).unwrap();
                     if vespasian_calc::track::end().mask & vespasian_calc::track::OTHER == 0 {
-                        assert_eq!((out.rolls, out.crit_rolls), (each[0].0, each[1].0), "{name}: {stats:?}");
+                        assert_eq!((&out.rolls, &out.crit_rolls), (&each[0].0, &each[1].0), "{name}: {stats:?}");
                         hits += 1;
                     }
                 }
@@ -237,4 +253,19 @@ fn the_ends_of_a_hit_are_its_lowest_and_highest_roll() {
         }
     }
     assert!(hits > 3000 && cut > 50, "{hits} hits, {cut} cut to 16 bits");
+}
+
+#[test]
+fn a_rows_stats_are_kept_for_a_few_species_only() {
+    load_table();
+    let table = hidden::table().unwrap();
+    let of = |name: &str| table.row_stats(ROW, vespasian_calc::input::sym_of(name).unwrap()).unwrap();
+    let first = of("pikachu");
+    assert!(std::sync::Arc::ptr_eq(&first, &of("pikachu")));
+    let others = ["garchomp", "incineroar", "tyranitar", "gengar", "charizard", "venusaur", "blastoise"];
+    assert!(others.len() > hidden::SPECIES_KEPT);
+    others.map(of);
+    let again = of("pikachu");
+    assert!(!std::sync::Arc::ptr_eq(&first, &again), "pikachu's stats were let go");
+    assert_eq!((&first.reps, &first.different), (&again.reps, &again.different));
 }

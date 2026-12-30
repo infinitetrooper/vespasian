@@ -237,6 +237,17 @@ pub fn stats_with(input: &Input, s: usize, m: &Mon, stored: impl Iterator<Item =
     stored.map(|x| stat_from(input, m, &handlers, x)).collect()
 }
 
+/// `stats_with` of the least and the most of some stored stats (a Speed never goes down when the stored one goes up).
+/// None when several handlers act: whether their order matters can depend on the stat.
+pub fn ends_with(input: &Input, s: usize, m: &Mon, (least, most): (i64, i64)) -> Option<(i64, i64)> {
+    let handlers = listeners(input, s, m, true);
+    if handlers.len() > 1 {
+        return None;
+    }
+    let stat = |x| stat_from(input, m, &handlers, x).ok();
+    Some((stat(least)?, stat(most)?))
+}
+
 fn stat_from(input: &Input, m: &Mon, handlers: &[(Key, S)], stored: i64) -> Result<i64, String> {
     const TABLE: [f64; 7] = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
     let b = m.boosts.spe.clamp(-6, 6);

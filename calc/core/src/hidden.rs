@@ -32,6 +32,7 @@ use crate::damage;
 use crate::input::{self, opt_sym, FxBuild, Input, InputError, Mon, Spread, StatTable, Stats, Sym};
 use crate::{battle, dex, track, Accuracy, DamageOut, Kind, Request, Rolls};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -164,9 +165,12 @@ pub struct Bucket {
 pub struct Table {
     pub sha256: String,
     pub rows: HashMap<String, Vec<Bucket>>,
-    /// `row_stats` of the rows and species asked for so far
+    /// `row_stats` of the rows, for the last species asked for
     stats: HashMap<String, RwLock<Vec<(Sym, Arc<RowStats>)>>>,
 }
+
+/// How many species a row's stats are kept for: a row's Pokémon has a few formes at most, and a check may ask for every species.
+pub const SPECIES_KEPT: usize = 6;
 
 /// A row's spreads as stats of a species (hp atk def spa spd spe).
 #[derive(Debug)]
@@ -290,28 +294,18 @@ pub fn stats_species_id(id: Sym) -> Sym {
 /// The hidden Pokémon of a request (None when neither the attacker nor the target is hidden).
 pub fn find_hidden(input: &Input, req: &Request) -> Result<Option<Hidden>, String> {
     let viewer = if input.side.text(&[]) == "p2" { 1 } else { 0 };
-    let mut found = Vec::new();
-    for (role, (s, pos)) in [(Role::Attacker, req.attacker), (Role::Target, req.target)] {
-        if s == viewer {
-            continue;
-        }
-        let k = match sheet_index(input, s, pos) {
-            Some(k) => k,
-            None => continue,
-        };
-        if mon(input, s, k).stats.is_none() {
-            found.push(Hidden { side: s, index: k, role });
-        }
-    }
-    match found.len() {
-        0 => Ok(None),
-        1 => Ok(Some(found[0])),
-        _ => Err(CAUSE_BOTH_HIDDEN.to_string()),
+    let hidden = |role: Role, (s, pos): (usize, usize)| {
+        let index = sheet_index(input, s, pos).filter(|&k| s != viewer && mon(input, s, k).stats.is_none())?;
+        Some(Hidden { side: s, index, role })
+    };
+    match (hidden(Role::Attacker, req.attacker), hidden(Role::Target, req.target)) {
+        (Some(_), Some(_)) => Err(CAUSE_BOTH_HIDDEN.to_string()),
+        (a, t) => Ok(a.or(t)),
     }
 }
 
 fn stat_moves_on_sheets(input: &Input) -> bool {
-    let ids = [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")];
+    let ids = const { [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")] };
     [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(&Some(*x)))))
 }
 
@@ -336,19 +330,26 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
 }
 
 /// An input whose hidden Pokémon takes one guessed spread at a time. `set` writes every field a guess can have, so one
-/// Guesser serves any number of requests on its input (`aim` for each).
+/// Guesser serves any number of requests on its input against the same hidden Pokémon.
 pub struct Guesser {
     pub input: Input,
     pub hidden: Hidden,
     species: Sym,
     /// why the hidden Pokémon's stats cannot be derived from a spread (`guess_blocker`)
     pub blocker: Option<&'static str>,
-    /// the hidden Pokémon's own fields that a guess writes over
-    own: (Option<Spread>, Option<Stats>, Option<i32>, Option<i32>),
     /// the five stats of every other Pokémon of the input that has them
     others: Vec<[i32; 5]>,
     /// `damage::rows_clear` of the input (no row is about a spread)
     clear: bool,
+    /// each stat's lowest and highest legal value for the hidden Pokémon (hp atk def spa spd spe), when its species is known
+    legal: Option<[(i32, i32); 6]>,
+    /// whether the guess set is the lowest legal value of every stat, without an HP
+    at_lows: bool,
+}
+
+/// The lowest (`high` false) or the highest legal value of every stat.
+fn legal_ends(legal: &[(i32, i32); 6], high: bool) -> [i32; 6] {
+    legal.map(|(lo, hi)| if high { hi } else { lo })
 }
 
 pub fn stats_of(s: &[i32; 6]) -> Stats {
@@ -361,37 +362,42 @@ fn five_of(s: &Stats) -> [i32; 5] {
 
 impl Guesser {
     pub fn new(input: &Input, hidden: Hidden) -> Self {
-        let mut g = Guesser { input: input.clone(), hidden, species: Sym::EMPTY, blocker: None, own: (None, None, None, None),
-            others: Vec::new(), clear: damage::rows_clear(input) };
-        g.look();
-        g
+        Self::with(input, hidden, damage::rows_clear(input))
     }
 
-    /// Works out what depends on which Pokémon is hidden, on the input as it was given.
-    fn look(&mut self) {
-        let h = self.hidden;
-        let m = mon(&self.input, h.side, h.index);
-        self.species = stats_species(m);
-        self.own = (m.spread.clone(), m.stats.clone(), m.hp, m.maxhp);
-        self.blocker = guess_blocker(&self.input, &h);
-        self.others.clear();
+    /// One for another hidden Pokémon of the same `input`.
+    pub fn beside(&self, input: &Input, hidden: Hidden) -> Self {
+        Self::with(input, hidden, self.clear)
+    }
+
+    fn with(input: &Input, h: Hidden, clear: bool) -> Self {
+        let species = stats_species(mon(input, h.side, h.index));
+        let mut others = Vec::with_capacity(12);
         for s in 0..2 {
-            for (k, m) in battle::side(&self.input, s).mons.iter().enumerate() {
+            for (k, m) in battle::side(input, s).mons.iter().enumerate() {
                 if let (false, Some(st)) = ((s, k) == (h.side, h.index), &m.stats) {
-                    self.others.push(five_of(st));
+                    others.push(five_of(st));
                 }
             }
         }
+        let legal = dex::species_data(species).map(|d| std::array::from_fn(|i| legal_extremes(d.base[i], i)));
+        Guesser { input: input.clone(), hidden: h, species, blocker: guess_blocker(input, &h), others, clear, legal, at_lows: false }
     }
 
-    /// The next request's hidden Pokémon. Another one than before finds the input as it was given.
-    pub fn aim(&mut self, h: Hidden) {
-        let before = std::mem::replace(&mut self.hidden, h);
-        if (h.side, h.index) != (before.side, before.index) {
-            let m = mon_mut(&mut self.input, before.side, before.index);
-            (m.spread, m.stats, m.hp, m.maxhp) = std::mem::take(&mut self.own);
-            self.look();
-        }
+    /// Whether its hidden Pokémon is this one (whatever its role).
+    pub fn is_of(&self, h: Hidden) -> bool {
+        (self.hidden.side, self.hidden.index) == (h.side, h.index)
+    }
+
+    /// Whether another Pokémon's five stats are all legal for the hidden one (`mistaken` of some guess).
+    fn mistakable(&self) -> bool {
+        let legal = |five: &[i32; 5]| self.legal.is_none_or(|l| five.iter().zip(&l[1..]).all(|(v, (lo, hi))| (lo..=hi).contains(&v)));
+        self.others.iter().any(legal)
+    }
+
+    /// Whether another Pokémon's five stats could be a corner of the legal ones (`mistaken` of some corner).
+    fn mistaken_corner(&self, legal: &[(i32, i32); 6]) -> bool {
+        self.others.iter().any(|five| five.iter().zip(&legal[1..]).all(|(&v, &(lo, hi))| v == lo || v == hi))
     }
 
     /// The stats of a spread on this Pokémon (hp atk def spa spd spe), or None for an unknown nature.
@@ -401,6 +407,7 @@ impl Guesser {
 
     /// Sets a guess: spread and stats (and, when given, an exact HP and max HP).
     pub fn set(&mut self, nature: Sym, sp: &[i32; 6], all: &[i32; 6], hp: Option<(i64, i64)>) {
+        self.at_lows = false;
         let m = mon_mut(&mut self.input, self.hidden.side, self.hidden.index);
         let t = |a: &[i32; 6]| StatTable { hp: a[0], atk: a[1], def: a[2], spa: a[3], spd: a[4], spe: a[5] };
         m.spread = Some(Spread { nature, evs: t(sp), ivs: t(&[31; 6]) });
@@ -462,7 +469,7 @@ impl Guesser {
 struct Template(Vec<Hit>);
 
 struct Hit {
-    formulas: damage::Formulas,
+    formulas: Box<damage::Formulas>,
     type_mod: Option<i32>,
     accuracy: Option<Accuracy>,
     /// the answer's `dealt_plan`
@@ -480,22 +487,22 @@ impl Template {
         if let Some(hit) = self.find(g, stats, (m.hp, m.maxhp)) {
             return Ok((Rc::new(hit.repeat(g.hidden.role, stats, (m.hp, m.maxhp))), hit.reads));
         }
-        let (out, reads) = g.eval_reads(extra, req)?;
-        self.learn(g, &out, &reads);
+        let (mut out, reads) = g.eval_reads(extra, req)?;
+        self.learn(g, &mut out, &reads);
         Ok((Rc::new(out), reads))
     }
 
-    /// Keeps a hit computed for the guess set on `g`, when other guesses can repeat it.
-    fn learn(&mut self, g: &Guesser, out: &DamageOut, reads: &track::Reads) {
-        let m = mon(&g.input, g.hidden.side, g.hidden.index);
-        let stats = m.stats.as_ref().expect("a guess is set");
-        if let Some(formulas) = &out.formulas {
+    /// Keeps a hit computed for the guess set on `g`, when other guesses can repeat it (it takes the answer's formulas).
+    fn learn(&mut self, g: &Guesser, out: &mut DamageOut, reads: &track::Reads) {
+        if let Some(formulas) = out.formulas.take() {
+            let m = mon(&g.input, g.hidden.side, g.hidden.index);
+            let stats = m.stats.as_ref().expect("a guess is set");
             // everything it read of the hidden Pokémon is the two numbers' stats
             let numbers = formulas.states.iter().flat_map(|f| [&f.attack, &f.defense]);
             let of_target = g.hidden.role == Role::Target;
             let mask = numbers.filter(|n| n.of_target == of_target).fold(0, |bits, n| bits | track::bit(n.stored));
             if reads.mask == mask && !reads.derived && !g.mistaken(&five_of(stats)) {
-                self.0.push(Hit { formulas: **formulas, type_mod: out.type_mod, accuracy: out.accuracy, plan: out.dealt_plan,
+                self.0.push(Hit { formulas, type_mod: out.type_mod, accuracy: out.accuracy, plan: out.dealt_plan,
                     reads: *reads, hp: (m.hp, m.maxhp) });
             }
         }
@@ -516,6 +523,22 @@ impl Template {
 }
 
 impl Hit {
+    /// The lowest and the highest value over the corners of the stats it reads.
+    fn range(&self, role: Role, legal: &[(i32, i32); 6]) -> Option<Range> {
+        let (low, high) = (stats_of(&legal_ends(legal, false)), stats_of(&legal_ends(legal, true)));
+        let [plain, crit] = self.formulas.states.each_ref().map(|f| f.span(role == Role::Target, &low, &high));
+        let (plain, crit) = (plain?, crit?);
+        // the damage step keeps the values in order
+        let dealt = if role == Role::Attacker {
+            self.dealt_ends(plain).ok()?.zip(self.dealt_ends(crit).ok()?).map(|(p, c)| (p[0], p[1], c[0], c[1]))
+        } else {
+            None
+        };
+        Some(Range { kind: Kind::Damage, lo: plain[0], hi: plain[1], crit_lo: crit[0], crit_hi: crit[1], dealt, type_mod: self.type_mod,
+            accuracy: self.accuracy, method: Method { stats: self.reads.mask, every_value: false, every_hp: false },
+            evaluations: 1 << (self.reads.mask & track::STAT_BITS).count_ones() })
+    }
+
     /// The lowest and the highest value alone, of one critical-hit state.
     fn ends(&self, role: Role, stats: &Stats, crit: bool) -> [i64; 2] {
         self.formulas.states[crit as usize].ends(role == Role::Target, stats)
@@ -573,9 +596,9 @@ impl Memo {
 
     /// Computes the first guess of a pair, set on `g`: as the hit the others repeat, without its own values, when they can.
     fn start(&mut self, g: &Guesser, extra: &[String], req: &Request) -> Result<(), InputError> {
-        let (out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear))?;
+        let (mut out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear))?;
         if out.formulas.is_some() {
-            self.template.learn(g, &out, &reads);
+            self.template.learn(g, &mut out, &reads);
         } else {
             self.keep(g, Rc::new(out), reads.mask);
         }
@@ -596,6 +619,11 @@ impl Memo {
         let (o, reads) = self.template.eval(g, extra, req)?;
         self.keep(g, o.clone(), reads.mask);
         Ok((o, reads.mask))
+    }
+
+    /// The computation without an HP that read none of the hidden Pokémon's stats, when there was one: it is every guess's.
+    fn statless(&self) -> Option<&DamageOut> {
+        self.entries.iter().find(|x| x.0 == 0).and_then(|(_, map)| map.get(&([0; 5], None, None))).map(|o| &**o)
     }
 
     fn keep(&mut self, g: &Guesser, o: Rc<DamageOut>, mask: u8) {
@@ -722,18 +750,21 @@ pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut M
     if let Some(c) = g.blocker {
         return Err(c.to_string());
     }
+    let ext = g.legal.ok_or(CAUSE_NO_SPECIES)?;
+    let lows = legal_ends(&ext, false);
+    if !g.at_lows {
+        g.set_stats(&lows);
+        g.at_lows = true;
+    }
+    memo.start(g, extra, req).map_err(|e| e.to_string())?;
+    if let Some(r) = memo.template.range(g, &ext) {
+        return Ok(r);
+    }
     let base = dex::species_data(g.species).ok_or(CAUSE_NO_SPECIES)?.base;
-    let ext: Vec<(i32, i32)> = (0..6).map(|i| legal_extremes(base[i], i)).collect();
-    let lows: [i32; 6] = [ext[0].0, ext[1].0, ext[2].0, ext[3].0, ext[4].0, ext[5].0];
     let hm = mon(&g.input, h.side, h.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let hp_cause = if h.role == Role::Attacker { crate::handlers::moves::CAUSE_ATTACKER_HP } else { crate::handlers::moves::CAUSE_TARGET_HP };
     let mut hp_pairs: Vec<Option<(i64, i64)>> = vec![None];
-    g.set_stats(&lows);
-    memo.start(g, extra, req).map_err(|e| e.to_string())?;
-    if let Some(r) = memo.template.range(g, &lows, &ext) {
-        return Ok(r);
-    }
     let mut known: u8 = 0;
     let mut rounds = 0;
     'outer: while rounds < MAX_ROUNDS {
@@ -788,6 +819,9 @@ pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut M
                     if pairs.is_empty() {
                         return Err(hp_cause.to_string());
                     }
+                    if let Some(r) = memo.template.range_of_powers(g, extra, req, &ext, &pairs).map_err(|e| e.to_string())? {
+                        return Ok(r);
+                    }
                     hp_pairs = pairs;
                     rounds = 0;
                     continue 'outer;
@@ -807,44 +841,52 @@ pub fn range_with(g: &mut Guesser, extra: &[String], req: &Request, memo: &mut M
 }
 
 impl Template {
-    /// The guaranteed range when the hit's formula gives it: the corners of the stats read, as `range_with` works out
+    /// The guaranteed range when the hit's formula gives it: what `range_with` finds at the corners of the stats read
     /// (every corner reads those same stats, so one round of them is enough).
-    fn range(&self, g: &Guesser, lows: &[i32; 6], ext: &[(i32, i32)]) -> Option<Range> {
-        let role = g.hidden.role;
+    fn range(&self, g: &Guesser, legal: &[(i32, i32); 6]) -> Option<Range> {
         let hit = self.0.first().filter(|x| x.hp == (None, None))?;
-        let read = bits_to_stats(hit.reads.mask);
-        let mut r = Range { kind: Kind::Damage, lo: i64::MAX, hi: i64::MIN, crit_lo: i64::MAX, crit_hi: i64::MIN, dealt: None,
-            type_mod: hit.type_mod, accuracy: hit.accuracy,
-            method: Method { stats: hit.reads.mask, every_value: false, every_hp: false }, evaluations: 1 << read.len() };
-        for corner in 0..r.evaluations {
-            let mut point = *lows;
-            for (j, &i) in read.iter().enumerate() {
-                if corner & (1 << j) != 0 {
-                    point[i] = ext[i].1;
-                }
-            }
-            let stats = stats_of(&point);
-            if g.mistaken(&five_of(&stats)) {
-                return None;
-            }
-            let (plain, crit) = (hit.ends(role, &stats, false), hit.ends(role, &stats, true));
-            (r.lo, r.hi) = widen((r.lo, r.hi), &plain);
-            (r.crit_lo, r.crit_hi) = widen((r.crit_lo, r.crit_hi), &crit);
-            if role == Role::Attacker {
-                if let (Some(plain), Some(crit)) = (hit.dealt_ends(plain).ok()?, hit.dealt_ends(crit).ok()?) {
-                    let (lo, hi, crit_lo, crit_hi) = r.dealt.unwrap_or((i64::MAX, i64::MIN, i64::MAX, i64::MIN));
-                    let (plain, crit) = (widen((lo, hi), &plain), widen((crit_lo, crit_hi), &crit));
-                    r.dealt = Some((plain.0, plain.1, crit.0, crit.1));
-                }
-            }
+        if g.mistaken_corner(legal) {
+            return None;
         }
-        Some(r)
+        hit.range(g.hidden.role, legal)
+    }
+
+    /// The range of an attacker's hit whose base power comes from its hidden HP: at every one of `pairs` (HP, max HP),
+    /// with one computation for each power they give.
+    fn range_of_powers(&mut self, g: &mut Guesser, extra: &[String], req: &Request, legal: &[(i32, i32); 6],
+        pairs: &[Option<(i64, i64)>]) -> Result<Option<Range>, InputError> {
+        if g.hidden.role != Role::Attacker || g.mistaken_corner(legal) {
+            return Ok(None);
+        }
+        let mut all: Option<Range> = None;
+        for pair in pairs.iter().flatten() {
+            if self.stands((Some(pair.0 as i32), Some(pair.1 as i32))).is_some() {
+                continue;
+            }
+            let mut lows = legal_ends(legal, false);
+            lows[0] = pair.1 as i32;
+            g.set(opt_sym!("Serious").unwrap_or(Sym::EMPTY), &[0; 6], &lows, Some(*pair));
+            let (mut out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear))?;
+            let hits = self.0.len();
+            self.learn(g, &mut out, &reads);
+            let Some(r) = self.0.get(hits).filter(|x| x.reads.hp_power.is_some()).and_then(|x| x.range(Role::Attacker, legal)) else {
+                return Ok(None);
+            };
+            all = Some(match all {
+                None => r,
+                Some(a) if (a.type_mod, a.accuracy, a.method, a.dealt.is_some()) != (r.type_mod, r.accuracy, r.method, r.dealt.is_some()) => {
+                    return Ok(None);
+                }
+                Some(a) => Range { lo: a.lo.min(r.lo), hi: a.hi.max(r.hi), crit_lo: a.crit_lo.min(r.crit_lo), crit_hi: a.crit_hi.max(r.crit_hi),
+                    dealt: a.dealt.zip(r.dealt).map(|(a, r)| (a.0.min(r.0), a.1.max(r.1), a.2.min(r.2), a.3.max(r.3))), ..a },
+            });
+        }
+        Ok(all.map(|r| Range { method: Method { every_hp: true, ..r.method }, evaluations: r.evaluations * pairs.len(), ..r }))
     }
 
     /// `bucket_kos`'s answer when it is the same for every bucket whatever its stats: the lowest value any legal spread
     /// gives reaches the most HP the target can have, or the highest one doesn't reach the least.
-    fn one_ko(&self, role: Role, range: &Range, target_hp: Option<i32>, reps: &[[i32; 6]], which: &[usize], (pct, mark): (i64, u8))
-        -> Option<(bool, bool)> {
+    fn one_ko(&self, role: Role, range: &Range, target_hp: Option<i32>, guesses: &Guesses, shown: (i64, u8)) -> Option<(bool, bool)> {
         let hit = &self.0[self.stands((None, None))?];
         let ((lo, hi), (least, most)) = if role == Role::Attacker {
             let (lo, hi, ..) = range.dealt?;
@@ -854,17 +896,9 @@ impl Template {
             if hit.plan? != damage::DealtPlan::default() {
                 return None;
             }
-            let mut hps = (i64::MAX, 0);
-            for &b in which {
-                let band = band(reps.get(b)?[0] as i64, pct, mark);
-                if band.is_empty() {
-                    return None;
-                }
-                hps = (hps.0.min(*band.start()), hps.1.max(*band.end()));
-            }
-            ((range.lo, range.hi), hps)
+            ((range.lo, range.hi), guesses.hps(shown)?)
         };
-        if least <= 0 || which.iter().any(|&b| b >= reps.len()) {
+        if least <= 0 {
             None
         } else if lo >= most {
             Some((true, true))
@@ -876,9 +910,40 @@ impl Template {
     }
 }
 
-/// The lowest and the highest of `values` and of a range already found.
-fn widen((lo, hi): (i64, i64), values: &[i64]) -> (i64, i64) {
-    values.iter().fold((lo, hi), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+/// The buckets of a usage row that a hidden Pokémon may still have, for all the hits of one call.
+pub struct Guesses<'a> {
+    row: &'a str,
+    /// the row's `row_stats` for its species
+    pub by_spread: Arc<RowStats>,
+    which: Rc<[usize]>,
+    /// the least and the most Speed of any of them
+    pub speeds: (i64, i64),
+    /// `hps` of the shown HPs asked for so far
+    hps: RefCell<Vec<((i64, u8), Option<(i64, i64)>)>>,
+}
+
+impl<'a> Guesses<'a> {
+    pub fn new(row: &'a str, by_spread: Arc<RowStats>, which: Rc<[usize]>) -> Result<Self, String> {
+        match which.iter().find(|&&b| b >= by_spread.reps.len()) {
+            Some(b) => Err(format!("row {row} has no bucket {b}")),
+            None => {
+                let speeds = which.iter().map(|&b| by_spread.reps[b][5] as i64).fold((i64::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                Ok(Guesses { row, by_spread, which, speeds, hps: RefCell::default() })
+            }
+        }
+    }
+
+    /// The least and the most HP the shown percentage and mark allow with any of the buckets; None when one allows none.
+    fn hps(&self, shown: (i64, u8)) -> Option<(i64, i64)> {
+        if let Some(x) = self.hps.borrow().iter().find(|x| x.0 == shown) {
+            return x.1;
+        }
+        let bands = self.which.iter().map(|&b| band(self.by_spread.reps[b][0] as i64, shown.0, shown.1));
+        let hps = bands.map(|b| (!b.is_empty()).then(|| (*b.start(), *b.end())))
+            .try_fold((i64::MAX, 0), |all, one| one.map(|b| (all.0.min(b.0), all.1.max(b.1))));
+        self.hps.borrow_mut().push((shown, hps));
+        hps
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -945,7 +1010,7 @@ pub fn bucket_values_with(g: &mut Guesser, extra: &[String], req: &Request, row:
                 if let Some(c) = &o.not_computed {
                     return Ok(vec![Err(c.clone())]);
                 }
-                bandv.push((hp, o.dealt, o.crit_dealt));
+                bandv.push((hp, o.dealt.clone(), o.crit_dealt.clone()));
             }
         }
         res.push(Ok(BucketValues { out, stats, band: bandv }));
@@ -977,40 +1042,52 @@ impl Table {
         }
         let reps = buckets.iter().zip(&members).map(|(b, list)| list[b.rep]).collect();
         let stats = Arc::new(RowStats { reps, members, different });
-        known.write().unwrap().push((species, stats.clone()));
+        let mut known = known.write().unwrap();
+        if known.len() == SPECIES_KEPT {
+            known.remove(0);
+        }
+        known.push((species, stats.clone()));
         Ok(stats)
     }
 }
 
 /// For each listed bucket, whether its representative's hit always and whether it ever knocks the target out, without a
 /// critical hit and at some HP the shown percentage allows (index.js koStatements on `bucket_values_with`, a hit's
-/// lowest and highest value standing for all 16). `reps`: the row's `row_stats`. Err: the cause when one of them is
-/// 'not computed'. `range`: the pair's guaranteed range, from the same `memo`; it often answers for every bucket at once.
-#[allow(clippy::too_many_arguments)]
-pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, reps: Result<&[[i32; 6]], &str>,
-    which: &[usize], range: &Result<Range, String>, memo: &mut Memo) -> Result<Vec<(bool, bool)>, String> {
+/// lowest and highest value standing for all 16). Err: the cause when one of them is 'not computed'. `range`: the pair's
+/// guaranteed range, from the same `memo`; it often answers for every bucket at once.
+pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, guesses: Result<&Guesses, &str>, range: &Result<Range, String>,
+    memo: &mut Memo) -> Result<Kos, String> {
     if let Some(c) = g.blocker {
         return Err(c.to_string());
     }
-    let reps = reps?;
-    let table = table()?;
-    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
+    let guesses = guesses?;
+    let (row, reps, which) = (guesses.row, &guesses.by_spread.reps, &guesses.which);
     let role = g.hidden.role;
     let hm = mon(&g.input, g.hidden.side, g.hidden.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let target_hp = battle::active_mon(&g.input, req.target.0, req.target.1).and_then(|t| t.hp);
-    if let Some(ko) = range.as_ref().ok().and_then(|r| memo.template.one_ko(role, r, target_hp, reps, which, (pct, mark))) {
-        return Ok(vec![ko; which.len()]);
+    if let Some(ko) = range.as_ref().ok().and_then(|r| memo.template.one_ko(role, r, target_hp, guesses, (pct, mark))) {
+        return Ok(Kos::Same(ko));
     }
     let mut kos = Vec::with_capacity(which.len());
     // the hit that stands for the buckets; those that agree on the stats it read (and, when they are hit, on the max HP)
     // have one answer
     let hit = memo.template.stands((None, None));
+    // without one, the range's computation often read no stat (an immune target, a power from the exact HP): every bucket's is that one
+    if let Some(o) = memo.statless().filter(|_| hit.is_none()) {
+        match (&o.not_computed, o.kind) {
+            (Some(c), _) => return Err(c.clone()),
+            (None, Kind::Damage) => {}
+            _ => return Ok(Kos::Same((false, false))),
+        }
+    }
+    let table = table()?;
+    let buckets = table.rows.get(row).ok_or_else(|| format!("no bucket row {row}"))?;
     let mut done: Vec<([i32; 5], i32, (bool, bool))> = Vec::with_capacity(which.len());
     // the first bucket's own cause gives way to an error of the damage step in a later one, as in `bucket_values_with`
     let mut cause: Option<String> = None;
-    for &b in which {
-        let stats = reps.get(b).ok_or_else(|| format!("row {row} has no bucket {b}"))?;
+    for &b in which.iter() {
+        let stats = &reps[b];
         let rep = &buckets[b].members[buckets[b].rep];
         let key = hit.map(|i| {
             let read = masked5(memo.template.0[i].reads.mask, &five_of(&stats_of(stats)));
@@ -1053,7 +1130,13 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
             }
         } else {
             let maxhp = stats[0] as i64;
-            for hp in band(maxhp, pct, mark) {
+            let mut hps = band(maxhp, pct, mark);
+            if let (true, Some([lo, hi])) = (plan == Some(damage::DealtPlan::default()) && !hps.is_empty(), ends) {
+                // nothing but the cap at the HP left: the most HP decides always, the least decides ever
+                at_some_hp = Some((lo >= *hps.end(), hi >= *hps.start()));
+                hps = 1..=0;
+            }
+            for hp in hps {
                 let dealt = match (&plan, ends) {
                     (Some(plan), Some(mut ends)) => {
                         plan.deal(&mut ends, hp, Some(maxhp))?;
@@ -1084,7 +1167,15 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
             }
         }
     }
-    cause.map_or(Ok(kos), Err)
+    cause.map_or(Ok(Kos::Each(kos)), Err)
+}
+
+/// `bucket_kos`: whether each bucket's hit always and whether it ever knocks out.
+#[derive(Debug, PartialEq)]
+pub enum Kos {
+    /// the same for every one of them
+    Same((bool, bool)),
+    Each(Vec<(bool, bool)>),
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1109,12 +1200,37 @@ enum Tried {
 }
 
 impl Hit {
+    /// Whether what was seen lies below the hit's lowest value or above its highest at every one of these HPs. Only for a
+    /// hit whose damage step leaves alone everything but the cap at the HP left.
+    fn out_of_reach(&self, role: Role, stats: &Stats, maxhp: i64, hps: &std::ops::RangeInclusive<i64>, obs: Observation) -> bool {
+        if self.formulas.plan != damage::DealtPlan::default() || hps.is_empty() {
+            return false;
+        }
+        match obs {
+            Observation::Exact { loss, crit } => {
+                let Some(hp) = self.formulas.target_hp.0.filter(|&hp| hp > 0) else { return false };
+                let [lo, hi] = self.ends(role, stats, crit).map(|v| v.min(hp as i64));
+                loss < lo || loss > hi
+            }
+            Observation::Shown { after, crit, .. } => {
+                let [lo, hi] = self.ends(role, stats, crit);
+                // the most HP it can be left with, and the least
+                let left = |hp: i64, v: i64| shown(hp - v.min(hp), maxhp).0;
+                after.0 > left(*hps.end(), lo) || after.0 < left(*hps.start(), hi)
+            }
+        }
+    }
+
     /// One member against an observed hit, and at how many HPs it was tried (they go up to the first that settles it).
     fn tries(&self, role: Role, stats: &Stats, maxhp: i64, (pct, mark): (i64, u8), obs: Observation) -> (Tried, usize) {
         let (Observation::Exact { crit, .. } | Observation::Shown { crit, .. }) = obs;
+        let hps_shown = band(maxhp, pct, mark);
+        if self.out_of_reach(role, stats, maxhp, &hps_shown, obs) {
+            return (Tried::Ruled, hps_shown.count());
+        }
         let rolls = self.formulas.states[crit as usize].rolls(role == Role::Target, stats);
         let mut hps = 0;
-        for hp in band(maxhp, pct, mark) {
+        for hp in hps_shown {
             hps += 1;
             let at = if role == Role::Target { (Some(hp as i32), Some(maxhp as i32)) } else { self.formulas.target_hp };
             match self.formulas.plan.dealt_at(&rolls, at) {
@@ -1223,7 +1339,7 @@ fn dealt_of(o: &DamageOut) -> Dealt {
     } else if o.dealt.is_empty() {
         None // no values after the damage step: nothing to compare
     } else {
-        Some(Rc::new((o.dealt, o.crit_dealt)))
+        Some(Rc::new((o.dealt.clone(), o.crit_dealt.clone())))
     }
 }
 
@@ -1251,7 +1367,7 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
     let mut g = Guesser::new(input, h);
     let stats = t.row_stats(row, g.species)?;
     // a guess that another Pokémon's stats are taken for reads differently (`Shared`): then every case goes one by one
-    let apart = !remaining.iter().filter_map(|&b| stats.members.get(b)).flatten().any(|s| g.mistaken(&five_of(&stats_of(s))));
+    let apart = !g.mistakable() || !remaining.iter().filter_map(|&b| stats.members.get(b)).flatten().any(|s| g.mistaken(&five_of(&stats_of(s))));
     // per read mask: (masked stats, max HP, HP) -> the values
     type Key = ([i32; 5], i64, i64);
     let mut cache: Vec<(u8, HashMap<Key, Dealt, FxBuild>)> = Vec::new();
@@ -1272,6 +1388,12 @@ pub fn narrow_hit(input: &Input, extra: &[String], req: &Request, h: Hidden, row
             let stats = stats.members[b][i];
             let maxhp = stats[0] as i64;
             let five = [stats[1], stats[2], stats[3], stats[4], stats[5]];
+            if let (true, Some(hp)) = (apart && members_checked == 1, band(maxhp, pct, mark).next()) {
+                // the first member's hit, for all of them when it has a formula
+                g.set(m.nature, &m.sp, &stats, Some((hp, maxhp)));
+                let (mut out, reads) = g.tracked(|| damage::damage_formulas(&g.input, extra, req, g.clear)).map_err(|e| e.to_string())?;
+                shared.template.learn(&g, &mut out, &reads);
+            }
             // one hit stands for every member: no need for the cases one by one
             let hit = if apart { shared.template.0.iter().find(|x| !x.reads.exact_hp) } else { None };
             if let Some(hit) = hit {
