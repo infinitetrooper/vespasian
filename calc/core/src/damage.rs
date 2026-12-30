@@ -719,6 +719,26 @@ impl Formula {
         self.after_roll(self.before_roll(of_target, stats))
     }
 
+    /// The lowest and the highest value over every spread of the Pokémon whose stats are these at the least and at the most:
+    /// a stronger attack, a weaker defence and a higher roll never give less. None when that can't be told from the two.
+    pub fn span(&self, of_target: bool, low: &Stats, high: &Stats) -> Option<[i64; 2]> {
+        if self.attack.of_target == self.defense.of_target && self.attack.stored == self.defense.stored {
+            return None;
+        }
+        let before = |attack: &Stats, defense: &Stats| {
+            let attack = self.attack_event.apply(self.attack.with(of_target, attack));
+            let defense = self.defense_event.apply(self.defense.with(of_target, defense));
+            // (a product of 32 bits or more is cut)
+            (self.steps.power * attack as f64 <= u32::MAX as f64).then(|| self.steps.before_roll(attack, defense))
+        };
+        let (least, most) = (before(low, high)?, before(high, low)?);
+        (most as f64 <= self.rising).then(|| [self.at_roll(least, 0), self.at_roll(most, 15)])
+    }
+
+    fn at_roll(&self, before: i64, roll: u8) -> i64 {
+        self.steps.from_event(self.damage_event.apply(self.steps.to_event(self.steps.randomized(before, roll))))
+    }
+
     /// The lowest and the highest of them.
     pub fn ends(&self, of_target: bool, stats: &Stats) -> [i64; 2] {
         let before = self.before_roll(of_target, stats);
@@ -726,7 +746,7 @@ impl Formula {
             let all = self.after_roll(before);
             return [all.iter().copied().min().unwrap(), all.iter().copied().max().unwrap()];
         }
-        [0, 15].map(|roll| self.steps.from_event(self.damage_event.apply(self.steps.to_event(self.steps.randomized(before, roll)))))
+        [0, 15].map(|roll| self.at_roll(before, roll))
     }
 }
 
