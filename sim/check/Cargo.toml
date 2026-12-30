@@ -1,0 +1,16 @@
+[package]
+name = "pikapro-check"
+description = "Comparison of pikapro with Pokémon Showdown: recorded games and replays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pikapro.workspace = true
+pikapro-data.workspace = true
+pikapro-protocol.workspace = true
+
+[lints]
+workspace = true
