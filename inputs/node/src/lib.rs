@@ -1,5 +1,5 @@
-//! The napi-rs binding of V3's inputs builder, for the comparisons with today's code (engine/src/harness/reader_identity.js and
-//! inputs_identity.js). Loaded through engine/src/inputs, which checks the build hash and says what each call takes.
+//! The napi-rs binding of V3's inputs builder, for the comparisons with today's code (engine/src/harness/inputs_identity.js). Loaded
+//! through engine/src/inputs, which checks the build hash and says what each call takes.
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;

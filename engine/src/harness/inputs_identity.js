@@ -390,7 +390,7 @@ function sum(reports) {
 	return {...reports.map(({us, seed, ...r}) => r).reduce(add), seconds, seeds};
 }
 
-module.exports = {run, sum, failed, MODES, TEAMS, CONTROLS};
+module.exports = {run, sum, failed, kitOf, drawTeams, rarest, strongest, MODES, TEAMS, CONTROLS, EVENTS, SCREEN};
 
 if (require.main === module) {
 	main(async a => {

@@ -1,6 +1,6 @@
 {
- "what": "Marks for V3's game side in Rust (games/, inputs/core/src/reader) against today's JavaScript path, written before the first run",
- "reader": {"what": "the calculator's input after every line, engine/src/harness/reader_identity.js", "states": 300000, "differences": 0},
+ "what": "Marks for V3's game side in Rust (battles/, inputs/core/src/reader) against today's JavaScript path, written before the first run",
+ "reader": {"what": "the calculator's input after every line, engine/src/harness/inputs_identity.js", "states": 300000, "differences": 0},
  "inputs": {"what": "the model's input rows against BotPlayer, the player that V2 trains closed sheets with and plays live, engine/src/harness/inputs_identity.js",
   "decisions": 100000, "open": 45000, "believed": 45000, "names_hidden": 15000, "previews": 1000, "each_rare_event": 200,
   "differences": 0, "one_sided_refusals": 0, "legal_differences": 0},

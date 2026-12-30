@@ -187,8 +187,8 @@ impl Player {
         Ok(places)
     }
 
-    /// The player's choice, the `i`-th of its legal ones, has been accepted: which of its Pokémon come in (an Illusion user is shown
-    /// as another), and its queued moves.
+    /// The player makes the `i`-th of its legal choices (told before the battle is, and if the battle then turns it down too): which
+    /// of its Pokémon come in (an Illusion user is shown as another), and its queued moves.
     pub fn chose(&mut self, i: usize) {
         let (me, foe) = (self.reader.me, self.reader.foe);
         match &self.legal {
