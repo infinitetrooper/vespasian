@@ -428,6 +428,7 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False, model=
         cand = models.render(s, run_seed=cfg["run_seed"], k_updates=k or cfg["k_updates"], dev=cfg["dev"], dev_run=cfg.get("dev_run"), root=ROOT)
         if cfg["dev"]:
             cand.update({x: cfg[x] for x in ("checkpoint_every_s", "disk")})        # a development run's own
+            cand["trainer"]["lockstep"] = cfg["trainer"]["lockstep"]
         diff = _differs(cfg, cand)
         refuse_if(not diff, "no setting and no build changes: `python -m vespasian.ops.pin update` is the command for that")
         bad = [x for x in diff if not _may_change(x)]
