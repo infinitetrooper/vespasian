@@ -32,6 +32,7 @@ const ANNOUNCED: [(&str, When); 15] = [
 ];
 
 /// An opponent's Pokémon whose entry lines are being read.
+#[derive(Clone)]
 struct Entry {
     m: MonId,
     foes: Vec<MonId>,
@@ -40,7 +41,7 @@ struct Entry {
     terrains: Vec<Sym>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct EntryWatch {
     entries: Vec<Entry>,
 }

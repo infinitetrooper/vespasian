@@ -12,7 +12,7 @@
 //       buckets_sha256, sets_sha256 (optional): the file must have this sha256
 //     defaultProfile: for the players a game names none for; the only profile when there is one
 //   .forGame({players, inputs, rules}) -> {of: {p1, p2}, tables: {p1, p2}, viewers, believed: {p1, p2}}
-//     of        each player's profile {name, closed, table, odds}, or null
+//     of        each player's profile {name, closed, table, odds, and the files buckets and sets}, or null
 //     tables    each player's view of the spread odds
 //     viewers   the 'py' players who take training's path (FactSession.startGame's options are these two)
 //     believed  the profile of each 'py' player who takes the bot's path, or null
@@ -48,8 +48,11 @@ function load({profiles, defaultProfile = null}, {calc, encoder}) {
 	for (const name of names) {
 		const p = profiles[name];
 		if (!['neutral', 'believed'].includes(p.closed)) throw new Error(`profile ${name}: closed must be 'neutral' or 'believed', not ${p.closed}`);
-		out[name] = {name, closed: p.closed, buckets: checkFile(name, 'buckets', p.buckets, p.buckets_sha256), odds: null};
-		if (p.closed === 'believed') out[name].odds = require('./belief').loadSetOdds(checkFile(name, 'sets', p.sets, p.sets_sha256));
+		out[name] = {name, closed: p.closed, buckets: checkFile(name, 'buckets', p.buckets, p.buckets_sha256), odds: null, sets: null};
+		if (p.closed === 'believed') {
+			out[name].sets = checkFile(name, 'sets', p.sets, p.sets_sha256);
+			out[name].odds = require('./belief').loadSetOdds(out[name].sets);
+		}
 	}
 	const views = odds.loadTables(names.map(name => ({name, file: out[name].buckets})));
 	for (const name of names) out[name].table = views[name];

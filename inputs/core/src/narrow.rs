@@ -55,12 +55,13 @@ impl Rows {
     }
 }
 
+#[derive(Clone)]
 struct Entry {
     row: String,
     left: Vec<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Narrowing {
     /// by sheet entry; None: no usage statistics for that Pokémon
     entries: Vec<Option<Entry>>,

@@ -53,7 +53,7 @@ import numpy as np
 from vespasian.lookahead import select
 
 Q_STEP = 5                                              # decimals the averages and the ranking keep
-ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms", "preview", "preview_worlds")   # what the worker needs
+ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms", "preview", "preview_worlds", "engine")   # what the worker needs
 
 
 class Incomplete(ValueError):

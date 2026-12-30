@@ -75,7 +75,7 @@ impl Mon {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Side {
     pub sheet: Vec<Set>,
     pub mons: Vec<(Name, MonId)>,
@@ -99,6 +99,7 @@ impl Side {
     }
 }
 
+#[derive(Clone)]
 pub struct Tracker {
     me: usize,
     /// the player knows the opponent's sheet

@@ -1,10 +1,10 @@
-"""Builds the library of V3's games.
+"""Builds the library of V3's games, and the Node add-on of look-ahead's simulated turns.
 
     python -m vespasian.rsbattles.build
 
 cargo build --release --locked --offline on the battles/ workspace, as vespasian.rsinputs.build does for the inputs builder. Places the
-library at battles/target/release/vespasian_battles.so (a new file, so a process that has the old one loaded is not disturbed) and
-loads it, which checks its build hash.
+library at battles/target/release/vespasian_battles.so and the add-on beside it as vespasian_battles.node (new files, so a process that
+has the old ones loaded is not disturbed) and loads both, which checks their build hash.
 
 build_hash() -> 64 hex characters: battles/c/build.rs embeds the same (inputs/node/hash.rs says what is hashed)
 """
@@ -20,6 +20,7 @@ from vespasian.rsenc.build import ROOT
 
 LIBRARY = ROOT / "battles/target/release/vespasian_battles.so"
 TOPS = ("battles", "calc", "encoder", "inputs", "sim")
+ADDON = LIBRARY.with_suffix(".node")
 SKIP = {"target", "tests", "fixtures", ".cargo", "check", "tools"}
 
 
@@ -42,13 +43,19 @@ def build() -> None:
 
     env = {**os.environ, "CARGO_HOME": os.environ.get("CARGO_HOME") or str(ROOT / ".cache/cargo"),
            "CARGO_TARGET_DIR": str(ROOT / "battles/target")}
-    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "vespasian_battles_c"], cwd=ROOT / "battles",
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "vespasian_battles_c",
+                    "-p", "vespasian_battles_node"], cwd=ROOT / "battles",
                    env=env, check=True)
-    new = LIBRARY.with_name(LIBRARY.name + ".tmp")
-    shutil.copy2(LIBRARY.with_name("libvespasian_battles_c" + (".dylib" if sys.platform == "darwin" else ".so")), new)
-    os.replace(new, LIBRARY)
+    suffix = ".dylib" if sys.platform == "darwin" else ".so"
+    for crate, placed in (("c", LIBRARY), ("node", ADDON)):
+        new = placed.with_name(placed.name + ".tmp")
+        shutil.copy2(placed.with_name(f"libvespasian_battles_{crate}{suffix}"), new)
+        os.replace(new, placed)
     library()
-    print(f"built {LIBRARY}")
+    pack = "data/packs/md-v2"
+    subprocess.run(["node", "-e", f"require('./engine/src/lookahead/rust').load({{buckets: '{pack}/buckets.json.gz', "
+                                  f"sets: '{pack}/sets.json.gz'}})"], cwd=ROOT, check=True)
+    print(f"built {LIBRARY} and {ADDON.name}")
 
 
 if __name__ == "__main__":

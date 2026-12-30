@@ -2,20 +2,29 @@
 //! legal choice is answered here; every other one waits for the model.
 
 use pikapro::request::RequestKind;
-use pikapro::{Battle, BattleOptions, Format, Progress, SideId};
-use pikapro_protocol::{pack_team, parse_seed, unpack_team, BattleInfo, Perspective, Players, Renderer};
+use pikapro::{Battle, BattleEvent, BattleOptions, Format, Progress, SideId};
+use pikapro_protocol::{pack_team, parse_seed, unpack_team, BattleInfo, Perspective, Players, Renderer, TeamSheet};
 use serde_json::{json, Value};
 use crate::record::{self, Kept, Numbers, Played};
 use std::sync::Arc;
 use vespasian_encoder::names::hides_names;
 use vespasian_inputs::{request::Request, Player, Shared};
 
+/// What each player is shown of a battle between "P1" and "P2".
+pub(crate) fn renderers(format: &Format, sheets: [&TeamSheet; 2]) -> [Renderer; 2] {
+    let mut info = BattleInfo::for_format(format);
+    for (player, name) in info.players.iter_mut().zip(["P1", "P2"]) {
+        player.name = name.into();
+    }
+    SIDES.map(|side| Renderer::new(format, Perspective::Player(side)).with_info(info.clone()).with_sheets(sheets, format))
+}
+
 const FORMAT_ID: &str = "gen9championsvgc2026regmd";
 /// A game still running after this many turns is a draw.
-const TURN_CAP: u16 = 150;
+pub(crate) const TURN_CAP: u16 = 150;
 /// A game with more choices than this is stuck.
 const MAX_CHOICES: usize = 20_000;
-const SIDES: [SideId; 2] = [SideId::P1, SideId::P2];
+pub(crate) const SIDES: [SideId; 2] = [SideId::P1, SideId::P2];
 const NAMES: [&str; 2] = ["p1", "p2"];
 
 #[derive(Clone, Debug)]
@@ -121,13 +130,8 @@ impl Game {
         }
         let seed = parse_seed(&seed_text(spec.seed)).ok_or("a seed that can't be read")?;
         let battle = Battle::new(format.clone(), sheets.clone().map(|s| s.team), BattleOptions::new(seed)).map_err(|e| e.to_string())?;
-        let mut info = BattleInfo::for_format(&format);
-        for (player, name) in info.players.iter_mut().zip(["P1", "P2"]) {
-            player.name = name.into();
-        }
         let both = [&sheets[0], &sheets[1]];
-        let shown = SIDES.map(|side| Renderer::new(&format, Perspective::Player(side)).with_info(info.clone()).with_sheets(both, &format)
-            .with_open_sheets(both, &battle));
+        let shown = renderers(&format, both).map(|r| r.with_open_sheets(both, &battle));
         let hidden = hides_names(u64::from(spec.seed), if spec.training { "training" } else { "evaluation" })?;
         let player = |i: usize| Player::new(shared.clone(), i, &teams[i], spec.closed, hidden);
         let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam,
@@ -147,13 +151,7 @@ impl Game {
     fn moved_on(&mut self) -> Result<(), String> {
         let events: Vec<_> = self.battle.drain_events().collect();
         for (i, side) in SIDES.into_iter().enumerate() {
-            let sheet = format!("|showteam|{}|", NAMES[1 - i]);
-            for line in self.shown[i].log(&events) {
-                match line.strip_prefix(&sheet) {
-                    Some(team) => self.players[i].line(&(sheet.clone() + &without_natures(team)))?,
-                    None => self.players[i].line(&line)?,
-                }
-            }
+            tell(&mut self.players[i], &self.shown[i], &events)?;
             self.owes[i] = !self.battle.is_over() && self.battle.request_data(side).kind != RequestKind::Wait;
         }
         self.round += 1;
@@ -304,6 +302,18 @@ impl Game {
         }
         end
     }
+}
+
+/// A player reads what it is shown of `events`.
+pub(crate) fn tell(player: &mut Player, shown: &Renderer, events: &[BattleEvent]) -> Result<(), String> {
+    let foe = if player.side() == 0 { "|showteam|p2|" } else { "|showteam|p1|" };
+    for line in shown.log(events) {
+        match line.strip_prefix(foe) {
+            Some(team) => player.line(&(foe.to_string() + &without_natures(team)))?,
+            None => player.line(&line)?,
+        }
+    }
+    Ok(())
 }
 
 /// A game's seed as Showdown takes it.

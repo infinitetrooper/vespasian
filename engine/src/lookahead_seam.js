@@ -10,6 +10,8 @@
 //   forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) -> la      the worker's side of the frames `la`,
 //       `la_val`, `la_eval` and `la_done` (plan 4.5). worker.js calls it at the first game frame with `la`, and then
 //       la.start(st, m.la)      a game in which some seat looks ahead ({p1: settings or null, p2: ...})
+//       la.asked(st, side, n)   at every decision of that seat, one with a single option too: n options
+//       la.chose(st, side, choice)   before every choice
 //       la.on(m)                a frame `la` or `la_val`
 //       la.hold(st, msg)        a finished game: true when advice is still being worked out; msg is then sent after it
 //       la.drop(st)             a discarded game: nothing more is sent for it
@@ -18,6 +20,8 @@
 //       comes from producer 1; one with 'neutral' inputs is 'unsupported:closed'.
 //       A look-ahead that cannot be made or that fails is reported in `la_done` as skipped 'unsupported:<what>' or
 //       'error:<message>'; the game is never touched.
+//       A seat whose settings say engine 'rust' has a player on the Rust engine beside its own (lookahead/rust.js), which is
+//       told the same lines, requests and choices, and look-ahead's simulated turns run there.
 //       Check LA2.5 (the real battle is untouched) is made from outside: engine/src/harness/lookahead_probe.js.
 //
 // The look-ahead's modules are loaded at the first call, never by requiring this file. Closed-sheet seats are
@@ -53,9 +57,35 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 	const {open} = require('./lookahead');
 	const waiting = new Map(); // row id -> {run, resolve}
 	let ids = 0;
+	let rust = null; // {buckets, sets, engine}, from the first seat that uses it
 
 	function start(st, la) {
-		st.la = {cfg: la, shadow: {}, read: {p1: 0, p2: 0}, runs: new Set(), held: null};
+		st.la = {cfg: la, shadow: {}, read: {p1: 0, p2: 0}, runs: new Set(), held: null, rust: {}};
+		for (const [i, side] of ['p1', 'p2'].entries()) {
+			if (!la[side] || la[side].engine !== 'rust') continue;
+			const {buckets, sets} = (st.inputs && st.inputs.of[side]) || {};
+			if (!buckets || !sets) throw new Error('look-ahead: the Rust engine needs a profile with spread and set odds');
+			if (!rust) rust = {buckets, sets, engine: require('./lookahead/rust').load({buckets, sets})};
+			else if (rust.buckets !== buckets || rust.sets !== sets) throw new Error('look-ahead: the Rust engine holds the odds of one profile');
+			st.la.rust[side] = {read: 0, options: null, player: rust.engine.player(i, st.game.packedTeams[side], st.rules === 'closed', !!st.hidden)};
+		}
+	}
+
+	function asked(st, side, n) {
+		const seat = st.la.rust[side];
+		if (!seat) return;
+		const lines = st.game.viewLines(side, seat.read);
+		seat.read += lines.length;
+		seat.player.lines(lines);
+		const {request, legal} = st.game.requestAndLegal(side);
+		seat.options = legal.actions.map(a => a.choice);
+		if (seat.player.ask(JSON.stringify(request), st.game._refused[side]) !== n) throw new Error('look-ahead: the Rust player lists other choices');
+		if (n > 1) seat.player.rows(); // (what it reads of a request at a decision stays with it)
+	}
+
+	function chose(st, side, choice) {
+		const seat = st.la.rust[side];
+		if (seat) seat.player.chose(seat.options.indexOf(choice));
 	}
 
 	/** What the seat's inputs are made with: {name, table, odds}; without profiles the process's own table. */
@@ -109,7 +139,8 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 			if (st.rules !== 'open' && !st.seats[m.s]) return done({skipped: 'unsupported:closed'}); // neutral inputs: no guesses
 			const {name, table, odds} = inputsOf(st, m.s);
 			const text = textOf(st, m.s, name);
-			run.search = open({calc, encoder, table, odds, hideNames: !!st.hidden, evaluate: rows => ask(run, rows)})
+			run.search = open({calc, encoder, table, odds, hideNames: !!st.hidden, evaluate: rows => ask(run, rows),
+				rust: st.la.rust[m.s] ? {engine: rust.engine, player: st.la.rust[m.s].player} : null})
 				.run(text, {...st.la.cfg[m.s], cand: m.cand, value: m.value, seed: m.seed});
 			run.search.then(done).catch(failed);
 		} catch (e) {
@@ -139,7 +170,7 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 		st.la.runs.clear();
 	}
 
-	return {start, on, hold, drop};
+	return {start, asked, chose, on, hold, drop};
 }
 
 module.exports = {fromGame, newShadow, forWorker};

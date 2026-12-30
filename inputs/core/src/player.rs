@@ -40,6 +40,7 @@ impl Shared {
 }
 
 /// What the player has worked out and believes of the opponent's team.
+#[derive(Clone)]
 pub struct Knowledge {
     shared: Arc<Shared>,
     pub narrowing: Narrowing,
@@ -49,6 +50,8 @@ pub struct Knowledge {
     species: Vec<Sym>,
     /// the reader's version they are made of
     read_at: Option<u32>,
+    /// the lines are imagined ones: they teach nothing of the hidden spreads
+    imagined: bool,
 }
 
 impl Knowledge {
@@ -66,7 +69,7 @@ impl Knowledge {
             let old = std::mem::replace(&mut self.beliefs, new);
             let was = std::mem::replace(&mut self.species, species);
             for (k, (old, new)) in old.iter().zip(&self.beliefs).enumerate() {
-                if (old.item, old.ability, was[k]) != (new.item, new.ability, self.species[k]) {
+                if !self.imagined && (old.item, old.ability, was[k]) != (new.item, new.ability, self.species[k]) {
                     // (its row was there before)
                     let _ = self.narrowing.reset(k, &self.shared.rows, self.species[k]);
                 }
@@ -85,6 +88,7 @@ impl Knowledge {
     }
 }
 
+#[derive(Clone)]
 pub struct Player {
     shared: Arc<Shared>,
     reader: Reader,
@@ -107,10 +111,28 @@ impl Player {
     /// `side`: 0 for p1, 1 for p2. `team`: the player's own team, packed. With `closed` sheets the hidden details of the
     /// opponent's team are guessed.
     pub fn new(shared: Arc<Shared>, side: usize, team: &str, closed: bool, hide_names: bool) -> Result<Player, String> {
-        let knowledge = Knowledge { shared: shared.clone(), narrowing: Narrowing::default(), beliefs: Vec::new(), species: Vec::new(), read_at: None };
+        let knowledge = Knowledge { shared: shared.clone(), narrowing: Narrowing::default(), beliefs: Vec::new(), species: Vec::new(), read_at: None, imagined: false };
         Ok(Player { reader: Reader::new(shared.dex.clone(), side, team, closed)?, seen: Seen::default(), knowledge,
             observer: Observer::new(side, closed), hide_names, team: team.to_string(), new: String::new(), sheets_read: false,
             request: Request::default(), legal: Legal::Wait, facts_time: Duration::ZERO, shared })
+    }
+
+    /// 0 for p1, 1 for p2.
+    pub fn side(&self) -> usize {
+        self.reader.me
+    }
+
+    /// The legal choices of any request, this player's or the other's.
+    pub fn list(&mut self, request: &Request) -> Result<Legal, String> {
+        Legal::of(request, &[], &mut self.reader.ids)
+    }
+
+    /// This player as it stands, to be shown an imagined course of the battle (look-ahead). What is left of the hidden spreads stays as
+    /// it is, whatever the lines show.
+    pub fn imagine(&self) -> Player {
+        let mut player = self.clone();
+        player.knowledge.imagined = true;
+        player
     }
 
     /// One new line of the battle, as this player is shown it.
@@ -120,10 +142,13 @@ impl Player {
         }
         let p = Parts::of(line);
         let (r, k) = (&mut self.reader, &mut self.knowledge);
-        if let Some(start) = r.before(&p) {
-            self.seen.before(start, &p, r, k);
+        let start = r.before(&p);
+        if !k.imagined {
+            if let Some(start) = start {
+                self.seen.before(start, &p, r, k);
+            }
+            self.seen.line(line, &p, r, k);
         }
-        self.seen.line(line, &p, r, k);
         r.line(line, &p)?;
         self.new.push_str(line);
         self.new.push('\n');
@@ -132,7 +157,9 @@ impl Player {
 
     /// The player is asked for a decision: its legal choices, without the texts that were `refused`.
     pub fn ask(&mut self, request: Request, refused: &[&str]) -> Result<&Legal, String> {
-        self.seen.finish(&mut self.reader, &mut self.knowledge); // a request comes after the action that asked for it
+        if !self.knowledge.imagined {
+            self.seen.finish(&mut self.reader, &mut self.knowledge); // a request comes after the action that asked for it
+        }
         self.reader.request(&request);
         self.legal = Legal::of(&request, refused, &mut self.reader.ids)?;
         self.request = request;
