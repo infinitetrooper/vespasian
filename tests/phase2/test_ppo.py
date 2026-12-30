@@ -73,12 +73,16 @@ def test_config_holds_only_the_trainer_knobs():
     from vespasian.train.ppo import PPOConfig
 
     # lr_schedule..lr_max: the adaptive learning rate (user decision 2026-12-22); the default is the fixed rate
+    # accumulate: minibatches per optimiser step; passes: 2 unless a model's settings say 1. The defaults are as before both
     assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda",
-                                                             "lr_schedule", "target_kl", "lr_min", "lr_max"}
+                                                             "lr_schedule", "target_kl", "lr_min", "lr_max", "accumulate",
+                                                             "passes"}
     c = PPOConfig()
     assert (c.lr, c.entropy_coef, c.batch_size, c.gae_lambda) == (3e-4, 0.01, 8192, 0.95)
     assert (c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == ("fixed", None, None, None)
-    for bad in ("passes", "ppo_passes", "epochs", "n_epochs", "clip", "pred_weight"):
+    with pytest.raises(ValueError, match="passes"):
+        PPOConfig(passes=3)
+    for bad in ("ppo_passes", "epochs", "n_epochs", "clip", "pred_weight"):
         with pytest.raises(TypeError):
             PPOConfig(**{bad: 3})
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -151,8 +155,8 @@ def test_each_batch_gets_exactly_two_passes():
     assert s["nonfinite"] == 0 and s["skipped"] is False and s["grad_share"] is None
 
 
-def test_no_setting_changes_the_number_of_passes(monkeypatch):
-    """Check 2.2b: the trainer takes no passes setting and asserts the frozen value."""
+def test_the_trainer_itself_takes_no_passes_and_asserts_the_frozen_value(monkeypatch):
+    """Check 2.2b: only the configuration says it (PPOConfig.passes)."""
     import vespasian.train.ppo as ppo
 
     params = set(inspect.signature(ppo.PPOTrainer).parameters) | set(inspect.signature(ppo.PPOTrainer.update).parameters)

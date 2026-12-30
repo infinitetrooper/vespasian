@@ -46,6 +46,42 @@ def gap_for_rate(rate: float) -> float:
     return ELO_SCALE * math.log10(rate / (1.0 - rate))
 
 
+def gains(checks: list, ratings: dict, rule: dict, since: int = 1) -> list:
+    """How much the learner's rating rose with each doubling of its training games (models/<name>.json, "gate.min_gain").
+
+    checks: the league's check records, in order, each with "training_games" (all training games finished before it;
+    checks from before the rule was asked for lack it and are left out).
+    The learner's rating at a check is that of the version it played there as the best, in `ratings`, plus the gap its win
+    rate against it gives: games the check plays anyway, and finer than the 35 points a promotion takes. One check of 1,000
+    games is some 11 points off, so a reading is the mean of the last rule["checks"] of them. Readings are taken at the first
+    check with rule["first_games"], twice, four times, ... as many games; while two of them would share a check, the
+    earlier one is dropped.
+    since: only doublings that began at the check before this one or later (the stop itself, after a run was continued) -> [{"games", "check", "rating",
+    "gain"}], one a doubling."""
+    checks, seen = [c for c in checks if "training_games" in c], []
+    for c in checks:
+        n = c["vs_best"]["games"]
+        rate = min(max(c["vs_best"]["rate"], 0.5 / n), 1 - 0.5 / n)
+        seen.append(ratings[c["best"]] + gap_for_rate(rate))
+    out, games, last = [], rule["first_games"], None
+    for i, c in enumerate(checks):
+        if c["training_games"] < games:
+            continue
+        while games <= c["training_games"]:
+            games *= 2
+        now = float(np.mean(seen[max(0, i - rule["checks"] + 1):i + 1]))
+        if last is not None and i - last[0] >= rule["checks"] and checks[last[0]]["check"] >= since - 1:
+            out.append({"games": c["training_games"], "check": c["check"], "rating": now, "gain": now - last[1]})
+        last = (i, now)
+    return out
+
+
+def too_little(found: list, rule: dict) -> bool:
+    """Whether the last rule["doublings"] doublings each gained less than rule["points"]."""
+    last = found[-rule["doublings"]:]
+    return len(last) == rule["doublings"] and all(g["gain"] < rule["points"] for g in last)
+
+
 def _version(name, v) -> int:
     if isinstance(v, bool) or not isinstance(v, numbers.Integral) or v < 0:
         raise ValueError(f"{name} must be a version number (integer >= 0), got {v!r}")

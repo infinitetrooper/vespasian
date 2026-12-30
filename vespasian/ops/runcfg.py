@@ -59,7 +59,7 @@ PLAN = {
 # thing that changes the rate; the settings of 5.5's attempt 3.
 ADAPTIVE_LR = {"lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5, "lr_max": 1e-3}
 PPO_SETTINGS = {"lr": 3e-4, "entropy_coef": 0.01, "batch_size": 8192, "gae_lambda": 0.95}
-PAST_SHARE = 0.2                                                                # [A10], never varied after Phase 2
+PAST_SHARE = 0.2                                                                # [A10], unless a model's settings say otherwise
 
 
 class ConfigError(ValueError):
@@ -85,7 +85,8 @@ def ppo_config(p: dict, batch_size: int | None = None):
     return PPOConfig(lr=float(p["lr"]), entropy_coef=float(p["entropy_coef"]),
                      batch_size=int(p["batch_size"] if batch_size is None else batch_size),
                      gae_lambda=float(p["gae_lambda"]), lr_schedule=p.get("lr_schedule", "fixed"),
-                     target_kl=p.get("target_kl"), lr_min=p.get("lr_min"), lr_max=p.get("lr_max"))
+                     target_kl=p.get("target_kl"), lr_min=p.get("lr_min"), lr_max=p.get("lr_max"),
+                     **{k: p[k] for k in ("accumulate", "passes") if k in p})
 
 
 def live_builds(root) -> dict:
@@ -193,9 +194,12 @@ def validate(cfg) -> dict:
             raise ConfigError(f"disk {key} is {v!r}; a real run uses {PLAN[key]} [A13] (only a configuration "
                               f"marked \"dev\": true may change it)")
     mixc = cfg["opponent_mix"]
-    if not isinstance(mixc, dict) or not _same(mixc.get("past_share"), PAST_SHARE):
-        got = mixc.get("past_share") if isinstance(mixc, dict) else mixc
-        raise ConfigError(f"opponent_mix past_share is {got!r}; it is fixed at {PAST_SHARE} [A10]")
+    try:
+        from vespasian.league.mix import OpponentMix
+
+        OpponentMix(0, **mixc)
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"opponent_mix {mixc!r}: {e}") from None
     for key in ("pool", "model", "ppo", "gate"):
         if not isinstance(cfg[key], dict):
             raise ConfigError(f"{key} must be an object")

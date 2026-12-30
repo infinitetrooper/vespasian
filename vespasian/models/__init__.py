@@ -25,6 +25,10 @@ The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
 processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
 puts both into the run's trainer block; without them it says nothing about either, and the code's defaults hold.
+{"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
+the more games wait for one, the larger its batches.
+Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
+.redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
 from __future__ import annotations
@@ -164,7 +168,9 @@ def _look_ahead(v, key):
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
-SPEED = _object({}, {"actor_device": _one_of("cpu"), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "games_in_flight": _whole(8), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
+
+MIN_GAIN = _object({"points": _number(0, above=True), "doublings": _whole(1), "first_games": _whole(1), "checks": _whole(1)})
 
 PACK_SIZES = {"mutants": _whole(0), "legal": _whole(0), "heldout_share": _number(0, 1, above=True, below=True),
               "form_cap": _number(0, 1, above=True)}
@@ -209,12 +215,13 @@ SPEC = _object({
                     "entropy_coef": _number(0), "gae_lambda": SHARE, "batch_size": _whole(1),
                     "lr_schedule": _one_of("adaptive", "fixed"), "target_kl": _or_null(_number(0, above=True)),
                     "lr_min": _or_null(_number(0, above=True)), "lr_max": _or_null(_number(0, above=True)),
-                    "opp_pred_weight": _number(0)}),
-    "opponent_mix": _object({"past_share": SHARE, "weighting": WORDS, "max_loaded": _whole(1)}),
+                    "opp_pred_weight": _number(0)}, {"passes": _one_of(1, 2), "accumulate": _whole(1)}),
+    "opponent_mix": _object({"past_share": SHARE, "weighting": _one_of("struggle", "uniform"), "max_loaded": _whole(1)},
+                            {"floor": _number(0, 1, above=True), "half_life": _whole(1), "redraw_every": _whole(1)}),
     "start_from": _or_null(PATH),
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},
-                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False), "plateau": _whole(1)}),
+                    {"round_robin_pairs": _whole(0), "top_choice": _one_of(True, False), "plateau": _whole(1), "min_gain": MIN_GAIN}),
     "benchmark": _or_null(_object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "pairs": _whole(1), "min_rate": _number(0, 1, above=True),
                                    "teams": _text(r"full|pack:\S.*", "'full' or 'pack:<path>'"),
                                    "sheets": _one_of("open", "closed", "mixed")},
@@ -225,14 +232,13 @@ SPEC = _object({
 # Layout "v1" is the live run's configuration: it has no place for these, so they must have the value V1 ran with.
 LAYOUT_V1 = {"teams.source": "generator", "sheets.closed_share": 0, "sheets.closed_facts": "neutral",
              "odds.buckets": "data/bucket-table.json.gz", "odds.sets": None, "inputs.schema_version": 1,
-             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "benchmark.gate_pairs": None, "look_ahead": None,
+             "start_from": None, "gate.slice_floor": None, "gate.plateau": None, "gate.min_gain": None, "benchmark.gate_pairs": None, "look_ahead": None,
              "speed": None}
 
 # settings key -> where the run configuration's template holds the value the code uses. ops/run does not pass these on
 # (or refuses another value), so another value would only look as if it did something.
 FIXED = {
-    "opponent_mix.past_share": "opponent_mix.past_share", "opponent_mix.weighting": "opponent_mix.weighting",
-    "opponent_mix.max_loaded": "opponent_mix.max_loaded", "gate.references": "gate.references",
+    "gate.references": "gate.references",
     "inputs.names_hidden_share": "pool.names_hidden_share", "model.kind": "model.kind", "ppo.clip": "ppo.clip",
     "ppo.discount": "ppo.discount", "ppo.opp_pred_weight": "ppo.opp_pred_weight",
     "teams.random_share": "pool.random_share", "teams.archetype_share": "pool.archetype_share",
@@ -542,8 +548,7 @@ def _run_block(settings: dict) -> dict:
         out["look_ahead"] = filled(settings["look_ahead"])
     if "speed" in settings:
         out["speed"] = settings["speed"]
-    if "plateau" in settings["gate"]:
-        out["plateau"] = settings["gate"]["plateau"]
+    out.update({k: settings["gate"][k] for k in ("plateau", "min_gain") if k in settings["gate"]})
     b = settings["benchmark"]
     if b is not None and b.get("gate_pairs"):
         out["gate_benchmark"] = {**{k: b[k] for k in ("opponent", "opponent_weights_sha256", "teams", "sheets")},
@@ -556,6 +561,8 @@ def _trainer_speed(speed: dict) -> dict:
     out = {}
     if "actor_device" in speed:
         out["actor_device"] = speed["actor_device"]
+    if "games_in_flight" in speed:
+        out["games_in_flight"] = speed["games_in_flight"]
     if speed.get("learner"):
         out["learner_options"] = dict(speed["learner"])
     return out
@@ -569,7 +576,7 @@ def check_run_block(cfg: dict) -> None:
                                  "sets": _or_null(PATH), "sets_sha256": _or_null(SHA256),
                                  "closed": _one_of("neutral", "believed")}),
              "sheets": SHEETS, "teams": _teams, "start_from": _or_null(PATH), "slice_floor": _or_null(SLICE_FLOOR)},
-            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "plateau": _whole(1), "speed": SPEED,
+            {"start_from_sha256": _or_null(SHA256), "look_ahead": _look_ahead, "plateau": _whole(1), "min_gain": MIN_GAIN, "speed": SPEED,
              "gate_benchmark": _object({"opponent": NAME, "opponent_weights_sha256": _or_null(SHA256), "teams": WORDS,
                                         "sheets": _one_of("open", "closed", "mixed"), "pairs": _whole(1)})})(b, "settings")
     if b["profile"]["closed"] != b["sheets"]["closed_facts"]:
@@ -581,6 +588,8 @@ def check_run_block(cfg: dict) -> None:
         got = (cfg.get("trainer") or {}).get(key)
         if got != want:
             _fail(f"trainer.{key}", f"is {got!r}, but settings.speed asks for {want!r}")
+    if "games_in_flight" in (cfg.get("trainer") or {}) and "games_in_flight" not in (b.get("speed") or {}):
+        _fail("trainer.games_in_flight", "is set, but settings.speed does not ask for it")
     if not cfg["dev"]:
         for key in ("profile.buckets", "profile.sets", "teams.pack", "start_from"):
             if _get(b, key) is not None and _get(b, f"{key}_sha256") is None:
@@ -609,7 +618,7 @@ def render(settings: dict, *, run_seed: int, k_updates: int, dev: bool = False, 
     cfg["model"] = {"width": None, "layers": None, **settings["model"]}
     cfg["ppo"] = dict(settings["ppo"])
     cfg["opponent_mix"] = dict(settings["opponent_mix"])
-    cfg["gate"] = {k: copy.copy(v) for k, v in settings["gate"].items() if k not in ("slice_floor", "plateau")}
+    cfg["gate"] = {k: copy.copy(v) for k, v in settings["gate"].items() if k not in ("slice_floor", "plateau", "min_gain")}
     cfg["pool"] = {"name": team_source(settings), "species": _species(settings, root, dev),
                    "names_hidden_share": settings["inputs"]["names_hidden_share"]}
     if v2:

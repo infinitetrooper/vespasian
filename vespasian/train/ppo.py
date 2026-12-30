@@ -1,7 +1,7 @@
 """The real PPO trainer (checks 2.2a, 2.2b; the not-a-number guard used by 2.7a). Later phases keep it.
 
 Fixed settings (not on the attempt menu; decisions.md "Phase 2 attempt knobs"):
-    PPO_PASSES = 2       passes over each batch [B5]; asserted equal to FROZEN["ppo_passes"] when a trainer is made
+    PPO_PASSES = 2       passes over each batch [B5] unless PPOConfig.passes says 1; asserted equal to FROZEN["ppo_passes"]
     CLIP = 0.2           PPO's clip on the probability ratio
     POLICY_WEIGHT = 1.0, VALUE_WEIGHT = 1.0, PRED_WEIGHT = 0.1   loss weights (prediction weight [C9])
     MINIBATCH = 512      samples per optimizer step [B6]
@@ -14,11 +14,15 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
         delta_t = V(t+1) - V(t), delta_last = reward - V(last); A_t = delta_t + lam * A_(t+1); R_t = A_t + V(t).
     gae_rows(values[E, T], reward[E], lam)   the same for E equal-length games at once (the toy game uses it).
 
-    PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None)
+    PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None,
+              accumulate=1, passes=2)
         the trainer's menu knobs only (frozen dataclass). lr_schedule "fixed" (the default and the only behaviour before
         2026-12-22): the learning rate never changes. "adaptive" (user decision 2026-12-22, decisions.md "Adaptive
         learning rate"): cfg.lr is the starting rate and after every update next_lr() sets the next one from the
         update's mean approx_kl, within [lr_min, lr_max].
+        passes: how often an update goes over its batch, 2 [B5] or 1.
+        accumulate: how many minibatches one optimiser step averages over (their gradients, by rows; the prediction loss is a
+        mean over each minibatch's labelled rows). The same step as from one larger minibatch, in the memory of one of 512.
     next_lr(lr, kl, cfg, fresh=False) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
         kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
         kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
@@ -50,7 +54,7 @@ their rows. The KL is summed over a minibatch's rows and divided by the update's
     PPOTrainer.advice_weight    1.0 unless the learner sets it (look_ahead.train.weight)
 approx_kl, which sets the learning rate, is then taken over the rows WITHOUT a target: it goes on measuring how far the
 policy moved where nothing pulled it on purpose (with fewer than half the rows left, over all rows). update()'s result
-gets "la": rows, loss (the KL in pass 1, before training on the row) and loss_second (pass 2), differs (pass 1: the policy's
+gets "la": rows, loss (the KL in pass 1, before training on the row) and loss_second (pass 2, None without one), differs (pass 1: the policy's
 favourite option is not the target's), grad_share (of the shared layers' gradient, as gradshare; every ADVICE_SHARE_EVERY
 updates, else None), approx_kl_all and approx_kl_advised. Without targets nothing here runs.
 
@@ -131,7 +135,7 @@ def gae(values, reward, lam: float) -> tuple[torch.Tensor, torch.Tensor]:
 # ---------------------------------------------------------------------------------------------- config
 @dataclasses.dataclass(frozen=True)
 class PPOConfig:
-    """The trainer's menu knobs only. No discount (fixed at 1 [C2]) and no passes (fixed at 2 [B5])."""
+    """The trainer's menu knobs only. No discount (fixed at 1 [C2])."""
     lr: float = 3e-4
     entropy_coef: float = 0.01
     batch_size: int = 8192
@@ -140,8 +144,14 @@ class PPOConfig:
     target_kl: float | None = None
     lr_min: float | None = None
     lr_max: float | None = None
+    accumulate: int = 1
+    passes: int = PPO_PASSES
 
     def __post_init__(self):
+        if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
+            raise ValueError(f"passes must be 1 or {PPO_PASSES}, got {self.passes!r}")
+        if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
+            raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
             raise ValueError(f"lr must be a positive number, got {self.lr!r}")
         if not (isinstance(self.entropy_coef, (int, float)) and math.isfinite(self.entropy_coef)
@@ -149,6 +159,9 @@ class PPOConfig:
             raise ValueError(f"entropy_coef must be a number >= 0, got {self.entropy_coef!r}")
         if isinstance(self.batch_size, bool) or not isinstance(self.batch_size, int) or self.batch_size <= 0:
             raise ValueError(f"batch_size must be a positive integer, got {self.batch_size!r}")
+        if self.accumulate > 1 and self.batch_size % (self.accumulate * MINIBATCH):
+            raise ValueError(f"accumulate {self.accumulate} needs a batch_size of whole steps of {self.accumulate * MINIBATCH} rows, "
+                             f"got {self.batch_size}: the rows of a short last step would count for more")
         if not (isinstance(self.gae_lambda, (int, float)) and 0.0 <= self.gae_lambda <= 1.0):
             raise ValueError(f"gae_lambda must be in [0, 1], got {self.gae_lambda!r}")
         if self.lr_schedule not in LR_SCHEDULES:
@@ -333,17 +346,27 @@ class _Advised:
               "approx_kl_all": st["approx_kl"], "approx_kl_advised": None}
         if self.stats:
             s = torch.stack(self.stats).cpu().double()
-            first, second = s[:len(s) // PPO_PASSES].sum(0), s[len(s) // PPO_PASSES:].sum(0)
+            each = len(s) // self.trainer.cfg.passes
+            first, second = s[:each].sum(0), s[each:].sum(0)
             both = first + second
-            la.update(loss=float(first[0] / first[1]), loss_second=float(second[0] / second[1]),
+            la.update(loss=float(first[0] / first[1]), loss_second=float(second[0] / second[1]) if len(s) > each else None,
                       differs=float(first[2] / first[1]), approx_kl_advised=float(both[3] / both[1]))
             if 2 * self.rows <= self.n:
                 st["approx_kl"] = float(both[4] / both[5])
         return {**st, "la": la}
 
 
+def step_part(start: int, n: int, size: int, accumulate: int) -> tuple[bool, bool, float]:
+    """The minibatch of `size` rows from row `start` of a pass over n rows: (it begins an optimiser step, it ends one, its
+    share of that step's rows). Without accumulation: (True, True, 1)."""
+    step = accumulate * size
+    first = start - start % step
+    end, rows = min(start + size, n), min(step, n - first)
+    return start == first, end == first + rows, (end - start) / rows
+
+
 class PPOTrainer:
-    """PPO with exactly PPO_PASSES passes per batch. No setting changes the number of passes."""
+    """PPO with exactly cfg.passes passes per batch."""
 
     def __init__(self, model, cfg: PPOConfig, device="cpu", amp: bool = False, compile: bool = False,
                  seed: int | None = None):
@@ -396,7 +419,7 @@ class PPOTrainer:
         return float(share)
 
     def update(self, rollout: Rollout, measure_share: bool = False) -> dict:
-        """One PPO update (PPO_PASSES passes over the rollout); every trainer goes through here. On the Mac's GPU
+        """One PPO update (cfg.passes passes over the rollout); every trainer goes through here. On the Mac's GPU
         the allocator's cached blocks are released at the end (vespasian.devmem.release_cache): without it the
         driver's memory grows with every update (each minibatch's shapes differ). Frees memory only, no result
         changes."""
@@ -464,20 +487,25 @@ class PPOTrainer:
         acc = torch.zeros(9, dtype=torch.float32, device=dev)  # pg, vl, pr, ent, correct, nlab, kl, clip, gnorm
         first = torch.zeros(2, dtype=torch.float32, device=dev)  # correct, nlab in pass 1 (before training on them)
         bad = torch.zeros((), dtype=torch.float32, device=dev)
-        minibatches = 0
-        for pass_no in range(PPO_PASSES):
+        minibatches = steps = 0
+        for pass_no in range(self.cfg.passes):
             perm = torch.randperm(n, generator=self.gen)
             for start in range(0, n, MINIBATCH):
                 idx = perm[start:start + MINIBATCH].to(dev)
                 mb = batch.index(idx)
                 more = la.args(mb, t, idx) if la is not None else ()
-                self.opt.zero_grad(set_to_none=True)
+                begins, ends, share = step_part(start, n, MINIBATCH, self.cfg.accumulate)
+                if begins:
+                    self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
                     total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
-                total.backward()
-                gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
+                (total if share == 1 else total * share).backward()
+                gnorm = torch.zeros((), device=dev)
+                if ends:
+                    gnorm = torch.nn.utils.clip_grad_norm_(self.params, MAX_GRAD_NORM)
+                    self.opt.step()
+                    steps += 1
                 bad = bad + (~torch.isfinite(total) | ~torch.isfinite(gnorm)).float()
-                self.opt.step()
                 pg, ent, vl, pr, correct, nlab, kl, clip = parts[:8]
                 if more:
                     la.stats.append(parts[8])
@@ -502,9 +530,9 @@ class PPOTrainer:
         self.updates += 1
         m = float(minibatches)
         st = {
-            "passes": PPO_PASSES,
+            "passes": self.cfg.passes,
             "minibatches": minibatches,
-            "optimizer_steps": minibatches,
+            "optimizer_steps": steps,
             "policy_loss": vals[0] / m,
             "value_loss": vals[1] / m,
             "pred_loss": vals[2] / m,
@@ -518,7 +546,7 @@ class PPOTrainer:
             "grad_share": grad_share,
             "approx_kl": vals[6] / m,
             "clip_frac": vals[7] / m,
-            "grad_norm": vals[8] / m,
+            "grad_norm": vals[8] / steps,
             "samples": n,
         }
         return st if la is None else la.report(st)

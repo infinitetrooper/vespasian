@@ -173,10 +173,10 @@ def test_history_override_starts_a_new_numbered_segment(tmp_path):
 
 
 # ---- added with the code (Part A) -------------------------------------------------------------------------------
-def test_past_share_is_fixed_and_dev_must_be_a_bool():
+def test_past_share_is_a_share_and_dev_must_be_a_bool():
     from vespasian.ops import runcfg
 
-    for bad in ({"opponent_mix": {"past_share": 0.3}}, {"dev": "yes"}, {"run_seed": -1}, {"k_updates": 0}):
+    for bad in ({"opponent_mix": {"past_share": 1.3}}, {"dev": "yes"}, {"run_seed": -1}, {"k_updates": 0}):
         with pytest.raises(runcfg.ConfigError):
             runcfg.validate(runcfg.template(**{"run_seed": 11, **bad}))
     assert runcfg.validate(runcfg.template(run_seed=11, k_updates=400))["k_updates"] == 400
