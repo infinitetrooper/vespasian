@@ -1,0 +1,13 @@
+{
+ "what": "Marks for V3's inputs builder against today's encoder (engine/src/harness/inputs_identity.js), written before the first run",
+ "differences": 0,
+ "one_sided_refusals": 0,
+ "legal_differences": 0,
+ "decisions": 100000,
+ "open": 40000,
+ "neutral": 20000,
+ "believed": 40000,
+ "names_hidden": 15000,
+ "previews": 1000,
+ "each_rare_event": 200
+}
