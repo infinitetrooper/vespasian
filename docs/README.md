@@ -10,6 +10,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | [architecture.md](architecture.md) | How the parts work |
 | [learn-rl/index.html](learn-rl/index.html) | An interactive course on self-play. Download it and open it in a browser. |
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
+| [../sim/README.md](../sim/README.md) | The Rust battle engine for V3: what it is, its tests, and moving it to another Showdown |
 | [realistic-teams.md](realistic-teams.md) | Making MD V2's training teams from public replays and usage statistics |
 | [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
 | [inputs.md](inputs.md) | The faster inputs builder for MD V3: what it needs, how it was checked, and its speed |

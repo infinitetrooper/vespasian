@@ -1273,6 +1273,15 @@ Built after the owner's go for the V3 plan. **It chooses nothing for V3 and chan
 | Size and floor | 2026-12-27 | **Decided by the user.** The goal is 100,000 teams, delivered in batches; training starts on the first 5,000 and later batches are added while it runs. Every batch holds all 289 legal Pokémon, each in a minimum number of teams; equal shares are not asked for. The first batch's floor is 12 teams for each Pokémon, on teams with different sixes. | The user wants variety and every Pokémon seen. A higher floor would turn most of a 5,000-team batch into teams built around rare Pokémon. |
 | Self-tests on changing teams | 2026-12-27 | **Decided by the user.** Self-tests need not use the same teams throughout a run. | "It's about the model": a self-test compares two models on whatever teams are current. |
 
+### V3's battle engine is our own copy (user decision 2026-12-30)
+
+| Decision | Date | What | Why / source |
+|---|---|---|---|
+| pikapro's core, kept by us | 2026-12-30 | **Decided by the user.** V3's games run on a Rust engine in this repo, [sim/](../sim/README.md): the data (without its team validator), engine, and protocol of pikapro-engine, copied at commit `bd86e07`, credited, and maintained here. V1 and V2 keep playing on Showdown itself. | Of the engines reviewed it was the only one exact on Regulation M-D as shipped, and the fastest. Owning a copy means a rule change waits for nobody. |
+| Showdown stays the rule book | 2026-12-30 | The engine must give the same lines, requests, refusals, and random draws as the installed Showdown. Every Showdown rule has a fingerprint, so an update names each rule to look at. What was compared: [v3/engine.md](verification/v3/engine.md). | A model trained on slightly different rules would learn a different game. |
+| Singles, Terastallization, and Gen 9 rules stay in | 2026-12-30 | Accepted by the user with the choice of engine, though V3 doesn't play them. | Most of the recorded games that prove the engine use them. |
+| A missing rule stops the battle | 2026-12-30 | "no rule for ..." instead of playing on without the effect. | A silent gap would teach the model a wrong game. |
+
 ## Look-ahead (2026-12-24)
 
 The user reopened "no look-ahead": it should be a setting, from off to at most 3 turns, for play and for training, built apart and merged on top of V2. The plan and its
