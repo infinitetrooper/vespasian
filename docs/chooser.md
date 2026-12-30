@@ -19,7 +19,7 @@ any change in `chooser/`: an old library is used as it is.
 - 64 positions go through together, and 16 in the half-precision layers, so the numbers stay in the processor's cache.
 
 **A change to the model goes into both** `vespasian/model5/net.py` and `chooser/src/`. The library refuses weights it does not
-know, and the tests compare the two.
+know, and the tests compare the two. A model with `model.win_bins` is read by itself: the size of its last layer says so.
 
 ## Same answers?
 

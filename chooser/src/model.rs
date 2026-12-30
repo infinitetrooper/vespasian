@@ -231,6 +231,7 @@ pub struct Model {
     preview: Preview,
     value0: Linear,
     value2: Linear,
+    win_bins: usize, // 0: one number; else the bins of a spread over win chances 0 to 1 (net.FullNet.win)
 }
 
 /// Working memory a thread keeps between chunks.
@@ -362,7 +363,8 @@ impl Needed {
 impl Model {
     pub fn new(x: &[f32], plan: &[i32], head: [u8; 16], half: bool) -> Model {
         let mut r = Reader { x, plan };
-        let (layers, name_rows, desc_rows, active, moves_at, moves) = (r.int(), r.int(), r.int(), r.int(), r.int(), r.int());
+        let (layers, win_bins) = (r.int(), r.int());
+        let (name_rows, desc_rows, active, moves_at, moves) = (r.int(), r.int(), r.int(), r.int(), r.int());
         let mon_names = r.names();
         let hist_names = r.names();
         let move_names = r.names();
@@ -438,13 +440,13 @@ impl Model {
             u: r.linear(D, RANK, false),
             v: r.linear(D, RANK, false),
         };
-        let (value0, value2) = (r.linear(D, D, true), r.linear(D, 1, true));
+        let (value0, value2) = (r.linear(D, D, true), r.linear(D, win_bins.max(1), true));
         assert!(r.x.is_empty() && r.plan.is_empty(), "weights left over");
         Model {
             head, active, names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
             hot, mon_small, mv_small, mv_ln, mv_mlp, mv_out_ln, mv_pool, hmon, mon_ln, act_small, turn_small, act_to_mon,
             act_to_field, field_small, hfield, field_ln, fact_small, fact_move, fact_desc, fact_att, fact_tgt, fact_ln, fact_mlp,
-            ftok_lin, ftok_type, ftok_count, ftok_ln, layers, half, norm, ctx_proj, policy, preview, value0, value2,
+            ftok_lin, ftok_type, ftok_count, ftok_ln, layers, half, norm, ctx_proj, policy, preview, value0, value2, win_bins,
         }
     }
 
@@ -686,8 +688,21 @@ impl Model {
         self.value0.product(n, ctx, a);
         gelu(&mut a[..n * D], &self.value0.b);
         self.value2.apply(n, a, b);
-        for (v, x) in value.iter_mut().zip(b.iter()) {
-            *v = 1.0 / (1.0 + (-x).exp());
+        if self.win_bins == 0 {
+            for (v, x) in value.iter_mut().zip(b.iter()) {
+                *v = 1.0 / (1.0 + (-x).exp());
+            }
+        } else {
+            for (v, x) in value.iter_mut().zip(b.chunks_exact(self.win_bins)) {
+                let top = x.iter().fold(f32::NEG_INFINITY, |a, b| a.max(*b));
+                let (mut all, mut won) = (0f32, 0f32);
+                for (k, s) in x.iter().enumerate() {
+                    let e = (s - top).exp();
+                    all += e;
+                    won += e * k as f32;
+                }
+                *v = won / (all * (self.win_bins - 1) as f32);
+            }
         }
 
         // ---- the scores of a turn's options ----

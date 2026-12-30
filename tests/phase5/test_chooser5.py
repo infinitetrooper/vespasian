@@ -69,6 +69,16 @@ def test_any_batch_size(model, blocks, size):
     agree(*both(model, blocks[0][-size:], blocks[1][-size:]))
 
 
+@pytest.mark.parametrize("half", [False, True])
+def test_a_spread_over_win_chances(blocks, half):
+    m = net.make_model5(SEED, {"win_bins": 51}).eval()
+    with torch.no_grad():
+        m.value_head[2].weight.mul_(20)          # (fresh spreads are flat, so their means hardly differ)
+        want = m(batch_from_blocks(*blocks, None), predict=False).value
+    got = chooser.Chooser(m, half).run(*blocks)[1]
+    assert want.std() > 0.02 and (got - want).abs().max() < (5e-3 if half else 1e-5)
+
+
 def test_threads_change_nothing(model, blocks):
     c = chooser.Chooser(model)
     one, two = c.run(*blocks, 1), c.run(*blocks, 3)

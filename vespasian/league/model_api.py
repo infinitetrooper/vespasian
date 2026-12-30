@@ -55,7 +55,7 @@ KIND = "full5"
 POOL_SEED = 60410
 POOL_GAMES = 5
 
-_KEYS = {"kind", "width", "layers", "predict"}
+_KEYS = {"kind", "width", "layers", "predict", "win_bins"}
 
 
 def standard_config() -> dict:
@@ -79,6 +79,8 @@ def _check_config(config: dict) -> dict:
     for k in ("width", "layers"):
         if isinstance(cfg.get(k), bool) or not isinstance(cfg.get(k), int) or cfg[k] <= 0:
             raise ValueError(f"model configuration needs a positive integer {k!r}, got {cfg.get(k)!r}")
+    if "win_bins" in cfg and (isinstance(cfg["win_bins"], bool) or not isinstance(cfg["win_bins"], int) or cfg["win_bins"] < 2):
+        raise ValueError(f"'win_bins' is a whole number of bins, at least 2, or left out, got {cfg['win_bins']!r}")
     if "predict" in cfg and cfg["predict"] is not False:
         raise ValueError(f"'predict' is only ever False (a model without the prediction head), got {cfg['predict']!r}")
     extra = set(cfg) - _KEYS
@@ -89,7 +91,7 @@ def _check_config(config: dict) -> dict:
 
 def arch_of(config: dict) -> dict:
     cfg = _check_config(config)
-    return {"width": cfg["width"], "layers": cfg["layers"]}
+    return {k: cfg[k] for k in ("width", "layers", "win_bins") if k in cfg}
 
 
 def build(config: dict, seed: int):

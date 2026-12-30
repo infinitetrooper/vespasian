@@ -53,7 +53,7 @@ def _names(tensor: str, spec, off: dict) -> list:
 
 
 @lru_cache(maxsize=None)
-def _plan(layers: int) -> tuple:
+def _plan(layers: int, win_bins: int) -> tuple:
     """(what the Rust side must know of the schema, as whole numbers; the numbers' scales, per input)"""
     for t, names in _PLACES.items():
         c = net._cols(t)
@@ -63,7 +63,7 @@ def _plan(layers: int) -> tuple:
     for v in net.NAME_VOCABS:
         off[v] = n
         n += net._dictionary().capacity(v)
-    plan = [layers, n, net._desc_rows() + 1, net._schema()["vocabs"]["fact_group"].index("active"), off["moves"],
+    plan = [layers, win_bins, n, net._desc_rows() + 1, net._schema()["vocabs"]["fact_group"].index("active"), off["moves"],
             net._dictionary().capacity("moves")]
     plan += _names("mon_cat", [s for s in net.MON_NAMES if s[3] is None], off)
     plan += _names("hist_mon_cat", [s for s in net.MON_NAMES if s[3] is not None], off)
@@ -115,7 +115,8 @@ class Chooser:
             raise ValueError(f"chooser/src/model.rs does not know this model: {sorted(left)[:5]}")
         if state["gain"].shape != (15, 224):
             raise ValueError(f"the chooser is written for a width of 224, not {state['gain'].shape[1]}")
-        plan, scales = _plan(layers)
+        bins = len(state["value_head.2.bias"])
+        plan, scales = _plan(layers, 0 if bins == 1 else bins)
         x = torch.cat([t.detach().reshape(-1).to("cpu", torch.float32) for t in
                        (scales, torch.from_numpy(np.array(net._desc_table())), *(state[k] for k in order))]).numpy()
         p = wire._plan()

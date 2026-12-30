@@ -33,11 +33,14 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
     saved_lr(optimizer_state) -> the one learning rate a saved optimiser state holds (ValueError when its groups disagree)
     Rollout(batch, actions, old_logp, old_value, advantages, returns, opp_label)
         batch: any object with __len__, index(idx) and to(device); opp_label -1 = no label.
+        value_loss: "squared", MSE(value, return), or "log", the cross-entropy between the win chance and the return (value_log_loss),
+        whose gradient on the win chance's score is (value - return) however sure the model is. The squared one's is
+        2 (value - return) value (1 - value). value_weight: what the value loss is multiplied by, VALUE_WEIGHT unless it says otherwise.
     PPOTrainer(model, cfg, device="cpu", amp=False, compile=False, seed=None).update(rollout, measure_share=False)
 
 The model is called as model(batch) and returns (logits [B, N] with -inf where illegal, value [B] in 0-1,
 pred_logits [B, P] with -inf where not an opponent option, or None). Per minibatch the loss is
-    POLICY_WEIGHT x clipped surrogate - entropy_coef x entropy + VALUE_WEIGHT x MSE(value, return)
+    POLICY_WEIGHT x clipped surrogate - entropy_coef x entropy + value_weight x MSE(value, return)
     + PRED_WEIGHT x cross-entropy(pred_logits, opp_label) over the rows that have a label.
 Advantages are normalised once over the whole batch (mean 0, standard deviation 1). The value loss is not
 clipped (as Phase 0's measured learner step). Adam on full-precision weights; with amp=True the forward
@@ -91,6 +94,7 @@ ADV_EPS = 1e-8
 ADVICE_MIN_SHARE = 0.01      # of a minibatch's rows: the least the extra loss is averaged over
 ADVICE_SHARE_EVERY = 10     # updates between two measurements of the extra loss's share of the gradient (under 1% of the time)
 LR_SCHEDULES = ("fixed", "adaptive")
+VALUE_LOSSES = ("squared", "log")
 KL_HIGH = 2.0      # the adaptive rule's band: above 2 x target_kl the rate goes down, below half of it up
 KL_LOW = 0.5
 TARGET_KL_MAX = 0.1   # sanity bounds only (a percent typo like target_kl 15 is refused); far above any real setting
@@ -150,12 +154,19 @@ class PPOConfig:
     passes: int = PPO_PASSES
     keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
     minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
+    value_loss: str = "squared"      # how a miss of the win chance is counted: VALUE_LOSSES
+    value_weight: float = VALUE_WEIGHT
 
     def __post_init__(self):
         if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
             raise ValueError(f"passes must be 1 or {PPO_PASSES}, got {self.passes!r}")
         if isinstance(self.keep, bool) or not isinstance(self.keep, (int, float)) or not KEEP_MIN <= self.keep <= 1.0:
             raise ValueError(f"keep must be between {KEEP_MIN} and 1, got {self.keep!r}")
+        if self.value_loss not in VALUE_LOSSES:
+            raise ValueError(f"value_loss must be one of {VALUE_LOSSES}, got {self.value_loss!r}")
+        w = self.value_weight
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or not (math.isfinite(w) and w > 0):
+            raise ValueError(f"value_weight must be a positive number, got {w!r}")
         if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
             raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
@@ -243,7 +254,26 @@ class Rollout:
 
 
 # ---------------------------------------------------------------------------------------------- losses
-def ppo_losses(out, actions, old_logp, adv, ret, label):
+def _spread_loss(score, ret) -> torch.Tensor:
+    """value_log_loss for a spread (FullNet's win_bins): the return is shared between the two bins beside it, so that the target's
+    mean is the return itself."""
+    from vespasian.model5.net import win_places
+
+    k = score.shape[-1]
+    near = (1.0 - (ret.unsqueeze(-1) - win_places(k, score.device)).abs() * (k - 1)).clamp(min=0.0)
+    return (torch.xlogy(near, near) - near * F.log_softmax(score, dim=-1)).sum(-1)
+
+
+def value_log_loss(score, ret) -> torch.Tensor:
+    """Each row's cross-entropy between the win chance sigmoid(score) and the return, less the return's own (so 0 at a perfect fit).
+    From the score, not from the chance: a chance that rounds to 0 or 1 would have no gradient."""
+    ret = ret.clamp(0.0, 1.0)            # (a return is a mean of chances and the result: outside only by rounding)
+    if score.dim() == 2:
+        return _spread_loss(score, ret)
+    return F.binary_cross_entropy_with_logits(score, ret, reduction="none") + torch.xlogy(ret, ret) + torch.xlogy(1 - ret, 1 - ret)
+
+
+def ppo_losses(out, actions, old_logp, adv, ret, label, value_loss="squared"):
     """-> (policy loss, entropy, value loss, prediction loss, prediction correct count, label count,
     approx kl, clip fraction), all 0-d float32 tensors. -inf logits are handled so that no NaN can enter
     the gradient: masked entries contribute exactly 0."""
@@ -256,7 +286,8 @@ def ppo_losses(out, actions, old_logp, adv, ret, label):
     diff = logp - old_logp
     ratio = torch.exp(diff)
     pg = -torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv).mean()
-    value_loss = (out.value.float() - ret).pow(2).mean()
+    miss = value_log_loss(out.value_score, ret) if value_loss == "log" else (out.value.float() - ret).pow(2)
+    value_loss = miss.mean()
     with torch.no_grad():
         approx_kl = ((ratio - 1.0) - diff).mean()
         clip_frac = ((ratio - 1.0).abs() > CLIP).float().mean()
@@ -311,9 +342,9 @@ def _advice_parts(logits, actions, old_logp, idx, p, rows):
     return kl.sum() / rows, stats
 
 
-def _total(parts, entropy_coef):
+def _total(parts, entropy_coef, value_weight=VALUE_WEIGHT):
     pg, ent, vl, pr = parts[0], parts[1], parts[2], parts[3]
-    rest = POLICY_WEIGHT * pg - entropy_coef * ent + VALUE_WEIGHT * vl
+    rest = POLICY_WEIGHT * pg - entropy_coef * ent + value_weight * vl
     return rest + PRED_WEIGHT * pr, rest
 
 
@@ -346,7 +377,7 @@ class _Advised:
         tr = self.trainer
         with torch.autocast(device_type=tr.device.type, enabled=False):      # full precision, as _measure_share
             out = tr.model(mb)
-            rest, _ = _total(ppo_losses(out, *t), tr.cfg.entropy_coef)
+            rest, _ = _total(ppo_losses(out, *t, tr.cfg.value_loss), tr.cfg.entropy_coef, tr.cfg.value_weight)
             extra, _ = _advice_parts(out.logits, t[0], t[1], *la)
         return float(prediction_share(tr.model.shared_parameters(), tr.advice_weight * extra, rest))
 
@@ -422,8 +453,8 @@ class PPOTrainer:
     # forward + losses for one minibatch (compiled when compile=True) [B6]
     def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         out = self.model(batch)
-        parts = ppo_losses(out, actions, old_logp, adv, ret, label)
-        total, _ = _total(parts, entropy_coef)
+        parts = ppo_losses(out, actions, old_logp, adv, ret, label, self.cfg.value_loss)
+        total, _ = _total(parts, entropy_coef, self.cfg.value_weight)
         if la is not None:
             extra, stats = _advice_parts(out.logits, actions, old_logp, *la)
             total = total + self.advice_weight * extra
@@ -442,8 +473,8 @@ class PPOTrainer:
         from vespasian.train.gradshare import prediction_share
         with torch.autocast(device_type=self.device.type, enabled=False):
             out = self.model(batch.index(idx))
-            parts = ppo_losses(out, *(x[idx] for x in t))
-        _, rest = _total(parts, self.cfg.entropy_coef)
+            parts = ppo_losses(out, *(x[idx] for x in t), self.cfg.value_loss)
+        _, rest = _total(parts, self.cfg.entropy_coef, self.cfg.value_weight)
         share = prediction_share(self.model.shared_parameters(), PRED_WEIGHT * parts[3], rest)
         return float(share)
 

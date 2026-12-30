@@ -117,7 +117,7 @@ SCALE_LOSS = False      # half precision only: see LOSS_SCALE
 LOSS_SCALE = 1024.0
 
 
-def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
+def lean_losses(out, actions, old_logp, adv, ret, label, weight=None, value_loss="squared"):
     """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
     masked twice or multiplied by one. weight: what each row counts (ppo.pick_rows); None = all the same."""
     mean = torch.mean if weight is None else lambda x: (x * weight).mean()
@@ -129,7 +129,7 @@ def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
     entropy = -mean((safe.exp() * safe).sum(-1))
     ratio = torch.exp(diff)
     pg = -mean(torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv))
-    value_loss = mean((out.value.float() - ret).pow(2))
+    value_loss = mean(ppo.value_log_loss(out.value_score, ret) if value_loss == "log" else (out.value.float() - ret).pow(2))
     with torch.no_grad():
         off = ratio - 1.0
         approx_kl = mean(off - diff)
@@ -151,10 +151,10 @@ def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
     return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
 
 
-def _lean_total(parts, entropy_coef):
+def _lean_total(parts, entropy_coef, value_weight=VALUE_WEIGHT):
     """ppo._total without the products with a weight of 1."""
-    if (POLICY_WEIGHT, VALUE_WEIGHT) != (1.0, 1.0):
-        return ppo._total(parts, entropy_coef)[0]
+    if (POLICY_WEIGHT, value_weight) != (1.0, 1.0):
+        return ppo._total(parts, entropy_coef, value_weight)[0]
     return parts[0] - entropy_coef * parts[1] + parts[2] + PRED_WEIGHT * parts[3]
 
 
@@ -218,8 +218,8 @@ class FastPPOTrainer(PPOTrainer):
                 raise ValueError("learning from a share of the decisions (keep) needs LEAN_LOSS")
             return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
         out = self.model(batch)
-        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
-        total = _lean_total(parts, entropy_coef)
+        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight, self.cfg.value_loss)
+        total = _lean_total(parts, entropy_coef, self.cfg.value_weight)
         if la is not None:
             extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
             total, parts = total + self.advice_weight * extra, (*parts, stats)

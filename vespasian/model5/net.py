@@ -4,7 +4,7 @@
         Fresh random weights from the seed, on the CPU, the same in every process (the global random state is left as
         it was). arch None = DEFAULT_ARCH. The attempt menu may change "width" and "layers" only, and the model must
         then have 4.5-5.5M parameters [B6] (check_arch; any_size=True skips the size check, for tools only).
-    FullNet.forward(batch, predict=True) -> NetOut5(logits, value, pred_logits) with .policy = .logits
+    FullNet.forward(batch, predict=True) -> NetOut5(logits, value, pred_logits, value_score) with .policy = .logits
         logits      Float[B, N]   legal option i's score at index i (row i of joint / preview_opt), -inf where
                                   i >= n; fp32
         value       Float[B]      one win chance for the position in [0, 1] [C8]; reads the position only
@@ -75,6 +75,7 @@ from vespasian.model5.layout import N_TOKENS
 # ---------------------------------------------------------------------------------------------------- settings
 # DEFAULT_ARCH: width 224 (7 heads of 32) at 4 layers: 5,014,343 parameters (check 5.1a; decisions.md, Phase 5 block).
 DEFAULT_ARCH = {"width": 224, "layers": 4}
+WIN_BINS = "win_bins"                   # an optional arch key: FullNet's win_bins
 ARCH_KEYS = frozenset(DEFAULT_ARCH)     # the attempt menu may change these two only
 PARAM_RANGE = (4_500_000, 5_500_000)    # [B6] about 5M
 HEAD_DIM = 32
@@ -113,6 +114,7 @@ class NetOut5(NamedTuple):
     logits: torch.Tensor
     value: torch.Tensor
     pred_logits: Optional[torch.Tensor]
+    value_score: Optional[torch.Tensor] = None      # what the log loss reads (fp32): value before the sigmoid [B], or the bins' scores [B, K]
 
     @property
     def policy(self) -> torch.Tensor:
@@ -264,6 +266,11 @@ def _ln(layer: nn.LayerNorm, x: torch.Tensor, narrow: bool = False) -> torch.Ten
     if not FAST_GPU:
         return layer(x)
     return metal.norm(x, layer.weight, layer.bias, narrow and torch.is_autocast_enabled(x.device.type))
+
+
+def win_places(k: int, device) -> torch.Tensor:
+    """Float[k]: the win chances a spread of k bins stands for."""
+    return _const(("win places", k), torch.device(device), lambda d: torch.linspace(0, 1, k, device=d))
 
 
 class MLP(nn.Module):
@@ -870,14 +877,17 @@ class PreviewScorer(nn.Module):
 class FullNet(nn.Module):
     reads_inputs = True             # forward takes inputs.make_inputs' result as well as a batch
 
-    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"]):
+    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"],
+                 win_bins: int = 0):
         super().__init__()
         if width <= 0 or width % HEAD_DIM:
             raise ArchError(f"width must be a positive multiple of {HEAD_DIM}, got {width}")
         if layers < 1:
             raise ArchError(f"layers must be at least 1, got {layers}")
         D, Df = width, FACT_WIDTH
-        self.width, self.layers = width, layers
+        if win_bins < 0 or win_bins == 1:
+            raise ArchError(f"win_bins must be 0 (one number) or at least 2, got {win_bins}")
+        self.width, self.layers, self.win_bins = width, layers, win_bins
         dic = _dictionary()
         # ---- shared layers ----
         self.register_buffer("desc_table", torch.from_numpy(_desc_table().copy()), persistent=False)
@@ -952,7 +962,7 @@ class FullNet(nn.Module):
         # ---- heads ----
         self.policy = OptionScorer(D, Df)
         self.preview_head = PreviewScorer(D)
-        self.value_head = nn.Sequential(nn.Linear(D, D), nn.GELU(), nn.Linear(D, 1))
+        self.value_head = nn.Sequential(nn.Linear(D, D), nn.GELU(), nn.Linear(D, win_bins or 1))
         self.pred_turn = OptionScorer(D, Df)        # opponent-action prediction [C9]
         self.pred_preview = PreviewScorer(D)
         self.has_pred = True
@@ -1178,11 +1188,21 @@ class FullNet(nn.Module):
         p = self._trunk_in(i)
         inf = float("-inf")
         logits = self._parts_in(self.policy, self.preview_head, i, p, "p").sum(0).masked_fill(i["p_no"], inf)
-        value = torch.sigmoid(self.value_head(p["ctx"]).float().squeeze(-1))
+        value, score = self.win(p["ctx"])
         pred = None
         if predict and self.has_pred and "o_ix" in i:
             pred = self._parts_in(self.pred_turn, self.pred_preview, i, p, "o").sum(0).masked_fill(i["o_no"], inf)
-        return NetOut5(logits, value, pred)
+        return NetOut5(logits, value, pred, score)
+
+    def win(self, ctx: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """(win chance [B], its score), fp32. With win_bins the head gives a spread over win chances 0, 1 / (K - 1), ..., 1; the win
+        chance is its mean and the score is [B, K], before the softmax."""
+        score = self.value_head(ctx).float()
+        if not self.win_bins:
+            score = score.squeeze(-1)
+            return torch.sigmoid(score), score
+        with torch.autocast(device_type=score.device.type, enabled=False):
+            return torch.softmax(score, dim=-1) @ win_places(self.win_bins, score.device), score
 
     # ---- the tables made from the weights alone (KEEP_TABLES) ----
     def _make_tables(self) -> tuple:
@@ -1321,11 +1341,11 @@ class FullNet(nn.Module):
             return self._forward_in(i, predict)
         p = self.trunk(b)
         logits = self._mask(self._policy_parts(b, p), b["opt_mask"])
-        value = torch.sigmoid(self.value_head(p["ctx"]).float().squeeze(-1))
+        value, score = self.win(p["ctx"])
         pred = None
         if predict and self.has_pred and "o_sopt_cat" in b:
             pred = self._mask(self._pred_parts(b, p), b["o_opt_mask"])
-        return NetOut5(logits, value, pred)
+        return NetOut5(logits, value, pred, score)
 
     # ---- bookkeeping ----
     def shared_parameters(self) -> list[nn.Parameter]:
@@ -1350,7 +1370,7 @@ class FullNet(nn.Module):
 def _arch(arch: Optional[dict]) -> dict:
     a = dict(DEFAULT_ARCH)
     if arch:
-        extra = set(arch) - ARCH_KEYS
+        extra = set(arch) - ARCH_KEYS - {WIN_BINS}
         if extra:
             raise ArchError(f"arch keys {sorted(extra)} are not on the attempt menu (only width and layers)")
         a.update({k: int(v) for k, v in arch.items()})
@@ -1360,7 +1380,7 @@ def _arch(arch: Optional[dict]) -> dict:
 def arch_param_count(arch: Optional[dict] = None) -> int:
     a = _arch(arch)
     with torch.device("meta"):
-        m = FullNet(width=a["width"], layers=a["layers"])
+        m = FullNet(**a)
     return m.param_count()
 
 
@@ -1381,7 +1401,7 @@ def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = Fals
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(width=a["width"], layers=a["layers"])
+        return FullNet(**a)
     finally:
         torch.random.set_rng_state(state)
 
