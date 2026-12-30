@@ -67,13 +67,14 @@ from 18.2 to 14.8. In 900 games played to the end, the side ahead at such a mome
 
 **Starting games in the middle of others.** `"mid_battle_share": 0.15`, a key of its own in the settings file, absent by default, starts that
 share of the training games (0.5 at most) from a turn of an earlier training game: any turn of it with the same chance, but not the first, and not one both
-players give the same side 95% in. The teams, the sheets, and what each player knows are that game's; the luck is new. In half of these games one
-thing both players see is changed first, as a move would change it: Trick Room, a Tailwind on one side, or half of the HP of everyone on the
-field. They are learned from like any other game and count as games, but not in the win rates against past versions. The turns wait in the pool's
+players give the same side 95% in (or `end_decided`, if that is less). The teams, the sheets, and what each player knows are that game's; the luck is new. In half of these games one
+thing both players see is changed first: Trick Room or a Tailwind on one side, for its full length from this turn on, or half of the HP of everyone on the
+field (nothing answers to that: a Sitrus Berry waits for the next hit). They are learned from like any other game and count as games, but not in the win rates against past versions. The turns wait in the pool's
 memory, so after a pause the first such games start once new ones have ended.
 
 **A smoothing of its own for the win estimate.** `ppo.value_lambda`, absent by default, smooths what the win estimate is trained towards;
-`ppo.gae_lambda` then only smooths the advantages the moves are learned from.
+`ppo.gae_lambda` then only smooths the advantages the moves are learned from. With `ppo.keep`, how wrong the win estimate was helps
+to pick the decisions, and that is measured against its own target.
 
 Both change what is learned, so a real run refuses them until their learning test has passed; what fails goes. `tests/v2/test_learning_settings.py`.
 

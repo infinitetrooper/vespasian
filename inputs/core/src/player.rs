@@ -115,6 +115,11 @@ impl Player {
             request: Request::default(), legal: Legal::Wait, facts_time: Duration::ZERO, shared })
     }
 
+    /// What was read last happened before the turn's moves: a game that starts from a changed turn.
+    pub fn turn_not_begun(&mut self) {
+        self.reader.turn_not_begun();
+    }
+
     /// One new line of the battle, as this player is shown it.
     pub fn line(&mut self, line: &str) -> Result<(), String> {
         if !line.starts_with('|') || (self.reader.closed && line.starts_with("|showteam|")) {

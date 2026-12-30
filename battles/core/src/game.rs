@@ -129,6 +129,10 @@ pub struct Game {
     steps: Vec<Step>,
     /// turns that could be kept so far, when one is
     keep: Option<u64>,
+    /// the turn being played could be kept, unless it turns out to be lost
+    keepable: bool,
+    /// both players giving the same one this much makes a turn lost: LOST, or less where games end earlier
+    lost: f64,
     /// the turn being played, when it is the one to keep unless it turns out to be lost, and the one kept so far
     candidate: Option<Box<Game>>,
     saved: Option<Box<Game>>,
@@ -167,7 +171,7 @@ impl Game {
             kept: Vec::new(), players: [player(0)?, player(1)?], teams, shown,
             choices: Players::new(sheets.each_ref().map(|s| s.nicknames(&format))), battle, owes: [false; 2], waits: [None; 2],
             refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new(),
-            keep: spec.keep_turn.then_some(0), candidate: None, saved: None };
+            keep: spec.keep_turn.then_some(0), keepable: false, lost: if spec.decided > 0.0 { LOST.min(spec.decided) } else { LOST }, candidate: None, saved: None };
         for i in 0..2 {
             for line in game.shown[i].header() {
                 game.players[i].line(&line)?;
@@ -183,6 +187,9 @@ impl Game {
         let mut game = Game { id: spec.id, seed: spec.seed, record: false, learn: spec.learn, lam: spec.lam, lam_value: spec.lam_value,
             decided: if plays_out(spec.seed) { 0.0 } else { spec.decided }, battle: saved.battle.restart(seed, change(spec.seed)), ..saved };
         game.moved_on()?;
+        for player in &mut game.players {
+            player.turn_not_begun(); // (the change's lines came after the turn's own)
+        }
         Ok(game)
     }
 
@@ -191,14 +198,15 @@ impl Game {
         let turns = self.battle.turn() >= KEEP_FROM && self.owes == [true; 2] && self.waits == [None; 2] && self.refused.iter().all(Vec::is_empty)
             && SIDES.iter().all(|s| matches!(self.battle.request_data(*s).kind, RequestKind::Move { .. }));
         let Some(so_far) = self.keep.as_mut().filter(|_| turns) else { return };
-        *so_far += 1;
-        if draw(self.seed, *so_far) % *so_far != 0 {
+        self.keepable = true;
+        let nth = *so_far + 1;
+        if draw(self.seed, nth) % nth != 0 {
             return;
         }
         // (what is only for this game's own end stays here)
         let own = (std::mem::take(&mut self.kept), std::mem::take(&mut self.steps), std::mem::take(&mut self.saved), self.keep.take());
         self.candidate = None;
-        let turn = Game { asks: Vec::new(), blocks: Vec::new(), q: 0, forced: 0, ..self.clone() };
+        let turn = Game { keepable: false, asks: Vec::new(), blocks: Vec::new(), q: 0, forced: 0, ..self.clone() };
         (self.kept, self.steps, self.saved, self.keep) = own;
         self.candidate = Some(Box::new(turn));
     }
@@ -206,6 +214,13 @@ impl Game {
     /// Who both players' estimates of this turn say wins, with at least this chance.
     fn agreed(&self, chance: f64) -> Option<usize> {
         (0..2).find(|w| self.estimates[*w] >= chance && self.estimates[1 - w] <= 1.0 - chance)
+    }
+
+    /// Every player who was asked this turn (one with a single choice isn't) gives the same one at least `lost`.
+    /// Not known when neither was: such a turn can be kept.
+    fn lost_turn(&self) -> bool {
+        let says = |i: usize, w: usize| if i == w { self.estimates[i] >= self.lost } else { self.estimates[i] <= 1.0 - self.lost };
+        self.estimates.iter().any(|e| !e.is_nan()) && (0..2).any(|w| (0..2).all(|i| self.estimates[i].is_nan() || says(i, w)))
     }
 
     /// The battle has gone on: both players read what they are shown of it, and new choices are owed.
@@ -222,10 +237,11 @@ impl Game {
             self.owes[i] = !self.battle.is_over() && self.battle.request_data(side).kind != RequestKind::Wait;
         }
         self.round += 1;
-        if self.agreed(LOST).is_none() {
+        if self.keepable && !self.lost_turn() {
             self.saved = self.candidate.take().or(self.saved.take());
+            self.keep = self.keep.map(|n| n + 1);
         }
-        self.candidate = None;
+        (self.keepable, self.candidate) = (false, None);
         self.estimates = [f64::NAN; 2]; // (a player with a single choice is not asked, and an older estimate must not end the game)
         Ok(())
     }

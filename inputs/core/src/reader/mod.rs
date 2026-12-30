@@ -470,6 +470,10 @@ impl Reader {
     }
 
     // lines -----------------------------------------------------------------------------------------------
+    pub fn turn_not_begun(&mut self) {
+        self.in_turn = false;
+    }
+
     /// Reads one line up to where a move action would start, and says so.
     pub fn before(&mut self, p: &Parts) -> Option<Start> {
         self.direct.line(p);

@@ -69,7 +69,7 @@ def play(n: int = 40, *, threads: int = 2, forks: int = 0, value=None, **more) -
     while new or len(answers):
         batch, new = pool.step(answers, new, numbers), []
         for e in batch.ends:
-            assert e["reason"] in ("win", "tie", "turncap"), e
+            assert e["reason"] in ("win", "tie", "turncap", "decided"), e
             ends[int(e["g"])] = {**e, "samples": {side: raw_samples5(bytes(r)) for side, _, r in e["records"]}}
             if e.get("saved"):
                 queue.append(int(e["g"]))
@@ -152,6 +152,7 @@ def test_the_changes_are_what_both_players_are_told_and_run_out_on_time():
         elif read(x, "trick_room") > read(y, "trick_room"):
             seen["room"] += 1
             assert read(x, "trick_room_turns_left") == 5
+            np.testing.assert_array_equal(read(x, "accuracy"), read(y, "accuracy"))       # the turn has not begun
         elif (wind := [s for s in ("own", "opp") if read(x, f"tailwind_{s}") > read(y, f"tailwind_{s}")]):
             seen["wind"] += 1
             assert len(wind) == 1 and read(x, f"{wind[0]}_tailwind_turns_left") == 4
@@ -200,7 +201,16 @@ def test_threads_change_nothing_in_forked_games():
 @built
 def test_a_decided_turn_is_not_saved():
     ends, _ = play(30, forks=1, value=lambda g, side, rq: 0.02 if side else 0.97)
-    assert not any(e.get("saved") for e in ends.values())
+    assert sum(bool(e.get("saved")) for e in ends.values()) <= 2                    # (a turn on which neither player is asked)
+    ends, _ = play(30, forks=1, decided=0.9, value=lambda g, side, rq: 0.08 if side else 0.92)     # games that end at 90% keep no turn past it
+    assert sum(bool(e.get("saved")) for e in ends.values()) <= 2 and "decided" in {e["reason"] for e in ends.values()}
+
+
+@built
+def test_decided_turns_take_no_chance_from_the_others():
+    ends, asked = play(200, forks=200, value=lambda g, side, rq: 0.5 if rq > 6 else 0.02 if side else 0.97)
+    late = {g for g, rows in asked.items() if g < 1000 and sum(k == 0 and rq > 8 for _, rq, k, _ in rows) > 6}
+    assert len(late) > 100 and all(ends[g].get("saved") for g in late)
 
 
 # ------------------------------------------------------------------------------------------------ the trainer
