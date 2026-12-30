@@ -111,6 +111,8 @@ def test_a_model_plays_blocks_with_its_newest_weights(blocks):
             p.mul_(1.1)
     assert not torch.equal(right(), second)
     assert net.KEPT_CHOOSER not in m.__getstate__()
+    with torch.inference_mode():                            # asked for the other precision, it is another copy
+        assert not torch.equal(m(chooser.Blocks(b, n, half=True), predict=False).logits, right())
     m.train()
     m.clear_tables()
     assert net.KEPT_CHOOSER not in m.__dict__
@@ -129,12 +131,21 @@ def test_a_whole_run_of_self_play(monkeypatch):
     assert new.actor.c["forward_passes"] == old.actor.c["forward_passes"] and len(new.ring) == len(old.ring)
 
 
+def test_a_whole_run_of_self_play_in_half_precision(monkeypatch):
+    monkeypatch.setattr(tape5, "models", lambda seed: {"learner": net.make_model5(seed), tape5.PAST: net.make_model5(seed + 1)})
+    tape = tape5.record(SEED, games=1)
+    new = tape5.replay(tape, rust=True, half=True)
+    assert len(new.answers) > 20 and new.actor.c["rows_nonfinite"] == 0 and not new.program.c["tainted"]
+
+
 def test_the_option_works_on_the_processor_only():
     from vespasian.league import model_api
     from vespasian.selfplay.actor import Actor
 
     with pytest.raises(ValueError, match="rust"):
         Actor(model_api.play_encoder(), "mps", 1, options={"rust": True})
+    with pytest.raises(ValueError, match="half needs rust"):
+        Actor(model_api.play_encoder(), "cpu", 1, options={"half": True})
 
 
 @pytest.mark.parametrize("size", [None, 1, 15, 17])

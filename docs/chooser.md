@@ -1,0 +1,61 @@
+# The move chooser on the processor
+
+`chooser/` is the model's forward pass for choosing moves, written by hand in Rust for one processor core. With it the GPU is free
+to learn. **It is off by default**: MD V2 does not use it, and nothing is chosen for MD V3.
+
+| Setting in `models/<name>.json`, beside `"actor_device": "cpu"` | What it does |
+| --- | --- |
+| `"speed": {"actor": {"rust": true}}` | The whole pass in Rust, in full precision: PyTorch's answers up to rounding |
+| `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers in half precision. Close to the same answers. **A real run refuses it** until the user allows half precision there |
+
+Build it with `python -m vespasian.rschooser.build`. It needs Rust and clang, and downloads nothing.
+
+## Where the time goes
+
+- The matrix products run on the M1's matrix unit: through Apple's Accelerate in full precision, and by its own instructions in
+  half precision (`chooser/src/half.c`). Apple does not document those instructions, and an M4 or later does not have them.
+- It reads the encoder's blocks directly. PyTorch's path first turns them into tensors.
+- 64 positions go through together, and 16 in the half-precision layers, so the numbers stay in the processor's cache.
+
+**A change to the model goes into both** `vespasian/model5/net.py` and `chooser/src/`. The library refuses weights it does not
+know, and the tests compare the two.
+
+## Same answers?
+
+Against PyTorch in full precision, on real choices of MD V2 I11:
+
+| 8,192 choices | Full precision | Half precision |
+| --- | --- | --- |
+| Largest difference in a score | 0.00006 | 0.16 |
+| Largest difference in a win chance | 0.000002 | 0.003 |
+| Chance that moves to other options, on average | not measured | 0.17% |
+| Choices whose favourite changes | not measured | 0.2% |
+| KL, average | not measured | 0.00002 |
+| KL, largest | 0.0000000006 | 0.003 |
+
+PyTorch's own half precision is about ten times closer (KL 0.000002 on 512 choices), because it adds up each product in full precision. The matrix
+unit adds up in half.
+
+## Speed on the user's M1 (30 December 2026)
+
+Seconds to choose the moves of 1,000 games on one core. The learner learned from half of the decisions (`ppo.keep` 0.5) in half
+precision on the GPU. The busy cores ran V2's damage calculator, not V3's game maker.
+
+| Beside it | PyTorch | Rust | Rust, half precision | The learner on the GPU |
+| --- | --- | --- | --- | --- |
+| Nothing | 9.9 | 4.6 | 2.6, 2.7 | |
+| The learner | | | 3.2 | 5.0 |
+| The learner and 1 busy core | | 8.3 | 4.2, 4.4 | 5.4 |
+| The learner and 2 busy cores | | 10.7 | 5.5, 5.8 | 5.7 |
+
+With the GPU doing both beside 2 busy cores, it needs 9.5. A busy GPU slows everything on the processor, the busy cores included: two
+calculators took 7.0 alone, 7.9 beside the chooser, and 15 to 16 beside the learner and the chooser.
+
+Tried and not kept: a higher priority for the choosing thread (no gain), a second thread (2.2 instead of 2.6, for a whole core), and
+sharing the choices between GPU and processor (the GPU then needs 6.9 with a quarter of them, 8.7 with half).
+
+## Tests
+
+`tests/phase5/test_chooser5.py`: the same answers for turns, previews, and any batch size; new weights are noticed; whole self-play
+games replayed with the same moves; half precision within its marks. Away from a Mac, plain C stands in for the matrix unit, so a
+change of `half.c` also needs the tests run on the Mac.

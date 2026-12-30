@@ -140,11 +140,11 @@ def subseed(seed: int, *names) -> int:
     return int.from_bytes(h[:4], "little")
 
 
-_SWITCHES = ("inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust")
+_SWITCHES = ("inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust", "half")
 
 
 def check_options(options: dict | None) -> dict:
-    """Actor's options, checked: {"inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust": bool}."""
+    """Actor's options, checked: {"inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust", "half": bool}."""
     out = dict(options or {})
     unknown = sorted(set(out) - set(_SWITCHES))
     if unknown:
@@ -174,6 +174,8 @@ class Actor:
     one_read = True
     # On the processor: the forward pass in Rust (chooser/), over the blocks as they are. The same answers but for the last bits.
     rust = False
+    # With rust: the transformer's layers in half precision on the M1's matrix unit. Close to the same answers (docs/chooser.md).
+    half = False
 
     def __init__(self, encoder, device, seed: int, options: dict | None = None):
         for k, v in check_options(options).items():
@@ -181,6 +183,8 @@ class Actor:
         self.enc = encoder
         self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
         self.device = torch.device(device)
+        if self.half and not self.rust:
+            raise ValueError("the actor's option half needs rust")
         if self.rust and (self._gpu(self.device) or not self.arrays):
             raise ValueError("the actor's option rust works on the processor, for Rust-encoded frames")
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
@@ -417,7 +421,7 @@ class Actor:
         MPS kernels; only the real rows and options are read back. -> (batch on the actor's device, real mask)."""
         if self.rust and all(getattr(p, "block", None) for p in positions):   # (a look-ahead's rows come without)
             from vespasian.rschooser.chooser import Blocks
-            batch = Blocks([p.block for p in positions], [p.n for p in positions])
+            batch = Blocks([p.block for p in positions], [p.n for p in positions], self.half)
             return batch, batch["opt_mask"]
         batch = self.enc.collate(positions)
         dev = self.device

@@ -1,13 +1,15 @@
 """The move chooser on the processor: FullNet's playing pass, written in Rust (chooser/), over the encoder's blocks.
 
-    Chooser(model)                      a copy of the model's weights as they are now (a FullNet, or its state_dict)
+    Chooser(model, half=False)          a copy of the model's weights as they are now (a FullNet, or its state_dict); half: the
+                                        transformer's layers in half precision, for an M1's matrix unit (chooser/src/half.c),
+                                        whose answers are close and not the same (docs/chooser.md)
         .run(blocks, ns, threads=1)     -> (logits Float[B, N], value Float[B]): what model(batch, predict=False) gives for
                                         collate5 of those blocks, to the last few bits; N is ns' largest, rounded up to
                                         collate5's step. Python's lock is free while it works.
 
-    Blocks(blocks, ns)                  a batch of them that a FullNet on the processor plays with its own Chooser, made anew
-                                        whenever a weight changed: model(Blocks(...), predict=False). The move chooser's option
-                                        "rust" (selfplay/actor.py) asks this way, so whatever wraps the model still sees each pass.
+    Blocks(blocks, ns, half=False)      a batch of them that a FullNet on the processor plays with its own Chooser, made anew
+                                        whenever a weight changed: model(Blocks(...), predict=False). The move chooser's
+                                        options "rust" and "half" (selfplay/actor.py) ask this way, so whatever wraps the model still sees each pass.
 
 Two threads may call one Chooser at once. New weights need a new Chooser. A block that wire.decode refuses raises ValueError.
 """
@@ -140,8 +142,8 @@ class Chooser:
 
 
 class Blocks(dict):
-    def __init__(self, blocks, ns):
-        self.blocks, self.ns = blocks, ns
+    def __init__(self, blocks, ns, half: bool = False):
+        self.blocks, self.ns, self.half = blocks, ns, half
         n = torch.tensor(ns, dtype=torch.long)
         super().__init__({N_LEGAL: n, OPT_MASK: torch.arange(_width(ns))[None, :] < n[:, None]})
 
@@ -149,8 +151,8 @@ class Blocks(dict):
         """(logits, value) of FullNet `model` for these blocks."""
         weights = tuple(model.state_dict(keep_vars=True).values())
         # (torch counts every write into a tensor but one through .data, as net.KEEP_TABLES says)
-        key = tuple((id(t), t._version) for t in weights)
+        key = (self.half, *((id(t), t._version) for t in weights))
         kept = model.__dict__.get(net.KEPT_CHOOSER)
         if kept is None or kept[0] != key:
-            kept = model.__dict__[net.KEPT_CHOOSER] = (key, weights, Chooser(model))
+            kept = model.__dict__[net.KEPT_CHOOSER] = (key, weights, Chooser(model, self.half))
         return kept[2].run(self.blocks, self.ns)
