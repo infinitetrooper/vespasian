@@ -1298,7 +1298,29 @@ Built after the owner's go for the V3 plan. **It chooses nothing for V3 and chan
 | A screen of unknown length after Court Change | 2026-12-30 | V3 counts it as a 5-turn screen until it has lasted longer. V2's encoder refuses the decision. | Only the certain turns are claimed, and the input format stays as it is. 54 of 105,567 teams have the move. |
 | V3's games: many in one call, played by threads | 2026-12-30 | `battles/`, called from Python through a C interface. All players are the model's; the simple bots, look-ahead, and the Showdown bot stay on Node. | The model wants large batches; no worker processes or JSON in between. [battles.md](battles.md) |
 | V3's games in the trainer: a setting for development runs, records made where the game is played | 2026-12-30 | `"speed": {"rust_game_threads": 2}`, absent by default, so MD V2 is unchanged; a real run refuses it until the user has seen V3's speed. Half of the games play on while the moves of the other half are chosen. The learner's record is written in Rust at the game's end in a flat layout of its own (`VTR1`) and gives the learner the same samples as pack5: 20,100 games, 0 different. `trainer/waits.jsonl` says how long each job worked and waited. [battles.md](battles.md#in-a-training-run). | The per-decision Python took about 2.5 s per 1,000 games on the thread that chooses the moves, which is the slowest job and has under 6 s. Now it takes 0.12. |
+| A real run may play its games in Rust, and is tied to the libraries it uses | 2026-12-31 | Follows the user's choice of V3's engine (2026-12-30, 17:34 IST). A run's own copy of the code now holds the chooser's and the games' libraries, `bootstrap` builds them, and the configuration names their builds (`battles_build_hash`, `chooser_build_hash`), only when its settings use them, so MD V2's hash is unchanged. `end_decided` and half precision for learning are still refused. | Without this a launched V3 would have failed at its first game: the copy left both libraries out, and nothing said which build had played. |
+| Settings may change while a run trains, by one command | 2026-12-31 | `ops.switch to RUN --model models/NAME.json`: the learning settings, opponent mix, stop rules, and speed settings; never the model's shape, inputs, teams, sheets, or games per self-test. It checks the new code against the newest save, keeps a snapshot, and `undo` keeps the training. How: [v2-runbook.md](v2-runbook.md). | V3 starts with the best-supported values and takes a better one at a restart once a test proves it. A pinned run refused any change before. |
 | Ending decided training games early: a setting for a learning test | 2026-12-31 | `"speed": {"end_decided": 0.95}`, only with `rust_game_threads`, absent by default; a real run refuses it. Nothing is decided for V3. The user calls it the biggest risk of the speed ideas and wants it tested first. It stays only if a model trained with it is as strong in games played to the end and judges endings as well. [battles.md](battles.md#in-a-training-run). | About 12% fewer moves to choose and 19% fewer to learn from with MD V2 I11. The risk is less practice at endings, and results the model gives itself. |
+
+### V3's settings file (draft, 2026-12-31)
+
+`models/md-v3.json`, with a reason for each value that is not MD V2's. The values are placeholders that are safe to start with. Each
+changes only when a test proves another one, and its row then names that test. The user reviews the file before V3 starts.
+
+| Setting | Value | Why | Source |
+| --- | --- | --- | --- |
+| `ppo.passes` | 1 | Learning is 1.7 times as fast. | V3's plan; its learning trial is open |
+| `ppo.keep` | left out: learn from everything | Learning from half is faster; whether it learns as well is being tried. | trial open |
+| `ppo.minibatch` | 1,024 | The same step, 4 to 5% faster on the M1. | "V3's trainer: settings only" and PR 46's Mac tests |
+| `ppo.lr_min` | 0.0001 (MD V2: 0.00001) | MD V2's rate fell to 0.000026 by update 2,000 and stayed there. | MD V2's records; a steady rate is being tried |
+| `opponent_mix.redraw_every` | 1,000 | With 2,048 games at once, a shorter one changes the loaded versions before their games end. | "V3's trainer: settings only" |
+| K, `gate.first_updates` | 2,000; 170, 170, 330, 670, 670 | A self-test every 1.2M games, and five early ones. | the user, 2026-12-31 (tests by number of games) |
+| `gate.record_every`, `benchmark.gate_also` | 3; MD V2 and MD V1 | Both published models every 3.6M games. | the user, 2026-12-31 |
+| `gate.plateau` | 10 | Stop after 10 missed self-tests in a row. | the user, 2026-12-31 |
+| `gate.min_gain` | 20 points, 2 doublings, from 5M games, over 2 self-tests | Stops a run that no longer gains. | proposed; for the user's review |
+| `speed.rust_game_threads` | 2 | V3's engine. | the user, 2026-12-30 |
+| `speed.actor` | in Rust, half precision | Moves are chosen on the processor and the GPU only learns. | the user's tentative yes, 2026-12-31 |
+| `speed.learner.fast_gpu` | on | Our GPU kernels, the same results. | PR 46's Mac tests |
 
 ## Look-ahead (2026-12-24)
 

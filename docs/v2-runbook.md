@@ -426,6 +426,35 @@ games for the benchmark (`benchmark.RULE`).
 
 Looking ahead before a move is an optional `look_ahead` block in the same file. What it does, an example and what to try first: [look-ahead.md](look-ahead.md).
 
+### Launching V3
+
+`main` holds the settings, the tag is on that commit, and the Mac's folder is at it. Setup builds what is missing.
+
+```sh
+.venv/bin/python -m vespasian.ops.bootstrap
+.venv/bin/python -m vespasian.ops.launch --model models/md-v3.json --finalize --k 2000      # then commit config/md-v3-run-config*.json
+.venv/bin/python -m vespasian.ops.launch --model models/md-v3.json --dry-run
+./start.sh --new runs/md-v3 --model models/md-v3.json
+```
+
+### Other settings while it trains
+
+Commit the new `models/md-v3.json` to `main`, pull, and:
+
+```sh
+./stop.sh runs/md-v3
+.venv/bin/python -m vespasian.ops.switch plan runs/md-v3 --commit HEAD --model models/md-v3.json     # what would change; changes nothing
+.venv/bin/python -m vespasian.ops.switch to runs/md-v3 --commit HEAD --model models/md-v3.json --reason "why"
+./start.sh runs/md-v3
+```
+
+The run moves to the present code and settings and goes on from its save, under a new segment of its history. `--k N` changes the
+updates between two self-tests. `switch undo runs/md-v3` goes back and keeps the training. The learning settings, the opponent mix, the stop
+rules, and the speed settings may change. The model's shape, its inputs, teams, sheets, and the number of games in a self-test never do. The
+run keeps its saved learning rate under the adaptive rule, so a new range must include it; with `fixed`, the new rate counts at once.
+Faster code with the same settings needs only `python -m vespasian.ops.pin update runs/md-v3`, unless a Rust library was rebuilt from other
+sources: then use the command above.
+
 ## Rehearse it on any machine
 
 `tools/v2/smoke.sh` runs the whole chain with random weights: teams, pack, odds, a training run that is killed and goes on, the model file, the benchmark and a soak. It proves

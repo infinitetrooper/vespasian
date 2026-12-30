@@ -29,8 +29,7 @@ puts all into the run's trainer block; without them it says nothing about them, 
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
 choosing moves in Rust (chooser/); "half": true beside it, most of it in half precision (the user's tentative yes, 2026-12-31).
-{"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
-for now. {"end_decided": 0.95} beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in
+{"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles). {"end_decided": 0.95} beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in
 development runs only: it changes what is learned.
 Other optional keys (absent = as MD V2): model.skip_empty (the transformer leaves empty tokens out: net.live_tokens), ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).

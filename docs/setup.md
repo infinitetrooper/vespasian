@@ -35,6 +35,7 @@ The second command does these steps in order and skips whatever is already in pl
 2. Downloads the Rust packages in both `Cargo.lock` files into `.cache/cargo`.
 3. Builds the damage calculator.
 4. Builds the encoder.
+5. Builds the move chooser (`chooser/`, needs `clang`) and V3's games (`battles/`).
 
 It took about 3 minutes in the Linux container.
 

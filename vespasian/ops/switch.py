@@ -228,7 +228,8 @@ def _check(conf_dir: str, run_dir: str) -> dict:
         raise RuntimeError(f"the newest save's format is {payload['format']!r}")
     doc, tr, g = payload["league"], payload["trainer"], cfg["gate"]
     want = loop.LoopConfig(run_seed=cfg["run_seed"], k_updates=cfg["k_updates"], pairs=g["pairs"], eval_pairs=g["eval_pairs"],
-                           rating_pairs=g["rating_pairs"], pool=run.pool_of(cfg), model_config=run.model_config_of(cfg))
+                           rating_pairs=g["rating_pairs"], pool=run.pool_of(cfg), model_config=run.model_config_of(cfg),
+                           **getattr(run, "league_options", lambda _: {})(cfg))         # (code from before MD V2 has none)
     if doc["config"] != loop._jsonable(want.identity()):
         raise RuntimeError(f"the save belongs to {doc['config']}, not to {want.identity()}")
     LeagueState.from_json(doc["state"])

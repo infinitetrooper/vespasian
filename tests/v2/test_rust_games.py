@@ -19,7 +19,7 @@ from vespasian.league import model_api, play, schedule, trainer5, versions
 from vespasian.model.sampling import TRIM_RATIO, fixed_distributions, full_probs, trimmed
 from vespasian.model5 import pack
 from vespasian.ops import disk, run, runcfg
-from vespasian.rsbattles.build import LIBRARY
+from vespasian.rsbattles.build import LIBRARY, build_hash
 from vespasian.rsenc.build import ROOT
 from vespasian.selfplay.actor import Actor
 from vespasian.selfplay.learner import raw_samples5
@@ -61,11 +61,17 @@ def test_inputs_the_rust_games_cannot_make_are_refused():
         models.check(s)
 
 
-def test_a_real_run_refuses_it():
+def test_the_configuration_names_the_build_that_plays():
+    """So that its hash covers it. A run without games in Rust says nothing about them."""
     cfg = models.render(with_speed(rust_game_threads=1), run_seed=1, k_updates=2, dev=True)
-    run.check_game_settings(cfg)
-    with pytest.raises(run.Refused, match="rust_game_threads"):
-        run.check_game_settings({**cfg, "dev": False})
+    assert cfg["battles_build_hash"] == build_hash()
+    run.check_settings(cfg)
+    with pytest.raises(run.Refused, match="battles_build_hash"):
+        run.check_settings({**cfg, "battles_build_hash": "0" * 64})
+    plain = models.render(with_speed(), run_seed=1, k_updates=2, dev=True)
+    assert not set(runcfg.RUST_BUILDS) & set(plain)
+    with pytest.raises(run.Refused, match="uses no such library"):
+        run.check_settings({**plain, "battles_build_hash": build_hash()})
 
 
 # ------------------------------------------------------------------------------------------------ the same training data
