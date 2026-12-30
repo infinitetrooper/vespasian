@@ -74,6 +74,12 @@ def test_the_configuration_names_the_build_that_plays():
         run.check_settings({**plain, "battles_build_hash": build_hash()})
 
 
+def test_nothing_is_kept_for_every_game(tmp_path, scripted):
+    """A run has 100 million of them, and may not restart in days."""
+    kept = played(tmp_path, 240, 2, in_flight=16)["kept"]
+    assert kept and not {k: n for k, n in kept.items() if n > 60}
+
+
 # ------------------------------------------------------------------------------------------------ the same training data
 def scripted_answers(self, groups, more=None):
     """Stands in for the models: the choice and the win chance depend on the game, the side and how many it was asked before, so both sides play the same games."""
@@ -115,13 +121,14 @@ def played(folder, games: int, threads: int | None, in_flight: int = 32, lockste
             tr.srv.pump(0.005)
             assert len(tr.program.in_flight) <= in_flight
         live = tr.live_settings()
+        kept = {f"{type(o).__name__}.{k}": len(v) for o in (tr, tr.program, tr.actor, tr.mix) for k, v in vars(o).items() if isinstance(v, (list, dict, set))}
         tr.pause()
         st = tr.state()
     finally:
         tr.close()
     assert len(names) == len(records) and len({x[:2] for x in names}) == len(names)
     logs = {p.name: json.loads(p.read_text()) for p in (folder / "gamelogs" / "train").glob("*.log")}
-    return {"records": {x[:2]: r for x, r in zip(names, records)}, "sizes": sizes, "live": live, "logs": logs,
+    return {"records": {x[:2]: r for x, r in zip(names, records)}, "sizes": sizes, "live": live, "logs": logs, "kept": kept,
             "counts": {k: st[k] for k in ("games", "discarded", "draws", "capped", "decisions", "feed_counts", "trajectories_by_kind",
                                           "games_by_sheets", "mix_games", "schedule_seeds_in_training", "training_seeds_checked")},
             "past": sorted(map(tuple, st["mix"]["versions"]))}
