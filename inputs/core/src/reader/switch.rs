@@ -4,6 +4,7 @@ use super::mon::{details, stats_of, Mon, MonId, Stay, Vol, Who};
 use super::{Fallen, Reader};
 use crate::ids::{group, Species, Sym, Types};
 use crate::text::{number, Parts};
+use std::sync::Arc;
 
 /// What Baton Pass or Shed Tail hands on.
 struct Passed {
@@ -20,7 +21,7 @@ impl Reader {
         if sp.mega || sp.battle_only || self.species(self.sides[side].sheet[k].species).id == sp.id {
             return;
         }
-        self.sides[side].sheet[k].species = sp.id;
+        Arc::make_mut(&mut self.sides[side].sheet[k]).species = sp.id;
         if let Some(m) = self.sides[side].mon(k) {
             self.pool[m].base_species = sp.calc;
         }

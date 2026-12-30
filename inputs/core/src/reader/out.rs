@@ -3,7 +3,8 @@
 use super::mon::{MonId, Vol};
 use super::Reader;
 use crate::belief::Belief;
-use crate::ids::{Name, Set, Sym};
+use crate::ids::{Name, Sym};
+use std::sync::Arc;
 use vespasian_calc::hidden;
 use vespasian_calc::input::{self, sym_of, AttackedBy, Boosts, Input, Mon, PseudoWeather, Side, SideCondition, Sides, Spread, StatTable, Stats,
     Volatile};
@@ -185,7 +186,7 @@ impl Reader {
         let own = self.sides[s].own;
         let name = if own { self.sides[s].sheet[k].name } else { self.base_name(s, k) };
         let sd = &self.sides[s];
-        let set: Set = sd.sheet[k].clone();
+        let set = Arc::clone(&sd.sheet[k]);
         let gender = sd.preview.get(k).map(|p| p.gender).or(m.map(|m| self.pool[m].gender)).unwrap_or("");
         let can_mega = if sd.mega_used { Sym::NONE } else { self.mega_of(set.species, set.item) };
         let sp = self.species(set.species);
@@ -199,7 +200,7 @@ impl Reader {
             can_mega: self.code(can_mega), transformed: false, weighthg: sp.weighthg, protean_used: false, fallen: 0, times_attacked: 0,
             move_last_turn_result: None, ability_counter: 0, berry_weaken: false, newly_switched: false, hurt_this_turn: false,
             stats_raised_this_turn: false, stats_lowered_this_turn: false, will_move: Some(0), attacked_by: Vec::new(), stats: None,
-            spread: own.then_some(set.spread) }
+            spread: own.then(|| set.spread.clone()) }
     }
 
     fn volatile(&mut self, v: &Vol) -> Volatile {
@@ -211,7 +212,7 @@ impl Reader {
         // (a Future Sight can land when the one that used it is on the bench)
         const PLACES: [[&str; 6]; 2] = [["p1a", "p1b", "p1c", "p1d", "p1e", "p1f"], ["p2a", "p2b", "p2c", "p2d", "p2e", "p2f"]];
         let own = self.sides[s].own;
-        let set = self.sides[s].sheet[k].clone();
+        let set = Arc::clone(&self.sides[s].sheet[k]);
         let sheet_species = self.species(set.species).calc;
         let m = self.pool[id].clone();
         let (pct, mark) = if m.fainted {
@@ -244,7 +245,7 @@ impl Reader {
             stats_lowered_this_turn: m.stats_lowered,
             // the opponent's choice to switch is not shown before the switches are over
             will_move: (own || self.move_phase || !self.switched_this_turn).then_some(will_move as i32), attacked_by,
-            stats: m.stats.filter(|_| own).map(|[atk, def, spa, spd, spe]| Stats { atk, def, spa, spd, spe }), spread: own.then_some(set.spread) }
+            stats: m.stats.filter(|_| own).map(|[atk, def, spa, spd, spe]| Stats { atk, def, spa, spd, spe }), spread: own.then(|| set.spread.clone()) }
     }
 }
 

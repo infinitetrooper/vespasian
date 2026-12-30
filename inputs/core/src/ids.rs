@@ -232,8 +232,8 @@ pub struct Dex {
     abilities: Vec<Option<Sym>>,
     moves: Vec<Option<Move>>,
     conditions: Vec<Option<Condition>>,
-    /// base species, with their names as the lines write them
-    names: Vec<(Sym, String)>,
+    /// by base species' id, its name as the lines write it
+    names: Vec<Option<String>>,
     pub known: Known,
     /// by id, the `group`s it is in
     groups: Vec<u32>,
@@ -338,7 +338,7 @@ impl Dex {
             conditions: column(n, f.conditions.into_iter().map(|(a, bits, turns)| {
                 (a, Condition { passes: bits & 1 != 0, status: bits & 2 != 0, turns: (turns > 0).then_some(turns) })
             })),
-            names: f.names.into_iter().map(|(a, name)| (Sym(a), name)).collect(),
+            names: column(n, f.names.into_iter()),
             index,
             texts: f.ids,
         })
@@ -388,8 +388,7 @@ impl Dex {
     }
     /// The name of a species' base species.
     pub fn base_name(&self, s: Sym) -> &str {
-        let base = self.key(s);
-        self.names.iter().find(|x| x.0 == base).map_or("", |x| x.1.as_str())
+        self.names.get(self.key(s).0 as usize).and_then(Option::as_deref).unwrap_or("")
     }
     pub fn mega_form(&self, item: Sym, species: Sym) -> Option<Sym> {
         let megas = &self.item(item)?.megas;

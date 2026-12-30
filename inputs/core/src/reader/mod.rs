@@ -53,7 +53,7 @@ struct Preview {
 
 struct Side {
     own: bool,
-    sheet: Vec<Set>,
+    sheet: Vec<Arc<Set>>,
     preview: Vec<Preview>,
     /// by sheet index, in the order they were made
     mons: Vec<(usize, MonId)>,
@@ -217,7 +217,7 @@ impl Reader {
     /// `team`: the player's own team, packed, in sheet order.
     pub fn new(dex: Arc<Dex>, me: usize, team: &str, closed: bool) -> Result<Reader, String> {
         let mut ids = Ids::new(dex);
-        let mut sheet = Some(unpack(team, &mut ids)?);
+        let mut sheet = Some(unpack(team, &mut ids)?.into_iter().map(Arc::new).collect());
         let sides = [0, 1].map(|s| Side { own: s == me, sheet: if s == me { sheet.take().unwrap_or_default() } else { Vec::new() },
             preview: Vec::new(), mons: Vec::new(), active: [None; 2], future: [None; 2], conditions: Vec::new(), total_fainted: 0,
             mega_used: false, names: Vec::new(), brought: None, shadow: None, fallen_as: None });
@@ -554,7 +554,7 @@ impl Reader {
             let only = sp.illusion && sp.abilities.list().len() == 1;
             let set = Set { name: self.ids.name(""), called: self.ids.name(shown), species, item: Sym::NONE,
                 ability: if only { self.ids.dex.known.illusion } else { Sym::NONE }, moves: Vec::new(), level, gender, spread: out::no_spread() };
-            self.sides[side].sheet.push(set);
+            self.sides[side].sheet.push(Arc::new(set));
             self.shown_version += 1;
         }
     }
@@ -565,7 +565,7 @@ impl Reader {
         }
         let (side, sheet) = crate::ids::sheet(line, &mut self.ids)?;
         if side == self.foe {
-            self.sides[side].sheet = sheet;
+            self.sides[side].sheet = sheet.into_iter().map(Arc::new).collect();
         }
         Ok(())
     }

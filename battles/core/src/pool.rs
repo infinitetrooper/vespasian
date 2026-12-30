@@ -167,9 +167,11 @@ impl Pool {
         }
         let work = Arc::into_inner(step).ok_or("a thread of the pool is still playing")?.work;
 
-        let mut batch = Batch::default();
+        let work: Vec<Work> = work.into_iter().map(|item| item.into_inner().unwrap_or_else(PoisonError::into_inner)).collect();
+        let bytes = work.iter().map(|w| if let Work::Done { game: Some(game), .. } = w { game.blocks.len() } else { 0 }).sum();
+        let mut batch = Batch { blocks: Vec::with_capacity(bytes), ..Batch::default() };
         for (item, home) in work.into_iter().zip(homes) {
-            let Work::Done { game, end, forced } = item.into_inner().unwrap_or_else(PoisonError::into_inner) else { continue };
+            let Work::Done { game, end, forced } = item else { continue };
             batch.forced += u64::from(forced);
             batch.ends.extend(end);
             if let Some(mut game) = game {
