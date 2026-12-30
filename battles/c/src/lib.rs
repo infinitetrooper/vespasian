@@ -1,6 +1,8 @@
 //! The pool as C functions, for Python's ctypes (vespasian/rsbattles/pool.py, which says what each does). ctypes releases Python's lock
 //! during a call. A pool is used by one caller at a time.
 
+mod memory;
+
 use serde::Deserialize;
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -8,6 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 use vespasian_battles::{Answer, Batch, Pool, Spec};
 use vespasian_inputs::Shared;
+
+#[global_allocator]
+static MEMORY: memory::Keeping = memory::Keeping;
 
 /// An answer, as Python lays it out.
 #[repr(C)]
@@ -107,7 +112,7 @@ pub unsafe extern "C" fn vb_open(root: *const u8, n_root: u64, buckets: *const u
     error: *mut *mut c_char) -> *mut Pool {
     let open = || -> Result<Pool, String> {
         let shared = Shared::load(Path::new(text(root, n_root)?), text(buckets, n_buckets)?, text(sets, n_sets)?)?;
-        Ok(Pool::new(Arc::new(shared), threads as usize))
+        Ok(Pool::new(Arc::new(shared), threads as usize, memory::give_back))
     };
     match catch_unwind(AssertUnwindSafe(open)).unwrap_or_else(|_| Err("it panicked".into())) {
         Ok(pool) => Box::into_raw(Box::new(pool)),

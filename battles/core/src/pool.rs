@@ -86,7 +86,8 @@ enum Work {
 }
 
 impl Pool {
-    pub fn new(shared: Arc<Shared>, threads: usize) -> Pool {
+    /// `last`: what each of the pool's own threads does before it ends.
+    pub fn new(shared: Arc<Shared>, threads: usize, last: fn()) -> Pool {
         let (done, finished) = channel();
         let helper = |number| {
             let (tasks, orders) = channel::<Arc<Step>>();
@@ -99,6 +100,7 @@ impl Pool {
                         break;
                     }
                 }
+                last();
             });
             Helper { tasks, thread }
         };
