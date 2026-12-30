@@ -5,6 +5,7 @@ use pikapro::request::RequestKind;
 use pikapro::{Battle, BattleOptions, Format, Progress, SideId};
 use pikapro_protocol::{pack_team, parse_seed, unpack_team, BattleInfo, Perspective, Players, Renderer};
 use serde_json::{json, Value};
+use crate::record::{self, Kept, Numbers, Played};
 use std::sync::Arc;
 use vespasian_encoder::names::hides_names;
 use vespasian_inputs::{request::Request, Player, Shared};
@@ -32,6 +33,11 @@ pub struct Spec {
     pub shuffle: bool,
     /// its replay record comes with its end
     pub record: bool,
+    /// whose choices are learned from: the game then keeps what a record needs, and its end comes with one for each of these sides
+    /// (record.rs), and without the trace unless `record`
+    pub learn: [bool; 2],
+    /// the smoothing of those records' advantages
+    pub lam: f64,
 }
 
 /// A decision that waits for the model.
@@ -62,11 +68,24 @@ struct Step {
     answered: Option<(u32, usize)>,
 }
 
+/// How a game ended.
+#[derive(Debug)]
+pub struct End {
+    /// engine/src/worker.js's end frame; a finished game that is learned from has `records`, [side, steps, bytes] for each of `records`,
+    /// `tainted` when the model failed at one of its choices (it then has none), and `unwritable`, the reason, when one can't be made
+    pub frame: Value,
+    pub records: Vec<u8>,
+}
+
 pub struct Game {
     pub id: u64,
     pub hidden: bool,
     seed: u32,
     record: bool,
+    learn: [bool; 2],
+    lam: f64,
+    /// every decision so far, number q at q - 1, when the game is learned from
+    kept: Vec<Kept>,
     teams: [String; 2],
     battle: Battle,
     shown: [Renderer; 2],
@@ -89,7 +108,7 @@ pub struct Game {
 }
 
 /// The end of a game, or None while it waits for the model.
-pub type Outcome = Result<Option<Value>, String>;
+pub type Outcome = Result<Option<End>, String>;
 
 impl Game {
     pub fn new(shared: &Arc<Shared>, spec: Spec) -> Result<Game, String> {
@@ -111,7 +130,8 @@ impl Game {
             .with_open_sheets(both, &battle));
         let hidden = hides_names(u64::from(spec.seed), if spec.training { "training" } else { "evaluation" })?;
         let player = |i: usize| Player::new(shared.clone(), i, &teams[i], spec.closed, hidden);
-        let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, players: [player(0)?, player(1)?], teams, shown,
+        let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam,
+            kept: Vec::new(), players: [player(0)?, player(1)?], teams, shown,
             choices: Players::new(sheets.each_ref().map(|s| s.nicknames(&format))), battle, owes: [false; 2], waits: [None; 2],
             refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new() };
         for i in 0..2 {
@@ -146,13 +166,13 @@ impl Game {
             if self.battle.is_over() {
                 let result = self.battle.result().ok_or("a battle that is over without a result")?;
                 let reason = if result.winner.is_some() { "win" } else { "tie" };
-                return Ok(Some(self.end(reason, result.winner.map(SideId::index), self.battle.turn())));
+                return Ok(Some(self.finish(reason, result.winner.map(SideId::index), self.battle.turn())));
             }
             if self.battle.turn() > TURN_CAP {
-                return Ok(Some(self.end("turncap", None, TURN_CAP)));
+                return Ok(Some(self.finish("turncap", None, TURN_CAP)));
             }
             if self.steps.len() > MAX_CHOICES {
-                return Ok(Some(self.end("hang", None, self.battle.turn())));
+                return Ok(Some(End { frame: self.end("hang", None, self.battle.turn()), records: Vec::new() }));
             }
             if self.owes == [false; 2] {
                 return Err("nobody owes a choice".into());
@@ -183,6 +203,9 @@ impl Game {
         let places = self.players[i].rows(&mut self.blocks)?;
         self.q += 1;
         self.waits[i] = Some(self.q);
+        if self.learn != [false; 2] {
+            self.kept.push(Kept { side: i, round: self.round, n: n as u32, places: places.clone(), block: self.blocks[from..].to_vec(), numbers: None });
+        }
         self.asks.push(Ask { side: i, kind, round: self.round, q: self.q, n: n as u32, places, len: self.blocks.len() - from });
         Ok(true)
     }
@@ -194,9 +217,12 @@ impl Game {
         if a < n { Ok(i) } else { Err(format!("answer {a} to a decision with {n} choices")) }
     }
 
-    /// The model's answer to decision `q`: its choice number `a`.
-    pub fn answer(&mut self, q: u32, a: usize) -> Result<(), String> {
+    /// The model's answer to decision `q`: its choice number `a`, with its numbers when the game is learned from.
+    pub fn answer(&mut self, q: u32, a: usize, numbers: Option<Numbers>) -> Result<(), String> {
         let i = self.check(q, a)?;
+        if let Some(kept) = self.kept.get_mut(q as usize - 1) {
+            kept.numbers = numbers;
+        }
         self.waits[i] = None;
         self.choose(i, a, Some((q, a)))
     }
@@ -223,20 +249,51 @@ impl Game {
         Ok(())
     }
 
-    /// What worker.js says of an ended game. A game without a result has reason 'crash' or 'hang'.
-    pub fn end(&self, reason: &str, winner: Option<usize>, turns: u16) -> Value {
-        let trace: Vec<Value> = self.steps.iter().map(|s| {
+    /// The end of a game with a result.
+    fn finish(&self, reason: &str, winner: Option<usize>, turns: u16) -> End {
+        let (mut frame, mut records) = (self.end(reason, winner, turns), Vec::new());
+        if self.learn != [false; 2] {
+            let mut list = Vec::new();
+            if self.kept.iter().any(|k| k.numbers.is_some_and(|x| !x.finite())) {
+                frame["tainted"] = json!(true);
+            } else {
+                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted")
+                    .filter_map(|s| s.answered.map(|(q, choice)| Played { kept: q as usize - 1, choice })).collect();
+                for i in (0..2).filter(|i| self.learn[*i]) {
+                    let (from, reward) = (records.len(), winner.map_or(0.5, |w| f64::from(u8::from(w == i))));
+                    match record::write(&self.kept, &played, i, reward, self.lam, &mut records) {
+                        Ok(0) => {}
+                        Ok(steps) => list.push(json!([NAMES[i], steps, records.len() - from])),
+                        Err(why) => frame["unwritable"] = json!(why),
+                    }
+                }
+            }
+            frame["records"] = json!(list);
+        }
+        End { frame, records }
+    }
+
+    /// Every choice that was sent to the battle.
+    fn trace(&self) -> Vec<Value> {
+        self.steps.iter().map(|s| {
             let mut e = json!({"s": NAMES[s.side], "rq": s.round, "choice": s.choice, "outcome": s.outcome, "forced": s.answered.is_none(),
                 "q": s.answered.map(|a| a.0)});
             if let Some((_, a)) = s.answered {
                 e["a"] = json!(a);
             }
             e
-        }).collect();
+        }).collect()
+    }
+
+    /// What worker.js says of an ended game. A game without a result has reason 'crash' or 'hang'.
+    pub fn end(&self, reason: &str, winner: Option<usize>, turns: u16) -> Value {
         let result = matches!(reason, "win" | "tie" | "turncap")
             .then(|| json!({"winner": winner.map(|w| NAMES[w]), "draw": winner.is_none(), "turns": turns}));
         let id = self.id.to_string();
-        let mut end = json!({"t": "end", "g": id, "reason": reason, "result": result, "decisions": self.steps.len(), "trace": trace});
+        let mut end = json!({"t": "end", "g": id, "reason": reason, "result": result, "decisions": self.steps.len()});
+        if self.record || self.learn == [false; 2] {
+            end["trace"] = json!(self.trace());
+        }
         if self.record {
             let choices: Vec<Value> = self.steps.iter().map(|s| json!({"side": NAMES[s.side], "choice": s.choice, "outcome": s.outcome})).collect();
             let score = |i: usize| winner.map_or(0.5, |w| f64::from(u8::from(w == i)));

@@ -59,6 +59,13 @@ class BlockPosition(Mapping):
         self.kind = "preview" if self.rows[2] else "turn"
         self._arrays = None
 
+    @classmethod
+    def of(cls, block, n: int, preview: bool) -> "BlockPosition":
+        """A block that this process's own encoder wrote just now: unchecked, without row counts and token keys."""
+        p = cls.__new__(cls)
+        p.block, p.n, p.tk, p.kind, p._arrays = block, n, None, "preview" if preview else "turn", None
+        return p
+
     @property
     def counts(self) -> dict:
         return wire.counts_of(self.rows, self._moves)

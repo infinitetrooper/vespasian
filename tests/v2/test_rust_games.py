@@ -1,20 +1,24 @@
 """A development run whose training games are V3's, in Rust (speed.rust_game_threads; docs/battles.md, "In a training run"). Written
-before the code. Whole games are compared with Showdown in tests/battles; here the trainer is: what the learner is given, game by game,
-is the same bytes whichever side plays the games."""
+before the code. Whole games are compared with Showdown in tests/battles; here the trainer is: the learner reads the same samples, game
+by game, whichever side plays the games."""
 from __future__ import annotations
 
 import hashlib
 import json
 
+import numpy as np
 import pytest
 import torch
 
 from tests.v2.test_league_mix import PACK, PROFILE, SEED, v2_config, v2_settings
 from vespasian import models
 from vespasian.league import model_api, trainer5, versions
+from vespasian.model.sampling import TRIM_RATIO, fixed_distributions, full_probs, trimmed
+from vespasian.model5 import pack
 from vespasian.ops import disk, run, runcfg
 from vespasian.rsbattles.build import LIBRARY
 from vespasian.selfplay.actor import Actor
+from vespasian.selfplay.learner import raw_samples5
 from vespasian.train.ppo import PPOConfig
 
 built = pytest.mark.skipif(not LIBRARY.exists(), reason="the library of V3's games is not built")
@@ -65,13 +69,14 @@ def scripted_answers(self, groups, more=None):
     """Stands in for the models: the choice and the win chance depend on the game, the side and how many it was asked before, so both sides play the same games."""
     for rows in groups.values():
         width = max(int(r[1]["n"]) for r in rows)
-        mask, logits, value = torch.zeros(len(rows), width, dtype=torch.bool), torch.full((len(rows), width), -1e4), torch.zeros(len(rows))
+        mask, logits, value = torch.zeros(len(rows), width, dtype=torch.bool), torch.full((len(rows), width), -float("inf")), torch.zeros(len(rows))
         for j, (_, m, G, _, _) in enumerate(rows):
             seen = G.meta.setdefault("asked", {"p1": 0, "p2": 0})      # (a worker counts q over all its games)
             seen[m["s"]] += 1
             h = int.from_bytes(hashlib.sha256(f"{G.g} {m['s']} {seen[m['s']]}".encode()).digest()[:6], "little")
             n = int(m["n"])
-            mask[j, :n], logits[j, h % n], value[j] = True, 0.0, (h >> 20) % 1000 / 1000
+            mask[j, :n], logits[j, :n], value[j] = True, -60.0, (h >> 20) % 1000 / 1000    # (no draw gets a chance of e^-60)
+            logits[j, h % n] = 0.0
         yield rows, mask, logits, value
 
 
@@ -86,12 +91,16 @@ def played(folder, games: int, threads: int | None, in_flight: int = 32, lockste
         records, sizes = [], []
         tr.ring.put = lambda payload, n, wait: records.append(bytes(payload))
         tr.resume()
-        tr.program.audit = names = []
+        names, end = [], tr.program.on_end
+        if threads is None:
+            tr.program.audit = names
+        else:
+            tr.program.on_end = lambda G, msg: (names.extend((G.g, r[0]) for r in msg.get("records", ())), end(G, msg))
         issue = tr.program.next_game
         tr.program.next_game = lambda: issue() if tr.game_no < games else None
         batch = type(tr.actor).__call__
         policy = tr.srv.batch_policy
-        tr.srv.batch_policy = lambda msgs: (sizes.append(len(msgs)), batch(policy, msgs))[1]
+        tr.srv.batch_policy = lambda msgs, *names: (sizes.append(len(msgs)), batch(policy, msgs, *names))[1]
         while tr.games + tr.discarded < games:
             tr.srv.pump(0.005)
             assert len(tr.program.in_flight) <= in_flight
@@ -115,12 +124,18 @@ def scripted(monkeypatch):
     monkeypatch.setattr(disk, "keep_full_log", lambda seed, i: i % 8 == 0)
 
 
+def plain(record) -> list:
+    """What the learner reads of a record, in a form that compares."""
+    return [(bytes(block), n, {k: (v.dtype.str, v.shape, v.tobytes()) for k, v in opp.items()}, *rest) for block, n, opp, *rest in raw_samples5(record)]
+
+
 @built
-def test_the_learner_gets_the_same_bytes_from_both_sides(tmp_path, scripted):
+def test_the_learner_reads_the_same_from_both_sides(tmp_path, scripted):
     a = played(tmp_path / "node", 60, None)
     b = played(tmp_path / "rust", 60, 2)
     assert a["records"].keys() == b["records"].keys() and len(a["records"]) > 80
-    assert [k for k in a["records"] if a["records"][k] != b["records"][k]] == []
+    assert [k for k in a["records"] if plain(a["records"][k]) != plain(b["records"][k])] == []
+    assert all(r[:4] == pack.FLAT for r in b["records"].values())
     assert a["counts"] == b["counts"] and a["past"] == b["past"] and a["counts"]["games"] == 60
     assert min(a["counts"]["games_by_sheets"].values()) > 10 and set(a["counts"]["feed_counts"]) == {"train_self", "train_past"}
     assert len(a["logs"]) == 8 and a["logs"] == b["logs"]
@@ -134,6 +149,68 @@ def test_choosing_beside_the_games_changes_no_game(tmp_path, scripted):
     assert a["records"] == b["records"] and a["counts"] == b["counts"]
     # in turn, a batch holds what all 32 games wait for; beside the games, what half of them do
     assert b["sizes"][0] == 64 and a["sizes"][:2] == [32, 32]
+
+
+@built
+def test_a_game_the_model_failed_in_is_not_learned_from(tmp_path, scripted, monkeypatch):
+    def failing(self, groups, more=None):
+        for rows, mask, logits, value in scripted_answers(self, groups, more):
+            for j, r in enumerate(rows):
+                if r[2].g.endswith("3") and r[2].meta["asked"][r[1]["s"]] == 2:
+                    value[j] = float("nan")
+            yield rows, mask, logits, value
+
+    monkeypatch.setattr(Actor, "_answers", failing)
+    a = played(tmp_path / "rust", 20, 1)
+    assert a["counts"]["games"] == 20 and {g for g, _ in a["records"]} == {f"lt{i}" for i in range(20)} - {"lt3", "lt13"}
+    assert sum(a["counts"]["feed_counts"].values()) == 18
+
+
+# ------------------------------------------------------------------------------------------------ drawing, and reading a record
+@built
+def test_a_draw_follows_the_models_chances():
+    from vespasian.rsbattles.pool import draw
+
+    probs = fixed_distributions()
+    width, many = max(len(p) for p in probs), 20_000
+    scores = torch.full((len(probs), width), 1e9)                     # (what lies past a row's choices is never read)
+    for row, p in zip(scores, probs):
+        row[:len(p)] = p.log().float() + 3
+    counts, u = np.array([len(p) for p in probs]), (np.arange(many) + 0.5) / many
+    for trim in (0.0, TRIM_RATIO):
+        for i, n in enumerate(counts):
+            full = full_probs(scores[i, :n])
+            want = trimmed(full) if trim else full
+            choices, numbers = draw(scores[i:i + 1].repeat(many, 1).numpy(), np.full(many, 0.25), np.full(many, n), u, np.full(many, trim))
+            got = np.bincount(choices, minlength=n) / many            # evenly spaced draws: each share is right to one draw
+            assert np.abs(got - want.numpy()).max() <= 1.01 / many and not got[want.numpy() == 0].any()
+            np.testing.assert_allclose(numbers[:, 0], full.log().numpy()[choices], rtol=1e-12)
+            np.testing.assert_allclose(numbers[:, 2], float(-torch.xlogy(full, full).sum()), rtol=1e-12)
+            assert (numbers[:, 1] == 0.25).all()
+
+
+@built
+def test_a_draw_without_finite_scores_says_so():
+    from vespasian.rsbattles.pool import draw
+
+    scores = np.zeros((4, 3), np.float32)
+    scores[0, 1], scores[1, 0], scores[3, 2] = np.nan, -np.inf, np.nan
+    choices, numbers = draw(scores, [0.5, 0.5, np.inf, 0.5], [2, 3, 3, 2], [0.99, 0.0, 0.5, 0.0], [0, 0, 0, 0])
+    assert choices.tolist() == [1, 0, 1, 0] and np.isnan(numbers).all(1).tolist() == [True, True, True, False]
+    for bad in ([0, 1, 1, 1], [4, 1, 1, 1], [1, 1]):
+        with pytest.raises(ValueError):
+            draw(scores, np.zeros(4), bad, np.zeros(4), np.zeros(4))
+
+
+@built
+def test_a_damaged_record_is_refused(tmp_path, scripted):
+    record = max(played(tmp_path / "rust", 4, 1)["records"].values(), key=len)
+    assert len(pack.read_flat(record)) > 3
+    n = int.from_bytes(record[12:16], "little")
+    for bad in (record[:-1], record + b"x", record[:20], b"VTR2" + record[4:], record[:4] + bytes(4) + record[8:],
+                record[:16] + n.to_bytes(4, "little") + record[20:], record[:32] + b"\x00\x00\xc0\x7f" + record[36:]):
+        with pytest.raises(pack.PackError):
+            pack.read_flat(bad)
 
 
 # ------------------------------------------------------------------------------------------------ a whole run
@@ -156,6 +233,10 @@ def test_a_development_run_learns_from_rust_games_and_goes_on_after_a_stop(tmp_p
     assert run.main([str(rd), "--override", "one more check"]) == run.EXIT_OK
     rows = [json.loads(x) for x in (rd / "trainer" / "metrics.jsonl").read_text().splitlines()]
     assert len(rows) == 2 and not any(r["skipped"] for r in rows)
+    lines = [json.loads(x) for x in (rd / "trainer" / "waits.jsonl").read_text().splitlines()]
+    assert [r["update"] for r in lines] == [1, 2] and all(r["games"] > 0 and r["learning"] > 0 and r["playing"] > 0 and r["decisions"] >= r["calls"] > 0 for r in lines)
+    assert all(abs(r["wall"] - sum(r[k] for k in ("choosing", "joining", "waits_games", "waits_teams", "waits_learner"))) < 0.01 and r["joining"] >= 0
+               for r in lines)
     st = json.loads((rd / "league.json").read_text())["trainer"]
     assert st["updates"] == 2 and st["games"] > 30 and st["discarded"] == 0 and min(st["games_by_sheets"].values()) > 5
     assert not any("trainer-workers" in x for x in trained)

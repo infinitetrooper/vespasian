@@ -140,11 +140,11 @@ def subseed(seed: int, *names) -> int:
     return int.from_bytes(h[:4], "little")
 
 
-_SWITCHES = ("inference", "vector", "cpu_inputs", "one_copy", "one_read")
+_SWITCHES = ("inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust", "half")
 
 
 def check_options(options: dict | None) -> dict:
-    """Actor's options, checked: {"inference", "vector", "cpu_inputs", "one_copy", "one_read": bool}."""
+    """Actor's options, checked: {"inference", "vector", "cpu_inputs", "one_copy", "one_read", "rust", "half": bool}."""
     out = dict(options or {})
     unknown = sorted(set(out) - set(_SWITCHES))
     if unknown:
@@ -172,6 +172,10 @@ class Actor:
     cpu_inputs = True
     one_copy = True
     one_read = True
+    # On the processor: the forward pass in Rust (chooser/), over the blocks as they are. The same answers but for the last bits.
+    rust = False
+    # With rust: the transformer's layers in half precision on the M1's matrix unit. Close to the same answers (docs/chooser.md).
+    half = False
 
     def __init__(self, encoder, device, seed: int, options: dict | None = None):
         for k, v in check_options(options).items():
@@ -179,6 +183,13 @@ class Actor:
         self.enc = encoder
         self.arrays = bool(getattr(encoder, "arrays", False))  # reads Rust-encoded frames (vespasian.rsenc.frames)
         self.device = torch.device(device)
+        if self.half and not self.rust:
+            raise ValueError("the actor's option half needs rust")
+        if self.rust and (self._gpu(self.device) or not self.arrays):
+            raise ValueError("the actor's option rust works on the processor, for Rust-encoded frames")
+        if self.rust:                                         # a library that is not built stops the run here, not at its first move
+            from vespasian.rschooser.chooser import library
+            library()
         self.gen = torch.Generator().manual_seed(subseed(seed, "actor-sampling"))
         self.rng = random.Random(subseed(seed, "actor-fallback"))
         self.models: dict = {}
@@ -411,6 +422,10 @@ class Actor:
         """Collates for inference. On the GPU the batch is padded (rows to a multiple of 32 with copies of
         the first row, option lists to multiples of 64 / 16, masked out) so few distinct shapes reach the
         MPS kernels; only the real rows and options are read back. -> (batch on the actor's device, real mask)."""
+        if self.rust and all(getattr(p, "block", None) for p in positions):   # (a look-ahead's rows come without)
+            from vespasian.rschooser.chooser import Blocks
+            batch = Blocks([p.block for p in positions], [p.n for p in positions], self.half)
+            return batch, batch["opt_mask"]
         batch = self.enc.collate(positions)
         dev = self.device
         if self.arrays:  # Rust-frame positions: no Phase 2 padding (the Phase 5 model sets its own shapes)
@@ -582,7 +597,11 @@ class TrainProgram:
     def on_end(self, G: _Game, msg) -> None:
         self.in_flight.discard(G.g)
         targets = self.advice.take(G.g) if self.advice else {}
-        trajs = self.builder.end(msg)
+        ready = msg.get("records")   # made where the game was played (vespasian/rsbattles): nothing of it was kept here
+        if ready is None:
+            trajs = self.builder.end(msg)
+        else:
+            self.builder.drop(G.g)
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
             return
@@ -600,6 +619,8 @@ class TrainProgram:
         if not self.collect:
             self.c["not_collected"] += 1
             return
+        if ready is not None:
+            return self._put([(n, payload) for _, n, payload in ready])
         if G.arrays:
             return self._write_arrays(G, trajs, targets)
         from vespasian.train.ppo import gae
@@ -682,7 +703,11 @@ class TrainProgram:
                                              values, adv.tolist(), ret.tolist(), labels,
                                              [G.ent[s.q] for s in t.steps],
                                              **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}))))
-        for n, payload in out:
+        self._put(out)
+
+    def _put(self, records) -> None:
+        """(steps, record) pairs into the ring."""
+        for n, payload in records:
             self.ring.put(payload, n, wait=self.wait or (lambda: None))
             self.c["trajectories"] += 1
             self.c["decisions_written"] += n

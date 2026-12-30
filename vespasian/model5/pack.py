@@ -16,6 +16,9 @@ very arrays the model acted on), the opponent-prediction arrays [C9] with only t
         record of another layout.RING_VERSION or a malformed one. A record with targets gives a tenth item, the step's
         target or None.
     unpack5_raw(payload) -> (blocks, ns, opp, nums)   the same without decoding (for a batch decoder)
+    read_flat(payload) -> [(block, n, opp, action, logp, value, adv, ret, opp_label, entropy, None), ...]
+        a record of battles/core/src/record.rs, which says how it is laid out: what learner.raw_samples5 gives for the pack5 record
+        of the same game. FLAT is what such a record starts with. The blocks are views of the payload.
     bytes_per_decision(payload, steps) -> float
 
 Payload: pickle protocol 5 of (head, steps, nums) with head {"version": RING_VERSION, "steps": m}; steps[i] =
@@ -33,6 +36,11 @@ from vespasian.model5.layout import LA_WIDTH, OPP_TENSORS, RING_VERSION
 
 _NUMS = (("action", np.int64), ("logp", np.float32), ("value", np.float32), ("adv", np.float32),
          ("ret", np.float32), ("opp_label", np.int64), ("entropy", np.float32))
+
+
+FLAT = b"VTR1"
+_STEP = np.dtype([("size", "<u4"), ("n", "<u4"), ("action", "<u4"), ("label", "<i4"), ("on", "<u4"), ("na", "u1"), ("nb", "u1"),
+                  ("preview", "u1"), ("zero", "u1"), ("logp", "<f4"), ("value", "<f4"), ("adv", "<f4"), ("ret", "<f4"), ("entropy", "<f4")])
 
 
 class PackError(ValueError):
@@ -184,10 +192,51 @@ def unpack5(payload) -> list:
     return out
 
 
+def read_flat(payload) -> list:
+    from vespasian.model5.opp import _shapes
+
+    data, sh = memoryview(payload), _shapes()
+    if len(data) < 8 or data[:4] != FLAT:
+        raise PackError("not a flat record")
+    m = int.from_bytes(data[4:8], "little")
+    at = 8 + m * _STEP.itemsize
+    if not m or at > len(data):
+        raise PackError(f"a flat record of {len(data)} bytes that says {m} steps")
+    heads = np.frombuffer(data[8:at], _STEP)
+    if not all(np.isfinite(heads[k]).all() for k in ("logp", "value", "adv", "ret", "entropy")):
+        raise PackError("a flat record with a non-finite number")
+    w_cat, w_num = sh["sopt_cat"][2], sh["sopt_num"][2]
+
+    def take(count: int, dtype: str):
+        nonlocal at
+        if at + count * int(dtype[-1]) > len(data):
+            raise PackError(f"a flat record cut off at {len(data)} bytes")
+        out = np.frombuffer(data, dtype, count, at)
+        at += out.nbytes
+        return out
+
+    out = []
+    for i, (size, n, action, label, on, na, nb, preview, _, *nums) in enumerate(heads.tolist()):
+        block = data[at:at + size]
+        at += size
+        if action >= n or not -1 <= label < max(on, 1) or (label < 0) != (on == 0):
+            raise PackError(f"step {i}: action {action} of {n}, label {label} of {on}")
+        opp = None
+        if on:
+            rows, width = na + nb, sh["preview_w"] if preview else sh["joint_w"]
+            opp = (on, "preview" if preview else "turn", na, nb, take(rows * w_cat, "<u2").reshape(rows, w_cat),
+                   take(rows * w_num, "<f4").reshape(rows, w_num), take(on * width, "<u2").reshape(on, width))
+        logp, value, adv, ret, entropy = nums
+        out.append((block, n, _expand(opp), action, logp, value, adv, ret, label, entropy, None))
+    if at != len(data):
+        raise PackError(f"a flat record of {len(data)} bytes whose steps take {at}")
+    return out
+
+
 def bytes_per_decision(payload, steps: int) -> float:
     if steps < 1:
         raise ValueError("steps must be at least 1")
     return len(payload) / float(steps)
 
 
-__all__ = ["PackError", "pack5", "unpack5", "unpack5_raw", "bytes_per_decision"]
+__all__ = ["PackError", "pack5", "unpack5", "unpack5_raw", "read_flat", "bytes_per_decision"]

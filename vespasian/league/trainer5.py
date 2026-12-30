@@ -73,7 +73,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       trainer/look-ahead.jsonl and state()["look_ahead"], the learner's la_* figures to the losses
         rust_game_threads  the training games are V3's, played in this process by that many threads (vespasian/rsbattles) in place
                       of the Node workers; None = the workers. Unless lockstep, moves are chosen for one half of the games while
-                      the other half plays on. It needs `profile` with believed closed sheets, and has no look-ahead
+                      the other half plays on. It needs `profile` with believed closed sheets, and has no look-ahead. How long each
+                      job worked and waited goes to trainer/waits.jsonl (league/waits.py)
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -88,7 +89,7 @@ from pathlib import Path
 import torch
 
 from vespasian.config import FROZEN
-from vespasian.league import guard, mix, model_api, purity, schedule, teampool, teamsupply, versions
+from vespasian.league import guard, mix, model_api, purity, schedule, teampool, teamsupply, versions, waits
 from vespasian.selfplay import gpufault
 
 MAX_SKIPPED_IN_A_ROW = 30
@@ -307,6 +308,7 @@ class Trainer5:
         self._decisions_base = 0
         self.losses: dict = {}
         self.learner_wait_s = 0.0        # this session: no game was moved on because a full batch waited for the learner
+        self.waits = None if rust_game_threads is None else waits.Waits(self.tdir / "waits.jsonl")
         self.paused = True
         self.srv = self.actor = self.program = None
         self.frozen = mix.FrozenPool(max_loaded=self.mix.max_loaded)
@@ -427,6 +429,8 @@ class Trainer5:
         self._threads = torch.get_num_threads()
         torch.set_num_threads(1)
         self.frozen = mix.FrozenPool(max_loaded=self.mix.max_loaded)
+        if self.rust_game_threads is not None:
+            from vespasian.rsbattles.actor import BatchActor as Actor
         self.actor = Actor(model_api.play_encoder(), self.actor_device,
                            subseed(self.run_seed, "actor", self.game_no), options=self.actor_options)
         self.actor.set_model("learner", self.model)
@@ -443,7 +447,7 @@ class Trainer5:
             from vespasian.rsbattles.pool import Server
 
             return Server(self.actor, self.actor, threads=self.rust_game_threads, games=self.max_in_flight, profile=self.profile,
-                          beside=not self.lockstep)
+                          beside=not self.lockstep, seconds=self.waits.seconds)
         from vespasian.bridge.server import BridgeServer
         from vespasian.config import run_config
         from vespasian.selfplay.actor import subseed
@@ -481,6 +485,10 @@ class Trainer5:
             torch.set_num_threads(self._threads)
         self.paused = True
 
+    def _work_done(self) -> dict:
+        c = self.actor.c
+        return {"games": self.games, "decisions": c["decisions"], "calls": c["forward_passes"], "waits_teams": self.teams.wait_s}
+
     def _pump(self) -> None:
         self._refresh()
         self.srv.pump(0.005)
@@ -494,9 +502,13 @@ class Trainer5:
         self.learner.set_until(self.learner.updates())
         self.learner.resume()
         self.learner.clock_run()
+        if self.waits is not None:
+            self.waits.begin(self._work_done())
         while self.updates < target:
             self.learner.check()
             dg, ds = self._observe()
+            if self.waits is not None and dg + ds:
+                self.waits.line(self.updates, dg + ds, self._work_done(), self.learner.last_update_s())
             if dg:
                 bad_in_a_row = 0
             elif ds:
@@ -520,7 +532,10 @@ class Trainer5:
                 if self.ring.backlog() >= self.bs:          # back-pressure, as Phase 5's runs
                     t0 = time.perf_counter()
                     time.sleep(0.002)
-                    self.learner_wait_s += time.perf_counter() - t0
+                    held = time.perf_counter() - t0
+                    self.learner_wait_s += held
+                    if self.waits is not None:
+                        self.waits.seconds["waits_learner"] += held
                 else:
                     self.srv.pump(0.005)
         self.learner.set_until(self.learner.updates())

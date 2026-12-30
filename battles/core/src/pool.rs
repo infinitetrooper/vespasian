@@ -4,8 +4,9 @@
 //! The threads live as long as the pool, and a game stays with one of them, which plays another's only when it has none of its own
 //! left. A game that moves around is slower: what one thread allocated another then frees, and the allocator makes them wait.
 
-use crate::game::{Ask, Game, Spec};
-use serde_json::{json, Value};
+use crate::game::{Ask, End, Game, Spec};
+use crate::record::Numbers;
+use serde_json::json;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,12 +15,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use vespasian_inputs::Shared;
 
-/// The model's answer to a decision: choice number `choice`.
+/// The model's answer to a decision: choice number `choice`. A game that is learned from needs its numbers.
 #[derive(Clone, Copy, Debug)]
 pub struct Answer {
     pub game: u64,
     pub q: u32,
     pub choice: u32,
+    pub numbers: Option<Numbers>,
 }
 
 /// One decision of a batch; its block is the next `ask.len` bytes of the batch's.
@@ -35,8 +37,8 @@ pub struct Row {
 pub struct Batch {
     pub rows: Vec<Row>,
     pub blocks: Vec<u8>,
-    /// the games that ended (engine/src/worker.js's end frames)
-    pub ends: Vec<Value>,
+    /// the games that ended
+    pub ends: Vec<End>,
     /// choices that were the only one, made without the model
     pub forced: u64,
 }
@@ -82,7 +84,7 @@ impl Step {
 enum Work {
     New(Spec),
     On(Box<Game>, Vec<Answer>),
-    Done { game: Option<Box<Game>>, end: Option<Value>, forced: u32 },
+    Done { game: Option<Box<Game>>, end: Option<End>, forced: u32 },
 }
 
 impl Pool {
@@ -201,13 +203,13 @@ fn play(shared: &Arc<Shared>, work: Work) -> Work {
         Work::On(game, _) => (game.id, None),
         Work::Done { .. } => return work,
     };
-    let played = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Value>, String> {
+    let played = catch_unwind(AssertUnwindSafe(|| -> Result<Option<End>, String> {
         let game: &mut Box<Game> = match work {
             Work::New(spec) => game.insert(Box::new(Game::new(shared, spec)?)),
             Work::On(on, answers) => {
                 let on = game.insert(on);
                 for a in answers {
-                    on.answer(a.q, a.choice as usize)?;
+                    on.answer(a.q, a.choice as usize, a.numbers)?;
                 }
                 on
             }
@@ -223,10 +225,10 @@ fn play(shared: &Arc<Shared>, work: Work) -> Work {
         Err(panic) => format!("panicked: {}", panic.downcast_ref::<String>().map(String::as_str).or(panic.downcast_ref::<&str>().copied())
             .unwrap_or("?")),
     };
-    let mut end = match &game {
+    let mut frame = match &game {
         Some(game) => game.end("crash", None, 0),
         None => json!({"t": "end", "g": id.to_string(), "reason": "crash", "result": null, "decisions": 0, "trace": []}),
     };
-    end["error"] = json!(why);
-    Work::Done { game: None, end: Some(end), forced }
+    frame["error"] = json!(why);
+    Work::Done { game: None, end: Some(End { frame, records: Vec::new() }), forced }
 }
