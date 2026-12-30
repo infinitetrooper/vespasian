@@ -61,6 +61,7 @@ const KEEP_GAMES = 20;                   // finished games kept for their late l
 const LOGIN_TIMEOUT_MS = 30000;
 const MAX_REDO = 8;
 const REDO_DELAY_MS = 300;
+const SHEETS_WAIT_LEFT_S = 30;           // with this little of its own time left, the bot waits no longer for the opponent's answer
 
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 // a legal option: BotPlayer gives the choice strings themselves; the test stand-ins give {choice}
@@ -167,6 +168,8 @@ class Game {
 		this.sheetsReason = null;
 		this.sheetTimer = null;
 		this.answeredSheets = false;
+		this.begun = false;           // team preview is over
+		this.timeShort = false;       // the server warned that the bot's own time runs out
 		this.warned = false;
 		this.ended = null;            // 'win' | 'tie' | 'forfeit' | 'left'
 		this.winner = null;
@@ -502,6 +505,8 @@ class BotClient {
 		if (feedLines.length && game.pipeline) game.pipeline.feed(feedLines);
 		else if (!game.finished) game.held.push(...feedLines);
 		if (requestLine) this._request(game, requestLine.slice('|request|'.length));
+		// (only now: after a new login all lines so far come at once, and a later one may show the sheets)
+		if (game.timeShort && game.sheets === 'waiting') this._sheetsResolved(game, 'closed', 'no_answer');
 		if (game.opponentLeft && !game.ended) this._left(game);
 		if (game.ended && !game.finished) this._finish(game);
 		else this._maybeDecide(game);
@@ -615,6 +620,11 @@ class BotClient {
 		if (said && said[2] === 'forfeited') game.forfeitBy = said[1];
 		if (said && said[2] !== 'forfeited' && toID(said[1]) === toID(this.name)) { game.timeouts++; this.stats.timeouts++; }
 		switch (type) {
+		case 'inactive': {
+			const left = line.match(/^\|inactive\|(.+?)(?: reconnected and)? has (\d+) seconds left\.$/);
+			if (left && toID(left[1]) === toID(this.name) && +left[2] <= SHEETS_WAIT_LEFT_S) game.timeShort = true;
+			break;
+		}
 		case 'player': {
 			const side = parts[2];
 			const nm = parts[3] || '';
@@ -642,6 +652,8 @@ class BotClient {
 			if (parts[2] === game.oppSide) game.oppSpecies.push(parts[3].split(',')[0]);
 			break;
 		case 'start':
+			game.begun = true;
+			if (game.request && game.request.teamPreview) game.request = null;      // Showdown chose the team: its time was up
 			if (game.sheets === 'waiting') this._sheetsResolved(game, 'closed', 'no_answer');      // too late for an answer now
 			break;
 		case 'turn':
@@ -772,6 +784,7 @@ class BotClient {
 			if (!reply || reply.t === 'error' || !Number.isInteger(reply.i) || reply.i < 0 || reply.i >= out.n) {
 				throw new Error(`the brain did not answer decision ${game.q} of ${game.room}: ${JSON.stringify(reply).slice(0, 300)}`);
 			}
+			if (request.teamPreview && game.begun) { game.q++; return; }      // too late: Showdown chose the team meanwhile
 			choice = choiceText(out.legal[reply.i]);
 			if (this.chat && reply && reply.chat) {
 				this.sendRoom(game.room, reply.chat);
