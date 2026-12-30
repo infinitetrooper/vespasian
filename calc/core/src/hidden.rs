@@ -911,7 +911,7 @@ impl Template {
 pub struct Guesses<'a> {
     row: &'a str,
     /// the row's `row_stats` for its species
-    pub stats: Arc<RowStats>,
+    pub by_spread: Arc<RowStats>,
     which: Rc<[usize]>,
     /// the least and the most Speed of any of them
     pub speeds: (i64, i64),
@@ -920,12 +920,12 @@ pub struct Guesses<'a> {
 }
 
 impl<'a> Guesses<'a> {
-    pub fn new(row: &'a str, stats: Arc<RowStats>, which: Rc<[usize]>) -> Result<Self, String> {
-        match which.iter().find(|&&b| b >= stats.reps.len()) {
+    pub fn new(row: &'a str, by_spread: Arc<RowStats>, which: Rc<[usize]>) -> Result<Self, String> {
+        match which.iter().find(|&&b| b >= by_spread.reps.len()) {
             Some(b) => Err(format!("row {row} has no bucket {b}")),
             None => {
-                let speeds = which.iter().map(|&b| stats.reps[b][5] as i64).fold((i64::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
-                Ok(Guesses { row, stats, which, speeds, hps: RefCell::default() })
+                let speeds = which.iter().map(|&b| by_spread.reps[b][5] as i64).fold((i64::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                Ok(Guesses { row, by_spread, which, speeds, hps: RefCell::default() })
             }
         }
     }
@@ -935,7 +935,7 @@ impl<'a> Guesses<'a> {
         if let Some(x) = self.hps.borrow().iter().find(|x| x.0 == shown) {
             return x.1;
         }
-        let bands = self.which.iter().map(|&b| band(self.stats.reps[b][0] as i64, shown.0, shown.1));
+        let bands = self.which.iter().map(|&b| band(self.by_spread.reps[b][0] as i64, shown.0, shown.1));
         let hps = bands.map(|b| (!b.is_empty()).then(|| (*b.start(), *b.end())))
             .try_fold((i64::MAX, 0), |all, one| one.map(|b| (all.0.min(b.0), all.1.max(b.1))));
         self.hps.borrow_mut().push((shown, hps));
@@ -1054,7 +1054,7 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, guesses: Res
         return Err(c.to_string());
     }
     let guesses = guesses?;
-    let (row, reps, which) = (guesses.row, &guesses.stats.reps, &guesses.which);
+    let (row, reps, which) = (guesses.row, &guesses.by_spread.reps, &guesses.which);
     let role = g.hidden.role;
     let hm = mon(&g.input, g.hidden.side, g.hidden.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));

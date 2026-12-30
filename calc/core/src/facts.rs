@@ -528,7 +528,7 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
     let at = match sc.guessed_speeds.iter().position(|(slot, _)| *slot == theirs) {
         Some(at) => at,
         None => {
-            let reps = &guesses.stats.reps;
+            let reps = &guesses.by_spread.reps;
             let speeds = speed::stats_with(input, theirs.0, hm, row.remaining.iter().map(|&b| reps[b][5] as i64));
             sc.guessed_speeds.push((theirs, speeds));
             sc.guessed_speeds.len() - 1
