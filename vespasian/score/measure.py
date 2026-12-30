@@ -1,11 +1,13 @@
 """What is measured in a game, and how it is summed up.
 
-    COLUMNS     the numbers kept of a game, all of them sums over its decisions (score and closed: of the game itself)
+    COLUMNS     the numbers kept of a game, all of them sums over its decisions (score, closed, trick_room and tailwind: of the game
+                itself, the last two whether either team has the move)
                 turn_* / preview_*: rounds in which the opponent chose too. n, hit (the likeliest guess was its choice), loss (-log of
                 the chance given to its choice), excess (the loss above that of a reader who knows the opponent's own chances)
                 mon_*: each of the opponent's Pokemon that had more than one option in such a turn
                 judge<b>_*: every decision of BANDS[b]: n, sq (squared miss of the win estimate), said (the estimate), and for the
                 games the reference model judged too: ref_n, ref_sq (the model's), ref_other (the reference's)
+                sure_*: decisions with an estimate of SURE or more for either side: n, right (that side won)
     guess()     one round's guess; judge_error() the miss of an estimate without the luck of the games
     ratio(num, den) -> (sum(num) / sum(den), influence of each unit): its 95% range is 1.96 x sqrt(sum(influence^2)), and a
                 difference of two ratios over the same units has the difference of their influences
@@ -15,8 +17,9 @@ from __future__ import annotations
 import numpy as np
 
 BANDS = ("preview", "turns 1-3", "turns 4-6", "turn 7 on")
+SURE = .95
 _JUDGE = ("n", "sq", "said", "ref_n", "ref_sq", "ref_other")
-COLUMNS = ("score", "closed", *(f"{k}_{c}" for k in ("turn", "preview") for c in ("n", "hit", "loss", "excess")), "mon_n", "mon_hit",
+COLUMNS = ("score", "closed", "trick_room", "tailwind", "sure_n", "sure_right", *(f"{k}_{c}" for k in ("turn", "preview") for c in ("n", "hit", "loss", "excess")), "mon_n", "mon_hit",
            *(f"judge{b}_{c}" for b in range(len(BANDS)) for c in _JUDGE))
 AT = {c: i for i, c in enumerate(COLUMNS)}
 
@@ -54,6 +57,8 @@ def add_judge(row: np.ndarray, turn: int, value: float, won: float, reference: f
     """reference: the reference model's estimate, NaN when it wasn't asked."""
     at, sq = AT[f"judge{band(turn)}_n"], (value - won) ** 2
     row[at:at + 3] += (1, sq, value)
+    if turn > 0 and max(value, 1 - value) >= SURE:
+        row[AT["sure_n"]:AT["sure_n"] + 2] += (1, won if value > .5 else 1 - won)
     if reference == reference:
         row[at + 3:at + 6] += (1, sq, (reference - won) ** 2)
 

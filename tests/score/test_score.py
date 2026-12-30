@@ -78,6 +78,29 @@ def test_a_ratio_and_its_influence():
     assert r == 1 and z.sum() == pytest.approx(0) and z == pytest.approx([-1 / 6, 0, 1 / 6])
 
 
+def test_how_often_it_is_right_when_sure():
+    row = np.zeros(len(measure.COLUMNS))
+    for turn, value, won in ((3, .97, 1), (3, .02, 1), (3, .9, 1), (0, .99, 1)):
+        measure.add_judge(row, turn, value, won, float("nan"))
+    assert (row[measure.AT["sure_n"]], row[measure.AT["sure_right"]]) == (2, 1)
+
+
+def test_the_effect_of_a_switch_comes_back_from_a_crossed_trial(tmp_path):
+    """16 runs, 7 switches, luck of 7 points a run: the range must hold the true effects about 95 times in 100."""
+    rng, hits, of = np.random.default_rng(2), 0, 0
+    base = np.array([[(i >> b) & 1 for b in range(4)] for i in range(16)])
+    x = np.column_stack([base, base[:, 0] ^ base[:, 1] ^ base[:, 2], base[:, 1] ^ base[:, 2] ^ base[:, 3], base[:, 0] ^ base[:, 2] ^ base[:, 3]])
+    true = np.array([20, 0, -15, 5, 0, 30, 0])
+    for _ in range(60):
+        y = 800 + x @ true + rng.normal(0, 7, 16)
+        (tmp_path / "scores.json").write_text(json.dumps({f"r{i}/final": {
+            "rating": {"value": v, "low": v, "high": v}, "run": {"switches": {f"s{j}": bool(b) for j, b in enumerate(x[i])}}} for i, v in enumerate(y)}))
+        got = report.switches(tmp_path)["rating"]
+        hits += sum(abs(got[f"s{j}"][0] - t) < got[f"s{j}"][1] for j, t in enumerate(true))
+        of += 7
+    assert .92 <= hits / of <= .98 and "| rating |" in report.switches_table({"rating": got})
+
+
 # ------------------------------------------------------------------------------------------------ whole games
 @pytest.fixture(scope="module")
 def tiny(tmp_path_factory):
@@ -146,18 +169,23 @@ def test_a_trial_folder_from_end_to_end(tiny, tmp_path):
         "M1": {"file": "M1.pt", "sheets": "both"}, "M2": {"file": "M2.pt", "sheets": "open"}}}))
     positions.make(games.load(panel / "M1.pt"), 0, 4, seed=9, to=panel / "positions-M1-0.npz")
     report.panel(panel, tmp_path / "out", pairs=4, jobs=2)
+    report.fixed(panel / "M2.pt", "M2", panel, 3, 5, 2)
     assert set(json.loads((panel / "strengths.json").read_text())) == {"M1", "M2"}
     args = dict(pairs=4, part_pairs=2, between=2, bot_pairs=0, jobs=2)
     got = report.run(trial, panel, tmp_path / "out", **args)
     assert set(got) == {"run-a/final", "run-b/final", "run-a/part25", "run-b/part25"}
     r = got["run-a/final"]
     assert r["games"] == 16 and r["rating"]["low"] < r["rating"]["value"] < r["rating"]["high"] and set(r["members"]) == {"M1", "M2"}
-    assert {"rating", "between", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
+    assert {"rating", "rating_open", "rating_closed", "between", "fixed_judge_M1", "fixed_judge_M2", "itself_guess_excess", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
     before = {p: p.stat().st_mtime_ns for p in (tmp_path / "out").rglob("*.npz") if p.name != "units.npz"}
     assert report.run(trial, panel, tmp_path / "out", **args) == got       # finished games are kept, not played again
     assert before == {p: p.stat().st_mtime_ns for p in before}
     d = report.compare(tmp_path / "out", ["run-a/final"], ["run-b/final"])
     assert d["rating"]["difference"] == pytest.approx(r["rating"]["value"] - got["run-b/final"]["rating"]["value"], abs=.2)
+    assert report.compare(tmp_path / "out", ["run-a/final"], ["run-a/part25"])["rating"]["games"] > 0    # with fewer pairs, too
+    positions.make(games.load(panel / "M2.pt"), 0, 4, seed=8, to=panel / "positions-M1-0.npz")
+    again = report.run(trial, panel, tmp_path / "out", **args)["run-a/final"]                              # other positions, other answers
+    assert again["fixed_judge"] != r["fixed_judge"] and again["rating"] == r["rating"]
 
 
 @built

@@ -53,7 +53,8 @@ def listed(first: int, last: int, seed: int, closed: bool) -> list[dict]:
         seat = SIDES.index(g["seat_of"]["A"])
         ab = [teams[g["team_seed"][k]] for k in "AB"]
         out.append({"id": i, "seed": g["battle_seed"], "teams": ab if seat == 0 else ab[::-1], "seat": seat,
-                    "closed": closed and mix_rules.schedule_rules(g, .5) == "closed", "training": False, "pair": g["pair"]})
+                    "closed": closed and mix_rules.schedule_rules(g, .5) == "closed", "training": False,
+                    "moves": [any(m in t for t in ab) for m in ("trickroom", "tailwind")]})
     return out
 
 
@@ -160,7 +161,7 @@ def match(a, b, first: int, last: int, *, seed: int, closed: bool = True, refere
     for g in games:
         i = g["id"]
         score = .5 if won[i] is None else float(won[i] == g["seat"])
-        out[i, :2] = score, g["closed"]
+        out[i, :4] = score, g["closed"], *g["moves"]
         for turn, value, r in said[i]:
             measure.add_judge(out[i], turn, value, score, r)
     return out
