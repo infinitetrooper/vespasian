@@ -1197,7 +1197,7 @@ fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &Rolls, crit_rolls: &Rolls) -
 /// The fields are everything the step reads besides the values, the HP and the max HP, and none of them depends on the
 /// HP. So for a target whose exact HP is hidden, one computation gives the values for every HP its shown percentage
 /// allows (hidden.rs), unless something before the step read the exact HP (track.rs `Reads::exact_hp`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DealtPlan {
     berry_eaten: bool,
     /// Cheek Pouch heals after the berry (not stopped by Heal Block)

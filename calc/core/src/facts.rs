@@ -613,7 +613,7 @@ fn pair_odds(ctx: &Ctx, input: &Input, req: &Request, sc: &mut InputCache) -> Re
         return Ok(OddsOut::Odds(PairOdds { range,
             prob: Err(format!("no usage statistics row for {}", sheet.sheet_species.text(ctx.extra))) }));
     };
-    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, &row.reps, &row.remaining, &mut memo);
+    let prob = hidden::bucket_kos(g, ctx.extra, req, row.name, &row.reps, &row.remaining, &range, &mut memo);
     let prob = match prob {
         Err(c) => Err(c),
         Ok(kos) => Ok((row.odds(|i| kos[i].0)?, row.odds(|i| kos[i].1)?)),

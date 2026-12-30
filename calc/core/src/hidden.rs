@@ -824,6 +824,40 @@ impl Template {
         }
         Some(r)
     }
+
+    /// `bucket_kos`'s answer when it is the same for every bucket whatever its stats: the lowest value any legal spread
+    /// gives reaches the most HP the target can have, or the highest one doesn't reach the least.
+    fn one_ko(&self, role: Role, range: &Range, target_hp: Option<i32>, reps: &[[i32; 6]], which: &[usize], (pct, mark): (i64, u8))
+        -> Option<(bool, bool)> {
+        let hit = &self.0[self.stands((None, None))?];
+        let ((lo, hi), (least, most)) = if role == Role::Attacker {
+            let (lo, hi, ..) = range.dealt?;
+            ((lo, hi), (target_hp? as i64, target_hp? as i64))
+        } else {
+            // the damage step must leave alone everything but the cap at the HP left
+            if hit.plan? != damage::DealtPlan::default() {
+                return None;
+            }
+            let mut hps = (i64::MAX, 0);
+            for &b in which {
+                let band = band(reps.get(b)?[0] as i64, pct, mark);
+                if band.is_empty() {
+                    return None;
+                }
+                hps = (hps.0.min(*band.start()), hps.1.max(*band.end()));
+            }
+            ((range.lo, range.hi), hps)
+        };
+        if least <= 0 || which.iter().any(|&b| b >= reps.len()) {
+            None
+        } else if lo >= most {
+            Some((true, true))
+        } else if hi < least {
+            Some((false, false))
+        } else {
+            None
+        }
+    }
 }
 
 /// The lowest and the highest of `values` and of a range already found.
@@ -918,9 +952,10 @@ pub fn rep_stats(row: &str, species: Sym) -> Result<Vec<[i32; 6]>, String> {
 /// For each listed bucket, whether its representative's hit always and whether it ever knocks the target out, without a
 /// critical hit and at some HP the shown percentage allows (index.js koStatements on `bucket_values_with`, a hit's
 /// lowest and highest value standing for all 16). `reps`: the row's `rep_stats`. Err: the cause when one of them is
-/// 'not computed'.
+/// 'not computed'. `range`: the pair's guaranteed range, from the same `memo`; it often answers for every bucket at once.
+#[allow(clippy::too_many_arguments)]
 pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, reps: &Result<Vec<[i32; 6]>, String>,
-    which: &[usize], memo: &mut Memo) -> Result<Vec<(bool, bool)>, String> {
+    which: &[usize], range: &Result<Range, String>, memo: &mut Memo) -> Result<Vec<(bool, bool)>, String> {
     if let Some(c) = g.blocker {
         return Err(c.to_string());
     }
@@ -931,6 +966,9 @@ pub fn bucket_kos(g: &mut Guesser, extra: &[String], req: &Request, row: &str, r
     let hm = mon(&g.input, g.hidden.side, g.hidden.index);
     let (pct, mark) = (hm.hp_percent.unwrap_or(0) as i64, mark_code(hm.hp_mark));
     let target_hp = battle::active_mon(&g.input, req.target.0, req.target.1).and_then(|t| t.hp);
+    if let Some(ko) = range.as_ref().ok().and_then(|r| memo.template.one_ko(role, r, target_hp, reps, which, (pct, mark))) {
+        return Ok(vec![ko; which.len()]);
+    }
     let mut kos = Vec::with_capacity(which.len());
     // the hit that stands for the buckets; those that agree on the stats it read (and, when they are hit, on the max HP)
     // have one answer
