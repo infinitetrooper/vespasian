@@ -17,9 +17,10 @@ for sig, i in (("pub fn gemm(", 1), ("pub fn gelu(", 2), ("pub fn layer_norm(", 
     m = into(m, sig, i)
 (r / "math.rs").write_text(m)
 d = (r / "model.rs").read_text()
-a = "for (qkv, out) in b.chunks_exact(TOK * 3 * D)"
+a = "for (qkv, out) in b[..rows * 3 * D].chunks_exact(TOK * 3 * D)"
 assert d.count(a) == 1
-d = d.replace(a, "let l4 = lap(4);\n        " + a).replace("        for r in z.chunks_exact_mut(D) {\n            add(r, &self.proj.b);", "        drop(l4);\n        for r in z.chunks_exact_mut(D) {\n            add(r, &self.proj.b);")
+d = d.replace(a, "let l4 = lap(4);\n        " + a).replace("        self.proj.add_to(rows, a, z);", "        drop(l4);\n        self.proj.add_to(rows, a, z);")
+assert "drop(l4)" in d
 (r / "model.rs").write_text(d)
 l = (r / "lib.rs").read_text()
 l = l.replace("const CHUNK: usize = 64;", "").replace("        let m = &*m;\n", "        let m = &*m;\n        let _lap = math::lap(0);\n        #[allow(non_snake_case)] let CHUNK: usize = std::env::var(\"CHUNK\").map_or(64, |x| x.parse().unwrap());\n")

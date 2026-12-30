@@ -78,7 +78,12 @@ struct Linear {
 impl Linear {
     /// y += x @ w, without the bias
     fn add_to(&self, rows: usize, x: &[f32], y: &mut [f32]) {
-        gemm(rows, self.k, self.n, x, &self.w, y);
+        gemm(rows, self.k, self.n, x, &self.w, y, true);
+    }
+    /// y = x @ w, without the bias; y only grows
+    fn product(&self, rows: usize, x: &[f32], y: &mut Vec<f32>) {
+        grow(y, rows * self.n);
+        gemm(rows, self.k, self.n, x, &self.w, y, false);
     }
     fn apply(&self, rows: usize, x: &[f32], y: &mut Vec<f32>) {
         y.clear();
@@ -104,10 +109,9 @@ struct Mlp {
 impl Mlp {
     fn add_to(&self, rows: usize, x: &mut [f32], a: &mut Vec<f32>, b: &mut Vec<f32>) {
         let d = self.fc1.k;
-        a.resize((rows * d).max(a.len()), 0.0);
-        layer_norm(&x[..rows * d], &mut a[..rows * d], &self.ln.w, &self.ln.b);
-        self.fc1.apply(rows, a, b);
-        gelu(b);
+        layer_norm(&x[..rows * d], &NONE, grow(a, rows * d), &self.ln.w, &self.ln.b);
+        self.fc1.product(rows, a, b);
+        gelu(&mut b[..rows * self.fc1.n], &self.fc1.b);
         for r in x[..rows * d].chunks_exact_mut(d) {
             add(r, &self.fc2.b);
         }
@@ -231,6 +235,17 @@ pub struct Model {
 #[derive(Default)]
 pub struct Scratch {
     b: [Vec<f32>; 14],
+}
+
+/// Added to nothing.
+static NONE: [f32; D] = [0.0; D];
+
+/// The first n numbers of v, whatever they are.
+fn grow(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
+    if v.len() < n {
+        v.resize(n, 0.0);
+    }
+    &mut v[..n]
 }
 
 fn zeros(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
@@ -600,13 +615,13 @@ impl Model {
         }
 
         // ---- the transformer ----
+        let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
         for l in &self.layers {
-            l.run(n, z, a, b, c);
+            l.run(n, z, &mut shift, a, b, c);
         }
-        zeros(h, n * TOK * D);
-        layer_norm(z, h, &self.norm.w, &self.norm.b);
+        layer_norm(z, &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
         let four = zeros(a, n * 4 * D);
-        for (h, y) in h.chunks_exact(TOK * D).zip(four.chunks_exact_mut(4 * D)) {
+        for (h, y) in h[..n * TOK * D].chunks_exact(TOK * D).zip(four.chunks_exact_mut(4 * D)) {
             for t in 0..TOK {
                 let (part, s) = if t < 6 { (0, 6.0) } else if t < T { (1, 6.0) } else if t == T { (2, 1.0) } else { (3, K as f32) };
                 add_scaled(row_mut(y, part, D), row(h, t, D), 1.0 / s);
@@ -615,8 +630,8 @@ impl Model {
         self.ctx_proj.apply(n, four, ctx);
 
         // ---- the win chance ----
-        self.value0.apply(n, ctx, a);
-        gelu(a);
+        self.value0.product(n, ctx, a);
+        gelu(&mut a[..n * D], &self.value0.b);
         self.value2.apply(n, a, b);
         for (v, x) in value.iter_mut().zip(b.iter()) {
             *v = 1.0 / (1.0 + (-x).exp());
@@ -760,40 +775,37 @@ impl Model {
 }
 
 impl Layer {
-    /// One transformer block over z [n * TOK, D].
-    fn run(&self, n: usize, z: &mut [f32], a: &mut Vec<f32>, b: &mut Vec<f32>, c: &mut Vec<f32>) {
+    /// One transformer block over z [n * TOK, D] + shift.
+    fn run(&self, n: usize, z: &mut [f32], shift: &mut [f32; D], a: &mut Vec<f32>, b: &mut Vec<f32>, c: &mut Vec<f32>) {
         let rows = n * TOK;
-        zeros(a, rows * D);
-        layer_norm(z, a, &self.ln1.w, &self.ln1.b);
-        self.qkv.apply(rows, a, b);
-        let out = &mut a[..rows * D];
-        for (qkv, out) in b.chunks_exact(TOK * 3 * D).zip(out.chunks_exact_mut(TOK * D)) {
+        let out = grow(a, rows * D);
+        layer_norm(z, shift, out, &self.ln1.w, &self.ln1.b);
+        self.qkv.product(rows, out, b);
+        for (qkv, out) in b[..rows * 3 * D].chunks_exact(TOK * 3 * D).zip(out.chunks_exact_mut(TOK * D)) {
             for hd in 0..HEADS {
-                attend(qkv, out, hd * HD);
+                attend(qkv, &self.qkv.b, out, hd * HD);
             }
-        }
-        for r in z.chunks_exact_mut(D) {
-            add(r, &self.proj.b);
         }
         self.proj.add_to(rows, a, z);
+        add(shift, &self.proj.b);
         for z in z.chunks_mut(BLOCK_ROWS * D) {
             let rows = z.len() / D;
-            layer_norm(z, &mut a[..rows * D], &self.ln2.w, &self.ln2.b);
-            self.ff1.apply(rows, a, c);
-            gelu(c);
-            for r in z.chunks_exact_mut(D) {
-                add(r, &self.ff2.b);
-            }
+            layer_norm(z, shift, &mut a[..rows * D], &self.ln2.w, &self.ln2.b);
+            self.ff1.product(rows, a, c);
+            gelu(&mut c[..rows * 4 * D], &self.ff1.b);
             self.ff2.add_to(rows, c, z);
         }
+        add(shift, &self.ff2.b);
     }
 }
 
-/// One head's attention of one position: softmax(q k^T / sqrt(32)) v, for the 32 columns that start at `at`. Four queries at a
-/// time, then two: as many running sums as the processor has registers for.
-fn attend(qkv: &[f32], out: &mut [f32], at: usize) {
+/// One head's attention of one position: softmax(q k^T / sqrt(32)) v, for the 32 columns that start at `at`, the bias still to
+/// be added to q, k and v. Four queries at a time, then two: as many running sums as the processor has registers for.
+fn attend(qkv: &[f32], bias: &[f32], out: &mut [f32], at: usize) {
     let part = |t: usize, which: usize| -> &[f32; HD] { qkv[t * 3 * D + which * D + at..][..HD].try_into().unwrap() };
-    // k turned on its side, so a query's scores are sums of rows
+    let bias = |which: usize| -> &[f32; HD] { bias[which * D + at..][..HD].try_into().unwrap() };
+    // k turned on its side, so a query's scores are sums of rows. (k's bias adds the same to all of a query's scores: softmax
+    // does not see it)
     let mut k = [[0f32; TOK]; HD];
     for t in 0..TOK {
         for (k, x) in k.iter_mut().zip(part(t, 1)) {
@@ -802,10 +814,14 @@ fn attend(qkv: &[f32], out: &mut [f32], at: usize) {
     }
     let mut s = [[0f32; TOK]; TOK];
     for (g, s) in s.chunks_exact_mut(4).enumerate() {
-        let q: [&[f32; HD]; 4] = std::array::from_fn(|j| part(g * 4 + j, 0));
+        let q: [[f32; HD]; 4] = std::array::from_fn(|j| {
+            let mut q = *part(g * 4 + j, 0);
+            add(&mut q, bias(0));
+            q
+        });
         let mut sum = [[0f32; TOK]; 4];
         for (j, k) in k.iter().enumerate() {
-            for (sum, q) in sum.iter_mut().zip(q) {
+            for (sum, q) in sum.iter_mut().zip(&q) {
                 add_scaled(sum, k, q[j]);
             }
         }
@@ -813,8 +829,9 @@ fn attend(qkv: &[f32], out: &mut [f32], at: usize) {
     }
     let scale = 1.0 / (HD as f32).sqrt();
     s.iter_mut().for_each(|s| softmax(s, scale));
+    // (a query's shares add up to 1, so v's bias goes in once)
     for (g, s) in s.chunks_exact(2).enumerate() {
-        let mut sum = [[0f32; HD]; 2];
+        let mut sum = [*bias(2); 2];
         for t in 0..TOK {
             let v = part(t, 2);
             for (sum, s) in sum.iter_mut().zip(s) {

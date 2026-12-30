@@ -15,8 +15,8 @@ extern "C" {
                    ldb: i32, beta: f32, c: *mut f32, ldc: i32);
 }
 
-/// c[m, n] += a[m, k] @ b[k, n]
-pub fn gemm(m: usize, k: usize, n: usize, a: &[f32], b: &[f32], c: &mut [f32]) {
+/// c[m, n] = a[m, k] @ b[k, n], on top of what c holds when `add`
+pub fn gemm(m: usize, k: usize, n: usize, a: &[f32], b: &[f32], c: &mut [f32], add: bool) {
     assert!(a.len() >= m * k && b.len() >= k * n && c.len() >= m * n);
     if m == 0 {
         return;
@@ -24,11 +24,14 @@ pub fn gemm(m: usize, k: usize, n: usize, a: &[f32], b: &[f32], c: &mut [f32]) {
     #[cfg(target_os = "macos")]
     // SAFETY: the three lengths are checked above, and cblas_sgemm touches no more than m x k, k x n and m x n numbers.
     unsafe {
-        cblas_sgemm(101, 111, 111, m as i32, n as i32, k as i32, 1.0, a.as_ptr(), k as i32, b.as_ptr(), n as i32, 1.0,
+        cblas_sgemm(101, 111, 111, m as i32, n as i32, k as i32, 1.0, a.as_ptr(), k as i32, b.as_ptr(), n as i32, add as i32 as f32,
                     c.as_mut_ptr(), n as i32);
     }
     #[cfg(not(target_os = "macos"))]
     for (ra, rc) in a.chunks_exact(k).zip(c.chunks_exact_mut(n)).take(m) {
+        if !add {
+            rc.fill(0.0);
+        }
         for (&x, rb) in ra.iter().zip(b.chunks_exact(n)) {
             if x != 0.0 {
                 add_scaled(rc, rb, x);
@@ -61,38 +64,46 @@ pub fn add_product(y: &mut [f32], x: &[f32], g: &[f32]) {
     }
 }
 
-const LANES: usize = 16;
-
-/// The sum of f(x) over a row, in LANES running sums.
-#[inline(always)]
-fn sum_of(x: &[f32], f: impl Fn(f32, f32) -> f32) -> f32 {
-    let mut acc = [0f32; LANES];
-    let mut it = x.chunks_exact(LANES);
-    for c in &mut it {
-        for (a, x) in acc.iter_mut().zip(c) {
-            *a = f(*a, *x);
-        }
-    }
-    for (a, x) in acc.iter_mut().zip(it.remainder()) {
-        *a = f(*a, *x);
-    }
-    acc.iter().sum()
-}
-
 #[inline]
 pub fn dot(x: &[f32], y: &[f32]) -> f32 {
     x.iter().zip(y).map(|(a, b)| a * b).sum()
 }
 
-/// torch's LayerNorm (eps 1e-5) of every row of x[.., w.len()] into y
-pub fn layer_norm(x: &[f32], y: &mut [f32], w: &[f32], b: &[f32]) {
+const LANES: usize = 32;
+
+#[inline(always)]
+fn sum(acc: &[f32; LANES]) -> f32 {
+    let mut four = [0f32; 4];
+    for a in acc.chunks_exact(4) {
+        add(&mut four, a);
+    }
+    (four[0] + four[1]) + (four[2] + four[3])
+}
+
+/// (mean, 1 / sqrt(variance + 1e-5)) of a row whose i-th number is at(i)
+#[inline(always)]
+fn stats(d: usize, at: impl Fn(usize) -> f32) -> (f32, f32) {
+    assert!(d % LANES == 0);
+    let (mut one, mut two) = ([0f32; LANES], [0f32; LANES]);
+    for i in 0..d / LANES {
+        for j in 0..LANES {
+            let x = at(i * LANES + j);
+            one[j] += x;
+            two[j] = fma(x, x, two[j]);
+        }
+    }
+    let mean = sum(&one) / d as f32;
+    (mean, 1.0 / (sum(&two) / d as f32 - mean * mean + 1e-5).sqrt())
+}
+
+/// torch's LayerNorm (eps 1e-5) of every row of x[.., w.len()] + shift into y
+pub fn layer_norm(x: &[f32], shift: &[f32], y: &mut [f32], w: &[f32], b: &[f32]) {
     let d = w.len();
+    let (shift, b) = (&shift[..d], &b[..d]);
     for (x, y) in x.chunks_exact(d).zip(y.chunks_exact_mut(d)) {
-        let mean = sum_of(x, |a, x| a + x) / d as f32;
-        let var = sum_of(x, |a, x| fma(x - mean, x - mean, a)) / d as f32;
-        let s = 1.0 / (var + 1e-5).sqrt();
-        for (((y, x), w), b) in y.iter_mut().zip(x).zip(w).zip(b) {
-            *y = fma((x - mean) * s, *w, *b);
+        let (mean, s) = stats(d, |i| x[i] + shift[i]);
+        for i in 0..d {
+            y[i] = fma((x[i] + shift[i] - mean) * s, w[i], b[i]);
         }
     }
 }
@@ -100,9 +111,7 @@ pub fn layer_norm(x: &[f32], y: &mut [f32], w: &[f32], b: &[f32]) {
 pub fn layer_norm_in_place(x: &mut [f32], w: &[f32], b: &[f32]) {
     let d = w.len();
     for x in x.chunks_exact_mut(d) {
-        let mean = sum_of(x, |a, x| a + x) / d as f32;
-        let var = sum_of(x, |a, x| fma(x - mean, x - mean, a)) / d as f32;
-        let s = 1.0 / (var + 1e-5).sqrt();
+        let (mean, s) = stats(d, |i| x[i]);
         for ((x, w), b) in x.iter_mut().zip(w).zip(b) {
             *x = fma((*x - mean) * s, *w, *b);
         }
@@ -122,9 +131,12 @@ fn gelu1(x: f32) -> f32 {
     x.max(0.0) - tail
 }
 
-pub fn gelu(x: &mut [f32]) {
-    for x in x {
-        *x = gelu1(*x);
+/// gelu(x + b), row by row
+pub fn gelu(x: &mut [f32], b: &[f32]) {
+    for x in x.chunks_exact_mut(b.len()) {
+        for (x, b) in x.iter_mut().zip(b) {
+            *x = gelu1(*x + b);
+        }
     }
 }
 
@@ -150,10 +162,14 @@ pub fn softmax<const N: usize>(x: &mut [f32; N], scale: f32) {
         }
     }
     let top = top.iter().fold(f32::NEG_INFINITY, |a, b| if *b > a { *b } else { a });
-    for x in x.iter_mut() {
-        *x = exp1((*x - top) * scale);
+    let mut all = [0f32; 4];
+    for x in x.chunks_mut(4) {
+        for (x, all) in x.iter_mut().zip(&mut all) {
+            *x = exp1((*x - top) * scale);
+            *all += *x;
+        }
     }
-    let s = 1.0 / sum_of(x, |a, x| a + x);
+    let s = 1.0 / ((all[0] + all[1]) + (all[2] + all[3]));
     for x in x.iter_mut() {
         *x *= s;
     }

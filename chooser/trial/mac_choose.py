@@ -30,6 +30,8 @@ def learner(job):
 def chooser(job):
     import torch, pickle, ctypes
     T, K = job["threads"], job["rows"]
+    if job["first"] and sys.platform == "darwin":        # QOS_CLASS_USER_INTERACTIVE: a fast core first
+        ctypes.CDLL(None).pthread_set_qos_class_self_np(0x21, 0)
     torch.set_num_threads(T if job["how"] == "torch" else 1)
     if job["how"] == "torch":
         from vespasian.model5 import net
@@ -73,7 +75,7 @@ JOBS = {"learner": learner, "chooser": chooser, "prepare": mb.job_prepare}
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("--repo"); a.add_argument("--weights"); a.add_argument("--smoke", action="store_true"); a.add_argument("--job"); a.add_argument("--only", default="solo,torch,both")
+    a.add_argument("--repo"); a.add_argument("--weights"); a.add_argument("--smoke", action="store_true"); a.add_argument("--job"); a.add_argument("--only", default="solo,both")
     a = a.parse_args()
     repo = Path(a.repo).resolve()
     sys.path.insert(0, str(repo)); os.chdir(repo); sys.dont_write_bytecode = True
@@ -98,7 +100,7 @@ def main():
         if p.wait(timeout=600) or not (folder / f"{kind}.out").exists():
             raise RuntimeError(f"{kind} failed:\n" + (folder / f"{kind}.log").read_text()[-1500:])
         return json.loads((folder / f"{kind}.out").read_text())
-    def arm(name, games=0, learn=True, both=False, how=None, T=1, K=1024, chunk=64, secs=40):
+    def arm(name, games=0, learn=True, both=False, how=None, T=1, K=1024, chunk=64, secs=40, first=False):
         K = 64 if a.smoke else K
         secs = 5 if a.smoke else secs
         who = (["learner"] if learn else []) + (["chooser"] if how else [])
@@ -107,7 +109,9 @@ def main():
         mine.extend(calcs)
         try:
             ps = ([("learner", start("learner", both=both, who=who, seconds=secs))] if learn else []) + \
-                 ([("chooser", start("chooser", how=how, threads=T, rows=K, chunk=chunk, who=who, seconds=secs))] if how else [])
+                 ([("chooser", start("chooser", how=how, threads=T, rows=K, chunk=chunk, first=first, who=who, seconds=secs))] if how else [])
+            time.sleep(0.6 * secs)
+            busy = subprocess.run(["ps", "-Arc" if sys.platform == "darwin" else "-A", "-o", "%cpu=,comm="], capture_output=True, text=True).stdout.splitlines()
             out = {k: finish(k, p) for k, p in ps}
         finally:
             rate = sum(mb.stop_calcs(calcs)) if calcs else 0
@@ -115,6 +119,7 @@ def main():
         c = CHOSEN / out["chooser"]["per_s"] if how else None
         print(f"{name:22s} | GPU {l and round(l, 2)} | choosing {c and round(c, 2)} | calculator {rate and round(CHOSEN / rate, 1)} | "
               f"{out.get('learner', {}).get('heat', '')} {out.get('chooser', {}).get('share', '')}", flush=True)
+        print("     busy:", "; ".join(" ".join(x.split()) for x in busy[:8]), flush=True)
         return c
     began = time.time()
     try:
@@ -122,18 +127,15 @@ def main():
         finish("prepare", start("prepare"))
         only = a.only.split(",")
         if "solo" in only:
-            for ch in (16, 32, 64, 128): arm(f"rust 1 thread/{ch}", learn=False, how="rust", chunk=ch, secs=8)
-            arm("rust 2 threads/64", learn=False, how="rust", T=2, secs=8)
-            arm("rust 1, 256 at a time", learn=False, how="rust", K=256, secs=8)
-        if "torch" in only:
-            for t, k in ((1, 1024), (2, 2048)): arm(f"torch {t} threads/{k}", learn=False, how="torch", T=t, K=k, secs=12)
+            for ch in (16, 32, 64): arm(f"rust 1 thread/{ch}", learn=False, how="rust", chunk=ch, secs=8)
         if "both" in only:
             for n in (0, 2):
-                arm(f"gpu does both +{n}", n, both=True)
                 arm(f"learner alone +{n}", n)
-                arm(f"rust 1 +{n}", n, how="rust")
-            arm("rust 2 +2", 2, how="rust", T=2)
-            arm("gpu does both +2 again", 2, both=True)
+                arm(f"rust +{n}", n, how="rust")
+                arm(f"rust first +{n}", n, how="rust", first=True)
+            arm("rust first +1", 1, how="rust", first=True)
+            arm("rust +2 again", 2, how="rust")
+            arm("rust first +2 again", 2, how="rust", first=True)
         print(f"took {(time.time() - began) / 60:.0f} minutes", flush=True)
     finally:
         for p in mine:

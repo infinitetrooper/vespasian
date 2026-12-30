@@ -7,5 +7,5 @@ for d in calc encoder; do mkdir -p "$T/$d/target/release"; cp $d/target/release/
 ln -s "$main/node_modules" "$T/node_modules"
 cd "$T"; mkdir run; mv chooser/trial/* run/; PY="$main/.venv/bin/python"
 $PY run/timers.py "$T"; $PY -m vespasian.rschooser.build 2>&1 | tail -1
-$PY run/probe.py 2>&1 | tee "$3/probe.txt"
+cc -O3 -mcpu=apple-m1 run/amx.c -o run/amx && run/amx 2>&1 | tee "$3/probe.txt"
 $PY run/mac_choose.py --repo "$T" --weights "$2" 2>&1 | tee "$3/choose.txt"
