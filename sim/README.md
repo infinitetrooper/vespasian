@@ -1,0 +1,49 @@
+# The battle engine
+
+A Pokémon battle simulator in Rust that plays exactly like Pokémon Showdown: the same lines, the same requests, and the
+same random draws in the same order. V3's games run on it.
+
+It is the core of [pikapro-engine](https://github.com/spedr/pikapro-engine) by the pikapro contributors (MIT,
+[LICENSE-pikapro](LICENSE-pikapro)), copied at commit `bd86e07` on 2026-12-30 and maintained here since. The crates keep
+their names.
+
+| Folder | What it is |
+| --- | --- |
+| `data/` (`pikapro-data`) | Species, moves, abilities, items, and types, generated from Showdown |
+| `engine/` (`pikapro`) | The battle: state, choices, turn order, every rule. No text, no files, no unsafe code, no outside packages |
+| `protocol/` (`pikapro-protocol`) | Showdown's text: a player's battle log, requests, choices, and teams |
+| `check/` (`pikapro-check`) | Tests only: the recorded Showdown games and the tools that compare the two |
+| `tools/` | Scripts that read the installed Showdown |
+
+Upstream's team validator, team generator, player view, servers, and Python package were not copied. The rules for
+singles, Terastallization, and Gen 9 formats stay, because most of the recorded games that prove the engine use them.
+
+## Hidden information
+
+`Battle::state`, `Battle::legal_actions`, and `Battle::events` know everything. What a player may see is
+`Battle::request_data(side)` and a `Renderer` made for `Perspective::Player(side)`.
+
+## Tests
+
+```sh
+cd sim && cargo test                       # every rule, and the recorded games in check/fixtures.tar.xz
+node --test engine/test/sim_handlers.test.js   # from the top folder: is Showdown's code still what we ported?
+```
+
+A recorded game is a seed, two teams, and every choice, with the lines, draws, and requests Showdown gave. To add one, write
+a file like the others without its `expect` lines, and run
+`cargo run --release -p pikapro-check --bin rerecord FILE.txt`. It plays every game on both simulators and rewrites the
+archive only if all of them agree.
+
+## Moving to another Showdown
+
+After `package.json` names the new commit and `pnpm install` has run:
+
+1. `node sim/tools/handlers.mjs` lists every rule whose code changed, by name. Read each in Showdown, and write a recorded
+   game that shows the change (it fails until the engine follows).
+2. `node sim/tools/datagen.mjs` rewrites the tables in `data/`. IDs never move; new ones are added at the end. It stops when
+   a regulation was added or dropped, or when Showdown has a field it doesn't know.
+3. Change the engine, then run `rerecord` as above and `cargo test`.
+4. `node sim/tools/handlers.mjs --write`.
+
+Showdown's code stays the specification: copy its order of checks and draws, not only its result.
