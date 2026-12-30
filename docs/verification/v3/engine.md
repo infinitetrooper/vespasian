@@ -5,7 +5,7 @@ refusal, and winner; where it says draws, also every random draw. What the engin
 
 | Check | Result |
 | --- | --- |
-| 100,000 games played by V2's I10 on both sides, each of the 100,000 training teams once on side 1 and once on side 2 (`played`) | RUNNING |
+| 100,000 games played by V2's I10 on both sides, each of the 100,000 training teams once on side 1 and once on side 2 (`played`) | **same: 0 of 100,000 differ** (2,051,576 choices, 1,078 of them refused, 38,051,190 lines) |
 | 1,469 recorded games, all formats, with draws (`cargo test`) | same |
 | 2,100 games with odd choices: 151,055 choices, 93,851 of them refused | same |
 | 400 games of the max-damage player, and 30 long games (29 end at the turn cap) | same |
@@ -21,6 +21,15 @@ refusal, and winner; where it says draws, also every random draw. What the engin
 A separate check of the first version found that a guess could move the shown HP by 1% under Champions' rounding, that
 `played` accepted unfinished games, and that the hidden-information test left out the other side's choice. All three were
 fixed before the results above.
+
+## Speed
+
+One core of the cloud machine, on 250 pairs of our teams. The machine is noisy, so these are ranges over several runs.
+
+| Playing | Games per second |
+| --- | --- |
+| Random choices, no text | 5,800 to 8,700; the untouched copy gives 6,600 to 8,700 in turn with it |
+| V2's games, with both players' lines and requests as text | 1,200 to 1,800 |
 
 ## Known limits
 
