@@ -342,6 +342,8 @@ def check_lr_settings(cfg: dict) -> None:
     from vespasian.ops import runcfg
 
     p = cfg.get("ppo") or {}
+    if p.get("entropy_schedule") is not None and not cfg.get("dev"):
+        raise Refused("ppo.entropy_schedule: a real run keeps one entropy bonus until the user has seen the trial of it")
     if not cfg.get("dev") and p.get("lr_schedule") is None:
         raise Refused("the ppo block names no lr_schedule; a real run must: \"adaptive\" (with target_kl, lr_min, lr_max) or "
                       "\"fixed\"")

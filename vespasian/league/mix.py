@@ -1,13 +1,15 @@
 """Check 6.5: the opponent mix of training games [A10, C4] (reading 12 of docs/verification/phase-6.md).
 
     OpponentMix(seed, weighting="struggle" | "uniform", past_share=0.20, max_loaded=4, redraw_every=50, floor=FLOOR,
-                half_life=None)                 settings of a run: models/<name>.json, "opponent_mix"
+                half_life=None, power=2)                 settings of a run: models/<name>.json, "opponent_mix"
         .add_version(v)               a promoted version joins the past opponents
         .record(v, learner_score)     a finished training game against v (1 / 0 / 0.5, the learner's side)
         .win_rate(v)                  the learner's measured win rate against v: (score + 1) / (games + 2). With a
                                       half_life a game counts half as much after that many more games against v, so a
                                       version that beats the learner again is seen soon; without one all count alike
-        .weights() -> {v: weight}     struggle: max((1 - win_rate)^2, floor); uniform: 1 each
+        .weights() -> {v: weight}     struggle: max((1 - win_rate)^2, floor); uniform: 1 each. With another power:
+                                      max(1/4 x (2 (1 - win_rate))^power, floor), so an even game weighs 1/4 at every power,
+                                      and a higher one leans more to the versions that still win
         .loaded -> sorted list        the past versions loaded now (at most max_loaded)
         .next_game() -> {"game": i, "opponent": "self" | v}
             Game i is a past-version game exactly when floor((i + 1) x share) > floor(i x share) and a version
@@ -61,7 +63,8 @@ def _pick(items: list, weights: list, u: float):
 
 class OpponentMix:
     def __init__(self, seed: int, weighting: str = "struggle", past_share: float = 0.20, max_loaded: int = 4,
-                 redraw_every: int = 50, floor: float = FLOOR, half_life: int | None = None) -> None:
+                 redraw_every: int = 50, floor: float = FLOOR, half_life: int | None = None,
+                 power: float = 2) -> None:
         if weighting not in WEIGHTINGS:
             raise ValueError(f"weighting must be one of {WEIGHTINGS}, got {weighting!r}")
         if not 0 <= past_share <= 1:
@@ -72,7 +75,9 @@ class OpponentMix:
             raise ValueError(f"floor must be above 0 and at most 1, got {floor!r}")
         if half_life is not None and half_life < 1:
             raise ValueError(f"half_life must be at least 1 game, or None, got {half_life!r}")
-        self.floor, self.half_life = floor, half_life
+        if not 0 < power <= 16:
+            raise ValueError(f"power must be above 0 and at most 16, got {power!r}")
+        self.floor, self.half_life, self.power = floor, half_life, power
         self.seed = int(seed)
         self.weighting = weighting
         self.past_share = past_share
@@ -115,7 +120,9 @@ class OpponentMix:
     def weights(self) -> dict:
         if self.weighting == "uniform":
             return {v: 1.0 for v in self.versions}
-        return {v: max((1.0 - self.win_rate(v)) ** 2, self.floor) for v in self.versions}
+        if self.power == 2:
+            return {v: max((1.0 - self.win_rate(v)) ** 2, self.floor) for v in self.versions}
+        return {v: max(0.25 * (2.0 * (1.0 - self.win_rate(v))) ** self.power, self.floor) for v in self.versions}
 
     @property
     def loaded(self) -> list:
@@ -162,11 +169,13 @@ class OpponentMix:
                 "i": self.i, "past_games": self.past_games, "since_draw": self.since_draw,
                 "set_draws": self.set_draws, "loaded": list(self._loaded), "pending": self._pending,
                 **({} if self.floor == FLOOR else {"floor": self.floor}),
-                **({} if self.half_life is None else {"half_life": self.half_life})}
+                **({} if self.half_life is None else {"half_life": self.half_life}),
+                **({} if self.power == 2 else {"power": self.power})}
 
     @classmethod
     def from_json(cls, d: dict, **settings) -> "OpponentMix":
-        saved = {k: d[k] for k in ("weighting", "past_share", "max_loaded", "redraw_every", "floor", "half_life") if k in d}
+        saved = {k: d[k] for k in ("weighting", "past_share", "max_loaded", "redraw_every", "floor", "half_life", "power")
+                 if k in d}
         mx = cls(d["seed"], **(settings or saved))
         for v, score, games in d["versions"]:
             mx.versions.append(v)

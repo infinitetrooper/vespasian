@@ -51,6 +51,7 @@ Additions that change nothing for a run that does not use them:
                                     model and the trainer, drops the carried-over samples (they were played by the
                                     weights being replaced) and publishes the weights at once (a new version);
                                     the learning rate is part of the optimiser state, so it comes back with it -> "lr"
+                                    "entropy_coef" in both replies is the next update's
                                     "shuffle", when the file has it, continues the minibatch orders where the save left
                                     them (a resume); without it the generator runs on (a rollback)
                                     the first update after a load may lower the rate but not raise it (ppo.next_lr, fresh)
@@ -461,6 +462,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             if update in nan_updates:      # checks 6.12 only (see the module docstring)
                 ro.returns[0] = float("nan")
             # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
+            entropy_coef = trainer.entropy_coef
             st = trainer.update(ro, measure_share=(trainer.updates % GRAD_SHARE_EVERY == 0))
             if not st["skipped"]:
                 save_weights(cpu_state(model), wpath)
@@ -473,7 +475,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
             row = {"update": update, "training_s": round(training_s(ctl["clock"]), 3),
                    "wall_s": round(time.monotonic() - t_start, 3), "decisions": decisions,
                    "samples": st["samples"], "passes": st["passes"], "entropy": entropy,
-                   "train_entropy": st["entropy"], "nonfinite": st["nonfinite"], "skipped": st["skipped"],
+                   "train_entropy": st["entropy"], "entropy_coef": entropy_coef, "nonfinite": st["nonfinite"], "skipped": st["skipped"],
                    "policy_loss": st["policy_loss"], "value_loss": st["value_loss"], "pred_loss": st["pred_loss"],
                    "pred_acc": st["pred_acc_first_pass"], "pred_labels": st["pred_labels"],
                    "pred_acc_train": st["pred_acc"], "grad_share": st["grad_share"], "approx_kl": st["approx_kl"],
@@ -515,7 +517,8 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             guard.atomic_torch_save({"weights": weights, "optimizer": opt, "shuffle": trainer.shuffle_state(),
                                      "update": update,
                                      "version": int(ctl["version"].value)}, cmd["path"])
-            return {"ok": True, "update": update, "version": int(ctl["version"].value), "lr": trainer.current_lr()}
+            return {"ok": True, "update": update, "version": int(ctl["version"].value), "lr": trainer.current_lr(),
+                    "entropy_coef": trainer.entropy_coef}
         if t == "load":
             raw = torch.load(cmd["path"], map_location="cpu", weights_only=True)
             guard.assert_finite(raw["weights"], "weights to load")
@@ -531,10 +534,10 @@ def _command(cmd: dict, model, trainer, wpath, ctl, carry: list, update: int) ->
             save_weights(cpu_state(model), wpath)
             ctl["version"].value = int(ctl["version"].value) + 1
             return {"ok": True, "dropped": dropped, "version": int(ctl["version"].value), "_published": True,
-                    "lr": trainer.current_lr()}
+                    "lr": trainer.current_lr(), "entropy_coef": trainer.entropy_coef}
         if t == "hparams?":
             c = trainer.cfg
-            return {"ok": True, "lr": trainer.current_lr(), "entropy_coef": c.entropy_coef,
+            return {"ok": True, "lr": trainer.current_lr(), "entropy_coef": trainer.entropy_coef,
                     "param_group_lrs": [g["lr"] for g in trainer.opt.param_groups], "lr_schedule": c.lr_schedule,
                     "target_kl": c.target_kl, "lr_min": c.lr_min, "lr_max": c.lr_max}
         return {"ok": False, "error": f"unknown command {t!r}"}

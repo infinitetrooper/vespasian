@@ -31,8 +31,8 @@ the more games wait for one, the larger its batches. {"actor": {"rust": true}}, 
 choosing moves in Rust (chooser/); "half": true beside it, its layers in half precision, which a real run refuses for now.
 {"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
 for now.
-Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
-.redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
+Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), ppo.entropy_schedule (the same; not
+yet in a real run), opponent_mix.floor, .half_life, .power and .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
 """
 from __future__ import annotations
@@ -174,6 +174,15 @@ def _look_ahead(v, key):
     look_ahead.check(v, key)
 
 
+def _entropy_schedule(v, key):
+    from vespasian.train.ppo import check_entropy_schedule
+
+    try:
+        check_entropy_schedule(v)
+    except ValueError as e:
+        _fail(key, str(e))
+
+
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
@@ -231,9 +240,10 @@ SPEC = _object({
                     "lr_schedule": _one_of("adaptive", "fixed"), "target_kl": _or_null(_number(0, above=True)),
                     "lr_min": _or_null(_number(0, above=True)), "lr_max": _or_null(_number(0, above=True)),
                     "opp_pred_weight": _number(0)}, {"passes": _one_of(1, 2), "accumulate": _whole(1), "keep": _number(0.25, 1),
-                                              "minibatch": _one_of(512, 1024)}),
+                                              "minibatch": _one_of(512, 1024), "entropy_schedule": _entropy_schedule}),
     "opponent_mix": _object({"past_share": SHARE, "weighting": _one_of("struggle", "uniform"), "max_loaded": _whole(1)},
-                            {"floor": _number(0, 1, above=True), "half_life": _whole(1), "redraw_every": _whole(1)}),
+                            {"floor": _number(0, 1, above=True), "half_life": _whole(1), "redraw_every": _whole(1),
+                             "power": _number(0, 16, above=True)}),
     "start_from": _or_null(PATH),
     "gate": _object({"pairs": _whole(1), "eval_pairs": _whole(1), "rating_pairs": _whole(1), "references": _versions,
                      "slice_floor": _or_null(SLICE_FLOOR)},

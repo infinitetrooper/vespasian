@@ -544,10 +544,14 @@ class Trainer5:
         self._read_losses()
         return {"updates": self.updates - u0, "games": self.games - g0, "skipped": self.skipped - s0}
 
+    def _rates(self, reply: dict) -> None:
+        """What the learner's next update will use."""
+        self.lr, self.entropy_coef = float(reply["lr"]), float(reply["entropy_coef"])
+
     def snapshot(self) -> dict:
         self._hold()
         p = self.tdir / "snapshot.pt"
-        self.lr = float(self.learner.command({"t": "save", "path": str(p)})["lr"])
+        self._rates(self.learner.command({"t": "save", "path": str(p)}))
         raw = torch.load(p, map_location="cpu", weights_only=True)
         return {"weights": raw["weights"], "optimizer": raw["optimizer"], "shuffle": raw["shuffle"],
                 "step": self.updates}
@@ -563,7 +567,7 @@ class Trainer5:
         guard.atomic_torch_save({"weights": guard._cpu(dict(weights)),
                                  "optimizer": None if optimizer_state is None else guard._cpu(optimizer_state),
                                  "shuffle": shuffle}, p)
-        self.lr = float(self.learner.command({"t": "load", "path": str(p)})["lr"])
+        self._rates(self.learner.command({"t": "load", "path": str(p)}))
         if self.ring.backlog():
             self.ring.get(self.ring.backlog())
         self._refresh()

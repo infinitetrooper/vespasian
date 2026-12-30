@@ -15,14 +15,19 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
     gae_rows(values[E, T], reward[E], lam)   the same for E equal-length games at once (the toy game uses it).
 
     PPOConfig(lr, entropy_coef, batch_size, gae_lambda, lr_schedule="fixed", target_kl=None, lr_min=None, lr_max=None,
-              accumulate=1, passes=2)
+              accumulate=1, passes=2, entropy_schedule=None)
         the trainer's menu knobs only (frozen dataclass). lr_schedule "fixed" (the default and the only behaviour before
         2026-12-22): the learning rate never changes. "adaptive" (user decision 2026-12-22, decisions.md "Adaptive
         learning rate"): cfg.lr is the starting rate and after every update next_lr() sets the next one from the
         update's mean approx_kl, within [lr_min, lr_max].
         passes: how often an update goes over its batch, 2 [B5] or 1.
+        entropy_schedule: ((decisions, bonus), ...), the entropy bonus over the run (entropy_at); it starts with entropy_coef.
         accumulate: how many minibatches one optimiser step averages over (their gradients, by rows; the prediction loss is a
         mean over each minibatch's labelled rows). The same step as from one larger minibatch, in the memory of one of 512.
+    entropy_at(cfg, decisions) -> the entropy bonus after that many decisions: entropy_coef, or the schedule's value: flat up to
+        its first point and from its last one on, between two points a straight line in log(decisions) and log(bonus).
+        PPOTrainer.entropy_coef is the next update's, by the updates made x batch_size. The updates go with the shuffle
+        state: a resumed run goes on in the schedule, and a rollback does not turn it back.
     next_lr(lr, kl, cfg, fresh=False) -> (new_lr, change)   the standard KL-adaptive rule (RSL-RL's and rl_games' constants):
         kl > KL_HIGH x target_kl -> lr / LR_FACTOR, not below lr_min ("down"; "floor" if already there);
         kl < KL_LOW x target_kl  -> lr x LR_FACTOR, not above lr_max ("up"; "ceiling" if already there);
@@ -150,6 +155,7 @@ class PPOConfig:
     passes: int = PPO_PASSES
     keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
     minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
+    entropy_schedule: tuple | None = None
 
     def __post_init__(self):
         if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
@@ -163,6 +169,11 @@ class PPOConfig:
         if not (isinstance(self.entropy_coef, (int, float)) and math.isfinite(self.entropy_coef)
                 and self.entropy_coef >= 0):
             raise ValueError(f"entropy_coef must be a number >= 0, got {self.entropy_coef!r}")
+        if self.entropy_schedule is not None:
+            object.__setattr__(self, "entropy_schedule", check_entropy_schedule(self.entropy_schedule))
+            if self.entropy_coef != self.entropy_schedule[0][1]:
+                raise ValueError(f"entropy_coef must be what entropy_schedule starts with, {self.entropy_schedule[0][1]!r}, "
+                                 f"got {self.entropy_coef!r}")
         if isinstance(self.batch_size, bool) or not isinstance(self.batch_size, int) or self.batch_size <= 0:
             raise ValueError(f"batch_size must be a positive integer, got {self.batch_size!r}")
         if self.minibatch is not None and (isinstance(self.minibatch, bool) or self.minibatch not in (MINIBATCH, 2 * MINIBATCH)):
@@ -190,6 +201,30 @@ class PPOConfig:
         if not self.lr_min <= self.lr <= self.lr_max:
             raise ValueError(f"the adaptive learning rate must start within [lr_min, lr_max]: "
                              f"{self.lr_min!r} <= {self.lr!r} <= {self.lr_max!r} fails")
+
+
+def check_entropy_schedule(points) -> tuple:
+    try:
+        out = tuple((d, float(c)) for d, c in points)
+        ok = (out and all(type(d) is int and d > 0 and type(c) in (int, float) and math.isfinite(c) and c > 0 for d, c in points)
+              and all(a[0] < b[0] for a, b in zip(out, out[1:])))
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise ValueError(f"must be [[decisions, bonus], ...] with rising whole decisions and bonuses above 0, got {points!r}")
+    return out
+
+
+def entropy_at(cfg: PPOConfig, decisions: int) -> float:
+    points = cfg.entropy_schedule
+    if points is None:
+        return cfg.entropy_coef
+    if decisions <= points[0][0]:
+        return points[0][1]
+    for (d0, c0), (d1, c1) in zip(points, points[1:]):
+        if decisions < d1:
+            return c0 * (c1 / c0) ** (math.log(decisions / d0) / math.log(d1 / d0))
+    return points[-1][1]
 
 
 def next_lr(lr: float, kl, cfg: PPOConfig, fresh: bool = False) -> tuple[float, str]:
@@ -346,7 +381,7 @@ class _Advised:
         tr = self.trainer
         with torch.autocast(device_type=tr.device.type, enabled=False):      # full precision, as _measure_share
             out = tr.model(mb)
-            rest, _ = _total(ppo_losses(out, *t), tr.cfg.entropy_coef)
+            rest, _ = _total(ppo_losses(out, *t), tr.entropy_coef)
             extra, _ = _advice_parts(out.logits, t[0], t[1], *la)
         return float(prediction_share(tr.model.shared_parameters(), tr.advice_weight * extra, rest))
 
@@ -419,6 +454,10 @@ class PPOTrainer:
         if compile:
             self._step_loss = torch.compile(self._loss_eager)
 
+    @property
+    def entropy_coef(self) -> float:
+        return entropy_at(self.cfg, self.updates * self.cfg.batch_size)
+
     # forward + losses for one minibatch (compiled when compile=True) [B6]
     def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         out = self.model(batch)
@@ -443,7 +482,7 @@ class PPOTrainer:
         with torch.autocast(device_type=self.device.type, enabled=False):
             out = self.model(batch.index(idx))
             parts = ppo_losses(out, *(x[idx] for x in t))
-        _, rest = _total(parts, self.cfg.entropy_coef)
+        _, rest = _total(parts, self.entropy_coef)
         share = prediction_share(self.model.shared_parameters(), PRED_WEIGHT * parts[3], rest)
         return float(share)
 
@@ -531,7 +570,7 @@ class PPOTrainer:
                 if begins:
                     self.opt.zero_grad(set_to_none=True)
                 with self._autocast():
-                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.cfg.entropy_coef, *more)
+                    total, parts = self._step_loss(mb, *(x[idx] for x in t), self.entropy_coef, *more)
                 (total if share == 1 else total * share).backward()
                 gnorm = torch.zeros((), device=dev)
                 if ends:

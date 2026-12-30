@@ -18,10 +18,12 @@ from vespasian import models
 from vespasian.league import loop, mix, rating, trainer5
 from vespasian.league.scripted import ScriptedTrainer
 from vespasian.ops import run, runcfg
+from vespasian.train import ppo
 
 ROOT = Path(__file__).resolve().parents[2]
 NEW = {"ppo.passes": 1, "ppo.keep": 0.5, "ppo.minibatch": 1024, "ppo.accumulate": 2, "opponent_mix.floor": 0.01, "opponent_mix.half_life": 200,
-       "opponent_mix.redraw_every": 1000, "speed.games_in_flight": 2048,
+       "opponent_mix.redraw_every": 1000, "opponent_mix.power": 8, "ppo.entropy_schedule": [[1000, 0.03], [4000, 0.01]],
+       "speed.games_in_flight": 2048,
        "gate.min_gain": {"points": 20, "doublings": 2, "first_games": 1000, "checks": 5}}
 
 
@@ -67,14 +69,15 @@ def test_every_new_setting_reaches_the_trainer_and_the_loop():
     for k, v in NEW.items():
         put(s, k, v)
     put(s, "opponent_mix.past_share", 0.5)
-    s["ppo"].update(lr_schedule="fixed", lr=1e-4, target_kl=None, lr_min=None, lr_max=None, batch_size=16384)
+    s["ppo"].update(entropy_coef=0.03, lr_schedule="fixed", lr=1e-4, target_kl=None, lr_min=None, lr_max=None, batch_size=16384)
     del s["speed"]["actor_device"]
     cfg = models.render(s, run_seed=1, k_updates=2, dev=True)
     kw = run.trainer_options(cfg)
     assert (kw["ppo"].passes, kw["ppo"].accumulate, kw["ppo"].batch_size, kw["ppo"].lr_schedule) == (1, 2, 16384, "fixed")
     assert kw["ppo"].keep == 0.5
     assert kw["opponent_mix"] == {"past_share": 0.5, "weighting": "struggle", "max_loaded": 4, "floor": 0.01, "half_life": 200,
-                                  "redraw_every": 1000}
+                                  "redraw_every": 1000, "power": 8}
+    assert kw["ppo"].entropy_schedule == ((1000, 0.03), (4000, 0.01))
     assert kw["max_in_flight"] == 2048 and "actor_device" not in kw                       # the learner's GPU chooses the moves
     assert run.max_in_flight_of(cfg) != 2048                                              # self-tests play as they did
     assert run.league_options(cfg)["min_gain"] == NEW["gate.min_gain"] and "min_gain" not in cfg["gate"]
@@ -82,7 +85,8 @@ def test_every_new_setting_reaches_the_trainer_and_the_loop():
 
 @pytest.mark.parametrize("key, value", [
     ("ppo.keep", 0.2), ("ppo.minibatch", 2048), ("ppo.keep", 1.5), ("ppo.passes", 3), ("ppo.passes", 0), ("ppo.passes", True), ("ppo.accumulate", 0), ("opponent_mix.floor", 0),
-    ("opponent_mix.half_life", 0), ("opponent_mix.redraw_every", 0), ("opponent_mix.weighting", "hardest"),
+    ("opponent_mix.half_life", 0), ("opponent_mix.power", 0), ("opponent_mix.power", 17), ("ppo.entropy_schedule", []),
+    ("ppo.entropy_schedule", [[5, 0.01], [5, 0.02]]), ("ppo.entropy_schedule", [[5, 0]]), ("ppo.entropy_schedule", [[5]]), ("ppo.entropy_schedule", [[5, "0.01"]]), ("opponent_mix.redraw_every", 0), ("opponent_mix.weighting", "hardest"),
     ("opponent_mix.past_share", 1.5), ("speed.games_in_flight", 0), ("gate.min_gain.points", 0), ("gate.min_gain.checks", 0)])
 def test_a_bad_value_is_refused_by_its_name(key, value):
     s = v2_settings()
@@ -201,6 +205,51 @@ def test_a_low_floor_sends_the_games_to_the_versions_that_still_win():
     assert share[mix.FLOOR] < 0.5 < 0.75 < share[0.001]
 
 
+def test_the_power_leans_to_the_harder_ones_around_an_even_game():
+    rates = {0: 0.3, 1: 0.5, 2: 0.6, 3: 0.75}
+    weights = {}
+    for power in (1, 2, 8):
+        m = mix.OpponentMix(1, power=power, floor=0.0025)
+        for v, r in rates.items():
+            m.add_version(v)
+            m.stats[v] = [r * 10_000 - 1, 9_998]                                         # win_rate(v) is exactly r
+        weights[power] = m.weights()
+        assert weights[power][1] == pytest.approx(0.25)                                  # so the floor means the same at every power
+        assert mix.OpponentMix.from_json(json.loads(json.dumps(m.to_json()))).power == power
+    assert weights[2] == {v: (1 - m.win_rate(v)) ** 2 for v in rates}                    # today's rule, to the last bit
+    assert weights[8][2] == pytest.approx(0.25 * 0.8 ** 8) and weights[8][3] == 0.0025 and weights[8][0] > weights[2][0]
+    assert "power" not in mix.OpponentMix(1).to_json()
+
+
+# ------------------------------------------------------------------------------------------------ exploration over the run
+SCHEDULE = [[2048, 0.03], [8192, 0.01]]
+
+
+def test_the_entropy_schedule_is_flat_then_falls_evenly_then_flat():
+    c = _cfg(entropy_coef=0.03, entropy_schedule=SCHEDULE)
+    assert [ppo.entropy_at(c, d) for d in (0, 2048, 8192, 10 ** 9)] == [0.03, 0.03, 0.01, 0.01]
+    assert ppo.entropy_at(c, 4096) == pytest.approx((0.03 * 0.01) ** 0.5)                # halfway in doublings
+    assert ppo.entropy_at(_cfg(), 5000) == 0.01
+    with pytest.raises(ValueError, match="entropy_coef"):                                # one of two numbers would be ignored
+        _cfg(entropy_coef=0.02, entropy_schedule=SCHEDULE)
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_an_update_learns_with_the_schedules_value_and_a_saved_state_goes_on_with_it(which):
+    """The third update of 1,024 stands at 2,048 decisions, the sixth at 5,120: the same weights as with that fixed value."""
+    planned = _cfg(entropy_coef=0.03, entropy_schedule=SCHEDULE)
+    for updates in (2, 5):
+        value = ppo.entropy_at(planned, updates * 1024)
+        got = []
+        for cfg in (planned, _cfg(entropy_coef=value), _cfg(entropy_coef=0.5)):
+            tr = _pair(cfg)[2 + which]
+            tr.load_shuffle_state({**tr.shuffle_state(), "updates": updates})
+            assert tr.entropy_coef == ppo.entropy_at(cfg, updates * 1024)
+            tr.update(_rollout(1024, 7), measure_share=True)
+            got.append(torch.cat([p.detach().reshape(-1) for p in tr.params]))
+        assert torch.equal(got[0], got[1]) and not torch.equal(got[0], got[2])
+
+
 def test_changed_settings_hold_after_a_restart():
     m = mix.OpponentMix(1, half_life=50)
     for v in range(6):
@@ -229,6 +278,13 @@ def test_a_state_saved_with_another_rate_goes_on_with_the_steady_one(tmp_path):
     said = []
     loop.League(tmp_path / "run", config(fixed_lr=before / 7), tr, player=Player(tr), progress=said.append)
     assert [g["lr"] for g in tr.opt.param_groups] == [before / 7] and any("steady rate" in x for x in said)
+
+
+def test_a_real_run_refuses_an_entropy_schedule_for_now():
+    p = {"lr": 1e-4, "entropy_coef": 0.03, "batch_size": 8192, "gae_lambda": 0.95, "lr_schedule": "fixed", "entropy_schedule": SCHEDULE}
+    run.check_lr_settings({"dev": True, "ppo": p})
+    with pytest.raises(run.Refused, match="entropy_schedule"):
+        run.check_lr_settings({"dev": False, "ppo": p})
 
 
 # ------------------------------------------------------------------------------------------------ the stop rule
@@ -313,10 +369,10 @@ def test_a_run_with_v3s_settings_on_real_games(tmp_path, monkeypatch):
     monkeypatch.setenv("VESPASIAN_CALC_VERIFY", "1")
     cfg = v2_config(pairs=4, dev_run={"batch": 1024, "max_in_flight": 4, "max_checks": 1},
                     opponent_mix={"past_share": 0.5, "weighting": "struggle", "max_loaded": 3, "floor": 0.01, "half_life": 100,
-                                  "redraw_every": 200},
+                                  "redraw_every": 200, "power": 8},
                     speed={"games_in_flight": 64, "learner": {"flat_adam": True}},
                     ppo={**v2_settings()["ppo"], "passes": 1, "accumulate": 2, "lr_schedule": "fixed", "lr": 1e-4,
-                         "target_kl": None, "lr_min": None, "lr_max": None})
+                         "entropy_coef": 0.03, "entropy_schedule": [[512, 0.03], [1024, 0.01]], "target_kl": None, "lr_min": None, "lr_max": None})
     cfg["k_updates"] = 1
     rd = tmp_path / "run"
     runcfg.write(rd / "run-config.json", cfg)
@@ -327,6 +383,8 @@ def test_a_run_with_v3s_settings_on_real_games(tmp_path, monkeypatch):
     rows = [json.loads(x) for x in (rd / "trainer" / "metrics.jsonl").read_text().splitlines()]
     assert len(rows) == 2 and all((r["passes"], r["samples"], r["lr"], r["lr_change"]) == (1, 1024, 1e-4, "fixed") for r in rows)
     assert not any(r["skipped"] for r in rows)
+    assert [r["entropy_coef"] for r in rows] == [0.03, 0.01]                               # the second after a restart
     st = json.loads((rd / "league.json").read_text())["trainer"]
+    assert st["entropy_coef"] == 0.01 and st["mix"]["power"] == 8
     assert st["mix_games"]["past"] / st["mix_games"]["all"] == pytest.approx(0.5, abs=0.02)
     assert st["mix"]["half_life"] == 100 and st["feed_counts"]["train_past"] > 0

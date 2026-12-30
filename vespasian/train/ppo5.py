@@ -368,7 +368,7 @@ class FastPPOTrainer(PPOTrainer):
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
                     old, gain, won, *each = floats.index_select(1, idx).unbind(0)
-                    total, parts = self._step_loss(mb, act, old, gain, won, lab, self.cfg.entropy_coef, *more,
+                    total, parts = self._step_loss(mb, act, old, gain, won, lab, self.entropy_coef, *more,
                                                    **({"weight": each[0]} if each else {}))
                 by = share * scale
                 (total if by == 1 else total * by).backward()
