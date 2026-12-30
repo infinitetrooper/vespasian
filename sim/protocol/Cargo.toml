@@ -1,0 +1,15 @@
+[package]
+name = "pikapro-protocol"
+description = "Pokémon Showdown's text formats for pikapro: battle logs per player, choices, requests and teams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pikapro.workspace = true
+pikapro-data.workspace = true
+
+[lints]
+workspace = true
