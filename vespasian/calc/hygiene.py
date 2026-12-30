@@ -39,7 +39,7 @@ EXCLUDE = frozenset({
 })
 SKIP_DIRS = frozenset({"node_modules", ".venv", ".cache", "runs", ".git", ".pnpm-store", "__pycache__",
                        ".pytest_cache", ".ruff_cache", ".mypy_cache"})
-SKIP_PATHS = frozenset({"calc/target"})
+SKIP_PATHS = frozenset(f"{x}/target" for x in ("calc", "encoder", "inputs", "sim", "battles", "chooser"))   # build output
 SUFFIXES = frozenset({".sh", ".py", ".js", ".rs", ".toml", ".json"})
 NAMES = frozenset({"Makefile", ".npmrc"})
 TOOLCHAIN_FILES = frozenset({"rust-toolchain", "rust-toolchain.toml"})
