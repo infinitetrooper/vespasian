@@ -6,10 +6,14 @@ to learn. **It is off by default**: MD V2 does not use it, and nothing is chosen
 | Setting in `models/<name>.json`, beside `"actor_device": "cpu"` | What it does |
 | --- | --- |
 | `"speed": {"actor": {"rust": true}}` | The whole pass in Rust, in full precision: PyTorch's answers up to rounding |
-| `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers, and the feed-forwards for moves, options, and team preview, in half precision. Close to the same answers. **A real run refuses it** until the user allows half precision there |
+| `"speed": {"actor": {"rust": true, "half": true}}` | The four transformer layers, and the feed-forwards for moves, options, and team preview, in half precision. Close to the same answers. The user's yes for real runs is tentative (below) |
 
 Build it with `python -m vespasian.rschooser.build`. It needs Rust and clang, and downloads nothing. Build it again after
 any change in `chooser/`: an old library is used as it is.
+
+**Half precision in a real run.** The user said a tentative yes on 31 December 2026, for choosing moves only; the final word comes
+after V3's full training. A real run uses it only when its settings file has `"half": true`. To turn it back, take that out: the
+pass is then in full precision, and nothing else changes. Learning stays in full precision in a real run.
 
 ## Where the time goes
 

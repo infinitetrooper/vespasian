@@ -541,10 +541,14 @@ def test_a_real_run_takes_the_speed_settings_only_from_the_settings_file(stamped
     assert run.trainer_options(rust)["actor_options"] == {"rust": True}
     with pytest.raises(run.Refused, match="processor"):
         run.check_settings(models.render({**s, "speed": {"actor": {"rust": True}}}, run_seed=5, k_updates=7))
-    s["speed"]["actor"]["half"] = True                      # half precision waits for the user's word, whatever the settings say
-    with pytest.raises(run.Refused, match="full precision"):
-        run.check_settings(models.render(s, run_seed=5, k_updates=7))
-    run.check_settings(models.render(s, run_seed=5, k_updates=7, dev=True))
+    with pytest.raises(run.Refused, match="half"):          # half precision for choosing: only when the settings ask for it
+        run.check_settings(with_(rust, actor={"rust": True, "half": True}))
+    s["speed"]["actor"]["half"] = True
+    half = models.render(s, run_seed=5, k_updates=7)
+    run.check_settings(half)
+    assert run.trainer_options(half)["actor_options"] == {"rust": True, "half": True}
+    with pytest.raises(run.Refused, match="amp"):           # and never for learning
+        run.check_settings(with_(half, amp=True))
     with pytest.raises(run.Refused, match="rust"):          # nobody asked for it
         run.check_settings(with_(cfg, actor={"rust": True}))
     with pytest.raises(runcfg.ConfigError, match="trainer.actor: "):
