@@ -208,6 +208,8 @@ impl Reader {
 
     fn mon_out(&mut self, id: MonId, s: usize, k: usize) -> Mon {
         const MARKS: [&str; 4] = ["", "y", "r", "g"];
+        // (a Future Sight can land when the one that used it is on the bench)
+        const PLACES: [[&str; 6]; 2] = [["p1a", "p1b", "p1c", "p1d", "p1e", "p1f"], ["p2a", "p2b", "p2c", "p2d", "p2e", "p2f"]];
         let own = self.sides[s].own;
         let set = self.sides[s].sheet[k].clone();
         let sheet_species = self.species(set.species).calc;
@@ -225,7 +227,7 @@ impl Reader {
         let mut vols = m.vols.0;
         vols.sort_by(|a, b| self.ids.text(a.id).cmp(self.ids.text(b.id)));
         let attacked_by = m.attacked_by.iter().map(|a| AttackedBy { side: word(["p1", "p2"][a.slot.0]), index: self.pool[a.source].k as i32,
-            r#move: self.code(a.mv), slot: self.text_code([["p1a", "p1b"], ["p2a", "p2b"]][a.slot.0][a.slot.1]), this_turn: a.this_turn, hit: a.hit,
+            r#move: self.code(a.mv), slot: self.text_code(PLACES[a.slot.0][a.slot.1]), this_turn: a.this_turn, hit: a.hit,
             damage: own.then_some(a.damage) }).collect();
         Mon { name: self.name_code(m.name), sheet_species: self.code(sheet_species), sheet_item: self.code(set.item),
             sheet_ability: self.code(set.ability), species_id: self.code(m.species), base_species_id: self.code(m.base_species), level: m.level,

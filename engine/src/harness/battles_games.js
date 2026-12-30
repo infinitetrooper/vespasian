@@ -1,7 +1,8 @@
 'use strict';
 // Whole games of today's path (Showdown, engine/src/game.js, the bot's reader, calc/ and encoder/), written down for the comparison with
-// V3's games in Rust (python -m vespasian.rsbattles.identity, which plays them again). The games are those of inputs_identity.js: the
-// same teams and the same players.
+// V3's games in Rust (python -m vespasian.rsbattles.identity, which plays them again). The games are those of inputs_identity.js, with the
+// same teams and the same players, and two kinds more: `trap`, whose Shadow Tag and Imprison make Showdown refuse choices, and now and
+// then `long`, without an attack, which mostly end at the turn cap. A quarter are evaluation games.
 //
 //   node engine/src/harness/battles_games.js --games N --seed S     one line of JSON per game on stdout:
 //     {spec:      vespasian/rsbattles/pool.py's game, without an id,
@@ -21,6 +22,9 @@ const {Seat, breathe} = require('./closed_play');
 const {kitOf, drawTeams, rarest, strongest, MODES, TEAMS, EVENTS, SCREEN} = require('./inputs_identity');
 
 const SIDES = ['p1', 'p2'];
+const KINDS = [...TEAMS, 'trap'];
+const LONG = 60; // one game in so many
+const HARMLESS = ['Recover', 'Helping Hand', 'Calm Mind', 'Iron Defense'];
 
 /** A player of today's: like worker.js's BelievedSeat, for open sheets too. */
 class Player extends Seat {
@@ -40,12 +44,22 @@ class Player extends Seat {
 	}
 }
 
+function teamsOf(kit, kind, rng) {
+	const teams = drawTeams(kit, ['trap', 'long'].includes(kind) ? 'pack' : kind, rng);
+	const change = (set, i) => {
+		if (kind === 'long') return {...set, moves: HARMLESS};
+		if (kind !== 'trap') return set;
+		return {...set, ability: i % 3 ? set.ability : 'Shadow Tag', moves: i % 2 ? [...set.moves.filter(m => m !== 'Imprison').slice(0, 3), 'Imprison'] : set.moves};
+	};
+	return Object.fromEntries(SIDES.map(s => [s, Teams.pack(teams[s].map(change))]));
+}
+
 function play(kit, {closed, kind}, rng) {
-	const teams = Object.fromEntries(Object.entries(drawTeams(kit, kind, rng)).map(([s, t]) => [s, Teams.pack(t)]));
-	const seed = rng.u32(), hidden = kit.encoder.hidesNames(seed, 'training');
+	const teams = teamsOf(kit, kind, rng), training = rng.int(4) > 0;
+	const seed = rng.u32(), hidden = kit.encoder.hidesNames(seed, training ? 'training' : 'evaluation');
 	const game = new Game({gameId: 'battle', seed, teams: gameShuffle(teams, seed)});
 	const players = Object.fromEntries(SIDES.map(s => [s, new Player(kit, game, s, {closed, hidden})]));
-	const greedy = {p1: rng.int(2) === 1, p2: rng.int(2) === 1};
+	const greedy = {p1: rng.int(2) === 1, p2: rng.int(2) === 1}; // (else at random)
 	const asks = [], trace = [], waits = {p1: null, p2: null};
 	const choose = (s, choice, rq, more) => {
 		const r = players[s].choose(choice);
@@ -76,7 +90,7 @@ function play(kit, {closed, kind}, rng) {
 	}
 	const {winner, draw, turns, reason} = game.result;
 	const {gameId, ...record} = game.record();
-	return {spec: {seed, teams: SIDES.map(s => teams[s]), closed, training: true, shuffle: true, record: true}, kind,
+	return {spec: {seed, teams: SIDES.map(s => teams[s]), closed, training, shuffle: true, record: true}, kind,
 		events: Object.keys(EVENTS).filter(e => game.battle.log.some(l => EVENTS[e].test(l))), asks,
 		end: {t: 'end', reason, result: {winner, draw, turns}, decisions: trace.length, trace, record}};
 }
@@ -84,7 +98,8 @@ function play(kit, {closed, kind}, rng) {
 async function main({games, seed}) {
 	const kit = kitOf(), rng = new Rng(seed);
 	for (let i = 0; i < games; i++) {
-		const game = play(kit, {closed: MODES[i % MODES.length] !== 'open', kind: TEAMS[Math.floor(i / MODES.length) % TEAMS.length]}, rng);
+		const game = play(kit, {closed: MODES[i % MODES.length] !== 'open', 
+			kind: i % LONG === LONG - 1 ? 'long' : KINDS[Math.floor(i / MODES.length) % KINDS.length]}, rng);
 		if (!process.stdout.write(`${JSON.stringify(game)}\n`)) await new Promise(done => process.stdout.once('drain', done));
 		await breathe();
 	}

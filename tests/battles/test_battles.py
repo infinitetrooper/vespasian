@@ -57,15 +57,16 @@ def play(pool: Pool, games: list[dict], keep=lambda rows: slice(None)) -> tuple[
 
 @built
 def test_the_same_games_as_showdown_with_todays_inputs():
-    r = identity.run(24, 5, jobs=2)
+    r = identity.run(120, 5, jobs=2)  # (each job's 60th game goes to the turn cap)
     assert r["same"], r["different"]
+    assert r["refused choices"] > 0 and r["reason turncap"] > 0 and r["evaluation games"] > 0
     assert r["decisions"] > 500 and r["open"] > 100 and r["closed"] > 100 and r["hidden"] > 0
 
 
 @built
 @pytest.mark.parametrize("control", sorted(identity.CONTROLS))
 def test_the_comparison_sees_a_fault_put_in_on_purpose(control):
-    assert not identity.run(4, 5, control=control)["same"]
+    assert not identity.run(6, 5, control=control)["same"]
 
 
 @built
@@ -135,6 +136,9 @@ def test_the_blocks_outlive_the_pool(teams):
     batch = p.step((), specs(teams, 3))
     block, rows = batch.block(2), batch.rows
     p.close()
+    for call in (p.step, p.__len__):
+        with pytest.raises(RuntimeError):
+            call()
     del batch, p
     arrays = wire.decode(bytes(block))
     assert arrays and rows["n"].tolist() == [90] * 6
@@ -172,3 +176,16 @@ def test_the_server_plays_a_schedulers_games(teams):
     assert totals["decisions"] == sum(e["decisions"] for e in s.ends) and totals["replies"] == len(asked)
     m = asked[0]
     assert m["t"] == "decide" and m["kind"] == "preview" and len(m["tk"]) == 12 and wire.decode(m["enc"])
+
+
+@built
+@pytest.mark.parametrize("more", [{"rules": "opn"}, {"purpose": "test"}, {"inputs": {"p1": "md-v1"}}, {"players": {"p1": "py", "p2": "random"}}])
+def test_the_server_refuses_a_game_it_cannot_play(teams, more):
+    class Scheduler:
+        def next_game(self, worker):
+            return {"g": 1, "seed": 1, "teams": {"p1": teams[1], "p2": teams[2]}, "players": {"p1": "py", "p2": "py"}, **more}
+
+    with Server(lambda msgs: [], Scheduler(), threads=1, games=1) as server:
+        server.go()
+        with pytest.raises(ValueError):
+            server.pump()

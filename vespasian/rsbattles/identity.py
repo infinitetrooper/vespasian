@@ -5,7 +5,8 @@
 engine/src/harness/battles_games.js plays games on today's path and writes down every decision; the pool plays the same games with the
 same answers, many at a time. Compared: every decision (whose, round, number, kind, how many choices, names hidden, token keys, input
 rows), every choice sent, forced ones and refusals too, the end, and the replay record. One JSON report; exit code 1 when anything
-differs. `different` holds the first of them.
+differs. `different` holds the first of them. `screens`: decisions today's encoder refuses, so their rows can't be compared
+(docs/inputs.md, Court Change).
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ CONTROLS = {
     "seed": lambda x: {**x, "spec": {**x["spec"], "seed": x["spec"]["seed"] ^ 1}},
     "shuffle": lambda x: {**x, "spec": {**x["spec"], "shuffle": False}},
     "sheets": lambda x: {**x, "spec": {**x["spec"], "closed": not x["spec"]["closed"]}},
-    "names": lambda x: {**x, "spec": {**x["spec"], "training": False}},
+    "names": lambda x: {**x, "spec": {**x["spec"], "training": not x["spec"]["training"]}},
     "teams": lambda x: {**x, "spec": {**x["spec"], "teams": x["spec"]["teams"][::-1]}},
 }
 
@@ -73,7 +74,7 @@ def compare(games: list[dict], pool: Pool, r: Counter, different: list) -> None:
             else:
                 r["rows the same"] += 1
             answers.append((g, q, old["a"]))
-        r["forced"] += batch.forced
+        r["forced choices"] += batch.forced
         for end in batch.ends:
             i = int(end["g"])
             r["games"] += 1
@@ -84,6 +85,7 @@ def compare(games: list[dict], pool: Pool, r: Counter, different: list) -> None:
             else:
                 r["ends the same"] += 1
                 r[f"reason {end['reason']}"] += 1
+                r["evaluation games"] += not games[i]["spec"]["training"]
                 r["refused choices"] += sum(t["outcome"] != "accepted" for t in end["trace"])
         if gone:  # (their games are left where they are)
             answers = [a for a in answers if a[0] not in gone]

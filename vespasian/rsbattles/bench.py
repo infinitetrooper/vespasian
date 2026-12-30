@@ -1,6 +1,6 @@
 """How fast V3's games are: decisions per second of the whole game side, the model left out (docs/battles.md).
 
-    python -m vespasian.rsbattles.bench [--threads 1] [--games 512] [--seconds 20] [--closed SHARE]
+    python -m vespasian.rsbattles.bench [--threads 1] [--games N] [--seconds 20] [--closed SHARE]
 
 Games between MD V2's training teams, answered at random (rather with a decision's first choices, which are attacks). Counted: the
 decisions the model would be asked, in the time after a warm-up in which every place has had a game.
@@ -18,7 +18,8 @@ from vespasian.rsbattles.pool import ANSWER, Pool
 from vespasian.rsenc.build import ROOT
 
 
-def run(threads: int, games: int, seconds: float, closed: float = 0.5, seed: int = 1) -> dict:
+def run(threads: int, games: int | None, seconds: float, closed: float = 0.5, seed: int = 1) -> dict:
+    games = games or 128 * threads
     pack = json.loads(gzip.decompress((ROOT / "data/packs/md-v2/pack.json.gz").read_bytes()))
     teams = [t["packed"] for t in pack["teams"] if t["split"] == "train"]
     rng = np.random.default_rng(seed)
@@ -58,7 +59,7 @@ def run(threads: int, games: int, seconds: float, closed: float = 0.5, seed: int
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(prog="python -m vespasian.rsbattles.bench", description=__doc__.split("\n\n")[0])
     ap.add_argument("--threads", type=int, default=1)
-    ap.add_argument("--games", type=int, default=512)
+    ap.add_argument("--games", type=int, help="in play at once (128 for each thread)")
     ap.add_argument("--seconds", type=float, default=20)
     ap.add_argument("--closed", type=float, default=0.5)
     print(json.dumps(run(**vars(ap.parse_args()))))

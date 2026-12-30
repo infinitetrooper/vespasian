@@ -1,12 +1,17 @@
 //! Many games at once, on several threads. What comes back does not depend on the number of threads: every game is played by one
 //! thread at a time, and the results are put together in the order the games were named.
+//!
+//! The threads live as long as the pool, and a game stays with one of them, which plays another's only when it has none of its own
+//! left. A game that moves around is slower: what one thread allocated another then frees, and the allocator makes them wait.
 
 use crate::game::{Ask, Game, Spec};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use vespasian_inputs::Shared;
 
 /// The model's answer to a decision: choice number `choice`.
@@ -38,8 +43,39 @@ pub struct Batch {
 
 pub struct Pool {
     shared: Arc<Shared>,
-    threads: usize,
-    games: HashMap<u64, Box<Game>>,
+    /// each game, and the thread it stays with
+    games: HashMap<u64, (Box<Game>, usize)>,
+    /// how many games were started
+    started: usize,
+    /// the threads besides the caller's own, which is number 0
+    helpers: Vec<Helper>,
+    finished: Receiver<()>,
+}
+
+struct Helper {
+    tasks: Sender<Arc<Step>>,
+    thread: JoinHandle<()>,
+}
+
+/// What the threads do together in one `step`.
+struct Step {
+    shared: Arc<Shared>,
+    work: Vec<Mutex<Work>>,
+    /// for each thread, its games' places in `work`, and how many of them were taken
+    lists: Vec<(Vec<usize>, AtomicUsize)>,
+}
+
+impl Step {
+    fn run(&self, thread: usize) {
+        for k in 0..self.lists.len() {
+            let (list, taken) = &self.lists[(thread + k) % self.lists.len()];
+            while let Some(i) = list.get(taken.fetch_add(1, Ordering::Relaxed)) {
+                let mut item = self.work[*i].lock().unwrap_or_else(PoisonError::into_inner);
+                let todo = std::mem::replace(&mut *item, Work::Done { game: None, end: None, forced: 0 });
+                *item = play(&self.shared, todo);
+            }
+        }
+    }
 }
 
 /// One game's part of a step.
@@ -51,7 +87,22 @@ enum Work {
 
 impl Pool {
     pub fn new(shared: Arc<Shared>, threads: usize) -> Pool {
-        Pool { shared, threads: threads.max(1), games: HashMap::new() }
+        let (done, finished) = channel();
+        let helper = |number| {
+            let (tasks, orders) = channel::<Arc<Step>>();
+            let done = done.clone();
+            let thread = std::thread::spawn(move || {
+                for step in orders {
+                    step.run(number);
+                    drop(step); // (the caller takes it apart once every thread is done)
+                    if done.send(()).is_err() {
+                        break;
+                    }
+                }
+            });
+            Helper { tasks, thread }
+        };
+        Pool { shared, games: HashMap::new(), started: 0, helpers: (1..threads).map(helper).collect(), finished }
     }
 
     /// How many games are being played.
@@ -67,18 +118,18 @@ impl Pool {
     /// be to any of the decisions that wait. One that fits none of them is the caller's mistake, and nothing is played.
     pub fn step(&mut self, answers: &[Answer], new: Vec<Spec>) -> Result<Batch, String> {
         let mut at: HashMap<u64, usize> = HashMap::with_capacity(answers.len());
-        let mut lists: Vec<(u64, Vec<Answer>)> = Vec::with_capacity(answers.len());
+        let mut answered: Vec<(u64, Vec<Answer>)> = Vec::with_capacity(answers.len());
         for a in answers {
-            let game = self.games.get(&a.game).ok_or_else(|| format!("an answer to game {}, which is not being played", a.game))?;
+            let (game, _) = self.games.get(&a.game).ok_or_else(|| format!("an answer to game {}, which is not being played", a.game))?;
             let i = *at.entry(a.game).or_insert_with(|| {
-                lists.push((a.game, Vec::with_capacity(2)));
-                lists.len() - 1
+                answered.push((a.game, Vec::with_capacity(2)));
+                answered.len() - 1
             });
-            if lists[i].1.iter().any(|b| b.q == a.q) {
+            if answered[i].1.iter().any(|b| b.q == a.q) {
                 return Err(format!("two answers to decision {} of game {}", a.q, a.game));
             }
             game.check(a.q, a.choice as usize).map_err(|e| format!("game {}: {e}", a.game))?;
-            lists[i].1.push(*a);
+            answered[i].1.push(*a);
         }
         let mut ids: Vec<u64> = new.iter().map(|s| s.id).collect();
         ids.sort_unstable();
@@ -86,29 +137,36 @@ impl Pool {
             return Err(format!("game {id} is being played already"));
         }
 
-        let mut work: Vec<Mutex<Work>> = Vec::with_capacity(lists.len() + new.len());
-        for (id, list) in lists {
-            work.extend(self.games.remove(&id).map(|game| Mutex::new(Work::On(game, list))));
+        let threads = self.helpers.len() + 1;
+        let mut lists = vec![Vec::new(); threads];
+        let mut work: Vec<Mutex<Work>> = Vec::with_capacity(answered.len() + new.len());
+        let mut homes = Vec::with_capacity(answered.len() + new.len());
+        for (id, list) in answered {
+            let Some((game, home)) = self.games.remove(&id) else { continue };
+            lists[home].push(work.len());
+            homes.push(home);
+            work.push(Mutex::new(Work::On(game, list)));
         }
-        work.extend(new.into_iter().map(|spec| Mutex::new(Work::New(spec))));
-        let next = AtomicUsize::new(0);
-        let shared = &self.shared;
-        let run = || {
-            while let Some(item) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let mut item = item.lock().unwrap_or_else(PoisonError::into_inner);
-                let todo = std::mem::replace(&mut *item, Work::Done { game: None, end: None, forced: 0 });
-                *item = play(shared, todo);
-            }
-        };
-        std::thread::scope(|s| {
-            for _ in 1..self.threads.min(work.len()) {
-                s.spawn(run);
-            }
-            run();
-        });
+        for spec in new {
+            let home = self.started % threads;
+            self.started += 1;
+            lists[home].push(work.len());
+            homes.push(home);
+            work.push(Mutex::new(Work::New(spec)));
+        }
+        let lists = lists.into_iter().map(|l| (l, AtomicUsize::new(0))).collect();
+        let step = Arc::new(Step { shared: Arc::clone(&self.shared), work, lists });
+        for helper in &self.helpers {
+            helper.tasks.send(Arc::clone(&step)).map_err(|_| "a thread of the pool is gone")?;
+        }
+        step.run(0);
+        for _ in &self.helpers {
+            self.finished.recv().map_err(|_| "a thread of the pool is gone")?;
+        }
+        let work = Arc::into_inner(step).ok_or("a thread of the pool is still playing")?.work;
 
         let mut batch = Batch::default();
-        for item in work {
+        for (item, home) in work.into_iter().zip(homes) {
             let Work::Done { game, end, forced } = item.into_inner().unwrap_or_else(PoisonError::into_inner) else { continue };
             batch.forced += u64::from(forced);
             batch.ends.extend(end);
@@ -116,10 +174,19 @@ impl Pool {
                 batch.blocks.append(&mut game.blocks);
                 let (id, hidden) = (game.id, game.hidden);
                 batch.rows.extend(game.asks.drain(..).map(|ask| Row { game: id, hidden, ask }));
-                self.games.insert(id, game);
+                self.games.insert(id, (game, home));
             }
         }
         Ok(batch)
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for Helper { tasks, thread } in self.helpers.drain(..) {
+            drop(tasks);
+            let _ = thread.join();
+        }
     }
 }
 

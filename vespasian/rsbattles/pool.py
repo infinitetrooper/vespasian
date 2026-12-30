@@ -122,6 +122,11 @@ class Pool:
             raise RuntimeError(f"the pool can't be opened: {why}")
         self._pool = pool
 
+    def _open(self) -> int:
+        if self._pool is None:
+            raise RuntimeError("the pool is closed")
+        return self._pool
+
     def step(self, answers=(), games=()) -> Batch:
         if not isinstance(answers, np.ndarray):
             answers = np.array([tuple(a) for a in answers], dtype=ANSWER)
@@ -129,13 +134,13 @@ class Pool:
             raise ValueError(f"answers of dtype {answers.dtype}")
         answers = np.ascontiguousarray(answers)
         new = json.dumps([{"training": True, "shuffle": True, "record": False, **g} for g in games]).encode()
-        batch = Batch(_Memory(self._lib, self._lib.vb_step(self._pool, answers.ctypes.data, len(answers), new, len(new))))
+        batch = Batch(_Memory(self._lib, self._lib.vb_step(self._open(), answers.ctypes.data, len(answers), new, len(new))))
         if error := bytes(batch._view("error")):
             raise ValueError(error.decode())
         return batch
 
     def __len__(self) -> int:
-        return self._lib.vb_games(self._pool)
+        return self._lib.vb_games(self._open())
 
     def close(self) -> None:
         if self._pool:
@@ -190,12 +195,17 @@ class Server:
     def _game(self, g: dict) -> dict:
         if set(g["players"].values()) != {"py"} or g.get("la"):
             raise ValueError(f"game {g['g']}: every player here is the model's, without look-ahead")
+        if g.get("inputs"):
+            raise ValueError(f"game {g['g']} names inputs: every player's are made with the pool's profile")
+        rules, purpose = g.get("rules", self.rules), g.get("purpose", self.purpose)
+        if rules not in ("open", "closed") or purpose not in ("training", "evaluation"):
+            raise ValueError(f"game {g['g']}: bad rules {rules!r} or purpose {purpose!r}")
         self.started += 1
         self.names[self.started] = g["g"]
         self.c["begins"] += 1
         self.scheduler.on_begin({"t": "begin", "w": 0, "g": g["g"]})
         return {"id": self.started, "seed": g["seed"] & 0xFFFFFFFF, "teams": [g["teams"][s] for s in SIDES],
-                "closed": g.get("rules", self.rules) == "closed", "training": g.get("purpose", self.purpose) == "training",
+                "closed": rules == "closed", "training": purpose == "training",
                 "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record"))}
 
     def pump(self, timeout: float = 0.0) -> None:

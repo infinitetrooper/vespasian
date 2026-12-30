@@ -51,14 +51,15 @@ const EVENTS = {
 	'trick room': /^\|-fieldstart\|move: Trick Room/, tailwind: /^\|-sidestart\|[^|]*\|move: Tailwind/, spikes: /^\|-sidestart\|[^|]*\|(move: )?(Toxic )?Spikes/,
 	'item gone': /^\|-enditem\|/, 'ability taken': /^\|-activate\|[^|]*\|ability: (Mummy|Lingering Aroma|Wandering Spirit)/,
 	trace: /\[from\] ability: Trace/, symbiosis: /ability: Symbiosis/, 'cud chew': /ability: Cud Chew/, revival: /^\|-heal\|p\d: [^|]*\|.*Revival Blessing/,
-	rampage: /\[from\] ?lockedmove/, 'stolen item': /^\|-item\|.*\[from\] (move: (Thief|Covet)|ability: (Magician|Pickpocket))/,
+	rampage: /\[from\] ?lockedmove/, 'future sight': /^\|-end\|[^|]*\|move: (Future Sight|Doom Desire)/, wish: /\[from\] move: (Healing )?Wish/, 'stolen item': /^\|-item\|.*\[from\] (move: (Thief|Covet)|ability: (Magician|Pickpocket))/,
 };
 
 const RARE = {
 	moves: new Set(['transform', 'skillswap', 'courtchange', 'batonpass', 'shedtail', 'allyswitch', 'revivalblessing', 'perishsong', 'thief',
 		'covet', 'trick', 'switcheroo', 'roost', 'soak', 'reflecttype', 'encore', 'disable', 'taunt', 'instruct', 'bugbite', 'pluck', 'fling',
 		'spikes', 'toxicspikes', 'tailwind', 'trickroom', 'magicroom', 'substitute', 'psychup', 'haze', 'outrage', 'round', 'feint', 'wideguard',
-		'reflect', 'lightscreen', 'auroraveil', 'sleeptalk', 'copycat', 'healblock', 'torment', 'yawn', 'leechseed', 'endeavor', 'roleplay']),
+		'reflect', 'lightscreen', 'auroraveil', 'sleeptalk', 'copycat', 'healblock', 'torment', 'yawn', 'leechseed', 'endeavor', 'roleplay', 'futuresight',
+		'doomdesire', 'wish', 'healingwish', 'destinybond', 'partingshot']),
 	abilities: new Set(['symbiosis', 'cudchew', 'trace', 'mummy', 'lingeringaroma', 'wanderingspirit', 'receiver', 'powerofalchemy', 'imposter',
 		'pickpocket', 'magician', 'stancechange', 'hungerswitch', 'dancer', 'klutz', 'illusion', 'shadowtag', 'arenatrap', 'protean', 'libero',
 		'costar', 'mimicry', 'colorchange', 'gluttony', 'hospitality', 'magicbounce', 'disguise', 'zerotohero', 'commander', 'forecast', 'moody']),
@@ -67,7 +68,7 @@ const RARE = {
 const SCREEN = /own_(reflect|lightscreen|auroraveil)_turns_left has no known\/unknown marker/;
 const ENTRIES = 24;
 // what shows least even then has more entries
-const MORE = {courtchange: 12, revivalblessing: 12, cudchew: 16, symbiosis: 16, transform: 4, mummy: 4, wanderingspirit: 4, roost: 4, perishsong: 2, tailwind: 3};
+const MORE = {courtchange: 12, revivalblessing: 12, cudchew: 16, symbiosis: 16, transform: 4, mummy: 4, wanderingspirit: 4, roost: 4, perishsong: 2, tailwind: 3, futuresight: 3};
 
 /** The legal list cut down to what is rare: each species' rare moves (with some others when they are few) and abilities. */
 function rareUniverse(u) {
