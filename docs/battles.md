@@ -50,7 +50,18 @@ calculator, the encoder), then the same games here. It compares every decision, 
 refusals, the result, and the replay record. Where today's encoder refuses to write rows ([inputs.md](inputs.md), Court Change), there are
 none to compare.
 
-@@RESULTS@@
+Results (30 December 2026, `--games 5000` with four seeds each time):
+
+| Run | Games | Decisions | Different |
+| --- | --- | --- | --- |
+| First, seeds 1 to 4 | 20,000 | 797,010 | the rows of 19 decisions, all in one game |
+| After the fix, seeds 11 to 14 | 20,000 | 795,255 | 0 |
+
+The one game was a fault of the engine, now fixed: Symbiosis handed Leftovers over at the end of a turn, and the engine left out the last heal
+of the old holder. That game is in `sim/check/played.tsv.xz`. In the second run, 1,611 choices were refused, 193 games ended at the turn cap,
+4,968 were evaluation games, and 427 decisions had no rows from today's encoder. In the first run, today's reader (`protocol_state.js`) crashed in
+3 games in which a Future Sight landed after two Pokémon had been shown under one name. The comparison plays another
+game instead.
 
 ## Speed
 
