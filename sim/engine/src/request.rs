@@ -108,6 +108,9 @@ pub struct ActiveRequest {
     pub maybe_locked: bool,
     /// `trapped`: it can't switch out.
     pub trapped: bool,
+    /// `trapped` comes from a refused switch, so its key is the last one.
+    /// Never set in a battle's own request.
+    pub refused: bool,
     /// `maybeTrapped`: the last active Pokémon may be trapped by a foe's
     /// ability it can't see.
     pub maybe_trapped: bool,
@@ -147,11 +150,21 @@ pub struct MoveRequest {
     pub target: MoveTarget,
     /// It can't be chosen now (Disable, Taunt, a Choice lock, no PP, ...).
     pub disabled: bool,
+    /// `disabledSource: ""`, which a refused choice of the move adds. Never
+    /// set in a battle's own request.
+    pub refused: bool,
 }
 
 impl Default for MoveRequest {
     fn default() -> MoveRequest {
-        MoveRequest { id: MoveId::default(), pp: 0, max_pp: 0, target: MoveTarget::Normal, disabled: false }
+        MoveRequest {
+            id: MoveId::default(),
+            pp: 0,
+            max_pp: 0,
+            target: MoveTarget::Normal,
+            disabled: false,
+            refused: false,
+        }
     }
 }
 
@@ -396,7 +409,7 @@ impl Battle {
                 self.fainted_move_disabled(mon, m.id) || m.pp == 0
             };
             let target = resolve::request_target(mon, m.id, m.target.unwrap_or(dex.move_(m.id).target));
-            moves.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled });
+            moves.push(MoveRequest { id: m.id, pp: m.pp, max_pp: m.max_pp, target, disabled, refused: false });
         }
         if moves.iter().all(|m| m.disabled) { MoveChoices::Struggle } else { MoveChoices::Moves(moves) }
     }

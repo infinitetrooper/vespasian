@@ -8,6 +8,7 @@
 //! the order of draws shows up too.
 
 pub mod fixture;
+pub mod played;
 
 use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Write as _};
