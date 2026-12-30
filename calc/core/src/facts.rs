@@ -445,16 +445,11 @@ fn legal_hp_bounds(target: &Mon, data: &FactData, extra: &[String]) -> Option<(i
         _ => return None,
     };
     let mark = hidden::mark_code(target.hp_mark);
-    let mut lo = i64::MAX;
-    let mut hi = i64::MIN;
-    for m in (sp.base_hp + 75)..=(sp.base_hp + 107) {
-        let b = hidden::band(m as i64, pct, mark);
-        if !b.is_empty() {
-            lo = lo.min(*b.start());
-            hi = hi.max(*b.end());
-        }
-    }
-    if lo == i64::MAX { None } else { Some((lo, hi)) }
+    // both ends of the band go up with the max HP
+    let mut bands = (sp.base_hp + 75..=sp.base_hp + 107).map(|m| hidden::band(m as i64, pct, mark)).filter(|b| !b.is_empty());
+    let first = bands.next()?;
+    let last = bands.next_back().unwrap_or_else(|| first.clone());
+    Some((*first.start(), *last.end()))
 }
 
 fn min_all(a: &[i64], b: &[i64]) -> f64 {
@@ -521,10 +516,19 @@ fn pair_speed(ctx: &Ctx, input: &Input, a: (usize, usize), t: (usize, usize), sc
         (Some(Ok((my, _))), Some(_)) => *my,
         _ => return Ok(Some(Faster::NotComputed(not_read()))),
     };
+    // the slowest and the fastest guess often answer for all of them
+    let guesses = row.guesses.as_ref()?;
+    if let Some((slowest, fastest)) = speed::ends_with(input, theirs.0, hm, guesses.speeds) {
+        if my > fastest || my < slowest {
+            row.whole.clone()?;
+            let first = (my > fastest) != (has_pseudo(input, ids::TRICKROOM) != (theirs == a));
+            return Ok(Some(if first { Faster::Odds(1.0, 0.0) } else { Faster::Odds(0.0, 1.0) }));
+        }
+    }
     let at = match sc.guessed_speeds.iter().position(|(slot, _)| *slot == theirs) {
         Some(at) => at,
         None => {
-            let reps = &row.guesses.as_ref()?.stats.reps;
+            let reps = &guesses.stats.reps;
             let speeds = speed::stats_with(input, theirs.0, hm, row.remaining.iter().map(|&b| reps[b][5] as i64));
             sc.guessed_speeds.push((theirs, speeds));
             sc.guessed_speeds.len() - 1
@@ -576,7 +580,7 @@ struct InputCache {
     speeds: Option<Vec<speed::SlotSpeed>>,
     /// per hidden Pokémon's slot, its Speed with each remaining bucket's representative
     guessed_speeds: Vec<((usize, usize), Result<Vec<i64>, String>)>,
-    guesser: Option<Guesser>,
+    guessers: Vec<Guesser>,
     /// speed_fact's answers: every move of a pair has the same one
     faster: Vec<(((usize, usize), (usize, usize)), Option<Faster>)>,
     /// `legal_hp_bounds` of the targets asked for
@@ -594,9 +598,16 @@ impl InputCache {
     }
 
     fn guesser(&mut self, input: &Input, h: Hidden) -> &mut Guesser {
-        let g = self.guesser.get_or_insert_with(|| Guesser::new(input, h));
-        g.aim(h);
-        g
+        let at = self.guessers.iter().position(|g| g.is_of(h)).unwrap_or_else(|| {
+            let g = match self.guessers.first() {
+                Some(other) => other.beside(input, h),
+                None => Guesser::new(input, h),
+            };
+            self.guessers.push(g);
+            self.guessers.len() - 1
+        });
+        self.guessers[at].hidden = h;
+        &mut self.guessers[at]
     }
 }
 

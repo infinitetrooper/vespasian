@@ -291,28 +291,18 @@ pub fn stats_species_id(id: Sym) -> Sym {
 /// The hidden Pokémon of a request (None when neither the attacker nor the target is hidden).
 pub fn find_hidden(input: &Input, req: &Request) -> Result<Option<Hidden>, String> {
     let viewer = if input.side.text(&[]) == "p2" { 1 } else { 0 };
-    let mut found = Vec::new();
-    for (role, (s, pos)) in [(Role::Attacker, req.attacker), (Role::Target, req.target)] {
-        if s == viewer {
-            continue;
-        }
-        let k = match sheet_index(input, s, pos) {
-            Some(k) => k,
-            None => continue,
-        };
-        if mon(input, s, k).stats.is_none() {
-            found.push(Hidden { side: s, index: k, role });
-        }
-    }
-    match found.len() {
-        0 => Ok(None),
-        1 => Ok(Some(found[0])),
-        _ => Err(CAUSE_BOTH_HIDDEN.to_string()),
+    let hidden = |role: Role, (s, pos): (usize, usize)| {
+        let index = sheet_index(input, s, pos).filter(|&k| s != viewer && mon(input, s, k).stats.is_none())?;
+        Some(Hidden { side: s, index, role })
+    };
+    match (hidden(Role::Attacker, req.attacker), hidden(Role::Target, req.target)) {
+        (Some(_), Some(_)) => Err(CAUSE_BOTH_HIDDEN.to_string()),
+        (a, t) => Ok(a.or(t)),
     }
 }
 
 fn stat_moves_on_sheets(input: &Input) -> bool {
-    let ids = [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")];
+    let ids = const { [opt_sym!("powersplit"), opt_sym!("guardsplit"), opt_sym!("speedswap")] };
     [&input.sides.p1, &input.sides.p2].iter().any(|sd| sd.mons.iter().any(|m| m.moves.iter().any(|x| ids.contains(&Some(*x)))))
 }
 
@@ -337,15 +327,13 @@ pub fn guess_blocker(input: &Input, h: &Hidden) -> Option<&'static str> {
 }
 
 /// An input whose hidden Pokémon takes one guessed spread at a time. `set` writes every field a guess can have, so one
-/// Guesser serves any number of requests on its input (`aim` for each).
+/// Guesser serves any number of requests on its input against the same hidden Pokémon.
 pub struct Guesser {
     pub input: Input,
     pub hidden: Hidden,
     species: Sym,
     /// why the hidden Pokémon's stats cannot be derived from a spread (`guess_blocker`)
     pub blocker: Option<&'static str>,
-    /// the hidden Pokémon's own fields that a guess writes over
-    own: (Option<Spread>, Option<Stats>, Option<i32>, Option<i32>),
     /// the five stats of every other Pokémon of the input that has them
     others: Vec<[i32; 5]>,
     /// `damage::rows_clear` of the input (no row is about a spread)
@@ -371,44 +359,36 @@ fn five_of(s: &Stats) -> [i32; 5] {
 
 impl Guesser {
     pub fn new(input: &Input, hidden: Hidden) -> Self {
-        let mut g = Guesser { input: input.clone(), hidden, species: Sym::EMPTY, blocker: None, own: (None, None, None, None),
-            others: Vec::new(), clear: damage::rows_clear(input), legal: None, at_lows: false };
-        g.look();
-        g
+        Self::with(input, hidden, damage::rows_clear(input))
     }
 
-    /// Works out what depends on which Pokémon is hidden, on the input as it was given.
-    fn look(&mut self) {
-        let h = self.hidden;
-        let m = mon(&self.input, h.side, h.index);
-        self.species = stats_species(m);
-        self.own = (m.spread.clone(), m.stats.clone(), m.hp, m.maxhp);
-        self.blocker = guess_blocker(&self.input, &h);
-        self.others.clear();
+    /// One for another hidden Pokémon of the same `input`.
+    pub fn beside(&self, input: &Input, hidden: Hidden) -> Self {
+        Self::with(input, hidden, self.clear)
+    }
+
+    fn with(input: &Input, h: Hidden, clear: bool) -> Self {
+        let species = stats_species(mon(input, h.side, h.index));
+        let mut others = Vec::with_capacity(12);
         for s in 0..2 {
-            for (k, m) in battle::side(&self.input, s).mons.iter().enumerate() {
+            for (k, m) in battle::side(input, s).mons.iter().enumerate() {
                 if let (false, Some(st)) = ((s, k) == (h.side, h.index), &m.stats) {
-                    self.others.push(five_of(st));
+                    others.push(five_of(st));
                 }
             }
         }
-        self.legal = dex::species_data(self.species).map(|d| std::array::from_fn(|i| legal_extremes(d.base[i], i)));
-        self.at_lows = false;
+        let legal = dex::species_data(species).map(|d| std::array::from_fn(|i| legal_extremes(d.base[i], i)));
+        Guesser { input: input.clone(), hidden: h, species, blocker: guess_blocker(input, &h), others, clear, legal, at_lows: false }
+    }
+
+    /// Whether its hidden Pokémon is this one (whatever its role).
+    pub fn is_of(&self, h: Hidden) -> bool {
+        (self.hidden.side, self.hidden.index) == (h.side, h.index)
     }
 
     /// Whether another Pokémon's five stats could be a corner of the legal ones (`mistaken` of some corner).
     fn mistaken_corner(&self, legal: &[(i32, i32); 6]) -> bool {
         self.others.iter().any(|five| five.iter().zip(&legal[1..]).all(|(&v, &(lo, hi))| v == lo || v == hi))
-    }
-
-    /// The next request's hidden Pokémon. Another one than before finds the input as it was given.
-    pub fn aim(&mut self, h: Hidden) {
-        let before = std::mem::replace(&mut self.hidden, h);
-        if (h.side, h.index) != (before.side, before.index) {
-            let m = mon_mut(&mut self.input, before.side, before.index);
-            (m.spread, m.stats, m.hp, m.maxhp) = std::mem::take(&mut self.own);
-            self.look();
-        }
     }
 
     /// The stats of a spread on this Pokémon (hp atk def spa spd spe), or None for an unknown nature.
@@ -927,6 +907,8 @@ pub struct Guesses<'a> {
     /// the row's `row_stats` for its species
     pub stats: Arc<RowStats>,
     which: Rc<[usize]>,
+    /// the least and the most Speed of any of them
+    pub speeds: (i64, i64),
     /// `hps` of the shown HPs asked for so far
     hps: RefCell<Vec<((i64, u8), Option<(i64, i64)>)>>,
 }
@@ -935,7 +917,10 @@ impl<'a> Guesses<'a> {
     pub fn new(row: &'a str, stats: Arc<RowStats>, which: Rc<[usize]>) -> Result<Self, String> {
         match which.iter().find(|&&b| b >= stats.reps.len()) {
             Some(b) => Err(format!("row {row} has no bucket {b}")),
-            None => Ok(Guesses { row, stats, which, hps: RefCell::default() }),
+            None => {
+                let speeds = which.iter().map(|&b| stats.reps[b][5] as i64).fold((i64::MAX, 0), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                Ok(Guesses { row, stats, which, speeds, hps: RefCell::default() })
+            }
         }
     }
 
