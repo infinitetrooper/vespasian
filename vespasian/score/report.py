@@ -285,9 +285,10 @@ def run(trial, folder, out, *, pairs: int, part_pairs: int, between: int, bot_pa
     return json.loads((out / "scores.json").read_text())
 
 
-SHOWN = (("rating", "Rating", 1, 0), ("itself_guess_turn", "Itself: guess, turn %", 100, 1), ("itself_guess_mon", "Itself: guess, each Pokémon %", 100, 1),
-         ("itself_guess_excess", "Itself: guess, loss above a perfect reader", 1, 3),
-         ("guess_turn", "Guess, turn %", 100, 1), ("guess_mon", "Guess, each Pokémon %", 100, 1), ("guess_excess", "Guess, loss above a perfect reader", 1, 3),
+SHOWN = (("guess_excess", "Panel: guess, loss above a perfect reader (the mark, lower is better)", 1, 3), ("rating", "Rating", 1, 0),
+         ("guess_turn", "Panel: guess, turn %", 100, 1), ("guess_mon", "Panel: guess, each Pokémon %", 100, 1),
+         ("itself_guess_excess", "Itself: guess, loss above a perfect reader", 1, 3), ("itself_guess_turn", "Itself: guess, turn %", 100, 1),
+         ("itself_guess_mon", "Itself: guess, each Pokémon %", 100, 1),
          ("fixed_guess_turn", "Fixed: guess, turn %", 100, 1), ("fixed_guess_mon", "Fixed: guess, each Pokémon %", 100, 1), ("fixed_guess_loss", "Fixed: guess loss", 1, 3),
          ("fixed_judge", "Fixed: judge's miss", 1, 4), ("judge_error", "Judge error without luck", 1, 4), ("judge_less_reference", "Judge's miss less the reference's", 1, 4),
          ("said_less_won", "Said less won, points", 100, 1), ("right_when_sure", "Right when 95% sure, %", 100, 1), ("maxdamage", "Wins against max-damage %", 100, 0))
@@ -337,9 +338,11 @@ def switches_table(found: dict) -> str:
     names = list(next(iter(found.values())))
     scale = {n: (by, d) for n, _, by, d in SHOWN} | {n: (1, 1) for n in found if n.startswith("rating") or n == "between"}
     rows = ["On less off, with the 95% range each way (luck in the games and in training)", "", "| | " + " | ".join(names) + " |", "|" + " --- |" * (len(names) + 1)]
-    for n, of in found.items():
+    order = {n: i for i, (n, *_) in enumerate(SHOWN)}
+    title = {n: t for n, t, *_ in SHOWN}
+    for n, of in sorted(found.items(), key=lambda kv: order.get(kv[0], len(order))):
         by, d = scale.get(n, (100, 1) if "guess" in n and "loss" not in n and "excess" not in n else (1, 4))
-        rows.append(f"| {n} | " + " | ".join(f"{by * v:+.{d}f} ({by * e:.{d}f})" for v, e in of.values()) + " |")
+        rows.append(f"| {title.get(n, n)} | " + " | ".join(f"{by * v:+.{d}f} ({by * e:.{d}f})" for v, e in of.values()) + " |")
     return "\n".join(rows)
 
 

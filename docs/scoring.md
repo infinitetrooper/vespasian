@@ -48,8 +48,11 @@ This is asked of three kinds of opponent, because the answer differs a lot:
 | I10's games, a fixed set | 21.2% | 37.2% | Mostly how much it plays like I10 |
 
 (Share of whole turns guessed right.) V2 reads itself and its neighbours, and others much less. So a switch that moves the fixed sets only may have
-changed the style and not the skill. The share right also depends on how random the player being read is, so judge a switch by the *loss above a
+changed the style and not the skill. The share right also depends on how random the player being read is, so compare the *loss above a
 perfect reader*, against itself (I3 0.703, I11 0.620; lower is better) and against the panel (1.672 and 1.485).
+
+**The mark that counts for a trial** is that loss against the panel, players from outside the run. `switches` and the table lead with it. The
+same figure against itself stands beside it and decides nothing, because self-play flatters it.
 
 **Judge.** The squared miss of the win estimate (0 is perfect, 0.25 a coin flip):
 - `Judge's miss less the reference's`: I10 judges the very same positions of the model's own games. Below 0 is better than I10;
