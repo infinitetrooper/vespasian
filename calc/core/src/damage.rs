@@ -23,10 +23,11 @@
 use crate::arith::{clamp_int_range, floor, modifier_f, modify_by, modify_f, randomizer, trunc, trunc_f, Chain};
 use crate::battle::{self, has_hp, has_type, types_of};
 use crate::dex::{self, MoveData, PHYSICAL, STATUS};
+use crate::events::{Factor, Key, Steady};
 use crate::handlers::abilities::{self, BoostId, StatUser};
 use crate::handlers::items::{self, Focus};
-use crate::handlers::{self, conditions, moves, Ev};
-use crate::input::{opt_sym, ty, type_idx, Input, InputError, Mon, Sym};
+use crate::handlers::{self, conditions, moves, Ev, H};
+use crate::input::{opt_sym, ty, type_idx, Input, InputError, Mon, Stats, Sym};
 use crate::planted::on as plant;
 use crate::rows::{self, RowKind};
 use crate::{Accuracy, DamageOut, Kind, Request, Rolls};
@@ -129,12 +130,25 @@ impl Rows {
 /// 'not computed' cause. Looks at the move, then every Pokémon on the field (attacker, target, then the others):
 /// ability, item, status, volatiles and species condition; then the field (weather, terrain, pseudo-weathers) and
 /// both sides' conditions.
-fn blocking_row(input: &Input, req: &Request) -> Option<String> {
+fn blocking_row(input: &Input, req: &Request, clear: bool) -> Option<String> {
     let speed_matters = rows::move_reads_speed(req.move_id);
     let rows = Rows { speed_matters };
     if let Some(c) = rows.blocking(RowKind::Move, req.move_id) {
         return Some(c);
     }
+    if clear {
+        return None;
+    }
+    present_row(input, req, &rows)
+}
+
+/// Whether no row on this input blocks a computation, whatever the move and even if speed matters.
+pub fn rows_clear(input: &Input) -> bool {
+    present_row(input, &Request { attacker: (0, 0), target: (0, 0), move_id: Sym::EMPTY, hit: 1 }, &Rows { speed_matters: true }).is_none()
+}
+
+/// `blocking_row` but for the move.
+fn present_row(input: &Input, req: &Request, rows: &Rows) -> Option<String> {
     let first = [Some(req.attacker), if req.target == req.attacker { None } else { Some(req.target) }];
     let others = battle::slots(input).filter(|x| *x != req.attacker && *x != req.target);
     for (s, pos) in first.into_iter().flatten().chain(others) {
@@ -256,18 +270,43 @@ pub fn immune_to_move(ctx: &Ctx) -> bool {
     immune(ctx)
 }
 
-/// `Pokemon.calculateStat(stat, boost, 1)`: Wonder Room swaps the stored Def and Sp. Def first; the ModifyBoost
-/// event (Unaware, U7) is run by the caller on the boost it passes.
-fn calculate_stat(ctx: &Ctx, stats: &crate::input::Stats, stat: StatId, boost: i32) -> i64 {
-    let swap = conditions::wonder_room_swap(ctx.input);
-    // (U11) the stat actually read, for the hidden-spread guesses (track.rs)
-    crate::track::note(stats, match (stat, swap) { (StatId::Def, true) => StatId::Spd, (StatId::Spd, true) => StatId::Def, (s, _) => s });
-    let stored = match stat {
+/// The attack or defence number of one hit: `Pokemon.calculateStat(stat, boost, 1)`, of the attacker or of the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatNumber {
+    /// whose stat: the target's (the defence, and Foul Play's attack), else the attacker's
+    pub of_target: bool,
+    /// the stored stat read: Wonder Room swaps the stored Def and Sp. Def before anything else
+    pub stored: StatId,
+    /// after the critical hit's rule and the ModifyBoost event (Unaware, U7)
+    boost: i32,
+    /// what `calculate_stat` gave for this hit
+    value: i64,
+}
+
+impl StatNumber {
+    fn new(ctx: &Ctx, stats: &Stats, of_target: bool, stat: StatId, boost: i32) -> Self {
+        let stored = match stat {
+            StatId::Def if conditions::wonder_room_swap(ctx.input) => StatId::Spd,
+            StatId::Spd if conditions::wonder_room_swap(ctx.input) => StatId::Def,
+            s => s,
+        };
+        crate::track::note(stats, stored); // (U11) for the hidden-spread guesses (track.rs)
+        StatNumber { of_target, stored, boost, value: calculate_stat(stats, stored, boost) }
+    }
+
+    /// The number when the target (or the attacker) has these stats instead.
+    fn with(&self, of_target: bool, stats: &Stats) -> i64 {
+        if self.of_target == of_target { calculate_stat(stats, self.stored, self.boost) } else { self.value }
+    }
+}
+
+fn calculate_stat(stats: &Stats, stored: StatId, boost: i32) -> i64 {
+    let stored = match stored {
         StatId::Atk => stats.atk,
+        StatId::Def => stats.def,
         StatId::Spa => stats.spa,
+        StatId::Spd => stats.spd,
         StatId::Spe => stats.spe,
-        StatId::Def => if swap { stats.spd } else { stats.def },
-        StatId::Spd => if swap { stats.def } else { stats.spd },
     } as i64;
     const TABLE: [f64; 7] = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
     let mut b = boost.clamp(-6, 6);
@@ -407,13 +446,14 @@ fn accuracy(ctx: &Ctx) -> Result<Accuracy, String> {
     moves::accuracy_event(ctx, acc)
 }
 
-/// The WeatherModifyDamage priority event: Mega Sol (priority 1, the attacker's ability) stops it with Sunny Day's
-/// handler; otherwise the weather's own (U7).
-fn weather_step(ctx: &Ctx, damage: i64) -> i64 {
-    match abilities::mega_sol_weather(ctx, damage) {
-        Some(d) if !plant(321) => d,
-        _ => conditions::weather_modify_damage(ctx, damage),
-    }
+/// The WeatherModifyDamage priority event's modifier: Mega Sol (priority 1, the attacker's ability) stops it with
+/// Sunny Day's handler; otherwise the weather's own (U7).
+fn weather_modifier(ctx: &Ctx) -> Option<i64> {
+    let chain = match abilities::mega_sol_weather(ctx) {
+        Some(c) if !plant(321) => Some(c),
+        _ => conditions::weather_modify_damage(ctx),
+    };
+    chain.map(|c| c.modifier_4096())
 }
 
 /// `runEvent('CriticalHit', target, null, move)` once the critical hit is forced: false stops it (U7).
@@ -431,197 +471,263 @@ fn boost_id(stat: StatId) -> BoostId {
     }
 }
 
-/// What one crit state computes once, before the roll: the base damage after spread reduction, weather and the
-/// critical hit (modifyDamage up to the randomizer).
-fn before_roll(ctx: &Ctx, a_stats: &crate::input::Stats, t_stats: &crate::input::Stats, spread: bool, base_power: i64) -> Result<i64, String> {
-    let attacker = ctx.attacker;
-    let target = ctx.target;
-    let crit = ctx.crit;
-    // getDamage: base power (after the base-power callback, U8), then the BasePower event (after the critical hit
-    // is decided)
-    let base_power = clamp_int_range(base_power, Some(1), None);
-    let base_power = handlers::run(ctx, Ev::BasePower, base_power)?;
-    if base_power == 0 {
-        return Err("BASE_POWER_ZERO".to_string());
-    }
-    let base_power = clamp_int_range(base_power, Some(1), None) as f64;
-    let level = attacker.level as f64;
-    let physical = ctx.mv.category == PHYSICAL;
-    // the stat overrides (U8): Foul Play's offensive Pokémon (the target), Body Press's offensive stat (Defense),
-    // Psyshock's defensive stat (Defense); ignoreDefensive (Darkest Lariat, Sacred Sword)
-    let (off_mon, off_stats) = if ctx.mv.extra.map_or(false, |e| e.offensive_pokemon_target) && !plant(807) {
-        (target, t_stats)
-    } else {
-        (attacker, a_stats)
-    };
-    let atk_stat = ctx.mv.override_offensive_stat.unwrap_or(if physical { StatId::Atk } else { StatId::Spa });
-    let def_stat = moves::defensive_stat(ctx).unwrap_or(if physical { StatId::Def } else { StatId::Spd });
-    let mut atk_boost = moves::boost_of(off_mon, atk_stat);
-    let mut def_boost = moves::boost_of(target, def_stat);
-    // a critical hit ignores the attacker's negative and the target's positive stages
-    if crit && atk_boost < 0 && !plant(4) {
-        atk_boost = 0;
-    }
-    if crit && def_boost > 0 && !plant(5) {
-        def_boost = 0;
-    }
-    if ctx.mv.extra.map_or(false, |e| e.ignore_defensive) && !plant(809) {
-        def_boost = 0;
-    }
-    // calculateStat's ModifyBoost event, on the boost of the stat used, for the attacker's stat (statUser: the move's
-    // user, also for Foul Play) and the target's (statUser: the target) (Unaware, U7; the stat overrides, U8)
-    atk_boost = abilities::modify_boost(ctx, StatUser::Attacker, boost_id(atk_stat), atk_boost);
-    def_boost = abilities::modify_boost(ctx, StatUser::Target, boost_id(def_stat), def_boost);
-    let attack = calculate_stat(ctx, off_stats, atk_stat, atk_boost);
-    let defense = calculate_stat(ctx, t_stats, def_stat, def_boost);
-    // Modify<Stat> events: the attack by the category's stat, the defense by the defense stat used
-    // `attackStat = (category === 'Physical' ? 'atk' : 'spa')` with category = battle.getCategory(move) (the
-    // ActiveMove's category), whatever stat the override used
-    let attack = handlers::run(ctx, if physical { Ev::ModifyAtk } else { Ev::ModifySpA }, attack)? as f64;
-    let defense = handlers::run(ctx, if def_stat == StatId::Def { Ev::ModifyDef } else { Ev::ModifySpD }, defense)? as f64;
-    let level_factor = tr(2.0 * level / 5.0 + 2.0);
-    let product = tr(level_factor * base_power * attack);
-    let over_def = if plant(21) { (product / defense).ceil() } else { tr(product / defense) };
-    let base_damage = if plant(14) { (over_def / 50.0).ceil() } else { tr(over_def / 50.0) };
-
-    // modifyDamage up to the roll
-    let mut d = if plant(13) { base_damage } else { base_damage + 2.0 };
-    if spread && !plant(6) && !plant(7) {
-        d = if plant(24) { modify_f(d as i64, 0.5, 1.0) as f64 } else { modify_f(d as i64, 0.75, 1.0) as f64 };
-    } else if !spread && ctx.mv.abil.parental_bond && ctx.hit > 1 {
-        // Parental Bond's second hit (move.multihitType 'parentalbond', move.hit > 1; U7)
-        d = modify_f(d as i64, 0.25, 1.0) as f64;
-    }
-    if !plant(28) {
-        d = weather_step(ctx, d as i64) as f64;
-    }
-    let crit_mult = if plant(3) { 2.0 } else { 1.5 };
-    if crit && !plant(2) && !plant(23) {
-        d = tr(d * crit_mult);
-    }
-    Ok(d as i64)
+/// One numeric event of a hit, for any number of values (one per critical-hit state, or one per roll).
+enum Event {
+    /// every handler does the same to every value
+    Steady(Steady),
+    /// the handlers run on each value, in every order they can run in
+    Ordered(Vec<(Key, H)>, Vec<Vec<usize>>),
 }
 
-/// (U12, check 3.7) What modifyDamage after the roll works out from the battle alone, the same for all 16 rolls of
-/// one crit state: the same-type bonus (with the ModifySTAB event), the ModifyDamage event's handlers and the
-/// orders they can run in. Every part is a function of `ctx` only (no roll, no damage value), so working it out
-/// once gives each roll exactly what working it out again would; the rolls then run the handlers on their own
-/// values (`after_randomizer`). An error here is the error the first roll would give (nothing before the ModifyDamage
-/// event can fail).
-pub struct RollPlan {
+impl Event {
+    fn new(ctx: &Ctx, ev: Ev) -> Result<Self, String> {
+        let handlers = handlers::listeners(ctx, ev)?;
+        let steady = handlers.iter().all(|(_, h)| h.steady());
+        let run = |h: &H, v, c: &mut Chain| handlers::apply(ctx, ev, h, v, c);
+        if steady && handlers.len() <= 1 {
+            // the only order there is (nearly every event): no lists to build
+            if let Some(s) = Steady::new(&handlers, &[&[0][..handlers.len()]], run) {
+                return Ok(Event::Steady(s));
+            }
+        }
+        let orders = if handlers.is_empty() { Vec::new() } else { crate::events::handler_orders(&handlers)? };
+        let steady = if steady { Steady::new(&handlers, &orders, run) } else { None };
+        Ok(match steady {
+            Some(s) => Event::Steady(s),
+            None => Event::Ordered(handlers, orders),
+        })
+    }
+
+    fn apply(&self, ctx: &Ctx, ev: Ev, value: i64) -> Result<i64, String> {
+        match self {
+            Event::Steady(s) => s.apply(value),
+            Event::Ordered(handlers, orders) => {
+                crate::events::run_ordered(handlers, orders, value, |h, v, c| handlers::apply(ctx, ev, h, v, c))
+            }
+        }
+    }
+
+    fn factor(&self) -> Option<Factor> {
+        match self {
+            Event::Steady(s) => s.only(),
+            Event::Ordered(..) => None,
+        }
+    }
+}
+
+/// The steps of getDamage and modifyDamage for one critical-hit state that read neither the attack and defence numbers
+/// nor the roll: everything but the two stats, their events and the ModifyDamage event. The full computation
+/// (`values`) and its repeats with other stats (`Formula`) both run them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Steps {
+    /// the level's factor times the base power (after the BasePower event)
+    power: f64,
+    crit: bool,
+    /// the modifier of the spread reduction, or of Parental Bond's second hit
+    reduction: Option<i64>,
+    spread_hit: bool,
+    weather: Option<i64>,
     /// the same-type bonus as `modify_by` takes it (None: the move's type is '???')
     stab: Option<i64>,
-    modify_damage: Vec<(crate::events::Key, handlers::H)>,
-    orders: Vec<Vec<usize>>,
-    /// the ModifyDamage event as modifiers, when every handler only chains them (every one ported so far does)
-    chained: Option<crate::events::Chained>,
+    type_mod: i64,
     burn: bool,
     bypass_protect: bool,
+    helping_hand: bool,
 }
 
-fn roll_plan(ctx: &Ctx) -> Result<RollPlan, String> {
-    let attacker = ctx.attacker;
-    let stab = if ctx.mv.type_idx >= 0 {
-        let ty = dex::type_sym(ctx.mv.type_idx as usize);
-        let stab = types_of(attacker, true, plant(22)).any(|t| t == ty);
-        let s = if plant(9) {
-            1.0
-        } else if stab {
-            if plant(8) { 2.0 } else { 1.5 }
+impl Steps {
+    /// `power`: the base power after the BasePower event.
+    fn new(ctx: &Ctx, power: i64, spread_hit: bool) -> Self {
+        let level_factor = tr(2.0 * ctx.attacker.level as f64 / 5.0 + 2.0);
+        let reduction = if spread_hit && !plant(6) && !plant(7) {
+            Some(modifier_f(if plant(24) { 0.5 } else { 0.75 }, 1.0))
+        } else if !spread_hit && ctx.mv.abil.parental_bond && ctx.hit > 1 {
+            // Parental Bond's second hit (move.multihitType 'parentalbond', move.hit > 1; U7)
+            Some(modifier_f(0.25, 1.0))
         } else {
-            1.0
+            None
         };
-        // the ModifySTAB event (Adaptability, U7)
-        Some(modifier_f(abilities::modify_stab(ctx, s), 1.0))
-    } else {
-        None
-    };
-    let modify_damage = handlers::listeners(ctx, Ev::ModifyDamage)?;
-    let orders = if modify_damage.is_empty() { Vec::new() } else { crate::events::handler_orders(&modify_damage)? };
-    let chained = if modify_damage.iter().all(|(_, h)| h.only_chains()) {
-        Some(crate::events::Chained::new(&modify_damage, &orders, |h, c| {
-            handlers::apply(ctx, Ev::ModifyDamage, h, 0, c);
-        }))
-    } else {
-        None
-    };
-    Ok(RollPlan { stab, modify_damage, orders, chained, burn: conditions::burn(ctx), bypass_protect: conditions::bypass_protect(ctx) })
-}
-
-/// modifyDamage's randomizer for each roll (0-15), then the rest of it, for one crit state. Nothing after the
-/// randomizer reads the roll itself (`after_randomizer` does not get it), so rolls next to each other that the
-/// randomizer gives the same value (a small hit) share one result.
-fn all_rolls(ctx: &Ctx, plan: &RollPlan, before: i64, spread: bool, type_mod: i64) -> Result<Rolls, String> {
-    let mut out = [0; 16];
-    let mut last = None;
-    for roll in 0..16u8 {
-        let r = randomized(plan, before, roll);
-        let v = match last {
-            Some((l, v)) if l == r => v,
-            _ => after_randomizer(ctx, plan, r, spread, type_mod)?,
+        let stab = if ctx.mv.type_idx >= 0 {
+            let ty = dex::type_sym(ctx.mv.type_idx as usize);
+            let same = types_of(ctx.attacker, true, plant(22)).any(|t| t == ty) && !plant(9);
+            let s = if !same { 1.0 } else if plant(8) { 2.0 } else { 1.5 };
+            // the ModifySTAB event (Adaptability, U7)
+            Some(modifier_f(abilities::modify_stab(ctx, s), 1.0))
+        } else {
+            None
         };
-        last = Some((r, v));
-        out[roll as usize] = v;
-    }
-    Ok(Rolls::of(out))
-}
-
-/// The value after the randomizer.
-fn randomized(plan: &RollPlan, before: i64, roll: u8) -> i64 {
-    let mut d = before;
-    if plant(10) {
-        if let Some(s) = plan.stab {
-            d = modify_by(d, s);
+        Steps {
+            power: level_factor * power as f64,
+            crit: ctx.crit,
+            reduction,
+            spread_hit,
+            weather: weather_modifier(ctx),
+            stab,
+            type_mod: ctx.type_mod,
+            burn: conditions::burn(ctx),
+            bypass_protect: conditions::bypass_protect(ctx),
+            helping_hand: battle::has_volatile(ctx.attacker, crate::input::ids::HELPINGHAND),
         }
     }
-    randomizer(d, if plant(1) && roll < 15 { roll + 1 } else { roll })
+
+    fn weather(&self, d: i64) -> i64 {
+        self.weather.map_or(d, |m| modify_by(d, m))
+    }
+
+    /// The value before the randomizer: getDamage's base damage, then modifyDamage's spread reduction, weather and
+    /// critical hit. `attack` and `defense` are the numbers after their events.
+    fn before_roll(&self, attack: i64, defense: i64) -> i64 {
+        let product = tr(self.power * attack as f64);
+        let defense = defense as f64;
+        let over_def = if plant(21) { (product / defense).ceil() } else { tr(product / defense) };
+        let base_damage = if plant(14) { (over_def / 50.0).ceil() } else { tr(over_def / 50.0) };
+        let mut d = if plant(13) { base_damage } else { base_damage + 2.0 } as i64;
+        if let Some(m) = self.reduction {
+            d = modify_by(d, m);
+        }
+        if !plant(28) {
+            d = self.weather(d);
+        }
+        if self.crit && !plant(2) && !plant(23) {
+            d = trunc_f(d as f64 * self.crit_multiplier(), 0);
+        }
+        d
+    }
+
+    fn crit_multiplier(&self) -> f64 {
+        if plant(3) { 2.0 } else { 1.5 }
+    }
+
+    /// The value after the randomizer.
+    fn randomized(&self, before: i64, roll: u8) -> i64 {
+        let d = match self.stab {
+            Some(s) if plant(10) => modify_by(before, s),
+            _ => before,
+        };
+        randomizer(d, if plant(1) && roll < 15 { roll + 1 } else { roll })
+    }
+
+    /// From the randomizer to the ModifyDamage event.
+    fn to_event(&self, randomized: i64) -> i64 {
+        let mut d = randomized;
+        if self.crit && plant(23) {
+            d = trunc_f(d as f64 * self.crit_multiplier(), 0);
+        }
+        if self.spread_hit && plant(7) {
+            d = modify_f(d, 0.75, 1.0);
+        }
+        if plant(28) {
+            d = self.weather(d);
+        }
+        // each step doubles the value, or halves it and truncates
+        let apply_type = |d: i64| if self.type_mod >= 0 { d << self.type_mod } else { trunc(d, 0) >> -self.type_mod };
+        if plant(12) {
+            d = apply_type(d);
+        }
+        if !plant(10) {
+            if let Some(s) = self.stab {
+                d = modify_by(d, s);
+            }
+        }
+        if !plant(12) {
+            d = apply_type(d);
+        }
+        if self.burn {
+            d = modify_f(d, 0.5, 1.0);
+        }
+        if plant(38) && self.helping_hand {
+            d = modify_f(d, 1.5, 1.0);
+        }
+        d
+    }
+
+    /// From the ModifyDamage event to the end: the Champions bypassProtect reduction (conditions::bypass_protect), at
+    /// least 1, 16 bits.
+    fn from_event(&self, mut d: i64) -> i64 {
+        if self.bypass_protect {
+            d = modify_f(d, 0.25, 1.0);
+        }
+        if d == 0 && !plant(20) {
+            return 1;
+        }
+        trunc(d, 16)
+    }
+
+    /// Each roll's value. Nothing after the randomizer reads the roll itself, so rolls next to each other that the
+    /// randomizer gives the same value (a small hit) share one result.
+    fn all_rolls(&self, before: i64, event: impl Fn(i64) -> Result<i64, String>) -> Result<Rolls, String> {
+        let mut out = [0; 16];
+        let mut last = None;
+        for roll in 0..16u8 {
+            let r = self.randomized(before, roll);
+            let v = match last {
+                Some((l, v)) if l == r => v,
+                _ => self.from_event(event(self.to_event(r))?),
+            };
+            last = Some((r, v));
+            out[roll as usize] = v;
+        }
+        Ok(Rolls::of(out))
+    }
 }
 
-/// modifyDamage after the randomizer.
-fn after_randomizer(ctx: &Ctx, plan: &RollPlan, randomized: i64, spread: bool, type_mod: i64) -> Result<i64, String> {
-    let crit_mult = if plant(3) { 2.0 } else { 1.5 };
-    let mut d = randomized;
-    if ctx.crit && plant(23) {
-        d = trunc_f(d as f64 * crit_mult, 0);
+/// One critical-hit state of a computed hit, ready to be repeated with other stats of the attacker or the target. Only
+/// a hit whose three events (on the attack, the defence and the damage) do the same to every value has one: then
+/// nothing else in the hit reads the two numbers, and no value can make it an error.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Formula {
+    steps: Steps,
+    pub attack: StatNumber,
+    pub defense: StatNumber,
+    attack_event: Factor,
+    defense_event: Factor,
+    damage_event: Factor,
+    /// up to this value before the randomizer, a higher roll never gives a lower value (nothing reaches 16 bits)
+    rising: f64,
+}
+
+/// Both critical-hit states of a computed hit (without, with), and its damage step on the target's HP and max HP.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Formulas {
+    pub states: [Formula; 2],
+    pub plan: DealtPlan,
+    pub target_hp: (Option<i32>, Option<i32>),
+}
+
+impl Formula {
+    fn new(steps: Steps, attack: StatNumber, defense: StatNumber, events: [&Event; 3]) -> Option<Self> {
+        let [attack_event, defense_event, damage_event] = [events[0].factor()?, events[1].factor()?, events[2].factor()?];
+        let stab = steps.stab.map_or(1.0, |s| s as f64 / 4096.0);
+        // the steps after the randomizer never raise a value by more than this, their rounding aside (the rest of the
+        // 16 bits is for it, and for the planted steps moved there)
+        let most = stab.max(1.0) * 2f64.powi(steps.type_mod.max(0) as i32) * damage_event.most();
+        Some(Formula { steps, attack, defense, attack_event, defense_event, damage_event, rising: 16384.0 / most })
     }
-    if spread && plant(7) {
-        d = modify_f(d, 0.75, 1.0);
+
+    fn before_roll(&self, of_target: bool, stats: &Stats) -> i64 {
+        let attack = self.attack_event.apply(self.attack.with(of_target, stats));
+        let defense = self.defense_event.apply(self.defense.with(of_target, stats));
+        self.steps.before_roll(attack, defense)
     }
-    if plant(28) {
-        d = weather_step(ctx, d);
+
+    fn after_roll(&self, before: i64) -> Rolls {
+        self.steps.all_rolls(before, |d| Ok(self.damage_event.apply(d))).expect("no value is an error")
     }
-    // each step doubles the value, or halves it and truncates
-    let apply_type = |d: i64| if type_mod >= 0 { d << type_mod } else { trunc(d, 0) >> -type_mod };
-    if plant(12) {
-        d = apply_type(d);
+
+    /// The hit's 16 values when its target (`of_target`) or its attacker has these stats.
+    pub fn rolls(&self, of_target: bool, stats: &Stats) -> Rolls {
+        self.after_roll(self.before_roll(of_target, stats))
     }
-    if !plant(10) {
-        if let Some(s) = plan.stab {
-            d = modify_by(d, s);
+
+    /// The lowest and the highest of them.
+    pub fn ends(&self, of_target: bool, stats: &Stats) -> [i64; 2] {
+        let before = self.before_roll(of_target, stats);
+        if before as f64 > self.rising {
+            let all = self.after_roll(before);
+            return [all.iter().copied().min().unwrap(), all.iter().copied().max().unwrap()];
         }
+        [0, 15].map(|roll| self.steps.from_event(self.damage_event.apply(self.steps.to_event(self.steps.randomized(before, roll)))))
     }
-    if !plant(12) {
-        d = apply_type(d);
-    }
-    // burn, then the ModifyDamage event, then the Champions bypassProtect reduction (conditions::bypass_protect)
-    if plan.burn {
-        d = modify_f(d, 0.5, 1.0);
-    }
-    if plant(38) && battle::has_volatile(ctx.attacker, crate::input::ids::HELPINGHAND) {
-        d = modify_f(d, 1.5, 1.0);
-    }
-    d = match &plan.chained {
-        Some(chained) => chained.apply(d)?,
-        None => crate::events::run_ordered(&plan.modify_damage, &plan.orders, d,
-            |h, v, c| handlers::apply(ctx, Ev::ModifyDamage, h, v, c))?,
-    };
-    if plan.bypass_protect {
-        d = modify_f(d, 0.25, 1.0);
-    }
-    if d == 0 && !plant(20) {
-        return Ok(1);
-    }
-    Ok(trunc(d, 16))
 }
 
 fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {
@@ -635,16 +741,28 @@ fn answer(kind: Kind, acc: Option<Accuracy>) -> DamageOut {
         dealt: Rolls::NONE,
         crit_dealt: Rolls::NONE,
         dealt_plan: None,
+        formulas: None,
     }
 }
 
 /// One damage answer (see lib.rs `damage_packed`).
 pub fn damage(input: &Input, extra: &[String], req: &Request) -> Result<DamageOut, InputError> {
+    timed(input, extra, req, false, false)
+}
+
+/// `damage` for a caller that repeats the hit with other stats (hidden.rs): an answer with `formulas` leaves its lists
+/// of values out.
+/// `clear`: `rows_clear` of this input, asked once for its many hits.
+pub fn damage_formulas(input: &Input, extra: &[String], req: &Request, clear: bool) -> Result<DamageOut, InputError> {
+    timed(input, extra, req, true, clear)
+}
+
+fn timed(input: &Input, extra: &[String], req: &Request, formulas_only: bool, clear: bool) -> Result<DamageOut, InputError> {
     if !cost::on() {
-        return damage_inner(input, extra, req);
+        return damage_inner(input, extra, req, formulas_only, clear);
     }
     let t0 = std::time::Instant::now();
-    let out = damage_inner(input, extra, req);
+    let out = damage_inner(input, extra, req, formulas_only, clear);
     cost::add_damage(t0.elapsed().as_nanos() as u64);
     out
 }
@@ -677,7 +795,7 @@ pub mod cost {
     }
 }
 
-fn damage_inner(input: &Input, extra: &[String], req: &Request) -> Result<DamageOut, InputError> {
+fn damage_inner(input: &Input, extra: &[String], req: &Request, formulas_only: bool, clear: bool) -> Result<DamageOut, InputError> {
     let attacker = active_mon(input, req.attacker.0, req.attacker.1)
         .ok_or_else(|| InputError(format!("request attacker slot {:?} is empty", req.attacker)))?;
     let target = active_mon(input, req.target.0, req.target.1)
@@ -701,7 +819,7 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request) -> Result<Damage
     if side(input, opp).illusion {
         return Ok(DamageOut::not_computed(CAUSE_ILLUSION));
     }
-    if let Some(cause) = blocking_row(input, req) {
+    if let Some(cause) = blocking_row(input, req, clear) {
         return Ok(DamageOut::not_computed(&cause));
     }
     let mv0 = ActiveMove {
@@ -724,63 +842,59 @@ fn damage_inner(input: &Input, extra: &[String], req: &Request) -> Result<Damage
     // 1. the move's own singleEvent ModifyType and ModifyMove (U8); runEvent('ModifyType'): the attacker's
     //    abilities (priority -1 and up), then Electrify's volatile (priority -2); runEvent('ModifyMove'): the
     //    conditions, Throat Chop's volatile, then the attacker's abilities
-    let mut c1 = make_ctx(input, req, attacker, target, mv0, attacker.status);
-    c1.mv.override_offensive_stat = moves::offensive_stat(&c1);
-    if let Err(cause) = moves::modify_type_and_move(&mut c1) {
+    let (formed, moved, changed, hit);
+    let mut ctx = Ctx { input, att: req.attacker, tgt: req.target, attacker, target, mv: mv0, att_status: attacker.status, crit: false,
+        hit: req.hit, type_mod: 0 };
+    ctx.mv.override_offensive_stat = moves::offensive_stat(&ctx);
+    if let Err(cause) = moves::modify_type_and_move(&mut ctx) {
         return Ok(DamageOut::not_computed(&cause));
     }
-    abilities::modify_type(&mut c1);
-    moves::modify_type_event(&mut c1);
-    if !conditions::modify_move(&mut c1) || !moves::modify_move_event(&mut c1) {
+    abilities::modify_type(&mut ctx);
+    moves::modify_type_event(&mut ctx);
+    if !conditions::modify_move(&mut ctx) || !moves::modify_move_event(&mut ctx) {
         return Ok(answer(Kind::Cannot, Some(Accuracy::NeverHits)));
     }
-    let a1 = match abilities::modify_move(&mut c1) {
+    formed = match abilities::modify_move(&mut ctx) {
         Ok(a) => a,
         Err(cause) => return Ok(DamageOut::not_computed(&cause)),
     };
-    let (mv1, st1) = (c1.mv, c1.att_status);
-    let att1: &Mon = a1.as_ref().unwrap_or(attacker);
+    ctx.attacker = formed.as_ref().unwrap_or(ctx.attacker);
     //    then the move's own singleEvent TryMove (Electro Shot in rain raises its user's Sp. Atk before it hits; the
     //    second turn of Fly, Dig, Dive, Bounce and Phantom Force ends its user's semi-invulnerability)
-    let am = moves::try_move(&make_ctx(input, req, att1, target, mv1.clone(), st1));
-    let att1: &Mon = am.as_ref().unwrap_or(att1);
+    moved = moves::try_move(&ctx);
+    ctx.attacker = moved.as_ref().unwrap_or(ctx.attacker);
     // 2. the spread flag (getMoveTargets), then the move's own singleEvent PrepareHit (Fling, U8), then
     //    runEvent('PrepareHit') (Protean, Libero, Parental Bond)
-    let mut c2 = make_ctx(input, req, att1, target, mv1, st1);
-    let spread = spread_hit(&c2);
-    moves::prepare_hit(&mut c2);
-    let a2 = abilities::prepare_hit(&mut c2, spread);
-    let (mv2, st2) = (c2.mv, c2.att_status);
-    let att2: &Mon = a2.as_ref().unwrap_or(att1);
+    let spread = spread_hit(&ctx);
+    moves::prepare_hit(&mut ctx);
+    changed = abilities::prepare_hit(&mut ctx, spread);
+    ctx.attacker = changed.as_ref().unwrap_or(ctx.attacker);
     // 3. runEvent('TryHit', [target], attacker, move): Quick Guard, Wide Guard, Psychic Terrain (4), the Protect
     //    family (3: its effects on a contact attacker, U8), the abilities (1, 0, U7; not run once a handler above
     //    stopped the event); the result is ignored, its side effects stay
-    let mut c3 = make_ctx(input, req, att2, target, mv2, st2);
-    let mut shielded = match moves::try_hit_protect(&c3) {
+    let mut shielded = match moves::try_hit_protect(&ctx) {
         Ok(x) => x,
         Err(cause) => return Ok(DamageOut::not_computed(&cause)),
     };
     // the move's other targets run the same TryHit event (one runEvent over every target; found by the U6-U8
     // merge's full check, real games seed 904 / 907 / 908)
     if spread {
-        if let Err(cause) = other_targets_try_hit(&mut c3, &mut shielded) {
+        if let Err(cause) = other_targets_try_hit(&mut ctx, &mut shielded) {
             return Ok(DamageOut::not_computed(&cause));
         }
     }
-    let t3 = match abilities::try_hit(&mut c3) {
+    hit = match abilities::try_hit(&mut ctx) {
         Ok(t) => t,
         Err(cause) => return Ok(DamageOut::not_computed(&cause)),
     };
     // a target changed by its own TryHit (a heal, a stat raise) stays in the battle a shield's effect changed
-    if let (Some(inp), Some(t)) = (shielded.as_mut(), t3.as_ref()) {
+    if let (Some(inp), Some(t)) = (shielded.as_mut(), hit.as_ref()) {
         if let Some(m) = active_slot_mut(inp, req.target) {
             *m = t.clone();
         }
     }
-    let (mv3, st3) = (c3.mv, c3.att_status);
-    let tgt3: &Mon = t3.as_ref().unwrap_or(target);
-    let mut ctx = make_ctx(input, req, att2, tgt3, mv3, st3);
-    match compute(&mut ctx, spread, shielded) {
+    ctx.target = hit.as_ref().unwrap_or(ctx.target);
+    match compute(&mut ctx, spread, shielded, formulas_only) {
         Ok(out) => Ok(out),
         Err(cause) => Ok(DamageOut::not_computed(&cause)),
     }
@@ -852,10 +966,6 @@ fn other_targets_try_hit(c3: &mut Ctx, shielded: &mut Option<Input>) -> Result<(
     Ok(())
 }
 
-fn make_ctx<'a>(input: &'a Input, req: &Request, attacker: &'a Mon, target: &'a Mon, mv: ActiveMove, att_status: Sym) -> Ctx<'a> {
-    Ctx { input, att: req.attacker, tgt: req.target, attacker, target, mv, att_status, crit: false, hit: req.hit, type_mod: 0 }
-}
-
 /// A copy of the battle as this computation sees it (merge of U7 and U8): the input with the attacker and the
 /// target as the move's preparation left them (Stance Change's forme, Protean's types, a TryHit heal or stat raise)
 /// and the attacker's status after ModifyMove (a thawed attacker). The move steps that change the battle (U8:
@@ -880,7 +990,7 @@ fn active_slot_mut(input: &mut Input, slot: (usize, usize)) -> Option<&mut Mon> 
 
 /// The computation after the 'not computed' checks and the TryHit event; Err(cause) marks the answer 'not
 /// computed' [C12]. `shielded`: the battle as a Protect-family shield left it (U8).
-fn compute(ctx: &mut Ctx, spread: bool, shielded: Option<Input>) -> Result<DamageOut, String> {
+fn compute(ctx: &mut Ctx, spread: bool, shielded: Option<Input>, formulas_only: bool) -> Result<DamageOut, String> {
     // hitStepAccuracy reads the battle as the TryHit event left it, a shield's effect on the attacker included:
     // Spiky Shield's 1/8 can take the attacker to 0 HP, and Showdown's Side.allies (behind findEventHandlers'
     // onAny / onFoe / onAlly lookups) keeps only Pokémon with HP, so its No Guard (onAnyAccuracy) and Unaware
@@ -909,7 +1019,7 @@ fn compute(ctx: &mut Ctx, spread: bool, shielded: Option<Input>) -> Result<Damag
     };
     // the move's own TryHit and TryPrimaryHit (U8): the battle before getDamage
     match moves::after_try_hit(ctx, shielded)? {
-        None => values(ctx, acc, spread),
+        None => values(ctx, acc, spread, formulas_only),
         Some(changed) => {
             let input = &changed.input;
             let attacker = active_mon(input, ctx.att.0, ctx.att.1).ok_or_else(|| "the attacker left the field".to_string())?;
@@ -926,14 +1036,14 @@ fn compute(ctx: &mut Ctx, spread: bool, shielded: Option<Input>) -> Result<Damag
                 hit: ctx.hit,
                 type_mod: 0,
             };
-            values(&mut ctx2, acc, spread)
+            values(&mut ctx2, acc, spread, formulas_only)
         }
     }
 }
 
 /// getDamage from runImmunity on (and modifyDamage), every roll without and with a critical hit, and the values
 /// after the Damage event and the HP cap (U8).
-fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, String> {
+fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Result<DamageOut, String> {
     if immune(ctx) {
         return Ok(answer(Kind::Immune, Some(acc)));
     }
@@ -952,6 +1062,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
             dealt,
             crit_dealt,
             dealt_plan: Some(plan),
+            formulas: None,
         });
     }
     // the base power and the base-power callback (U8): 0 gives undefined, false gives false
@@ -974,29 +1085,97 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
     if moves::sub_break_matters(ctx) {
         return Err(moves::CAUSE_SUB_BREAK.to_string());
     }
-    let (mut rolls, mut crit_rolls) = (Rolls::NONE, Rolls::NONE);
-    for crit in [false, true] {
+    // the base power, after the base-power callback (U8), then through the BasePower event
+    let base_power = handlers::run(ctx, Ev::BasePower, clamp_int_range(base_power, Some(1), None))?;
+    if base_power == 0 {
+        // getDamage would return 0 for every roll (no modifyDamage)
+        return Err("the BasePower event gave 0 (no ported handler does; unexpected)".to_string());
+    }
+    let base_power = clamp_int_range(base_power, Some(1), None);
+    // the stat overrides (U8): Foul Play's offensive Pokémon (the target), Body Press's offensive stat (Defense),
+    // Psyshock's defensive stat (Defense); ignoreDefensive (Darkest Lariat, Sacred Sword)
+    let physical = ctx.mv.category == PHYSICAL;
+    let foul_play = ctx.mv.extra.map_or(false, |e| e.offensive_pokemon_target) && !plant(807);
+    let atk_stat = ctx.mv.override_offensive_stat.unwrap_or(if physical { StatId::Atk } else { StatId::Spa });
+    let def_stat = moves::defensive_stat(ctx).unwrap_or(if physical { StatId::Def } else { StatId::Spd });
+    // Modify<Stat> events: the attack by the category's stat, the defense by the defense stat used
+    // `attackStat = (category === 'Physical' ? 'atk' : 'spa')` with category = battle.getCategory(move) (the
+    // ActiveMove's category), whatever stat the override used
+    let atk_ev = if physical { Ev::ModifyAtk } else { Ev::ModifySpA };
+    let def_ev = if def_stat == StatId::Def { Ev::ModifyDef } else { Ev::ModifySpD };
+    // their handlers do not read the critical hit, so both states share them
+    let mut stat_events: Option<(Event, Event)> = None;
+    // the steps differ by the critical hit alone, and the ModifyDamage event seldom at all
+    let (mut first, mut damage_event): (Option<Steps>, Option<Event>) = (None, None);
+    let mut states: [(Rolls, Option<Formula>); 2] = [(Rolls::NONE, None); 2];
+    for state in 0..2 {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
-        ctx.crit = crit && critical_hit_event(ctx);
-        let before = match before_roll(ctx, a_stats, t_stats, spread, base_power) {
-            Ok(v) => v,
-            // the BasePower event returned 0: getDamage returns 0 for every roll (no modifyDamage)
-            Err(e) if e == "BASE_POWER_ZERO" => {
-                return Err("the BasePower event gave 0 (no ported handler does; unexpected)".to_string());
+        ctx.crit = state == 1 && critical_hit_event(ctx);
+        if state == 1 && !ctx.crit {
+            states[1] = states[0]; // no critical hit after all: the same computation
+            continue;
+        }
+        let mut atk_boost = moves::boost_of(if foul_play { ctx.target } else { ctx.attacker }, atk_stat);
+        let mut def_boost = moves::boost_of(ctx.target, def_stat);
+        // a critical hit ignores the attacker's negative and the target's positive stages
+        if ctx.crit && atk_boost < 0 && !plant(4) {
+            atk_boost = 0;
+        }
+        if ctx.crit && def_boost > 0 && !plant(5) {
+            def_boost = 0;
+        }
+        if ctx.mv.extra.map_or(false, |e| e.ignore_defensive) && !plant(809) {
+            def_boost = 0;
+        }
+        // calculateStat's ModifyBoost event, on the boost of the stat used, for the attacker's stat (statUser: the
+        // move's user, also for Foul Play) and the target's (statUser: the target) (Unaware, U7; the stat overrides, U8)
+        atk_boost = abilities::modify_boost(ctx, StatUser::Attacker, boost_id(atk_stat), atk_boost);
+        def_boost = abilities::modify_boost(ctx, StatUser::Target, boost_id(def_stat), def_boost);
+        let attack = StatNumber::new(ctx, if foul_play { t_stats } else { a_stats }, foul_play, atk_stat, atk_boost);
+        let defense = StatNumber::new(ctx, t_stats, true, def_stat, def_boost);
+        let (atk_event, def_event, atk_value) = match &stat_events {
+            Some((a, d)) => (a, d, a.apply(ctx, atk_ev, attack.value)?),
+            None => {
+                let a = Event::new(ctx, atk_ev)?;
+                let value = a.apply(ctx, atk_ev, attack.value)?;
+                let (a, d) = stat_events.insert((a, Event::new(ctx, def_ev)?));
+                (&*a, &*d, value)
             }
-            Err(e) => return Err(e),
         };
-        let plan = roll_plan(ctx)?;
+        let def_value = def_event.apply(ctx, def_ev, defense.value)?;
+        let steps = match first {
+            Some(plain) => Steps { crit: ctx.crit, ..plain },
+            None => Steps::new(ctx, base_power, spread),
+        };
+        first = Some(steps);
+        if state == 0 || damage_event_reads_crit(ctx) {
+            damage_event = Some(Event::new(ctx, Ev::ModifyDamage)?);
+        }
+        let damage_event = damage_event.as_ref().expect("the first state made it");
         let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
-        *(if crit { &mut crit_rolls } else { &mut rolls }) = all_rolls(ctx, &plan, before, spread, type_mod)?;
+        let formula = Formula::new(steps, attack, defense, [atk_event, def_event, damage_event]);
+        let rolls = if formulas_only && formula.is_some() {
+            Rolls::NONE
+        } else {
+            steps.all_rolls(steps.before_roll(atk_value, def_value), |d| damage_event.apply(ctx, Ev::ModifyDamage, d))?
+        };
         if let Some(t0) = t0 {
             cost::add_rolls(t0.elapsed().as_nanos() as u64);
         }
+        states[state] = (rolls, formula);
     }
-    let _ = Chain::new();
-    let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
+    let [(rolls, formula), (crit_rolls, crit_formula)] = states;
     let plan = DealtPlan::new(ctx, true);
+    let formulas = formula.zip(crit_formula)
+        .map(|(plain, crit)| Box::new(Formulas { states: [plain, crit], plan, target_hp: (ctx.target.hp, ctx.target.maxhp) }));
+    if formulas_only {
+        if formulas.is_none() {
+            return values(ctx, acc, spread, false);
+        }
+        return Ok(DamageOut { type_mod: Some(type_mod as i32), dealt_plan: Some(plan), formulas, ..answer(Kind::Damage, Some(acc)) });
+    }
+    let t0 = if cost::on() { Some(std::time::Instant::now()) } else { None };
     let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &crit_rolls)?;
     if let Some(t0) = t0 {
         cost::add_rolls(t0.elapsed().as_nanos() as u64);
@@ -1011,16 +1190,22 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool) -> Result<DamageOut, Strin
         dealt,
         crit_dealt,
         dealt_plan: Some(plan),
+        formulas,
     })
+}
+
+/// Whether a handler of the ModifyDamage event may ask for the critical hit: the screens and Sniper.
+fn damage_event_reads_crit(ctx: &Ctx) -> bool {
+    let screens = [crate::input::ids::REFLECT, crate::input::ids::LIGHTSCREEN, crate::input::ids::AURORAVEIL];
+    ctx.attacker.ability == crate::input::ids::SNIPER
+        || (0..2).any(|s| side(ctx.input, s).conditions.iter().any(|c| screens.contains(&c.id)))
 }
 
 /// The values after Showdown's Battle.spreadDamage (U8, check 3.2c), or empty lists when the target's exact HP is
 /// not in the input (DealtPlan).
 fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &Rolls, crit_rolls: &Rolls) -> Result<(Rolls, Rolls), String> {
-    match ctx.target.hp {
-        Some(hp) => plan.dealt(rolls, crit_rolls, hp as i64, ctx.target.maxhp.map(|m| m as i64)),
-        None => Ok((Rolls::NONE, Rolls::NONE)),
-    }
+    let hp = (ctx.target.hp, ctx.target.maxhp);
+    Ok((plan.dealt_at(rolls, hp)?, plan.dealt_at(crit_rolls, hp)?))
 }
 
 /// Showdown's damage step (Battle.spreadDamage) for one computed hit, for any HP of the target: a value other than 0
@@ -1034,7 +1219,7 @@ fn dealt_lists(ctx: &Ctx, plan: &DealtPlan, rolls: &Rolls, crit_rolls: &Rolls) -
 /// The fields are everything the step reads besides the values, the HP and the max HP, and none of them depends on the
 /// HP. So for a target whose exact HP is hidden, one computation gives the values for every HP its shown percentage
 /// allows (hidden.rs), unless something before the step read the exact HP (track.rs `Reads::exact_hp`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DealtPlan {
     berry_eaten: bool,
     /// Cheek Pouch heals after the berry (not stopped by Heal Block)
@@ -1075,8 +1260,18 @@ impl DealtPlan {
         self.disguise || self.endure || self.sturdy || self.focus != Focus::None
     }
 
-    /// The values after the damage step on a target with `hp0` HP (`maxhp0`: None when the input does not have it).
-    pub fn dealt(&self, rolls: &Rolls, crit_rolls: &Rolls, hp0: i64, maxhp0: Option<i64>) -> Result<(Rolls, Rolls), String> {
+    /// The values after the damage step on a target with this HP and max HP, as the input has them: empty without the HP.
+    /// An error never depends on the values, so one list's is the other's.
+    pub fn dealt_at(&self, rolls: &Rolls, (hp, maxhp): (Option<i32>, Option<i32>)) -> Result<Rolls, String> {
+        let Some(hp) = hp else { return Ok(Rolls::NONE) };
+        let mut out = *rolls;
+        self.deal(&mut out.values[..rolls.len], hp as i64, maxhp.map(i64::from))?;
+        Ok(out)
+    }
+
+    /// Turns values before the damage step into the ones after it, on a target with `hp0` HP (`maxhp0`: None when the
+    /// input does not have it).
+    pub fn deal(&self, values: &mut [i64], hp0: i64, maxhp0: Option<i64>) -> Result<(), String> {
         let maxhp = maxhp0.unwrap_or(hp0);
         let mut hp = hp0;
         if self.berry_eaten {
@@ -1093,11 +1288,10 @@ impl DealtPlan {
         }
         // nothing on the target acts on the damage: only the raise to 1 and the cap are left
         if hp > 0 && !self.acts() && !plant(820) {
-            let mut out = (*rolls, *crit_rolls);
-            for v in out.0.values.iter_mut().chain(out.1.values.iter_mut()) {
+            for v in values {
                 *v = if *v == 0 { 0 } else { (*v).max(1).min(hp) };
             }
-            return Ok(out);
+            return Ok(());
         }
         let one = |v: i64| -> Result<i64, String> {
             if hp <= 0 {
@@ -1129,13 +1323,9 @@ impl DealtPlan {
             }
             Ok(if plant(820) { d } else { d.min(hp) })
         };
-        let each = |list: &Rolls| -> Result<Rolls, String> {
-            let mut out = *list;
-            for v in &mut out.values[..out.len] {
-                *v = one(*v)?;
-            }
-            Ok(out)
-        };
-        Ok((each(rolls)?, each(crit_rolls)?))
+        for v in values {
+            *v = one(*v)?;
+        }
+        Ok(())
     }
 }

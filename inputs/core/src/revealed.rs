@@ -27,14 +27,14 @@ struct Stay {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Item,
     Ability,
     Move,
 }
 
 /// 'item: Leftovers', 'ability: X', 'move: X'
-fn effect_of(s: &str) -> Option<(Kind, &str)> {
+pub(crate) fn effect_of(s: &str) -> Option<(Kind, &str)> {
     let s = s.trim();
     let s = s.strip_prefix("[from]").map_or(s, str::trim_start);
     let (kind, name) = s.split_once(':')?;

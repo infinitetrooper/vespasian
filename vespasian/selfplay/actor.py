@@ -597,7 +597,11 @@ class TrainProgram:
     def on_end(self, G: _Game, msg) -> None:
         self.in_flight.discard(G.g)
         targets = self.advice.take(G.g) if self.advice else {}
-        trajs = self.builder.end(msg)
+        ready = msg.get("records")   # made where the game was played (vespasian/rsbattles): nothing of it was kept here
+        if ready is None:
+            trajs = self.builder.end(msg)
+        else:
+            self.builder.drop(G.g)
         if msg.get("reason") not in FINISH_REASONS or msg.get("result") is None:
             self.c["discarded"] += 1
             return
@@ -615,6 +619,8 @@ class TrainProgram:
         if not self.collect:
             self.c["not_collected"] += 1
             return
+        if ready is not None:
+            return self._put([(n, payload) for _, n, payload in ready])
         if G.arrays:
             return self._write_arrays(G, trajs, targets)
         from vespasian.train.ppo import gae
@@ -697,7 +703,11 @@ class TrainProgram:
                                              values, adv.tolist(), ret.tolist(), labels,
                                              [G.ent[s.q] for s in t.steps],
                                              **({"la": [targets.get(s.q) for s in t.steps]} if targets else {}))))
-        for n, payload in out:
+        self._put(out)
+
+    def _put(self, records) -> None:
+        """(steps, record) pairs into the ring."""
+        for n, payload in records:
             self.ring.put(payload, n, wait=self.wait or (lambda: None))
             self.c["trajectories"] += 1
             self.c["decisions_written"] += n

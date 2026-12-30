@@ -1183,6 +1183,42 @@ fn pct_bp(full: f64, h: i64, mx: i64) -> i64 {
     }
 }
 
+/// The base-power callback of a move whose power comes from its user's HP.
+fn attacker_hp_power(id: Sym, base: i64, h: i64, mx: i64) -> f64 {
+    if id != ids::FLAIL && id != ids::REVERSAL {
+        let v = base as f64 * h as f64 / mx as f64;
+        return if plant(827) { v.ceil() } else { v };
+    }
+    let ratio = (((h * if plant(804) { 64 } else { 48 }) as f64 / mx as f64).floor() as i64).max(1);
+    (if ratio < 2 {
+        200
+    } else if ratio < 5 {
+        150
+    } else if ratio < 10 {
+        100
+    } else if ratio < 17 {
+        80
+    } else if ratio < 33 {
+        40
+    } else {
+        20
+    }) as f64
+}
+
+/// Whether such a move has the same base power at both HPs (`base_power`'s own rounding).
+pub fn same_hp_power((id, base): (Sym, i64), a: (Option<i32>, Option<i32>), b: (Option<i32>, Option<i32>)) -> bool {
+    let of = |hp| match hp {
+        (Some(h), Some(mx)) if h > 0 => Some(whole_power(attacker_hp_power(id, base, h as i64, mx as i64))),
+        _ => None,
+    };
+    of(a).is_some() && of(a) == of(b)
+}
+
+/// A callback's power as getDamage takes it.
+fn whole_power(bp: f64) -> i64 {
+    (bp.floor() as i64).max(1)
+}
+
 /// `move.basePower`, or the base-power callback's result.
 pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     let a = ctx.attacker;
@@ -1216,26 +1252,9 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     } else if id == ids::HARDPRESS {
         let (h, mx) = exact_hp(t, CAUSE_TARGET_HP)?;
         pct_bp(100.0, h, mx) as f64
-    } else if id == ids::DRAGONENERGY || id == ids::ERUPTION || id == ids::WATERSPOUT {
-        let (h, mx) = exact_hp(a, CAUSE_ATTACKER_HP)?;
-        let v = base * h as f64 / mx as f64;
-        if plant(827) { v.ceil() } else { v }
-    } else if id == ids::FLAIL || id == ids::REVERSAL {
-        let (h, mx) = exact_hp(a, CAUSE_ATTACKER_HP)?;
-        let ratio = (((h * if plant(804) { 64 } else { 48 }) as f64 / mx as f64).floor() as i64).max(1);
-        (if ratio < 2 {
-            200
-        } else if ratio < 5 {
-            150
-        } else if ratio < 10 {
-            100
-        } else if ratio < 17 {
-            80
-        } else if ratio < 33 {
-            40
-        } else {
-            20
-        }) as f64
+    } else if [ids::DRAGONENERGY, ids::ERUPTION, ids::WATERSPOUT, ids::FLAIL, ids::REVERSAL].contains(&id) {
+        let (Some(h), Some(mx)) = track::hp_for_power(a, id, ctx.mv.base_power) else { return Err(CAUSE_ATTACKER_HP.to_string()) };
+        attacker_hp_power(id, ctx.mv.base_power, h as i64, mx as i64)
     } else if id == ids::GRASSKNOT || id == ids::LOWKICK {
         let w = if plant(805) { weight(ctx, ctx.tgt, t) / 10 } else { weight(ctx, ctx.tgt, t) };
         (if w >= 2000 {
@@ -1329,7 +1348,7 @@ pub fn base_power(ctx: &Ctx) -> Result<BasePower, String> {
     if bp == 0.0 {
         return Ok(BasePower::Zero);
     }
-    Ok(BasePower::Value((bp.floor() as i64).max(1)))
+    Ok(BasePower::Value(whole_power(bp)))
 }
 
 /// Beat Up: `move.allies = pokemon.side.pokemon.filter(ally => ally === pokemon || !ally.fainted && !ally.status)`

@@ -126,7 +126,8 @@ def status(run_dir, now=time.time) -> dict:
         hb = dict(hb, age_s=t_now - float(hb["time"]))
     return {"run_dir": str(rd), "version": best, "names": names.of_run(rd).word, "rating": rating, "last_gate": last,
             "sheets": _sheets(cfg, league, checks[-1] if checks else None),
-            "published": [{"check": c.get("check"), **c["benchmark"]} for c in checks if c.get("benchmark")][-SELF_TESTS:],
+            "published": [{"check": c.get("check"), **b} for c in checks if c.get("benchmark")
+                          for b in (c["benchmark"], *c.get("benchmark_also", []))][-SELF_TESTS:],
             "plateau_count": state.get("consecutive_failures") if state else None,
             "learning_rate": _learning_rate(rd, cfg, league, hb),
             "rollbacks": state.get("rollbacks") if state else None,

@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# (float_roundtrip: the tables' chances are read as the very numbers JavaScript and Python read)
+serde_json = { version = "1", features = ["float_roundtrip"] }
 vespasian_calc = { path = "../../calc/core" }
 vespasian_encoder = { path = "../../encoder/core" }

@@ -15,7 +15,7 @@
 //! The same holds for the exact HP and max HP (`Mon.hp`, `Mon.maxhp`), which hidden.rs shares one computation across:
 //! the values a hit gives before Showdown's damage step are the same for every HP the shown percentage allows, unless
 //! something before that step read the exact HP (Volt Absorb's heal, a base power from the target's HP). **Every read
-//! of a Pokémon's exact HP or max HP goes through `exact_hp` or `exact_maxhp`, or is one of `HP_READ_SITES`**, each of
+//! of a Pokémon's exact HP or max HP goes through `exact_hp`, `exact_maxhp` or `hp_for_power`, or is one of `HP_READ_SITES`**, each of
 //! which gives the same answer for every HP of one shown percentage or is the damage step itself
 //! (engine/test/calc_hpband.test.js scans for any other).
 //!
@@ -23,7 +23,7 @@
 //! are; another Pokémon whose five stats happen to be equal is recorded too, which only makes a key finer (safe).
 
 use crate::damage::StatId;
-use crate::input::{Mon, Stats};
+use crate::input::{Mon, Stats, Sym};
 use std::cell::Cell;
 
 /// A stat read by the damage formula's attack or defence number (`calculateStat`), where the value only moves
@@ -66,11 +66,12 @@ pub const HP_READ_SITES: &[(&str, &str)] = &[
     ("speed.rs", "full_hp"),
     // the damage step: what else it reads is the DealtPlan, which gives its values for any HP
     ("damage.rs", "dealt_lists"),
+    // the HP that step runs on, kept with a hit that other guesses repeat (hidden.rs `Hit`)
+    ("damage.rs", "values"),
     // these run between computations, never inside one
     ("facts.rs", "known"),
     ("facts.rs", "survives"),
     ("facts.rs", "legal_hp_bounds"),
-    ("facts.rs", "pair_odds"),
     ("facts.rs", "pair_fact"),
     ("whatif.rs", "standing"),
     ("whatif.rs", "place_in"),
@@ -86,6 +87,9 @@ pub struct Reads {
     pub mask: u8,
     /// its exact HP or max HP was read before the damage step: the answer holds for this HP only
     pub exact_hp: bool,
+    /// that HP was read for the move's base power and nothing else: the answer holds for every HP that gives that power
+    /// (the move and its base power before the HP counted; handlers/moves.rs `attacker_hp_power`)
+    pub hp_power: Option<(Sym, i64)>,
     /// some Pokémon's stats were worked out from its spread again (Stance Change): from there on it has stats that are
     /// not in the input, so they could equal a guess's without the input showing it
     pub derived: bool,
@@ -134,12 +138,16 @@ pub fn end() -> Reads {
     TRACK.with(|t| t.replace(None).map_or(Reads::default(), |x| x.reads))
 }
 
-fn record(stats: &Stats, bits: u8, exact_hp: bool) {
+/// `hp_read`: also its exact HP, for a base power (Some) or for anything else.
+fn record(stats: &Stats, bits: u8, hp_read: Option<Option<(Sym, i64)>>) {
     TRACK.with(|t| {
         if let Some(mut x) = t.get() {
             if x.guess == arr(stats) {
                 x.reads.mask |= bits;
-                x.reads.exact_hp |= exact_hp;
+                if let Some(power) = hp_read {
+                    x.reads.hp_power = power.filter(|_| !x.reads.exact_hp || x.reads.hp_power == power);
+                    x.reads.exact_hp = true;
+                }
                 t.set(Some(x));
             }
         }
@@ -148,18 +156,18 @@ fn record(stats: &Stats, bits: u8, exact_hp: bool) {
 
 /// A stored stat read for the damage formula's attack or defence number (calculateStat).
 pub fn note(stats: &Stats, stat: StatId) {
-    record(stats, bit(stat), false);
+    record(stats, bit(stat), None);
 }
 
 /// A stored stat read for anything else (getStat for a choice, speed, a power callback).
 pub fn note_other(stats: &Stats, stat: StatId) {
-    record(stats, bit(stat) | OTHER, false);
+    record(stats, bit(stat) | OTHER, None);
 }
 
 /// The spread read (every stat derived from it). The Pokémon goes on with stats that are not the guess's, so what is
 /// read of it from here on is not recognised: its HP counts as read.
 pub fn note_all(stats: &Stats) {
-    record(stats, STAT_BITS | OTHER | ALL, true);
+    record(stats, STAT_BITS | OTHER | ALL, Some(None));
     TRACK.with(|t| {
         if let Some(mut x) = t.get() {
             x.reads.derived = true;
@@ -169,20 +177,26 @@ pub fn note_all(stats: &Stats) {
 }
 
 /// The guessed Pokémon is recognised by its stats, as for the stat reads (one without stats is never the guessed one).
-fn note_hp(m: &Mon) {
+fn note_hp(m: &Mon, power: Option<(Sym, i64)>) {
     if let Some(s) = &m.stats {
-        record(s, 0, true);
+        record(s, 0, Some(power));
     }
+}
+
+/// `m.hp` and `m.maxhp`, read for the base power of move `id` (`base` before the HP counts) and nothing else.
+pub fn hp_for_power(m: &Mon, id: Sym, base: i64) -> (Option<i32>, Option<i32>) {
+    note_hp(m, Some((id, base)));
+    (m.hp, m.maxhp)
 }
 
 /// `m.hp`, recorded: a read of the exact HP before the damage step.
 pub fn exact_hp(m: &Mon) -> Option<i32> {
-    note_hp(m);
+    note_hp(m, None);
     m.hp
 }
 
 /// `m.maxhp`, recorded.
 pub fn exact_maxhp(m: &Mon) -> Option<i32> {
-    note_hp(m);
+    note_hp(m, None);
     m.maxhp
 }
