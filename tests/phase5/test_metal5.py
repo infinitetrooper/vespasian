@@ -1,0 +1,185 @@
+"""Our own GPU kernels (vespasian/model5/metal.py, net.FAST_GPU) and the loss scale (ppo5.SCALE_LOSS): the same numbers up to
+rounding. On the CPU the model's other layout is tested, with the PyTorch expressions the kernels stand for. The kernels themselves
+are tested on a Mac: each against those expressions, then the whole model against the old path.
+"""
+from __future__ import annotations
+
+import pytest
+import torch
+
+from tests.phase5.test_fixed_shapes5 import _net_fwd, _run, _same, _switch
+from tests.phase5.test_inputs5 import _all
+from tests.phase5.test_net5_speed import TOL, _training_batch
+from tests.phase5.test_plan_ahead5 import _repeat, _train, same_training
+from vespasian.model5 import metal, net
+from vespasian.selfplay import learner
+from vespasian.train import ppo5
+
+SEED = 55101
+mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="no Mac GPU")
+
+
+@pytest.fixture(scope="module")
+def tbatch(multi):
+    return _training_batch(multi[1])
+
+
+@pytest.fixture(scope="module")
+def model():
+    return net.make_model5(seed=SEED)
+
+
+def _on_and_off(model, batch, device, monkeypatch, seed=SEED):
+    monkeypatch.setattr(net, "FAST_GPU", False)
+    off = _run(model, batch, device, _net_fwd, seed)
+    monkeypatch.setattr(net, "FAST_GPU", True)
+    return _same(off, _run(model, batch, device, _net_fwd, seed))
+
+
+# ------------------------------------------------------------------------------------------------ the model's other layout
+@pytest.mark.parametrize("path", ["cpu", "padded"])
+def test_outputs_and_gradients_are_the_old_paths(model, tbatch, monkeypatch, path):
+    _switch(monkeypatch, path != "cpu")
+    if path != "cpu":
+        monkeypatch.setattr(net, "_checks_itself", lambda device: False)
+    for name, b in _all(tbatch).items():
+        r = _on_and_off(model, b, "cpu", monkeypatch)
+        assert max(r.values()) <= TOL, (name, r)
+
+
+def test_a_playing_model_answers_the_same(model, tbatch, monkeypatch):
+    model.eval()
+    got = []
+    for on in (False, True):
+        monkeypatch.setattr(net, "FAST_GPU", on)
+        with torch.no_grad():
+            got.append(model(tbatch, predict=False))
+    a, b = got
+    can = torch.isfinite(a.logits)
+    assert torch.equal(can, torch.isfinite(b.logits))
+    assert (a.logits[can] - b.logits[can]).abs().max() < 1e-4 and (a.value - b.value).abs().max() < 1e-5
+
+
+def test_places_side_by_side():
+    n = net.N_TOKENS
+    toks = torch.arange(1, 5 * n + 1).view(5, n)
+    three = torch.stack([toks, toks + 1000, toks + 2000])                          # [3, 5, n]: a projection after the other
+    old = torch.cat([torch.zeros(5, 1, dtype=torch.long), *three], dim=1).reshape(-1)
+    new = torch.cat([torch.zeros(1, dtype=torch.long), three.permute(1, 2, 0).reshape(-1)])
+    at = torch.arange(len(old))
+    assert torch.equal(old[at], new[net._side_by_side(at)])
+
+
+# ------------------------------------------------------------------------------------------------ the loss scale
+@pytest.mark.parametrize("flat", [False, True])
+def test_with_the_scale_half_precision_learns_closer_to_full(tbatch, monkeypatch, flat):
+    b = _repeat(tbatch, 96, 4)
+
+    def trained(**kw):
+        tr, stats = _train(b, monkeypatch, FLAT_ADAM=flat, **kw)
+        assert not any(s["skipped"] for s in stats)
+        return torch.cat([p.detach().reshape(-1) for p in tr.model.parameters()]), stats
+
+    (full, s0), (half, _), (scaled, s2) = trained(), trained(amp=True), trained(amp=True, SCALE_LOSS=True)
+    off, off_scaled = float((half - full).norm()), float((scaled - full).norm())
+    print("weights off from full precision's:", off, "with the scale", off_scaled)
+    assert off_scaled < 0.8 * off
+    for x, y in zip(s0, s2):                                         # the norm that is reported is the true one
+        assert x["grad_norm"] == pytest.approx(y["grad_norm"], rel=0.02)
+
+
+def test_full_precision_is_not_scaled(tbatch, monkeypatch):
+    b = _repeat(tbatch, 96, 4)
+    same_training(_train(b, monkeypatch, SCALE_LOSS=False), _train(b, monkeypatch, SCALE_LOSS=True))
+
+
+@pytest.mark.parametrize("size", [1e-3, 1.0, 50.0])
+def test_the_clip_is_the_unscaled_one(size):
+    g = [torch.randn(40, 7) * size, torch.randn(9) * size]
+    total, factor = ppo5._clip_scale(g, 0.5)
+    t2, f2 = ppo5._clip_scale([x * ppo5.LOSS_SCALE for x in g], 0.5, ppo5.LOSS_SCALE)
+    assert torch.allclose(total, t2) and torch.allclose(factor, f2 * ppo5.LOSS_SCALE)
+
+
+def test_a_nan_is_still_skipped(tbatch, monkeypatch):
+    b = _repeat(tbatch, 96, 4)
+    tr, stats = _train(b, monkeypatch, amp=True, SCALE_LOSS=True, nan_at=(1, 7))
+    assert [s["skipped"] for s in stats] == [False, True] and all(torch.isfinite(p).all() for p in tr.model.parameters())
+
+
+# ------------------------------------------------------------------------------------------------ the settings
+def test_the_switches_are_off_and_the_learner_knows_them():
+    assert net.FAST_GPU is False and ppo5.SCALE_LOSS is False
+    o = learner.learner_options()
+    assert o["fast_gpu"] is False and o["scale_loss"] is False
+    assert learner.check_learner_options({"fast_gpu": True, "scale_loss": True}) == {"fast_gpu": True, "scale_loss": True}
+
+
+# ------------------------------------------------------------------------------------------------ the kernels, on a Mac
+def _against_pytorch(monkeypatch, f, *args):
+    """f(*args) and its gradients through the kernels and through PyTorch, on the GPU -> the largest relative difference."""
+    got = []
+    for ours in (True, False):
+        monkeypatch.setattr(metal, "_on", lambda x, ours=ours: ours)
+        xs = [a.to("mps").requires_grad_() if a.is_floating_point() else a.to("mps") for a in args]
+        y = f(*xs)
+        g = torch.randn(y.shape, generator=torch.Generator().manual_seed(3)).to("mps", y.dtype)
+        y.backward(g)
+        got.append([y.detach()] + [x.grad for x in xs if x.is_floating_point()])
+    for a, b in zip(*got):
+        assert a.dtype == b.dtype and a.shape == b.shape
+    return max(float((a.float() - b.float()).norm() / b.float().norm()) for a, b in zip(*got))
+
+
+NEAR = {torch.float32: 2e-6, torch.float16: 2e-3}
+KINDS = pytest.mark.parametrize("dtype", list(NEAR))
+
+
+@mps
+@KINDS
+@pytest.mark.parametrize("half", [False, True])
+def test_mps_norm(monkeypatch, dtype, half):
+    x = (torch.randn(50, 20, 224) * 3 + 1).to(dtype)
+    near = NEAR[torch.float16 if half else dtype]
+    assert _against_pytorch(monkeypatch, lambda x, w, b: metal.norm(x, w, b, half), x, torch.randn(224), torch.randn(224)) < near
+
+
+@mps
+@KINDS
+def test_mps_attention(monkeypatch, dtype):
+    x = torch.randn(30, metal.TOKENS, 3 * 7 * metal.HEAD).to(dtype)
+    assert _against_pytorch(monkeypatch, lambda x: metal.attention(x, 7), x) < NEAR[dtype]
+
+
+@mps
+@KINDS
+@pytest.mark.parametrize("none", [False, True])
+def test_mps_read_sum(monkeypatch, dtype, none):
+    ix = torch.randint(0, 500, (3, 4000))
+
+    def f(x):
+        return metal.read_sum(torch.cat([x.new_zeros(1, 64), x]) if none else x, ix.to("mps"), none=none)
+
+    assert _against_pytorch(monkeypatch, f, torch.randn(499 if none else 500, 64).to(dtype)) < NEAR[dtype]
+
+
+@mps
+def test_mps_pairs_also_outside_the_range(monkeypatch):
+    ix = torch.randint(-1, 28, (2, 40, 384))
+    assert _against_pytorch(monkeypatch, lambda a, b: metal.pairs(a, b, ix.to("mps")), torch.randn(40, 26, 17),
+                            torch.randn(40, 26, 17)) < NEAR[torch.float32]
+
+
+@mps
+def test_mps_wide(monkeypatch):
+    lin = torch.nn.Linear(64, 128).to("mps")
+    x = torch.randn(metal.WIDE + 700, 64)
+    assert _against_pytorch(monkeypatch, lambda x: metal.wide(lin, x), x) < NEAR[torch.float32]
+
+
+@mps
+def test_mps_outputs_losses_and_gradients_on_and_off(model, tbatch, monkeypatch):
+    for name, b in {"small": tbatch, "large": _repeat(tbatch, 300, 2)}.items():
+        r = _on_and_off(model, b, "mps", monkeypatch)
+        print("mps fp32 our kernels on vs off", name, r)
+        assert max(r.values()) <= 10 * TOL, (name, r)

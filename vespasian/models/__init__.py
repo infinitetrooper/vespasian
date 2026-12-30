@@ -23,8 +23,9 @@ render() turns it into the run configuration that ops/launch and ops/run use. A 
 `builder` has two forms (BUILDER): a search that a judge rates, or {"origin": "import", ...}, a file of teams that nobody rated.
 The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of it is loaded without the block.
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
-processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name. render()
-puts both into the run's trainer block; without them it says nothing about either, and the code's defaults hold.
+processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name; so are
+"fast_gpu", our own GPU kernels, and "scale_loss", which half precision needs to keep small gradients (docs/decisions.md). render()
+puts all into the run's trainer block; without them it says nothing about them, and the code's defaults hold.
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches.
 Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
@@ -168,7 +169,8 @@ def _look_ahead(v, key):
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
-SPEED = _object({}, {"actor_device": _one_of("cpu"), "games_in_flight": _whole(8), "learner": _object({}, {"flat_adam": _one_of(True, False)})})
+LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fast_gpu", "scale_loss")})
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "games_in_flight": _whole(8), "learner": LEARNER_SPEED})
 
 MIN_GAIN = _object({"points": _number(0, above=True), "doublings": _whole(1), "first_games": _whole(1), "checks": _whole(1)})
 
