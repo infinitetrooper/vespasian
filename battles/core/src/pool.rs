@@ -1,0 +1,161 @@
+//! Many games at once, on several threads. What comes back does not depend on the number of threads: every game is played by one
+//! thread at a time, and the results are put together in the order the games were named.
+
+use crate::game::{Ask, Game, Spec};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use vespasian_inputs::Shared;
+
+/// The model's answer to a decision: choice number `choice`.
+#[derive(Clone, Copy, Debug)]
+pub struct Answer {
+    pub game: u64,
+    pub q: u32,
+    pub choice: u32,
+}
+
+/// One decision of a batch; its block is the next `ask.len` bytes of the batch's.
+#[derive(Debug)]
+pub struct Row {
+    pub game: u64,
+    pub hidden: bool,
+    pub ask: Ask,
+}
+
+/// What came of one `step`.
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub rows: Vec<Row>,
+    pub blocks: Vec<u8>,
+    /// the games that ended (engine/src/worker.js's end frames)
+    pub ends: Vec<Value>,
+    /// choices that were the only one, made without the model
+    pub forced: u64,
+}
+
+pub struct Pool {
+    shared: Arc<Shared>,
+    threads: usize,
+    games: HashMap<u64, Box<Game>>,
+}
+
+/// One game's part of a step.
+enum Work {
+    New(Spec),
+    On(Box<Game>, Vec<Answer>),
+    Done { game: Option<Box<Game>>, end: Option<Value>, forced: u32 },
+}
+
+impl Pool {
+    pub fn new(shared: Arc<Shared>, threads: usize) -> Pool {
+        Pool { shared, threads: threads.max(1), games: HashMap::new() }
+    }
+
+    /// How many games are being played.
+    pub fn len(&self) -> usize {
+        self.games.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.games.is_empty()
+    }
+
+    /// Gives the answers, starts the new games, and plays each of these games on until it waits for the model or ends. Answers may
+    /// be to any of the decisions that wait. One that fits none of them is the caller's mistake, and nothing is played.
+    pub fn step(&mut self, answers: &[Answer], new: Vec<Spec>) -> Result<Batch, String> {
+        let mut at: HashMap<u64, usize> = HashMap::with_capacity(answers.len());
+        let mut lists: Vec<(u64, Vec<Answer>)> = Vec::with_capacity(answers.len());
+        for a in answers {
+            let game = self.games.get(&a.game).ok_or_else(|| format!("an answer to game {}, which is not being played", a.game))?;
+            let i = *at.entry(a.game).or_insert_with(|| {
+                lists.push((a.game, Vec::with_capacity(2)));
+                lists.len() - 1
+            });
+            if lists[i].1.iter().any(|b| b.q == a.q) {
+                return Err(format!("two answers to decision {} of game {}", a.q, a.game));
+            }
+            game.check(a.q, a.choice as usize).map_err(|e| format!("game {}: {e}", a.game))?;
+            lists[i].1.push(*a);
+        }
+        let mut ids: Vec<u64> = new.iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        if let Some(id) = ids.iter().find(|id| self.games.contains_key(id)).or(ids.windows(2).find(|w| w[0] == w[1]).map(|w| &w[0])) {
+            return Err(format!("game {id} is being played already"));
+        }
+
+        let mut work: Vec<Mutex<Work>> = Vec::with_capacity(lists.len() + new.len());
+        for (id, list) in lists {
+            work.extend(self.games.remove(&id).map(|game| Mutex::new(Work::On(game, list))));
+        }
+        work.extend(new.into_iter().map(|spec| Mutex::new(Work::New(spec))));
+        let next = AtomicUsize::new(0);
+        let shared = &self.shared;
+        let run = || {
+            while let Some(item) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let mut item = item.lock().unwrap_or_else(PoisonError::into_inner);
+                let todo = std::mem::replace(&mut *item, Work::Done { game: None, end: None, forced: 0 });
+                *item = play(shared, todo);
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 1..self.threads.min(work.len()) {
+                s.spawn(run);
+            }
+            run();
+        });
+
+        let mut batch = Batch::default();
+        for item in work {
+            let Work::Done { game, end, forced } = item.into_inner().unwrap_or_else(PoisonError::into_inner) else { continue };
+            batch.forced += u64::from(forced);
+            batch.ends.extend(end);
+            if let Some(mut game) = game {
+                batch.blocks.append(&mut game.blocks);
+                let (id, hidden) = (game.id, game.hidden);
+                batch.rows.extend(game.asks.drain(..).map(|ask| Row { game: id, hidden, ask }));
+                self.games.insert(id, game);
+            }
+        }
+        Ok(batch)
+    }
+}
+
+/// Plays one game on. A game that fails, or whose battle panics (the engine does when it lacks a rule), ends as a crash.
+fn play(shared: &Arc<Shared>, work: Work) -> Work {
+    let (id, mut game) = match &work {
+        Work::New(spec) => (spec.id, None),
+        Work::On(game, _) => (game.id, None),
+        Work::Done { .. } => return work,
+    };
+    let played = catch_unwind(AssertUnwindSafe(|| -> Result<Option<Value>, String> {
+        let game: &mut Box<Game> = match work {
+            Work::New(spec) => game.insert(Box::new(Game::new(shared, spec)?)),
+            Work::On(on, answers) => {
+                let on = game.insert(on);
+                for a in answers {
+                    on.answer(a.q, a.choice as usize)?;
+                }
+                on
+            }
+            Work::Done { .. } => return Ok(None),
+        };
+        game.play()
+    }));
+    let forced = game.as_mut().map_or(0, |g| std::mem::take(&mut g.forced));
+    let why = match played {
+        Ok(Ok(None)) => return Work::Done { game, end: None, forced },
+        Ok(Ok(end)) => return Work::Done { game: None, end, forced },
+        Ok(Err(why)) => why,
+        Err(panic) => format!("panicked: {}", panic.downcast_ref::<String>().map(String::as_str).or(panic.downcast_ref::<&str>().copied())
+            .unwrap_or("?")),
+    };
+    let mut end = match &game {
+        Some(game) => game.end("crash", None, 0),
+        None => json!({"t": "end", "g": id.to_string(), "reason": "crash", "result": null, "decisions": 0, "trace": []}),
+    };
+    end["error"] = json!(why);
+    Work::Done { game: None, end: Some(end), forced }
+}
