@@ -22,6 +22,10 @@ A separate check of the first version found that a guess could move the shown HP
 `played` accepted unfinished games, and that the hidden-information test left out the other side's choice. All three were
 fixed before the results above.
 
+One real difference was found later, in 1 of 20,000 random games with unusual teams played by V3's game side: Leftovers that
+Symbiosis passed on at the end of a turn still heal the old holder on Showdown, and didn't here. It was fixed, the game is
+in `check/played.tsv.xz`, and the 100,000 games were compared again with the fixed engine (the result above).
+
 ## Speed
 
 One core of the cloud machine, on 250 pairs of our teams. The machine is noisy, so these are ranges over several runs.
