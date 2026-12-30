@@ -224,7 +224,7 @@ pub struct Model {
     ftok_count: Vec<f32>,
     ftok_ln: Norm,
     layers: Vec<Layer>,
-    half: Option<Half>, // the layers in half precision, when asked for
+    half: Option<Half>, // when half precision is asked for
     norm: Norm,
     ctx_proj: Linear,
     policy: Scorer,
@@ -245,43 +245,83 @@ extern "C" {
     fn half_free(h: *mut c_void);
     fn half_room() -> *mut c_void;
     fn half_room_free(r: *mut c_void);
+    fn half_mlp_new(x: *const f32) -> *mut c_void;
+    fn half_mlp_free(m: *mut c_void);
+    fn half_mlp(m: *const c_void, room: *mut c_void, rows: i32, x: *mut f32);
     fn half_layers(h: *const c_void, room: *mut c_void, n: i32, z: *mut f32);
 }
 
-/// half.c's copy of the layers. Only read once made, so threads share it.
-struct Half(*mut c_void);
+/// half.c's copy of the transformer (its layers and the norm after them) and of three feed-forwards, each with the norm after it.
+/// Only read once made, so threads share it.
+struct Half {
+    layers: *mut c_void,
+    moves: *mut c_void,
+    options: *mut c_void,
+    preview: *mut c_void,
+}
 unsafe impl Send for Half {}
 unsafe impl Sync for Half {}
 struct Room(*mut c_void);
 
+impl Room {
+    fn of(room: &mut Option<Room>) -> *mut c_void {
+        // SAFETY: it only allocates.
+        room.get_or_insert_with(|| Room(unsafe { half_room() })).0
+    }
+}
+
 impl Half {
-    fn new(layers: &[Layer]) -> Half {
+    fn new(layers: &[Layer], norm: &Norm, moves: (&Mlp, &Norm), options: (&Mlp, &Norm), preview: (&Mlp, &Norm)) -> Half {
+        fn put(x: &mut Vec<f32>, norm: &Norm, products: &[&Linear]) {
+            x.extend([&norm.w[..], &norm.b[..]].concat());
+            products.iter().for_each(|p| x.extend([&p.w[..], &p.b[..]].concat()));
+        }
         let mut x = vec![];
         for l in layers {
-            for (norm, products) in [(&l.ln1, [&l.qkv, &l.proj]), (&l.ln2, [&l.ff1, &l.ff2])] {
-                x.extend([&norm.w[..], &norm.b[..]].concat());
-                products.iter().for_each(|p| x.extend([&p.w[..], &p.b[..]].concat()));
-            }
+            put(&mut x, &l.ln1, &[&l.qkv, &l.proj]);
+            put(&mut x, &l.ln2, &[&l.ff1, &l.ff2]);
         }
-        // SAFETY: x holds what half_new reads for each layer, in its order.
-        Half(unsafe { half_new(x.as_ptr(), layers.len() as i32) })
-    }
-    fn run(&self, n: usize, z: &mut [f32], room: &mut Option<Room>) {
-        assert!(z.len() >= n * TOK * D);
-        // SAFETY: z holds n positions, and the room is this thread's own.
-        unsafe { half_layers(self.0, room.get_or_insert_with(|| Room(half_room())).0, n as i32, z.as_mut_ptr()) }
+        put(&mut x, norm, &[]);
+        let mlp = |(m, out): (&Mlp, &Norm)| {
+            let mut x = vec![];
+            put(&mut x, &m.ln, &[&m.fc1, &m.fc2]);
+            put(&mut x, out, &[]);
+            assert!(m.fc1.k == D);
+            // SAFETY: x holds what half_mlp_new reads, in its order.
+            unsafe { half_mlp_new(x.as_ptr()) }
+        };
+        // SAFETY: x holds what half_new reads, in its order.
+        let layers = unsafe { half_new(x.as_ptr(), layers.len() as i32) };
+        Half { layers, moves: mlp(moves), options: mlp(options), preview: mlp(preview) }
     }
 }
 impl Drop for Half {
     fn drop(&mut self) {
-        // SAFETY: made by half_new, freed once.
-        unsafe { half_free(self.0) }
+        // SAFETY: made by half_new and half_mlp_new, freed once.
+        unsafe {
+            half_free(self.layers);
+            [self.moves, self.options, self.preview].into_iter().for_each(|m| half_mlp_free(m));
+        }
     }
 }
 impl Drop for Room {
     fn drop(&mut self) {
         // SAFETY: made by half_room, freed once.
         unsafe { half_room_free(self.0) }
+    }
+}
+
+/// norm(mlp(x)) of `rows` rows, in half precision when there is a copy of the two for it
+#[allow(clippy::too_many_arguments)]
+fn feed(half: Option<*mut c_void>, room: &mut Option<Room>, mlp: &Mlp, norm: &Norm, rows: usize, x: &mut [f32], a: &mut Vec<f32>,
+        b: &mut Vec<f32>) {
+    if let Some(half) = half {
+        assert!(x.len() >= rows * D);
+        // SAFETY: x holds the rows, and the room is this thread's own.
+        unsafe { half_mlp(half, Room::of(room), rows as i32, x.as_mut_ptr()) }
+    } else {
+        mlp.add_to(rows, x, a, b);
+        layer_norm_in_place(&mut x[..rows * D], &norm.w, &norm.b);
     }
 }
 
@@ -412,7 +452,6 @@ impl Model {
                 ff2: r.linear(4 * D, D, true),
             })
             .collect();
-        let half = half.then(|| Half::new(&layers));
         let (norm, ctx_proj) = (r.norm(D), r.linear(4 * D, D, true));
         let policy = Scorer {
             move_gain: r.take(D),
@@ -439,6 +478,9 @@ impl Model {
             v: r.linear(D, RANK, false),
         };
         let (value0, value2) = (r.linear(D, D, true), r.linear(D, 1, true));
+        let half = half.then(|| {
+            Half::new(&layers, &norm, (&mv_mlp, &mv_out_ln), (&policy.mlp, &policy.out_ln), (&preview.mlp, &preview.out_ln))
+        });
         assert!(r.x.is_empty() && r.plan.is_empty(), "weights left over");
         Model {
             head, active, names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
@@ -492,8 +534,7 @@ impl Model {
             add(x, row(&self.move_desc, c.at(m * MOVE_C + 1), D));
         }
         layer_norm_in_place(&mut rows, &self.mv_ln.w, &self.mv_ln.b);
-        self.mv_mlp.add_to(n, &mut rows, a, b);
-        layer_norm_in_place(&mut rows, &self.mv_out_ln.w, &self.mv_out_ln.b);
+        feed(self.half.as_ref().map(|h| h.moves), &mut s.half, &self.mv_mlp, &self.mv_out_ln, n, &mut rows, a, b);
         Moves { rows, of }
     }
 
@@ -664,15 +705,17 @@ impl Model {
         }
 
         // ---- the transformer ----
-        let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
         if let Some(half) = &self.half {
-            half.run(n, z, &mut s.half);
+            // SAFETY: z holds n positions, and the room is this thread's own.
+            unsafe { half_layers(half.layers, Room::of(&mut s.half), n as i32, z.as_mut_ptr()) }
+            std::mem::swap(h, z);
         } else {
+            let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
             for l in &self.layers {
                 l.run(n, z, &mut shift, a, b, c);
             }
+            layer_norm(z, &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
         }
-        layer_norm(z, &shift, grow(h, n * TOK * D), &self.norm.w, &self.norm.b);
         let four = zeros(a, n * 4 * D);
         for (h, y) in h[..n * TOK * D].chunks_exact(TOK * D).zip(four.chunks_exact_mut(4 * D)) {
             for t in 0..TOK {
@@ -766,8 +809,7 @@ impl Model {
                 add_product(y, row(ctx, i, D), &p.ctx);
             }
             layer_norm_in_place(e, &p.in_ln.w, &p.in_ln.b);
-            p.mlp.add_to(opts.len(), e, a, b);
-            layer_norm_in_place(e, &p.out_ln.w, &p.out_ln.b);
+            feed(self.half.as_ref().map(|h| h.options), &mut s.half, &p.mlp, &p.out_ln, opts.len(), e, a, b);
             p.score.apply(opts.len(), e, a);
             a.iter_mut().for_each(|x| *x = soft_cap(*x));
             p.u.apply(opts.len(), e, b);
@@ -801,8 +843,7 @@ impl Model {
             }
         }
         let rows = pre.len() * T;
-        p.mlp.add_to(rows, e, a, b);
-        layer_norm_in_place(e, &p.out_ln.w, &p.out_ln.b);
+        feed(self.half.as_ref().map(|h| h.preview), &mut s.half, &p.mlp, &p.out_ln, rows, e, a, b);
         let (lead, back, u, v) = (&mut *a, &mut *b, &mut *c, &mut *toks);
         p.lead.apply(rows, e, lead);
         p.back.apply(rows, e, back);
