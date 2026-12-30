@@ -316,7 +316,8 @@ def test_mps_the_inputs_are_the_same_bits(tbatch, monkeypatch):
         a, c = (inputs.RolloutInputs(b, perms, 64, d).minibatch(int(n > 64), which.to(d)) for d in ("cpu", "mps"))
         for k in ("mon_in", "act_in", "p_in", "o_in", "p_ix", "f_cnt", "mon_names"):
             assert torch.equal(a[k], c[k].cpu()), (n, k)
-        steps = [inputs.InputsAhead(b, perms[0], 64, 1, d) for d in ("cpu", "mps")]
+        plain = Batch5({k: v for k, v in b.items() if torch.is_tensor(v)})                      # (as a rollout's: no flag)
+        steps = [inputs.InputsAhead(plain, perms[0], 64, 1, d) for d in ("cpu", "mps")]
         for i, ic in enumerate(perms[0].split(64)):
             a, c = (s.minibatch(i, ic.to(d)) for s, d in zip(steps, ("cpu", "mps")))
             assert all(torch.equal(v, c[k].cpu()) for k, v in a.items() if torch.is_tensor(v) and v.dtype != torch.int64), n
@@ -337,7 +338,8 @@ def test_mps_outputs_losses_and_gradients_on_and_off(model, tbatch, monkeypatch)
 
 
 @mps
-def test_mps_updates_on_and_off_stay_close(tbatch, monkeypatch):
+@pytest.mark.parametrize("passes", [1, 2])
+def test_mps_updates_on_and_off_stay_close(tbatch, monkeypatch, passes):
     from vespasian.league import model_api
 
     monkeypatch.setattr(ppo5, "MINIBATCH", 48)
@@ -347,7 +349,7 @@ def test_mps_updates_on_and_off_stay_close(tbatch, monkeypatch):
         for mod, name in ALL_OFF:
             monkeypatch.setattr(mod, name, on)
         m = model_api.build(model_api.tiny_config(), seed=5).to("mps")
-        tr = ppo5.FastPPOTrainer(m, ppo.PPOConfig(lr=1e-4, batch_size=len(b)), device="mps", seed=9)
+        tr = ppo5.FastPPOTrainer(m, ppo.PPOConfig(lr=1e-4, batch_size=len(b), passes=passes), device="mps", seed=9)
         s = tr.update(ppo.Rollout(batch=b, actions=actions, old_logp=old_logp, old_value=ret, advantages=adv, returns=ret,
                                   opp_label=label))
         assert not s["skipped"]
