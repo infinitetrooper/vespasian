@@ -153,7 +153,8 @@ class _Records:
         self.run_seed = int(seed)
         self.best = int(league["best"])
         self.versions = {int(r["version"]): _rel(run_dir, r["path"]) for r in league.get("records", [])}
-        self.keep_checks = set()
+        self.opponents = {int(c["check"]) for c in league.get("checks", []) if c.get("joined")}     # gate.misses_join
+        self.keep_checks = set(self.opponents)
         ip = league.get("in_progress")
         if ip:
             self.keep_checks.add(int(ip["check"]))
@@ -179,8 +180,8 @@ class _Records:
         return False
 
     def required(self) -> set:
-        """Files that must exist: every promoted version and the best version's optimiser state."""
-        req = set(self.versions.values())
+        """Files that must exist: every promoted version, the best version's optimiser state, and the past opponents that missed their check."""
+        req = set(self.versions.values()) | {f"checks/check-{c:04d}.pt" for c in self.opponents}
         if self.best in self.versions:
             req.add(self.versions[self.best] + ".optim.pt")
         return req

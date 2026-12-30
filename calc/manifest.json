@@ -32,112 +32,88 @@
   "sim/pokemon.ts": "d94a6fdee0990f49f800fdf7320e17ea3aeb5c1cd0fff6133fe10ed3077504aa",
   "sim/side.ts": "789e9ddfd76bb38b17c00d99faa6d835fbefe737cf35dd6e694e6a5dca18b9c1"
  },
- "build_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
+ "build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
  "verify_run_seed": null,
- "written": "2026-12-26T11:54:46+00:00",
+ "written": "2026-12-30T18:45:10+00:00",
  "focused_recheck": {
-  "basis": "the same build on another Showdown commit, user decision 2026-12-26",
+  "basis": "V3's calculator, user decision 2026-12-31",
   "previous_build": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1",
   "previous_verify_run_seed": null,
   "reviewed": {
-   "commit": "6977f452aba1ae33ec6285395234f96ea61dc64f",
-   "calc_source_hash": "609b198a74e328dd91d948d1ede1abbbe6de717f5298441efb25770a1a0bc0c1"
+   "commit": "5075a34939d1127d53791003aad06d91563c1467",
+   "calc_source_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47"
   },
   "record": {
-   "path": "docs/verification/phase-3-showdown-2026-12-24/record.json",
-   "sha256": "4fcaab0743c5e348776e32c6e4f75541cd5cbb3a61a410419e79423d6d244d9e"
+   "path": "docs/verification/phase-3-v3-calculator-2026-12-30/record.json",
+   "sha256": "38522e9a90bb14fe210dc2522cb360b4b2b9f559fc876f4524b3f63593075c22"
   },
   "evidence": [
    {
-    "check": "showdown-games",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/showdown-games-1.json",
-    "sha256": "3f98f4133efd6869d00c842e8547c9a0a7f1183fdc99e82c93f84f4f71484ad5"
-   },
-   {
-    "check": "showdown-control",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/showdown-control-1.json",
-    "sha256": "31522e7d42564712c78a5ccc1806d5026c5e7448bd6eaff2fd2948eac7ad4600"
-   },
-   {
-    "check": "oldnew-games",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/oldnew-games-1.json",
-    "sha256": "d3aaac35d8c28c1de44b1853c3827b72b1feb822e59d11bab41290c5196cddd1"
+    "check": "oldnew-legal",
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-legal-1.json",
+    "sha256": "b62ecb3ef2d4bcdcfde10ca279d691d0308fb1292591ef0942bd06bf9fa1859a"
    },
    {
     "check": "oldnew-diff",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/oldnew-diff-1.json",
-    "sha256": "de797c8268acd4599eb7d38c8643a944ae841b0360e4b16ad14c792f16bc9ed1"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-diff-1.json",
+    "sha256": "f78a0b64d05ec238639abddca9e853021f4e43dc993b24e38a5d0acb74580c1d"
+   },
+   {
+    "check": "oldnew-games",
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-games-1.json",
+    "sha256": "f552345cf9f1834dc8e86ffe6c6956603f57528bacd4d5284e70dfe8ef1c1ee8"
+   },
+   {
+    "check": "oldnew-control",
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/oldnew-control-1.json",
+    "sha256": "ec44584841fa1619eaaef2d8ca5cfdc9be3878208b1a0143cd304d21f0414dfa"
    },
    {
     "check": "electroshot",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/electroshot-1.json",
-    "sha256": "14ef0ad7ce89d68e90b5f3d0c8616e1961006b20f5f39419a4014f329452505b"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/electroshot-1.json",
+    "sha256": "b0e39217abf3317d3cbd47bf7e72b6c95bf777c871d17b87887796ee1c9a9851"
    },
    {
     "check": "electroshot-control",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/electroshot-control-1.json",
-    "sha256": "df0a2458ef80ba0f1bc1e3185f7434adf97deeba68181ebd01252ea3435dd934"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/electroshot-control-1.json",
+    "sha256": "702f77ef392a17d6c03207f6746a8f4f2adf44c2a3f440c167bfdc50b9bd851e"
    },
    {
     "check": "charged-legal",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/charged-legal-1.json",
-    "sha256": "ce0822f393a790a34c23d95fb2a776f3698f620b7c23d5f3615bbb8d6d2fc4d9"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-legal-1.json",
+    "sha256": "3f66d6ac5a293106ffdd08e5ffcedd721f11743ecb8ac27f88f51e030422faaf"
    },
    {
     "check": "charged-legal-control",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/charged-legal-control-1.json",
-    "sha256": "6f9893b9d5901fa1f8baa88bdfa8d1d42f0a213a921a0f6192f3ca98780ccfb1"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-legal-control-1.json",
+    "sha256": "42389f18328e3b9ada1c4ae1858ccf005ad391803e7ec9ec4adaf0174b75e8ca"
    },
    {
     "check": "charged-given",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/charged-given-1.json",
-    "sha256": "e5227c1a522bbd2ecedcd062472c9f3afea8585541ab39fe2e44f70a0b1e5e81"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-given-1.json",
+    "sha256": "3028924f5690bd2ab36f45df34eae71b0d5af0ba0b6a0ef9c8244b34dc959274"
    },
    {
     "check": "charged-given-control",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/charged-given-control-1.json",
-    "sha256": "c3d48fa48b93f2a70acd0410831069fee22ab08db0f6849ba31d30ab704cb18d"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/charged-given-control-1.json",
+    "sha256": "346809d76b6e6def85e6af4d7bce363402f6f7aa1858331732e2a1fc68813da4"
    },
    {
     "check": "calc-fast-tests",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-2.json",
-    "sha256": "04d63b1d05f20da8d12d825f523bae4c220004f40320d29e73c17c30b5cb5ebd"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/calc-fast-tests-1.json",
+    "sha256": "44de991bf2007be3ec30ba34915bcc8f913d8bb5ffa78644c104b6dd965edd41"
    },
    {
     "check": "3.1c",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/3.1c-1.json",
-    "sha256": "a7f9375c8300384955bbcca6780ac248e76e2daa6d46b6e7631591e09be745ba"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/3.1c-1.json",
+    "sha256": "9e2f2a2789c787c83791e3595c260e55e300b943ee637a6cb4ab10404e3bf6cf"
    },
    {
     "check": "4.20",
-    "path": "docs/verification/phase-3-showdown-2026-12-24/4.20-1.json",
-    "sha256": "d4fe9a38f08ca96199fcf407a19718b4a1ff30c9f20a05f8affee0b354ef0c90"
+    "path": "docs/verification/phase-3-v3-calculator-2026-12-30/4.20-1.json",
+    "sha256": "5ae69e132a9a2cb492082ecf171344f651ebeb5fb0130b328b8154876e8f65f6"
    }
   ],
-  "earlier_attempts": [
-   {
-    "check": "calc-fast-tests",
-    "n": 1,
-    "seed": null,
-    "started": "2026-12-26T10:52:45+00:00",
-    "finished": "2026-12-26T10:57:13+00:00",
-    "classifications": [
-     {
-      "class": "invalid_test",
-      "reason": "The two failures are tests of the machine, not of the calculator: test_hygiene.py asks for a rustc under /opt/homebrew and finds the cloud machine's own Rust installer named in cargo's build folder. Both are on the known list docs/verification/v2/baseline-failing.txt. The node tests (309 passed) and cargo test (30 passed) are clean, and so are the other 281 pytest tests. From the next attempt on these two are left out by name (left_out in vespasian/calc/focused.py).",
-      "reviewer": "the Claude thread that built this update; no independent reviewer",
-      "test_fault": "test_hygiene.py checks 3.20b and 3.20d hold only on the user's Mac",
-      "at": "2026-12-26T10:58:38+00:00"
-     }
-    ],
-    "wrong_values": false,
-    "status": "fail",
-    "reason": "it left out no tests, the approval names ['tests/phase3/test_hygiene.py::test_rust_comes_from_homebrew_on_the_path_and_is_the_recorded_version', 'tests/phase3/test_hygiene.py::test_the_project_has_no_forbidden_rust_commands_or_toolchain_files']",
-    "evidence": {
-     "path": "docs/verification/phase-3-showdown-2026-12-24/calc-fast-tests-1.json",
-     "sha256": "de0f1006969ff7482b2ebb5a32aedae3338e96522098c48127c33e9946876235"
-    }
-   }
-  ]
+  "earlier_attempts": []
  }
 }

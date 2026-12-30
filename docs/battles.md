@@ -38,7 +38,11 @@ Every player here is the model's. Games against the two simple bots, look-ahead,
 
 `"speed": {"rust_game_threads": 2}` in `models/<name>.json` has the training games played here by two threads, in the trainer's own
 process. Left out, the Node workers play them and nothing changes. It needs believed closed sheets and has no look-ahead. A real run
-refuses it for now. Self-test games stay on the Node workers.
+refuses it for now.
+
+Self-test games between two models with these inputs are played here too, by four threads, because training is paused then
+(`play_games(rust_threads=)`). They are the same games: 400 of 400 between V2's I10 and I8, open and closed, logs included. Games
+against the bots, or against a model with other inputs such as V1, stay on the Node workers.
 
 Three jobs run side by side:
 

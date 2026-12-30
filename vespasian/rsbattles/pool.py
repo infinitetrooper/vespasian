@@ -142,6 +142,13 @@ def draw(scores, values, counts, uniforms, trims) -> tuple[np.ndarray, np.ndarra
     return choices, numbers
 
 
+def decide_frames(batch: Batch, names: list) -> list[dict]:
+    """The batch as the decide frames of the Node workers, for a policy that reads those."""
+    return [{"t": "decide", "w": 0, "g": name, "s": SIDES[side], "q": q, "kind": KINDS[kind], "rq": rq, "n": n, "hidden": bool(hidden),
+             "tk": batch.places(i), "enc": bytes(batch.block(i))}
+            for i, (name, (_, _, _, rq, q, n, side, kind, hidden, *_)) in enumerate(zip(names, batch.rows.tolist(), strict=True))]
+
+
 class Pool:
     def __init__(self, threads: int, profile: dict | None = None) -> None:
         self._pool = None
