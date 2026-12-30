@@ -74,6 +74,15 @@ function forWorker({w, calc, encoder, facts, games, pending, send, sendBlock}) {
 	function asked(st, side, n) {
 		const seat = st.la.rust[side];
 		if (!seat) return;
+		try {
+			follow(st, side, n, seat);
+		} catch (e) { // (the game goes on, and this seat looks ahead on Showdown)
+			process.stderr.write(`worker ${w}: look-ahead leaves the Rust engine for ${side}: ${e.stack}\n`);
+			delete st.la.rust[side];
+		}
+	}
+
+	function follow(st, side, n, seat) {
 		const lines = st.game.viewLines(side, seat.read);
 		seat.read += lines.length;
 		seat.player.lines(lines);

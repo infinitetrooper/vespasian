@@ -198,8 +198,7 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 		if (!rust || (c.depth > 1 && !root.request.teamPreview)) return null;
 		try {
 			return clock('world', () => (root.request.teamPreview ? rust.engine.preview(teamsOf(battle), seed, rust.player) : rust.player.world(worldText(battle), seed)));
-		} catch (e) {
-			if (!/^(?!text)[a-z]+:/.test(e.message)) throw e; // (a rule it does not have, by its name)
+		} catch { // (a rule it does not have, or a number it has no room for: `rust` in the result counts the worlds it took)
 			return null;
 		}
 	}

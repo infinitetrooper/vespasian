@@ -6,7 +6,7 @@ cargo build --release --locked --offline on the battles/ workspace, as vespasian
 library at battles/target/release/vespasian_battles.so and the add-on beside it as vespasian_battles.node (new files, so a process that
 has the old ones loaded is not disturbed) and loads both, which checks their build hash.
 
-build_hash() -> 64 hex characters: battles/c/build.rs embeds the same (inputs/node/hash.rs says what is hashed)
+build_hash() -> 64 hex characters: battles/c/build.rs and battles/node/build.rs embed the same (inputs/node/hash.rs says what is hashed)
 """
 from __future__ import annotations
 

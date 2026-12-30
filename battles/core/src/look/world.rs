@@ -421,6 +421,7 @@ pub fn build(text: &Text, seed: &str, format: &Format) -> Result<(Battle, [TeamS
         };
         *left = *turns;
         f.pseudo_order.push(kind);
+        f.pseudo_targeted |= 1 << kind as u8; // (Showdown's world gives it a target: engine/src/lookahead/build.js conditionState)
         if kind == PseudoWeather::MagicRoom {
             f.magic_room_source = by.map(|w| (side(w.0), w.1));
         }
