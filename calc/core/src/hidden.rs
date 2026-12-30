@@ -1016,7 +1016,7 @@ pub fn bucket_values_with(g: &mut Guesser, extra: &[String], req: &Request, row:
                 if let Some(c) = &o.not_computed {
                     return Ok(vec![Err(c.clone())]);
                 }
-                bandv.push((hp, o.dealt, o.crit_dealt));
+                bandv.push((hp, o.dealt.clone(), o.crit_dealt.clone()));
             }
         }
         res.push(Ok(BucketValues { out, stats, band: bandv }));
@@ -1310,7 +1310,7 @@ fn dealt_of(o: &DamageOut) -> Dealt {
     } else if o.dealt.is_empty() {
         None // no values after the damage step: nothing to compare
     } else {
-        Some(Rc::new((o.dealt, o.crit_dealt)))
+        Some(Rc::new((o.dealt.clone(), o.crit_dealt.clone())))
     }
 }
 

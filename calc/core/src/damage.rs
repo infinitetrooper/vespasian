@@ -1074,7 +1074,7 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
         let (dealt, crit_dealt) = dealt_lists(ctx, &plan, &rolls, &rolls)?;
         return Ok(DamageOut {
             kind: Kind::Damage,
-            rolls,
+            rolls: rolls.clone(),
             crit_rolls: rolls,
             type_mod: None,
             accuracy: Some(acc),
@@ -1127,13 +1127,13 @@ fn values(ctx: &mut Ctx, acc: Accuracy, spread: bool, formulas_only: bool) -> Re
     let mut stat_events: Option<(Event, Event)> = None;
     // the steps differ by the critical hit alone, and the ModifyDamage event seldom at all
     let (mut first, mut damage_event): (Option<Steps>, Option<Event>) = (None, None);
-    let mut states: [(Rolls, Option<Formula>); 2] = [(Rolls::NONE, None); 2];
+    let mut states: [(Rolls, Option<Formula>); 2] = [(Rolls::NONE, None), (Rolls::NONE, None)];
     for state in 0..2 {
         // getDamage: the critical hit forced (move.willCrit), then runEvent('CriticalHit') (U7)
         ctx.crit = false;
         ctx.crit = state == 1 && critical_hit_event(ctx);
         if state == 1 && !ctx.crit {
-            states[1] = states[0]; // no critical hit after all: the same computation
+            states[1] = states[0].clone(); // no critical hit after all: the same computation
             continue;
         }
         let mut atk_boost = moves::boost_of(if foul_play { ctx.target } else { ctx.attacker }, atk_stat);
@@ -1284,8 +1284,8 @@ impl DealtPlan {
     /// An error never depends on the values, so one list's is the other's.
     pub fn dealt_at(&self, rolls: &Rolls, (hp, maxhp): (Option<i32>, Option<i32>)) -> Result<Rolls, String> {
         let Some(hp) = hp else { return Ok(Rolls::NONE) };
-        let mut out = *rolls;
-        self.deal(&mut out.values[..rolls.len], hp as i64, maxhp.map(i64::from))?;
+        let mut out = rolls.clone();
+        self.deal(&mut out, hp as i64, maxhp.map(i64::from))?;
         Ok(out)
     }
 

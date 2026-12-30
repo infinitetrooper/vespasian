@@ -72,26 +72,29 @@ pub enum Accuracy {
     NeverHits,
 }
 
-/// The values of the 16 rolls (or none), kept in place: a decision makes thousands of these lists. Read as a slice.
-#[derive(Clone, Copy)]
-pub struct Rolls {
-    len: usize,
-    values: [i64; 16],
-}
+/// The values of the 16 rolls (or none). Read as a slice.
+#[derive(Clone)]
+pub struct Rolls(Option<Box<[i64; 16]>>);
 
 impl Rolls {
     /// 16 values, by roll.
     pub fn of(values: [i64; 16]) -> Self {
-        Rolls { len: 16, values }
+        Rolls(Some(Box::new(values)))
     }
 
-    pub const NONE: Rolls = Rolls { len: 0, values: [0; 16] };
+    pub const NONE: Rolls = Rolls(None);
 }
 
 impl std::ops::Deref for Rolls {
     type Target = [i64];
     fn deref(&self) -> &[i64] {
-        &self.values[..self.len]
+        self.0.as_ref().map_or(&[], |v| &v[..])
+    }
+}
+
+impl std::ops::DerefMut for Rolls {
+    fn deref_mut(&mut self) -> &mut [i64] {
+        self.0.as_mut().map_or(&mut [], |v| &mut v[..])
     }
 }
 
