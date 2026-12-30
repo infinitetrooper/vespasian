@@ -355,6 +355,9 @@ If it stops, the same command goes on where it was. `--also pack` plays a second
 
 ## 11. Publish, only after a PASS
 
+**MD V2 is published without one:** the owner's exception of 2026-12-30 ([decisions.md](decisions.md)). It skips step 10 and the command below, and goes
+straight to [release/mac-checklist.md](release/mac-checklist.md).
+
 ```sh
 .venv/bin/python -m vespasian.league.benchmark --check runs/benchmark/md-v2-IM && .venv/bin/python -m vespasian.league.export --version-file $MODEL --out .cache/models/md-v2.safetensors --settings models/md-v2.json
 ```

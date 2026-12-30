@@ -8,15 +8,20 @@ damage numbers, but no human games and no strategy.
 
 **New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
 
-**[Vespasian MD V1](https://huggingface.co/infinitetrooper/vespasian-md)** is the first release.
+**[Vespasian MD V2](https://huggingface.co/infinitetrooper/vespasian-md)** is the newest release.
 
 ## Models
 
 The models are published on Hugging Face, not kept in this repository.
 
-| Model | What it is | Download |
-| --- | --- | --- |
-| **Vespasian MD V1** | The first release. Plays Pokémon Champions doubles under VGC 2026 Regulation M-D, and knows 100 Pokémon and open team sheets. An early model: it loses more games than it wins on Showdown. | [Hugging Face](https://huggingface.co/infinitetrooper/vespasian-md) |
+| Model | What it is | Games won against the max-damage bot | Highest Elo on Showdown | Download |
+| --- | --- | --- | --- | --- |
+| **Vespasian MD V2** | The newest release. Knows all 289 legal Pokémon, and plays both open and closed team sheets. | 74.6% | 1715 | [Hugging Face](https://huggingface.co/infinitetrooper/vespasian-md) |
+| **Vespasian MD V1** | The first release. Knows 100 Pokémon and open team sheets. | 73.6% | 1446 | [Hugging Face](https://huggingface.co/infinitetrooper/vespasian-md/tree/MD-V1) |
+
+All of them play Pokémon Champions doubles under VGC 2026 Regulation M-D. The max-damage bot always picks the move that does the most
+damage. Each model met it in 1,000 games on its own kind of teams, so the two figures can't be compared closely. The Elo is the highest
+reached with look-ahead, against other bots and people who chose to play one.
 
 A model's name says what it plays, then its version: "MD" is Regulation M-D, and "V1" is the first release for it.
 
@@ -28,12 +33,12 @@ every turn. It also says how likely it thinks it is to win.
 | | |
 | --- | --- |
 | Format | Pokémon Champions, VGC 2026 Regulation M-D, doubles |
-| Team sheets | Open. It has never trained with hidden ones. |
-| Pokémon it trained with | 100 of the 289 legal ones: the most used of the season before |
+| Team sheets | Open and closed, half of its training games each |
+| Pokémon it trained with | All 289 legal ones, on 100,000 teams built from public data |
 | Model | A transformer with about 5 million parameters |
 | Training | Self-play with PPO, scored only on winning or losing |
 | Hardware | One Apple M1 MacBook Air with 16 GB of memory |
-| Look-ahead | None. Each decision is one pass through the model. |
+| Look-ahead | None in training. The online bot can try out one turn before it moves. |
 
 ## Set it up
 
@@ -56,10 +61,10 @@ When the bot is online, challenge **Vespasianus** on [Pokémon Showdown](https:/
 Or play a published model on your own computer. It needs no account, and gives you a team if you have none. One line gets everything it needs:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v2.sh | sh
 ```
 
-With this repository already on your computer, `./play.sh` does the same.
+With this repository already on your computer, `./play.sh` does the same. For MD V1, use `get/md-v1.sh` in that line, or `./play.sh MD-V1`.
 
 [docs/play.md](docs/play.md) has more on both, and on running a bot of your own.
 
@@ -90,8 +95,7 @@ Showdown is pinned to one version, because the calculator was checked against ex
 ## Limits
 
 - It knows one format and one regulation. Anything else is untested.
-- It trained with 100 of the 289 legal Pokémon. The others are allowed, but it plays them worse.
-- It has never trained against hidden team sheets, and does clearly worse against them.
+- It has met rare Pokémon much less often than common ones.
 - Do not use it for advice during tournament games. Showdown's staff [treat that as cheating](https://www.smogon.com/forums/threads/initial-policy-on-bots.3789528/).
 
 ## Licence and credits

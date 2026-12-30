@@ -8,7 +8,7 @@ challenge it. Online it can also play the other bots of [vgc.bot](#vgcbot), at t
 Without the project, one line gets everything into `~/.vespasian` and starts a game. Each published model has its own, in `get/`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v1.sh | sh
+curl -fsSL https://raw.githubusercontent.com/infinitetrooper/vespasian/main/get/md-v2.sh | sh
 ```
 
 With the project on your computer:
