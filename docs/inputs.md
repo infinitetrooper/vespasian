@@ -27,7 +27,18 @@ closed-sheet games.
 compares the calculator's input, and at every decision the legal choices, the spreads still possible, and the input rows, byte for byte.
 The marks were written before the first run: `tests/battles/thresholds.json`.
 
-@@RESULTS@@
+Results (30 December 2026, one cloud machine), over four runs:
+
+| What | Compared | Different |
+| --- | --- | --- |
+| Calculator's input, after every line | 3,219,253 | 0 |
+| Input rows of a decision | 250,406 | 0 |
+| Legal choices and spreads still possible | 250,629 decisions | 0 |
+
+125,685 of the decisions were with open sheets, 124,944 with closed ones, and 65,629 with hidden names. In 223 more, today's encoder refused
+to write rows (Court Change, below). Every rare event the comparison counts (Illusion, Transform, Ally Switch, Skill Swap, Cud Chew, Revival
+Blessing, and so on) came up at least 200 times, except a Future Sight or Doom Desire landing (132) and a landing Wish (80), which are only
+counted since the last run.
 
 ```
 node engine/src/harness/inputs_identity.js --decisions 100000 --jobs 3 --seed 51

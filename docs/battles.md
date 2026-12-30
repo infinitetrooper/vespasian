@@ -47,10 +47,24 @@ The marks were written before the code: `tests/battles/thresholds.json`.
 
 `python -m vespasian.rsbattles.identity --games 20000 --seed 1 --jobs 4` plays whole games on today's path (Showdown, the bot's reader, the
 calculator, the encoder), then the same games here. It compares every decision, every input row, every choice with forced ones and
-refusals, the result, and the replay record.
+refusals, the result, and the replay record. Where today's encoder refuses to write rows ([inputs.md](inputs.md), Court Change), there are
+none to compare.
 
 @@RESULTS@@
 
 ## Speed
 
-@@SPEED@@
+`python -m vespasian.rsbattles.bench [--threads N]`: games between MD V2's teams, half open and half closed, moves drawn at random, no
+model. Counted are decisions the model would be asked. Median (and range) of 5 runs each on a shared cloud machine with 4 cores, 30 December
+2026:
+
+| Threads | Decisions a second | Microseconds for a decision, per thread |
+| --- | --- | --- |
+| 1 | 1,307 (1,116 to 1,445) | 765 (692 to 896) |
+| 4 | 3,980 (3,476 to 5,023) | 1,005 (796 to 1,151) |
+
+**The mark, 700 on one core, was not met** in this set of runs. The machine's speed swings: earlier that day, a build with the same work
+on one core took 609 to 702. Today's Node worker took 3,054 on another cloud machine (the V3 speed design), so this is about 4 times faster. The calculator is
+about 60% of what is left, reading the battle's lines about 17%.
+
+A game stays with one thread, and about 128 games for each thread are enough: more of them only cost cache.

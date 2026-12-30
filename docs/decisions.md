@@ -1269,6 +1269,14 @@ Rows without a package are from the plan, the last six from W11. Section and rul
 | Singles, Terastallization, and Gen 9 rules stay in | 2026-12-30 | Accepted by the user with the choice of engine, though V3 doesn't play them. | Most of the recorded games that prove the engine use them. |
 | A missing rule stops the battle | 2026-12-30 | "no rule for ..." instead of playing on without the effect. | A silent gap would teach the model a wrong game. |
 
+### V3's games and inputs in Rust (2026-12-30)
+
+| Decision | Date | Choice | Why |
+|---|---|---|---|
+| Both kinds of sheets are read from the battle's lines | 2026-12-30 | V3's inputs come from what a player is shown, as the bot's do, with open sheets too. V2's open-sheet training reads Showdown's battle object. | One reader for training and play, which cannot see hidden things. The two differed in 7 of 28,061 positions: [inputs.md](inputs.md). |
+| A screen of unknown length after Court Change | 2026-12-30 | V3 counts it as a 5-turn screen until it has lasted longer. V2's encoder refuses the decision. | Only the certain turns are claimed, and the input format stays as it is. 54 of 105,567 teams have the move. |
+| V3's games: many in one call, played by threads | 2026-12-30 | `battles/`, called from Python through a C interface. All players are the model's; the simple bots, look-ahead, and the Showdown bot stay on Node. | The model wants large batches; no worker processes or JSON in between. [battles.md](battles.md) |
+
 ## Look-ahead (2026-12-24)
 
 The user reopened "no look-ahead": it should be a setting, from off to at most 3 turns, for play and for training, built apart and merged on top of V2. The plan and its
