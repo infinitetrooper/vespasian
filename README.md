@@ -82,7 +82,8 @@ The models that a training run makes on the way are called iterations: I0, I1, I
 | `showdown-live/` | The bot on Pokémon Showdown (Python and JavaScript) |
 | `calc/` | The damage calculator, checked against Showdown's own (Rust) |
 | `encoder/` | Turns a battle into the model's input (Rust) |
-| `inputs/` | The same in one faster step, for the next model. Not used yet (Rust) |
+| `inputs/` | The same in one faster step, for the next model (Rust) |
+| `battles/` | The next model's games: many battles at once, with their inputs. Not used yet (Rust) |
 | `data/` | Usage statistics, teams and tables |
 | `docs/` | Design, decisions and test reports. [Start here.](docs/README.md) |
 

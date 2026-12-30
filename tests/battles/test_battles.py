@@ -84,12 +84,12 @@ def test_threads_and_the_order_of_answers_change_nothing(teams):
 
 @built
 def test_a_player_is_not_told_what_it_cannot_see(teams):
-    """The other side's two Pokémon that stay at home get another item and other moves, and all six other spreads where the game does
-    not depend on them: a closed-sheet player's rows are the same to the end."""
+    """The other side's two Pokémon that stay at home get other items, moves, natures and spreads: a closed-sheet player's rows are the
+    same to the end."""
     a, b = teams[0], teams[9]
     sets = [s.split("|") for s in b.split("]")]
-    for s in sets[4:]:
-        s[2], s[4], s[5], s[6] = "LightClay", "Protect,Rest,SleepTalk,Substitute", "Bold", "32,,32,,2,"
+    for s, item in zip(sets[4:], ("LightClay", "IcyRock")):
+        s[2], s[4], s[5], s[6] = item, "Protect,Rest,SleepTalk,Substitute", "Bold", "32,,32,,2,"
     other = "]".join("|".join(s) for s in sets)
     assert other != b
     seen = []

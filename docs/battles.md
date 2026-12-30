@@ -1,0 +1,56 @@
+# V3's games
+
+`battles/` plays the games MD V3 learns from, all in Rust: the battle engine (`sim/`), both players' reading of the battle and the
+model's input rows (`inputs/`), and the damage calculator (`calc/`). One call plays many games on and hands back every decision the model
+has to make, with its input rows, in one piece of memory.
+
+**Nothing trains on it yet.** MD V2 and the Showdown bot keep their Node workers.
+
+## Using it
+
+```
+python -m vespasian.rsbattles.build
+```
+
+```python
+from vespasian.rsbattles.pool import Pool
+
+pool = Pool(threads=4)
+batch = pool.step((), games)                # start games: {id, seed, teams, closed, ...}
+while len(batch):
+    answers = [...]                         # (game, q, choice) for any of the decisions that wait
+    batch = pool.step(answers, new_games)   # batch.rows, batch.block(i), batch.places(i), batch.ends
+```
+
+`vespasian/rsbattles/pool.py` says what each field is. `Server`, in the same file, puts a pool behind the match mode of
+`BridgeServer`, so the self-play actor's scheduler and batch policy work with it unchanged.
+
+- Python's lock is free during a step, so the model can run on one batch while the next is made.
+- A decision with one choice only is made inside.
+- A refused choice comes back as a new decision of the same round.
+- A game past turn 150 is a draw, as today.
+- The number of threads changes nothing in what comes back.
+- A game that fails (the engine stops loudly when it has no rule for something) ends with reason `crash` and its error. The others play on.
+
+Every player here is the model's. Games against the two simple bots, look-ahead, and the bot on Showdown stay on the Node workers.
+
+## Hidden information
+
+A player is given its own request and its own battle lines (the engine's `Renderer` for that side), nothing else. The opponent's
+natures are cut out of an open team sheet, and a closed game's player never reads the sheet. `tests/battles/test_battles.py` changes what
+a player can't see and checks that its rows stay the same to the end of the game, and that nothing in `battles/core` asks the engine for
+the battle's full state.
+
+## How it is checked
+
+The marks were written before the code: `tests/battles/thresholds.json`.
+
+`python -m vespasian.rsbattles.identity --games 20000 --seed 1 --jobs 4` plays whole games on today's path (Showdown, the bot's reader, the
+calculator, the encoder), then the same games here. It compares every decision, every input row, every choice with forced ones and
+refusals, the result, and the replay record.
+
+@@RESULTS@@
+
+## Speed
+
+@@SPEED@@
