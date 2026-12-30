@@ -83,7 +83,8 @@ pub fn oracle_format(format: &Format) -> Format {
 
 /// The battle the oracle is compared with: [`oracle_format`], Showdown's
 /// Gen 5 stream from `seed`, the draws traced.
-fn try_new_battle(format: &Format, teams: &[Team; 2], seed: [u16; 4]) -> Result<Battle, pikapro::TeamError> {
+/// The battle a scenario starts, or why its teams are refused.
+pub fn try_new_battle(format: &Format, teams: &[Team; 2], seed: [u16; 4]) -> Result<Battle, pikapro::TeamError> {
     let options = BattleOptions::new(Seed::ShowdownGen5(seed)).with_rng_trace();
     Battle::new(oracle_format(format), teams.clone(), options)
 }
