@@ -29,6 +29,8 @@ puts all into the run's trainer block; without them it says nothing about them, 
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
 choosing moves in Rust (chooser/); "half": true beside it, its layers in half precision, which a real run refuses for now.
+{"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
+for now.
 Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
@@ -171,7 +173,8 @@ SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "bel
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
 LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fast_gpu", "scale_loss")})
-SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}), "games_in_flight": _whole(8), "learner": LEARNER_SPEED})
+SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}),
+                     "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "rust_game_threads": _whole(1)})
 
 MIN_GAIN = _object({"points": _number(0, above=True), "doublings": _whole(1), "first_games": _whole(1), "checks": _whole(1)})
 
@@ -281,6 +284,8 @@ def check(settings: dict) -> dict:
                 _fail(k, f"run_config_layout 'v1' has no place for it, so it must be {want!r}, got {_get(settings, k)!r}")
     if settings["sheets"]["closed_facts"] == "believed" and settings["odds"]["sets"] is None:
         _fail("odds.sets", "sheets.closed_facts 'believed' needs a set-odds file, got null")
+    if _get(settings, "speed.rust_game_threads") is not None and settings["sheets"]["closed_facts"] != "believed":
+        _fail("speed.rust_game_threads", "games in Rust fill in the likeliest hidden sets, so sheets.closed_facts must be 'believed'")
     for k in ("odds.sets", "start_from"):
         if _get(settings, k) is None and _get(settings, f"{k}_sha256") is not None:
             _fail(f"{k}_sha256", f"must be null while {k} is null")
@@ -569,6 +574,8 @@ def _trainer_speed(speed: dict) -> dict:
         out["actor"] = dict(speed["actor"])
     if "games_in_flight" in speed:
         out["games_in_flight"] = speed["games_in_flight"]
+    if "rust_game_threads" in speed:
+        out["rust_game_threads"] = speed["rust_game_threads"]
     if speed.get("learner"):
         out["learner_options"] = dict(speed["learner"])
     return out
@@ -594,8 +601,9 @@ def check_run_block(cfg: dict) -> None:
         got = (cfg.get("trainer") or {}).get(key)
         if got != want:
             _fail(f"trainer.{key}", f"is {got!r}, but settings.speed asks for {want!r}")
-    if "games_in_flight" in (cfg.get("trainer") or {}) and "games_in_flight" not in (b.get("speed") or {}):
-        _fail("trainer.games_in_flight", "is set, but settings.speed does not ask for it")
+    for key in ("games_in_flight", "rust_game_threads"):
+        if key in (cfg.get("trainer") or {}) and key not in (b.get("speed") or {}):
+            _fail(f"trainer.{key}", "is set, but settings.speed does not ask for it")
     if not cfg["dev"]:
         for key in ("profile.buckets", "profile.sets", "teams.pack", "start_from"):
             if _get(b, key) is not None and _get(b, f"{key}_sha256") is None:

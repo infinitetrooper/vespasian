@@ -5,6 +5,7 @@
         team}, for the batch of games that starts at first_game
     .get(game_no, what) -> packed team
     .waits  how often get() had to wait (once at the start and after a restart; more means the batches are too small)
+    .wait_s for how many seconds in all
 
 A team is a pure function of its seed (check 4.6) and of the packs its batch of games draws from (teampool.py keeps
 those), and the seeds come from the game's number, so when a team is made changes no game. Batches are [k * batch, (k + 1) * batch) games; the next one is started in one background thread (which
@@ -13,6 +14,7 @@ runs one helper process) as soon as a game of the current one is asked for. A fa
 from __future__ import annotations
 
 import concurrent.futures
+import time
 
 WHAT = ("team_a", "team_b")
 
@@ -25,7 +27,7 @@ class TeamSupply:
         self.teams: dict = {}                # batch number -> {(game_no, what): packed team}
         self._ahead: dict = {}               # batch number -> Future
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="teams")
-        self.waits = 0
+        self.waits, self.wait_s = 0, 0.0
 
     def _make(self, k: int) -> dict:
         keys = [(i, w) for i in range(k * self.batch, (k + 1) * self.batch) for w in WHAT]
@@ -36,9 +38,10 @@ class TeamSupply:
     def get(self, game_no: int, what: str) -> str:
         k = int(game_no) // self.batch
         if k not in self.teams:
-            fut = self._ahead.pop(k, None)
+            fut, t0 = self._ahead.pop(k, None), time.perf_counter()
             self.waits += fut is None or not fut.done()
             self.teams[k] = self._make(k) if fut is None else fut.result()
+            self.wait_s += time.perf_counter() - t0
             for old in [x for x in self.teams if x not in (k - 1, k)]:
                 del self.teams[old]
             for old in [x for x in self._ahead if x != k + 1]:       # a restart moved the game number

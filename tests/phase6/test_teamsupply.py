@@ -91,3 +91,46 @@ def test_a_failure_in_the_background_is_raised_not_swallowed():
             play(s, 0, 40)
     finally:
         s.close()
+
+
+# ---- the helper process that stays (play.TeamMaker)
+PACK = "pack:data/packs/md-v2/pack.json.gz"
+SEEDS = [5, 6, 7, 2**31 + 5, 2**32 - 1]
+
+
+def test_one_helper_answers_every_ask_as_a_helper_of_its_own_would():
+    from vespasian.league import play
+
+    with play.TeamMaker(PACK) as maker:
+        first = maker.drawn(SEEDS)
+        pid = maker._p.pid
+        assert maker.drawn(SEEDS[::-1]) == first                      # what was asked before changes nothing
+        assert maker.drawn([]) == ({}, {}) and maker._p.pid == pid
+    for s in SEEDS:
+        assert play.drawn_teams([s], PACK) == ({s: first[0][s]}, {s: first[1][s]})
+
+
+def test_a_helper_that_ends_says_why():
+    from vespasian.league import play
+
+    with play.TeamMaker("pack:nowhere.json.gz") as maker, pytest.raises(RuntimeError, match="nowhere.json.gz is missing"):
+        maker.drawn([1])
+
+
+def test_close_ends_an_ask_that_waits():
+    from vespasian.league import play
+
+    maker, seen = play.TeamMaker(PACK), []
+
+    def ask():
+        try:
+            maker.drawn(range(200_000))
+        except RuntimeError as e:
+            seen.append(e)
+
+    t = threading.Thread(target=ask)
+    t.start()
+    time.sleep(1.5)
+    maker.close()
+    t.join(10)
+    assert not t.is_alive() and seen and maker._p is None

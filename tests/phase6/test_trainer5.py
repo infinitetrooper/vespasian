@@ -176,7 +176,7 @@ def test_trainer5_with_its_own_actor_device(tmp_path):
         live = tr.live_settings()["actor"]
         assert live == {"device": "cpu", "inference": True, "vector": True, "cpu_inputs": True, "one_copy": True,
                         "one_read": True,
-                        "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True}
+                        "rust": False, "half": False, "keep_tables": True, "from_blocks": True, "fast_end": True, "merge_inputs": True, "lean_play": True}
         assert tr.live_settings()["event_shortcut"] == "on"
         while tr.state()["feed_counts"].get("train_past", 0) < 2:
             tr.train_updates(1)
