@@ -107,9 +107,11 @@ impl Gen {
         if let Some(inner) = o.get("list") {
             let (ty, dec, _) = self.ty(inner, parent, &format!("{}[]", key));
             let tj = self.to_json_of(inner, "x");
+            // a side's Pokémon are shared between copies of a battle (input.rs `Mons`)
+            let (list, end) = if (parent, key) == ("Side", "mons") { ("Mons".into(), "xs.into()") } else { (format!("Vec<{}>", ty), "xs") };
             return (
-                format!("Vec<{}>", ty),
-                format!("{{ let n = r.count()?; let mut xs = Vec::with_capacity(n); for _ in 0..n {{ xs.push({}); }} xs }}", dec),
+                list,
+                format!("{{ let n = r.count()?; let mut xs = Vec::with_capacity(n); for _ in 0..n {{ xs.push({}); }} {} }}", dec, end),
                 format!("Value::Array(v.iter().map(|x| {}).collect())", tj),
             );
         }

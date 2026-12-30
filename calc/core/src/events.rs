@@ -197,37 +197,75 @@ fn run_order<H>(handlers: &[(Key, H)], order: &[usize], relay: i64, apply: &impl
     chain.apply(value)
 }
 
-/// One numeric event whose handlers only chain modifiers, whatever the value: the event's modifiers once every handler
-/// has run, so that they can be applied to many values.
-pub struct Chained {
-    /// the modifier in the first order, and those of other orders that differ from it (seldom any)
-    first: i64,
-    others: Vec<i64>,
+/// What an event does to any value, once its handlers have run in one order: the one handler that returns
+/// `this.modify(value, x)` (Hustle, a sandstorm, snow), if there is one, then the chained modifiers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Factor {
+    scale: Option<i64>,
+    chain: i64,
 }
 
-impl Chained {
-    /// `all`: the handlers' `handler_orders` (none for no handlers).
-    pub fn new<H>(handlers: &[(Key, H)], all: &[Vec<usize>], apply: impl Fn(&H, &mut Chain)) -> Self {
-        let modifier = |order: &[usize]| {
+impl Factor {
+    #[inline]
+    pub fn apply(&self, value: i64) -> i64 {
+        modify_by(self.scale.map_or(value, |s| modify_by(value, s)), self.chain)
+    }
+
+    /// The most it raises a value by, its rounding aside: a multiplier of 1 or more.
+    pub fn most(&self) -> f64 {
+        (self.scale.map_or(1.0, |s| s as f64 / 4096.0) * self.chain as f64 / 4096.0).max(1.0)
+    }
+}
+
+/// One numeric event whose handlers do the same to every value (`H::steady`): worked out once, for many values.
+#[derive(Debug)]
+pub struct Steady {
+    /// what the event does in the first order, and in the other orders that differ from it (seldom any)
+    first: Factor,
+    others: Vec<Factor>,
+}
+
+impl Steady {
+    /// `all`: the handlers' `handler_orders`. None when two handlers return a value of their own (which one rounds
+    /// first could matter).
+    pub fn new<H>(handlers: &[(Key, H)], all: &[impl AsRef<[usize]>], apply: impl Fn(&H, i64, &mut Chain) -> Ret) -> Option<Self> {
+        let factor = |order: &[usize]| {
             let mut chain = Chain::new();
+            let mut scale = None;
             for &i in order {
-                apply(&handlers[i].1, &mut chain);
+                // `modify` of 4096 by x is x's own modifier
+                if let Ret::Value(v) = apply(&handlers[i].1, 4096, &mut chain) {
+                    if scale.replace(v).is_some() {
+                        return None;
+                    }
+                }
             }
-            chain.modifier_4096()
+            Some(Factor { scale, chain: chain.modifier_4096() })
         };
-        let first = modifier(all.first().map_or(&[], |o| o));
-        let others = all.iter().skip(1).map(|o| modifier(o)).filter(|&m| m != first).collect();
-        Chained { first, others }
+        let first = factor(all.first().map_or(&[], |o| o.as_ref()))?;
+        let mut others = Vec::new();
+        for o in all.iter().skip(1) {
+            let f = factor(o.as_ref())?;
+            if f != first {
+                others.push(f);
+            }
+        }
+        Some(Steady { first, others })
     }
 
     /// What run_ordered gives for a value (0 or more) and the same handlers.
     #[inline]
     pub fn apply(&self, value: i64) -> Result<i64, String> {
-        let out = modify_by(value, self.first);
-        if self.others.iter().any(|&m| modify_by(value, m) != out) {
+        let out = self.first.apply(value);
+        if self.others.iter().any(|f| f.apply(value) != out) {
             return Err(CAUSE_TIE.to_string());
         }
         Ok(out)
+    }
+
+    /// The factor, when every order has the same one: no value can then be an error.
+    pub fn only(&self) -> Option<Factor> {
+        self.others.is_empty().then_some(self.first)
     }
 }
 

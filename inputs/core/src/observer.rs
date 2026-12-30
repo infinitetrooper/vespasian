@@ -309,7 +309,7 @@ impl Observer {
             None => {
                 let species = side.sheet[k].species;
                 let dex = ids.dex.clone();
-                let Some(name) = dex.illusionist(species) else { return };
+                let name = dex.base_name(species);
                 self.t.mon(Ident { side: self.foe, pos: None, name }, Some(species), ids)
             }
         };
@@ -351,19 +351,16 @@ impl Observer {
 
     /// Closed sheets with beliefs: the opponent's sheet is what the reader of the lines has been shown (pipeline.js
     /// _shownSheets), before new lines are read and, `read`, after.
-    pub fn show_sheet(&mut self, b: &Believed, read: bool, ids: &mut Ids) -> Result<(), String> {
+    pub fn show_sheet(&mut self, b: &Believed, read: bool, ids: &Ids) -> Result<(), String> {
         let side = &mut self.t.sides[self.foe];
         if side.sheet.len() != b.opp.len() {
             return Err(format!("beliefs about {} Pokémon of a sheet of {}", b.opp.len(), side.sheet.len()));
         }
-        for (set, is) in side.sheet.iter_mut().zip(b.opp) {
-            set.species = ids.id(is.species);
-            set.moves.clear();
-            for m in &is.moves {
-                set.moves.push(ids.id(m));
-            }
-            set.item = ids.id(is.item.unwrap_or(""));
-            set.ability = ids.id(is.ability.unwrap_or(""));
+        for (set, is) in side.sheet.iter_mut().zip(&b.opp) {
+            set.species = is.shown.species;
+            set.moves.clone_from(&is.shown.moves);
+            set.item = is.shown.item.unwrap_or(Sym::NONE);
+            set.ability = is.shown.ability.unwrap_or(Sym::NONE);
         }
         if !read {
             return Ok(());
@@ -371,11 +368,11 @@ impl Observer {
         for (_, m) in &side.mons {
             let m = &mut self.t.pool[*m];
             let Some(is) = m.sheet.map(|k| &b.opp[k]) else { continue };
-            if let Some(x) = is.now_item.filter(|x| !x.is_empty() && !m.item.is_some_and(Sym::some)) {
-                m.item = Some(ids.item(x));
+            if let Some(x) = is.now_item.filter(|x| x.some() && !m.item.is_some_and(Sym::some)) {
+                m.item = Some(ids.dex.item_id(x));
             }
-            if let Some(x) = is.now_ability.filter(|x| !x.is_empty() && !m.ability.is_some_and(Sym::some)) {
-                m.ability = Some(ids.ability(x));
+            if let Some(x) = is.now_ability.filter(|x| x.some() && !m.ability.is_some_and(Sym::some)) {
+                m.ability = Some(ids.dex.ability_id(x));
             }
         }
         Ok(())
@@ -406,7 +403,7 @@ impl Observer {
         }
         if let Some(b) = believed {
             for m in &mut opp {
-                believe(m, &b.opp[m.sheet.unwrap_or(0)], ids);
+                believe(m, &b.opp[m.sheet.unwrap_or(0)]);
             }
         }
         Observation { turn: self.t.turn, preview, own, opp, mega_available: [mega_own, mega_opp], mega_available_known: known }
@@ -613,19 +610,21 @@ impl Observer {
 }
 
 /// The guesses for what the observation does not show of an opponent (pipeline.js _beliefsInto).
-fn believe(m: &mut MonView, is: &crate::OppKnown, ids: &mut Ids) {
+fn believe(m: &mut MonView, is: &crate::OppKnown) {
     // a swap between two opponents names no abilities, and the tracker keeps both; the caller knows what is known
     if m.ability.is_some() {
-        m.ability = is.now_ability.map(|a| ids.id(a));
+        m.ability = is.now_ability;
     }
-    let guess = |shown: Option<Sym>, g: Option<(&str, f64)>, ids: &mut Ids| if shown.is_some() { None } else { g.map(|(x, p)| (ids.id(x), p)) };
     let mut has: Vec<Sym> = Vec::with_capacity(MOVES);
     for x in &m.moves {
         if !has.contains(&x.id) {
             has.push(x.id);
         }
     }
-    let moves: Vec<_> = is.guessed_moves.iter().map(|(x, p)| (ids.id(x), *p)).filter(|x| !has.contains(&x.0))
+    let moves: Vec<_> = is.guess.moves.iter().copied().filter(|x| !has.contains(&x.0))
         .take(MOVES.saturating_sub(has.len())).collect();
-    m.belief = Some(Belief { item: guess(m.item, is.guessed_item, ids), ability: guess(m.ability, is.guessed_ability, ids), moves });
+    // (a detail that is known now, though the observation does not show it, is sure)
+    let guess = |shown: Option<Sym>, now: Option<Sym>, guess: (Sym, f64)| if shown.is_some() { None } else { Some(now.map_or(guess, |x| (x, 1.0))) };
+    let (item, ability) = ((is.guess.item, is.guess.item_p), (is.guess.ability, is.guess.ability_p));
+    m.belief = Some(Belief { item: guess(m.item, is.now_item, item), ability: guess(m.ability, is.now_ability, ability), moves });
 }
