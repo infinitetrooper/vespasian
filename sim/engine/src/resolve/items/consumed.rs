@@ -225,6 +225,10 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             set_switch_flag(battle, holder, SwitchFlag::True);
             None
         }
+        (i::EJECT_PACK, Event::End, On) => {
+            battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state.eject = false;
+            None
+        }
         // Red Card: `onAfterMoveSecondary` drags out the attacker.
         (i::RED_CARD, Event::AfterMoveSecondary, On) => {
             let source = ev.source?;
@@ -347,6 +351,13 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             crate::resolve::boosts::boost_from(battle, holder, named(b), ev.source, Effect::Item(item), false, false);
             None
         }
+        (i::MIRROR_HERB, Event::End, On) => {
+            let state = &mut battle.state.side_mut(holder.side).team[holder.slot as usize].volatile_counters.item_state;
+            state.mirror_herb_boosts = Default::default();
+            state.mirror_herb_keys = Default::default();
+            state.mirror_herb_ready = false;
+            None
+        }
         // Sticky Barb: hurts its holder each turn, and sticks to an
         // itemless attacker that makes contact.
         (i::STICKY_BARB, Event::Residual, On) => {
@@ -387,7 +398,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             let species = battle.state.side(holder.side).team[holder.slot as usize].base_species;
             Some(Relay::from_bool(!battle.format.dex.species(species).paradox))
         }
-        _ => None,
+        _ => events::unported(battle.format.dex.item(item).name, ev),
     }
 }
 
@@ -860,7 +871,7 @@ pub(crate) fn run_ability(
             events::remove_volatile_flag(battle, holder, Volatiles::UNBURDEN);
             None
         }
-        _ => None,
+        _ => events::unported(battle.format.dex.ability(ability).name, ev),
     }
 }
 

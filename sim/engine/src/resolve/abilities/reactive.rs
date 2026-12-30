@@ -34,7 +34,7 @@ use crate::battle::Battle;
 use crate::event::{BattleEvent, Cause, EffectName};
 use crate::format::Mechanics;
 use crate::resolve::actor;
-use crate::resolve::events::{Effect, EventCtx, Relay, Spec};
+use crate::resolve::events::{self, Effect, EventCtx, Relay, Spec};
 use crate::resolve::handlers::{Handler, Holder};
 use crate::state::{PokemonState, Position, Volatiles};
 
@@ -122,7 +122,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         (a::SYNCHRONIZE, Event::AfterSetStatus, On) => guard::synchronize(battle, ev, holder),
         (a::POISON_PUPPETEER, Event::AfterSetStatus, Any) => guard::poison_puppeteer(battle, ev, holder),
         (a::SHIELD_DUST, Event::ModifySecondaries, On) => guard::shield_dust(battle, ev),
-        _ => None,
+        _ => events::unported(battle.format.dex.ability(ability).name, ev),
     }
 }
 

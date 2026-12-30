@@ -319,7 +319,10 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         }
         _ => match forme_abilities::run(battle, ev, holder, ability) {
             Some(relay) => relay,
-            None => modifier_abilities::run(battle, ev, holder, ability).flatten(),
+            None => match modifier_abilities::run(battle, ev, holder, ability) {
+                Some(relay) => relay,
+                None => events::unported(battle.format.dex.ability(ability).name, ev),
+            },
         },
     }
 }

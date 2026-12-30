@@ -426,7 +426,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             }
             None
         }
-        _ => None,
+        _ => events::unported(battle.format.dex.ability(ability).name, ev),
     }
 }
 

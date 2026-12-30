@@ -14,7 +14,7 @@ use crate::battle::Battle;
 use crate::event::{BattleEvent, EffectName, ItemEndNote, LineArg};
 use crate::resolve::abilities::has_ability;
 use crate::resolve::boosts::one_boost;
-use crate::resolve::events::{Effect, EventCtx, Relay};
+use crate::resolve::events::{self, Effect, EventCtx, Relay};
 use crate::resolve::{actor, boosts, damage_by, heal_by, status, try_heal};
 use crate::state::{Position, Status, Volatiles};
 
@@ -360,9 +360,12 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             boosts::boost_from(battle, holder, one_boost(id, 1), ev.source, Effect::Item(item), false, false);
             None
         }
+        // Berries with an empty `onEat`: eating one does nothing more.
+        (i::CUSTAP_BERRY | i::ENIGMA_BERRY | i::JABOCA_BERRY | i::ROWAP_BERRY, Event::Eat, On) => None,
+        (_, Event::Eat, On) if resist_type(item).is_some() => None,
         // The EV berries: `onEat: false`.
         (_, Event::Eat, On) if is_ev_berry(item) => Some(Relay::False),
-        _ => None,
+        _ => events::unported(battle.format.dex.item(item).name, ev),
     }
 }
 

@@ -22,7 +22,7 @@ use pikapro_data::gen9::{items as i, species};
 use pikapro_data::{Event, EventPrefix, ItemId};
 
 use crate::battle::Battle;
-use crate::resolve::events::{EventCtx, Relay};
+use crate::resolve::events::{self, EventCtx, Relay};
 use crate::state::Position;
 
 /// Runs `item`'s callback for `ev.event` / `ev.prefix` on its holder.
@@ -42,6 +42,6 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             };
             Some(Relay::from_bool(!stuck))
         }
-        _ => None,
+        _ => events::unported(battle.format.dex.item(item).name, ev),
     }
 }

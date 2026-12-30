@@ -1106,6 +1106,14 @@ pub(crate) fn call(battle: &mut Battle, ev: &mut EventCtx<'_>, handler: &Handler
     }
 }
 
+/// Stops on a callback Showdown's data lists that no rule here answers.
+/// Going on would play another game than Showdown's without a word;
+/// `tests::every_listed_callback_has_a_rule` keeps this from being reached.
+#[cold]
+pub(crate) fn unported(name: &str, ev: &EventCtx<'_>) -> Option<Relay> {
+    panic!("no rule for {name}: {:?} {:?}", ev.prefix, ev.event)
+}
+
 /// Runs sorted handlers on a single-target event.
 fn run_handlers(battle: &mut Battle, ev: &mut EventCtx<'_>, list: &[Handler], exit: Exit) {
     for handler in list {
@@ -3673,6 +3681,73 @@ mod status_order_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every callback of an ability or item in Showdown's data has a rule
+    /// here ([`unported`] stops on one that has none), in both dexes. Runs
+    /// each once: what it does to the battle doesn't matter, only that
+    /// something answers.
+    #[test]
+    fn every_listed_callback_has_a_rule() {
+        use crate::{BattleOptions, Format, Seed};
+        let mut missing = std::collections::BTreeSet::new();
+        let mut run = 0;
+        for format in [Format::gen9_doubles(), Format::champions_vgc()] {
+            let team = crate::testing::sample_team(&format);
+            let mut start =
+                Battle::new(format.clone(), [team.clone(), team], BattleOptions::new(Seed::fast(1))).unwrap();
+            for side in SideId::BOTH {
+                let mut policy = crate::BattleRng::new(Seed::fast(2));
+                let first = start.legal_actions(side).sample(&mut policy);
+                if start.state.turn == 0 {
+                    start.submit(side, first).unwrap();
+                }
+            }
+            let abilities = (0..format.dex.abilities.len()).map(|i| Effect::Ability(pikapro_data::AbilityId(i as u16)));
+            let items = (0..format.dex.items.len()).map(|i| Effect::Item(pikapro_data::ItemId(i as u16)));
+            for effect in abilities.chain(items) {
+                let (name, handlers, nonstandard) = match effect {
+                    Effect::Ability(id) => {
+                        let a = format.dex.ability(id);
+                        (a.name, a.handlers, a.nonstandard)
+                    }
+                    Effect::Item(id) => {
+                        let i = format.dex.item(id);
+                        (i.name, i.handlers, i.nonstandard)
+                    }
+                    _ => unreachable!(),
+                };
+                if nonstandard.is_some() {
+                    continue;
+                }
+                for h in handlers {
+                    run += 1;
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let mut battle = start.clone();
+                        let (holder, foe) = (Position::new(SideId::P1, 0), Position::new(SideId::P2, 0));
+                        let tackle = pikapro_data::gen9::moves::TACKLE;
+                        let data = *battle.format.dex.move_(tackle);
+                        let event = if h.via_start { Event::Start } else { h.event };
+                        let mut ev =
+                            EventCtx::new(event, Target::Pokemon(holder), Some(foe), Effect::Move(tackle), Relay::True)
+                                .with_move(&data);
+                        ev.prefix = h.prefix;
+                        match effect {
+                            Effect::Ability(id) => abilities::run(&mut battle, &mut ev, holder, id),
+                            Effect::Item(id) => items::run(&mut battle, &mut ev, holder, id),
+                            _ => unreachable!(),
+                        };
+                    }));
+                    // Any other panic is a rule that needs the event's own values.
+                    let said = answer.err().and_then(|e| e.downcast::<String>().ok());
+                    if said.is_some_and(|s| s.starts_with("no rule for")) {
+                        missing.insert(format!("{} {name}: {:?} {:?}", format.id, h.prefix, h.event));
+                    }
+                }
+            }
+        }
+        assert!(run > 1400, "only {run} callbacks run");
+        assert!(missing.is_empty(), "{} callbacks without a rule: {missing:#?}", missing.len());
+    }
     use crate::{BattleOptions, Format, Seed};
 
     const PREFIXES: [EventPrefix; 5] =

@@ -407,7 +407,7 @@ pub(crate) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         Owner::Reactive => reactive::run(battle, ev, holder, ability),
         Owner::Misc => misc::run(battle, ev, holder, ability),
         Owner::Consumed => items::consumed::run_ability(battle, ev, holder, ability),
-        Owner::None => None,
+        Owner::None => events::unported(battle.format.dex.ability(ability).name, ev),
     }
 }
 

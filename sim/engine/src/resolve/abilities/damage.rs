@@ -709,6 +709,9 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // that is not multi-hit, charging, a future move, a one-hit KO or
         // `noparentalbond` hits twice (`move.multihit = 2`,
         // `multihitType`), the second time for 1/4 (`modifyDamage`).
+        // `onSourceModifySecondaries` only acts on Secret Power, which no
+        // Gen 9 or Champions format has.
+        (a::PARENTAL_BOND, Event::ModifySecondaries, Source) => None,
         (a::PARENTAL_BOND, Event::PrepareHit, On) => {
             let data = ev.move_data()?;
             let excluded = MoveFlags::NO_PARENTAL_BOND.0 | MoveFlags::CHARGE.0 | MoveFlags::FUTURE_MOVE.0;
@@ -737,7 +740,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         // Mega Sol (`onWeatherModifyDamage`, priority 1): Sunny
         // Day's modifier, whatever the weather (`resolve/mega.rs`).
         (a::MEGA_SOL, Event::WeatherModifyDamage, On) => crate::resolve::mega::weather_modify_damage(battle, ev),
-        _ => None,
+        _ => events::unported(battle.format.dex.ability(ability).name, ev),
     }
 }
 

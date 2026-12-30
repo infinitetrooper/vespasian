@@ -456,7 +456,7 @@ pub(crate) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
         Owner::Held => held::run(battle, ev, holder, item),
         Owner::Consumed => consumed::run(battle, ev, holder, item),
         Owner::Mega => mega::run(battle, ev, holder, item),
-        Owner::Past => None,
+        Owner::Past => events::unported(battle.format.dex.item(item).name, ev),
     }
 }
 

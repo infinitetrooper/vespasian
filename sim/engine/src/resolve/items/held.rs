@@ -471,6 +471,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             events::release_trap(battle, holder);
             None
         }
+        (i::SHED_SHELL, Event::MaybeTrapPokemon, On) => None,
         // Destiny Knot (`onAttract` priority -100): whoever attracted the
         // holder is attracted back.
         (i::DESTINY_KNOT, Event::Attract, On) => {
@@ -577,7 +578,7 @@ pub(super) fn run(battle: &mut Battle, ev: &mut EventCtx<'_>, holder: Position, 
             }
             None
         }
-        _ => None,
+        _ => events::unported(battle.format.dex.item(item).name, ev),
     }
 }
 
