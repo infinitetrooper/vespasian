@@ -60,6 +60,7 @@ Injections (only with "dev": true), files in RUN_DIR/inject/:
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -79,6 +80,7 @@ EXIT_OK, EXIT_STOP, EXIT_CRASH = procs.EXIT_OK, procs.EXIT_STOP, 1
 TICK_S = 1.0                 # the background ticker's period (sampler, heartbeat refresh, roles scan)
 HEARTBEAT_EVERY_S = 5.0      # a heartbeat at least this often, also inside long evaluation calls
 ROLES_EVERY_S = 2.0
+SELF_TEST_THREADS = 4  # with training games in Rust, self-test games between two models are too: training is paused, so all fast cores are free
 GATE_PROGRESS_EVERY_S = 2.0  # play_games' progress callback during evaluation games (the heartbeat's eval_done)
 DEV_RUN_KEYS = frozenset({"trainer", "player", "gate_script", "older_rate", "max_checks", "max_seconds",
                           "max_in_flight", "chunk_updates", "batch", "sample_every_s", "witness", "disk_root",
@@ -696,7 +698,9 @@ class Run:
             gs = {int(k): float(v) for k, v in (self.opts.get("gate_script") or {}).items()}
             return ScriptedPlayer(self.trainer, gate=gs, older=float(self.opts.get("older_rate", 0.5)))
         from vespasian.league import play
-        return play.play_games
+        if trainer_options(self.cfg).get("rust_game_threads") is None:
+            return play.play_games
+        return functools.partial(play.play_games, rust_threads=SELF_TEST_THREADS)
 
     def _loop_config(self):
         from vespasian.ops import runcfg

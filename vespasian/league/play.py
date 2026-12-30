@@ -44,6 +44,8 @@
         vespasian.lookahead.driver.Driver.summary()}, and each entry of "games" has "depth" {"A", "B"}. Always: "depth" {"A", "B"},
         0 for a side that does not look ahead. A side in a closed game needs inputs that play by guesses. keep: a list that gets every look-ahead's record. on_result(i, r):
         called as each game ends, with its index in the schedule and its result.
+        rust_threads: games of two models with the same believed inputs and no look-ahead are played by that many threads of this
+        process (vespasian/rsbattles) in place of the Node workers: the same games. Any others are the workers' as without it.
     play_one_game(version_path, opponent="random", seed=...) -> {"finished", "reason", "decisions",
         "one_pass_share", "score", "result", "turns", "version", ...}  the golden fixture's game (6.4d)
 
@@ -275,6 +277,11 @@ def bridge_profiles(*profiles) -> dict:
     return {"profiles": {name: {"buckets": str(ROOT / p["buckets"]), "sets": None if p["sets"] is None else str(ROOT / p["sets"]),
                                 "closed": p["closed"]} for name, p in out.items()},
             "default_profile": next(iter(out))}
+
+
+def _one_believed(inputs: dict | None) -> bool:
+    """Whether both sides have the same inputs, of the kind that the games in Rust make."""
+    return bool(inputs) and inputs["A"] == inputs["B"] and inputs["A"]["closed"] == "believed"
 
 
 def rules_of(schedule: list, rules, players=()) -> list:
@@ -591,7 +598,7 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
                pool=None, counter: ForwardCounter | None = None, progress=None, progress_every_s: float = 60.0,
                log_dir=None, stall_s: float = STALL_S, record: bool = False, label=None, device=None,
                rules="open", inputs: dict | None = None, look_ahead: dict | None = None, keep: list | None = None,
-               on_result=None) -> dict:
+               on_result=None, rust_threads: int | None = None) -> dict:
     if not _is_model(a):
         raise ValueError("side A must be a model")
     for side, mode in (("A", sampling_a), ("B", sampling_b)):
@@ -659,9 +666,15 @@ def play_games(a, b, schedule, *, sampling_a: str = "trimmed", sampling_b: str =
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
     try:
-        srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
-                           games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
-                           **model_api.bridge_options(), **profiles)
+        if rust_threads is not None and look is None and not isinstance(b, str) and _one_believed(inputs):
+            from vespasian.rsbattles.pool import Server, decide_frames
+
+            srv = Server(lambda batch, names: (player(decide_frames(batch, names)), None), player, threads=rust_threads,
+                         games=int(max_in_flight), profile=inputs["A"], purpose="evaluation")
+        else:
+            srv = BridgeServer(cfg, mode="match", batch_policy=player, scheduler=player,
+                               games_per_worker=max(1, math.ceil(int(max_in_flight) / workers)), log_dir=log_dir,
+                               **model_api.bridge_options(), **profiles)
         with srv:
             srv.wait_ready()
             srv.go()
