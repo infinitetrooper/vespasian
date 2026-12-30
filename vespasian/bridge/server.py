@@ -99,6 +99,7 @@ from vespasian.config import FROZEN, OPERATING_POINT
 ROOT = Path(__file__).resolve().parents[2]
 WORKER_JS = ROOT / "engine" / "src" / "worker.js"
 SOCK_BUF = 4 * 1024 * 1024
+READ_BYTES = 1 << 20      # one read of a worker's socket: about 120 decide frames
 MAX_RESPAWNS_PER_MIN = 10
 EVENT_SHORTCUT = "on"  # the workers' eventShortcut when neither the caller nor VESPASIAN_EVENT_SHORTCUT names one
 EVENT_SHORTCUT_MODES = ("on", "off", "check")
@@ -194,6 +195,8 @@ class BridgeServer:
         self.n_workers = cfg["workers"]
         self.seed = int(cfg.get("seed", 0) or 0)
         self.games_per_worker = games_per_worker
+        self.reads = -(-games_per_worker // 64)     # reads of one worker's socket a pump: with more games more of them wait there,
+        #                                             and what is left behind makes the next batch, not this one, larger
         self.teams_per_worker = teams_per_worker
         self.quotas = quotas
         self.fault = fault
@@ -396,7 +399,9 @@ class BridgeServer:
                 continue
             conn: _Conn = key.data
             if mask & selectors.EVENT_READ:
-                self._read(conn)
+                for _ in range(self.reads):
+                    if not self._read(conn) or conn.closed:
+                        break
             if mask & selectors.EVENT_WRITE and not conn.closed:
                 self._flush(conn)
         if self.mode == "match":
@@ -482,16 +487,17 @@ class BridgeServer:
         if conn.slot and conn.slot.conn is conn:
             conn.slot.conn = None
 
-    def _read(self, conn: _Conn) -> None:
+    def _read(self, conn: _Conn) -> bool:
+        """Handles what one read of the socket gives; whether there was anything."""
         try:
-            data = conn.sock.recv(1 << 20)
+            data = conn.sock.recv(READ_BYTES)
         except (BlockingIOError, InterruptedError):
-            return
+            return False
         except OSError:
             data = b""
         if not data:
             self._close(conn)
-            return
+            return False
         try:
             msgs = conn.dec.feed(data)
         except FrameError as e:
@@ -499,9 +505,10 @@ class BridgeServer:
             self.events.append({"event": "frame_error", "worker": conn.slot.index if conn.slot else None,
                                 "error": str(e), "at": time.time()})
             self._close(conn)
-            return
+            return False
         for m in msgs:
             self._handle(conn, m)
+        return True
 
     def _send(self, conn: _Conn, obj) -> None:
         if not conn.closed:

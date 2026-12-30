@@ -119,6 +119,8 @@ class Sampler:
 
 def start_record(run_dir, cfg: dict, actual: dict) -> dict:
     frozen = dict(cfg["frozen"])
+    if "passes" in (cfg.get("ppo") or {}):          # a model's settings may ask for one pass
+        frozen["ppo_passes"] = cfg["ppo"]["passes"]
     mismatches = [k for k in FROZEN_KEYS if k not in actual or k not in frozen or actual[k] != frozen[k]]
     mismatches += [k for k in actual if k not in FROZEN_KEYS and k in frozen and actual[k] != frozen[k]]
     rec = {"frozen": frozen, "actual": dict(actual), "equal": not mismatches, "mismatches": mismatches,

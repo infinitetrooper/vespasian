@@ -67,7 +67,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
 | Inference precision | fp32 or fp16 (about the same speed). Not bf16: the M1 has no native bf16 and it ran about 30% slower. |
 | Inference batch | About **256–512 positions per model call** (that many games in flight). |
 | PPO minibatch | **512–1024.** Not 4096: slower, and out of memory at larger model sizes. Phase 0's combined-load test used 512, which measured faster there. |
-| PPO passes per batch | **2 [B5]**. Not a tunable. |
+| PPO passes per batch | **2 [B5]**, unless a model's settings say 1 (`ppo.passes`, for V3). |
 | Versions | Benchmark: Python 3.15.2, torch 2.15.0, mlx 0.32.5, macOS 27.2.1, M1 with a 7-core GPU, 16 GB. Project: Python 3.15.3 and torch 2.15.0 in the project `.venv` (decisions.md, "Phase 0 setup: package settings"). |
 
 **Why (benchmark figures; it ran on battery and the Mac heated up, so treat them as ±20%):**
@@ -176,7 +176,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - Collects every decision: inputs, action, the value estimate, and the final result.
 - **Value** is trained toward real game results. **Policy** is pushed toward moves whose outcome beat the value estimate and away from moves that fell short. PPO caps how far each update can move the policy.
 - Data is used for 2 passes **[B5]**, then discarded.
-- **Opponents in training games [A10]:** 80% the current self, 20% past versions, weighted toward the ones it struggles against. The mix is fixed: the real-setup learning proofs in Phase 5 are passed on this same mix. Against itself, both seats' experience is used; against a past version, only the learner's seat.
+- **Opponents in training games [A10]:** 80% the current self, 20% past versions, weighted toward the ones it struggles against. The mix is fixed for V1 and MD V2 (a later model's settings may change it: `opponent_mix`): the real-setup learning proofs in Phase 5 are passed on this same mix. Against itself, both seats' experience is used; against a past version, only the learner's seat.
 - **Not-a-number guard [C22]:** a bad update is skipped and the last checkpoint reloaded; an alert after 3 in a day.
 - The learner, not the simulator, is expected to be the bottleneck on this Mac. That is an estimate from the framework benchmark; Phase 0 measures it. Whatever it finds, the simulator, facts and encoder together must produce at least 1.5× the decisions per second the learner uses **[C18]**.
 

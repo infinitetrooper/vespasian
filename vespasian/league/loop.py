@@ -16,7 +16,8 @@ rating (rating.py), write the weekly report (report.py) and, at a plateau, the s
         measured against both yardsticks and fixed as the first rating reference. A folder holding league.json resumes
         the run: the trainer gets its checkpoint and state back, and a check that was interrupted is played
         again from the first game of its schedule with the same challenger (6.15e).
-        .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau" | "slice_floor", "checks",
+        .run(checks=None) -> {"ended_by": "checks" | "max_checks" | "max_seconds" | "plateau" | "slice_floor" |
+            "rating_gain", "checks",
             "versions"}
             raises state.Halted on a run that has stopped on the plateau rule (continue_after_plateau first).
         .continue_after_plateau(reason)
@@ -42,7 +43,7 @@ rate, and leaves the generator running: rolled back it would repeat orders alrea
 The learning rate (user decision 2026-12-22): the loop never sets it, nor the entropy bonus. Both come from the trainer's own
 configuration at the start; after that ppo.next_lr alone moves the rate, which is part of the optimiser state: a resume
 continues from the checkpoint's rate and a rollback restores the best version's. After each load the live rate must equal the
-saved one, else LeagueError. With LoopConfig.lr_bounds a saved rate outside them is refused too (a configuration changed with
+saved one, else LeagueError. With LoopConfig.fixed_lr (a steady rate) every load sets that rate instead of the saved one. With LoopConfig.lr_bounds a saved rate outside them is refused too (a configuration changed with
 an override can move them): at the resume, before the new segment is recorded, for the checkpoint's rate and for the best
 version's, which a rollback would bring back. `segment_changed`: this resume started a new segment.
     restore(state)                                     (optional) its state() back after a restart
@@ -77,7 +78,11 @@ MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files in
             and the three must match when a folder is resumed.
         start_from: a version file whose weights become I0's, with a fresh optimiser. Read at a fresh start only. I0 is a
             new version of this build, so it may play closed sheets even when the file is V1's.
-    LoopConfig(..., plateau=12, gate_benchmark=None)
+    LoopConfig(..., plateau=12, gate_benchmark=None, min_gain=None, fixed_lr=None)
+        min_gain {"points", "doublings", "first_games", "checks"}: the run also stops ("rating_gain") when that many doublings
+        of its training games in a row each raised the learner's rating by less than `points` (rating.gains). Every check's
+        record then has "training_games". Whichever stop rule fires first ends the run.
+        fixed_lr: the steady rate of a configuration without the adaptive rule. A state saved with another one goes on with this one.
         plateau: the failed checks in a row that stop the run. gate_benchmark {"opponent", "opponent_weights_sha256", "teams",
             "sheets", "pairs"}: every check's challenger also plays that published model, as the benchmark plays it
             (benchmark.at_gate), and the check's record gains "benchmark". For the record only: nothing reads it but
@@ -111,7 +116,7 @@ import torch
 
 from vespasian.league import gate, guard, mix_rules, model_api, names, purity, rating, schedule, summary, versions
 from vespasian.league.report import WeeklyReports
-from vespasian.league.state import PLATEAU, SLICE_STOP, Halted, LeagueState
+from vespasian.league.state import GAIN_STOP, PLATEAU, SLICE_STOP, Halted, LeagueState
 from vespasian.train.ppo import saved_lr
 
 FORMAT = "vespasian-league/1"
@@ -205,6 +210,8 @@ class LoopConfig:
     profile: dict | None = None          # vespasian.models.profile: the inputs of every model in the run
     start_from: str | None = None
     plateau: int = PLATEAU               # failed checks in a row that stop the run
+    min_gain: dict | None = None         # the rating a doubling of the training games must bring (rating.gains)
+    fixed_lr: float | None = None
     gate_benchmark: dict | None = None   # a published model to play at every check, for the record only
 
     def __post_init__(self):
@@ -436,6 +443,10 @@ class League:
             saved = saved_lr(optimizer_state)
         except ValueError as e:
             raise LeagueError(f"{what}: {e}") from None
+        if self.cfg.fixed_lr is not None and saved != self.cfg.fixed_lr and (recorded is None or float(recorded) == saved):
+            self.progress(f"{what}: saved at learning rate {saved!r}; this configuration's steady rate {self.cfg.fixed_lr!r} is used")
+            saved = recorded = self.cfg.fixed_lr
+            optimizer_state = {**optimizer_state, "param_groups": [{**g, "lr": saved} for g in optimizer_state["param_groups"]]}
         if recorded is not None and float(recorded) != saved:
             raise LeagueError(f"{what}: the checkpoint's trainer state says learning rate {float(recorded)!r}, its "
                               f"optimiser state {saved!r}; refused")
@@ -781,6 +792,8 @@ class League:
                "actions": actions,
                "schedule_fingerprint": schedule.fingerprint(sched),
                **({} if published is None else {"benchmark": published})}
+        if self.cfg.min_gain is not None:
+            rec["training_games"] = int(self.trainer_state["games"])
         keep_candidate = False
         if "promote" in actions:
             self._promote(c, attempt, cand, cand_opt, ip, res, yard)
@@ -793,6 +806,9 @@ class League:
             self._load_trainer(bm.state_dict(), bopt, f"rollback to {self.names.name(self.best)}")
             self._event({"check": c, "event": "rollback", "to_version": self.best,
                                 "weights_sha256": bmeta["weights_sha256"], "rollbacks": self.state.rollbacks})
+        if "stop" not in actions and self.cfg.min_gain is not None and rating.too_little(self._gains([*self.checks, rec]), self.cfg.min_gain):
+            self.state.halt(GAIN_STOP)
+            actions.append("stop")
         if "stop" in actions:
             keep_candidate = True
             self._event({"check": c, "event": "stop", "reason": self.state.stopped})
@@ -818,6 +834,15 @@ class League:
         self.progress(f"check {c}: vs best {res['vs_best']['rate']:.3f}, promoted {res['promoted']}, actions {actions}"
                       + ("" if published is None else f"; {names.published_line(published)}"))
         return actions
+
+    def _gains(self, checks: list) -> list:
+        return rating.gains(checks, self.ratings.latest(), self.cfg.min_gain, since=self.state.segments[-1]["from_check"])
+
+    def gain_reason(self) -> str:
+        last = self._gains(self.checks)[-self.cfg.min_gain["doublings"]:]
+        return (f"the last {len(last)} doublings of the training games raised the rating by "
+                f"{' and '.join(format(g['gain'], '.0f') for g in last)} points, each less than the {self.cfg.min_gain['points']:g} "
+                f"asked for ({last[-1]['games']:,} training games so far)")
 
     def _against_published(self, cand, c: int) -> dict | None:
         """The challenger against the published model of cfg.gate_benchmark, or None without one. Never raises for a match
@@ -937,7 +962,8 @@ class League:
         rr = self._round_robin()
         ratings_now = [latest.get(r["version"], 0.0) for r in self.records]
         info = {
-            "reason": (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
+            "reason": f"{GAIN_STOP}: {self.gain_reason()}" if self.state.stopped == GAIN_STOP else
+                      (f"plateau: {self.state.consecutive_failures} gate checks in a row failed (the rule stops the "
                        f"run after {self.cfg.plateau} [A9]); the best {self.names.word} is {self.names.name(self.best)}") if self.state.stopped != SLICE_STOP else
                       (f"{SLICE_STOP}: {self.state.slice_failures()} gate checks in a row beat {self.names.name(self.best)} overall "
                        f"and had less than the floor with one kind of sheets ({self.state.history[-1]['failed_rule']}); this is no plateau: "

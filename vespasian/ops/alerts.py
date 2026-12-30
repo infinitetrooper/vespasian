@@ -5,7 +5,7 @@ calls another program: the user finds alerts by running `python -m vespasian.ops
 
     FORMAT = "vespasian-alert/1"
     KINDS / STOPS            the alert kinds, and the ones that also stop the run (from thresholds7)
-    V2_STOPS                 more of both, for what only a run with two kinds of sheets can meet (docs/verification/v2/w13.md)
+    V2_STOPS                 more of both, for what only some models' settings ask for (docs/verification/v2/w13.md)
     write_alert(alert_dir, kind, message, *, clock=time.time, **data) -> Path
     read_alerts(alert_dir) -> [dict]     newest first; also Phase 6's nan-guard-*.json and draw-rate-alert-*.json
 """
@@ -23,7 +23,8 @@ from vespasian.verify.thresholds7 import THRESHOLDS
 FORMAT = "vespasian-alert/1"
 KINDS = tuple(THRESHOLDS["7.5"]["kinds"])
 STOPS = tuple(THRESHOLDS["7.5"]["stops"])
-V2_STOPS = ("slice_floor",)             # 12 checks in a row failed on one kind of sheets only (league/state.py)
+V2_STOPS = ("slice_floor", "rating_gain")   # league/state.py: 12 checks in a row failed on one kind of sheets only; too little
+#                                          rating gained per doubling of the games
 
 _counter = itertools.count(1)
 

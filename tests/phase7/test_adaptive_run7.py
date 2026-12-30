@@ -454,7 +454,7 @@ def test_the_run_refuses_a_schedule_it_cannot_run_and_a_real_one_that_is_not_nam
     good = dict(base, **ATTEMPT_3)
     run.check_lr_settings({"dev": False, "ppo": good})
     run.check_lr_settings({"dev": True, "ppo": dict(base, lr_schedule="fixed")})
-    refused(dict(base, lr_schedule="fixed"), "adaptive")             # user decision 2026-12-22: the only rule
+    run.check_lr_settings({"dev": False, "ppo": dict(base, lr_schedule="fixed")})    # a steady rate, when it is named
     run.check_lr_settings({"dev": True, "ppo": base})                # an older development configuration: fixed
     refused(base, "lr_schedule")
     refused({k: v for k, v in good.items() if k != "target_kl"}, "target_kl")

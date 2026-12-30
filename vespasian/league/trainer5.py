@@ -4,9 +4,9 @@
 It implements loop.py's Trainer protocol with Phase 5's training system: the actor in this process (vespasian.selfplay.actor.Actor with Phase 5's Frames5, the
 workers' Rust encoder with facts, every training game's frames kept and written to the shared-memory ring as pack5
 records with the opponent-prediction arrays [C9]) and the learner in its own process (vespasian.selfplay.learner,
-model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5]). What the league adds over Phase 5's runs:
+model "full5", trainer "fast" = FastPPOTrainer, 2 passes per batch [B5] unless the settings say 1). What the league adds over Phase 5's runs:
   - the opponent mix [A10] comes from league/mix.py (exactly 1 game in 5 against a promoted version, chosen by the
-    struggle weighting, at most 4 loaded, beside them only versions finishing their games; frozen versions sample
+    struggle weighting, at most 4 loaded, unless `opponent_mix` says otherwise, beside them only versions finishing their games; frozen versions sample
     trimmed, the learner its full distribution [C4]);
   - teams come from the team generator by team seed (teamFromSeed, in the run's pool: "top25" for 6.8, None = the
     full pool), and every seed of a training game comes from schedule.training_seed (bit 31 clear), so no schedule
@@ -48,7 +48,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=False,
              compile=False, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
-             actor_device=None, actor_options=None, learner_options=None, look_ahead=None)
+             actor_device=None, actor_options=None, learner_options=None, look_ahead=None, opponent_mix=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -62,6 +62,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
         actor_options selfplay.actor.Actor's options (check_options): its reading switches; None = its defaults
         learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
                       None = the code's defaults. None of them changes what is learned
+        opponent_mix  mix.OpponentMix's settings (models/<name>.json, "opponent_mix"); None = its defaults
         sheets        MD V2: {"closed_share": x}: that share of the training games has closed sheets, by the game's number
                       (mix_rules.training_rules), so a run that goes on gives every game what it would have had. state()
                       then has "games_by_sheets". None = V1's games: all open
@@ -90,6 +91,13 @@ MAX_SKIPPED_IN_A_ROW = 30
 RING_FULL_WAIT_S = 900.0
 BYTES_PER_DECISION = 24_000   # ring room per decision: wire blocks measured 14.9 KB mean, 30.5 KB max (49 positions), plus
 #                               the opponent arrays; records vary in size, so the ring holds 2.5 batches of the mean
+DECISIONS_PER_GAME = 19       # both sides (measured 18.9)
+
+
+def ring_bytes(batch: int, in_flight: int) -> int:
+    """Room for 2.5 batches, and for a full batch the held learner leaves there with every game in flight ending after it, as
+    at each pause(): with less the pause would wait for room that nobody makes."""
+    return max(16 << 20, int(max(2.5 * batch, batch + DECISIONS_PER_GAME * in_flight) * BYTES_PER_DECISION))
 
 
 def _atomic_json(path: Path, obj) -> None:
@@ -223,7 +231,8 @@ class Trainer5:
                  compile: bool = False, lockstep: bool = False, teams_batch: int = 512, clock=time.time,
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
-                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None) -> None:
+                 sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
+                 opponent_mix: dict | None = None) -> None:
         import dataclasses
 
         from vespasian.league import mix_rules, play
@@ -268,7 +277,8 @@ class Trainer5:
         self.clock = clock
         self.bs = int(self.ppo_cfg.batch_size)
         self.init_seed = subseed(self.run_seed, "init")
-        self.mix = mix.OpponentMix(seed=subseed(self.run_seed, "mix"))
+        self.mix = mix.OpponentMix(seed=subseed(self.run_seed, "mix"), **(opponent_mix or {}))
+        self.mix_settings = dict(opponent_mix or {})
         self.guard = guard.NanGuard(self.run_dir / "alerts", clock=clock)
         self.paths: dict = {}
         from_pack = isinstance(pool, dict) or str(pool).startswith(play.PACK)
@@ -288,13 +298,13 @@ class Trainer5:
         self.learner_wait_s = 0.0        # this session: no game was moved on because a full batch waited for the learner
         self.paused = True
         self.srv = self.actor = self.program = None
-        self.frozen = mix.FrozenPool(max_loaded=4)
+        self.frozen = mix.FrozenPool(max_loaded=self.mix.max_loaded)
         self._threads = None
         self._last_good = self._last_skipped = 0
         self.ctx = mp.get_context("spawn")
         self.ring_record = self.tdir / "ring.json"
         self.stale_ring_removed = _remove_stale_ring(self.ring_record)
-        self.ring = Ring.create(max(16 << 20, int(2.5 * self.bs * BYTES_PER_DECISION)), self.ctx)
+        self.ring = Ring.create(ring_bytes(self.bs, self.max_in_flight), self.ctx)
         _atomic_json(self.ring_record, {"name": self.ring.shm.name, "pid": os.getpid(), "time": time.time()})
         self.wpath = self.tdir / "learner.pt"
         mpath = self.tdir / "metrics.jsonl"
@@ -407,7 +417,7 @@ class Trainer5:
 
         self._threads = torch.get_num_threads()
         torch.set_num_threads(1)
-        self.frozen = mix.FrozenPool(max_loaded=4)
+        self.frozen = mix.FrozenPool(max_loaded=self.mix.max_loaded)
         self.actor = Actor(model_api.play_encoder(), self.actor_device,
                            subseed(self.run_seed, "actor", self.game_no), options=self.actor_options)
         self.actor.set_model("learner", self.model)
@@ -591,12 +601,10 @@ class Trainer5:
             return None
         from vespasian.model5 import frames, net
         from vespasian.selfplay.actor import option_defaults
-        from vespasian.train.ppo import PPO_PASSES
-
         cfg = self.srv.cfg
         out = {k: cfg[k] for k in FROZEN if k in cfg}
         out["workers"] = len([p for p in self.srv.worker_pids() if p])
-        out["ppo_passes"] = PPO_PASSES
+        out["ppo_passes"] = self.ppo_cfg.passes
         info = self.learner.info
         out["learner"] = {"pid": self.learner.proc.pid, "alive": self.learner.proc.is_alive(),
                           "device": info.get("device"), "model": info.get("model"), "trainer": info.get("trainer"),
@@ -624,7 +632,7 @@ class Trainer5:
         self.sampling = {k: list(v) for k, v in d.get("sampling", {}).items()}
         self.schedule_seeds_in_training = int(d["schedule_seeds_in_training"])
         self.training_seeds_checked = int(d["training_seeds_checked"])
-        self.mix = mix.OpponentMix.from_json(d["mix"])
+        self.mix = mix.OpponentMix.from_json(d["mix"], **self.mix_settings)
         self.paths = {int(k): v for k, v in d["paths"].items()}
         self.guard = guard.NanGuard.from_json(d["nan_guard"], self.run_dir / "alerts", clock=self.guard.clock)
         self._decisions_base = int(d.get("decisions", 0) or 0)
