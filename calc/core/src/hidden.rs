@@ -165,9 +165,12 @@ pub struct Bucket {
 pub struct Table {
     pub sha256: String,
     pub rows: HashMap<String, Vec<Bucket>>,
-    /// `row_stats` of the rows and species asked for so far
+    /// `row_stats` of the rows, for the last species asked for
     stats: HashMap<String, RwLock<Vec<(Sym, Arc<RowStats>)>>>,
 }
+
+/// How many species a row's stats are kept for: a row's Pokémon has a few formes at most, and a check may ask for every species.
+pub const SPECIES_KEPT: usize = 6;
 
 /// A row's spreads as stats of a species (hp atk def spa spd spe).
 #[derive(Debug)]
@@ -1039,7 +1042,11 @@ impl Table {
         }
         let reps = buckets.iter().zip(&members).map(|(b, list)| list[b.rep]).collect();
         let stats = Arc::new(RowStats { reps, members, different });
-        known.write().unwrap().push((species, stats.clone()));
+        let mut known = known.write().unwrap();
+        if known.len() == SPECIES_KEPT {
+            known.remove(0);
+        }
+        known.push((species, stats.clone()));
         Ok(stats)
     }
 }

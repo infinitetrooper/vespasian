@@ -142,8 +142,9 @@ What it changed:
 - Narrowing rules out a guess whose lowest and highest damage miss what was seen, without its rolls (`Hit::out_of_reach`).
 - One table of guesses for each hidden Pokémon, with its HPs looked at once (`Guesses`); Speeds and HP bounds from both ends first.
 - The weather, an ally's ability, and a formula's values are worked out only when something asks.
+- A usage row's stats are kept for its last 6 species only (`SPECIES_KEPT`): a check that asks for every species ran out of memory.
 
-The rows are the same bytes: 402,053 decisions of 12,000 games, by the hash of all rows. Against today's path, 1,900 more whole games
+The rows are the same bytes: 604,296 decisions of 18,000 games, by the hash of all rows. Against today's path, 1,900 more whole games
 (75,296 decisions): 0 different.
 
 Tried and dropped: keeping hits from one decision to the next (about 1 in 100 comes back unchanged). mimalloc crashes in a library

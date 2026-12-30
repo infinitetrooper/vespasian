@@ -254,3 +254,18 @@ fn the_ends_of_a_hit_are_its_lowest_and_highest_roll() {
     }
     assert!(hits > 3000 && cut > 50, "{hits} hits, {cut} cut to 16 bits");
 }
+
+#[test]
+fn a_rows_stats_are_kept_for_a_few_species_only() {
+    load_table();
+    let table = hidden::table().unwrap();
+    let of = |name: &str| table.row_stats(ROW, vespasian_calc::input::sym_of(name).unwrap()).unwrap();
+    let first = of("pikachu");
+    assert!(std::sync::Arc::ptr_eq(&first, &of("pikachu")));
+    let others = ["garchomp", "incineroar", "tyranitar", "gengar", "charizard", "venusaur", "blastoise"];
+    assert!(others.len() > hidden::SPECIES_KEPT);
+    others.map(of);
+    let again = of("pikachu");
+    assert!(!std::sync::Arc::ptr_eq(&first, &again), "pikachu's stats were let go");
+    assert_eq!((&first.reps, &first.different), (&again.reps, &again.different));
+}

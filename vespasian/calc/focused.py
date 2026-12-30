@@ -158,7 +158,7 @@ APPROVED[V3_BASIS] = {
 APPROVED[V3_LESS_BASIS] = {
     **APPROVED[V3_BASIS],
     "from_build": APPROVED[V3_BASIS]["to_build"],
-    "to_build": "345271cadc769b6c6cacb7ccf242ddc93356170838c503408125f61ac5ec8e88",
+    "to_build": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
     "old_commit": "63b9b14f1b64f8d7c239b5e07611553596b259e7",
     "reviewed_commit": None,
 }
