@@ -8,10 +8,13 @@
                                             the decisions of the step before. One step at a time per pool
         answers     (game, q, choice) rows, or an array of dtype ANSWER, for any of the decisions that wait
         games       dicts {id, seed, teams: (p1, p2) packed, closed, training = True, shuffle = True, record = False,
-                    learn = (False, False), lam = 1.0}. id: a number of
+                    learn = (False, False), lam = 1.0, decided = 0}. id: a number of
                     the caller's (0 to 2^64 - 1). training: names are hidden in a quarter of the games, by the seed
                     learn: whose choices are learned from (p1, p2). At the end of such a game the learner's records are made here
                     (battles/core/src/record.rs; vespasian.model5.pack reads them), with advantages smoothed by lam
+                    decided: from this win chance on, e.g. 0.95, that one side gives itself and the other side grants it at the start of a turn,
+                    the game ends (reason 'decided'): the leader is the winner, and each record's result is its side's own estimate.
+                    0: never. One game in 5, by the seed, and every game with a replay record are played to their end
         numbers     float64 [answers, 3]: the log chance, win chance and entropy of each answer; a game that is learned from needs them.
                     Not finite: the choice was not the model's, and its game gives no records
         ValueError  an answer or a game that can't be; nothing was played
@@ -171,7 +174,7 @@ class Pool:
             numbers = np.ascontiguousarray(numbers, np.float64)
             if numbers.shape != (len(answers), 3):
                 raise ValueError(f"numbers of shape {numbers.shape} for {len(answers)} answers")
-        new = json.dumps([{"training": True, "shuffle": True, "record": False, "learn": (False, False), "lam": 1.0, **g} for g in games]).encode()
+        new = json.dumps([{"training": True, "shuffle": True, "record": False, "learn": (False, False), "lam": 1.0, "decided": 0.0, **g} for g in games]).encode()
         batch = Batch(_Memory(self._lib, self._lib.vb_step(self._open(), answers.ctypes.data, len(answers),
                                                            None if numbers is None else numbers.ctypes.data, new, len(new))))
         if error := bytes(batch._view("error")):
@@ -199,10 +202,13 @@ class Server:
     half's decisions are answered while the other half plays on, and they swap when both are done. Scheduler and policy are called from
     the pumping thread only, and in an order that no timing changes.
 
+    `decided`: Pool.step's, for every game.
+
     `seconds`: what the policy took ("choosing"), the wait for a step ("waits_games") and the steps ("playing") are added to it."""
 
     def __init__(self, batch_policy, scheduler, *, threads: int, games: int, profile: dict | None = None, rules: str = "open",
-                 purpose: str = "training", beside: bool = False, seconds: dict | None = None) -> None:
+                 purpose: str = "training", beside: bool = False, seconds: dict | None = None, decided: float = 0.0) -> None:
+        self.decided = decided
         self.batch_policy, self.scheduler, self.games = batch_policy, scheduler, games
         self.threads, self.profile, self.rules, self.purpose = threads, profile, rules, purpose
         self.pool: Pool | None = None
@@ -261,7 +267,7 @@ class Server:
         self.scheduler.on_begin({"t": "begin", "w": 0, "g": g["g"]})
         return {"id": self.started, "seed": g["seed"] & 0xFFFFFFFF, "teams": [g["teams"][s] for s in SIDES],
                 "closed": rules == "closed", "training": purpose == "training",
-                "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record")), "lam": g.get("lam", 1.0),
+                "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record")), "lam": g.get("lam", 1.0), "decided": self.decided,
                 "learn": [bool(g.get("learn", {}).get(s)) for s in SIDES]}
 
     def _answers(self) -> tuple:
@@ -294,7 +300,7 @@ class Server:
             if "unwritable" in end:
                 raise RuntimeError(f"the learner's record of game {self.names[int(end['g'])]} can't be made: {end['unwritable']}")
             self.c["ends"][reason] = self.c["ends"].get(reason, 0) + 1
-            self.c["games_finished"] += reason in ("win", "tie", "turncap")
+            self.c["games_finished"] += reason in ("win", "tie", "turncap", "decided")
             name = self.names.pop(int(end["g"]))
             if "record" in end:
                 end["record"]["gameId"] = str(name)

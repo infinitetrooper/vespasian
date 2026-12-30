@@ -3,6 +3,7 @@ before the code. Whole games are compared with Showdown in tests/battles; here t
 by game, whichever side plays the games."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 
@@ -17,6 +18,7 @@ from vespasian.model.sampling import TRIM_RATIO, fixed_distributions, full_probs
 from vespasian.model5 import pack
 from vespasian.ops import disk, run, runcfg
 from vespasian.rsbattles.build import LIBRARY
+from vespasian.rsenc.build import ROOT
 from vespasian.selfplay.actor import Actor
 from vespasian.selfplay.learner import raw_samples5
 from vespasian.train.ppo import PPOConfig
@@ -80,11 +82,11 @@ def scripted_answers(self, groups, more=None):
         yield rows, mask, logits, value
 
 
-def played(folder, games: int, threads: int | None, in_flight: int = 32, lockstep: bool = False) -> dict:
+def played(folder, games: int, threads: int | None, in_flight: int = 32, lockstep: bool = False, **more) -> dict:
     """The first `games` training games of a run: every ring record, the counters, and the full logs."""
     tr = trainer5.Trainer5(folder, SEED, model_config=model_api.tiny_config(), pool=PACK, max_in_flight=in_flight, device="cpu",
                            lockstep=lockstep, ppo=PPOConfig(lr=3e-4, entropy_coef=0.01, batch_size=8192, gae_lambda=0.95),
-                           sheets={"closed_share": 0.5}, profile=PROFILE, opponent_mix={"past_share": 0.5}, rust_game_threads=threads)
+                           sheets={"closed_share": 0.5}, profile=PROFILE, opponent_mix={"past_share": 0.5}, rust_game_threads=threads, **more)
     try:
         versions.save_version(folder / "V0.pt", tr.model, version=0, training_step=0, optimizer_state=tr.snapshot()["optimizer"])
         tr.add_opponent(0, folder / "V0.pt")
@@ -164,6 +166,87 @@ def test_a_game_the_model_failed_in_is_not_learned_from(tmp_path, scripted, monk
     a = played(tmp_path / "rust", 20, 1)
     assert a["counts"]["games"] == 20 and {g for g, _ in a["records"]} == {f"lt{i}" for i in range(20)} - {"lt3", "lt13"}
     assert sum(a["counts"]["feed_counts"].values()) == 18
+
+
+# ------------------------------------------------------------------------------------------------ ending decided games
+def test_ending_decided_games_is_a_setting_of_development_runs():
+    cfg = models.render(with_speed(rust_game_threads=1, end_decided=0.95), run_seed=1, k_updates=2, dev=True)
+    assert run.trainer_options(cfg)["end_decided"] == 0.95
+    assert "end_decided" not in run.trainer_options(models.render(with_speed(rust_game_threads=1), run_seed=1, k_updates=2, dev=True))
+    with pytest.raises(models.SettingsError, match="speed.end_decided"):
+        models.check(with_speed(end_decided=0.95))
+    for bad in (0.5, 1, True, "0.95"):
+        with pytest.raises(models.SettingsError, match="speed.end_decided"):
+            models.check(with_speed(rust_game_threads=1, end_decided=bad))
+    del cfg["trainer"]["rust_game_threads"]
+    with pytest.raises(run.Refused, match="end_decided"):
+        run.check_game_settings({**cfg, "dev": False})
+
+
+def lopsided(decided: float, games: int = 60, from_round: int = 7, record: bool = False, values=(0.97, 0.02)) -> tuple:
+    """Games with scripted answers, both sides learning. From `from_round` on p1 gives itself values[0] and p2 values[1], before that both 0.5.
+    -> ({game: (end frame, {side: samples})}, {(game, side, round): (kind, value)})."""
+    from tests.battles.test_battles import specs
+    from vespasian.rsbattles.pool import ANSWER, Pool
+
+    teams = [t["packed"] for t in json.loads(gzip.decompress((ROOT / PACK.removeprefix("pack:")).read_bytes()))["teams"][:40]]
+    new = specs(teams, games, record=record, learn=(True, True), lam=0.95, decided=decided)
+    pool, ends, asked, answers, numbers = Pool(threads=2), {}, {}, np.empty(0, ANSWER), None
+    while new or len(answers):
+        batch, new = pool.step(answers, new, numbers), []
+        for e in batch.ends:
+            ends[int(e["g"])] = e, {side: raw_samples5(bytes(r)) for side, _, r in e["records"]}
+        answers, numbers = np.empty(len(batch), ANSWER), np.empty((len(batch), 3))
+        for i, (g, _, _, rq, q, n, side, kind, _) in enumerate(batch.rows.tolist()):
+            v = values[side] if rq >= from_round else 0.5
+            asked[g, side, rq] = kind, v
+            answers[i], numbers[i] = (g, q, (g * 31 + rq * 17 + side * 5) % n), (-1.0, v, 0.1)
+    pool.close()
+    return ends, asked
+
+
+@built
+def test_a_decided_game_ends_with_the_estimates_as_its_result():
+    full, _ = lopsided(0)
+    cut, asked = lopsided(0.95)
+    ended = [g for g, (e, _) in cut.items() if e["reason"] == "decided"]
+    long = [g for g, (e, _) in full.items() if g in ended or cut[g][0] == e]
+    assert len(full) == len(cut) == len(long) == 60 and len(ended) > 25        # every other game is the same one
+    for g in ended:
+        end, sides = cut[g]
+        assert end["result"]["winner"] == "p1" and not end["result"]["draw"]
+        last = max(rq for h, _, rq in asked if h == g)
+        assert all(asked[g, s, last][0] == 0 for s in (0, 1) if (g, s, last) in asked) and last >= 7
+        for side, result in (("p1", 0.97), ("p2", 0.02)):
+            got, whole = sides[side], full[g][1][side]
+            assert 0 < len(got) < len(whole)
+            assert [(bytes(x[0]), x[1], x[3], x[4], x[5]) for x in got] == [(bytes(x[0]), x[1], x[3], x[4], x[5]) for x in whole[:len(got)]]
+            assert got[-1][7] == pytest.approx(result, abs=1e-6)               # the last played choice led to a position worth `result`
+            assert (g, 0 if side == "p1" else 1, last) not in asked or len(got) == sum(1 for h, s, rq in asked if h == g and s == (side == "p2") and rq < last)
+
+
+@built
+def test_what_does_not_end_early():
+    everything, asked = lopsided(0.95, games=400, from_round=2, record=False)
+    rest = [g for g, (e, _) in everything.items() if e["reason"] != "decided"]
+    assert 50 <= len(rest) <= 115                                                # one in 5 is played out
+    assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, record=True)[0].values())
+    assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, values=(0.97, 0.06))[0].values())     # only one side is sure
+    assert all(e["reason"] in ("win", "tie") for e, _ in lopsided(0.95, values=(0.97, 0.97))[0].values())     # both think they win
+
+
+@built
+def test_a_trainer_learns_from_decided_games(tmp_path, scripted, monkeypatch):
+    def sure(self, groups, more=None):
+        for rows, mask, logits, value in scripted_answers(self, groups, more):
+            for j, r in enumerate(rows):
+                value[j] = 0.98 if r[1]["s"] == "p1" else 0.01
+            yield rows, mask, logits, value
+
+    monkeypatch.setattr(Actor, "_answers", sure)
+    a = played(tmp_path / "rust", 40, 1, end_decided=0.95)
+    assert a["counts"]["games"] == 40 and a["counts"]["discarded"] == 0 and a["live"]["rust_games"]["end_decided"] == 0.95
+    assert sum(a["counts"]["feed_counts"].values()) == 40
 
 
 # ------------------------------------------------------------------------------------------------ drawing, and reading a record

@@ -15,6 +15,8 @@ const FORMAT_ID: &str = "gen9championsvgc2026regmd";
 const TURN_CAP: u16 = 150;
 /// A game with more choices than this is stuck.
 const MAX_CHOICES: usize = 20_000;
+/// One game in this many is played out although it is decided, so the model goes on seeing endings and its estimate of them is tested.
+const PLAYED_OUT: u64 = 5;
 const SIDES: [SideId; 2] = [SideId::P1, SideId::P2];
 const NAMES: [&str; 2] = ["p1", "p2"];
 
@@ -38,6 +40,9 @@ pub struct Spec {
     pub learn: [bool; 2],
     /// the smoothing of those records' advantages
     pub lam: f64,
+    /// both players' win estimates agreeing by this much at the start of a turn end the game, with each side's own estimate as its
+    /// result; 0 never. A game with a replay record and one in `PLAYED_OUT` are played to their end
+    pub decided: f64,
 }
 
 /// A decision that waits for the model.
@@ -84,6 +89,12 @@ pub struct Game {
     record: bool,
     learn: [bool; 2],
     lam: f64,
+    /// `Spec::decided`, 0 when this game is played out
+    decided: f64,
+    /// each player's latest win estimate
+    estimates: [f64; 2],
+    /// the game was ended as decided, for this player
+    ahead: Option<usize>,
     /// every decision so far, number q at q - 1, when the game is learned from
     kept: Vec<Kept>,
     teams: [String; 2],
@@ -131,6 +142,7 @@ impl Game {
         let hidden = hides_names(u64::from(spec.seed), if spec.training { "training" } else { "evaluation" })?;
         let player = |i: usize| Player::new(shared.clone(), i, &teams[i], spec.closed, hidden);
         let mut game = Game { id: spec.id, hidden, seed: spec.seed, record: spec.record, learn: spec.learn, lam: spec.lam,
+            decided: if spec.record || plays_out(spec.seed) { 0.0 } else { spec.decided }, estimates: [f64::NAN; 2], ahead: None,
             kept: Vec::new(), players: [player(0)?, player(1)?], teams, shown,
             choices: Players::new(sheets.each_ref().map(|s| s.nicknames(&format))), battle, owes: [false; 2], waits: [None; 2],
             refused: Default::default(), round: 0, q: 0, steps: Vec::new(), forced: 0, asks: Vec::new(), blocks: Vec::new() };
@@ -163,6 +175,9 @@ impl Game {
     /// Plays on until both players wait for the model, or the game ends.
     pub fn play(&mut self) -> Outcome {
         'on: loop {
+            if self.ahead.is_some() {
+                return Ok(Some(self.finish("decided", self.ahead, self.battle.turn())));
+            }
             if self.battle.is_over() {
                 let result = self.battle.result().ok_or("a battle that is over without a result")?;
                 let reason = if result.winner.is_some() { "win" } else { "tie" };
@@ -224,6 +239,13 @@ impl Game {
             kept.numbers = numbers;
         }
         self.waits[i] = None;
+        self.estimates[i] = numbers.map_or(f64::NAN, |x| x.value);
+        if self.decided > 0.0 && self.waits == [None; 2] && matches!(self.battle.request_data(SIDES[i]).kind, RequestKind::Move { .. }) {
+            self.ahead = (0..2).find(|w| self.estimates[*w] >= self.decided && self.estimates[1 - w] <= 1.0 - self.decided);
+            if self.ahead.is_some() {
+                return Ok(()); // (the choices of this turn are not made)
+            }
+        }
         self.choose(i, a, Some((q, a)))
     }
 
@@ -257,10 +279,12 @@ impl Game {
             if self.kept.iter().any(|k| k.numbers.is_some_and(|x| !x.finite())) {
                 frame["tainted"] = json!(true);
             } else {
-                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted")
+                // (a decided game's last turn was never played: its estimates are the result of what came before)
+                let played: Vec<Played> = self.steps.iter().filter(|s| s.outcome == "accepted" && (self.ahead.is_none() || s.round < self.round))
                     .filter_map(|s| s.answered.map(|(q, choice)| Played { kept: q as usize - 1, choice })).collect();
                 for i in (0..2).filter(|i| self.learn[*i]) {
-                    let (from, reward) = (records.len(), winner.map_or(0.5, |w| f64::from(u8::from(w == i))));
+                    let result = winner.map_or(0.5, |w| f64::from(u8::from(w == i)));
+                    let (from, reward) = (records.len(), if self.ahead.is_some() { self.estimates[i] } else { result });
                     match record::write(&self.kept, &played, i, reward, self.lam, &mut records) {
                         Ok(0) => {}
                         Ok(steps) => list.push(json!([NAMES[i], steps, records.len() - from])),
@@ -287,7 +311,7 @@ impl Game {
 
     /// What worker.js says of an ended game. A game without a result has reason 'crash' or 'hang'.
     pub fn end(&self, reason: &str, winner: Option<usize>, turns: u16) -> Value {
-        let result = matches!(reason, "win" | "tie" | "turncap")
+        let result = matches!(reason, "win" | "tie" | "turncap" | "decided")
             .then(|| json!({"winner": winner.map(|w| NAMES[w]), "draw": winner.is_none(), "turns": turns}));
         let id = self.id.to_string();
         let mut end = json!({"t": "end", "g": id, "reason": reason, "result": result, "decisions": self.steps.len()});
@@ -304,6 +328,11 @@ impl Game {
         }
         end
     }
+}
+
+/// Whether the game with this seed is played out even when it is decided.
+fn plays_out(seed: u32) -> bool {
+    (u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) % PLAYED_OUT == 0
 }
 
 /// A game's seed as Showdown takes it.
