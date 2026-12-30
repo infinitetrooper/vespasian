@@ -122,6 +122,12 @@ def test_an_update_learns_from_half_in_whole_steps(tbatch, monkeypatch, once):
     assert big[torch.isin(ro.returns, rows)].mean() > big.mean()
 
 
+@pytest.mark.parametrize("keep, steps", [(0.5, 5), (0.54, 5), (0.56, 6), (0.6, 6), (0.98, 10), (1.0, 10)])
+def test_the_share_goes_to_the_nearest_whole_step(tbatch, monkeypatch, keep, steps):
+    p = _trainer(monkeypatch, 480, keep=keep).prepare(_rollout(_repeat(tbatch, 480, 4), RSEED))
+    assert len(p.batch) == steps * 48 and (p.weight is None) == (steps == 10)
+
+
 def test_a_batch_too_small_for_a_step_is_kept_whole(tbatch, monkeypatch):
     b = _repeat(tbatch, 60, 4)
     assert _trainer(monkeypatch, 60, keep=0.5).update(_rollout(b, RSEED))["samples"] == 60

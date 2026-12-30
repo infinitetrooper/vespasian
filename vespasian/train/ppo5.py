@@ -326,8 +326,9 @@ class FastPPOTrainer(PPOTrainer):
             idx = torch.randperm(n, generator=self.gen)[:MINIBATCH]
             share = rollout.batch.index(idx), tuple(x[idx] for x in t)
         batch, weight, step = rollout.batch, None, size * self.cfg.accumulate
-        m = int(self.cfg.keep * n) // step * step                     # whole steps; a batch too small for one is kept whole
-        if self.cfg.keep < 1.0 and m:
+        want = self.cfg.keep * n                                     # to the nearest whole step; too few for one: kept whole
+        m = int(want / step + 0.5) * step if want >= step else 0
+        if 0 < m < n:
             if rollout.la is not None:
                 raise ValueError("learning from a share of the decisions (keep) does not go with look-ahead targets")
             teaches = (adv.double().abs() * (1.0 - rollout.old_logp.double().exp())
