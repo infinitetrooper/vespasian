@@ -38,7 +38,13 @@ _PLACES = {"fact_cat": ("group", "attacker", "target", "move", "move_vec"), "mov
 
 @lru_cache(maxsize=1)
 def library() -> ctypes.CDLL:
+    from vespasian.rschooser.build import build_hash
+
+    if not LIBRARY.exists():
+        raise RuntimeError(f"{LIBRARY} does not exist: python -m vespasian.rschooser.build")
     lib = ctypes.CDLL(str(LIBRARY))
+    if (ctypes.c_char * 64).in_dll(lib, "CHOOSER_BUILD_HASH").raw.decode() != build_hash():
+        raise RuntimeError(f"{LIBRARY} was built from other sources: python -m vespasian.rschooser.build")
     P, S = ctypes.c_void_p, ctypes.c_size_t
     lib.chooser_new.restype, lib.chooser_new.argtypes = P, [P, S, P, S, P, ctypes.c_int32]
     lib.chooser_free.restype, lib.chooser_free.argtypes = None, [P]

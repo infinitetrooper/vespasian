@@ -2,9 +2,15 @@
 back. (A fix that leaves the calculator alone is `ops.pin update`, which refuses any changed setting.)
 With --node-packages: when the only thing that changes is pnpm-lock.yaml, and every Node package the game workers load
 holds the very same files in both copies. No setting changes then, only the configuration's hash, which covers the lock files.
+With --model: to the settings that models/<name>.json holds in the new commit, with the run's own seed. Only settings in MAY_CHANGE
+may differ; the shape of the model, what its inputs mean, its teams, and its sheets never do. The builds of the Rust libraries may
+change with it. This one also runs from the folder the run was launched from:
+    ./stop.sh, commit the new settings to main, pull, then
+    python -m vespasian.ops.switch to RUN_DIR --commit HEAD --model models/<name>.json [--k N] --reason TEXT
+A saved learning rate outside the new settings' range is refused; inside it, the run goes on with the saved one.
 
-Run from a second folder checked out at the new commit, with its packages and both add-ons built; never from the folder
-the run was launched from:
+Without --model, run from a second folder checked out at the new commit, with its packages and add-ons built; never from
+the folder the run was launched from:
 
     python -m vespasian.ops.switch plan RUN_DIR --commit SHA [--snapshots DIR] [--node-packages]
         every check, a line each; changes nothing
@@ -53,8 +59,12 @@ from vespasian.ops.ckpt import RollingStore, sha256_file
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE = "switch-new"
-CONFIG, HISTORY = "run-config.json", "run-history.json"
+CONFIG, HISTORY, SETTINGS = "run-config.json", "run-history.json", "settings.json"
 STAMP = "calculator_build_hash"
+# what --model may change, by its place in the run's configuration (a name ending in "." is everything below it)
+MAY_CHANGE = (STAMP, *runcfg.RUST_BUILDS, "k_updates", "ppo.", "opponent_mix.", "trainer.", "gate.plateau", "gate.min_gain.", "gate.first_updates",
+              "gate.record_every", "gate.misses_join", "settings.sha256", "settings.plateau", "settings.min_gain.", "settings.first_updates",
+              "settings.record_every", "settings.misses_join", "settings.speed.", "settings.gate_benchmark.", "settings.gate_benchmark_also")
 SNAPSHOT_FORMAT = "vespasian-switch-snapshot/1"
 NODE_LOCK = "pnpm-lock.yaml"
 SERVER_WRITES = ("config/avatars.json", "config/suspects.json")     # a Showdown server that ran here leaves them (also .NEW)
@@ -340,7 +350,16 @@ def _bytes(p: Path) -> int:
     return int(out[0]) * 1024
 
 
-def survey(rd: Path, commit: str, snapshots=None, packages: bool = False) -> tuple:
+def _differs(a: dict, b: dict) -> list:
+    x, y = (dict(runcfg._leaves(c)) for c in (a, b))
+    return [".".join(k) for k in sorted({*x, *y}) if k not in x or k not in y or x[k] != y[k]]
+
+
+def _may_change(key: str) -> bool:
+    return any(key == m or key == m.rstrip(".") or m.endswith(".") and key.startswith(m) for m in MAY_CHANGE)
+
+
+def survey(rd: Path, commit: str, snapshots=None, packages: bool = False, model=None, k=None) -> tuple:
     """-> ([(ok, what, detail)], facts). Reads only. Every check runs, also after one that fails."""
     rows, f = [], _Facts()
 
@@ -369,11 +388,16 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False) -> tup
         want = pin._git(ROOT, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
         refuse_if(head != want, f"{ROOT} is at {head[:12]}, not at {want[:12]}")
         refuse_if(head == f["old"]["commit"], "the run is on this commit already")
-        refuse_if(ROOT == Path(f["project"]).resolve(), "this is the folder the run was launched from; use a second folder")
+        refuse_if(model is None and ROOT == Path(f["project"]).resolve(), "this is the folder the run was launched from; use a second folder")
         try:
             pin._git(ROOT, "merge-base", "--is-ancestor", f["old"]["commit"], head)
         except pin.PinError:
             raise Refused(f"{head[:12]} does not come after the run's commit {f['old']['commit'][:12]}") from None
+        if model is not None:
+            try:
+                pin._git(ROOT, "ls-files", "--error-unmatch", str(Path(model).resolve()))
+            except pin.PinError:
+                raise Refused(f"{model} is not in the commit") from None
         f["new"] = head
         return f"{ROOT}, clean, at {head[:12]}, which comes after {f['old']['commit'][:12]}"
 
@@ -396,11 +420,31 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False) -> tup
                   f"the configuration's hash {f['old_hash']} is not the run history's last ({cur and cur['config_hash']})")
         return f"segment {cur['n']}, hash {f['old_hash'][:12]}"
 
+    def asked(cfg):
+        from vespasian import models
+
+        s = models.load(model)
+        cand = models.render(s, run_seed=cfg["run_seed"], k_updates=k or cfg["k_updates"], dev=cfg["dev"], dev_run=cfg.get("dev_run"), root=ROOT)
+        if cfg["dev"]:
+            cand.update({x: cfg[x] for x in ("checkpoint_every_s", "disk")})        # a development run's own
+        diff = _differs(cfg, cand)
+        refuse_if(not diff, "no setting and no build changes: `python -m vespasian.ops.pin update` is the command for that")
+        bad = [x for x in diff if not _may_change(x)]
+        refuse_if(bad, f"these can't change in a run that has begun: {', '.join(bad)}")
+        f["cand"], f["new_hash"], f["model"] = cand, runcfg.config_hash(cand, ROOT), models.dumps(s)
+        old, new = (dict(runcfg._leaves(c)) for c in (cfg, cand))
+        show = lambda v: str(v)[:12] if isinstance(v, str) else json.dumps(v)
+        at = [(x, tuple(x.split("."))) for x in diff if x != "settings.sha256"]
+        return f"new hash {f['new_hash'][:12]}; changes:" + "".join(
+            f"\n    {x}: {show(old[p]) if p in old else 'not set'} -> {show(new[p]) if p in new else 'not set'}" for x, p in at)
+
     def settings():
         old, new = runcfg.live_builds(rd / pin.CODE), runcfg.live_builds(ROOT)
         cfg = f["cfg"]
         for k, v in old.items():
             refuse_if(cfg[k] != v, f"the run's {k} is {cfg[k]}, but its own code is build {v}")
+        if model is not None:
+            return asked(cfg)
         cand = {**cfg, **new}
         diff = [k for k in cand if cand[k] != cfg.get(k)]
         if packages:
@@ -417,7 +461,7 @@ def survey(rd: Path, commit: str, snapshots=None, packages: bool = False) -> tup
         new, old = f["cand"][STAMP], f["cfg"][STAMP]
         prev = (m.get("focused_recheck") or {}).get("previous_build")
         refuse_if(m.get("build_hash") != new, f"calc/manifest.json approves build {m.get('build_hash')}, not {new}")
-        if packages:
+        if new == old:
             return f"build {new[:12]}, the run's own, is the approved one"
         refuse_if(prev != old, f"calc/manifest.json's approval replaces build {prev}, not the run's {old}")
         return f"approves {new[:12]} in place of {prev[:12]}"
@@ -600,7 +644,7 @@ def _keep_training(rd: Path, snap: Path) -> None:
     stage = rd / STAGE
     old = json.loads((stage / pin.RECORD).read_text())
     _swap_code(rd, stage / "dropped", snap / "run" / pin.CODE, "undo")
-    for name in (CONFIG, HISTORY):
+    for name in (CONFIG, HISTORY, SETTINGS):
         if (stage / name).exists():
             _move(stage / name, rd / name, f"undo: {name}")
     if pin._tree_sha256(rd / pin.CODE) != old["tree_sha256"]:
@@ -635,8 +679,8 @@ def _finish(rd: Path) -> str | None:
 
 
 # ---------------------------------------------------------------------------------------------- the commands
-def plan(rd: Path, commit: str, snapshots=None, packages: bool = False) -> int:
-    ok = _show(survey(rd, commit, snapshots, packages)[0])
+def plan(rd: Path, commit: str, **how) -> int:
+    ok = _show(survey(rd, commit, **how)[0])
     say("Ready: `to` would go ahead. Nothing was changed." if ok else "Not ready. Nothing was changed.")
     return 0 if ok else 2
 
@@ -653,9 +697,11 @@ def _prepare(rd: Path, f: dict, reason: str) -> tuple:
         if rec["commit"] != f["new"]:
             raise Refused(f"{ROOT} moved to {rec['commit'][:12]} meanwhile")
         runcfg.write(stage / CONFIG, f["cand"])
+        if "model" in f:
+            (stage / SETTINGS).write_text(f["model"])
         shutil.copy2(rd / HISTORY, stage / HISTORY)
         runcfg.History(stage).check(f["new_hash"], reason)
-        pin._write_record(stage, {**rec, "switch": {"snapshot": str(snap)}})
+        pin._write_record(stage, {**rec, "switch": {"snapshot": str(snap), "config_hash": f["new_hash"]}})
         os.sync()
         _cut("the new copy is made")
         _inside(stage / pin.CODE, stage, rd, f["new_hash"], f["project"])
@@ -665,7 +711,7 @@ def _prepare(rd: Path, f: dict, reason: str) -> tuple:
     return snap, before
 
 
-def to(rd: Path, commit: str, reason: str, snapshots=None, packages: bool = False) -> int:
+def to(rd: Path, commit: str, reason: str, **how) -> int:
     if not reason.strip():
         raise Refused("--reason needs a text: it goes into the run's history")
     with _lock(rd):
@@ -674,7 +720,7 @@ def to(rd: Path, commit: str, reason: str, snapshots=None, packages: bool = Fals
         if rec and rec.get("switch") and rec["commit"] == pin._git(ROOT, "rev-parse", "--verify", f"{commit}^{{commit}}").strip():
             say(f"The run is on commit {rec['commit'][:12]} already; nothing to do. Its snapshot: {rec['switch']['snapshot']}")
             return 0
-        rows, f = survey(rd, commit, snapshots, packages)
+        rows, f = survey(rd, commit, **how)
         if not _show(rows):
             raise Refused("see the lines marked NO")
         try:
@@ -698,10 +744,12 @@ def to(rd: Path, commit: str, reason: str, snapshots=None, packages: bool = Fals
             _move(stage / pin.CODE, rd / pin.CODE, "to: the new code in")
             _move(stage / CONFIG, rd / CONFIG, "to: run-config.json")
             _move(stage / HISTORY, rd / HISTORY, "to: run-history.json")
+            if (stage / SETTINGS).exists():
+                _move(stage / SETTINGS, rd / SETTINGS, "to: settings.json")
             got = _inside(rd / pin.CODE, rd, rd, f["new_hash"], f["project"])
             now = _stats(rd)
             if pin._tree_sha256(rd / pin.CODE) != new["tree_sha256"] or got["seq"] != f["save"]["seq"] or \
-                    any(now.get(k) != before.get(k) for k in {*now, *before} - {CONFIG, HISTORY}) or \
+                    any(now.get(k) != before.get(k) for k in {*now, *before} - {CONFIG, HISTORY, SETTINGS}) or \
                     runcfg.History(rd).current()["config_hash"] != f["new_hash"]:
                 raise RuntimeError("the run folder is not what the switch should have made it")
             _move(stage / pin.RECORD, rd / pin.RECORD, "to: the new pin")
@@ -740,9 +788,12 @@ def undo(rd: Path) -> int:
         if keep:
             try:
                 then, now = (runcfg.load(p / CONFIG) for p in (snap / "run", rd))
-                if {**now, STAMP: then[STAMP]} != then:
+                want = rec["switch"].get("config_hash")             # a switch made before 2026-12-31 changed only the stamp
+                if runcfg.config_hash(now, rd / pin.CODE) != want if want else {**now, STAMP: then[STAMP]} != then:
                     raise Refused("the run's settings were changed after the switch; an undo would change them back")
-                shutil.copy2(snap / "run" / CONFIG, stage / CONFIG)
+                for name in (CONFIG, SETTINGS):
+                    if (snap / "run" / name).exists():
+                        shutil.copy2(snap / "run" / name, stage / name)
                 shutil.copy2(rd / HISTORY, stage / HISTORY)
                 h = runcfg.config_hash(then, snap / "run" / pin.CODE)
                 runcfg.History(stage).check(h, f"undo of the switch: back to commit {old['commit'][:12]}")
@@ -766,8 +817,8 @@ def undo(rd: Path) -> int:
         except (Exception, KeyboardInterrupt) as e:
             raise Failed(f"the undo did not get to its end: {type(e).__name__}: {e}") from e
     if keep:
-        say(f"Done. Kept: all training, up to save {saves[0]['seq']}. Back: the code of commit {old['commit'][:12]} and the old "
-            f"calculator stamp, as a new segment of the run's history. Lost: nothing.\n"
+        say(f"Done. Kept: all training, up to save {saves[0]['seq']}. Back: the code of commit {old['commit'][:12]} and its "
+            f"settings, as a new segment of the run's history. Lost: nothing.\n"
             f"To go to exactly before the switch instead, without the training since: part 2 of {snap / 'UNDO.txt'}")
     else:
         say(f"Done. There was no save since the switch: the run folder is exactly as it was before it (save {d['save']['seq']}). "
@@ -802,6 +853,8 @@ def main(argv=None) -> int:
             s.add_argument("--snapshots", help="where snapshots go (default: PROJECT-snapshots, beside the project folder)")
             s.add_argument("--node-packages", action="store_true",
                            help=f"only {NODE_LOCK} changes, and what the game workers load is compared file by file")
+            s.add_argument("--model", help="move to the settings of this file, models/NAME.json")
+            s.add_argument("--k", type=int, help="with --model: updates between two self-tests (default: the run's)")
         if name == "to":
             s.add_argument("--reason", required=True, help="goes into the run's history")
     a = ap.parse_args(argv)
@@ -810,10 +863,13 @@ def main(argv=None) -> int:
     if not (rd / CONFIG).is_file() and not _journal(rd):
         print(f"refused: {rd} is not a run folder (it has no {CONFIG})", file=sys.stderr)
         return 2
+    if a.action != "undo" and (a.model and a.node_packages or a.k is not None and not a.model):
+        ap.error("--model and --node-packages are two different moves" if a.model else "--k needs --model")
     try:
-        if a.action == "plan":
-            return plan(rd, a.commit, a.snapshots, a.node_packages)
-        return to(rd, a.commit, a.reason, a.snapshots, a.node_packages) if a.action == "to" else undo(rd)
+        if a.action == "undo":
+            return undo(rd)
+        how = {"snapshots": a.snapshots, "packages": a.node_packages, "model": a.model, "k": a.k}
+        return plan(rd, a.commit, **how) if a.action == "plan" else to(rd, a.commit, a.reason, **how)
     except (Exception, KeyboardInterrupt) as e:
         clean = isinstance(e, (Refused, pin.PinError)) and _journal(rd) is None
         text = str(e) if isinstance(e, (Refused, Failed, pin.PinError)) else f"{type(e).__name__}: {e}"

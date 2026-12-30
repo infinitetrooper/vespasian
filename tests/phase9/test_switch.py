@@ -33,9 +33,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CALC = "calc/target/release/vespasian_calc.node"
 ENCODER = "encoder/target/release/vespasian_encoder.node"
+LIBRARIES = ("chooser/target/release/vespasian_chooser.so", "battles/target/release/vespasian_battles.so")
 SHOWDOWN = ROOT / "node_modules/pokemon-showdown"
-pytestmark = pytest.mark.skipif(not ((ROOT / CALC).exists() and (ROOT / ENCODER).exists() and SHOWDOWN.exists()),
-                                reason="needs the packages and both built add-ons")
+pytestmark = pytest.mark.skipif(not all((ROOT / x).exists() for x in (CALC, ENCODER, *LIBRARIES, SHOWDOWN)),
+                                reason="needs the packages and the built libraries")
 
 
 # ---------------------------------------------------------------------------------------------- the planted folders
@@ -62,8 +63,9 @@ def _build(root: Path) -> str:
     h = build_hash(root)
     (root / CALC).parent.mkdir(parents=True, exist_ok=True)
     (root / CALC).write_text(h)
-    (root / ENCODER).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / ENCODER, root / ENCODER)
+    for rel in (ENCODER, *LIBRARIES):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, root / rel)
     return h
 
 
@@ -78,7 +80,7 @@ def _plant(w: Path) -> None:
     proj, new = w / "proj", w / "new"
     skip = shutil.ignore_patterns("target", "scenarios", "fixtures", "tests", "__pycache__", ".DS_Store")
     proj.mkdir(parents=True)
-    for d in ("vespasian", "engine/src", "engine/tools", "calc", "encoder", "data", "config"):
+    for d in ("vespasian", "engine/src", "engine/tools", "calc", "encoder", "chooser", "battles", "inputs", "sim", "data", "config", "models"):
         shutil.copytree(ROOT / d, proj / d, ignore=skip)
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "pyproject.toml", "uv.lock", ".gitignore",
                  "start.sh", "stop.sh", "status.sh"):

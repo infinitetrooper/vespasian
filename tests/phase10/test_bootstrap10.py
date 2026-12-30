@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-ORDER = ["node_packages", "crates", "calculator", "encoder"]
+ORDER = ["node_packages", "crates", "calculator", "encoder", "chooser", "games"]
+WORKSPACES = ("calc", "encoder", "battles")
 
 
 class Machine:
@@ -61,10 +62,10 @@ def test_the_commands_of_the_steps(monkeypatch):
     bootstrap.setup(ROOT, run=m.run, log=lambda *_: None)
     text = [" ".join(c) for c in m.commands]
     assert text[0] == "pnpm install --frozen-lockfile"
-    assert text[1:3] == [f"cargo fetch --locked --manifest-path {ROOT / w / 'Cargo.toml'}" for w in ("calc", "encoder")]
-    assert text[3].endswith("-m vespasian.calc.build") and text[4].endswith("-m vespasian.rsenc.build")
-    # the crates and both builds share the project's own cargo folder, so the encoder's offline build finds them
-    assert {e["CARGO_HOME"] for e in m.envs[1:5]} == {str(ROOT / ".cache" / "cargo")}
+    assert text[1:4] == [f"cargo fetch --locked --manifest-path {ROOT / w / 'Cargo.toml'}" for w in WORKSPACES]
+    assert [x.split(" -m ")[1] for x in text[4:]] == [f"vespasian.{x}.build" for x in ("calc", "rsenc", "rschooser", "rsbattles")]
+    # the crates and both builds share the project's own cargo folder, so the offline builds find them
+    assert {e["CARGO_HOME"] for e in m.envs[1:]} == {str(ROOT / ".cache" / "cargo")}
 
 
 def test_a_step_that_does_not_deliver_stops_the_setup_and_is_named(monkeypatch):
@@ -134,7 +135,7 @@ def test_an_empty_folder_has_nothing_and_stays_empty(tmp_path):
 def test_crates_are_checked_by_name_and_checksum(tmp_path):
     from vespasian.ops import bootstrap
 
-    for w in ("calc", "encoder"):
+    for w in WORKSPACES:
         (tmp_path / w).mkdir()
         shutil.copy(ROOT / w / "Cargo.lock", tmp_path / w / "Cargo.lock")
     assert any("itoa" in p for p in bootstrap.check_crates(tmp_path))
@@ -166,7 +167,7 @@ def test_node_packages_of_an_older_lock_file_are_reported(tmp_path):
 def test_the_built_checkout_passes_the_real_checks():
     from vespasian.ops import bootstrap
 
-    for name in ("node_packages", "crates", "calculator", "encoder"):
+    for name in ORDER:
         assert bootstrap.CHECKS[name](ROOT) == [], name
 
 

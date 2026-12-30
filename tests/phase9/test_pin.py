@@ -27,6 +27,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CALC = "calc/target/release/vespasian_calc.node"
 ENCODER = "encoder/target/release/vespasian_encoder.node"
+ADDONS = (CALC, ENCODER, "chooser/target/release/vespasian_chooser.so", "battles/target/release/vespasian_battles.so")
 
 # the stand-in run command: notes what it is running from, crashes on its first start, then finishes
 FAKE_RUN = '''
@@ -67,7 +68,7 @@ def project(tmp_path) -> Path:
     (root / "node_modules/.pnpm/a/index.js").write_text("1")
     (root / "node_modules/a").symlink_to(".pnpm/a")                                  # as pnpm makes them
     (root / "node_modules/b").symlink_to(root / "node_modules/.pnpm/a")              # an absolute one
-    for rel in (CALC, ENCODER):
+    for rel in ADDONS:
         (root / rel).parent.mkdir(parents=True)
         (root / rel).write_bytes(b"addon")
     (root / "runs").mkdir()
@@ -128,9 +129,11 @@ def test_the_copy_holds_the_commit_the_packages_and_the_addons(project):
 def test_the_addon_paths_are_the_builds_own():
     from vespasian.calc import build as calc
     from vespasian.ops import pin
+    from vespasian.rsbattles import build as battles
+    from vespasian.rschooser import chooser
     from vespasian.rsenc import build as encoder
 
-    assert pin.ADDONS == (calc.ADDON, encoder.ADDON)
+    assert pin.ADDONS == (calc.ADDON, encoder.ADDON, *(x.relative_to(ROOT).as_posix() for x in (chooser.LIBRARY, battles.LIBRARY)))
 
 
 @pytest.mark.parametrize("what", ["edit", "node_modules", ".venv", CALC])

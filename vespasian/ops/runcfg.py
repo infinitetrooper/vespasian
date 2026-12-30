@@ -20,6 +20,7 @@ is given; the override starts a new numbered segment in `run-history.json`.
     real_trainer() -> dict          the trainer block of a real run (Phase 5's trainer, its formal profile)
     ppo_config(ppo_block, batch_size=None) -> PPOConfig   the trainer's PPO settings, the learning-rate schedule included
     live_builds(root) -> dict       {"calculator_build_hash", "encoder_build_hash"} of the source trees
+    rust_builds(root, trainer)      {"battles_build_hash", "chooser_build_hash"}: those of the Rust libraries the trainer block uses
     validate(cfg) -> cfg            raises ConfigError naming the first problem
     load(path) -> cfg               read + validate
     write(path, cfg)                validate + atomic write (sorted keys)
@@ -48,6 +49,7 @@ LOCK_FILES = tuple(_T["7.9"]["lock_files"])
 REQUIRED = ("format", "frozen", "run_seed", "k_updates", "pool", "model", "ppo", "opponent_mix", "gate",
             "checkpoint_every_s", "disk", "caching", "calculator_build_hash", "encoder_build_hash", "dev")
 CACHING = ("off", "on")
+RUST_BUILDS = ("battles_build_hash", "chooser_build_hash")          # optional: rust_builds
 
 # The plan's values that only a configuration marked "dev": true may change (reading 15).
 PLAN = {
@@ -97,6 +99,21 @@ def live_builds(root) -> dict:
 
     root = Path(root)
     return {"calculator_build_hash": build_hash(root), "encoder_build_hash": source_hash(root)}
+
+
+def rust_builds(root, trainer: dict | None) -> dict:
+    """The builds of the Rust libraries this trainer block uses, by their key in the configuration: {} for a run without them,
+    whose configuration (and hash) doesn't name them."""
+    from vespasian.rsbattles import build as battles
+    from vespasian.rschooser import build as chooser
+
+    t = trainer or {}
+    out = {}
+    if t.get("rust_game_threads") is not None:
+        out["battles_build_hash"] = battles.build_hash(root)
+    if (t.get("actor") or {}).get("rust"):
+        out["chooser_build_hash"] = chooser.build_hash(root)
+    return out
 
 
 def template(**overrides) -> dict:
@@ -203,8 +220,8 @@ def validate(cfg) -> dict:
     for key in ("pool", "model", "ppo", "gate"):
         if not isinstance(cfg[key], dict):
             raise ConfigError(f"{key} must be an object")
-    for key in ("calculator_build_hash", "encoder_build_hash"):
-        if cfg[key] is not None and not isinstance(cfg[key], str):
+    for key in ("calculator_build_hash", "encoder_build_hash", *RUST_BUILDS):
+        if cfg.get(key) is not None and not isinstance(cfg[key], str):
             raise ConfigError(f"{key} must be a string (or null until the run fills it in)")
     if "settings" in cfg:                               # only a run made from a model settings file has it
         from vespasian import models

@@ -148,8 +148,8 @@ def start(a) -> int:
         if rd.exists():
             raise Refused(f"{show(rd)} exists already; ./start.sh {show(rd)} resumes it")
     else:
-        if a.config is not None:
-            raise Refused("--config is for a new run (--new); a resumed run keeps its own settings")
+        if a.config is not None or a.model is not None:
+            raise Refused("--config and --model are for a new run (--new); a resumed run keeps its own settings")
         rd = choose(a.run_dir)
         if any(pids(rd).values()):
             say(f"{show(rd)} is already running. Nothing was started.")
@@ -160,7 +160,10 @@ def start(a) -> int:
                       f"each other down")
     if a.new:
         cmd = [sys.executable, "-m", "vespasian.ops.launch", "--run-dir", str(rd)]
-        code = subprocess.run(cmd + (["--config", str(Path(a.config).resolve())] if a.config else []), cwd=ROOT).returncode
+        for name in ("config", "model"):
+            if getattr(a, name):
+                cmd += [f"--{name}", str(Path(getattr(a, name)).resolve())]
+        code = subprocess.run(cmd, cwd=ROOT).returncode
         return code or _wait_training(rd, 0, 0)
     lock = os.open(rd, os.O_RDONLY)                   # two ./start.sh at once must not start two supervisors
     try:
@@ -243,6 +246,7 @@ def main(argv=None) -> int:
     s.add_argument("run_dir", nargs="?", metavar="RUN_DIR", help=where)
     s.add_argument("--new", action="store_true", help="start a brand-new run in RUN_DIR, which must not exist yet")
     s.add_argument("--config", help="with --new: its configuration (default: config/final-run-config.json)")
+    s.add_argument("--model", help="with --new: its settings file, models/NAME.json (its configuration: config/NAME-run-config.json)")
     s.set_defaults(go=start)
     for name, go, text in (("stop", stop, "Stop a run cleanly. ./start.sh resumes it from its last save."),
                            ("status", status, "Show whether a run is going, and how it is doing.")):

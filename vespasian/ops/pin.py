@@ -4,7 +4,7 @@ folder's again, so merging, pulling, rebuilding and testing there cannot change 
 `ops.launch` makes the copy; everything the run starts, and every restart, comes from it. A plain copy, not a git
 worktree: it needs no branch, and it is deleted with the run folder.
 
-    RUN_DIR/code/      the committed files of one commit, the project's .venv and node_modules, and the two built add-ons
+    RUN_DIR/code/      the committed files of one commit, the project's .venv and node_modules, and the four built libraries
                        (on the Mac's disk an APFS clone, which takes no space until a file changes)
     RUN_DIR/pin.json   {"format", "commit", "project_root", "created", "tree_sha256", "earlier": [the pins before it]}
 
@@ -52,7 +52,8 @@ SWITCHING = "vespasian-switch/1"        # pin.json while ops.switch moves the ru
 CODE = "code"
 RECORD = "pin.json"
 PACKAGES = (".venv", "node_modules")
-ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node")
+ADDONS = ("calc/target/release/vespasian_calc.node", "encoder/target/release/vespasian_encoder.node",
+          "chooser/target/release/vespasian_chooser.so", "battles/target/release/vespasian_battles.so")
 NOT_CODE = {*PACKAGES, "runs", ".cache", "__pycache__"}      # not in tree_sha256: too large, or written while running
 FINDER = ".DS_Store"                    # the Finder writes one into any folder someone opens in it: never part of the code
 RUNNERS = ("vespasian.ops.supervisor", "vespasian.ops.run", "vespasian.bot")
@@ -304,6 +305,15 @@ def _check_here(run_dir) -> str:
         raise PinError(f"an add-on does not load: {p.stderr.strip()[-800:]}")
     cfg = runcfg.load(Path(run_dir) / "run-config.json")
     run.check_settings(cfg, ROOT)
+    trainer = cfg.get("trainer") or {}
+    if (trainer.get("actor") or {}).get("rust"):
+        from vespasian.rschooser import chooser
+
+        chooser.library()
+    if trainer.get("rust_game_threads") is not None:
+        from vespasian.rsbattles import pool
+
+        pool.library()
     audit.assert_no_cache(cfg, ROOT)
     return runcfg.config_hash(cfg, ROOT)
 

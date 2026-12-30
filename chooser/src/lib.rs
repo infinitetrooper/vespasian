@@ -13,6 +13,17 @@ use model::{Model, Scratch};
 /// The number of positions that go through the model together: their token rows and widest layer stay in the processor's cache.
 const CHUNK: usize = 64;
 
+/// The hash of the sources this was built from, 64 hex characters (vespasian/rschooser/build.py works it out).
+#[no_mangle]
+pub static CHOOSER_BUILD_HASH: [u8; 64] = {
+    let (from, mut to, mut i) = (env!("VESPASIAN_CHOOSER_BUILD_HASH").as_bytes(), [0; 64], 0);
+    while i < 64 {
+        to[i] = from[i];
+        i += 1;
+    }
+    to
+};
+
 /// The weights and how to read a position (chooser.py writes both), the 16 bytes every block must start with, and whether the
 /// transformer's layers run in half precision. Null on an error.
 ///

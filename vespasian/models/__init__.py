@@ -666,6 +666,7 @@ def render(settings: dict, *, run_seed: int, k_updates: int, dev: bool = False, 
         except run.Refused as e:
             _fail("dev_run", str(e))
     cfg["trainer"].update(_trainer_speed(settings.get("speed") or {}))
+    cfg.update(runcfg.rust_builds(root, cfg["trainer"]))
     try:
         return runcfg.validate(cfg)
     except runcfg.ConfigError as e:
