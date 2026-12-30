@@ -32,7 +32,8 @@ def _repeat(batch, n, seed):
 
 def _rollout(batch, seed):
     actions, old_logp, adv, ret, label = _ppo_inputs(batch, seed)
-    return ppo.Rollout(batch=batch, actions=actions, old_logp=old_logp, old_value=torch.rand(len(batch)), advantages=adv,
+    old_value = torch.rand(len(batch), generator=torch.Generator().manual_seed(seed))
+    return ppo.Rollout(batch=batch, actions=actions, old_logp=old_logp, old_value=old_value, advantages=adv,
                        returns=ret, opp_label=label)
 
 
@@ -123,12 +124,13 @@ def test_a_batch_without_opponent_arrays_is_planned_too(tbatch, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ training
-def _train(batch, monkeypatch, *, updates=2, amp=False, nan_at=None, **switches):
+def _train(batch, monkeypatch, *, updates=2, amp=False, nan_at=None, cfg=None, **switches):
     monkeypatch.setattr(ppo5, "MINIBATCH", 48)
     for k, v in switches.items():
         monkeypatch.setattr(ppo5, k, v)
     m = model_api.build(model_api.tiny_config(), seed=5)
-    tr = ppo5.FastPPOTrainer(m, ppo.PPOConfig(lr=3e-3, entropy_coef=0.01, batch_size=len(batch), gae_lambda=0.95), amp=amp,
+    tr = ppo5.FastPPOTrainer(m, ppo.PPOConfig(lr=3e-3, entropy_coef=0.01, batch_size=len(batch), gae_lambda=0.95,
+                                                 **(cfg or {})), amp=amp,
                              seed=9)
     stats = []
     for k in range(updates):
@@ -223,11 +225,11 @@ def test_a_nan_first_seen_at_minibatch_k(tbatch, monkeypatch):
         for on in (False, True):
             real, n = ppo5._clip_grad_norm, []
 
-            def clip(params, max_norm):
+            def clip(params, max_norm, scale):
                 n.append(1)
                 if len(n) == k + 1:
                     params[0].grad[0] = float("inf")
-                return real(params, max_norm)
+                return real(params, max_norm, scale)
 
             with monkeypatch.context() as c:
                 c.setattr(ppo5, "_clip_grad_norm", clip)

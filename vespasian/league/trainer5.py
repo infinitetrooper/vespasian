@@ -60,8 +60,8 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
         actor_device  where the actor and its models (the learner's copy, the past versions) run; None = `device`. The
                       learner stays on `device`
         actor_options selfplay.actor.Actor's options (check_options): its reading switches; None = its defaults
-        learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only;
-                      None = the code's defaults. None of them changes what is learned
+        learner_options selfplay.learner's speed switches by name (check_learner_options), set in the learner's process only,
+                      but for fast_gpu, which the actor's models follow when they are on the GPU; None = the code's defaults
         opponent_mix  mix.OpponentMix's settings (models/<name>.json, "opponent_mix"); None = its defaults
         sheets        MD V2: {"closed_share": x}: that share of the training games has closed sheets, by the game's number
                       (mix_rules.training_rules), so a run that goes on gives every game what it would have had. state()
@@ -236,6 +236,7 @@ class Trainer5:
         import dataclasses
 
         from vespasian.league import mix_rules, play
+        from vespasian.model5 import net
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
         from vespasian.selfplay.actor import check_options, subseed
         from vespasian.selfplay.learner import LearnerProc, check_learner_options
@@ -266,6 +267,8 @@ class Trainer5:
         self.actor_device = str(actor_device or self.device)
         self.actor_options = check_options(actor_options)
         self.learner_options = check_learner_options(learner_options)
+        if self.actor_device == "mps" and "fast_gpu" in self.learner_options:
+            net.FAST_GPU = self.learner_options["fast_gpu"]      # (the learner's process sets its own)
         self.amp = bool(amp)
         self.compile = bool(compile)
         self.advice = None

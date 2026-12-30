@@ -84,6 +84,8 @@ POLICY_WEIGHT = 1.0
 VALUE_WEIGHT = 1.0
 PRED_WEIGHT = 0.1
 MINIBATCH = 512
+KEEP_FLOOR = 0.15        # pick_rows: the smallest chance a decision has of being learned from, so no weight is over 1 / it
+KEEP_MIN = 0.25          # the smallest share of a batch that may be learned from
 MAX_GRAD_NORM = 0.5
 ADV_EPS = 1e-8
 ADVICE_MIN_SHARE = 0.01      # of a minibatch's rows: the least the extra loss is averaged over
@@ -146,10 +148,14 @@ class PPOConfig:
     lr_max: float | None = None
     accumulate: int = 1
     passes: int = PPO_PASSES
+    keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
+    minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
 
     def __post_init__(self):
         if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
             raise ValueError(f"passes must be 1 or {PPO_PASSES}, got {self.passes!r}")
+        if isinstance(self.keep, bool) or not isinstance(self.keep, (int, float)) or not KEEP_MIN <= self.keep <= 1.0:
+            raise ValueError(f"keep must be between {KEEP_MIN} and 1, got {self.keep!r}")
         if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
             raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
@@ -159,8 +165,11 @@ class PPOConfig:
             raise ValueError(f"entropy_coef must be a number >= 0, got {self.entropy_coef!r}")
         if isinstance(self.batch_size, bool) or not isinstance(self.batch_size, int) or self.batch_size <= 0:
             raise ValueError(f"batch_size must be a positive integer, got {self.batch_size!r}")
-        if self.accumulate > 1 and self.batch_size % (self.accumulate * MINIBATCH):
-            raise ValueError(f"accumulate {self.accumulate} needs a batch_size of whole steps of {self.accumulate * MINIBATCH} rows, "
+        if self.minibatch is not None and (isinstance(self.minibatch, bool) or self.minibatch not in (MINIBATCH, 2 * MINIBATCH)):
+            raise ValueError(f"minibatch must be {MINIBATCH} or {2 * MINIBATCH}, got {self.minibatch!r}")
+        step = self.accumulate * (self.minibatch or MINIBATCH)
+        if step > MINIBATCH and self.batch_size % step:
+            raise ValueError(f"accumulate {self.accumulate} needs a batch_size of whole steps of {step} rows, "
                              f"got {self.batch_size}: the rows of a short last step would count for more")
         if not (isinstance(self.gae_lambda, (int, float)) and 0.0 <= self.gae_lambda <= 1.0):
             raise ValueError(f"gae_lambda must be in [0, 1], got {self.gae_lambda!r}")
@@ -365,6 +374,26 @@ def step_part(start: int, n: int, size: int, accumulate: int) -> tuple[bool, boo
     return start == first, end == first + rows, (end - start) / rows
 
 
+def pick_rows(score: torch.Tensor, m: int, gen: torch.Generator) -> tuple[torch.Tensor, torch.Tensor]:
+    """m of the n rows, each kept with a chance in proportion to its score (>= 0, how much it teaches), never under KEEP_FLOOR nor
+    over 1 -> (Long[m] in random order, Float[m] weights). A mean of weight x loss over the kept rows is, on average over the draws,
+    the mean of the loss over all n. The number kept is exact (one draw, systematic sampling over the shuffled rows)."""
+    n = len(score)
+    s = score.double().clamp(min=1e-12)
+    lo, hi = 1e-12 / float(s.max()), 1.0 / float(s.min())         # between these is the factor that makes the chances add up to m
+    for _ in range(100):
+        mid = (lo * hi) ** 0.5
+        lo, hi = (mid, hi) if float((s * mid).clamp(KEEP_FLOOR, 1.0).sum()) < m else (lo, mid)
+    p = (s * hi).clamp(KEEP_FLOOR, 1.0)
+    order = torch.randperm(n, generator=gen)
+    ends = p[order].cumsum(0)
+    ends = ends * (m / ends[-1])                                  # (rounding: exactly m whole numbers are passed)
+    at = torch.searchsorted(ends, torch.arange(m, dtype=torch.float64) + torch.rand((), generator=gen, dtype=torch.float64), right=True)
+    rows = order[at.clamp(max=n - 1)]
+    rows = rows[torch.randperm(m, generator=gen)]
+    return rows, (m / n / p[rows]).float()
+
+
 class PPOTrainer:
     """PPO with exactly cfg.passes passes per batch."""
 
@@ -466,6 +495,10 @@ class PPOTrainer:
         n = len(rollout)
         if n == 0:
             raise ValueError("empty rollout")
+        if self.cfg.keep < 1.0:
+            raise ValueError("only the fast trainer learns from a share of the decisions (keep)")
+        if self.cfg.minibatch not in (None, MINIBATCH):
+            raise ValueError("only the fast trainer takes another minibatch")
         dev = self.device
         batch = rollout.batch.to(dev)
         la = _Advised(self, rollout.la) if rollout.la is not None else None

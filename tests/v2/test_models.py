@@ -629,3 +629,20 @@ def test_launch_model_defaults_never_touch_v1s_files(launch):
     assert a == (ROOT / "config/md-v2-run-config.json", ROOT / "runs/md-v2")
     assert launch.places(V1, None, None)[0] != launch.DEFAULT
     assert launch.places(None, None, None) == (launch.DEFAULT, ROOT / "runs/final")
+
+
+def test_the_learners_new_switches_can_be_asked_for(stamped, tmp_path):
+    """fast_gpu and scale_loss (docs/decisions.md, "Our own GPU kernels for the learner"): from the settings file to the trainer."""
+    from vespasian import models
+    from vespasian.ops import run
+
+    s, asked = models.load(stamped), {"flat_adam": True, "fast_gpu": True, "scale_loss": True}
+    s["speed"] = {"actor_device": "cpu", "learner": asked}
+    cfg = models.render(models.load(save(tmp_path / "s.json", s)), run_seed=5, k_updates=7)
+    assert run.trainer_options(cfg)["learner_options"] == asked
+    run.check_learner_settings(cfg)
+    del s["speed"]
+    plain = models.render(s, run_seed=5, k_updates=7)
+    for k in ("fast_gpu", "scale_loss"):                    # never without the settings asking
+        with pytest.raises(run.Refused, match=k):
+            run.check_learner_settings(dict(plain, trainer=dict(plain["trainer"], learner_options={k: True})))

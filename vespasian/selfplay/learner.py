@@ -342,7 +342,8 @@ LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_
                    "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
                    "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
                    "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
-                   "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS")}
+                   "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS"),
+                   "fast_gpu": ("vespasian.model5.net", "FAST_GPU"), "scale_loss": ("vespasian.train.ppo5", "SCALE_LOSS")}
 
 
 def learner_options() -> dict:
