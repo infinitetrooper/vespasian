@@ -9,6 +9,8 @@ pub enum EndReason {
     AllFainted,
     /// The format's turn limit was reached.
     TurnLimit,
+    /// The caller stopped it ([`Battle::tie`](crate::Battle::tie)).
+    Stopped,
     /// A side forfeited ([`Battle::forfeit`](crate::Battle::forfeit)).
     Forfeit,
     /// The Endless Battle Clause ended a battle that could have gone on

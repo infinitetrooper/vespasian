@@ -17,13 +17,13 @@ use pikapro::event::{
     AbilityNote, Actor, CantReason, Cause, DamageSource, EffectName, FailNote, FieldEffect, HealSource, Hint,
     ItemEndNote, LineArg, Message, MoveAnim, MoveAttr, MoveFrom, Volatile, VolatileEffect,
 };
-use pikapro::format::GameType;
+use pikapro::format::{GameType, Gimmick};
 use pikapro::state::{SideCondition, Terrain, Weather};
-use pikapro::{BattleEvent, Format, Mechanics, SideId, Status};
+use pikapro::{Battle, BattleEvent, Format, Gender, Investment, Mechanics, SideId, Status};
 use pikapro_data::gen9::moves;
 use pikapro_data::{Dex, SpeciesId};
 
-use crate::TeamSheet;
+use crate::{TeamSheet, pack_team};
 
 /// The capacity a rendered line starts with.
 const LINE_CAPACITY: usize = 64;
@@ -156,6 +156,9 @@ pub struct BattleInfo {
     pub custom_rules: Vec<String>,
     /// Open Team Sheets: the `|uhtml|otsrequest|` buttons at team preview.
     pub open_team_sheets: bool,
+    /// Force Open Team Sheets: each side's packed sheet, for its
+    /// `|showteam|` line at team preview ([`Renderer::with_open_sheets`]).
+    pub shown_teams: Option<[String; 2]>,
     /// Showdown's `reportExactHP` (debug formats such as custom games): the
     /// shared line of a `|split|` block shows exact HP too.
     pub report_exact_hp: bool,
@@ -184,6 +187,7 @@ impl BattleInfo {
             rules: Vec::new(),
             custom_rules: Vec::new(),
             open_team_sheets: false,
+            shown_teams: None,
             report_exact_hp: false,
         };
         let custom = |info: &mut BattleInfo, tier: &str, rules: &[&str]| {
@@ -363,6 +367,27 @@ impl Renderer {
             .with_pokeballs(sheets.map(TeamSheet::pokeballs))
     }
 
+    /// Mirrors a format played with `!Open Team Sheets, Force Open Team
+    /// Sheets`: both teams are shown at team preview, as `battle` has them
+    /// (a gender the set left open is the one drawn).
+    pub fn with_open_sheets(mut self, sheets: [&TeamSheet; 2], battle: &Battle) -> Renderer {
+        self.info.open_team_sheets = false;
+        self.info.custom_rules = vec!["!Open Team Sheets".into(), "Force Open Team Sheets".into()];
+        self.info.shown_teams = Some(SideId::BOTH.map(|side| {
+            let mut team = sheets[side.index()].team.clone();
+            for (id, set) in team.sets.iter_mut().enumerate() {
+                let mon = battle.state().side(side).team.iter().find(|m| m.id as usize == id);
+                set.gender = mon.map(|m| m.gender).filter(|&g| g != Gender::Genderless);
+                set.investment = Investment::default();
+                if !battle.format().gimmicks.contains(Gimmick::Terastallize) {
+                    set.tera_type = None;
+                }
+            }
+            pack_team(&TeamSheet::new(team), battle.format())
+        }));
+        self
+    }
+
     /// Appends the Poké Ball of the Pokémon with stable id `id` on `side`,
     /// as its request shows it (an ID, `pokeball` by default).
     pub(crate) fn push_pokeball(&self, out: &mut String, side: SideId, id: u8) {
@@ -523,6 +548,12 @@ impl Renderer {
                     *last_move = Some(out.len());
                 }
                 out.push(Entry::Line(line));
+            }
+        }
+        // The Force Open Team Sheets rule's `onTeamPreview`.
+        if let (BattleEvent::TeamPreview { .. }, Some(teams)) = (event, &self.info.shown_teams) {
+            for (side, team) in SideId::BOTH.iter().zip(teams) {
+                out.push(Entry::Line(format!("|showteam|{}|{team}", side_id(*side))));
             }
         }
         // The Open Team Sheets rule's `onTeamPreview` and `onBattleStart`.

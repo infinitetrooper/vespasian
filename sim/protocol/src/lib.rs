@@ -12,6 +12,8 @@
 //! * [`team`]: the team export format and the packed format, with the
 //!   fields the simulator does not model ([`SetExtras`]: nicknames, ...).
 //! * [`request`]: Showdown's `|request|` JSON ([`Renderer::request_json`]).
+//! * [`players`]: what each player is asked, and a refused choice's changes to it.
+//! * [`seed`]: `sodium,` seed strings.
 //! * [`js`]: the JavaScript semantics these formats inherit (`parseInt`,
 //!   `trim`, number printing, `JSON.stringify` of a string).
 //!
@@ -20,7 +22,9 @@
 pub mod choice;
 pub mod js;
 pub mod log;
+pub mod players;
 pub mod request;
+pub mod seed;
 pub mod team;
 
 pub use choice::{
@@ -32,6 +36,8 @@ pub use log::{
     BattleInfo, Entry, HpHint, Perspective, PlayerInfo, Renderer, details_species, extract_channel, hp_shown,
     preview_wildcard, side_id,
 };
+pub use players::Players;
+pub use seed::parse_seed;
 pub use team::{
     ImportError, PackedSet, SetExtras, TeamSheet, export_sheet, import_sheet, import_team, pack_team, pokemon_name,
     unpack_sets, unpack_team,

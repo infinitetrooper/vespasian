@@ -420,6 +420,15 @@ impl Battle {
         self.log.set_enabled(on);
     }
 
+    /// Ends the battle now as a tie (Showdown's `battle.tie()`), for a
+    /// caller with a turn cap of its own.
+    pub fn tie(&mut self) {
+        if self.result.is_none() {
+            resolve::end(self, None, EndReason::Stopped);
+            self.refresh_legal();
+        }
+    }
+
     /// Ends the battle immediately with `side` losing.
     pub fn forfeit(&mut self, side: SideId) {
         if self.result.is_none() {

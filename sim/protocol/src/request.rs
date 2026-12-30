@@ -108,6 +108,9 @@ impl Renderer {
                     out.push_str(target_id(m.target));
                     out.push_str("\",\"disabled\":");
                     push_bool(out, m.disabled);
+                    if m.refused {
+                        out.push_str(",\"disabledSource\":\"\"");
+                    }
                     out.push('}');
                 }
             }
@@ -116,7 +119,7 @@ impl Renderer {
         for (set, key) in [
             (a.maybe_disabled, "maybeDisabled"),
             (a.maybe_locked, "maybeLocked"),
-            (a.trapped, "trapped"),
+            (a.trapped && !a.refused, "trapped"),
             (a.maybe_trapped, "maybeTrapped"),
             (a.can_mega_evo, "canMegaEvo"),
         ] {
@@ -130,6 +133,9 @@ impl Renderer {
             out.push_str(",\"canTerastallize\":\"");
             out.push_str(t.name());
             out.push('"');
+        }
+        if a.refused {
+            out.push_str(",\"trapped\":true");
         }
         out.push('}');
     }

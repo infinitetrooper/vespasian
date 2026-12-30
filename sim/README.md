@@ -23,6 +23,18 @@ singles, Terastallization, and Gen 9 formats stay, because most of the recorded 
 `Battle::state`, `Battle::legal_actions`, and `Battle::events` know everything. What a player may see is
 `Battle::request_data(side)` and a `Renderer` made for `Perspective::Player(side)`.
 
+A choice as text goes through `Players::choose`. It answers what Showdown answers, and after a refusal
+`Players::request` gives the request Showdown sends again. `Renderer::with_open_sheets` shows both teams at team preview,
+as our training format does.
+
+## Starting in the middle, and guessing
+
+`Battle::setup` and `Battle::from_setup` save a battle between two turns and start one there. `Battle::with_guesses` puts
+guessed sets on one side for look-ahead: it keeps all that was shown, and says no when a guess contradicts it.
+
+A rule can't be missing without notice: an ability or item asked for a callback the engine has no code for stops the
+battle with "no rule for", and tests ask for all of them, and for every move.
+
 ## Tests
 
 ```sh
@@ -34,6 +46,9 @@ A recorded game is a seed, two teams, and every choice, with the lines, draws, a
 a file like the others without its `expect` lines, and run
 `cargo run --release -p pikapro-check --bin rerecord FILE.txt`. It plays every game on both simulators and rewrites the
 archive only if all of them agree.
+
+`cargo run --profile checked -p pikapro-check --bin played -- FILE` compares games our own bot played, choice by choice,
+through `engine/src/game.js`: every line, request, and refusal, and the winner.
 
 ## Moving to another Showdown
 
