@@ -729,6 +729,10 @@ pub struct VolatileCounters {
     /// with `ability_order`, it identifies the state a handler was collected
     /// with, as Showdown compares state objects.
     pub item_order: u16,
+    /// The `item_order` its `itemState` had before the item went: Showdown
+    /// empties the state (`clearEffectState`), but the object stays until
+    /// `setItem` or a switch-in makes a new one.
+    pub item_gone: Option<u16>,
     /// `choicelock`'s `move` ([`Volatiles::CHOICE_LOCK`]).
     pub choice_lock: MoveId,
     /// Showdown's `abilityState`: renewed on switching in and by
@@ -1428,12 +1432,12 @@ impl PokemonState {
         // without a second speed sort.
         let kept = &self.volatile_counters;
         let (ability_state, ability_order) = (kept.ability_state, kept.ability_order);
-        let (mut item_state, item_order) = (kept.item_state, kept.item_order);
+        let (mut item_state, item_order, item_gone) = (kept.item_state, kept.item_order, kept.item_gone);
         item_state.booster_started = false;
         self.volatile_counters = VolatileCounters::default();
         let c = &mut self.volatile_counters;
         (c.ability_state, c.ability_order) = (ability_state, ability_order);
-        (c.item_state, c.item_order) = (item_state, item_order);
+        (c.item_state, c.item_order, c.item_gone) = (item_state, item_order, item_gone);
         // `setSpecies` shows the forme's own types again (`apparentType`):
         // an Arceus of another type reveals it at the end of a turn.
         // (An Illusion's earlier reveal, `illusion_apparent`, stands.)

@@ -1,6 +1,7 @@
 //! Games played through our own `engine/src/game.js`, choice by choice:
 //! ordinary ones, some with every other choice refused (hidden traps,
-//! Imprison, nonsense), and some that reach the turn cap. Needs Node and
+//! Imprison, nonsense), some that reach the turn cap, and one where Symbiosis
+//! passes on Leftovers at the end of a turn. Needs Node and
 //! the installed Showdown.
 
 #[test]
@@ -12,5 +13,5 @@ fn played_games_match_showdown() {
     let report = pikapro_check::played::compare(&games);
     println!("{report}");
     assert!(report.different.is_empty(), "{report}");
-    assert!(report.finished == 184 && report.capped >= 3 && report.refused > 3000, "too little covered: {report}");
+    assert!(report.finished == 185 && report.capped >= 3 && report.refused > 3000, "too little covered: {report}");
 }

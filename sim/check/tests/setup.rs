@@ -128,6 +128,7 @@ fn ranked(s: &BattleState) -> BattleState {
     for m in s.sides.iter_mut().flat_map(|x| x.team.iter_mut()) {
         let c = &mut m.volatile_counters;
         (c.ability_order, c.item_order) = (rank(c.ability_order), rank(c.item_order));
+        c.item_gone = None; // (read only by the event in which the item goes)
     }
     s
 }
