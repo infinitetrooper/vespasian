@@ -55,7 +55,7 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[2]
 RQCHOICES = ROOT / "engine" / "src" / "harness" / "rqchoices.js"
 DISCARD_REASONS = ("crash", "hang", "lost")
-FINISH_REASONS = ("win", "tie", "turncap")
+FINISH_REASONS = ("win", "tie", "turncap", "decided")     # ("decided": only vespasian/rsbattles ends a game so, when asked to)
 SIDES = ("p1", "p2")
 ROLES = ("learner", "snapshot")
 

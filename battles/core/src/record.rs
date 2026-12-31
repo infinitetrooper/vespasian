@@ -149,7 +149,7 @@ fn gae(values: &[f64], reward: f64, lam: f64) -> Vec<(f64, f64)> {
     out
 }
 
-/// Appends the record of `side`, whose game ended with `reward` (1, 0.5 or 0), and says how many steps it has; nothing for none.
+/// Appends the record of `side`, whose game ended with `reward` (1, 0.5 or 0, or its win estimate when the game was ended as decided), and says how many steps it has; nothing for none.
 /// `played`: every choice of the game that counted, in order.
 pub fn write(kept: &[Kept], played: &[Played], side: usize, reward: f64, lam: f64, out: &mut Vec<u8>) -> Result<usize, String> {
     let mine: Vec<&Played> = played.iter().filter(|p| kept[p.kept].side == side).collect();
