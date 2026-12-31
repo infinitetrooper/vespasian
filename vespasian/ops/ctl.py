@@ -19,6 +19,7 @@ Exit codes: 0 done (also when there was nothing to do), 1 it did not work, 2 ref
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -191,7 +192,10 @@ def stop(a) -> int:
         say(f"{show(rd)} is not running. Nothing to stop.")
         return 0
     hb = procs.read_heartbeat(rd / "heartbeat.json") or {}
-    saves = [p.stat().st_mtime for p in (rd / "rolling").glob("ckpt-*.json")]
+    saves = []
+    for p in (rd / "rolling").glob("ckpt-*.json"):
+        with contextlib.suppress(FileNotFoundError):  # the run may delete an old save just now
+            saves.append(p.stat().st_mtime)
     say(f"Stopping {show(rd)} (up to a minute)."
         + (f" Its last save is {max(0, time.time() - max(saves)) / 60:.0f} min old; training since then is redone."
            if saves else " It has no save yet, so it will start over.")
