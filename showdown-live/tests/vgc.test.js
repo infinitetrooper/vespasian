@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('../../engine/test/helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {Teams} = require('pokemon-showdown');
 const {Arena} = require('../livetest/arena');
 const {randomBrain} = require('../livetest/standin');

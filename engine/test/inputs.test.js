@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const identity = require('../src/harness/inputs_identity');
 const inputs = require('../src/inputs');
 

@@ -144,7 +144,9 @@ after their open games. A battle that is left open on vgc.bot is lost on time.
 
 If the connection is lost, the bot connects again by itself, after 5 seconds at first and at most about 6 minutes between
 tries, and finishes the game that was open. The game's timer keeps running meanwhile. It also notices a connection that has
-gone silent, after about 90 seconds, or 30 seconds in a game. If the bot itself fails to choose a move, it finishes that game and stops.
+gone silent, after about 90 seconds, or 30 seconds in a game. If the bot itself fails to choose a
+move, Showdown's default move is played, the error is in the log, and the bot plays on. After 3 such games in a row it stops, once
+the last one is finished; on vgc.bot after the first.
 
 **A Mac that sleeps takes the bot offline**, and an open game can be lost on time. When the Mac wakes up, the bot connects
 again.

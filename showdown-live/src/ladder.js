@@ -334,7 +334,7 @@ class Ladder {
 		}
 	}
 
-	/** The bot could not decide by itself, or misread the server: finish what is open, then no more games. */
+	/** The bot could not decide by itself in several games in a row (client.js _failedChoice), or misread the server: finish what is open, then no more games. */
 	trouble(reason) {
 		if (this.state === 'done' || this.state === 'off') return;
 		this.code = 1;
