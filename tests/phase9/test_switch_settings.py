@@ -103,6 +103,34 @@ def test_settings_change_and_training_goes_on_and_undo_brings_them_back(world):
     assert world.seq() > seq
 
 
+def test_a_steady_rate_can_be_lowered_at_a_restart(world):
+    from vespasian.ops.ckpt import RollingStore
+    from vespasian.ops import run, runcfg
+    from vespasian.train.ppo import saved_lr
+
+    steady = {"ppo__lr_schedule": "fixed", "ppo__target_kl": None, "ppo__lr_min": None, "ppo__lr_max": None}
+    for lr in (3e-4, 1e-4):
+        _set(world, ppo__lr=lr, **steady)
+        p = _to(world)
+        assert p.returncode == 0, p.stdout + p.stderr
+        cfg = runcfg.load(world.rd / "run-config.json")
+        assert cfg["ppo"]["lr"] == lr and run.check_lr_settings({**cfg, "dev": False}) is None    # (a real run may have it)
+        world.train()
+        assert saved_lr(RollingStore(world.rd / "rolling").latest()[1]["trainer"]["optimizer"]) == lr
+
+
+def test_half_precision_can_be_switched_off_and_on_again(world):
+    from vespasian.ops import runcfg
+
+    assert runcfg.load(world.rd / "run-config.json")["trainer"]["amp"] is True
+    for on in (False, True):
+        _set(world, speed__learn_half=on)
+        p = _to(world)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert runcfg.load(world.rd / "run-config.json")["trainer"].get("amp", False) is on
+        world.train()
+
+
 def test_undo_without_a_new_save_gives_the_very_same_folder_back(world):
     before = _files(world.rd)
     _set(world, ppo__keep=0.5)

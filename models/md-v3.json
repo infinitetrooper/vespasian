@@ -136,8 +136,10 @@
     "games_in_flight": 2048,
     "learner": {
       "flat_adam": true,
-      "fast_gpu": true
+      "fast_gpu": true,
+      "scale_loss": true
     },
+    "learn_half": true,
     "rust_game_threads": 1
   }
 }

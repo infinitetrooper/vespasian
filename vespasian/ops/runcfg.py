@@ -74,7 +74,8 @@ class ConfigMismatch(RuntimeError):
 
 def real_trainer() -> dict:
     """The trainer block of a real run: league/trainer5.py with its fast learner, on this Mac's GPU, in full precision and
-    eager (user decisions 2026-12-20 and 2026-12-21, docs/decisions.md), the actor and the learner overlapping (no
+    eager (user decisions 2026-12-20 and 2026-12-21, docs/decisions.md; "amp" is true only where the model's settings say
+    speed.learn_half, the user's decision of 2026-12-31), the actor and the learner overlapping (no
     lockstep)."""
     return {"kind": "phase5", "learner": "fast", "device": "mps", "amp": False, "compile": False, "lockstep": False}
 

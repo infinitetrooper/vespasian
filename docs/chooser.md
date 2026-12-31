@@ -13,7 +13,7 @@ any change in `chooser/`: an old library is used as it is.
 
 **Half precision in a real run.** The user said a tentative yes on 31 December 2026, for choosing moves only; the final word comes
 after V3's full training. A real run uses it only when its settings file has `"half": true`. To turn it back, take that out: the
-pass is then in full precision, and nothing else changes. Learning stays in full precision in a real run.
+pass is then in full precision, and nothing else changes. Learning has its own setting, `speed.learn_half`.
 
 ## Where the time goes
 
