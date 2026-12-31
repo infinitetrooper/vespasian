@@ -496,6 +496,10 @@ fn effect_damage(battle: &mut Battle, pos: Position, amount: u32, effect: Volati
 fn effect_heal(battle: &mut Battle, pos: Position, amount: u32, effect: VolatileEffect, source: Position) {
     let from = super::events::Effect::volatile(Volatiles::LEECH_SEED);
     let Some(amount) = super::try_heal(battle, pos, amount.max(1), Some(source), from) else { return };
+    // `!target.isActive`: revived in its slot, not switched in yet.
+    if super::slots::off_field(battle, pos) {
+        return;
+    }
     let target = actor(battle, pos);
     let Some(m) = battle.state.at_mut(pos) else { return };
     if m.is_fainted() || m.hp >= m.max_hp() {
