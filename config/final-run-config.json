@@ -1,7 +1,7 @@
 {
  "config": {
   "caching": "off",
-  "calculator_build_hash": "c945519410ae7a40c7a7ef6281fc82085432f7ec3e5ca21125b1eff1e8c91f47",
+  "calculator_build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
   "checkpoint_every_s": 600,
   "dev": false,
   "disk": {
