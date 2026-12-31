@@ -84,10 +84,10 @@ def test_settings_change_and_training_goes_on_and_undo_brings_them_back(world):
     from vespasian.ops import runcfg
 
     old, seq = runcfg.load(world.rd / "run-config.json"), world.seq()
-    _set(world, ppo__keep=0.5, ppo__gae_lambda=0.9, opponent_mix__past_share=0.3, gate__plateau=12, speed__rust_game_threads=1)
+    _set(world, ppo__keep=0.5, ppo__gae_lambda=0.9, opponent_mix__past_share=0.3, gate__plateau=12, speed__rust_game_threads=2)
     p = _to(world, "--k", "8")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "ppo.gae_lambda: 0.95 -> 0.9" in p.stdout and "ppo.keep: not set -> 0.5" in p.stdout and "k_updates: 6 -> 8" in p.stdout
+    assert "ppo.gae_lambda: 0.95 -> 0.9" in p.stdout and "ppo.keep: 0.75 -> 0.5" in p.stdout and "k_updates: 6 -> 8" in p.stdout
     new = runcfg.load(world.rd / "run-config.json")
     assert (new["ppo"]["keep"], new["opponent_mix"]["past_share"], new["settings"]["plateau"], new["k_updates"]) == (0.5, 0.3, 12, 8)
     assert new["trainer"]["device"] == "mps" and new["run_seed"] == old["run_seed"] and new["checkpoint_every_s"] == 1 and new["battles_build_hash"] == old["battles_build_hash"]

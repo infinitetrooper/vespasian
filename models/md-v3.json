@@ -56,11 +56,12 @@
     "batch_size": 8192,
     "lr_schedule": "adaptive",
     "target_kl": 0.015,
-    "lr_min": 1e-05,
+    "lr_min": 0.0001,
     "lr_max": 0.001,
     "opp_pred_weight": 0.1,
     "passes": 1,
-    "minibatch": 1024
+    "minibatch": 1024,
+    "keep": 0.75
   },
   "opponent_mix": {
     "past_share": 0.2,
@@ -137,6 +138,6 @@
       "flat_adam": true,
       "fast_gpu": true
     },
-    "rust_game_threads": 2
+    "rust_game_threads": 1
   }
 }
