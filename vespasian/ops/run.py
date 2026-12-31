@@ -190,7 +190,7 @@ def league_options(cfg: dict) -> dict:
         return {}
     return {"closed_share": s["sheets"]["closed_share"], "slice_floor": s["slice_floor"], "profile": s["profile"],
             "start_from": None if s["start_from"] is None else str(_file(s["start_from"])),
-            **{k: s[k] for k in ("plateau", "min_gain", "first_updates", "record_every", "misses_join", "gate_benchmark", "gate_benchmark_also") if k in s}}
+            **{k: s[k] for k in ("plateau", "min_gain", "first_updates", "record_every", "gate_benchmark", "gate_benchmark_also") if k in s}}
 
 
 def evaluation_options(cfg: dict) -> dict:

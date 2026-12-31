@@ -13,7 +13,7 @@ from tests.v2.test_league_mix import PROFILE, SEED, Player, config, v2_config, v
 from vespasian import models
 from vespasian.league import benchmark, loop, model_api, names, play, schedule, versions
 from vespasian.league.scripted import ScriptedTrainer
-from vespasian.ops import disk, launch, pin, run, status
+from vespasian.ops import launch, pin, run, status
 from vespasian.v2 import standin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -271,55 +271,12 @@ def test_the_settings_reach_the_loop_and_are_absent_without_them():
     s = v2_settings()
     s["benchmark"]["gate_pairs"] = 250
     plain = models.render(s, run_seed=1, k_updates=2, dev=True)
-    assert not {"first_updates", "record_every", "misses_join", "gate_benchmark_also"} & set(run.league_options(plain))
+    assert not {"first_updates", "record_every", "gate_benchmark_also"} & set(run.league_options(plain))
     also = {k: v for k, v in BLOCK.items() if k != "pairs"}
-    s["gate"].update(first_updates=[170, 170], record_every=3, misses_join=True)
+    s["gate"].update(first_updates=[170, 170], record_every=3)
     s["benchmark"]["gate_also"] = [also]
     o = run.league_options(models.render(s, run_seed=1, k_updates=2, dev=True))
-    assert o["misses_join"] is True and (o["first_updates"], o["record_every"], o["gate_benchmark_also"]) == ([170, 170], 3, [{**also, "pairs": 250}])
+    assert (o["first_updates"], o["record_every"], o["gate_benchmark_also"]) == ([170, 170], 3, [{**also, "pairs": 250}])
     for key, bad in (("first_updates", []), ("first_updates", [0]), ("record_every", 0)):
         with pytest.raises(models.SettingsError, match=key):
             models.check({**s, "gate": {**s["gate"], key: bad}})
-
-
-def test_a_missed_challenger_joins_the_past_opponents_and_nothing_it_decides_changes(tmp_path, project):
-    plain, before, _ = league(tmp_path / "plain", None)
-    plain.run(checks=6)
-    lg, tr, _ = league(tmp_path / "run", None, misses_join=True)
-    lg.run(checks=6)
-    assert lg.state.to_json() == plain.state.to_json() and lg.ratings.to_json() == plain.ratings.to_json()
-    assert before.opponents == [0, 1, 2] and lg.state.rollbacks == 1           # GATES: 3 is the rollback
-    assert tr.opponents == [0, 1, "C2", 2, "C5", "C6"]
-    assert sorted(p.name for p in (tmp_path / "run" / "checks").glob("*.pt")) == [f"check-{c:04d}.pt" for c in (2, 5, 6)]
-    (tmp_path / "run" / "run-config.json").write_text(json.dumps({"run_seed": SEED}))
-    kept = disk._Records(tmp_path / "run")
-    assert {f"checks/check-000{c}.pt" for c in (2, 5, 6)} <= kept.required()
-    assert kept.deletable("checks/check-0005.pt.optim.pt", 1)
-    assert not kept.deletable("checks/check-0005.pt", 1) and kept.deletable("checks/check-0003.pt", 1)
-    model, _ = versions.load_version(tmp_path / "run" / "checks" / "check-0005.pt")
-    assert model_api.weights_sha256(model) == lg.checks[4]["challenger_sha256"]
-
-
-def test_it_is_played_and_known_again_after_a_restart(tmp_path):
-    from vespasian.league.trainer5 import Trainer5
-
-    def trainer():
-        return Trainer5(tmp_path / "t", SEED, model_config=model_api.tiny_config(), device="cpu", opponent_mix={"past_share": 1.0})
-
-    tr = trainer()
-    try:
-        path = tmp_path / "check-0002.pt"
-        versions.save_version(path, tr.model, version=0, training_step=0)
-        tr.add_opponent(0, path)
-        tr.add_opponent("C2", path)
-        assert {tr.mix.next_game()["opponent"] for _ in range(40)} == {0, "C2"}
-        saved = json.loads(json.dumps(tr.state(), default=str))
-    finally:
-        tr.close()
-    tr = trainer()
-    try:
-        tr.restore(saved)
-        assert set(tr.paths) == {0, "C2"} and tr.mix.loaded == [0, "C2"] and tr.mix.next_game()["opponent"] in (0, "C2")
-        tr.mix.record("C2", 1)
-    finally:
-        tr.close()
