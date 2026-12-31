@@ -170,6 +170,35 @@ def test_mps_pairs_also_outside_the_range(monkeypatch):
                             torch.randn(40, 26, 17)) < NEAR[torch.float32]
 
 
+@pytest.mark.parametrize("rows", [64, 77, 5000])
+@pytest.mark.parametrize("bias", [True, False])
+def test_a_products_gradients_in_parts(rows, bias):
+    x, g, w, b = torch.randn(rows, 12), torch.randn(rows, 20), torch.randn(20, 12), torch.randn(20) if bias else None
+    got = []
+    for f in (torch.nn.functional.linear, metal._Linear.apply):
+        t = [v if v is None else v.clone().requires_grad_() for v in (x, w, b)]
+        y = f(*t)
+        y.backward(g)
+        got.append([y, *(v.grad for v in t if v is not None)])
+    for a, c in zip(*got):
+        assert torch.allclose(a, c, rtol=1e-4, atol=1e-4 * float(a.detach().abs().max()))
+
+
+@mps
+@KINDS
+@pytest.mark.parametrize("sizes", [(224, 672), (224, 224), (224, 896), (896, 224)])
+def test_mps_linear(monkeypatch, dtype, sizes):
+    x, w, b = torch.randn(1024, 20, sizes[0]), torch.randn(sizes[1], sizes[0]) / 15, torch.randn(sizes[1])
+
+    def f(x, w, b):
+        layer = torch.nn.Linear(*sizes, device="meta")
+        del layer.weight, layer.bias
+        layer.weight, layer.bias = w, b
+        return metal.linear(layer, x)
+
+    assert _against_pytorch(monkeypatch, f, x.to(dtype), w.to(dtype), b.to(dtype)) < NEAR[dtype]
+
+
 @mps
 def test_mps_wide(monkeypatch):
     lin = torch.nn.Linear(64, 128).to("mps")

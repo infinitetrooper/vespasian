@@ -7,6 +7,7 @@ fp32 in another order, so results agree to rounding, not to the bit.
     attention(qkv, heads)            qkv [B, T, 3 D] -> [B, T, D]: softmax(q k^T / sqrt(d)) v for each head
     read_sum(x, idx, none=True)      x [R, D], idx Long[K, P] -> [P, D] in fp32: x[idx[0]] + ... + x[idx[K - 1]]. none: row 0 of x
                                      is "nothing", a constant, and gets no gradient (many places read it)
+    linear(layer, x)                 layer(x) for a linear layer, its weights' gradient made in PARTS parts of the rows
     wide(layer, x)                   layer(x) for a linear layer and any number of rows (WIDE)
     pairs(a, b, ix)                  a, b [B, S, 1 + r] (score | vector) of slot a's and b's options, ix [2, B, N] ->
                                      [3, B, N]: score of row i's option a, of its option b, and their vectors' product (0 for an
@@ -22,6 +23,8 @@ Why these (30 Dec 2026, M1, 1,024 positions a step, half precision; milliseconds
     table of zeros made for each read;
   - the option pairs were read by one-hot products, 20 million comparisons and then broadcast multiplications: about 50;
   - a matrix product over more than 2^15 rows (WIDE) runs at a fifth of the speed.
+And since 31 Dec 2026: the weights' gradient of a matrix product, g^T x, took twice the time of the product itself over 20,480 rows
+(224 to 672 numbers, full precision: 8.2 ms against 3.6; 6.5 in 32 parts).
 """
 from __future__ import annotations
 
@@ -105,6 +108,15 @@ kernel void norm_sum(device const float* p [[buffer(0)]], device float4* out [[b
     float4 s = 0;
     for (uint c = 0; c < CHUNKS; c++) s += ((device const float4*)(p + 2 * c * D))[i];
     out[i] = s;
+}
+
+// N numbers of each of P parts added up
+template <typename I>
+kernel void part_sum(device const vec<I, 4>* p [[buffer(0)]], device vec<I, 4>* out [[buffer(1)]], constant uint& P [[buffer(2)]],
+                     constant uint& N [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    float4 s = 0;
+    for (uint c = 0; c < P; c++) s += float4(p[c * (N / 4) + i]);
+    out[i] = vec<I, 4>(s);
 }
 
 // attention, one threadgroup of T threads per position b and head h: each thread copies its token's rows into the group's memory, so a
@@ -266,6 +278,7 @@ kernel void pairs_bw(device const float* t [[buffer(0)]], device const float* a 
 }
 """
 _WMAX = 33                       # the widest option vector pairs() takes, its score included
+PARTS, MANY = 32, 8192          # linear: the parts its weights' gradient is added up in, and from how many rows on
 TOKENS, HEAD = 20, 32           # attention: the trunk's tokens (12 Pokémon, field, 7 facts) and numbers per head
 _NAME = {torch.float32: "float", torch.float16: "half"}
 
@@ -277,7 +290,7 @@ def _instances() -> str:
         return f'template [[host_name("{"_".join((k, *t))}")]] [[kernel]] decltype({use}) {use};'
 
     types = tuple(_NAME.values())
-    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw") for i in types]
+    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw", "part_sum") for i in types]
                      + [line(k, i, o) for k in ("norm_fw", "norm_bw", "norm_wb") for i in types for o in types])
 
 
@@ -365,13 +378,48 @@ def attention(qkv, heads: int):
 
 
 # -------------------------------------------------------------------------------------------------- linear layers, many rows
+class _Linear(torch.autograd.Function):
+    """F.linear over rows x [R, I]. Going back, g^T x is PARTS products of R / PARTS rows, then their sum."""
+    @staticmethod
+    def forward(ctx, x, w, b):
+        ctx.save_for_backward(x, w)
+        ctx.bias = b is not None
+        return F.linear(x, w, b)
+
+    @staticmethod
+    def backward(ctx, g):
+        x, w = ctx.saved_tensors
+        (R, I), O = x.shape, w.shape[0]
+        n = R // PARTS
+        k = n * PARTS
+        part = torch.bmm(g[:k].reshape(PARTS, n, O).transpose(1, 2), x[:k].reshape(PARTS, n, I))
+        if _on(part) and I * O % 4 == 0:
+            gw = torch.empty(O, I, device=part.device, dtype=part.dtype)
+            _run(f"part_sum_{_NAME[part.dtype]}", part, gw, PARTS, I * O, threads=I * O // 4)
+        else:
+            gw = part.sum(0)
+        if k < R:
+            gw = gw + g[k:].t() @ x[k:]
+        return g @ w, gw, g.sum(0) if ctx.bias else None
+
+
+def linear(layer, x):
+    if not (_on(x) and torch.is_grad_enabled() and MANY <= x.numel() // x.shape[-1] <= WIDE):
+        return layer(x)
+    w, b = layer.weight, layer.bias
+    y = x.reshape(-1, x.shape[-1])
+    if torch.is_autocast_enabled(x.device.type):
+        y, w, b = y.half(), w.half(), None if b is None else b.half()
+    return _Linear.apply(y, w, b).view(*x.shape[:-1], -1)
+
+
 def wide(layer, x):
     """layer(x) with x [R, D] cut into parts of at most WIDE rows on the Mac's GPU. (For more than 2^15 rows torch 2.15 leaves
     Apple's matrix product for a plain loop in the backward pass, because Apple's gives wrong numbers there on an M1 or M2, and the
     forward one is slow too: 61,440 rows took 12.1 ms instead of 4.0, 40,960 wider ones 118 instead of 36.)"""
     if _on(x) and x.dim() == 2 and x.shape[0] > WIDE:
-        return torch.cat([layer(p) for p in x.split(WIDE)])
-    return layer(x)
+        return torch.cat([linear(layer, p) for p in x.split(WIDE)])
+    return linear(layer, x)
 
 
 # ------------------------------------------------------------------------------------------------------ rows read by index

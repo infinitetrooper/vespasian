@@ -298,8 +298,8 @@ class Block(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, D = x.shape
         if FAST_GPU:
-            x = x + self.proj(metal.attention(self.qkv(_ln(self.ln1, x, True)), self.heads))
-            return x + self.ff2(F.gelu(self.ff1(_ln(self.ln2, x, True))))
+            x = x + metal.linear(self.proj, metal.attention(metal.linear(self.qkv, _ln(self.ln1, x, True)), self.heads))
+            return x + metal.linear(self.ff2, F.gelu(metal.linear(self.ff1, _ln(self.ln2, x, True))))
         q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, self.heads, D // self.heads).permute(2, 0, 3, 1, 4)
         # attention written out (softmax(q k^T / sqrt(d)) v, the same maths as F.scaled_dot_product_attention):
         # on the Mac's GPU its backward took 17 ms per layer at B = 512 against 25 ms for the fused call
