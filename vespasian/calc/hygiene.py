@@ -8,7 +8,7 @@ installs, upgrades, removes or replaces it, pins no toolchain, and keeps crates 
     forbidden_hits(root) -> list[(relative path, pattern)]
                                 over the project's scripts and config (*.sh, *.py, *.js, *.rs, *.toml, *.json,
                                 Makefile, .npmrc, .cargo/config*), skipping node_modules, .venv, .cache, runs,
-                                calc/target and EXCLUDE (case-insensitive); any file named rust-toolchain or
+                                tmp, calc/target and EXCLUDE (case-insensitive); any file named rust-toolchain or
                                 rust-toolchain.toml anywhere in the project (outside the skipped folders) is a hit
                                 by itself
     cargo_env(root) -> dict     {"CARGO_HOME": root/.cache/cargo, "CARGO_TARGET_DIR": root/calc/target}
@@ -39,7 +39,7 @@ EXCLUDE = frozenset({
 })
 SKIP_DIRS = frozenset({"node_modules", ".venv", ".cache", "runs", ".git", ".pnpm-store", "__pycache__",
                        ".pytest_cache", ".ruff_cache", ".mypy_cache"})
-SKIP_PATHS = frozenset(f"{x}/target" for x in ("calc", "encoder", "inputs", "sim", "battles", "chooser"))   # build output
+SKIP_PATHS = frozenset({"tmp", *(f"{x}/target" for x in ("calc", "encoder", "inputs", "sim", "battles", "chooser"))})      # tests' files, and build output
 SUFFIXES = frozenset({".sh", ".py", ".js", ".rs", ".toml", ".json"})
 NAMES = frozenset({"Makefile", ".npmrc"})
 TOOLCHAIN_FILES = frozenset({"rust-toolchain", "rust-toolchain.toml"})
