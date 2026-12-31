@@ -54,6 +54,13 @@ def test_config_paths_and_the_rust_chooser(tbatch, ff, monkeypatch):  # noqa: F8
         Chooser(m)
 
 
+def test_the_learner_builds_the_same_shape():
+    from vespasian.selfplay.learner import make_model
+    for ff in net.FF:
+        m = _model(ff)
+        make_model(0, 1, kind="full5", arch=model_api.arch_of(model_api.config_of(m)), any_size=True).load_state_dict(m.state_dict())
+
+
 def _grads(m, i, below):
     m.zero_grad(set_to_none=True)
     m.below = below

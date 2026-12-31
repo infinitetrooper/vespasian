@@ -89,7 +89,7 @@ def _check_config(config: dict) -> dict:
 
 def arch_of(config: dict) -> dict:
     cfg = _check_config(config)
-    return {"width": cfg["width"], "layers": cfg["layers"]}
+    return {k: cfg[k] for k in ("width", "layers", "ff") if k in cfg}
 
 
 def build(config: dict, seed: int):
@@ -98,7 +98,7 @@ def build(config: dict, seed: int):
 
     cfg = _check_config(config)
     with torch.random.fork_rng(devices=[]):
-        m = make_model5(int(seed), arch_of(cfg), any_size=True, ff=cfg.get("ff", "all"))
+        m = make_model5(int(seed), arch_of(cfg), any_size=True)
         if cfg.get("predict") is False:
             m = m.drop_prediction_head()
     m._league_config = cfg

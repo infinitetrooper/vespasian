@@ -1391,17 +1391,17 @@ class FullNet(nn.Module):
 def _arch(arch: Optional[dict]) -> dict:
     a = dict(DEFAULT_ARCH)
     if arch:
-        extra = set(arch) - ARCH_KEYS
+        extra = set(arch) - ARCH_KEYS - {"ff"}
         if extra:
             raise ArchError(f"arch keys {sorted(extra)} are not on the attempt menu (only width and layers)")
-        a.update({k: int(v) for k, v in arch.items()})
+        a.update({k: v if k == "ff" else int(v) for k, v in arch.items()})
     return a
 
 
 def arch_param_count(arch: Optional[dict] = None) -> int:
     a = _arch(arch)
     with torch.device("meta"):
-        m = FullNet(width=a["width"], layers=a["layers"])
+        m = FullNet(width=a["width"], layers=a["layers"], ff=a.get("ff", "all"))
     return m.param_count()
 
 
@@ -1414,7 +1414,7 @@ def check_arch(arch: Optional[dict] = None) -> int:
     return n
 
 
-def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = False, ff: str = "all") -> FullNet:
+def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = False) -> FullNet:
     """Fresh random weights from the seed, on the CPU, the same in every process."""
     a = _arch(arch)
     if not any_size:
@@ -1422,7 +1422,7 @@ def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = Fals
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(width=a["width"], layers=a["layers"], ff=ff)
+        return FullNet(width=a["width"], layers=a["layers"], ff=a.get("ff", "all"))
     finally:
         torch.random.set_rng_state(state)
 
