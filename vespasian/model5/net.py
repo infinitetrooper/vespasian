@@ -1216,15 +1216,30 @@ class FullNet(nn.Module):
         q = torch.stack(preview.parts({"h": p["h"].index_select(0, g), "ctx": p["ctx"].index_select(0, g)}, pv))
         return soft_cap(torch.cat([t, t.new_zeros(3, 1, N)], dim=1).index_copy(1, pre, q)[:, :B])
 
-    def _forward_in(self, i: dict, predict: bool) -> NetOut5:
-        p = self._trunk_in(i)
-        inf = float("-inf")
-        logits = self._parts_in(self.policy, self.preview_head, i, p, "p").sum(0).masked_fill(i["p_no"], inf)
+    def _side_heads(self, i: dict, p: dict, predict: bool = True) -> tuple:
         value = torch.sigmoid(self.value_head(p["ctx"]).float().squeeze(-1))
         pred = None
         if predict and self.has_pred and "o_ix" in i:
-            pred = self._parts_in(self.pred_turn, self.pred_preview, i, p, "o").sum(0).masked_fill(i["o_no"], inf)
-        return NetOut5(logits, value, pred)
+            pred = self._parts_in(self.pred_turn, self.pred_preview, i, p, "o").sum(0).masked_fill(i["o_no"], float("-inf"))
+        return value, pred
+
+    def _forward_in(self, i: dict, predict: bool, p: Optional[dict] = None) -> NetOut5:
+        p = self._trunk_in(i) if p is None else p
+        logits = self._parts_in(self.policy, self.preview_head, i, p, "p").sum(0).masked_fill(i["p_no"], float("-inf"))
+        return NetOut5(logits, *self._side_heads(i, p, predict))
+
+    def with_sides(self, i) -> tuple:
+        """(forward's output for worked-out inputs i, sides' for the same pass)."""
+        p = self._trunk_in(i)
+        return self._forward_in(i, True, p), self.sides(i, p)
+
+    def sides(self, i, p: Optional[dict] = None) -> NetOut5:
+        """The win estimate and the opponent guess alone (no logits), whose gradients end at their own weights (SIDE_HEADS): the
+        rest of the network runs without any, or has run (p)."""
+        if p is None:
+            with torch.no_grad():
+                p = self._trunk_in(i)
+        return NetOut5(None, *self._side_heads(i, {k: v.detach() if torch.is_tensor(v) else v for k, v in p.items()}))
 
     # ---- the tables made from the weights alone (KEEP_TABLES) ----
     def _make_tables(self) -> tuple:

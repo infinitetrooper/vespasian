@@ -86,7 +86,7 @@ def ppo_config(p: dict, batch_size: int | None = None):
                      batch_size=int(p["batch_size"] if batch_size is None else batch_size),
                      gae_lambda=float(p["gae_lambda"]), lr_schedule=p.get("lr_schedule", "fixed"),
                      target_kl=p.get("target_kl"), lr_min=p.get("lr_min"), lr_max=p.get("lr_max"),
-                     **{k: p[k] for k in ("accumulate", "passes", "keep", "minibatch") if k in p})
+                     **{k: p[k] for k in ("accumulate", "passes", "keep", "side_share", "minibatch") if k in p})
 
 
 def live_builds(root) -> dict:
