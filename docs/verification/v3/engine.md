@@ -30,7 +30,11 @@ A second one was found on 31 December, again in 1 of 20,000 such games: a Pokém
 there out of play until it switches back in, and Leech Seed healed it in that moment. Showdown takes the HP from the seeded Pokémon and
 heals nobody. Fixed, and the game is in `check/played.tsv.xz`. Of 10,000 random games in which every other Pokémon had Revival Blessing and
 most moves act at the end of the turn, the old engine played 11 differently and the fixed one 0 (7,384,894 lines). 28 of the 124,000 teams
-in V2's pool have both moves. The 100,000 games were not compared again.
+in V2's pool have both moves. The 100,000 games were compared again with
+the fixed engine (main 156ba75): the result above, to the line.
+
+Then 66,000 random games weighted to what is rare in V2's pool (all its 289 species, 520 moves, 213 abilities, and 178 items, with 31,598
+Mega Evolutions chosen), half of them with moves, abilities, and items mixed across species: 0 differ (43,700,284 lines). None of them reached the turn cap.
 
 ## Speed
 
