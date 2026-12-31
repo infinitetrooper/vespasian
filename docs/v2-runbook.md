@@ -437,6 +437,8 @@ Looking ahead before a move is an optional `look_ahead` block in the same file. 
 ./start.sh --new runs/md-v3 --model models/md-v3.json
 ```
 
+A run that crashes, or stands still for 20 minutes, starts again by itself from its last save.
+
 ### Other settings while it trains
 
 Commit the new `models/md-v3.json` to `main`, pull, and:
