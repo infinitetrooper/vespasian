@@ -32,6 +32,7 @@ Places are counted with a zero row in front, so "none" is a plain 0 and needs no
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
@@ -519,27 +520,33 @@ class RolloutInputs:
 
 
 class InputsAhead:
-    """A rollout's inputs for one pass over it, made `each` minibatches at a time, when the first of them is asked for (the very
-    first at once). No copy waits for the GPU, so it learns from one part while the CPU makes the next. (With more passes a row
-    would be made in each: RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
+    """A rollout's inputs for one pass over it, made `each` minibatches at a time: the first part at once, each later one on a
+    thread when the part before it is taken. No copy waits for the GPU, so the training's own thread does nothing but give the GPU
+    work. (With more passes a row would be made in each: RolloutInputs makes it once.) perm Long[n] on the CPU: the pass's order."""
 
     def __init__(self, batch, perm: torch.Tensor, minibatch: int, each: int, device):
         self.batch, self.parts, self.size, self.each, self.dev = batch, perm.split(minibatch * each), minibatch, each, device
         self.rows, self.now = None, self._part(0)                      # (the first: before the training starts)
+        self.next, self.thread = None, None
 
     def _part(self, part: int) -> RolloutInputs:
         rows = self.parts[part]
         return RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev, send=False)
 
     def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
-        """The i-th minibatch's inputs, asked for in order; idx: its positions in the rollout."""
+        """The i-th minibatch's inputs, asked for in order, the first part's after now.send(); idx: its positions in the rollout."""
         part, k = divmod(i, self.each)
         if k == 0:
             if part:
-                self.now = self._part(part)
+                self.now = self.next.result()
+                self.now.send()
             else:
                 self.rows = torch.arange(self.size * self.each, device=self.dev)
-            self.now.send()
+                self.thread = ThreadPoolExecutor(1, "step-inputs")
+            if part + 1 < len(self.parts):
+                self.next = self.thread.submit(self._part, part + 1)
+            else:
+                self.thread.shutdown(wait=False)
         return self.now.minibatch(k, self.rows[k * self.size:k * self.size + len(idx)])
 
 

@@ -318,6 +318,8 @@ def test_mps_the_inputs_are_the_same_bits(tbatch, monkeypatch):
             assert torch.equal(a[k], c[k].cpu()), (n, k)
         plain = Batch5({k: v for k, v in b.items() if torch.is_tensor(v)})                      # (as a rollout's: no flag)
         steps = [inputs.InputsAhead(plain, perms[0], 64, 1, d) for d in ("cpu", "mps")]
+        for x in steps:
+            x.now.send()
         for i, ic in enumerate(perms[0].split(64)):
             a, c = (s.minibatch(i, ic.to(d)) for s, d in zip(steps, ("cpu", "mps")))
             assert all(torch.equal(v, c[k].cpu()) for k, v in a.items() if torch.is_tensor(v) and v.dtype != torch.int64), n

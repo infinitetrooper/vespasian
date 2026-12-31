@@ -99,6 +99,14 @@ kernel void norm_wb(device const O* g [[buffer(0)]], device const I* x [[buffer(
     *(device float4*)(out + (2 * at.y + 1) * D + 4 * at.x) = gb;
 }
 
+// norm_wb's parts added up: out [2, D]
+kernel void norm_sum(device const float* p [[buffer(0)]], device float4* out [[buffer(1)]], constant uint& D [[buffer(2)]],
+                     uint i [[thread_position_in_grid]]) {
+    float4 s = 0;
+    for (uint c = 0; c < CHUNKS; c++) s += ((device const float4*)(p + 2 * c * D))[i];
+    out[i] = s;
+}
+
 // attention, one threadgroup of T threads per position b and head h: each thread copies its token's rows into the group's memory, so a
 // row is read from the GPU's main memory once and not once per token. T tokens, 4 * n = d numbers per head; D: the model's width
 constexpr constant uint T = TOKENS, d = HEAD, n = HEAD / 4;
@@ -311,11 +319,11 @@ class _Norm(torch.autograd.Function):
         D = x.shape[-1]
         R = x.numel() // D
         kind = f"{_NAME[x.dtype]}_{_NAME[g.dtype]}"
-        gx, part = torch.empty_like(x), torch.empty(CHUNKS, 2, D, device=x.device)
+        gx, part, out = torch.empty_like(x), torch.empty(CHUNKS, 2, D, device=x.device), torch.empty(2, D, device=x.device)
         _run(f"norm_bw_{kind}", g, x, w, st, gx, D, threads=R)
         _run(f"norm_wb_{kind}", g, x, st, part, D, R, threads=(D // 4, CHUNKS))
-        gw, gb = part.sum(0).unbind(0)
-        return gx, gw, gb, None
+        _run("norm_sum", part, out, D, threads=D // 2)
+        return gx, *out.unbind(0), None
 
 
 def norm(x, w, b, half: bool = False):

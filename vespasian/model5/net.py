@@ -356,12 +356,16 @@ def match_moves(actor, move, mvec, mv_id, mv_vec, mv_mask) -> torch.Tensor:
             & (actor > 0).unsqueeze(-1) & (move > 0).unsqueeze(-1))
 
 
-def _row_keys(move_cat: torch.Tensor, move_num: torch.Tensor) -> list:
-    """One bytes object per move row (flattened): equal exactly when every value of the two rows is bit-for-bit the same."""
+def _row_bytes(move_cat: torch.Tensor, move_num: torch.Tensor) -> np.ndarray:
+    """uint8[R, bytes]: the move rows (flattened), equal exactly when every value of the two rows is bit-for-bit the same."""
     c = move_cat.detach().reshape(-1, move_cat.shape[-1]).cpu().numpy().astype(np.int64)
     n = np.ascontiguousarray(move_num.detach().reshape(-1, move_num.shape[-1]).cpu().numpy())
-    key = np.ascontiguousarray(np.concatenate([c.view(np.uint8).reshape(len(c), -1),
-                                               n.view(np.uint8).reshape(len(n), -1)], axis=1))
+    return np.ascontiguousarray(np.concatenate([c.view(np.uint8).reshape(len(c), -1), n.view(np.uint8).reshape(len(n), -1)], axis=1))
+
+
+def _row_keys(move_cat: torch.Tensor, move_num: torch.Tensor) -> list:
+    """One bytes object per move row."""
+    key = _row_bytes(move_cat, move_num)
     return key.view(np.dtype((np.void, key.shape[1]))).ravel().tolist()
 
 
@@ -382,13 +386,22 @@ def unique_move_rows(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[to
     return torch.tensor(first, dtype=torch.long), torch.from_numpy(inv)
 
 
+_HASH = np.random.default_rng(0)
+
+
 def move_row_ids(move_cat: torch.Tensor, move_num: torch.Tensor) -> tuple[np.ndarray, int]:
     """(ids int64[B, rows per position], how many distinct ids) for a whole rollout's move rows: two rows have the same id
-    exactly when unique_move_rows calls them the same. first_inv then finds any minibatch's distinct rows from its ids."""
-    rows = _row_keys(move_cat, move_num)
-    seen: dict = {}
-    ids = np.fromiter((seen.setdefault(r, len(seen)) for r in rows), dtype=np.int64, count=len(rows))
-    return ids.reshape(move_cat.shape[0], -1), len(seen)
+    exactly when unique_move_rows calls them the same. first_inv then finds any minibatch's distinct rows from its ids.
+    By a 64-bit sum over each row's words, checked against the rows themselves; numpy lets other threads run meanwhile."""
+    rows = _row_bytes(move_cat, move_num)
+    words = np.pad(rows, ((0, 0), (0, -rows.shape[1] % 8))).view(np.uint64) if rows.shape[1] % 8 else rows.view(np.uint64)
+    odd = _HASH.integers(0, 1 << 63, words.shape[1], dtype=np.uint64) * np.uint64(2) + np.uint64(1)
+    _, first, ids = np.unique(words @ odd, return_index=True, return_inverse=True)
+    if not np.array_equal(words[first[ids]], words):               # two rows with one sum
+        return move_row_ids(move_cat, move_num)                    # (other factors)
+    rank = np.empty(len(first), dtype=np.int64)                    # ids count up in the order of first appearance
+    rank[np.argsort(first)] = np.arange(len(first))
+    return rank[ids].reshape(move_cat.shape[0], -1), len(first)
 
 
 def first_inv(ids: np.ndarray, count: int) -> tuple[torch.Tensor, torch.Tensor]:

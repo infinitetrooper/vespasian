@@ -80,6 +80,7 @@ def library() -> ctypes.CDLL:
     lib.vb_step.restype = ctypes.POINTER(_Out)
     lib.vb_games.argtypes, lib.vb_games.restype = [ptr], n
     lib.vb_draw.argtypes, lib.vb_draw.restype = [n, n, *[ptr] * 7], None
+    lib.vb_learn.argtypes, lib.vb_learn.restype = [ptr, ptr, n, n, n, ctypes.c_char_p, ptr, ptr, ptr, n], ctypes.c_bool
     for f in (lib.vb_free, lib.vb_free_text, lib.vb_close):
         f.argtypes, f.restype = [ptr], None
     return lib

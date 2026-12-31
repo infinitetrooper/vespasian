@@ -8,7 +8,7 @@ use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
-use vespasian_battles::{draw::draw, Answer, Batch, Numbers, Pool, Spec};
+use vespasian_battles::{batch, draw::draw, Answer, Batch, Numbers, Pool, Spec};
 use vespasian_inputs::Shared;
 
 #[global_allocator]
@@ -165,6 +165,27 @@ pub unsafe extern "C" fn vb_draw(n: u64, width: u64, scores: *const f32, values:
         *choices.add(i) = choice as u32;
         *numbers.add(i) = x;
     }
+}
+
+/// The learner's batch from `n` records (batch.rs): `take` steps from step `first` of the first record on. `start`: a block's first 16 bytes.
+/// Without `to`, writes how many rows it needs to `rows`; else fills the `n_to` tensors at `to`, of `bytes` bytes each, padded to `rows`. False for a
+/// record that isn't as it should be.
+///
+/// # Safety
+/// `records` and `sizes` have `n` things, `start` 16 bytes, and the tensors overlap nothing.
+#[no_mangle]
+pub unsafe extern "C" fn vb_learn(records: *const *const u8, sizes: *const u64, n: u64, first: u64, take: u64, start: *const [u8; 16],
+    rows: *mut batch::Rows, to: *const *mut u8, bytes: *const u64, n_to: u64) -> bool {
+    let work = || {
+        let records: Vec<&[u8]> = list(records, n).iter().zip(list(sizes, n)).map(|(p, len)| list(*p, *len)).collect();
+        if to.is_null() {
+            batch::rows(&records, first as usize, take as usize, &*start).map(|r| *rows = r).is_some()
+        } else {
+            let mut to: Vec<&mut [u8]> = list(to, n_to).iter().zip(list(bytes, n_to)).map(|(p, len)| std::slice::from_raw_parts_mut(*p, *len as usize)).collect();
+            batch::fill(&records, first as usize, take as usize, &*start, *rows, &mut to)
+        }
+    };
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(false)
 }
 
 /// How many games are being played.

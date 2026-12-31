@@ -22,7 +22,7 @@ from vespasian.ops import disk, run, runcfg
 from vespasian.rsbattles.build import LIBRARY, build_hash
 from vespasian.rsenc.build import ROOT
 from vespasian.selfplay.actor import Actor
-from vespasian.selfplay.learner import raw_samples5
+from vespasian.selfplay.learner import raw_samples5, rollout5_from_raw, samples5
 from vespasian.train.ppo import PPOConfig
 
 built = pytest.mark.skipif(not LIBRARY.exists(), reason="the library of V3's games is not built")
@@ -320,6 +320,26 @@ def test_a_damaged_record_is_refused(tmp_path, scripted):
                 record[:16] + n.to_bytes(4, "little") + record[20:], record[:32] + b"\x00\x00\xc0\x7f" + record[36:]):
         with pytest.raises(pack.PackError):
             pack.read_flat(bad)
+
+
+@built
+def test_the_batch_made_in_rust_is_the_one_made_in_python(tmp_path, scripted):
+    """Tensor for tensor, whichever step a batch starts and ends at, with and without labels and team preview."""
+    from tests.phase5.test_fastbatch5 import same
+
+    records = list(played(tmp_path / "rust", 30, 1)["records"].values())
+    old, new = ([x for r in records for x in read(r)] for read in (raw_samples5, samples5))
+    assert len(old) == len(new) > 300 and {len(x) for x in new} == {2}
+    for a, b in ((0, len(old)), (3, 100), (len(old) - 1, len(old)), (50, 51)):
+        same(rollout5_from_raw(old[a:b]), rollout5_from_raw(new[a:b]))
+    for bad in (records[0][:-1], records[0] + b"x", records[0][:32] + b"\x00\x00\xc0\x7f" + records[0][36:],
+                records[0].replace(b"V4EN", b"XXXX", 1)):
+        said = []
+        for read in (raw_samples5, samples5):
+            with pytest.raises(ValueError) as e:
+                rollout5_from_raw(read(bad))
+            said.append((e.type, str(e.value)))
+        assert said[0] == said[1]
 
 
 # ------------------------------------------------------------------------------------------------ a whole run

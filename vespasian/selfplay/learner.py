@@ -297,6 +297,33 @@ def raw_samples5(payload) -> list:
              la.get(i)) for i in range(len(blocks))]
 
 
+def samples5(payload) -> list:
+    """The samples the learner's own process holds: raw_samples5's, or for a record of V3's games (record, step), which
+    rollout5_from_raw reads in Rust."""
+    from vespasian.model5.pack import FLAT
+    if payload[:len(FLAT)] != FLAT:
+        return raw_samples5(payload)
+    return [(payload, i) for i in range(int.from_bytes(payload[4:8], "little"))]
+
+
+def _from_records(raw):
+    """rollout5_from_raw for samples5's (record, step) samples."""
+    from vespasian.rsbattles.batch import batch_from_records
+    from vespasian.train.ppo import Rollout
+    payloads, last = [], None
+    for p, _ in raw:
+        if p is not last:
+            payloads.append(p)
+            last = p
+    made = batch_from_records(payloads, raw[0][1], len(raw)) if FAST_COLLATE else None
+    if made is None:                    # the way that says what is wrong
+        steps = {id(p): raw_samples5(p) for p in payloads}
+        return rollout5_from_raw([steps[id(p)][i] for p, i in raw])
+    batch, x = made
+    return (Rollout(batch=batch, actions=x["action"], old_logp=x["logp"], old_value=x["value"], advantages=x["adv"],
+                    returns=x["ret"], opp_label=x["label"]), float(np.mean(x["entropy"].numpy().astype(np.float64))))
+
+
 # Switch (default on; decisions.md "Learner speed work"): the batch is made from the wire blocks in one pass
 # (vespasian.model5.fastbatch) instead of decoding each block and stacking the results. The same batch, and anything wrong is
 # refused by the old way, which stays the reference.
@@ -329,12 +356,14 @@ def _batch5(raw, least=(0, 0, 0)):
 
 
 def rollout5_from_raw(raw, later: bool = False):
-    """raw_samples5 samples -> (Rollout, mean entropy): each block decoded with vespasian.rsenc.wire.decode (the same
-    decoder the actor used), then rollout5_from_samples; or, the same, in one pass (FAST_COLLATE). later: with FAST_COLLATE
-    the batch is a RawBatch."""
+    """raw_samples5 or samples5 samples, in the records' order -> (Rollout, mean entropy): each block decoded with
+    vespasian.rsenc.wire.decode (the same decoder the actor used), then rollout5_from_samples; or, the same, in one pass
+    (FAST_COLLATE). later: with FAST_COLLATE and raw_samples5's, the batch is a RawBatch."""
     from vespasian.model5 import fastbatch
     from vespasian.model5.pack import _expand
     from vespasian.rsenc import wire
+    if raw and len(raw[0]) == 2:
+        return _from_records(raw)
     if FAST_COLLATE and raw:
         if later:
             facts = fastbatch.fact_counts([s[0] for s in raw], [s[1] for s in raw])
@@ -430,7 +459,7 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
                           compile=bool(spec["compile"]), seed=int(spec["trainer_seed"]))
         trainer.advice_weight = float(spec.get("advice_weight", trainer.advice_weight))
         if kind == "full5":
-            unpack = raw_samples5
+            unpack = samples5 if trainer.cfg.keep >= 1.0 else raw_samples5
         else:
             unpack = unpack_samples
         ring = Ring.attach(ring_handle)
@@ -463,6 +492,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
         share_at = lambda later=0: (trainer.updates + later) % GRAD_SHARE_EVERY == 0      # noqa: E731
         ahead = Ahead(ring, bs, unpack, build)
+        if hasattr(trainer, "while_gpu_works"):        # the next batch's first copies wait in the GPU's queue, not after it
+            trainer.while_gpu_works = lambda: ahead.pending[0].send(trainer.device) if ahead.pending is not None else None
         free_at = None                     # since when the learner could have begun the next update (None: it is held)
         while not stop.is_set():
             if pause.is_set() or (until is not None and 0 <= until.value <= update):

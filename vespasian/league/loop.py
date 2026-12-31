@@ -31,7 +31,7 @@ integration step):
     paused (bool attribute; every evaluation game asserts it)
     train_updates(n) -> {"updates", "games", ...}     snapshot() -> {"weights", "optimizer", "step"[, "shuffle"]}
     pause() / resume()                                load(weights, optimizer_state)
-    add_opponent(version, path)   (a promoted version joins the mix; with misses_join also "C<check>")
+    add_opponent(version, path)   (a promoted version joins the mix)
     state() -> JSON-able, with "feed_counts" {kind: games} and "schedule_seeds_in_training"; "lr" (the rate the next
         update uses) and "entropy_coef" when the trainer reports them
     train_updates(n, ahead=k) and settle() -> updates  (optional, both) the trainer may go on with k more updates between two
@@ -93,9 +93,7 @@ MD V2 (docs/v2-plan.md 2.7); with the defaults the loop is what it was, files in
         first_updates: the updates before each of the first checks, [170, 170, 330] say; k_updates before every later one. Early
             checks give a run its first past versions. record_every: only one check in this many plays the bots and the published
             models, counted from the last of the first checks; the others have empty "yardsticks", but a promoted version always
-            meets the bots. misses_join: a challenger that missed its check (but for a rollback) stays on disk and joins the past
-            opponents of the training games as "C<check>", so their number grows when promotions get rare. Nothing else changes:
-            promotion, the count of misses and rollbacks are what they were, and it is never an opponent in a check.
+            meets the bots.
 The Player: play.play_games's signature (a, b, schedule, *, sampling_a, sampling_b, max_in_flight, pool, record, label,
 log_dir) -> {"scores", "games"}; the loop always asks for the record and checks every game against its schedule.
 
@@ -223,7 +221,6 @@ class LoopConfig:
     gate_benchmark: dict | None = None   # a published model to play at the checks of record_every, for the record only
     gate_benchmark_also: list | None = None      # and more of them
     first_updates: list | None = None    # the updates before each of the first checks; k_updates before every later one
-    misses_join: bool = False            # a challenger that missed its check joins the past opponents too
     record_every: int = 1                # the bots and the published models are played at one check in this many
 
     def __post_init__(self):
@@ -851,10 +848,6 @@ class League:
         if "stop" in actions:
             keep_candidate = True
             self._event({"check": c, "event": "stop", "reason": self.state.stopped})
-        joins = self.cfg.misses_join and not {"promote", "rollback"} & set(actions)
-        if joins:
-            self.trainer.add_opponent(label, ip["path"])
-            rec["joined"] = True                                      # ops/disk.py keeps its file
         rec["eval_seconds"] = round(time.monotonic() - t0, 3)
         self.trainer_state = self._trainer_state()
         self._assert_purity()
@@ -870,7 +863,7 @@ class League:
         drop = list(self._drop_after_commit)
         self._drop_after_commit.clear()
         if not keep_candidate:
-            drop += [versions.optim_path(ip["path"]), *([] if joins else [Path(ip["path"])])]
+            drop += [Path(ip["path"]), versions.optim_path(ip["path"])]
         for p in drop:
             p.unlink(missing_ok=True)
         self.hooks.on_check(self, rec)

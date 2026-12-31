@@ -64,8 +64,8 @@ CONFIG, HISTORY, SETTINGS = "run-config.json", "run-history.json", "settings.jso
 STAMP = "calculator_build_hash"
 # what --model may change, by its place in the run's configuration (a name ending in "." is everything below it)
 MAY_CHANGE = (STAMP, *runcfg.RUST_BUILDS, "k_updates", "ppo.", "opponent_mix.", "trainer.", "gate.plateau", "gate.min_gain.", "gate.first_updates",
-              "gate.record_every", "gate.misses_join", "settings.sha256", "settings.plateau", "settings.min_gain.", "settings.first_updates",
-              "settings.record_every", "settings.misses_join", "settings.speed.", "settings.gate_benchmark.", "settings.gate_benchmark_also")
+              "gate.record_every", "settings.sha256", "settings.plateau", "settings.min_gain.", "settings.first_updates",
+              "settings.record_every", "settings.speed.", "settings.gate_benchmark.", "settings.gate_benchmark_also")
 SNAPSHOT_FORMAT = "vespasian-switch-snapshot/1"
 NODE_LOCK = "pnpm-lock.yaml"
 SERVER_WRITES = ("config/avatars.json", "config/suspects.json")     # a Showdown server that ran here leaves them (also .NEW)

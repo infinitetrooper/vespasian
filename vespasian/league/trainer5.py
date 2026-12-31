@@ -668,7 +668,7 @@ class Trainer5:
         self.schedule_seeds_in_training = int(d["schedule_seeds_in_training"])
         self.training_seeds_checked = int(d["training_seeds_checked"])
         self.mix = mix.OpponentMix.from_json(d["mix"], **self.mix_settings)
-        self.paths = {int(k) if k.isdecimal() else k: v for k, v in d["paths"].items()}
+        self.paths = {int(k): v for k, v in d["paths"].items()}
         self.guard = guard.NanGuard.from_json(d["nan_guard"], self.run_dir / "alerts", clock=self.guard.clock)
         self._decisions_base = int(d.get("decisions", 0) or 0)
         self.draws, self.capped = int(d.get("draws", 0) or 0), int(d.get("capped", 0) or 0)
