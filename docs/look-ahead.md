@@ -8,7 +8,7 @@ and with closed sheets items, abilities and moves) is filled with likely guesses
 
 **Depth** is the number of turns played out: 0 (off), 1, 2 or 3.
 
-**Does it help?** For a small test model, yes, at depth 1. For V1 or V2 nobody knows yet. The [Showdown bot](look-ahead-bot.md) shows it for V1.
+**Does it help?** Yes, at depth 1: for the small test model below, and for V2 with the [best settings for play](#best-settings-for-play).
 
 | Small test model against itself | Score | 95% interval |
 |---|---|---|
@@ -46,6 +46,29 @@ With these settings one team-preview decision asks the model about 364 positions
 With closed sheets the model plays its first idea at team preview, and the reason is counted as `unsupported:preview-closed`.
 
 Looking ahead at the replacement after a faint was built and tested the same day: 48.7% (45.2 to 52.1, 300 pairs). No gain, so it was taken out again.
+
+## Best settings for play
+
+```json
+"look_ahead": {"play": {"depth": 1, "worlds": 3, "temperature": 0.01, "opp_looks": 0.5, "opp_width": 4, "max_leaves": 400}}
+```
+
+Three changes to plain depth 1: average over 3 guesses of what is hidden, trust the simulated results more, and expect the opponent to look ahead half of the time.
+
+| V2 I10 with it, against `depth` 1 with `worlds` 3 | Result | 95% interval |
+|---|---|---|
+| playing each other, open sheets | 59.9% | 58.0 to 61.7 (2,000 games) |
+| playing each other, closed sheets | 56.8% | 54.0 to 59.6 (1,000 games) |
+| both against five opponents that do not look ahead | 1.7 points more wins | 0.5 to 2.8 (5,000 games) |
+
+`"preview": 3, "preview_worlds": 3` can be added with open sheets. Alone it won 2.4 points more against those five opponents (0.5 to 4.3); both together won 2.2 more (0.2 to 4.2),
+so the two gains do not add up. A turn takes about 0.4 s on a cloud computer, team preview 1.6 s. The Mac and people were not tested.
+
+**Test a new idea against opponents that do not look ahead, too.** `opp_looks` 1 won 62.5% against a copy of itself and lost 3.7 points against those opponents.
+All numbers: [LA8.md](verification/look-ahead/LA8.md).
+
+**On the Rust engine.** `"engine": "rust"` gives the same moves in 0.15 s a turn, in matches between models. The Showdown bot ignores it and simulates on Showdown. Two sides
+that both use it in one match must play with the same team data.
 
 ## Two ways to use it
 
@@ -102,6 +125,9 @@ Run them from the project folder. `V1.pt` and `V2.pt` stand for version files su
 
 # the Showdown bot, also looking ahead at team preview (open sheets)
 .venv/bin/python showdown-live start --open --look-ahead depth=1,preview=3,preview_worlds=4,max_leaves=400
+
+# the Showdown bot with the best settings for play (add preview=3,preview_worlds=3 with --open)
+.venv/bin/python showdown-live start --look-ahead depth=1,worlds=3,temperature=0.01,opp_looks=0.5,opp_width=4,max_leaves=400
 ```
 
 - `--rules` is `open` or `closed`. Closed sheets with look-ahead need `--settings-a` and `--settings-b`, and a model that guesses what is hidden (V2, not V1).

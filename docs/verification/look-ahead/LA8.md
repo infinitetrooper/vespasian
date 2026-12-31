@@ -30,9 +30,9 @@ max-damage player, on the same seeds for every setting. Open sheets unless named
 |---|---|---|
 | `temperature` 0.01: trust the simulated results more | 58.7% (55.9 to 61.5), 1,000 games | +0.8 (-0.2 to +1.9), 5,000 games |
 | that and `opp_looks` 1: expect the opponent to look ahead too | 62.5% (59.9 to 65.1), 1,000 games | **-3.7** (-7.1 to -0.3), 750 games, then stopped |
-| that with `opp_looks` 0.5 | CONFH | **+1.7** (+0.5 to +2.8), 5,000 games |
+| that with `opp_looks` 0.5 | 59.9% (58.0 to 61.7), 2,000 games | **+1.7** (+0.5 to +2.8), 5,000 games |
 | `preview` 3 with 4 worlds | 54.8% (52.8 to 56.8), 2,000 games | **+2.4** (+0.5 to +4.3), 2,500 games |
-| `opp_looks` 0.5, `temperature` 0.01, and `preview` 3 together | not played | GALL |
+| `opp_looks` 0.5, `temperature` 0.01, and `preview` 3 together | not played | +2.2 (+0.2 to +4.2), 2,500 games |
 
 **A copy of itself flatters an idea.** `opp_looks` 1 had the best score of all against a copy of itself (it also beat `temperature` 0.01 alone, 56.6% over 2,000 games)
 and made the model weaker against opponents that do not look ahead. So a new idea for play has to pass the outside opponents too.
@@ -46,7 +46,25 @@ Both `opp_looks` settings use `opp_width` 4.
 | that and `opp_looks` 1 | 56.2% (53.5 to 58.9) |
 | that with `opp_looks` 0.5 | 56.8% (54.0 to 59.6) |
 
-Not tested: people. A sharper player is easier to read for someone who plays it often, and none of these opponents learns.
+The last row is no clear gain over either part alone: +1.1 (-0.9 to +3.1) above `opp_looks` 0.5, -0.2 (-2.0 to +1.6) against `preview` 3.
+
+## Time
+
+One game at a time on a cloud computer, V2 I10. The Mac was not measured.
+
+| Setting | A turn, average | Slowest tenth from |
+|---|---|---|
+| `depth` 1, one guess (the Showdown bot today) | 0.15 s | 0.19 s |
+| `depth` 1, `worlds` 3 | 0.34 s | 0.41 s |
+| that with `temperature` 0.01, `opp_looks` 0.5, `opp_width` 4 | 0.40 s | 0.52 s |
+| the same on the Rust engine | 0.15 s | 0.18 s |
+
+Team preview with `preview` 3 takes about 1.6 s, once a game. With `opp_width` 4, `max_leaves` 400 holds only 3 whole worlds, so `preview_worlds` 3 and 4 make the
+same choices (61 of 61 decisions in 8 games).
+
+## Not tested
+
+People. A sharper player is easier to read for someone who plays it often, and none of these opponents learns.
 
 ## What did not help, and is not in the code
 
