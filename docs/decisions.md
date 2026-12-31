@@ -1315,7 +1315,6 @@ changes only when a test proves another one, and its row then names that test. T
 | `ppo.passes` | 1 | Learning is 1.7 times as fast. | V3's plan; its learning trial is open |
 | `ppo.keep` | left out: learn from everything | Learning from half is faster; whether it learns as well is being tried. | trial open |
 | `ppo.minibatch` | 1,024 | The same step, 4 to 5% faster on the M1. | "V3's trainer: settings only" and PR 46's Mac tests |
-| `ppo.lr_min` | 0.0001 (MD V2: 0.00001) | MD V2's rate fell to 0.000026 by update 2,000 and stayed there. | MD V2's records; a steady rate is being tried |
 | `opponent_mix.redraw_every` | 1,000 | With 2,048 games at once, a shorter one changes the loaded versions before their games end. | "V3's trainer: settings only" |
 | K, `gate.first_updates` | 2,000; 170, 170, 330, 670, 670 | A self-test every 1.2M games, and five early ones. | the user, 2026-12-31 (tests by number of games) |
 | `gate.record_every`, `benchmark.gate_also` | 3; MD V2 and MD V1 | Both published models every 3.6M games. | the user, 2026-12-31 |
