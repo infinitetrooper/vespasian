@@ -3,6 +3,7 @@ use std::{env, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/half.c");
+    println!("cargo:rerun-if-env-changed=VESPASIAN_CHOOSER_BUILD_HASH");
     let out = format!("{}/half.o", env::var("OUT_DIR").unwrap());
     let cpu: &[&str] = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
         &["-mcpu=apple-m1"]

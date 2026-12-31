@@ -7,9 +7,10 @@
     tools           (checked only, never installed) Python 3.15 with its packages, node, pnpm, cargo, rustc and git
     node_packages   pnpm install --frozen-lockfile; the installed Showdown is the pinned commit and its files match
                     the calculator's manifest
-    crates          cargo fetch --locked for calc/ and encoder/, into .cache/cargo (the encoder's build is offline)
+    crates          cargo fetch --locked for calc/, encoder/ and battles/, into .cache/cargo (the other builds are offline)
     calculator      vespasian.calc.build; the add-on loads and its build hash is the source tree's and the manifest's
     encoder         vespasian.rsenc.build; the add-on loads and its build hash is the source tree's
+    chooser, games  vespasian.rschooser.build, vespasian.rsbattles.build; the library loads, which checks its build hash
 
     CHECKS          {item: check(root) -> [problem, ...]}   an empty list means in place; a check writes nothing
     STEPS           {item: step(root, run)}                 SetupError when a command fails
@@ -39,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MIN_NODE = (22, 18)
 MIN_PYTHON = (3, 15)
 TOOLS = ("node", "pnpm", "cargo", "rustc", "git")
-WORKSPACES = ("calc", "encoder")
+WORKSPACES = ("calc", "encoder", "battles")
 
 _PACKAGES_JS = """
 const root = process.argv[1];
@@ -168,6 +169,21 @@ def check_encoder(root) -> list[str]:
     return _check_addon(root / ENCODER_ADDON, want, why)
 
 
+def _check_library(root, module: str) -> list[str]:
+    if not (Path(root) / module.replace(".", "/")).with_suffix(".py").is_file():
+        return [f"{module} is missing"]
+    got, why = _output([sys.executable, "-B", "-c", f"import sys; sys.path.insert(0, sys.argv[1]); from {module} import library; library()", root])
+    return [f"{module} does not load: {why}"] if got is None else []
+
+
+def check_chooser(root) -> list[str]:
+    return _check_library(root, "vespasian.rschooser.chooser")
+
+
+def check_games(root) -> list[str]:
+    return _check_library(root, "vespasian.rsbattles.pool")
+
+
 # ------------------------------------------------------------------------------------------------------- the steps
 def install_node_packages(root, run) -> None:
     _do(run, ["pnpm", "install", "--frozen-lockfile"], root)
@@ -187,10 +203,18 @@ def build_encoder(root, run) -> None:
     _do(run, [sys.executable, "-m", "vespasian.rsenc.build"], root, build_env(root))
 
 
+def build_chooser(root, run) -> None:
+    _do(run, [sys.executable, "-m", "vespasian.rschooser.build"], root, build_env(root))
+
+
+def build_games(root, run) -> None:
+    _do(run, [sys.executable, "-m", "vespasian.rsbattles.build"], root, build_env(root))
+
+
 CHECKS = {"tools": check_tools, "node_packages": check_node_packages, "crates": check_crates,
-          "calculator": check_calculator, "encoder": check_encoder}
+          "calculator": check_calculator, "encoder": check_encoder, "chooser": check_chooser, "games": check_games}
 STEPS = {"node_packages": install_node_packages, "crates": fetch_crates, "calculator": build_calculator,
-         "encoder": build_encoder}
+         "encoder": build_encoder, "chooser": build_chooser, "games": build_games}
 
 
 def check(root=ROOT) -> dict:

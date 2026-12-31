@@ -29,8 +29,7 @@ puts all into the run's trainer block; without them it says nothing about them, 
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
 choosing moves in Rust (chooser/); "half": true beside it, most of it in half precision (the user's tentative yes, 2026-12-31).
-{"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles), in development runs only
-for now.
+{"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles).
 Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.
@@ -661,6 +660,7 @@ def render(settings: dict, *, run_seed: int, k_updates: int, dev: bool = False, 
         except run.Refused as e:
             _fail("dev_run", str(e))
     cfg["trainer"].update(_trainer_speed(settings.get("speed") or {}))
+    cfg.update(runcfg.rust_builds(root, cfg["trainer"]))
     try:
         return runcfg.validate(cfg)
     except runcfg.ConfigError as e:

@@ -546,8 +546,6 @@ class TrainProgram:
         self.c = {"games": 0, "snapshot_games": 0, "selfplay_games": 0, "bot_games": 0, "discarded": 0,
                   "not_collected": 0, "tainted": 0, "trajectories": 0, "decisions_written": 0, "draws": 0,
                   "bytes_written": 0}
-        self.p1_scores: list[float] = []      # learner-vs-learner games: p1's result (2.7c)
-        self.learner_scores: list[float] = []  # vs snapshot / vs random: the learner's result
 
     def _is_snapshot_game(self) -> bool:
         i = self.i
@@ -609,10 +607,6 @@ class TrainProgram:
         res = msg["result"]
         if res.get("draw"):
             self.c["draws"] += 1
-        if G.meta["type"] == "selfplay":
-            self.p1_scores.append(reward_for(res, "p1"))
-        else:
-            self.learner_scores.append(reward_for(res, G.meta["learner"]))
         if G.tainted:
             self.c["tainted"] += 1
             return

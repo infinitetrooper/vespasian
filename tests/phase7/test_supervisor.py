@@ -215,3 +215,42 @@ def test_stop_during_the_back_off_wait_ends_without_another_start(tmp_path):
     th.join(timeout=20)
     assert out.get("code") == 0 and time.monotonic() - t0 < 10
     assert [e["event"] for e in sup.events].count("start") == 1 and sup.events[-1]["event"] == "stopped"
+
+
+STANDS_STILL = """
+import json, os, pathlib, sys, time
+d = pathlib.Path(sys.argv[1]); first = not (d / "ran").exists(); (d / "ran").touch()
+for i in range(1000):
+    if not first and i == 25: sys.exit(0)                       # the second start works, longer than the limit, and ends
+    h = {"pid": os.getpid(), "phase": "train", "updates": min(i, 5) if first else i, "time": time.time()}
+    (d / "h.tmp").write_text(json.dumps(h)); os.replace(d / "h.tmp", d / "heartbeat.json")
+    time.sleep(0.1)
+"""
+
+
+def test_a_run_that_stands_still_while_its_heartbeat_goes_on_is_killed_and_started_again(tmp_path):
+    from vespasian.ops import supervisor
+
+    sup = supervisor.Supervisor([sys.executable, "-c", STANDS_STILL, str(tmp_path)], tmp_path, alert=lambda *a, **k: None,
+                                backoff_s=(0.01,), stall_s=1.5, stall_poll_s=0.1)
+    assert sup.run() == 0
+    assert [e["event"] for e in sup.events] == ["start", "stalled", "crash", "restart", "start", "exit"]
+    assert sup.events[1]["last"][2] == 5 and sup.events[2]["code"] == -signal.SIGKILL
+
+
+def test_the_shared_memory_of_a_killed_run_is_freed_at_once(tmp_path):
+    from multiprocessing import shared_memory
+
+    from vespasian.ops import supervisor
+
+    code = ("import json, os, pathlib, signal, sys\nfrom multiprocessing import shared_memory\n"
+            "d = pathlib.Path(sys.argv[1]) / 'trainer'\n"
+            "if d.exists(): sys.exit(0)\n"
+            "d.mkdir(); s = shared_memory.SharedMemory(create=True, size=1 << 20)\n"
+            "(d / 'ring.json').write_text(json.dumps({'name': s.name}))\n"
+            "os.killpg(0, signal.SIGKILL)\n")
+    sup = supervisor.Supervisor([sys.executable, "-c", code, str(tmp_path)], tmp_path, alert=lambda *a, **k: None, backoff_s=(0.01,))
+    assert sup.run() == 0
+    assert [e["event"] for e in sup.events] == ["start", "memory_freed", "crash", "restart", "start", "exit"]
+    with pytest.raises(FileNotFoundError):
+        shared_memory.SharedMemory(name=sup.events[1]["name"], track=False)

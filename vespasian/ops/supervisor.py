@@ -9,6 +9,8 @@ How it behaves (docs/verification/phase-7.md, reading 3):
     are never restarted; any other exit code, or death by a signal, is a crash;
   - after a crash it waits 5, 10, 20, 40, then 60 s (capped), indexed by the number of crashes inside the last
     10 minutes, then starts the run again;
+  - a run whose heartbeat shows no progress for 20 minutes (no update, decision, or self-test game, no other phase) is killed and
+    counts as a crash. A process of it that was killed while it held a lock leaves the others waiting for ever, alive;
   - at the 5th crash inside 10 minutes it writes one "crash_loop" alert (through the alert callable it is given; the
     run command binds it to the alert files) and exits with EXIT_CRASH_LOOP (5), without restarting;
   - stop() (and SIGTERM / SIGINT to the supervisor, when run() is in the main thread) sends SIGTERM to the run's
@@ -38,6 +40,9 @@ WINDOW_S = THRESHOLDS["7.4"]["window_s"]
 MAX_CRASHES = THRESHOLDS["7.4"]["max_crashes"]
 EXIT_CRASH_LOOP = 5
 DEFAULT_GRACE_S = 60.0
+STALL_S = 1200.0              # a start takes about 3 minutes, an update seconds
+STALL_POLL_S = 10.0
+PROGRESS = ("pid", "phase", "updates", "decisions", "eval_done", "checks")
 
 
 def default_launch(argv, env=None):
@@ -47,7 +52,8 @@ def default_launch(argv, env=None):
 
 class Supervisor:
     def __init__(self, argv, run_dir, *, alert, env=None, clock=time.monotonic, sleep=None,
-                 backoff_s=BACKOFF_S, window_s=WINDOW_S, max_crashes=MAX_CRASHES, launch=None, killpg=os.killpg):
+                 backoff_s=BACKOFF_S, window_s=WINDOW_S, max_crashes=MAX_CRASHES, launch=None, killpg=os.killpg,
+                 stall_s=STALL_S, stall_poll_s=STALL_POLL_S):
         if not backoff_s:
             raise ValueError("backoff_s needs at least one value")
         self.argv = list(argv)
@@ -62,6 +68,8 @@ class Supervisor:
         self.max_crashes = int(max_crashes)
         self.launch = launch if launch is not None else default_launch
         self.killpg = killpg
+        self.stall_s = float(stall_s)
+        self.stall_poll_s = float(stall_poll_s)
         self.events: list = []
         self.crash_times: list = []
         self.child = None
@@ -112,6 +120,40 @@ class Supervisor:
     def _handle_signal(self, signum, frame) -> None:
         self.stop()
 
+    def _progress(self):
+        """What moves while the run works. The heartbeat's own time does not count: a thread writes it, also when the rest stands still."""
+        try:
+            h = json.loads((self.run_dir / "heartbeat.json").read_text())
+            return tuple(h.get(k) for k in PROGRESS)
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _free_ring(self) -> None:
+        """The shared memory of a run that was killed (1.2 GB for V3) stays taken until someone removes it by name."""
+        from vespasian.selfplay import ring
+
+        try:
+            if name := ring.remove_stale(self.run_dir / "trainer" / "ring.json"):
+                self._event("memory_freed", name=name)
+        except OSError as e:
+            self._event("memory_not_freed", error=repr(e))
+
+    def _wait(self, child) -> int:
+        """The run's exit code; a run that stands still is killed first."""
+        last, since = self._progress(), float(self.clock())
+        while True:
+            try:
+                return child.wait(timeout=self.stall_poll_s)
+            except subprocess.TimeoutExpired:
+                pass
+            seen, now = self._progress(), float(self.clock())
+            if seen is not None and seen != last:
+                last, since = seen, now
+            elif now - since >= self.stall_s:
+                self._event("stalled", pid=child.pid, last=last, seconds=now - since)
+                self._kill_group(child.pid, signal.SIGKILL)
+                return child.wait()
+
     # ---- the loop -------------------------------------------------------------------------------------------
     def run(self) -> int:
         installed = {}
@@ -135,8 +177,9 @@ class Supervisor:
                 child = self.launch(self.argv, self.env)
                 self.child = child
             self._event("start", pid=child.pid)
-            code = child.wait()
+            code = self._wait(child)
             self._kill_group(child.pid, signal.SIGKILL)       # anything the run left in its own group
+            self._free_ring()
             with self._lock:
                 stopping = self._stopping
                 if self._timer is not None:

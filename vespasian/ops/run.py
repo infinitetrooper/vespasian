@@ -307,13 +307,6 @@ def check_actor_settings(cfg: dict) -> None:
                       "another (speed.actor)")
 
 
-def check_game_settings(cfg: dict) -> None:
-    """Refused when a real run asks for its training games in Rust ("rust_game_threads"): the user hasn't approved them, and the
-    configuration's hash doesn't cover their build."""
-    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("rust_game_threads") is not None:
-        raise Refused("trainer rust_game_threads: training games in Rust are for development runs until the user approves them")
-
-
 def check_learner_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
     may only name what a run without them does, or what its model settings ask for ("speed", vespasian/models): the others
@@ -361,7 +354,8 @@ def check_settings(cfg: dict, root=ROOT) -> None:
         by the same rule (check_learner_settings);
       - a real configuration ("dev": false) must use Phase 5's formal profile (runcfg.real_trainer(): no lockstep, its
         half precision and compilation, this Mac's GPU, which must be there), a model of 4.5-5.5M parameters [B6],
-        and the live calculator and encoder builds (runcfg.live_builds, stamped, never null);
+        and the live calculator and encoder builds, and those of the Rust libraries it uses (runcfg.live_builds,
+        rust_builds; stamped, never null);
       - a development configuration may leave the build hashes null; set, they must be the live ones;
       - a real configuration is refused while VESPASIAN_CALC_VERIFY is set (the development switch that loads the
         calculator in verify mode, model_api.facts_option);
@@ -393,11 +387,12 @@ def check_settings(cfg: dict, root=ROOT) -> None:
                           f"fast learner ({key} {want!r})")
     check_actor_settings(cfg)
     check_learner_settings(cfg)
-    check_game_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:
         raise Refused(f"model kind is {mk!r}, but the model behind the league is {model_api.KIND!r}")
-    live = runcfg.live_builds(root)
+    live = {**runcfg.live_builds(root), **runcfg.rust_builds(root, tb)}
+    if extra := [k for k in runcfg.RUST_BUILDS if cfg.get(k) is not None and k not in live]:
+        raise Refused(f"{', '.join(extra)}: the trainer block uses no such library")
     if not cfg.get("dev"):
         real = runcfg.real_trainer()
         for key in ("lockstep", "amp", "compile", "device"):
@@ -871,7 +866,7 @@ class Run:
         base = int(self.fields.get("eval_done", 0))
         if in_check:
             self.beat("gate")
-            if getattr(self.player, "__name__", "") == "play_games":
+            if getattr(getattr(self.player, "func", self.player), "__name__", "") == "play_games":
                 kw["progress"] = lambda done, total: self.beat(eval_done=base + int(done))
                 kw["progress_every_s"] = GATE_PROGRESS_EVERY_S
         out = self.player(a, b, sched, **kw)
