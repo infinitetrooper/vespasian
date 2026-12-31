@@ -10,6 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 
 const DATA = path.join(__dirname, '../../data');
 

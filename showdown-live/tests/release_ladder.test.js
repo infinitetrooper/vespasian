@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('../../engine/test/helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 
 const {BO1, BO3, wait, fakePipeline, setup} = require('./ladder_setup');
 

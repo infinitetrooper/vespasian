@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {Teams} = require('pokemon-showdown');
 const {Game} = require('../src/game');
 const {Rng} = require('../src/rng');

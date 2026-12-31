@@ -15,6 +15,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const narrow = () => require('../src/harness/calc_narrow');
