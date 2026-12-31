@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {spawnSync} = require('node:child_process');
 const {Teams} = require('pokemon-showdown');
 const W = require('../src/harness/lookahead_worker');

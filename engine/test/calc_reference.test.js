@@ -23,6 +23,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {turnOne, snapshot, Battle} = require('./helpers/calc_fixtures');
 const stubs = require('./helpers/calc_stub');
 

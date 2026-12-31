@@ -3,8 +3,8 @@
 # search, pack, odds, settings, a training run that is killed and goes on, model file, benchmark, soak. CPU only.
 # It proves that the parts fit together, nothing about the strength of a model.
 #
-#   tools/v2/smoke.sh [FOLDER]      FOLDER: a new or empty folder outside the repo for everything it writes
-#                                   (default: a new one under $TMPDIR); it is kept
+#   tools/v2/smoke.sh [FOLDER]      FOLDER: a new or empty folder for everything it writes, in the repo's tmp/ or outside the repo
+#                                   (default: a new one in tmp/); it is kept, so delete it when you are done
 #   PY=/path/to/python              the Python to use (default: the one tools/v2/cloud_env.sh makes)
 #   SMOKE_SOAK_GAMES=N              games of the last step (default 500)
 #
@@ -15,10 +15,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 PY="${PY:-${VESPASIAN_VENV:-/opt/vesp-venv}/bin/python}"
 SOAK="${SMOKE_SOAK_GAMES:-500}"
 [ -x "$PY" ] || { echo "smoke: no Python at $PY (run tools/v2/cloud_env.sh, or set PY)" >&2; exit 2; }
-S="${1:-$(mktemp -d "${TMPDIR:-/tmp}/vespasian-smoke-XXXXXX")}"
+mkdir -p "$ROOT/tmp"
+S="${1:-$(mktemp -d "$ROOT/tmp/vespasian-smoke-XXXXXX")}"
 mkdir -p "$S"
 S="$(cd "$S" && pwd -P)"
-case "$S/" in "$ROOT"/*) echo "smoke: the folder must be outside the repo, not $S" >&2; exit 2 ;; esac
+case "$S/" in "$ROOT"/tmp/?*) ;; "$ROOT"/*) echo "smoke: the folder must be in the repo's tmp/ or outside the repo, not $S" >&2; exit 2 ;; esac
 [ -z "$(ls -A "$S")" ] || { echo "smoke: $S is not empty" >&2; exit 2; }
 mkdir "$S/logs"
 cd "$ROOT"

@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {spawnSync} = require('node:child_process');
 const {turnOne, preview, P2_ILLUSION} = require('./helpers/calc_fixtures');
 

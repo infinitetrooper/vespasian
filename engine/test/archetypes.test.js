@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {TeamValidator} = require('pokemon-showdown');
 const {FORMAT_ID, sameRules} = require('../src/config');
 const {validateTeam} = require('../src/teams');

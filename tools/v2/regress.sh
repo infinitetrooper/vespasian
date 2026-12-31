@@ -8,7 +8,7 @@
 #   --jobs N          parallel parts (default 3); the files listed as serial in regress.py run alone after them
 #   --retry           run each file with a new failure once more, alone; a test that passes then is reported as FLAKY
 #                     and does not count (off by default)
-#   --out DIR         logs and results (default: a new folder under $TMPDIR)
+#   --out DIR         logs and results (default: a new folder in the repo's tmp/; delete it when you are done)
 #   --write-baseline  also write the failing names to FILE (used once, for the baseline)
 #
 # VESPASIAN_CALC_VERIFY=1 is set for every test unless the variable is set already: the calculator build of this branch is

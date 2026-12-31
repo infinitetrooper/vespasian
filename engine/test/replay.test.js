@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {execFileSync} = require('child_process');
 const {mon, validated, FORMAT} = require('./helpers/showdown');
 
