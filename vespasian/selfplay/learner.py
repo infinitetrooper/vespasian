@@ -492,6 +492,8 @@ def learner_main(spec: dict, ring_handle, ctl: dict, msgq) -> None:
         # trainer.updates, not `update`: it continues over a resume, and the measurement draws from the generator
         share_at = lambda later=0: (trainer.updates + later) % GRAD_SHARE_EVERY == 0      # noqa: E731
         ahead = Ahead(ring, bs, unpack, build)
+        if hasattr(trainer, "while_gpu_works"):        # the next batch's first copies wait in the GPU's queue, not after it
+            trainer.while_gpu_works = lambda: ahead.pending[0].send(trainer.device) if ahead.pending is not None else None
         free_at = None                     # since when the learner could have begun the next update (None: it is held)
         while not stop.is_set():
             if pause.is_set() or (until is not None and 0 <= until.value <= update):

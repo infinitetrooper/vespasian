@@ -283,6 +283,23 @@ def test_the_learner_learns_what_a_plain_loop_learns(records, ring, tmp_path, sm
         ln.end()
 
 
+def test_the_next_updates_first_copies_are_made_before_the_results_are_read(records, small):
+    """Prepared.send while the update before runs: the same training, and nothing left to copy when its turn comes."""
+    cfg, recs = {**CFG, "passes": 1}, feed(records, 3 * BS)
+    tr, stats, _ = plain(recs, cfg, 3)
+    raw = [s for p, _ in recs for s in learner.raw_samples5(p)]
+    early = ppo5.FastPPOTrainer(model_api.build(model_api.tiny_config(), seed=5), ppo.PPOConfig(**cfg), seed=9)
+    todo = [early.prepare(learner.rollout5_from_raw(raw[k * BS:(k + 1) * BS])[0], measure_share=k % 2 == 0) for k in range(3)]
+    early.while_gpu_works = lambda: todo[1].send(early.device) if len(todo) > 1 else None
+    got = []
+    while todo:
+        assert (todo[0].sent is not None) == bool(got)
+        got.append(early.update(todo[0]))
+        del todo[0]
+    assert learner.weights_sha256(early.model) == learner.weights_sha256(tr.model)
+    assert [x["policy_loss"] for x in got] == [x["policy_loss"] for x in stats]
+
+
 @pytest.mark.parametrize("resume", [True, False])
 def test_a_load_drops_the_batch_that_was_ready(records, ring, tmp_path, small, resume):
     """Resume: a saved state goes on as if nothing had happened. Rollback: the generator runs on from the last update made."""

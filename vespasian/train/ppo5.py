@@ -214,6 +214,17 @@ class Prepared:
     perms: torch.Tensor          # Long[passes, n]
     ready: object                # its inputs, worked out (INPUTS_ONCE)
     before: torch.Tensor         # the generator's state before this update's draws
+    sent: tuple | None = None    # send()'s copies
+
+    def send(self, dev) -> tuple:
+        """What the update's first step reads, copied to the GPU without waiting: (whole numbers, floats, order)."""
+        if self.sent is None:
+            actions, old_logp, adv, ret, label = self.t
+            floats = [old_logp, adv, ret] + ([] if self.weight is None else [self.weight])
+            self.sent = tuple(x.to(dev, non_blocking=True) for x in (torch.stack([actions, label]), torch.stack(floats), self.perms))
+            if isinstance(self.ready, _inputs.InputsAhead):
+                self.ready.now.send()
+        return self.sent
 
     def __len__(self) -> int:
         return len(self.batch)
@@ -230,6 +241,7 @@ class FastPPOTrainer(PPOTrainer):
         self._saved_params = None   # the guard's buffers, allocated at the first update
         self._saved_state = None
         self._eager = not compile
+        self.while_gpu_works = lambda: None     # called when an update's last job is queued, before its results are waited for
 
     def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, weight=None):
         if not LEAN_LOSS:
@@ -353,9 +365,7 @@ class FastPPOTrainer(PPOTrainer):
         once, weight = ready is not None, p.weight
         batch = None if once else p.batch.to(dev)
         la = _Advised(self, p.la) if p.la is not None else None          # look-ahead targets (ppo's docstring)
-        actions, old_logp, adv, ret, label = p.t
-        floats = torch.stack([old_logp, adv, ret] + ([] if weight is None else [weight])).to(dev)          # (one read by index each)
-        whole = torch.stack([actions, label]).to(dev)
+        whole, floats, perms = p.send(dev)                               # (one read by index each)
         t = (whole[0], floats[0], floats[1], floats[2], whole[1])
         grad_share = None
         if p.share is not None:
@@ -363,7 +373,6 @@ class FastPPOTrainer(PPOTrainer):
             grad_share = self._measure_share(few.to(dev), tuple(v.to(dev) for v in x), torch.arange(len(few), device=dev))
         if isinstance(ready, _inputs.RolloutInputs):
             ready.send()
-        perms = perms_cpu.to(dev)
         moves = _cpu_move_rows(p.batch)
         look = moves is not None and not once
         plans = plans_ahead(p.batch, perms_cpu, dev, size) if look and PLAN_AHEAD else None
@@ -421,6 +430,7 @@ class FastPPOTrainer(PPOTrainer):
                 minibatches += 1
         with torch.no_grad():
             params_ok = torch.isfinite(torch.cat([p.detach().reshape(-1) for p in self.params])).all()
+        self.while_gpu_works()
         if DEFER_STATS:
             got = torch.cat([*rows, params_ok.float().reshape(1)]).cpu()                                 # one sync
             sums, n_bad, sums_first = _add_up(got[:-1].reshape(minibatches, -1), self.cfg.passes)

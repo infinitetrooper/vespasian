@@ -534,15 +534,15 @@ class InputsAhead:
         return RolloutInputs(self.batch.index(rows), torch.arange(len(rows))[None], self.size, self.dev, send=False)
 
     def minibatch(self, i: int, idx: torch.Tensor) -> Inputs:
-        """The i-th minibatch's inputs, asked for in order; idx: its positions in the rollout."""
+        """The i-th minibatch's inputs, asked for in order, the first part's after now.send(); idx: its positions in the rollout."""
         part, k = divmod(i, self.each)
         if k == 0:
             if part:
                 self.now = self.next.result()
+                self.now.send()
             else:
                 self.rows = torch.arange(self.size * self.each, device=self.dev)
                 self.thread = ThreadPoolExecutor(1, "step-inputs")
-            self.now.send()
             if part + 1 < len(self.parts):
                 self.next = self.thread.submit(self._part, part + 1)
             else:
