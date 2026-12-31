@@ -85,6 +85,7 @@ def test_start_status_stop_and_resume(project):
     while not list((rd / "rolling").glob("ckpt-*.json")) or _updates(rd) < 40:
         assert time.monotonic() < deadline
         time.sleep(0.2)
+    (rd / "rolling/ckpt-gone.json").symlink_to("nowhere")      # as a save the run deletes while stop.sh looks at it
     s = _sh(project, "stop.sh")
     assert s.returncode == 0 and "last save" in s.stdout and "Stopped." in s.stdout, s.stdout + s.stderr
     assert _live(project) == [] and _events(rd) == ["start", "exit", "stopped"]

@@ -262,6 +262,7 @@ def _check(conf_dir: str, run_dir: str) -> dict:
     if doc["in_progress"]:
         versions.load_version(doc["in_progress"]["path"])
     return {"config_hash": h, "seq": meta["seq"], "updates": int((tr["state"] or {}).get("updates") or tr["step"]), "lr": lr,
+            "next_lr": lr if ppo.lr_schedule == "adaptive" else ppo.lr,        # (a steady rate is the settings')
             "versions": len(doc["records"])}
 
 
@@ -762,7 +763,8 @@ def to(rd: Path, commit: str, reason: str, **how) -> int:
             _put_back(rd, snap)
             raise Failed(f"the switch failed and was taken back: {type(e).__name__}: {e}") from e
         _clear(rd)
-    say(f"Done. The run is on commit {f['new'][:12]} (update {got['updates']}, learning rate {got['lr']:.4g}, as before).\n"
+    say(f"Done. The run is on commit {f['new'][:12]} (update {got['updates']}, learning rate {got['next_lr']:.4g}"
+        f"{', as before' if got['next_lr'] == got['lr'] else f', was {got["lr"]:.4g}'}).\n"
         f"Start it:  cd {shlex.quote(f['project'])} && ./start.sh {shlex.quote(str(rd))}\n"
         f"Take it back:  {_command('undo', rd)}\n"
         f"Every way back is written down in {snap / 'UNDO.txt'}")

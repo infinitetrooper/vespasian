@@ -113,6 +113,7 @@ def test_a_steady_rate_can_be_lowered_at_a_restart(world):
         _set(world, ppo__lr=lr, **steady)
         p = _to(world)
         assert p.returncode == 0, p.stdout + p.stderr
+        assert ("learning rate 0.0001, was 0.0003)" in p.stdout) == (lr == 1e-4), p.stdout
         cfg = runcfg.load(world.rd / "run-config.json")
         assert cfg["ppo"]["lr"] == lr and run.check_lr_settings({**cfg, "dev": False}) is None    # (a real run may have it)
         world.train()
