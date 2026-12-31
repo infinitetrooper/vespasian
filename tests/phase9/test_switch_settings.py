@@ -119,6 +119,18 @@ def test_a_steady_rate_can_be_lowered_at_a_restart(world):
         assert saved_lr(RollingStore(world.rd / "rolling").latest()[1]["trainer"]["optimizer"]) == lr
 
 
+def test_half_precision_can_be_switched_off_and_on_again(world):
+    from vespasian.ops import runcfg
+
+    assert runcfg.load(world.rd / "run-config.json")["trainer"]["amp"] is True
+    for on in (False, True):
+        _set(world, speed__learn_half=on)
+        p = _to(world)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert runcfg.load(world.rd / "run-config.json")["trainer"].get("amp", False) is on
+        world.train()
+
+
 def test_undo_without_a_new_save_gives_the_very_same_folder_back(world):
     before = _files(world.rd)
     _set(world, ppo__keep=0.5)

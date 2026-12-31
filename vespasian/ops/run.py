@@ -403,7 +403,7 @@ def check_settings(cfg: dict, root=ROOT) -> None:
     if extra := [k for k in runcfg.RUST_BUILDS if cfg.get(k) is not None and k not in live]:
         raise Refused(f"{', '.join(extra)}: the trainer block uses no such library")
     if not cfg.get("dev"):
-        real = runcfg.real_trainer()
+        real = {**runcfg.real_trainer(), "amp": bool(_speed(cfg).get("learn_half"))}     # (half precision: the user's yes)
         for key in ("lockstep", "amp", "compile", "device"):
             if tb.get(key) != real[key]:
                 raise Refused(f"trainer {key} is {tb.get(key)!r}; a real run uses Phase 5's formal profile ({key} "

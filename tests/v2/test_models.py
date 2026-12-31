@@ -664,3 +664,26 @@ def test_the_learners_new_switches_can_be_asked_for(stamped, tmp_path):
     for k in ("fast_gpu", "scale_loss"):                    # never without the settings asking
         with pytest.raises(run.Refused, match=k):
             run.check_learner_settings(dict(plain, trainer=dict(plain["trainer"], learner_options={k: True})))
+
+
+def test_a_real_run_learns_in_half_precision_only_when_the_settings_ask(stamped, monkeypatch):
+    from vespasian import models
+    from vespasian.league import model_api
+    from vespasian.ops import run
+
+    monkeypatch.delenv("VESPASIAN_CALC_VERIFY", raising=False)
+    monkeypatch.setattr(model_api, "play_device", lambda: "mps")
+    s = models.load(stamped)
+    plain = models.render(s, run_seed=5, k_updates=7)
+    assert plain["trainer"]["amp"] is False
+    with pytest.raises(run.Refused, match="amp"):
+        run.check_settings(dict(plain, trainer=dict(plain["trainer"], amp=True)))
+    s["speed"] = {"learn_half": True}
+    with pytest.raises(models.SettingsError, match="scale_loss"):               # without it small gradients are lost
+        models.check(s)
+    s["speed"]["learner"] = {"scale_loss": True}
+    cfg = models.render(s, run_seed=5, k_updates=7)
+    assert run.trainer_options(cfg)["amp"] is True
+    run.check_settings(cfg)
+    with pytest.raises(run.Refused, match="amp"):
+        run.check_settings(dict(cfg, trainer=dict(cfg["trainer"], amp=False)))
