@@ -150,12 +150,18 @@ class PPOConfig:
     passes: int = PPO_PASSES
     keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
     minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
+    policy_share: float = 1.0        # trial: the share of the learned decisions the policy and its entropy learn from, those that teach most; the rest learn from all
+    below_share: float = 1.0         # trial: the share of them, drawn evenly, whose gradient goes on under the upper half of the blocks
 
     def __post_init__(self):
         if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
             raise ValueError(f"passes must be 1 or {PPO_PASSES}, got {self.passes!r}")
         if isinstance(self.keep, bool) or not isinstance(self.keep, (int, float)) or not KEEP_MIN <= self.keep <= 1.0:
             raise ValueError(f"keep must be between {KEEP_MIN} and 1, got {self.keep!r}")
+        for name in ("policy_share", "below_share"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not KEEP_MIN <= v <= 1.0:
+                raise ValueError(f"{name} must be between {KEEP_MIN} and 1, got {v!r}")
         if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
             raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):

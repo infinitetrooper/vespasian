@@ -113,6 +113,8 @@ def _width(ns) -> int:
 
 class Chooser:
     def __init__(self, model, half: bool = False):
+        if getattr(model, "ff", "all") != "all":
+            raise ValueError("the Rust move chooser knows only the model with one feed-forward for all tokens")
         state = model if isinstance(model, dict) else model.state_dict()
         layers = 1 + max(int(k.split(".")[1]) for k in state if k.startswith("blocks."))
         order = _order(layers)

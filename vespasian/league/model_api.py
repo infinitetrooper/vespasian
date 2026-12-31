@@ -55,7 +55,7 @@ KIND = "full5"
 POOL_SEED = 60410
 POOL_GAMES = 5
 
-_KEYS = {"kind", "width", "layers", "predict"}
+_KEYS = {"kind", "width", "layers", "predict", "ff"}
 
 
 def standard_config() -> dict:
@@ -98,7 +98,7 @@ def build(config: dict, seed: int):
 
     cfg = _check_config(config)
     with torch.random.fork_rng(devices=[]):
-        m = make_model5(int(seed), arch_of(cfg), any_size=True)
+        m = make_model5(int(seed), arch_of(cfg), any_size=True, ff=cfg.get("ff", "all"))
         if cfg.get("predict") is False:
             m = m.drop_prediction_head()
     m._league_config = cfg
