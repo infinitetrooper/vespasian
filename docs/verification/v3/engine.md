@@ -15,7 +15,7 @@ refusal, and winner; where it says draws, also every random draw. What the engin
 | Hidden information: the other side's stat points, unshown moves, items, abilities, bench, and choice changed (over 20,000 places) | the player is sent the same; three planted leaks are found |
 | Every ability and item callback Showdown lists, and every standard move | has code in the engine |
 
-`cargo test` in `sim/` repeats the rest; a sample of 184 of the played games (rows 1, 3, and 4), and one that once differed, is in
+`cargo test` in `sim/` repeats the rest; a sample of 184 of the played games (rows 1, 3, and 4), and two that once differed, is in
 `check/played.tsv.xz`.
 
 A separate check of the first version found that a guess could move the shown HP by 1% under Champions' rounding, that
@@ -25,6 +25,12 @@ fixed before the results above.
 One real difference was found later, in 1 of 20,000 random games with unusual teams played by V3's game side: Leftovers that
 Symbiosis passed on at the end of a turn still heal the old holder on Showdown, and didn't here. It was fixed, the game is
 in `check/played.tsv.xz`, and the 100,000 games were compared again with the fixed engine (the result above).
+
+A second one was found on 31 December, again in 1 of 20,000 such games: a Pokémon that Revival Blessing revives in its own slot stands
+there out of play until it switches back in, and Leech Seed healed it in that moment. Showdown takes the HP from the seeded Pokémon and
+heals nobody. Fixed, and the game is in `check/played.tsv.xz`. Of 10,000 random games in which every other Pokémon had Revival Blessing and
+most moves act at the end of the turn, the old engine played 11 differently and the fixed one 0 (7,384,894 lines). 28 of the 124,000 teams
+in V2's pool have both moves. The 100,000 games were not compared again.
 
 ## Speed
 
