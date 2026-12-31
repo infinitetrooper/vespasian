@@ -1319,14 +1319,15 @@ changes only when a test proves another one, and its row then names that test. T
 | Setting | Value | Why | Source |
 | --- | --- | --- | --- |
 | `ppo.passes` | 1 | Learning is 1.7 times as fast. | V3's plan; its learning trial is open |
-| `ppo.keep` | left out: learn from everything | Learning from half is faster; whether it learns as well is being tried. | trial open |
+| `ppo.keep` | 0.75 | Learning from three in four decisions takes 10.86 s per 1,000 games on the Mac, from all of them 14.16. Learning from half made the model read the opponent worse. | trials of 2026-12-31: three in four passed at equal training time in the cloud; a longer proof on the Mac is running |
 | `ppo.minibatch` | 1,024 | The same step, 4 to 5% faster on the M1. | "V3's trainer: settings only" and PR 46's Mac tests |
+| `ppo.lr_min` | 0.0001 (MD V2: 0.00001) | MD V2's rate fell to 0.000026 by update 2,000 and stayed there. The launch rehearsal reached this floor by update 300. | MD V2's records; the trial that went on from MD V2's save; the rehearsal of 2026-12-31 |
 | `opponent_mix.redraw_every` | 1,000 | With 2,048 games at once, a shorter one changes the loaded versions before their games end. | "V3's trainer: settings only" |
 | K, `gate.first_updates` | 2,000; 170, 170, 330, 670, 670 | A self-test every 1.2M games, and five early ones. | the user, 2026-12-31 (tests by number of games) |
 | `gate.record_every`, `benchmark.gate_also` | 3; MD V2 and MD V1 | Both published models every 3.6M games. | the user, 2026-12-31 |
 | `gate.plateau` | 10 | Stop after 10 missed self-tests in a row. | the user, 2026-12-31 |
 | `gate.min_gain` | 20 points, 2 doublings, from 5M games, over 3 self-tests | Stops a run that no longer gains. One reading is some 11 points off; the mean of 3 makes a false stop unlikely. | proposed; for the user's review |
-| `speed.rust_game_threads` | 2 | V3's engine. | the user, 2026-12-30 |
+| `speed.rust_game_threads` | 1 | V3's engine. One thread keeps up, and leaves more of the processor to the learner: 14.01 s per 1,000 games against 14.16 with two. | the user, 2026-12-30 (engine); Mac timing, 2026-12-31 |
 | `speed.actor` | in Rust, half precision | Moves are chosen on the processor and the GPU only learns. | the user's tentative yes, 2026-12-31 |
 | `speed.learner.fast_gpu` | on | Our GPU kernels, the same results. | PR 46's Mac tests |
 
