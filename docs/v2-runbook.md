@@ -429,10 +429,11 @@ Looking ahead before a move is an optional `look_ahead` block in the same file. 
 ### Launching V3
 
 `main` holds the settings, the tag is on that commit, and the Mac's folder is at it. Setup builds what is missing.
+After the second line, commit `config/md-v3-run-config.json` and its hash file.
 
 ```sh
 .venv/bin/python -m vespasian.ops.bootstrap
-.venv/bin/python -m vespasian.ops.launch --model models/md-v3.json --finalize --k 2000      # then commit config/md-v3-run-config*.json
+.venv/bin/python -m vespasian.ops.launch --model models/md-v3.json --finalize --k 2000
 .venv/bin/python -m vespasian.ops.launch --model models/md-v3.json --dry-run
 ./start.sh --new runs/md-v3 --model models/md-v3.json
 ```
@@ -441,11 +442,11 @@ A run that crashes, or stands still for 20 minutes, starts again by itself from 
 
 ### Other settings while it trains
 
-Commit the new `models/md-v3.json` to `main`, pull, and:
+Commit the new `models/md-v3.json` to `main`, pull, and run these. `plan` shows what would change and changes nothing.
 
 ```sh
 ./stop.sh runs/md-v3
-.venv/bin/python -m vespasian.ops.switch plan runs/md-v3 --commit HEAD --model models/md-v3.json     # what would change; changes nothing
+.venv/bin/python -m vespasian.ops.switch plan runs/md-v3 --commit HEAD --model models/md-v3.json
 .venv/bin/python -m vespasian.ops.switch to runs/md-v3 --commit HEAD --model models/md-v3.json --reason "why"
 ./start.sh runs/md-v3
 ```
