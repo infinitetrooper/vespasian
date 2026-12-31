@@ -14,6 +14,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../../engine/test/helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 
 function fakeBrain() {
 	const calls = [];

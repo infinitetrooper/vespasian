@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 
 const {makeSpreads, parseSpread, loadTable} = require('../src/spreads');
 

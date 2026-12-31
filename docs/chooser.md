@@ -43,24 +43,31 @@ Against PyTorch in full precision, on real choices of MD V2 I11:
 PyTorch's own half precision is about ten times closer (KL 0.000002 on 512 choices), because it adds up each product in full precision. The matrix
 unit adds up in half.
 
-## Speed on the user's M1 (30 December 2026)
+## Speed on the user's M1 (30 and 31 December 2026)
 
-Seconds to choose the moves of 1,000 games on one core. The learner learned from half of the decisions (`ppo.keep` 0.5) in half
-precision on the GPU. The busy cores ran V2's damage calculator, not V3's game
-maker. Half precision was timed before the feed-forwards for moves, options, and team preview moved to it.
+Seconds for 1,000 games, on one core unless noted. The learner learned from half of the decisions (`ppo.keep` 0.5) in half
+precision on the GPU, and V3's game maker had two threads. Two rounds each.
 
-| Beside it | PyTorch | Rust | Rust, half precision | The learner on the GPU |
-| --- | --- | --- | --- | --- |
-| Nothing | 9.9 | 4.6 | 2.6, 2.7 | |
-| The learner | | | 3.2 | 5.0 |
-| The learner and 1 busy core | | 8.3 | 4.2, 4.4 | 5.4 |
-| The learner and 2 busy cores | | 10.7 | 5.5, 5.8 | 5.7 |
+| | Learning | Choosing | Making games |
+| --- | --- | --- | --- |
+| Choosing alone, PyTorch | | 9.9 | |
+| Choosing alone, full precision | | 4.6 | |
+| Choosing alone, half precision | | 2.4, 2.4 | |
+| The same, empty slots left out (`skip_empty`) | | 2.2, 2.2 | |
+| All three flat out, half precision | 5.1, 5.3 | 3.6, 5.2 | 2.5, 3.8 |
+| The same, empty slots left out | 5.3, 5.4 | 4.4, 4.9 | 3.5, 3.9 |
+| The same, all slots, two threads choosing | 5.5, 5.5 | 4.2, 4.2 | 4.3, 4.3 |
+| **Each held to 5.5**, half precision | 5.5, 5.5 | 5.5, 5.5 | 5.5, 5.5 |
 
-With the GPU doing both beside 2 busy cores, it needs 9.5. A busy GPU slows everything on the processor, the busy cores included: two
-calculators took 7.0 alone, 7.9 beside the chooser, and 15 to 16 beside the learner and the chooser.
+So the three keep 5.5 together: 100 million games in 6.4 days without pauses. The jobs did not hand work to each other, and no
+arm was longer than a minute. Before the feed-forwards for moves, options, and team preview moved to half precision, choosing alone
+took 2.7, and 5.95 when all were held to 5.5.
 
-Tried and not kept: a higher priority for the choosing thread (no gain), a second thread (2.2 instead of 2.6, for a whole core), and
-sharing the choices between GPU and processor (the GPU then needs 6.9 with a quarter of them, 8.7 with half).
+A busy GPU slows everything on the processor. One of the slow cores needs 19 to 20, so choosing must stay on a fast one. With the
+GPU doing both learning and choosing beside 2 busy cores, it needs 9.5.
+
+Tried and not kept: a higher priority for the choosing thread (no gain), a second thread (above: little gain
+for a whole core), and sharing the choices between GPU and processor (the GPU then needs 6.9 with a quarter of them, 8.7 with half).
 
 ## Tests
 

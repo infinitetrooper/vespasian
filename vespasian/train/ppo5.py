@@ -48,6 +48,8 @@ What is faster (none of it changes a number the reference computes, except where
   - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
   - PPOConfig.keep (1 = all): not the same training. Learn from this share of a batch, the decisions that teach most, each
     weighted so that the average step is that of the whole batch (ppo.pick_rows).
+  - PPOConfig.side_share (0 = none): with keep, this share of the decisions left out still trains the two side heads, the
+    opponent guess and the win estimate (side_weights). They take a forward pass only: nothing flows into the rest.
   - SCALE_LOSS (off): not for speed. With half precision, keeps small gradients from being rounded away (LOSS_SCALE).
 Losses and statistics stay on the device and are read once per update, as in the reference.
 
@@ -154,6 +156,27 @@ def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
     return pg, entropy, value_loss, pred_loss, correct, n_lab, approx_kl, clip_frac
 
 
+def side_weights(weight, label, other, ratio: float) -> tuple:
+    """What each decision counts for in side_loss, so that with the kept rows' own losses every decision of the batch counts the
+    same in the side heads' step: ((win estimate, guess) of the kept rows, the same of the rows left out). weight, label: the kept
+    rows' (pick_rows); other: the labels of the rows left out; ratio: how many left out each of these stands for. The kept rows
+    already count by their weight, so theirs is what is missing (or too much: below 0)."""
+    has, more = (label >= 0).float(), (other >= 0).float()
+    rows, labels = len(label) + ratio * len(other), (has.sum() + ratio * more.sum()).clamp(min=1e-6)
+    return ((1.0 / rows - weight / len(label), has / labels - has * weight / (has * weight).sum().clamp(min=1e-6)),
+            (torch.full_like(more, ratio / rows), more * ratio / labels))
+
+
+def side_loss(out, ret, label, each: tuple, value_weight=VALUE_WEIGHT):
+    """The win estimate's and the guess's losses, each row by its own weight (side_weights), added up."""
+    loss = value_weight * (each[0] * (out.value.float() - ret).pow(2)).sum()
+    if out.pred_logits is None or out.pred_logits.shape[-1] == 0:
+        return loss
+    pl, has = out.pred_logits.float(), label >= 0
+    ce = F.cross_entropy(torch.where(has.unsqueeze(-1), pl, pl.new_zeros(())), label.clamp(min=0), reduction="none")
+    return loss + PRED_WEIGHT * (each[1] * ce).sum()
+
+
 def _lean_total(parts, entropy_coef, value_weight=VALUE_WEIGHT):
     """ppo._total without the products with a weight of 1."""
     if (POLICY_WEIGHT, value_weight) != (1.0, 1.0):
@@ -204,6 +227,16 @@ def _cpu_move_rows(batch):
 
 
 @dataclasses.dataclass(eq=False)
+class SideRows:
+    """The decisions left out by keep that still train the side heads: `size` with every minibatch."""
+    ret: torch.Tensor
+    label: torch.Tensor
+    ready: object                # their inputs
+    size: int
+    ratio: float                 # how many left out each stands for
+
+
+@dataclasses.dataclass(eq=False)
 class Prepared:
     """An update ready to be made (FastPPOTrainer.prepare), all of it on the CPU."""
     batch: object                # the decisions learned from
@@ -214,6 +247,7 @@ class Prepared:
     perms: torch.Tensor          # Long[passes, n]
     ready: object                # its inputs, worked out (INPUTS_ONCE)
     before: torch.Tensor         # the generator's state before this update's draws
+    side: SideRows | None = None
 
     def __len__(self) -> int:
         return len(self.batch)
@@ -244,9 +278,34 @@ class FastPPOTrainer(PPOTrainer):
             total, parts = total + self.advice_weight * extra, (*parts, stats)
         return total, parts
 
+    def _loss_sides(self, mb, actions, old_logp, adv, ret, label, entropy_coef, weight, each):
+        """_loss_eager for a minibatch of kept rows, with what their side heads' step still misses."""
+        out, again = self.model.with_sides(mb)
+        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
+        v = self.cfg.value_weight
+        return _lean_total(parts, entropy_coef, v) + side_loss(again, ret, label, each, v), parts
+
+    def _side_rows(self, rollout, kept, minibatches: int) -> SideRows | None:
+        """Some of the rows of the rollout that are not in kept, drawn at random (None: fewer than one a minibatch)."""
+        if not (LEAN_LOSS and self._inputs_once_can()):
+            raise ValueError("side_share needs a FullNet, an eager trainer, and the inputs made ahead (INPUTS_ONCE, LEAN_LOSS)")
+        left = torch.ones(len(rollout), dtype=torch.bool)
+        left[kept] = False
+        left = left.nonzero().squeeze(1)
+        size = min(max(1, int(self.cfg.side_share * len(left) / minibatches + 0.5)), len(left) // minibatches)
+        if not size:
+            return None
+        rows = left[torch.randperm(len(left), generator=self.gen)[:size * minibatches]]
+        ready = _inputs.InputsAhead(rollout.batch.index(rows), torch.arange(len(rows)), size, self.cfg.accumulate, self.device,
+                                    bool(self.model.skip_empty))
+        return SideRows(rollout.returns.to(torch.float32)[rows], rollout.opp_label.to(torch.long)[rows], ready, size,
+                        len(left) / len(rows))
+
+    def _inputs_once_can(self) -> bool:
+        return bool(INPUTS_ONCE and _net.MERGE_INPUTS and PLAN_AHEAD and self._eager and isinstance(self.model, _net.FullNet))
+
     def _inputs_once(self, batch) -> bool:
-        return bool(INPUTS_ONCE and _net.MERGE_INPUTS and PLAN_AHEAD and self._eager
-                    and isinstance(self.model, _net.FullNet) and _cpu_move_rows(batch) is not None)
+        return self._inputs_once_can() and _cpu_move_rows(batch) is not None
 
     # ---- the not-a-number guard's snapshot, without new allocations after the first update
     def _snapshot(self) -> None:
@@ -325,7 +384,7 @@ class FastPPOTrainer(PPOTrainer):
         if measure_share:
             idx = torch.randperm(n, generator=self.gen)[:MINIBATCH]
             share = rollout.batch.index(idx), tuple(x[idx] for x in t)
-        batch, weight, step = rollout.batch, None, size * self.cfg.accumulate
+        batch, weight, step, kept = rollout.batch, None, size * self.cfg.accumulate, None
         want = self.cfg.keep * n                                     # to the nearest whole step; too few for one: kept whole
         m = int(want / step + 0.5) * step if self.cfg.keep < 1.0 and want >= step else 0
         if 0 < m < n:
@@ -346,7 +405,8 @@ class FastPPOTrainer(PPOTrainer):
             ready = _inputs.InputsAhead(batch, perms[0], size, self.cfg.accumulate, dev, skip)
         elif self._inputs_once(batch):
             ready = _inputs.RolloutInputs(batch, perms, size, dev, send=False, skip_empty=skip)
-        return Prepared(batch, t, weight, rollout.la, share, perms, ready, before)
+        side = self._side_rows(rollout, kept, n // size) if self.cfg.side_share and kept is not None else None
+        return Prepared(batch, t, weight, rollout.la, share, perms, ready, before, side)
 
     def _run(self, p: Prepared) -> dict:
         dev, size, n, perms_cpu, ready = self.device, self.cfg.minibatch or MINIBATCH, len(p.batch), p.perms, p.ready
@@ -357,6 +417,9 @@ class FastPPOTrainer(PPOTrainer):
         floats = torch.stack([old_logp, adv, ret] + ([] if weight is None else [weight])).to(dev)          # (one read by index each)
         whole = torch.stack([actions, label]).to(dev)
         t = (whole[0], floats[0], floats[1], floats[2], whole[1])
+        side = p.side
+        if side is not None:
+            side_ret, side_label = side.ret.to(dev), side.label.to(dev)
         grad_share = None
         if p.share is not None:
             few, x = p.share
@@ -398,10 +461,21 @@ class FastPPOTrainer(PPOTrainer):
                 with self._autocast():
                     act, lab = whole.index_select(1, idx).unbind(0)
                     old, gain, won, *each = floats.index_select(1, idx).unbind(0)
-                    total, parts = self._step_loss(mb, act, old, gain, won, lab, self.cfg.entropy_coef, *more,
-                                                   **({"weight": each[0]} if each else {}))
+                    if side is None:
+                        total, parts = self._step_loss(mb, act, old, gain, won, lab, self.cfg.entropy_coef, *more,
+                                                       **({"weight": each[0]} if each else {}))
+                    else:
+                        cut = slice(minibatches * side.size, (minibatches + 1) * side.size)
+                        missing, others = side_weights(each[0], lab, side_label[cut], side.ratio)
+                        total, parts = self._loss_sides(mb, act, old, gain, won, lab, self.cfg.entropy_coef, each[0], missing)
                 by = share * scale
                 (total if by == 1 else total * by).backward()
+                if side is not None:                        # (its own backward pass: the kept rows' memory is free again)
+                    few = side.ready.minibatch(minibatches, side_label[cut])            # (asks for its length only)
+                    with self._autocast():
+                        extra = side_loss(self.model.sides(few), side_ret[cut], side_label[cut], others, self.cfg.value_weight)
+                    (extra if by == 1 else extra * by).backward()
+                    total = total.detach() + extra.detach()
                 gnorm = total.new_zeros(())
                 if ends:
                     gnorm = _clip_and_step(self.params, self.opt, MAX_GRAD_NORM, scale)

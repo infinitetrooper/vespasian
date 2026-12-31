@@ -76,7 +76,7 @@ def test_config_holds_only_the_trainer_knobs():
     # accumulate: minibatches per optimiser step; passes: 2 unless a model's settings say 1. The defaults are as before both
     assert {f.name for f in dataclasses.fields(PPOConfig)} == {"lr", "entropy_coef", "batch_size", "gae_lambda",
                                                              "lr_schedule", "target_kl", "lr_min", "lr_max", "accumulate",
-                                                             "passes", "keep", "minibatch", "value_lambda", "value_weight"}
+                                                             "passes", "keep", "side_share", "minibatch", "value_lambda", "value_weight"}
     c = PPOConfig()
     assert (c.lr, c.entropy_coef, c.batch_size, c.gae_lambda) == (3e-4, 0.01, 8192, 0.95)
     assert (c.lr_schedule, c.target_kl, c.lr_min, c.lr_max) == ("fixed", None, None, None)
@@ -91,6 +91,10 @@ def test_config_holds_only_the_trainer_knobs():
     for bad in (0, 0.2, 1.01, True, None):
         with pytest.raises(ValueError, match="keep"):
             PPOConfig(keep=bad)
+    assert c.side_share == 0
+    for bad in ({"side_share": 1.1}, {"side_share": -0.1}, {"side_share": True}, {"side_share": 0.5, "passes": 2}):
+        with pytest.raises(ValueError, match="side_share"):
+            PPOConfig(**{"passes": 1, **bad})
     for bad in ("ppo_passes", "epochs", "n_epochs", "clip", "pred_weight"):
         with pytest.raises(TypeError):
             PPOConfig(**{bad: 3})

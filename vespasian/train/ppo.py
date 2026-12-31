@@ -149,6 +149,7 @@ class PPOConfig:
     accumulate: int = 1
     passes: int = PPO_PASSES
     keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
+    side_share: float = 0.0          # the share of the others that still train the guess and the win estimate (ppo5.SideRows)
     value_lambda: float | None = None    # the smoothing of the returns that the win estimate is trained towards; None: gae_lambda
     minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
     value_weight: float = VALUE_WEIGHT   # what the miss of the win chance is multiplied by
@@ -158,6 +159,10 @@ class PPOConfig:
             raise ValueError(f"passes must be 1 or {PPO_PASSES}, got {self.passes!r}")
         if isinstance(self.keep, bool) or not isinstance(self.keep, (int, float)) or not KEEP_MIN <= self.keep <= 1.0:
             raise ValueError(f"keep must be between {KEEP_MIN} and 1, got {self.keep!r}")
+        if isinstance(self.side_share, bool) or not isinstance(self.side_share, (int, float)) or not 0 <= self.side_share <= 1:
+            raise ValueError(f"side_share must be between 0 and 1, got {self.side_share!r}")
+        if self.side_share and self.passes != 1:
+            raise ValueError("side_share goes with one pass only")
         w = self.value_weight
         if isinstance(w, bool) or not isinstance(w, (int, float)) or not (math.isfinite(w) and w > 0):
             raise ValueError(f"value_weight must be a positive number, got {w!r}")
