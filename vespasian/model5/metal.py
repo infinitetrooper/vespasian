@@ -5,8 +5,6 @@ fp32 in another order, so results agree to rounding, not to the bit.
     norm(x, w, b, half=False)        layer norm over rows x [..., D] (fp32 or fp16): fp32 inside, the result fp16 when `half`
                                      (what autocast makes of it anyway, one conversion less)
     attention(qkv, heads)            qkv [B, T, 3 D] -> [B, T, D]: softmax(q k^T / sqrt(d)) v for each head
-    attention_some(qkv, heads, seg)  the same for positions of different lengths: qkv [P, 3 D], all their tokens in one list, seg
-                                     Long[B, 2]: where each one's begin, and how many, 1 to 20 -> [P, D]; 0 for a row of none
     read_sum(x, idx, none=True)      x [R, D], idx Long[K, P] -> [P, D] in fp32: x[idx[0]] + ... + x[idx[K - 1]]. none: row 0 of x
                                      is "nothing", a constant, and gets no gradient (many places read it)
     wide(layer, x)                   layer(x) for a linear layer and any number of rows (WIDE)
@@ -101,6 +99,97 @@ kernel void norm_wb(device const O* g [[buffer(0)]], device const I* x [[buffer(
     *(device float4*)(out + (2 * at.y + 1) * D + 4 * at.x) = gb;
 }
 
+// attention, one threadgroup of T threads per position b and head h: each thread copies its token's rows into the group's memory, so a
+// row is read from the GPU's main memory once and not once per token. T tokens, 4 * n = d numbers per head; D: the model's width
+constexpr constant uint T = TOKENS, d = HEAD, n = HEAD / 4;
+#define ROW(p, i, w) ((device const R4*)((p) + (at.z * T + (i)) * (w) + at.y * d))
+template <typename R>
+kernel void att_fw(device const R* qkv [[buffer(0)]], device R* a [[buffer(1)]], device R* y [[buffer(2)]],
+                   constant uint& D [[buffer(3)]], uint3 at [[thread_position_in_grid]]) {
+    typedef vec<R, 4> R4;
+    threadgroup R4 k[T * n], v[T * n];
+    const uint i = at.x;
+    device const R4* row = ROW(qkv, i, 3 * D);
+    R4 q[n];
+    for (uint c = 0; c < n; c++) {
+        q[c] = row[c];
+        k[i * n + c] = row[D / 4 + c];
+        v[i * n + c] = row[2 * (D / 4) + c];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const float scale = 1.0f / sqrt(float(d));
+    float s[T];
+    float top = -INFINITY;
+    for (uint j = 0; j < T; j++) {
+        float e = 0;
+        for (uint c = 0; c < n; c++) e += dot(float4(q[c]), float4(k[j * n + c]));
+        s[j] = e * scale;
+        top = max(top, s[j]);
+    }
+    float sum = 0;
+    for (uint j = 0; j < T; j++) { s[j] = exp(s[j] - top); sum += s[j]; }
+    float4 o[n];
+    for (uint c = 0; c < n; c++) o[c] = 0;
+    device R* w = a + ((at.z * (D / d) + at.y) * T + i) * T;
+    for (uint j = 0; j < T; j++) {
+        const float p = s[j] / sum;
+        w[j] = R(p);
+        for (uint c = 0; c < n; c++) o[c] += p * float4(v[j * n + c]);
+    }
+    device R4* out = (device R4*)(y + (at.z * T + i) * D + at.y * d);
+    for (uint c = 0; c < n; c++) out[c] = R4(o[c]);
+}
+
+template <typename R>
+kernel void att_bw(device const R* g [[buffer(0)]], device const R* qkv [[buffer(1)]], device const R* a [[buffer(2)]],
+                   device R* gx [[buffer(3)]], constant uint& D [[buffer(4)]], uint3 at [[thread_position_in_grid]]) {
+    typedef vec<R, 4> R4;
+    threadgroup R4 q[T * n], k[T * n], v[T * n], e[T * n];
+    threadgroup float p[T * T], ds[T * T];
+    const uint i = at.x;
+    device const R4* row = ROW(qkv, i, 3 * D);
+    device const R4* gr = ROW(g, i, D);
+    device const R* w = a + ((at.z * (D / d) + at.y) * T + i) * T;
+    R4 mine[n];
+    for (uint c = 0; c < n; c++) {
+        mine[c] = gr[c];
+        e[i * n + c] = gr[c];
+        q[i * n + c] = row[c];
+        k[i * n + c] = row[D / 4 + c];
+        v[i * n + c] = row[2 * (D / 4) + c];
+    }
+    for (uint j = 0; j < T; j++) p[i * T + j] = float(w[j]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // the scores' gradients of token i's row, and its query's
+    const float scale = 1.0f / sqrt(float(d));
+    float s[T];
+    float mean = 0;
+    for (uint j = 0; j < T; j++) {
+        float x = 0;
+        for (uint c = 0; c < n; c++) x += dot(float4(mine[c]), float4(v[j * n + c]));
+        s[j] = x;
+        mean += x * p[i * T + j];
+    }
+    float4 o[n];
+    for (uint c = 0; c < n; c++) o[c] = 0;
+    for (uint j = 0; j < T; j++) {
+        const float x = p[i * T + j] * (s[j] - mean) * scale;
+        ds[i * T + j] = x;
+        for (uint c = 0; c < n; c++) o[c] += x * float4(k[j * n + c]);
+    }
+    device R4* out = (device R4*)(gx + (at.z * T + i) * 3 * D + at.y * d);
+    for (uint c = 0; c < n; c++) out[c] = R4(o[c]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // token i as a key and as a value: summed over the tokens that looked at it
+    float4 u[n];
+    for (uint c = 0; c < n; c++) { o[c] = 0; u[c] = 0; }
+    for (uint j = 0; j < T; j++) {
+        const float x = ds[j * T + i], z = p[j * T + i];
+        for (uint c = 0; c < n; c++) { o[c] += x * float4(q[j * n + c]); u[c] += z * float4(e[j * n + c]); }
+    }
+    for (uint c = 0; c < n; c++) { out[D / 4 + c] = R4(o[c]); out[2 * (D / 4) + c] = R4(u[c]); }
+}
+
 // shape: K, P, D, and whether row 0 is "none" (no gradient)
 template <typename I>
 kernel void read_fw(device const I* x [[buffer(0)]], device const long* idx [[buffer(1)]], device float* y [[buffer(2)]],
@@ -168,105 +257,6 @@ kernel void pairs_bw(device const float* t [[buffer(0)]], device const float* a 
     for (uint c = 1; c < W; c++) out[c] = s[c];
 }
 """
-# attention, one threadgroup of T threads per position at.z and head at.y: each thread copies its token's rows into the group's
-# memory, so a row is read from the GPU's main memory once and not once per token. T tokens, 4 * n = d numbers per head; D: the
-# model's width. Two kernels of it: att, for T tokens a position, and att_some, where a position's m tokens begin at row AT of the
-# list. There the threads past the m-th only follow (the group's barriers want all of them) and write nothing.
-ATTENTION = r"""
-#define ROW(p, i, w) ((device const R4*)((p) + (AT + (i)) * (w) + at.y * d))
-#define MINE (at.x < m)
-template <typename R>
-kernel void NAME_fw(device const R* qkv [[buffer(0)]], device R* a [[buffer(1)]], device R* y [[buffer(2)]],
-                   constant uint& D [[buffer(3)]], SEG(4) uint3 at [[thread_position_in_grid]]) {
-    typedef vec<R, 4> R4;
-    threadgroup R4 k[T * n], v[T * n];
-    const uint m = COUNT, i = min(at.x, m - 1);
-    device const R4* row = ROW(qkv, i, 3 * D);
-    R4 q[n];
-    for (uint c = 0; c < n; c++) {
-        q[c] = row[c];
-        if (MINE) { k[i * n + c] = row[D / 4 + c]; v[i * n + c] = row[2 * (D / 4) + c]; }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    const float scale = 1.0f / sqrt(float(d));
-    float s[T];
-    float top = -INFINITY;
-    for (uint j = 0; j < m; j++) {
-        float e = 0;
-        for (uint c = 0; c < n; c++) e += dot(float4(q[c]), float4(k[j * n + c]));
-        s[j] = e * scale;
-        top = max(top, s[j]);
-    }
-    float sum = 0;
-    for (uint j = 0; j < m; j++) { s[j] = exp(s[j] - top); sum += s[j]; }
-    float4 o[n];
-    for (uint c = 0; c < n; c++) o[c] = 0;
-    device R* w = a + ((at.z * (D / d) + at.y) * T + i) * T;
-    for (uint j = 0; j < m; j++) {
-        const float p = s[j] / sum;
-        if (MINE) w[j] = R(p);
-        for (uint c = 0; c < n; c++) o[c] += p * float4(v[j * n + c]);
-    }
-    device R4* out = (device R4*)(y + (AT + i) * D + at.y * d);
-    if (MINE) for (uint c = 0; c < n; c++) out[c] = R4(o[c]);
-}
-
-template <typename R>
-kernel void NAME_bw(device const R* g [[buffer(0)]], device const R* qkv [[buffer(1)]], device const R* a [[buffer(2)]],
-                   device R* gx [[buffer(3)]], constant uint& D [[buffer(4)]], SEG(5) uint3 at [[thread_position_in_grid]]) {
-    typedef vec<R, 4> R4;
-    threadgroup R4 q[T * n], k[T * n], v[T * n], e[T * n];
-    threadgroup float p[T * T], ds[T * T];
-    const uint m = COUNT, i = min(at.x, m - 1);
-    device const R4* row = ROW(qkv, i, 3 * D);
-    device const R4* gr = ROW(g, i, D);
-    device const R* w = a + ((at.z * (D / d) + at.y) * T + i) * T;
-    R4 mine[n];
-    for (uint c = 0; c < n; c++) {
-        mine[c] = gr[c];
-        if (!MINE) continue;
-        e[i * n + c] = gr[c];
-        q[i * n + c] = row[c];
-        k[i * n + c] = row[D / 4 + c];
-        v[i * n + c] = row[2 * (D / 4) + c];
-    }
-    if (MINE) for (uint j = 0; j < m; j++) p[i * T + j] = float(w[j]);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    // the scores' gradients of token i's row, and its query's
-    const float scale = 1.0f / sqrt(float(d));
-    float s[T];
-    float mean = 0;
-    for (uint j = 0; j < m; j++) {
-        float x = 0;
-        for (uint c = 0; c < n; c++) x += dot(float4(mine[c]), float4(v[j * n + c]));
-        s[j] = x;
-        mean += x * p[i * T + j];
-    }
-    float4 o[n];
-    for (uint c = 0; c < n; c++) o[c] = 0;
-    for (uint j = 0; j < m; j++) {
-        const float x = p[i * T + j] * (s[j] - mean) * scale;
-        if (MINE) ds[i * T + j] = x;
-        for (uint c = 0; c < n; c++) o[c] += x * float4(k[j * n + c]);
-    }
-    device R4* out = (device R4*)(gx + (AT + i) * 3 * D + at.y * d);
-    if (MINE) for (uint c = 0; c < n; c++) out[c] = R4(o[c]);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    // token i as a key and as a value: summed over the tokens that looked at it
-    float4 u[n];
-    for (uint c = 0; c < n; c++) { o[c] = 0; u[c] = 0; }
-    for (uint j = 0; j < m; j++) {
-        const float x = ds[j * T + i], z = p[j * T + i];
-        for (uint c = 0; c < n; c++) { o[c] += x * float4(q[j * n + c]); u[c] += z * float4(e[j * n + c]); }
-    }
-    if (MINE) for (uint c = 0; c < n; c++) { out[D / 4 + c] = R4(o[c]); out[2 * (D / 4) + c] = R4(u[c]); }
-}
-#undef ROW
-#undef MINE
-"""
-_ALL = "#define AT (at.z * T)\n#define COUNT T\n#define SEG(k)\n"
-_SOME = ("#define AT uint(seg[2 * at.z])\n#define COUNT uint(seg[2 * at.z + 1])\n"
-         "#define SEG(k) device const long* seg [[buffer(k)]],\n")
 _WMAX = 33                       # the widest option vector pairs() takes, its score included
 TOKENS, HEAD = 20, 32           # attention: the trunk's tokens (12 Pokémon, field, 7 facts) and numbers per head
 _NAME = {torch.float32: "float", torch.float16: "half"}
@@ -279,15 +269,13 @@ def _instances() -> str:
         return f'template [[host_name("{"_".join((k, *t))}")]] [[kernel]] decltype({use}) {use};'
 
     types = tuple(_NAME.values())
-    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "att_some_fw", "att_some_bw", "read_fw") for i in types]
+    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw") for i in types]
                      + [line(k, i, o) for k in ("norm_fw", "norm_bw", "norm_wb") for i in types for o in types])
 
 
 def source() -> str:
     head = f"#define EPS {EPS}f\n#define CHUNKS {CHUNKS}\n#define TOKENS {TOKENS}\n#define HEAD {HEAD}\n#define WMAX {_WMAX}\n"
-    const = "constexpr constant uint T = TOKENS, d = HEAD, n = HEAD / 4;\n"
-    att = [use + ATTENTION.replace("NAME", name) + "#undef AT\n#undef COUNT\n#undef SEG\n" for use, name in ((_ALL, "att"), (_SOME, "att_some"))]
-    return head + SOURCE + const + "".join(att) + _instances()
+    return head + SOURCE + _instances()
 
 
 @lru_cache(maxsize=1)
@@ -366,40 +354,6 @@ def attention(qkv, heads: int):
     q, k, v = qkv.view(B, T, 3, heads, d).permute(2, 0, 3, 1, 4)
     a = torch.softmax((q @ k.transpose(-1, -2)) * d ** -0.5, dim=-1).to(v.dtype) @ v
     return a.transpose(1, 2).reshape(B, T, heads * d)
-
-
-class _AttentionSome(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, qkv, heads, seg):
-        qkv, seg = qkv.contiguous(), seg.contiguous()
-        P, D3 = qkv.shape
-        B = seg.shape[0]
-        a, y = qkv.new_empty(B, heads, TOKENS, TOKENS), qkv.new_zeros(P, D3 // 3)
-        _run(f"att_some_fw_{_NAME[qkv.dtype]}", qkv, a, y, D3 // 3, seg, threads=(TOKENS, heads, B), group=(TOKENS, 1, 1))
-        ctx.save_for_backward(qkv, a, seg)
-        return y
-
-    @staticmethod
-    def backward(ctx, g):
-        qkv, a, seg = ctx.saved_tensors
-        gx = torch.zeros_like(qkv)
-        B, heads, T, _ = a.shape
-        _run(f"att_some_bw_{_NAME[qkv.dtype]}", g.contiguous(), qkv, a, gx, g.shape[1], seg, threads=(T, heads, B), group=(T, 1, 1))
-        return gx, None, None
-
-
-def attention_some(qkv, heads: int, seg, kernel: bool = True):
-    P, D3 = qkv.shape
-    d, B = D3 // 3 // heads, seg.shape[0]
-    if kernel and _on(qkv) and d == HEAD and B:
-        return _AttentionSome.apply(qkv, heads, seg)
-    place = torch.arange(TOKENS, device=qkv.device)
-    live = place < seg[:, 1:]                                                  # [B, 20]
-    at = torch.where(live, seg[:, :1] + place, 0)
-    q, k, v = qkv.index_select(0, at.reshape(-1)).view(B, TOKENS, 3, heads, d).permute(2, 0, 3, 1, 4)
-    s = ((q @ k.transpose(-1, -2)) * d ** -0.5).masked_fill(~live[:, None, None], float("-inf"))
-    y = (torch.softmax(s, dim=-1).to(v.dtype) @ v).transpose(1, 2).reshape(B * TOKENS, heads * d)
-    return y.new_zeros(P + 1, heads * d).index_copy(0, torch.where(live, at, P).reshape(-1), y)[:P]
 
 
 # -------------------------------------------------------------------------------------------------- linear layers, many rows

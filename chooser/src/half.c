@@ -2,9 +2,8 @@
 // on its matrix unit, the rest on the ordinary vector unit. model.rs calls half_layers and half_mlp; what is left of the model stays
 // in full precision.
 //
-// Token rows lie on their side: x[feature][token], so that 32 tokens of a feature are read at once. As many whole positions as SOME
-// tokens hold go through all layers together (they stay in the cache): 16 of 20 tokens, more when a model leaves empty ones out.
-// A row is STRIDE long: reads and writes of 32 tokens may run past the last one.
+// Token rows lie on their side: x[feature][token], so that 32 tokens of a feature are read at once. PLACES positions go through all
+// layers together (they stay in the cache). A row is STRIDE long: reads and writes of 32 tokens may run past the last one.
 // A product's bias is one more input row, of ones.
 //
 // The matrix unit's instructions are Apple's own and undocumented (github.com/corsix/amx describes them); M4 and later do not have
@@ -13,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { D = 224, TOK = 20, HEADS = 7, HD = 32, SOME = 16 * TOK, STRIDE = SOME + 32, WIDE = 4 * D, PLACES = 32 };
+enum { D = 224, TOK = 20, HEADS = 7, HD = 32, PLACES = 16, STRIDE = PLACES * TOK + 32, WIDE = 4 * D, SOME = PLACES * TOK };
 typedef _Float16 half;
 typedef half h8 __attribute__((vector_size(16), aligned(2)));
 typedef short s8 __attribute__((vector_size(16), aligned(2)));
@@ -197,55 +196,55 @@ static inline h8 fall(h8 x) {
     return (h8)(((s8)p + (n << 10)) & (s8)(x > low));
 }
 
-// s[a][q] of one position: softmax over its `count` tokens a that q looks at; no share for the rows after them
-static void shares(int count, half s[TOK][32]) {
+// s[a][q]: position by position, softmax over the 20 tokens a that q looks at
+static void shares(half s[TOK][32]) {
     for (int i = 0; i < 3; i++) {
         h8 top = *(h8 *)&s[0][8 * i], sum = all(0);
-        for (int a = 1; a < count; a++) top = bigger(top, *(h8 *)&s[a][8 * i]);
-        for (int a = 0; a < count; a++) {
+        for (int a = 1; a < TOK; a++) top = bigger(top, *(h8 *)&s[a][8 * i]);
+        for (int a = 0; a < TOK; a++) {
             h8 *p = (h8 *)&s[a][8 * i];
             *p = fall(*p - top);
             sum += *p;
         }
         h8 by = all(1) / sum;
-        for (int a = 0; a < count; a++) *(h8 *)&s[a][8 * i] *= by;
+        for (int a = 0; a < TOK; a++) *(h8 *)&s[a][8 * i] *= by;
     }
-    memset(s[count], 0, (TOK - count) * sizeof *s);
 }
 
-// one head: q and k on their side, v upright; out on its side. Position p's tokens are at[p] to at[p + 1], and at[n + 1] = at[n]
-static void attend(int n, const int *at, const half *q, const half *k, const half *v, half *out, half s[PLACES][TOK][32]) {
+// one head: q and k on their side, v upright; out on its side
+static void attend(int n, const half *q, const half *k, const half *v, half *out, half s[PLACES][TOK][32]) {
     for (int p = 0; p < n; p += 2) {
         uint64_t fresh = FRESH;
         for (int d = 0; d < HD; d++) {
-            const half *x = q + d * STRIDE, *y = k + d * STRIDE;
-            LDX(x + at[p]);
-            LDY(y + at[p]);
-            LDX((uint64_t)(x + at[p + 1]) | R1);
-            LDY((uint64_t)(y + at[p + 1]) | R1);
+            const half *x = q + d * STRIDE + p * TOK, *y = k + d * STRIDE + p * TOK;
+            LDX(x);
+            LDY(y);
+            LDX((uint64_t)(x + TOK) | R1);
+            LDY((uint64_t)(y + TOK) | R1);
             FMA(fresh);
             FMA(fresh | TILE | X1 | Y1);
             fresh = 0;
         }
-        for (int a = 0; a < at[p + 1] - at[p]; a++) STZ(s[p][a], 2 * a);
-        for (int a = 0; a < at[p + 2] - at[p + 1]; a++) STZ(s[p + 1][a], 2 * a + 1);
+        for (int a = 0; a < TOK; a++) {
+            STZ(s[p][a], 2 * a);
+            STZ(s[p + 1][a], 2 * a + 1);
+        }
     }
-    for (int p = 0; p < n + n % 2; p++) shares(at[p + 1] - at[p], s[p]);
+    for (int p = 0; p < n; p++) shares(s[p]);
     for (int p = 0; p < n; p += 2) {
-        int one = at[p + 1] - at[p], two = at[p + 2] - at[p + 1], most = one > two ? one : two;
         uint64_t fresh = FRESH;
-        for (int a = 0; a < most; a++) {
+        for (int a = 0; a < TOK; a++) {
             LDX((uint64_t)s[p][a]);
-            LDY(v + (at[p] + a) * 256);
+            LDY(v + (p * TOK + a) * 256);
             LDX((uint64_t)s[p + 1][a] | R1);
-            LDY((uint64_t)(v + (at[p + 1] + a) * 256) | R1);
+            LDY((uint64_t)(v + ((p + 1) * TOK + a) * 256) | R1);
             FMA(fresh);
             FMA(fresh | TILE | X1 | Y1);
             fresh = 0;
         }
         for (int d = 0; d < HD; d++) {                      // (the first writes over the second's place, which then puts its own there)
-            STZ(out + d * STRIDE + at[p], 2 * d);
-            STZ(out + d * STRIDE + at[p + 1], 2 * d + 1);
+            STZ(out + d * STRIDE + p * TOK, 2 * d);
+            STZ(out + d * STRIDE + (p + 1) * TOK, 2 * d + 1);
         }
     }
 }
@@ -363,7 +362,7 @@ void half_free(void *p) {
 // Working memory for half_layers and half_mlp: a thread's own.
 typedef struct {
     half z[(D + 1) * STRIDE], a[(D + 1) * STRIDE], q[D * STRIDE], k[D * STRIDE], o[(D + 32) * STRIDE], h[(WIDE + 1) * STRIDE];
-    half g[(2 * D + 1) * STRIDE], v[(SOME + TOK) * 256], s[PLACES][TOK][32];
+    half g[(2 * D + 1) * STRIDE], v[(SOME + 32) * 256], s[PLACES][TOK][32];
 } Room;
 void *half_room(void) {
     Room *r = room(sizeof *r);
@@ -372,15 +371,12 @@ void *half_room(void) {
 }
 void half_room_free(void *r) { free(r); }
 
-// z [the sum of count][D], count[p] (1 to TOK) rows for each of n positions, through every layer and the norm after them, in place
-void half_layers(const void *model, void *work, int n, const int *count, float *z) {
+// z [n * TOK][D], through every layer and the norm after them, in place
+void half_layers(const void *model, void *work, int n, float *z) {
     const Half *m = model;
     Room *r = work;
-    while (n > 0) {
-        int at[PLACES + 2] = {0}, here = 0;
-        for (; here < n && here < PLACES && at[here] + count[here] <= SOME; here++) at[here + 1] = at[here] + count[here];
-        int rows = at[here], T = (rows + 31) / 32 * 32;
-        at[here + 1] = rows;
+    for (int at = 0; at < n; at += PLACES, z += SOME * D) {
+        int here = n - at < PLACES ? n - at : PLACES, rows = here * TOK, T = (rows + 31) / 32 * 32;
         enter(rows, z, r->z);
         SET();
         for (const Layer *l = m->l; l < m->l + m->layers; l++) {
@@ -388,7 +384,7 @@ void half_layers(const void *model, void *work, int n, const int *count, float *
             product(&l->q, T, r->a, r->q);
             product(&l->k, T, r->a, r->k);
             upright(&l->v, T, r->a, r->v);
-            for (int i = 0; i < D; i += HD) attend(here, at, r->q + i * STRIDE, r->k + i * STRIDE, r->v + i, r->o + i * STRIDE, r->s);
+            for (int i = 0; i < D; i += HD) attend(here, r->q + i * STRIDE, r->k + i * STRIDE, r->v + i, r->o + i * STRIDE, r->s);
             product(&l->proj, T, r->o, r->a);
             join(T, r->a, r->z);
             norm(&l->ln2, T, r->z, r->a);
@@ -400,9 +396,6 @@ void half_layers(const void *model, void *work, int n, const int *count, float *
         CLR();
         norm(&m->last, T, r->z, r->a);
         leave(rows, r->a, z);
-        z += (size_t)rows * D;
-        n -= here;
-        count += here;
     }
 }
 
