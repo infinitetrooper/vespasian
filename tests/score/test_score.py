@@ -115,10 +115,10 @@ def test_the_effect_of_a_switch_comes_back_from_a_crossed_trial(tmp_path):
     assert .92 <= hits / of <= .98 and "| Rating |" in report.switches_table({"rating": got})
 
 
-def test_the_switches_lead_with_the_guess_against_the_panel():
+def test_the_switches_lead_with_the_guess_on_the_fixed_games():
     row = {"a": (0.1, 0.05)}
-    lines = report.switches_table({"other": row, "itself_guess_known": row, "rating": row, "guess_known": row}).splitlines()[4:]
-    assert [x.split(":")[0].split(" |")[0].strip("| ") for x in lines] == ["Panel", "Rating", "Itself", "other"]
+    lines = report.switches_table({"other": row, "itself_guess_known": row, "rating": row, "fixed_guess_known": row}).splitlines()[4:]
+    assert [x.split(":")[0].split(" |")[0].strip("| ") for x in lines] == ["Fixed", "Rating", "Itself", "other"]
 
 
 # ------------------------------------------------------------------------------------------------ whole games
@@ -196,7 +196,7 @@ def test_a_trial_folder_from_end_to_end(tiny, tmp_path):
     assert set(got) == {"run-a/final", "run-b/final", "run-a/part25", "run-b/part25"}
     r = got["run-a/final"]
     assert r["games"] == 16 and r["rating"]["low"] < r["rating"]["value"] < r["rating"]["high"] and set(r["members"]) == {"M1", "M2"}
-    assert {"rating", "rating_open", "rating_closed", "between", "fixed_judge_M1", "fixed_judge_M2", "itself_guess_known", "guess_known", "guess_too_sure", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
+    assert {"rating", "rating_open", "rating_closed", "between", "fixed_judge_M1", "fixed_judge_M2", "itself_guess_known", "guess_known", "fixed_guess_known", "fixed_guess_known_M1", "guess_too_sure", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
     before = {p: p.stat().st_mtime_ns for p in (tmp_path / "out").rglob("*.npz") if p.name != "units.npz"}
     assert report.run(trial, panel, tmp_path / "out", **args) == got       # finished games are kept, not played again
     assert before == {p: p.stat().st_mtime_ns for p in before}

@@ -262,9 +262,11 @@ def run(trial, folder, out, *, pairs: int, part_pairs: int, between: int, bot_pa
             unit = np.arange(len(every)) // 2        # (both games of a team pair)
             found |= {f"fixed_{n}": v for n, v in _measures(every, unit).items()}
             whose = np.concatenate([[s.split("-", 1)[1].rsplit("-", 1)[0]] * len(x) for s, x in by_set.items()])
+            known = measure.known(every, unit)
             for name in sorted(set(whose)):
                 on = whose == name
-                for n, (num, den) in {"judge": (_judged(every, "sq"), _judged(every, "n")), "guess_turn": (_column(every, "turn_hit"), _column(every, "turn_n"))}.items():
+                for n, (num, den) in {"judge": (_judged(every, "sq"), _judged(every, "n")), "guess_turn": (_column(every, "turn_hit"), _column(every, "turn_n")),
+                                      "guess_known": (known, _column(every, "turn_n"))}.items():
                     found[f"fixed_{n}_{name}"] = measure.ratio(np.bincount(unit, num * on), np.bincount(unit, den * on))
         if ((k, "finished"), 0) in got:
             e = got[(k, "finished"), 0]
@@ -288,12 +290,13 @@ def run(trial, folder, out, *, pairs: int, part_pairs: int, between: int, bot_pa
     return json.loads((out / "scores.json").read_text())
 
 
-SHOWN = (("guess_known", "Panel: guess, loss above a perfect reader (the mark, lower is better)", 1, 3), ("rating", "Rating", 1, 0),
-         ("guess_too_sure", "Panel: guess, loss from being too sure", 1, 3),
+SHOWN = (("fixed_guess_known", "Fixed: guess, loss above a perfect reader (the mark, lower is better)", 1, 3), ("rating", "Rating", 1, 0),
+         ("fixed_guess_known_I2", "The mark on I2's games", 1, 3), ("fixed_guess_known_I10", "The mark on I10's games", 1, 3),
+         ("fixed_guess_too_sure", "Fixed: guess, loss from being too sure", 1, 3),
          ("guess_turn", "Panel: guess, turn %", 100, 1), ("guess_mon", "Panel: guess, each Pokémon %", 100, 1),
          ("itself_guess_known", "Itself: guess, loss above a perfect reader", 1, 3), ("itself_guess_turn", "Itself: guess, turn %", 100, 1),
          ("itself_guess_mon", "Itself: guess, each Pokémon %", 100, 1),
-         ("fixed_guess_known", "Fixed: guess, loss above a perfect reader", 1, 3), ("fixed_guess_turn", "Fixed: guess, turn %", 100, 1), ("fixed_guess_mon", "Fixed: guess, each Pokémon %", 100, 1),
+         ("fixed_guess_turn", "Fixed: guess, turn %", 100, 1), ("fixed_guess_mon", "Fixed: guess, each Pokémon %", 100, 1),
          ("fixed_judge", "Fixed: judge's miss", 1, 4), ("judge_error", "Judge error without luck", 1, 4), ("judge_less_reference", "Judge's miss less the reference's", 1, 4),
          ("said_less_won", "Said less won, points", 100, 1), ("right_when_sure", "Right when 95% sure, %", 100, 1), ("maxdamage", "Wins against max-damage %", 100, 0))
 

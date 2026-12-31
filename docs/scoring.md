@@ -57,8 +57,11 @@ stronger and guess 12.3% of turns right, not 8.1%. So each model's scores are fi
 half of the team pairs and measured on the other half. What is left is what it knows. What that took off stands in its own row, `too sure`; it
 decides nothing, but look-ahead at play can use the same number to correct the model.
 
-**The mark that counts for a trial** is that loss, after the softening, against the panel: players from outside the run. `switches` and the table lead with it. The
-same figure against itself stands beside it and decides nothing, because self-play flatters it.
+**The mark that counts for a trial** is that loss, after the softening, on the fixed games: turns of I2's and I10's games, players from outside
+the run, the same turns for every model. `switches` and the table lead with it, and show it for I2 and I10 apart. In a model's own games against
+the panel the figure is not comparable between models of different strength: a weak one meets turns in which the member is less decided, and
+those are easier (someone who knows nothing has 2.67 to 2.72 there at 22,000 games and 2.79 to 2.82 at 40,000). The figure against itself decides
+nothing either, because self-play flatters it. Models of V2's own family are the exception: for them the fixed games mostly show whose style they have.
 
 **Judge.** The squared miss of the win estimate (0 is perfect, 0.25 a coin flip):
 - `Judge's miss less the reference's`: I10 judges the very same positions of the model's own games. Below 0 is better than I10;
