@@ -73,7 +73,7 @@ def _markdown(doc: dict) -> str:
     out = ["# Plateau summary", ""]
     out += [f"**Why the run stopped:** {doc.get('reason', '(missing)')}", ""]
     facts = [("Days run", doc.get("days")), ("Games played", doc.get("games")),
-             ("Speed (decisions per second)", doc.get("speed")), ("Disk used (bytes)", doc.get("disk_bytes"))]
+             ("Speed (average games learned per second)", doc.get("speed")), ("Disk used (bytes)", doc.get("disk_bytes"))]
     facts = [(k, v) for k, v in facts if v is not None]
     if facts:
         out += [f"- {k}: {_fmt(v)}" for k, v in facts] + [""]

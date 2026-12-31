@@ -53,7 +53,7 @@ Three settings depend on how this Mac actually performs. For two of them the use
 |---|---|---|
 | Operating point | Run either on all cores or on the performance cores only: whichever kept the higher throughput over the last minutes of its 30-minute test run. Applied first, so the next setting is measured at the operating point that will be used. | **B8** |
 | Worker count and transport | The combination measured fastest, sustained, with the simulator, inference and training all running at once. "Fastest" is read as the highest rate at which new decisions are both made and learned from (the build's reading, listed for the user). PPO makes 2 passes over each batch. | **B5** |
-| Fact code path | Phase 0 measured the two existing paths: Showdown's own damage function gives about 1 decision per second; Smogon's standalone calculator gives 30–170 and was wrong on 2.6% of attacks. The learner needs about 780, so the floor is about 1,200. Neither fits, so the facts come from **our own damage calculator, written in Rust and ported from Showdown's own damage code**. Showdown's own function is the reference it is tested against; Smogon's is only a guide. | **B7 amended** |
+| Fact code path | Phase 0 measured the two existing paths: Showdown's own damage function takes 4 to 7 seconds of one core for a single decision; Smogon's standalone calculator takes 0.03 to 0.18 seconds and was wrong on 2.6% of attacks. Neither can keep the learner supplied with games, so the facts come from **our own damage calculator, written in Rust and ported from Showdown's own damage code**. Showdown's own function is the reference it is tested against; Smogon's is only a guide. | **B7 amended** |
 
 ## Model and framework settings [B6]
 
@@ -71,7 +71,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
 | Versions | Benchmark: Python 3.15.2, torch 2.15.0, mlx 0.32.5, macOS 27.2.1, M1 with a 7-core GPU, 16 GB. Project: Python 3.15.3 and torch 2.15.0 in the project `.venv` (decisions.md, "Phase 0 setup: package settings"). |
 
 **Why (benchmark figures; it ran on battery and the Mac heated up, so treat them as ±20%):**
-- **Training, not the simulator, sets the pace.** Each decision costs one forward pass in self-play plus one training pass per PPO pass, and training costs about 4–6× more per sample than inference. The benchmark's estimate of sustained self-play with 2 PPO passes (not measured end to end): ~2M model about 1,500 decisions/s (about 900 when hot); **~5M about 850 (about 500 hot)**; ~10M about 350 (about 200 hot). Phase 0 then measured the real end-to-end rate at 5M: about 825 decisions/s before the GPU heats up and **E₀ = 651.6** after (phase-0-decision-report.md, B5), with the learner the bottleneck, as expected.
+- **Training, not the simulator, sets the pace.** Each decision costs one forward pass in self-play plus one training pass per PPO pass, and training costs about 4–6× more per sample than inference. What the real system reached is under [Throughput](#throughput).
 - **5M over 10M:** about 2.4× the games per hour, plenty of memory headroom, and still inside the agreed size range. A 10M model is one of the next steps the plateau summary lists if 5M clearly plateaus.
 - **PyTorch over MLX:** the two are close; PyTorch wins on safety and flexibility rather than raw speed.
   - Training speed at 5M, batch 2048: PyTorch fp16 + compile about 1.9k samples/s against MLX's fastest about 2.0k (within 5–25% across sizes, inside the benchmark's noise).
@@ -106,7 +106,7 @@ Decided by the user on 2026-12-13, after a PyTorch-against-MLX benchmark on this
 
 **Where the facts come from [B7 amended].**
 - **Our own damage calculator, written in Rust.** It is a port of **Pokémon Showdown's own damage code** at the pinned commit **[A4]**: the core damage formula in the simulator's battle actions, plus every damage-affecting item, ability, move and field handler (weather, terrain, screens, status, ally effects), plus the speed and move-order code. Showdown's integer arithmetic is reproduced step for step. Smogon's calculator is only a guide for reading; it is never a source of answers.
-- **Why not Showdown's code directly.** Phase 0 measured it: Showdown's own damage function on a copied battle gives about 1 decision per second, and Smogon's calculator 30–170 with 2.6% of attacks wrong. The learner uses about 780 decisions per second, so facts must come at about 1,200 or more **[C18]**.
+- **Why not Showdown's code directly.** Phase 0 measured it: Showdown's own damage function on a copied battle takes 4 to 7 seconds of one core for a single decision, and Smogon's calculator 0.03 to 0.18 seconds with 2.6% of attacks wrong. The games must come at least 1.5× as fast as the learner uses them **[C18]**, and neither gets near that.
 - **Where it runs.** Inside each Node simulator worker (a napi-rs native addon or WebAssembly; the build picks and records which). A small state reader copies what the player can see from the battle object into the calculator. Showdown still runs the battle; the calculator only reads.
 - **Built for speed.** Modifiers are worked out once per matchup (attacker + move + one specific target). The 10–20 spread guesses × 16 damage rolls are computed as one batch. Moves that depend on stats (Foul Play, Body Press, Gyro Ball and the like) are worked out per guess.
 - **Caching only if needed, and only if identical.** It is built uncached first and measured against the floor. A cache is added only if the uncached speed misses the floor, and only if cached answers are identical to uncached ones over at least 2,000,000 decisions in real games. During training 1 in 1,000 decisions is then recomputed uncached, and any difference stops the run. If caching can't be made exact it is dropped and the build stops and asks. If the exact calculator still misses the floor, the build stops and asks; facts are never cut and checks never weakened.
@@ -178,7 +178,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - Data is used for 2 passes **[B5]**, then discarded.
 - **Opponents in training games [A10]:** 80% the current self, 20% past versions, weighted toward the ones it struggles against. The mix is fixed for V1 and MD V2 (a later model's settings may change it: `opponent_mix`): the real-setup learning proofs in Phase 5 are passed on this same mix. Against itself, both seats' experience is used; against a past version, only the learner's seat.
 - **Not-a-number guard [C22]:** a bad update is skipped and the last checkpoint reloaded; an alert after 3 in a day.
-- The learner, not the simulator, is expected to be the bottleneck on this Mac. That is an estimate from the framework benchmark; Phase 0 measures it. Whatever it finds, the simulator, facts and encoder together must produce at least 1.5× the decisions per second the learner uses **[C18]**.
+- The learner, not the simulator, is expected to be the bottleneck on this Mac. That is an estimate from the framework benchmark; Phase 0 measures it. Whatever it finds, the simulator, facts and encoder together must produce games at least 1.5× as fast as the learner uses them **[C18]**.
 
 ### 10. League and gate
 - **Every K updates** (about 2 hours) a snapshot is tested. K is fixed once, at the end of Phase 5, from the real system's measured speed when hot, then frozen **[A8, C20]**.
@@ -256,16 +256,31 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
 | 13 | Adaptive learning rate and rollback | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
 | 14 | Look-ahead at decision time is a setting, off by default *(amended 2026-12-24; before: none)* | Off: instant answers; DeepNash also played without search. On (1 to 3 turns): a small test model scored 72% against itself; V1 and V2 are to be measured ([look-ahead.md](look-ahead.md)). |
 
-## Throughput budget
+## Throughput
 
-Estimates from the framework benchmark (see "Model and framework settings" above). Phase 0's measured numbers, frozen for later phases (S₀ = 5,828 decisions/s for the simulator alone; E₀ = 651.6 and L₀ = 651.9 end to end after the slowdown; floor F = 978), are in [phase-0-decision-report.md](phase-0-decision-report.md).
+Speed is given as **average games learned per second**: the training games the learner was given, divided by the time the system ran. The games can be made at one speed and learned from at another, and this figure is what gets through both. It is counted from each run's own records, never converted from decisions.
 
-| Piece | Rough expectation on the M1 |
+| System on the M1 | Average games learned per second | Counted over |
+|---|---|---|
+| First full system (21 December 2026) | 8.4 | 18 minutes |
+| Fixed tensor shapes | 9.4 | 13 minutes |
+| MD V1 as it started, teams built ahead of time | 12.3 | 46 hours, 2.04 million games |
+| MD V1 with less work per decision (PR 3) | 16.4 | 11 hours, 0.68 million games |
+| MD V1 with fewer GPU waits in the move chooser (PR 11) | 18.2 | 16 hours, 1.04 million games |
+| **MD V1, the whole run** | **14.3** | 79 hours, 4.06 million games |
+| **MD V2, the whole run**, moves chosen on the processor | **19.6** | 78 hours, 5.51 million games |
+
+The first two are short tests with an untrained model, without their first two minutes. The MD V1 stages are whole self-test periods on one version of the code. From MD V1 on, the time of the self-tests is included and the time a run stood still is not. Games get shorter once a model has learned something, so part of the step from 9.4 to 12.3 is shorter games. MD V2 plays other teams and Pokémon than MD V1, so the two are not a like-for-like test of the code.
+
+The game side alone, with random moves and nothing learning (games played per second, 8 workers):
+
+| Game side | Games played per second |
 |---|---|
-| Simulator alone | ~3,000–5,000 decisions/sec across all cores |
-| Self-play with the ~5M model and 2 PPO passes | ~850 decisions/sec, about ~500 when the Mac is hot |
-| Facts | Phase 0 measured: Showdown's own damage function ~1 decision/sec; Smogon's calculator 30–170. Needed: about 1,200 (1.5 × the learner's ~780) **[C18]**. Our Rust calculator must reach that uncached, or with a cache proven identical **[B7 amended]** |
-| Bottleneck | Expected to be the learner (training costs 4–6× more per sample than inference); Phase 0 confirms or corrects this |
+| Showdown's simulator, no facts | 238 |
+| With the first Rust calculator | 18.8 |
+| With the whole job of a decision in one Rust call | 41.8 |
+
+The first estimates, and the pass marks set from them, are in [phase-0-decision-report.md](phase-0-decision-report.md), in decisions per second.
 
 ## Build phases
 

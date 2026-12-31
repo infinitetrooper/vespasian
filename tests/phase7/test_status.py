@@ -12,7 +12,7 @@ Interface:
         lr_next while the session that logged it is alive and nothing newer is saved, else league.json's trainer lr, which
         a rollback or a restart goes back to), "last_update", "change", "kl" (the last update's), "target_kl", "lr_min",
         "lr_max"}; None when neither file has a rate), "rollbacks",
-        "throughput" ({"decisions_per_s", "t"} from the newest metrics/decisions_per_s.jsonl line, or None),
+        "throughput" ({"games_per_s", "games"}: the training games in league.json over its run_time_s, or None),
         "weekly_report" (the newest reports/report-week-NNN.md name, or None), "alerts" (alerts.read_alerts,
         newest first), "caching" ("off" from run-config.json; audit.status_line's wording is the after step's),
         "heartbeat" (heartbeat.json or None, with "age_s"), "stopped" (the league's stop reason or None)}
@@ -48,10 +48,6 @@ def run_dir(tmp_path_factory):
     (rd / "run-config.json").write_text(json.dumps({"caching": "off", "run_seed": 1, "ppo": {
         "lr": 3e-4, "lr_schedule": "adaptive", "target_kl": 0.015, "lr_min": 1e-5, "lr_max": 1e-3}}))
     (rd / "metrics").mkdir()
-    with open(rd / "metrics" / "decisions_per_s.jsonl", "w") as fh:
-        for i, v in enumerate((790.0, 801.5, 812.25)):
-            fh.write(json.dumps({"series": "decisions_per_s", "step": 60 * i, "session": "s", "t": 60.0 * i,
-                                 "value": v}) + "\n")
     with open(rd / "metrics" / "losses.jsonl", "w") as fh:
         for i, (a, b, ch, kl) in enumerate(((4.5e-5, 3e-5, "down", 0.05), (3e-5, 2e-5, "down", 0.0412)), start=19):
             fh.write(json.dumps({"series": "losses", "step": i, "session": "s", "t": 60.0 * i, "value": {
@@ -79,7 +75,8 @@ def test_every_item_is_reported(run_dir):
                                   "lr_max": 1e-3}
     assert d["rollbacks"] == league["state"]["rollbacks"] == 2
     assert d["last_gate"]["check"] == league["checks"][-1]["check"] == 9
-    assert d["throughput"]["decisions_per_s"] == 812.25
+    games = league["trainer"]["games"]
+    assert games > 0 and d["throughput"] == {"games_per_s": games / league["run_time_s"], "games": games}
     assert d["weekly_report"] == "report-week-002.md"
     assert d["caching"] == "off"
     assert d["heartbeat"]["age_s"] == 60.0
@@ -99,7 +96,7 @@ def test_render_fits_one_screen_and_shows_every_alert_kind(run_dir):
     for k in alerts.KINDS:
         assert k in text, k
     assert "caching off" in text.lower() or "caching: off" in text.lower()
-    for word in ("best iteration: i2", "rating", "gate", "plateau", "learning rate", "last update 20: kl 0.0412", "target 0.015", "floor 1e-05", "rollback", "throughput", "report", "alert"):
+    for word in ("best iteration: i2", "rating", "gate", "plateau", "learning rate", "last update 20: kl 0.0412", "target 0.015", "floor 1e-05", "rollback", "games learned a second", "report", "alert"):
         assert word in text.lower(), word
 
 

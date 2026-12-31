@@ -23,7 +23,7 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 
 ## The build record
 
-These were written while the project was built, mostly by AI agents working with its author. They are kept as they were, so some parts describe plans that later changed.
+These were written while the project was built, mostly by AI agents working with its author. They are kept as they were, so some parts describe plans that later changed, and speeds are in the unit they were measured in, mostly decisions per second. Everywhere else speed means [average games learned per second](architecture.md#throughput).
 
 | Read this | For |
 | --- | --- |

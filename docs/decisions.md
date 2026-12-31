@@ -1361,3 +1361,9 @@ measurements are in [think-ahead-plan.md](think-ahead-plan.md), the checks in [v
 | Every advised row of an update weighs the same | 2026-12-24 | | A minibatch with few targets would shout. |
 | Closed seats that see hidden things as "unknown" (V1's inputs) are not looked ahead | 2026-12-24 | `unsupported:closed`; `compare` refuses the setting. | They make no guesses, so there is nothing to build a battle from. |
 | Stats mixed by Power Split, Guard Split or Speed Swap are not looked ahead | 2026-12-24 | In both kinds of sheets, whoever mixed them, until the Pokémon have left. | Nobody is told the numbers. |
+
+## How speed is given
+
+| Decision | Date | Choice | Notes |
+|---|---|---|---|
+| Speed is average games learned per second | 2026-12-31 | **Decided by the user (2026-12-31)**: "we should always mention average games per second learned". It is counted from a run's own games and time, over hours where there are hours, and never converted from decisions per second. The status screen and the plateau summary show it as the average over the run. | The games and the learner each have their own speed and either can hold the other up, so one figure has to cover both. MD V1 14.3, MD V2 19.6 (docs/architecture.md, Throughput). Earlier rows and reports keep the unit they were measured in, and the pass marks and the slow-down alert still count decisions. |

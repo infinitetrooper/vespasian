@@ -5,7 +5,7 @@
     render(d) -> str                       at most 40 lines of at most 100 characters
     python -m vespasian.ops.status RUN_DIR [--json]
 
-Reads only files: league.json (Phase 6), metrics/decisions_per_s.jsonl, metrics/losses.jsonl (the learning
+Reads only files: league.json (Phase 6; its games and running time give the speed), metrics/losses.jsonl (the learning
 rate and KL of the last update), reports/report-week-*.md, alerts/,
 run-config.json and heartbeat.json (and whether its pid is alive). Never starts or stops anything.
 """
@@ -117,8 +117,8 @@ def status(run_dir, now=time.time) -> dict:
         c = checks[-1]
         last = {"check": c.get("check"), "rate": (c.get("vs_best") or {}).get("rate"),
                 "promoted": c.get("promoted"), "attempt": c.get("attempt")}
-    tp = _last_line(rd / "metrics" / "decisions_per_s.jsonl")
-    throughput = {"decisions_per_s": tp.get("value"), "t": tp.get("t")} if tp else None
+    games, ran = (league.get("trainer") or {}).get("games"), league.get("run_time_s")
+    throughput = {"games_per_s": games / ran, "games": games} if games and ran else None     # learned, self-tests' time included
     reports = sorted((rd / "reports").glob("report-week-*.md")) if (rd / "reports").is_dir() else []
     cfg = _json(rd / "run-config.json")
     hb = _json(rd / "heartbeat.json")
@@ -195,7 +195,7 @@ def render(d: dict) -> str:
                          + f", rate {lr['change']}")
     else:
         lines.append("Learning rate: none yet")
-    lines.append(f"Throughput: {_fmt(tp['decisions_per_s'], '.1f') + ' decisions/s' if tp else 'none yet'}")
+    lines.append(f"Throughput: {_fmt(tp['games_per_s'], '.1f') + ' games learned a second, on average over the run' if tp else 'none yet'}")
     lines.append(f"Weekly report: {_fmt(d.get('weekly_report'))}")
     if d.get("caching") == "off":
         from vespasian.ops import audit

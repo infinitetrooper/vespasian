@@ -28,7 +28,7 @@ def _info():
         "yardsticks": [{"version": v, "random": 0.5 + 0.1 * v, "maxdamage": 0.3 + 0.1 * v} for v in range(5)],
         "gate_results": [{"check": c, "promoted": c in (3, 6, 9, 12), "best_rate": 0.5,
                           "failed_rule": None if c in (3, 6, 9, 12) else "best"} for c in range(1, 26)],
-        "days": 3.5, "games": 1_234_567, "speed": 640.0, "disk_bytes": 3_000_000_000,
+        "days": 3.5, "games": 1_234_567, "speed": 19.6, "disk_bytes": 3_000_000_000,
         "round_robin": {"versions": [0, 1, 2, 3, 4], "table": []},
         "commands": {"resume": "python -m vespasian.league resume", "continue": "python -m vespasian.league continue"},
         "next_steps": ["resume with smaller steps", "a 10M model", "a closed-sheet run"],

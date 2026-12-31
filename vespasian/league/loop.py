@@ -1017,9 +1017,7 @@ class League:
                               "failed_rule": h["failed_rule"]} for h in hist],
             "days": round(self.run_time_s / 86_400, 3), "games": self.games_played(),
             "disk_bytes": disk_bytes(self.run_dir),
-            "speed": {"updates": (self.trainer_state or {}).get("updates"),
-                      "updates_per_hour": ((self.trainer_state or {}).get("updates") or 0)
-                      / max(self.run_time_s / 3600, 1e-9)},
+            "speed": float((self.trainer_state or {}).get("games") or 0) / max(self.run_time_s, 1e-9),
             "round_robin": rr,
             "commands": {
                 "status": f"python -m vespasian.league.loop status {self.run_dir}",
