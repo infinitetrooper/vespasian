@@ -396,7 +396,7 @@ test('a team file may hold Showdown\'s export text or a packed team; both read t
 	assert.ok(checkTeam(readTeamFile(path.join(dir, 'junk.txt')), BO1).length);
 });
 
-test('a brain or a pipeline that fails: the open game is finished, then no more rated games, and it is an error', async t => {
+test('a brain or a pipeline that fails: the bot plays on, and three such games in a row end it as an error', async t => {
 	const broken = {
 		brain: {brain: async () => ({t: 'error'}), pipelineFactory: () => ({...fakePipeline(), decide: () => ({kind: 'turn',
 			legal: [{choice: 'move 1 1'}, {choice: 'move 2 1'}], n: 2, block: null, facts: null, obs4: {}, opts4: []})})},
@@ -404,25 +404,36 @@ test('a brain or a pipeline that fails: the open game is finished, then no more 
 		'no legal choice': {pipelineFactory: () => ({...fakePipeline(), decide: () => ({kind: 'turn', legal: [], n: 0})})},
 	};
 	for (const [what, extra] of Object.entries(broken)) {
-		const {c, srv, sent, ends, lines, searches, room} = setup(t, {maxGames: 5}, extra);
+		const {c, srv, sent, ends, lines, searches, room} = setup(t, {maxGames: 9}, extra);
 		srv.login();
 		await wait();
-		srv.update([BO1], []);
-		srv.start(room(1));
-		const game = c.games.get(room(1));
-		Object.assign(game, {request: {rqid: 3, active: [{}], side: {id: 'p1', pokemon: []}}, positionSeen: true});
-		c._maybeDecide(game);
-		await wait();
-		assert.ok(sent.some(x => x.startsWith(`${room(1)}|/choose default`)), what);
-		assert.deepEqual(ends, [], `${what}: the open game was left`);
-		srv.win(room(1), 'foe');
-		srv.rating(room(1), 1000, 980);
-		await wait(60);
-		assert.equal(searches().length, 1, what);
-		assert.equal(lines().length, 1);
+		const failing = {brain: c.brain, pipelineFactory: c.pipelineFactory};
+		const good = {brain: async () => ({i: 0}), pipelineFactory: () => fakePipeline()};
+		const plays = [failing, failing, good, failing, failing, failing];      // a good game starts the count again
+		for (const [i, how] of plays.entries()) {
+			const r = room(i + 1);
+			assert.deepEqual(ends, [], `${what}: ended before game ${i + 1}`);
+			assert.equal(searches().length, i + 1, what);
+			Object.assign(c, how);
+			srv.update([BO1], []);
+			srv.start(r);
+			const game = c.games.get(r);
+			for (const rqid of [3, 5]) {      // twice in one game counts once
+				Object.assign(game, {request: {rqid, active: [{}], side: {id: 'p1', pokemon: []}}, positionSeen: true});
+				c._maybeDecide(game);
+				await wait();
+			}
+			assert.equal(sent.some(x => x.startsWith(`${r}|/choose default`)), how === failing, what);
+			assert.deepEqual(ends, [], `${what}: the open game was left`);
+			srv.win(r, 'foe');
+			srv.rating(r, 1000, 980);
+			await wait(60);
+		}
+		assert.equal(searches().length, plays.length, what);
+		assert.equal(lines().length, plays.length);
 		assert.equal(ends.length, 1);
 		assert.equal(ends[0].code, 1);
-		assert.match(ends[0].error, /could not choose a move/);
+		assert.match(ends[0].error, /could not choose a move.*3 games in a row/);
 	}
 });
 

@@ -61,6 +61,8 @@ const KEEP_GAMES = 20;                   // finished games kept for their late l
 const LOGIN_TIMEOUT_MS = 30000;
 const MAX_REDO = 8;
 const REDO_DELAY_MS = 300;
+const FAILED_IN_A_ROW = 3;               // so many games in a row with a failed move choice, and the bot plays no more on Showdown
+const SHEETS_WAIT_LEFT_S = 30;           // with this little of its own time left, the bot waits no longer for the opponent's answer
 
 const toID = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 // a legal option: BotPlayer gives the choice strings themselves; the test stand-ins give {choice}
@@ -167,6 +169,9 @@ class Game {
 		this.sheetsReason = null;
 		this.sheetTimer = null;
 		this.answeredSheets = false;
+		this.failedChoice = false;    // the bot could not choose a move by itself in it
+		this.begun = false;           // team preview is over
+		this.timeShort = false;       // the server warned that the bot's own time runs out
 		this.warned = false;
 		this.ended = null;            // 'win' | 'tie' | 'forfeit' | 'left'
 		this.winner = null;
@@ -220,6 +225,7 @@ class BotClient {
 		this.loggedIn = false;
 		this.inflight = 0;
 		this.waiters = [];
+		this.failedGames = 0;         // the last games in a row with a failed move choice
 		this.confirmed = new Set();   // the "ready" buttons already answered
 		this.loginError = null;
 		this.stats = {games: 0, errors: 0, invalid: 0, refusedUnavailable: 0, timeouts: 0, chatLines: 0,
@@ -322,10 +328,24 @@ class BotClient {
 	_error(where, err) {
 		this.stats.errors++;
 		if (this.log) this.log(`error in ${where}: ${err && err.stack || err}`);
-		if (this.ladder && where !== 'warning') {      // a warning is only a chat line
-			this.ladder.trouble(where === 'decide' ? 'the bot could not choose a move by itself (see the log)'
-				: `an error in the bot (${where}): ${err && err.message || err}`);
+		if (this.ladder && where !== 'warning' && where !== 'decide') {      // a warning is only a chat line; decide: _failedChoice
+			this.ladder.trouble(`an error in the bot (${where}): ${err && err.message || err}`);
 		}
+	}
+
+	/**
+	 * The bot could not choose a move by itself: the game goes on with Showdown's default choice. One such game may be one
+	 * rare position; FAILED_IN_A_ROW in a row (on vgc.bot: the first) mean a broken bot, which finishes the game and stops.
+	 */
+	_failedChoice(game, why) {
+		if (game.failedChoice) return;
+		game.failedChoice = true;
+		this.failedGames++;
+		if (!this.ladder) return;
+		const most = this.vgc ? 1 : FAILED_IN_A_ROW;
+		const said = `the bot could not choose a move by itself${why}`;
+		if (this.failedGames >= most) this.ladder.trouble(most > 1 ? `${said}, in ${most} games in a row` : said);
+		else if (this.log) this.log(`${said} in ${game.room}: it plays on, and stops after ${most} such games in a row (now ${this.failedGames})`);
 	}
 
 	// ---- messages ---------------------------------------------------------------------------------------------
@@ -502,6 +522,8 @@ class BotClient {
 		if (feedLines.length && game.pipeline) game.pipeline.feed(feedLines);
 		else if (!game.finished) game.held.push(...feedLines);
 		if (requestLine) this._request(game, requestLine.slice('|request|'.length));
+		// (only now: after a new login all lines so far come at once, and a later one may show the sheets)
+		if (game.timeShort && game.sheets === 'waiting') this._sheetsResolved(game, 'closed', 'no_answer');
 		if (game.opponentLeft && !game.ended) this._left(game);
 		if (game.ended && !game.finished) this._finish(game);
 		else this._maybeDecide(game);
@@ -615,6 +637,11 @@ class BotClient {
 		if (said && said[2] === 'forfeited') game.forfeitBy = said[1];
 		if (said && said[2] !== 'forfeited' && toID(said[1]) === toID(this.name)) { game.timeouts++; this.stats.timeouts++; }
 		switch (type) {
+		case 'inactive': {
+			const left = line.match(/^\|inactive\|(.+?)(?: reconnected and)? has (\d+) seconds left\.$/);
+			if (left && toID(left[1]) === toID(this.name) && +left[2] <= SHEETS_WAIT_LEFT_S) game.timeShort = true;
+			break;
+		}
 		case 'player': {
 			const side = parts[2];
 			const nm = parts[3] || '';
@@ -642,6 +669,8 @@ class BotClient {
 			if (parts[2] === game.oppSide) game.oppSpecies.push(parts[3].split(',')[0]);
 			break;
 		case 'start':
+			game.begun = true;
+			if (game.request && game.request.teamPreview) game.request = null;      // Showdown chose the team: its time was up
 			if (game.sheets === 'waiting') this._sheetsResolved(game, 'closed', 'no_answer');      // too late for an answer now
 			break;
 		case 'turn':
@@ -730,6 +759,7 @@ class BotClient {
 		this.inflight++;
 		this._decideAsync(game, request, redo).catch(e => {
 			this._error('decide', e);
+			this._failedChoice(game, ' (see the log)');
 			this._fallback(game, request);
 		}).finally(() => {
 			game.deciding = false;
@@ -756,7 +786,7 @@ class BotClient {
 		let reply = null, look = null;
 		if (!out.n) {
 			this.stats.defaults++;
-			if (this.ladder) this.ladder.trouble('the bot could not choose a move by itself: it found no legal choice');
+			this._failedChoice(game, ': it found no legal choice');
 			choice = 'default';
 		} else if (out.n === 1) {
 			choice = choiceText(out.legal[0]);
@@ -772,6 +802,7 @@ class BotClient {
 			if (!reply || reply.t === 'error' || !Number.isInteger(reply.i) || reply.i < 0 || reply.i >= out.n) {
 				throw new Error(`the brain did not answer decision ${game.q} of ${game.room}: ${JSON.stringify(reply).slice(0, 300)}`);
 			}
+			if (request.teamPreview && game.begun) { game.q++; return; }      // too late: Showdown chose the team meanwhile
 			choice = choiceText(out.legal[reply.i]);
 			if (this.chat && reply && reply.chat) {
 				this.sendRoom(game.room, reply.chat);
@@ -859,6 +890,7 @@ class BotClient {
 	_finish(game) {
 		if (game.finished) return;
 		game.finished = true;
+		if (!game.failedChoice && game.stats.decisions) this.failedGames = 0;
 		if (this.look) this.look.end(game.id);
 		clearTimeout(game.redoTimer);
 		clearTimeout(game.sheetTimer);
