@@ -146,6 +146,25 @@ def test_mps_norm(monkeypatch, dtype, half):
 
 @mps
 @KINDS
+@pytest.mark.parametrize("half", [False, True])
+@pytest.mark.parametrize("rows", [1, 45, 1000])
+def test_mps_norm_and_what_goes_round_it(monkeypatch, dtype, half, rows):
+    def f(x, w, b):
+        y, x = metal.norm_and(x, w, b, half)
+        return torch.cat([y.float(), 3 * x.float()])
+
+    assert metal._lib().norm_bw_float_half_true.thread_execution_width == metal.LANES
+    near = NEAR[torch.float16 if half else dtype]
+    assert _against_pytorch(monkeypatch, f, (torch.randn(rows, 224) * 3 + 1).to(dtype), torch.randn(224), torch.randn(224)) < near
+
+
+@mps
+def test_mps_norm_that_nothing_reads(monkeypatch):
+    assert _against_pytorch(monkeypatch, lambda x, w, b: metal.norm_and(x, w, b)[1] * 2 + 0 * (w.sum() + b.sum()), torch.randn(50, 224), torch.randn(224), torch.randn(224)) == 0
+
+
+@mps
+@KINDS
 def test_mps_attention(monkeypatch, dtype):
     x = torch.randn(30, metal.TOKENS, 3 * 7 * metal.HEAD).to(dtype)
     assert _against_pytorch(monkeypatch, lambda x: metal.attention(x, 7), x) < NEAR[dtype]
