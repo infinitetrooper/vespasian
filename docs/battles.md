@@ -55,7 +55,8 @@ Three jobs run side by side:
 When both halves are done they swap. A game keeps its own decisions, answers, and win estimates, so Python copies nothing per decision: at a
 game's end Rust writes its record (`battles/core/src/record.rs`), and Python only puts it into the ring. Seconds per 1,000 games on one
 cloud core, for what that thread does besides the model: 0.12, where the same work in Python took about 2.5 (games of 25 decisions, a
-stand-in for the model). The learner reads the records in 0.25 instead of 0.56.
+stand-in for the model). The learner reads the records in 0.25 instead of 0.56. It makes its batches from
+them in Rust too (`battles/core/src/batch.rs`), beside the thread that feeds the GPU.
 
 **Ending decided games early.** `"end_decided": 0.95` beside it, absent by default, ends a training game at the start of a turn when one side gives
 itself at least 95% and the other gives itself at most 5%. The turn is not played. Each side's record ends with its own estimate as the result, so the

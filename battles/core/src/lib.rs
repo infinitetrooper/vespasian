@@ -4,6 +4,7 @@
 //!   shuffle   the per-game order of teams and moves (engine/src/shuffle.js, draw for draw)
 //!   game      one battle with its two players, by the rules of engine/src/game.js and worker.js
 //!   record    a finished game as the learner reads it
+//!   batch     many of those as the tensors of the learner's batch
 //!   draw      a choice from the model's scores
 //!   look      look-ahead's simulated turns, from a position a player imagines
 //!   pool      many of them, on several threads
@@ -11,6 +12,7 @@
 //! A player is told only its own request and the battle as a `Renderer` for its side shows it: nothing here reads the battle's
 //! state. docs/battles.md says how it is checked.
 
+pub mod batch;
 pub mod draw;
 pub mod game;
 pub mod look;
