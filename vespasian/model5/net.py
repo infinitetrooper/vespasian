@@ -1417,7 +1417,7 @@ def _arch(arch: Optional[dict]) -> dict:
 def arch_param_count(arch: Optional[dict] = None) -> int:
     a = _arch(arch)
     with torch.device("meta"):
-        m = FullNet(**a)
+        m = FullNet(width=a["width"], layers=a["layers"])
     return m.param_count()
 
 
@@ -1438,7 +1438,7 @@ def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = Fals
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(**a)
+        return FullNet(width=a["width"], layers=a["layers"])
     finally:
         torch.random.set_rng_state(state)
 

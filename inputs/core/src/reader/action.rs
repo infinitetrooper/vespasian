@@ -6,6 +6,7 @@ use crate::ids::{group, Move, Sym};
 use crate::text::{after_move, effect, ident, number, Parts};
 
 /// A target of the move being read, from its first mention.
+#[derive(Clone)]
 pub(super) struct Target {
     side: usize,
     k: usize,
@@ -25,6 +26,7 @@ pub(super) struct Target {
 }
 
 /// The move action being read.
+#[derive(Clone)]
 pub(super) struct Act {
     pub(super) slot: Place,
     pub(super) k: usize,

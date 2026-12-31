@@ -5,7 +5,7 @@ use crate::text::{ident, number, Parts};
 
 type Slot = (usize, usize);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct DirectHits {
     hits: [[bool; 2]; 2],
     /// the slot whose move is being read

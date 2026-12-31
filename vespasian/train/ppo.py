@@ -37,7 +37,7 @@ There is no discount anywhere: it is fixed at 1 [C2], so the value output stays 
 
 The model is called as model(batch) and returns (logits [B, N] with -inf where illegal, value [B] in 0-1,
 pred_logits [B, P] with -inf where not an opponent option, or None). Per minibatch the loss is
-    POLICY_WEIGHT x clipped surrogate - entropy_coef x entropy + VALUE_WEIGHT x MSE(value, return)
+    POLICY_WEIGHT x clipped surrogate - entropy_coef x entropy + value_weight x MSE(value, return)
     + PRED_WEIGHT x cross-entropy(pred_logits, opp_label) over the rows that have a label.
 Advantages are normalised once over the whole batch (mean 0, standard deviation 1). The value loss is not
 clipped (as Phase 0's measured learner step). Adam on full-precision weights; with amp=True the forward
@@ -150,7 +150,9 @@ class PPOConfig:
     passes: int = PPO_PASSES
     keep: float = 1.0                # the share of a batch's decisions that is learned from (pick_rows)
     side_share: float = 0.0          # the share of the others that still train the guess and the win estimate (ppo5.SideRows)
+    value_lambda: float | None = None    # the smoothing of the returns that the win estimate is trained towards; None: gae_lambda
     minibatch: int | None = None     # decisions the GPU takes at once: MINIBATCH, or twice as many
+    value_weight: float = VALUE_WEIGHT   # what the miss of the win chance is multiplied by
 
     def __post_init__(self):
         if isinstance(self.passes, bool) or not isinstance(self.passes, int) or not 1 <= self.passes <= PPO_PASSES:
@@ -161,6 +163,9 @@ class PPOConfig:
             raise ValueError(f"side_share must be between 0 and 1, got {self.side_share!r}")
         if self.side_share and self.passes != 1:
             raise ValueError("side_share goes with one pass only")
+        w = self.value_weight
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or not (math.isfinite(w) and w > 0):
+            raise ValueError(f"value_weight must be a positive number, got {w!r}")
         if isinstance(self.accumulate, bool) or not isinstance(self.accumulate, int) or self.accumulate < 1:
             raise ValueError(f"accumulate must be a whole number of minibatches, 1 or more, got {self.accumulate!r}")
         if not (isinstance(self.lr, (int, float)) and math.isfinite(self.lr) and self.lr > 0):
@@ -178,6 +183,9 @@ class PPOConfig:
                              f"got {self.batch_size}: the rows of a short last step would count for more")
         if not (isinstance(self.gae_lambda, (int, float)) and 0.0 <= self.gae_lambda <= 1.0):
             raise ValueError(f"gae_lambda must be in [0, 1], got {self.gae_lambda!r}")
+        v = self.value_lambda
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.0 <= v <= 1.0):
+            raise ValueError(f"value_lambda must be in [0, 1], got {v!r}")
         if self.lr_schedule not in LR_SCHEDULES:
             raise ValueError(f"lr_schedule must be one of {LR_SCHEDULES}, got {self.lr_schedule!r}")
         extra = {"target_kl": self.target_kl, "lr_min": self.lr_min, "lr_max": self.lr_max}
@@ -316,9 +324,9 @@ def _advice_parts(logits, actions, old_logp, idx, p, rows):
     return kl.sum() / rows, stats
 
 
-def _total(parts, entropy_coef):
+def _total(parts, entropy_coef, value_weight=VALUE_WEIGHT):
     pg, ent, vl, pr = parts[0], parts[1], parts[2], parts[3]
-    rest = POLICY_WEIGHT * pg - entropy_coef * ent + VALUE_WEIGHT * vl
+    rest = POLICY_WEIGHT * pg - entropy_coef * ent + value_weight * vl
     return rest + PRED_WEIGHT * pr, rest
 
 
@@ -351,7 +359,7 @@ class _Advised:
         tr = self.trainer
         with torch.autocast(device_type=tr.device.type, enabled=False):      # full precision, as _measure_share
             out = tr.model(mb)
-            rest, _ = _total(ppo_losses(out, *t), tr.cfg.entropy_coef)
+            rest, _ = _total(ppo_losses(out, *t), tr.cfg.entropy_coef, tr.cfg.value_weight)
             extra, _ = _advice_parts(out.logits, t[0], t[1], *la)
         return float(prediction_share(tr.model.shared_parameters(), tr.advice_weight * extra, rest))
 
@@ -428,7 +436,7 @@ class PPOTrainer:
     def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None):
         out = self.model(batch)
         parts = ppo_losses(out, actions, old_logp, adv, ret, label)
-        total, _ = _total(parts, entropy_coef)
+        total, _ = _total(parts, entropy_coef, self.cfg.value_weight)
         if la is not None:
             extra, stats = _advice_parts(out.logits, actions, old_logp, *la)
             total = total + self.advice_weight * extra
@@ -448,7 +456,7 @@ class PPOTrainer:
         with torch.autocast(device_type=self.device.type, enabled=False):
             out = self.model(batch.index(idx))
             parts = ppo_losses(out, *(x[idx] for x in t))
-        _, rest = _total(parts, self.cfg.entropy_coef)
+        _, rest = _total(parts, self.cfg.entropy_coef, self.cfg.value_weight)
         share = prediction_share(self.model.shared_parameters(), PRED_WEIGHT * parts[3], rest)
         return float(share)
 

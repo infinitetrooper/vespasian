@@ -35,7 +35,7 @@ impl Numbers {
 }
 
 /// A decision of a game that is learned from.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Kept {
     pub side: usize,
     pub round: u32,
@@ -149,15 +149,16 @@ fn gae(values: &[f64], reward: f64, lam: f64) -> Vec<(f64, f64)> {
     out
 }
 
-/// Appends the record of `side`, whose game ended with `reward` (1, 0.5 or 0), and says how many steps it has; nothing for none.
-/// `played`: every choice of the game that counted, in order.
-pub fn write(kept: &[Kept], played: &[Played], side: usize, reward: f64, lam: f64, out: &mut Vec<u8>) -> Result<usize, String> {
+/// Appends the record of `side`, whose game ended with `reward` (1, 0.5 or 0, or its win estimate when the game was ended as decided), and says how many steps it has; nothing for none.
+/// `played`: every choice of the game that counted, in order. `lams`: the smoothing of the advantages, and of the returns.
+pub fn write(kept: &[Kept], played: &[Played], side: usize, reward: f64, lams: [f64; 2], out: &mut Vec<u8>) -> Result<usize, String> {
     let mine: Vec<&Played> = played.iter().filter(|p| kept[p.kept].side == side).collect();
     if mine.is_empty() {
         return Ok(0);
     }
     let numbers = mine.iter().map(|p| kept[p.kept].numbers.ok_or("a choice without its numbers")).collect::<Result<Vec<_>, _>>()?;
-    let targets = gae(&numbers.iter().map(|x| x.value).collect::<Vec<_>>(), reward, lam);
+    let values: Vec<f64> = numbers.iter().map(|x| x.value).collect();
+    let targets = gae(&values, reward, lams[0]).into_iter().zip(gae(&values, reward, lams[1])).map(|((advantage, _), (_, back))| (advantage, back));
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(mine.len() as u32).to_le_bytes());
     let heads = out.len();

@@ -29,7 +29,7 @@ def _steps(monkeypatch, n, b, seed=RSEED, bad=None, **kw):
     return got, tr.update(ro)
 
 
-def _whole(monkeypatch, b):
+def _whole(monkeypatch, b, value_weight=1.0):
     """The gradient of the mean losses over all of b at once."""
     n = len(b)
     monkeypatch.setattr(ppo5, "MINIBATCH", n)
@@ -37,7 +37,7 @@ def _whole(monkeypatch, b):
     ro = _rollout(b, RSEED)
     adv = (ro.advantages - ro.advantages.mean()) / (ro.advantages.std(unbiased=False) + ppo.ADV_EPS)
     out = tr.model(b)
-    ppo5._lean_total(ppo5.lean_losses(out, ro.actions, ro.old_logp, adv, ro.returns, ro.opp_label), 0.01).backward()
+    ppo5._lean_total(ppo5.lean_losses(out, ro.actions, ro.old_logp, adv, ro.returns, ro.opp_label), 0.01, value_weight).backward()
     return {k: p.grad for k, p in tr.model.named_parameters() if p.grad is not None}
 
 
@@ -46,13 +46,13 @@ def _off(a, b, side):
     return float((x - y).norm() / y.norm())
 
 
-@pytest.mark.parametrize("fast", [False, True])
-def test_with_all_of_them_the_side_heads_step_is_the_whole_batchs(tbatch, monkeypatch, fast):  # noqa: F811
+@pytest.mark.parametrize("fast, more", [(False, {}), (True, {}), (True, {"value_weight": 3.0})])
+def test_with_all_of_them_the_side_heads_step_is_the_whole_batchs(tbatch, monkeypatch, fast, more):  # noqa: F811
     monkeypatch.setattr(net, "FAST_GPU", fast)
     b = _repeat(tbatch, 96, 4)
-    want = _whole(monkeypatch, b)
-    (plain,), _ = _steps(monkeypatch, 96, b, keep=0.5)
-    (got,), st = _steps(monkeypatch, 96, b, keep=0.5, side_share=1.0)
+    want = _whole(monkeypatch, b, **more)
+    (plain,), _ = _steps(monkeypatch, 96, b, keep=0.5, **more)
+    (got,), st = _steps(monkeypatch, 96, b, keep=0.5, side_share=1.0, **more)
     assert not st["skipped"] and set(got) == set(plain)
     print("side heads off from the whole batch's: with", _off(got, want, True), "without", _off(plain, want, True))
     assert _off(got, want, True) < 1e-4 and _off(plain, want, True) > 0.02

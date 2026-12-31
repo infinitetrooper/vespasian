@@ -167,9 +167,9 @@ def side_weights(weight, label, other, ratio: float) -> tuple:
             (torch.full_like(more, ratio / rows), more * ratio / labels))
 
 
-def side_loss(out, ret, label, each: tuple):
+def side_loss(out, ret, label, each: tuple, value_weight=VALUE_WEIGHT):
     """The win estimate's and the guess's losses, each row by its own weight (side_weights), added up."""
-    loss = VALUE_WEIGHT * (each[0] * (out.value.float() - ret).pow(2)).sum()
+    loss = value_weight * (each[0] * (out.value.float() - ret).pow(2)).sum()
     if out.pred_logits is None or out.pred_logits.shape[-1] == 0:
         return loss
     pl, has = out.pred_logits.float(), label >= 0
@@ -177,10 +177,10 @@ def side_loss(out, ret, label, each: tuple):
     return loss + PRED_WEIGHT * (each[1] * ce).sum()
 
 
-def _lean_total(parts, entropy_coef):
+def _lean_total(parts, entropy_coef, value_weight=VALUE_WEIGHT):
     """ppo._total without the products with a weight of 1."""
-    if (POLICY_WEIGHT, VALUE_WEIGHT) != (1.0, 1.0):
-        return ppo._total(parts, entropy_coef)[0]
+    if (POLICY_WEIGHT, value_weight) != (1.0, 1.0):
+        return ppo._total(parts, entropy_coef, value_weight)[0]
     return parts[0] - entropy_coef * parts[1] + parts[2] + PRED_WEIGHT * parts[3]
 
 
@@ -272,7 +272,7 @@ class FastPPOTrainer(PPOTrainer):
             return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
         out = self.model(batch)
         parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
-        total = _lean_total(parts, entropy_coef)
+        total = _lean_total(parts, entropy_coef, self.cfg.value_weight)
         if la is not None:
             extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
             total, parts = total + self.advice_weight * extra, (*parts, stats)
@@ -282,7 +282,8 @@ class FastPPOTrainer(PPOTrainer):
         """_loss_eager for a minibatch of kept rows, with what their side heads' step still misses."""
         out, again = self.model.with_sides(mb)
         parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
-        return _lean_total(parts, entropy_coef) + side_loss(again, ret, label, each), parts
+        v = self.cfg.value_weight
+        return _lean_total(parts, entropy_coef, v) + side_loss(again, ret, label, each, v), parts
 
     def _side_rows(self, rollout, kept, minibatches: int) -> SideRows | None:
         """Some of the rows of the rollout that are not in kept, drawn at random (None: fewer than one a minibatch)."""
@@ -472,7 +473,7 @@ class FastPPOTrainer(PPOTrainer):
                 if side is not None:                        # (its own backward pass: the kept rows' memory is free again)
                     few = side.ready.minibatch(minibatches, side_label[cut])            # (asks for its length only)
                     with self._autocast():
-                        extra = side_loss(self.model.sides(few), side_ret[cut], side_label[cut], others)
+                        extra = side_loss(self.model.sides(few), side_ret[cut], side_label[cut], others, self.cfg.value_weight)
                     (extra if by == 1 else extra * by).backward()
                     total = total.detach() + extra.detach()
                 gnorm = total.new_zeros(())

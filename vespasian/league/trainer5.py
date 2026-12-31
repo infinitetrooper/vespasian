@@ -49,7 +49,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=False,
              compile=False, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
              actor_device=None, actor_options=None, learner_options=None, look_ahead=None, opponent_mix=None,
-             rust_game_threads=None)
+             rust_game_threads=None, end_decided=None, mid_battle_share=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -75,6 +75,10 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       of the Node workers; None = the workers. Unless lockstep, moves are chosen for one half of the games while
                       the other half plays on. It needs `profile` with believed closed sheets, and has no look-ahead. How long each
                       job worked and waited goes to trainer/waits.jsonl (league/waits.py)
+        end_decided   with rust_game_threads: rsbattles.pool's `decided` for every training game; None = all are played to their end
+        mid_battle_share  with rust_game_threads: this share of the training games, 0.5 at most, starts from a turn of an earlier one
+                      (rsbattles.pool's `keep_turn` and `from_turn_of`). They count as games, but not in the win rates against past versions.
+                      state() then has "mid_battle_games". None = every game starts at team preview
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -84,6 +88,7 @@ import json
 import multiprocessing as mp
 import os
 import time
+from collections import deque
 from pathlib import Path
 
 import torch
@@ -151,6 +156,17 @@ def _program_class():
             super().__init__("selfplay", [], owner.run_seed, owner.ppo_cfg.gae_lambda, owner.ring, wait=owner._ring_wait,
                              advice=getattr(owner, "advice", None))
             self.o = owner
+            self.lam_value = owner.ppo_cfg.value_lambda
+            # games that start in the middle of an earlier one: how many are due, and the ended games that kept a turn for one, with their sheets
+            self.due, self.turns, self.keeping = 0.0, deque(), 0
+
+        def _mid_battle(self) -> tuple | None:
+            """The ended game whose turn the next game starts from, and its sheets; None when it starts at team preview."""
+            self.due = min(self.due + (self.o.mid_battle_share or 0.0), 1.0 + (self.o.mid_battle_share or 0.0))
+            if self.due < 1.0 or not self.turns:         # (at the start of a run no game has ended yet)
+                return None
+            self.due -= 1.0
+            return self.turns.popleft()
 
         def next_game(self):
             o = self.o
@@ -191,6 +207,16 @@ def _program_class():
                 spec["rules"] = meta["rules"] = mix_rules.training_rules(o.run_seed, i, o.sheets["closed_share"])
             if o.profile is not None:
                 spec["inputs"] = {s: o.profile["name"] for s in ("p1", "p2")}
+            turn = self._mid_battle() if o.mid_battle_share else None
+            if turn is not None:
+                spec["from_turn_of"], meta["mid_battle"] = turn[0], True
+                if o.sheets is not None:
+                    spec["rules"] = meta["rules"] = turn[1]
+                return spec, sides, meta, True
+            # enough games keep a turn for the starts that fall due while they are played, and for the ones that end without one
+            if o.mid_battle_share and self.keeping + len(self.turns) < 1 + 2 * o.mid_battle_share * o.max_in_flight:
+                spec["keep_turn"] = meta["keeps"] = True
+                self.keeping += 1
             if disk.keep_full_log(o.run_seed, i):          # A13: 1 training game in 1,000 keeps its full log
                 spec["record"] = True
                 meta["full_log"] = True
@@ -199,6 +225,10 @@ def _program_class():
         def on_end(self, G, msg):
             o = self.o
             finished = msg.get("reason") in FINISH_REASONS and msg.get("result") is not None
+            if G.meta.get("keeps"):
+                self.keeping -= 1
+                if msg.get("saved"):
+                    self.turns.append((G.g, G.meta.get("rules")))
             if not finished:
                 o.discarded += 1
             else:
@@ -216,13 +246,14 @@ def _program_class():
             if not finished:
                 return
             o.games += 1
+            o.mid_battle_games += bool(G.meta.get("mid_battle"))
             if o.sheets is not None:
                 o.games_by_sheets[G.meta["rules"]] += 1
             got = self.c["trajectories"] - before
             if got > 0:                                   # the game's samples went into the training data
                 o.feed_counts[kind] = o.feed_counts.get(kind, 0) + 1
                 o.traj_by_kind[kind] = o.traj_by_kind.get(kind, 0) + got
-            if kind == "train_past":
+            if kind == "train_past" and not G.meta.get("mid_battle"):      # (who wins from a given lead says little of who is stronger)
                 o.mix.record(G.meta["snapshot"], reward_for(msg["result"], G.meta["learner"]))
 
     return LeagueTrainProgram5
@@ -237,7 +268,8 @@ class Trainer5:
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
                  sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
-                 opponent_mix: dict | None = None, rust_game_threads: int | None = None) -> None:
+                 opponent_mix: dict | None = None, rust_game_threads: int | None = None,
+                 end_decided: float | None = None, mid_battle_share: float | None = None) -> None:
         import dataclasses
 
         from vespasian.league import mix_rules, play
@@ -267,7 +299,14 @@ class Trainer5:
         self.sheets, self.profile = sheets, profile
         self.games_by_sheets = {"open": 0, "closed": 0}
         self._profiles = play.bridge_profiles(profile)          # for the training bridge; refuses changed files at once
-        self.rust_game_threads = rust_game_threads
+        self.rust_game_threads, self.end_decided = rust_game_threads, end_decided
+        if end_decided is not None and rust_game_threads is None:
+            raise ValueError("end_decided: only the games in Rust can end early (rust_game_threads)")
+        self.mid_battle_share, self.mid_battle_games = mid_battle_share, 0
+        if mid_battle_share is not None and not 0.0 < mid_battle_share <= 0.5:
+            raise ValueError(f"mid_battle_share must be above 0 and at most 0.5, got {mid_battle_share!r}")
+        if rust_game_threads is None and (mid_battle_share is not None or self.ppo_cfg.value_lambda is not None):
+            raise ValueError("mid_battle_share and ppo.value_lambda: only the games in Rust have them (rust_game_threads)")
         if rust_game_threads is not None and (look_ahead or profile is None):
             raise ValueError("training games in Rust need an input profile, and have no look-ahead")
         self.max_in_flight = int(max_in_flight)
@@ -446,7 +485,7 @@ class Trainer5:
             from vespasian.rsbattles.pool import Server
 
             return Server(self.actor, self.actor, threads=self.rust_game_threads, games=self.max_in_flight, profile=self.profile,
-                          beside=not self.lockstep, seconds=self.waits.seconds)
+                          beside=not self.lockstep, seconds=self.waits.seconds, decided=self.end_decided or 0.0)
         from vespasian.bridge.server import BridgeServer
         from vespasian.config import run_config
         from vespasian.selfplay.actor import subseed
@@ -595,7 +634,8 @@ class Trainer5:
 
     def state(self) -> dict:
         by_sheets = {} if self.sheets is None else {"games_by_sheets": dict(self.games_by_sheets)}
-        return {**by_sheets, "kind": "phase5", "trainer": "fast", "model_config": dict(self.config), "params": self.params,
+        mid = {} if self.mid_battle_share is None else {"mid_battle_games": self.mid_battle_games}
+        return {**by_sheets, **mid, "kind": "phase5", "trainer": "fast", "model_config": dict(self.config), "params": self.params,
                 "device": self.device, "lockstep": self.lockstep, "updates": self.updates, "games": self.games,
                 "skipped": self.skipped, "learner_updates": self.learner.updates(), "game_no": self.game_no,
                 "feed_counts": dict(self.feed_counts), "trajectories_by_kind": dict(self.traj_by_kind),
@@ -663,7 +703,8 @@ class Trainer5:
                         "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY}
         if self.rust_game_threads is not None:
             from vespasian.rsbattles.build import build_hash
-            out["rust_games"] = {"threads": self.rust_game_threads, "build": build_hash()}
+            out["rust_games"] = {"threads": self.rust_game_threads, "build": build_hash(), "end_decided": self.end_decided,
+                                 "mid_battle_share": self.mid_battle_share}
         else:
             out["event_shortcut"] = self.srv.event_shortcut
         if self.profile is not None:
@@ -692,6 +733,7 @@ class Trainer5:
         self.draws, self.capped = int(d.get("draws", 0) or 0), int(d.get("capped", 0) or 0)
         self.discarded = int(d.get("discarded", 0) or 0)
         self.losses = dict(d.get("losses") or {})
+        self.mid_battle_games = int(d.get("mid_battle_games", 0))
         self.games_by_sheets = dict(d.get("games_by_sheets") or {"open": 0, "closed": 0})
 
     def _close_learner(self) -> None:

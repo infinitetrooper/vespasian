@@ -8,10 +8,19 @@
                                             the decisions of the step before. One step at a time per pool
         answers     (game, q, choice) rows, or an array of dtype ANSWER, for any of the decisions that wait
         games       dicts {id, seed, teams: (p1, p2) packed, closed, training = True, shuffle = True, record = False,
-                    learn = (False, False), lam = 1.0}. id: a number of
-                    the caller's (0 to 2^64 - 1). training: names are hidden in a quarter of the games, by the seed
+                    learn = (False, False), lam = 1.0, lam_value = lam, decided = 0, keep_turn = False,
+                    from_turn_of = None}. id: a number of the caller's (0 to 2^64 - 1). training: names are hidden in a quarter of the games, by the seed
                     learn: whose choices are learned from (p1, p2). At the end of such a game the learner's records are made here
-                    (battles/core/src/record.rs; vespasian.model5.pack reads them), with advantages smoothed by lam
+                    (battles/core/src/record.rs; vespasian.model5.pack reads them), with advantages smoothed by lam and
+                    returns, what the win estimate is trained towards, by lam_value
+                    decided: from this win chance on, e.g. 0.95, that one side gives itself and the other side grants it at the start of a turn,
+                    the game ends (reason 'decided'): the leader is the winner, and each record's result is its side's own estimate.
+                    0: never. One game in 5, by the seed, and every game with a replay record are played to their end
+                    keep_turn: one of its turns, any with the same chance but the first and those that are as good as lost, is kept at its
+                    end (`saved` in its end frame), until a game starts from it or the pool closes
+                    from_turn_of: the game starts from the turn that this ended game kept, with its teams, sheets and what both players
+                    know, but luck of its own; in half of these games, by the seed, one thing that both players see is changed first
+                    (Trick Room, a Tailwind, or half of the HP of all on the field). A kept turn serves once. No replay record
         numbers     float64 [answers, 3]: the log chance, win chance and entropy of each answer; a game that is learned from needs them.
                     Not finite: the choice was not the model's, and its game gives no records
         ValueError  an answer or a game that can't be; nothing was played
@@ -178,7 +187,9 @@ class Pool:
             numbers = np.ascontiguousarray(numbers, np.float64)
             if numbers.shape != (len(answers), 3):
                 raise ValueError(f"numbers of shape {numbers.shape} for {len(answers)} answers")
-        new = json.dumps([{"training": True, "shuffle": True, "record": False, "learn": (False, False), "lam": 1.0, **g} for g in games]).encode()
+        new = json.dumps([{"training": True, "shuffle": True, "record": False, "learn": (False, False), "lam": 1.0, "lam_value": g.get("lam", 1.0),
+                           "decided": 0.0, "keep_turn": False, "from_turn_of": None,
+                           **({} if g.get("from_turn_of") is None else {"teams": ("", ""), "closed": False}), **g} for g in games]).encode()
         batch = Batch(_Memory(self._lib, self._lib.vb_step(self._open(), answers.ctypes.data, len(answers),
                                                            None if numbers is None else numbers.ctypes.data, new, len(new))))
         if error := bytes(batch._view("error")):
@@ -200,16 +211,20 @@ class Server:
     """A pool with the face of vespasian.bridge.server.BridgeServer's match mode: `batch_policy(batch, names)` gets every waiting
     decision and the scheduler's name of each one's game, and returns (choices, numbers) for Pool.step; `scheduler.next_game(0)` gives the games (as many as `games` at a time), and its on_begin and on_end
     hear of them. All of a game's players are the model's ('py'); rules and purpose are the server's unless the game names its own. A game's
-    `learn` ({side: whether its choices are learned from}) and `lam` are Pool.step's.
+    `learn` ({side: whether its choices are learned from}), `lam`, `lam_value` and `keep_turn` are Pool.step's, and so is `from_turn_of`, with
+    the scheduler's name of that game; the rules are then that game's.
 
     `beside`: the games are played on in a thread of their own while the policy answers. They then fall into two halves by themselves: one
     half's decisions are answered while the other half plays on, and they swap when both are done. Scheduler and policy are called from
     the pumping thread only, and in an order that no timing changes.
 
+    `decided`: Pool.step's, for every game.
+
     `seconds`: what the policy took ("choosing"), the wait for a step ("waits_games") and the steps ("playing") are added to it."""
 
     def __init__(self, batch_policy, scheduler, *, threads: int, games: int, profile: dict | None = None, rules: str = "open",
-                 purpose: str = "training", beside: bool = False, seconds: dict | None = None) -> None:
+                 purpose: str = "training", beside: bool = False, seconds: dict | None = None, decided: float = 0.0) -> None:
+        self.decided = decided
         self.batch_policy, self.scheduler, self.games = batch_policy, scheduler, games
         self.threads, self.profile, self.rules, self.purpose = threads, profile, rules, purpose
         self.pool: Pool | None = None
@@ -218,6 +233,7 @@ class Server:
         self.thread: ThreadPoolExecutor | None = None
         self.step: Future | None = None     # beside: the step that is being played
         self.names: dict[int, object] = {}  # the scheduler's name of each game
+        self.saved: dict = {}               # the pool's number of each ended game that kept a turn, by its name
         self.seconds = seconds if seconds is not None else {"choosing": 0.0, "waits_games": 0.0, "playing": 0.0}
         self.started = 0
         self.going = False
@@ -249,6 +265,7 @@ class Server:
             self.pool.close()
         self.pool = self.batch = None
         self.names.clear()
+        self.saved.clear()
 
     def totals(self) -> dict:
         return {**self.c, "ends": dict(self.c["ends"]), "decisions": self.c["replies"] + self.c["forced"], "bridged": self.c["replies"],
@@ -262,13 +279,17 @@ class Server:
         rules, purpose = g.get("rules", self.rules), g.get("purpose", self.purpose)
         if rules not in ("open", "closed") or purpose not in ("training", "evaluation"):
             raise ValueError(f"game {g['g']}: bad rules {rules!r} or purpose {purpose!r}")
+        turn = g.get("from_turn_of")
+        if turn is not None and turn not in self.saved:
+            raise ValueError(f"game {g['g']}: game {turn} kept no turn")
         self.started += 1
         self.names[self.started] = g["g"]
         self.c["begins"] += 1
         self.scheduler.on_begin({"t": "begin", "w": 0, "g": g["g"]})
         return {"id": self.started, "seed": g["seed"] & 0xFFFFFFFF, "teams": [g["teams"][s] for s in SIDES],
                 "closed": rules == "closed", "training": purpose == "training",
-                "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record")), "lam": g.get("lam", 1.0),
+                "shuffle": bool(g.get("shuffle")), "record": bool(g.get("record")), "lam": g.get("lam", 1.0), "lam_value": g.get("lam_value", g.get("lam", 1.0)),
+                "decided": self.decided, "keep_turn": bool(g.get("keep_turn")), "from_turn_of": None if turn is None else self.saved.pop(turn),
                 "learn": [bool(g.get("learn", {}).get(s)) for s in SIDES]}
 
     def _answers(self) -> tuple:
@@ -301,8 +322,10 @@ class Server:
             if "unwritable" in end:
                 raise RuntimeError(f"the learner's record of game {self.names[int(end['g'])]} can't be made: {end['unwritable']}")
             self.c["ends"][reason] = self.c["ends"].get(reason, 0) + 1
-            self.c["games_finished"] += reason in ("win", "tie", "turncap")
+            self.c["games_finished"] += reason in ("win", "tie", "turncap", "decided")
             name = self.names.pop(int(end["g"]))
+            if end.get("saved"):
+                self.saved[name] = int(end["g"])
             if "record" in end:
                 end["record"]["gameId"] = str(name)
             self.scheduler.on_end({**end, "w": 0, "g": name})

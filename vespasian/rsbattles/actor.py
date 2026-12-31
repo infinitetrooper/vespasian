@@ -35,7 +35,8 @@ class BatchActor(Actor):
         G = self.games[spec["g"]]
         if self.look is not None or set(G.sides) != set(SIDES) or not {r.mode for r in G.sides.values()} <= set(TRIMS):
             raise RuntimeError(f"game {G.g}: both sides are the models' here, without look-ahead: {G.sides}")
-        return {**spec, "learn": {s: r.train for s, r in G.sides.items()}, "lam": G.program.lam}
+        return {**spec, "learn": {s: r.train for s, r in G.sides.items()}, "lam": G.program.lam,
+                "lam_value": G.program.lam if G.program.lam_value is None else G.program.lam_value}
 
     def on_end(self, msg) -> None:
         if msg.get("tainted"):

@@ -27,7 +27,7 @@ pub enum Mega {
     Y,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub enum Legal {
     /// nothing is asked
     #[default]

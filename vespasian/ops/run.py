@@ -263,9 +263,13 @@ def trainer_options(cfg: dict) -> dict:
         out["learner_options"] = dict(tb["learner_options"])
     if tb.get("rust_game_threads") is not None:
         out["rust_game_threads"] = tb["rust_game_threads"]
+    if tb.get("end_decided") is not None:
+        out["end_decided"] = tb["end_decided"]
     if cfg.get("settings"):
         out["sheets"] = {"closed_share": cfg["settings"]["sheets"]["closed_share"]}
         out["profile"] = dict(cfg["settings"]["profile"])
+        if "mid_battle_share" in cfg["settings"]:
+            out["mid_battle_share"] = cfg["settings"]["mid_battle_share"]
     if (block := (cfg.get("settings") or {}).get("look_ahead")) is not None:
         from vespasian.lookahead import settings as look_ahead
 
@@ -309,10 +313,16 @@ def check_actor_settings(cfg: dict) -> None:
 
 
 def check_game_settings(cfg: dict) -> None:
-    """Refused when a real run asks for its training games in Rust ("rust_game_threads"): the user hasn't approved them, and the
+    """Refused when a real run asks for decided games to end early ("end_decided"), or for its training games in Rust ("rust_game_threads"), or for a setting
+    that only those have and whose learning test has not passed ("mid_battle_share", "value_lambda"): the user hasn't approved them, and the
     configuration's hash doesn't cover their build."""
     if not cfg.get("dev") and (cfg.get("trainer") or {}).get("rust_game_threads") is not None:
         raise Refused("trainer rust_game_threads: training games in Rust are for development runs until the user approves them")
+    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None:
+        raise Refused("trainer end_decided: ending decided games early is for development runs until its learning test has passed")
+    for name, block in (("mid_battle_share", "settings"), ("value_lambda", "ppo")):
+        if not cfg.get("dev") and (cfg.get(block) or {}).get(name) is not None:
+            raise Refused(f"{block} {name}: for development runs until its learning test has passed")
 
 
 def check_learner_settings(cfg: dict) -> None:

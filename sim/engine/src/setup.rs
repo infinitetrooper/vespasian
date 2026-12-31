@@ -13,13 +13,13 @@
 //! the state of a battle that stands there.
 
 use crate::battle::{Battle, BattleOptions};
-use crate::event::EventLog;
+use crate::event::{BattleEvent, EventLog};
 use crate::format::Format;
 use crate::legal::LegalActions;
 use crate::request::Request;
 use crate::resolve;
 use crate::rng::{BattleRng, Seed};
-use crate::state::{BattleState, SideId};
+use crate::state::{BattleState, Position, SideId};
 use crate::util::StackVec;
 
 /// A battle between two turns, or at the replacements after one.
@@ -43,6 +43,17 @@ pub enum SetupError {
     /// A side's active slots don't hold its first Pokémon, or a Pokémon asked
     /// for a move has fainted.
     Active(SideId),
+}
+
+/// What [`Battle::restart`] can change of a battle: things both players see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Trick Room comes up.
+    TrickRoom,
+    /// Tailwind comes up on this side.
+    Tailwind(SideId),
+    /// Every Pokémon on the field has half of its HP left.
+    HalfHp,
 }
 
 impl core::fmt::Display for SetupError {
@@ -152,6 +163,45 @@ impl Battle {
         battle.prefixed_filter |= filters.1;
         battle.rng = rng;
         battle.log = log;
+        battle
+    }
+
+    /// This battle from here with new luck, and with `change` made to it. For
+    /// starting a game in the middle of another. The change goes the way a
+    /// move's effect does, so both players are told of it (in the events)
+    /// and abilities answer to it. Nothing is changed where it can't be:
+    /// Trick Room or that side's Tailwind is up already, or nobody stands.
+    ///
+    /// Only between turns: both players owe a move.
+    pub fn restart(&self, seed: Seed, change: Option<Change>) -> Battle {
+        let mut battle = self.with_state(self.state, seed);
+        debug_assert_eq!(battle.requests, [Request::Move; 2]);
+        let standing: StackVec<Position, 4> = SideId::BOTH.into_iter()
+            .flat_map(|side| (0..battle.format.active_per_side()).map(move |slot| Position::new(side, slot as u8)))
+            .filter(|p| battle.state.at(*p).is_some_and(|m| m.hp > 0)).collect();
+        match change {
+            Some(Change::TrickRoom) if battle.state.field.trick_room_turns == 0 => {
+                if let Some(source) = standing.iter().next() {
+                    resolve::add_pseudo_weather(&mut battle, "trickroom", *source);
+                }
+            }
+            Some(Change::Tailwind(side)) => {
+                if let Some(source) = standing.iter().find(|p| p.side == side) {
+                    resolve::add_side_condition(&mut battle, side, "tailwind", *source);
+                }
+            }
+            Some(Change::HalfHp) => {
+                for pos in standing.iter().copied() {
+                    let Some(mon) = battle.state.at_mut(pos) else { continue };
+                    mon.hp = resolve::hp_fraction(u32::from(mon.hp), 1, 2) as u16;
+                    let (hp, max_hp, status) = (mon.hp, mon.max_hp(), mon.status);
+                    let target = resolve::actor(&battle, pos);
+                    battle.emit(BattleEvent::SetHp { target, hp, max_hp, status, silent: true });
+                }
+            }
+            _ => {}
+        }
+        battle.restated();
         battle
     }
 

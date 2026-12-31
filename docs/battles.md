@@ -57,6 +57,26 @@ game's end Rust writes its record (`battles/core/src/record.rs`), and Python onl
 cloud core, for what that thread does besides the model: 0.12, where the same work in Python took about 2.5 (games of 25 decisions, a
 stand-in for the model). The learner reads the records in 0.25 instead of 0.56.
 
+**Ending decided games early.** `"end_decided": 0.95` beside it, absent by default, ends a training game at the start of a turn when one side gives
+itself at least 95% and the other gives itself at most 5%. The turn is not played. Each side's record ends with its own estimate as the result, so the
+choices before it are judged by the position they led to. The leader counts as the winner in the win rates against past versions. One game in
+5, by its seed, is played out all the same, so endings stay in the training data and the estimates stay tested. Self-test games are always played out, and so are
+games that keep a full log. It changes what is learned, so a real run refuses it until its learning test has passed; if it fails, it goes.
+MD V2 I11 against itself, 700 games each way (31 December 2026): 58% of the games ended early, moves chosen for the model 18.2 to 16.0 a game, moves learned
+from 18.2 to 14.8. In 900 games played to the end, the side ahead at such a moment lost 5 of 615 (I2: 8 of 589).
+
+**Starting games in the middle of others.** `"mid_battle_share": 0.15`, a key of its own in the settings file, absent by default, starts that
+share of the training games (0.5 at most) from a turn of an earlier training game: any turn of it with the same chance, but not the first, and not one both
+players give the same side 95% in. The teams, the sheets, and what each player knows are that game's; the luck is new. In half of these games one
+thing both players see is changed first, as a move would change it: Trick Room, a Tailwind on one side, or half of the HP of everyone on the
+field. They are learned from like any other game and count as games, but not in the win rates against past versions. The turns wait in the pool's
+memory, so after a pause the first such games start once new ones have ended.
+
+**A smoothing of its own for the win estimate.** `ppo.value_lambda`, absent by default, smooths what the win estimate is trained towards;
+`ppo.gae_lambda` then only smooths the advantages the moves are learned from.
+
+Both change what is learned, so a real run refuses them until their learning test has passed; what fails goes. `tests/v2/test_learning_settings.py`.
+
 **Seeing who waits.** Every learner update adds a line to `trainer/waits.jsonl`: how long each job worked, and how long it waited for
 the others. `python -m vespasian.league.waits RUN_DIR` gives the run's seconds per 1,000 games. A development run started with
 `vespasian.ops.run` plays and learns in turn, so its times are not those of a real run.

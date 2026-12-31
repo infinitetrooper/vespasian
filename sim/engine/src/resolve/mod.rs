@@ -78,7 +78,7 @@ pub(crate) mod tera;
 mod typing_tests;
 // What the request data (`request.rs`) reads.
 pub(crate) use conditions::is_visibly_trapped;
-pub(crate) use field::{gravity, grounded};
+pub(crate) use field::{add_pseudo_weather, add_side_condition, gravity, grounded};
 pub(crate) use multiturn::locked_move;
 
 pub(crate) use order::OrderState;
