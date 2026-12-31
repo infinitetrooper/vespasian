@@ -111,6 +111,7 @@ impl Stay {
     }
 }
 
+#[derive(Clone)]
 struct Mon {
     key: Key,
     active: bool,
@@ -211,6 +212,7 @@ pub struct Counters {
     pub locks: Locks,
 }
 
+#[derive(Clone)]
 pub struct History {
     side: usize,
     closed: bool,

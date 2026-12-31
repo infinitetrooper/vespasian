@@ -49,7 +49,7 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
     Trainer5(run_dir, run_seed, model_config=None, ppo=None, pool="top25", max_in_flight=1, device=None, amp=False,
              compile=False, lockstep=False, teams_batch=512, clock=time.time, nan_updates=(), learner_threads=2,
              actor_device=None, actor_options=None, learner_options=None, look_ahead=None, opponent_mix=None,
-             rust_game_threads=None, end_decided=None)
+             rust_game_threads=None)
         model_config  model_api configuration (default the standard ~5M model); one without the prediction head is
                       refused [C9]
         ppo           PPOConfig (default Phase 5's attempt 1: lr 3e-4, entropy bonus 0.01, batch 8,192, smoothing 0.95)
@@ -75,7 +75,6 @@ Phase 7's additions (docs/verification/phase-7.md, reading 20, integration step 
                       of the Node workers; None = the workers. Unless lockstep, moves are chosen for one half of the games while
                       the other half plays on. It needs `profile` with believed closed sheets, and has no look-ahead. How long each
                       job worked and waited goes to trainer/waits.jsonl (league/waits.py)
-        end_decided   with rust_game_threads: rsbattles.pool's `decided` for every training game; None = all are played to their end
     .model           the actor's copy of the learner's latest weights (on `actor_device`)
     .learner         the LearnerProc; .ring the shared-memory ring
 """
@@ -215,8 +214,7 @@ class Trainer5:
                  nan_updates=(), learner_threads: int = 2, actor_device: str | None = None,
                  actor_options: dict | None = None, learner_options: dict | None = None,
                  sheets: dict | None = None, profile: dict | None = None, look_ahead: dict | None = None,
-                 opponent_mix: dict | None = None, rust_game_threads: int | None = None,
-                 end_decided: float | None = None) -> None:
+                 opponent_mix: dict | None = None, rust_game_threads: int | None = None) -> None:
         import dataclasses
 
         from vespasian.league import mix_rules, play
@@ -247,9 +245,7 @@ class Trainer5:
         self.sheets, self.profile = sheets, profile
         self.games_by_sheets = {"open": 0, "closed": 0}
         self._profiles = play.bridge_profiles(profile)          # for the training bridge; refuses changed files at once
-        self.rust_game_threads, self.end_decided = rust_game_threads, end_decided
-        if end_decided is not None and rust_game_threads is None:
-            raise ValueError("end_decided: only the games in Rust can end early (rust_game_threads)")
+        self.rust_game_threads = rust_game_threads
         if rust_game_threads is not None and (look_ahead or profile is None):
             raise ValueError("training games in Rust need an input profile, and have no look-ahead")
         self.max_in_flight = int(max_in_flight)
@@ -428,7 +424,7 @@ class Trainer5:
             from vespasian.rsbattles.pool import Server
 
             return Server(self.actor, self.actor, threads=self.rust_game_threads, games=self.max_in_flight, profile=self.profile,
-                          beside=not self.lockstep, seconds=self.waits.seconds, decided=self.end_decided or 0.0)
+                          beside=not self.lockstep, seconds=self.waits.seconds)
         from vespasian.bridge.server import BridgeServer
         from vespasian.config import run_config
         from vespasian.selfplay.actor import subseed
@@ -645,7 +641,7 @@ class Trainer5:
                         "fast_end": frames.FAST_END, "merge_inputs": net.MERGE_INPUTS, "lean_play": net.LEAN_PLAY}
         if self.rust_game_threads is not None:
             from vespasian.rsbattles.build import build_hash
-            out["rust_games"] = {"threads": self.rust_game_threads, "build": build_hash(), "end_decided": self.end_decided}
+            out["rust_games"] = {"threads": self.rust_game_threads, "build": build_hash()}
         else:
             out["event_shortcut"] = self.srv.event_shortcut
         if self.profile is not None:

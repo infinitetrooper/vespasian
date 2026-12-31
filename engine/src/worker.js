@@ -696,6 +696,7 @@ function believedLook(st, side) {
 /** Sends a choice and writes it to the trace (a: the index Python answered, encoder mode only). */
 function matchChoose(st, side, choice, rq, forced, myQ, a = null) {
 	if (st.seats[side]) st.seats[side].chose(choice);
+	if (st.la) LA.chose(st, side, choice);
 	const r = st.game.choose(side, choice);
 	countAttempt(st, r);
 	const e = {s: side, rq, choice, outcome: r.ok ? 'accepted' : r.kind, forced, q: myQ};
@@ -722,6 +723,7 @@ function advanceMatch(st) {
 					g.requestAndLegal(side);
 				const n = legal.actions.length;
 				if (n === 0) return matchDiscard(st, 'crash', `empty legal list for ${side}`);
+				if (st.la) LA.asked(st, side, n);
 				const rq = g.roundOf(side);
 				if (n === 1) {
 					matchChoose(st, side, legal.actions[0].choice, rq, true, null);

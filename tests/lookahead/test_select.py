@@ -191,3 +191,23 @@ def test_target_round_trip():
     np.testing.assert_allclose(p.sum(), 1, atol=1e-6)
     with pytest.raises(ValueError, match="target"):
         select.target(CAND, probs[:2])
+
+
+# ---------------------------------------------------------------------------------------------- an opponent that looks ahead too
+def test_foreseen_at_share_0_is_the_opponents_own_mix():
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, RPS, 0), SIGMA, rtol=1e-12)
+
+
+def test_foreseen_is_the_formula():
+    table = np.array([[0.50, 0.60, 0.40], [0.55, 0.52, 0.61], [0.45, 0.70, 0.50]])
+    mine = POLICY[CAND] / POLICY[CAND].sum()
+    theirs = SIGMA * np.exp(-(mine @ table) / select.OPP_TEMPERATURE)
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, table, 1), theirs / theirs.sum(), rtol=1e-12)
+    np.testing.assert_allclose(select.foreseen(POLICY, CAND, SIGMA, table, 0.25), 0.25 * theirs / theirs.sum() + 0.75 * SIGMA, rtol=1e-12)
+
+
+def test_foreseen_leaves_out_what_my_policy_never_plays():
+    policy = np.array([0.0, 0.97, 0.0, 0.02, 0.01])             # the last two are under 5% of the favourite
+    table = np.array([[0.9, 0.1, 0.5], [0.0, 1.0, 0.5], [0.0, 1.0, 0.5]])
+    y = select.foreseen(policy, CAND, np.full(3, 1 / 3), table, 1)
+    np.testing.assert_allclose(y, np.exp(-table[0] / 0.03) / np.exp(-table[0] / 0.03).sum(), rtol=1e-9)

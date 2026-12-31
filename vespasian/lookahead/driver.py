@@ -14,7 +14,8 @@ What a batch policy does, all in one call per batch:
     look.answer(rows, logits, value, first, answers)    after the pass: the rows are first, first + 1, ... of its output
     look.predict(run, answers)                     the rows for the prediction head (opp_model "predict"), a pass of their
                                                    own for each group; run(group, positions, opp, keys) -> pred_logits
-    look.decide(m, policy, value, sampling, raw=a, then=f, entry=e) -> answer   for a decision the pass has just answered:
+    look.decide(m, policy, value, sampling, raw=a, then=f, entry=e) -> answer   for a decision the pass has just answered (a
+                                                   turn decision, or team preview when the block's `preview` is above 0):
                                                    raw (no look-ahead), the `la` frame (play: the move comes later) or
                                                    (the `la` frame, raw) (advice). f(action) is called once, when the action
                                                    is known; e: 5.12's record of the decision, kept up to date
@@ -52,7 +53,7 @@ import numpy as np
 from vespasian.lookahead import select
 
 Q_STEP = 5                                              # decimals the averages and the ranking keep
-ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms")   # what the worker needs
+ENGINE_KEYS = ("depth", "opp_width", "worlds", "opp_model", "max_leaves", "budget_ms", "preview", "preview_worlds", "engine")   # what the worker needs
 
 
 class Incomplete(ValueError):
@@ -79,6 +80,8 @@ def looked(policy, cand, worlds, cfg):
     tables = [np.asarray([tables[w][a] for a in base], np.float64) for w in use]
     sigmas = [worlds[w]["sigma"] for w in use]
     rule, temperature = cfg.get("rule", "reweight"), cfg["temperature"]
+    if cfg.get("opp_looks"):
+        sigmas = [select.foreseen(policy, kept, s, np.round(t, Q_STEP), cfg["opp_looks"]) for s, t in zip(sigmas, tables)]
     q = select.average_worlds(tables, sigmas)           # (checks every table)
     if rule == "equilibrium":                           # an opponent cannot be averaged over worlds: its options differ
         return kept, np.mean([select.improved(policy, kept, s, np.round(t, Q_STEP), rule=rule)
@@ -151,8 +154,13 @@ class Driver:
                 waiting[group] = [r for r in waiting[group] if r.key[0] != str(g)]
 
     # ---- a decision
+    @staticmethod
+    def looks_at(cfg, kind: str) -> bool:
+        """Turn decisions, and team preview when the settings' `preview` is above 0 (play only: advice has no such key)."""
+        return bool(cfg) and (kind == "move" or (kind == "preview" and bool(cfg.get("preview"))))
+
     def wants(self, key, cfg, kind: str, policy) -> bool:
-        if not cfg or not cfg["depth"] or kind != "move":
+        if not cfg or not cfg["depth"] or not self.looks_at(cfg, kind):
             return False
         return cfg["skip_top_prob"] >= 1 or float(max(policy)) < cfg["skip_top_prob"]
 
@@ -172,7 +180,7 @@ class Driver:
         g, s = str(m["g"]), m["s"]
         G = self.games.get(g)
         key, cfg = (g, s, int(m["q"])), G and G.cfg.get(s)
-        go = bool(cfg) and m["kind"] == "move"
+        go = self.looks_at(cfg, m["kind"])
         if go and G.mode == "advice":
             self.c["turns"] += 1
             go = self.picked is None or self.picked(G.seed, s, int(m["rq"]))

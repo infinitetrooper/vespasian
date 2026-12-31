@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from vespasian.lookahead import settings
+from vespasian.lookahead import select, settings
 from vespasian.lookahead.driver import Driver, looked
 
 CFG = settings.play({"play": {"depth": 1, "my_width": 3}})
@@ -42,6 +42,20 @@ def test_only_turn_decisions_of_a_seat_that_looks_ahead():
     assert not d.wants(("g1", "p2", 1), None, "move", POLICY)
     assert d.decide(msg(s="p2"), POLICY, 0.5, "trimmed", raw=2) == 2
     assert d.c["started"] == 0
+
+
+def test_team_preview_is_looked_ahead_only_when_the_block_says_so():
+    cfg = settings.play({"play": {"depth": 1, "my_width": 3, "preview": 2, "preview_worlds": 4}})
+    d, spec = driver(cfg)
+    assert (spec["la"]["p1"]["preview"], spec["la"]["p1"]["preview_worlds"]) == (2, 4)
+    assert d.wants(("g1", "p1", 1), cfg, "preview", POLICY) and not d.wants(("g1", "p1", 1), cfg, "switch", POLICY)
+    frame = d.decide(msg(kind="preview"), POLICY, 0.5, "trimmed", raw=4)
+    assert frame["t"] == "la" and frame["cand"] == [1, 2, 4]
+    assert d.frame(done(), "A", 0) in (1, 2, 4) and d.summary()["looked"] == 1
+    assert d.decide(msg(q=2, kind="switch"), POLICY, 0.5, "trimmed", raw=4) == 4
+    advice = settings.train({"train": {"depth": 1, "share": 1.0}})                 # advice has no team preview
+    a, _ = driver(advice, mode="advice")
+    assert a.decide(msg(kind="preview"), POLICY, 0.5, "train", raw=4) == 4 and a.c["turns"] == 0
 
 
 def test_skip_top_prob():
@@ -119,6 +133,16 @@ def test_worlds():
            {"opp": list("abc"), "sigma": [1, 0, 0], "table": [[1, 1, 1], [0, 0, 0], [0, 0, 0]]}]
     p = looked(pol, c, rps, {**CFG, "rule": "equilibrium"})[1]
     assert np.allclose(p, [2 / 3, 1 / 6, 1 / 6], atol=0.02)
+
+
+def test_an_opponent_that_looks_ahead_too():
+    pol, c = np.array([0.05, 0.4, 0.3, 0.05, 0.2]), [1, 2, 4]
+    worlds = [{"opp": ["a", "b"], "sigma": [0.9, 0.1], "table": [[0.8, 0.3], [0.5, 0.5], [0.4, 0.6]]},
+              {"opp": ["a", "b"], "sigma": [0.7, 0.3], "table": [[0.7, 0.2], [0.5, 0.6], [0.4, 0.6]]}]
+    tables, sigmas = [np.array(w["table"]) for w in worlds], [w["sigma"] for w in worlds]
+    want = select.improved(pol, c, [1.0], np.mean([t @ select.foreseen(pol, c, s, t, 0.5) for t, s in zip(tables, sigmas)], 0)[:, None])
+    assert np.allclose(looked(pol, c, worlds, {**CFG, "opp_looks": 0.5})[1], want, atol=1e-3)
+    assert np.array_equal(looked(pol, c, worlds, {**CFG, "opp_looks": 0})[1], looked(pol, c, worlds, CFG)[1])
 
 
 def test_evaluation_rows_are_answered_with_value_and_top():

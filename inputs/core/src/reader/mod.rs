@@ -45,12 +45,14 @@ struct Condition {
     unsure: bool,
 }
 
+#[derive(Clone)]
 struct Preview {
     gender: &'static str,
     /// shown without its form ('Gourgeist-*')
     form_hidden: bool,
 }
 
+#[derive(Clone)]
 struct Side {
     own: bool,
     sheet: Vec<Arc<Set>>,
@@ -113,7 +115,7 @@ impl Side {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Field {
     weather: Sym,
     weather_turns: Option<i32>,
@@ -138,6 +140,7 @@ impl Field {
 }
 
 /// A Future Sight that lands, until its damage line.
+#[derive(Clone)]
 struct Landing {
     source: MonId,
     mv: Sym,
@@ -151,6 +154,7 @@ pub struct Start {
     pub view: out::View,
 }
 
+#[derive(Clone)]
 pub struct Reader {
     pub ids: Ids,
     /// the player

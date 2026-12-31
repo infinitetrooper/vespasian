@@ -70,7 +70,6 @@ struct SpecText {
     record: bool,
     learn: [bool; 2],
     lam: f64,
-    decided: f64,
 }
 
 fn out(result: Result<Batch, String>) -> *mut Out {
@@ -143,7 +142,7 @@ pub unsafe extern "C" fn vb_step(pool: *mut Pool, answers: *const RawAnswer, n_a
             numbers: numbers.map(|x| Numbers { logp: x[i][0], value: x[i][1], entropy: x[i][2] }) }).collect();
         let new: Vec<SpecText> = serde_json::from_str(text(new, n_new)?).map_err(|e| format!("the new games: {e}"))?;
         let new = new.into_iter().map(|s| Spec { id: s.id, seed: s.seed, teams: s.teams, closed: s.closed, training: s.training,
-            shuffle: s.shuffle, record: s.record, learn: s.learn, lam: s.lam, decided: s.decided }).collect();
+            shuffle: s.shuffle, record: s.record, learn: s.learn, lam: s.lam }).collect();
         (*pool).step(&answers, new)
     };
     out(catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|_| Err("it panicked".into())))

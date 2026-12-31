@@ -5,6 +5,7 @@
 //!   game      one battle with its two players, by the rules of engine/src/game.js and worker.js
 //!   record    a finished game as the learner reads it
 //!   draw      a choice from the model's scores
+//!   look      look-ahead's simulated turns, from a position a player imagines
 //!   pool      many of them, on several threads
 //!
 //! A player is told only its own request and the battle as a `Renderer` for its side shows it: nothing here reads the battle's
@@ -12,6 +13,7 @@
 
 pub mod draw;
 pub mod game;
+pub mod look;
 pub mod pool;
 pub mod record;
 pub mod shuffle;

@@ -25,6 +25,7 @@ struct Begun {
 }
 
 /// One line of the action, as far as it matters here.
+#[derive(Clone)]
 enum Fact {
     Hp { at: Place, damage: bool, hp: String, from: bool },
     Crit(Place),
@@ -32,6 +33,7 @@ enum Fact {
     Move { at: Place, mv: Sym, from: bool },
 }
 
+#[derive(Clone)]
 struct Pending {
     begun: Arc<Begun>,
     facts: Vec<Fact>,
@@ -55,6 +57,7 @@ struct Context {
 }
 
 /// The first of two Pokémon has moved, and the other one is yet to.
+#[derive(Clone)]
 struct Order {
     /// the second one's slot when the first moved, and now
     second: Place,
@@ -77,7 +80,7 @@ struct Order {
 /// One value for each of the four slots.
 type Slots<T> = [[T; 2]; 2];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Seen {
     pending: Option<Pending>,
     orders: Vec<Order>,

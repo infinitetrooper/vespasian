@@ -97,6 +97,7 @@ struct Block<'a> {
 }
 
 /// A fact that is kept, in its place among the others by `order`.
+#[derive(Clone)]
 struct Fact {
     order: u64,
     active: bool,

@@ -74,6 +74,7 @@ pub struct Belief {
 }
 
 /// What requests have shown of one of the player's own Pokémon.
+#[derive(Clone)]
 struct Own {
     maxhp: Option<f64>,
     pp: Vec<(Sym, f64, Option<f64>)>,
@@ -88,6 +89,7 @@ pub struct Observation {
     pub mega_available_known: bool,
 }
 
+#[derive(Clone)]
 pub struct Observer {
     pub side: usize,
     pub foe: usize,

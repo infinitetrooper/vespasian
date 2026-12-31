@@ -2,7 +2,8 @@
 // The look-ahead engine (docs/think-ahead-plan.md 4.3, package LA3). Its only door is a text and a callback: it is never
 // given a game or a battle.
 //
-//   const la = require('./lookahead').open({calc, encoder, evaluate, table = null, odds = null, hideNames = false, timing = null});
+//   const la = require('./lookahead').open({calc, encoder, evaluate, table = null, odds = null, hideNames = false, timing = null,
+//                                         rust = null});
 //     calc, encoder   the process's calculator and encoder handles (shared; the calculator's bucket table is loaded here,
 //                     once, and never by a run)
 //     table           the seat's own bucket table (its model's input profile, engine/src/calc/odds.js loadTable); default:
@@ -12,6 +13,9 @@
 //                     second table is refused here
 //     odds            the profile's set odds (engine/src/belief loadSetOdds): needed for closed sheets, else unused
 //     hideNames       the encoder's switch, as for the game's own decisions
+//     rust            {engine, player}: the simulated turns run on the Rust engine (rust.js); player: that engine's own player, which
+//                     stands at the decision. Worlds are still made here. A world it cannot take, and turns at depth 2 and 3, are
+//                     played on Showdown as without it; the results are the same (harness/lookahead_rust.js)
 //     timing          {ms: {}, now = performance.now}: collects the time spent by part (benchmark only)
 //     evaluate(rows) -> Promise<answers>, one answer a row, in order:
 //       {want: 'value', block, n, m: 0}      -> {v}                 win chance of the player to move in `block`
@@ -21,14 +25,19 @@
 //   la.run(rootText, cfg) -> Promise<result>, with .abort()
 //     rootText   section 4.4 (root.js)
 //     cfg        {depth: 1-3, cand: [legal index], value: the raw model's win chance at the root, opp_width = 3, worlds = 1,
-//                 opp_model = 'seat' | 'predict', max_leaves = 150, budget_ms = 0, seed}; other keys are ignored
+//                 opp_model = 'seat' | 'predict', max_leaves = 150, budget_ms = 0, seed, preview = 0, preview_worlds = 0};
+//                 other keys are ignored. A team-preview root (open sheets) is searched with depth := preview (1: both
+//                 choices are entered and Showdown sends the leads in; 2, 3: turns are then played on as below) and
+//                 worlds := preview_worlds, or `worlds` when that is 0. Its worlds are made by preview.js
 //     result     {cand, worlds: [{opp: [choice], sigma: [number], table: [[number | null]]}], rows, steps, finished, refused,
-//                 cut, skipped, ms}
+//                 cut, skipped, ms, rust}
 //       table    my win chance by candidate and opponent option; null: that cell was not looked at
 //       steps    simulated turns; finished: cells whose game ended (no model row); refused: cells that took a value from
 //                earlier because the simulated battle refused a choice
 //       cut      null | 'max_leaves' | 'budget': why there are nulls (or fewer worlds)
-//       skipped  null | 'unsupported:<what>' | 'budget' (no candidate has a complete row) | 'no-candidates' | 'aborted'
+//       rust     worlds whose turns ran on the Rust engine
+//       skipped  null | 'unsupported:<what>' ('unsupported:preview-closed': team preview with closed sheets) | 'budget' (no
+//                candidate has a complete row) | 'no-candidates' | 'aborted'
 //     abort()    drops the run: it resolves at once with skipped 'aborted' and asks nothing more
 //     A failure of the model or of the engine rejects; the caller then plays as at depth 0.
 //
@@ -49,14 +58,19 @@ const {refuseBattle} = require('./root');
 const {sampleHidden, HiddenError} = require('./world');
 const {buildWorld} = require('./build');
 const {clone, quicken, playTurn, outcome, position, shown, seats} = require('./expand');
+const {previewWorld} = require('./preview');
+const {worldText, teamsOf} = require('./translate');
+const {Observer4} = require('../obs4');
+const {Shadow} = require('./shadow');
 
 const OPP = {p1: 'p2', p2: 'p1'};
+const SIDE = {p1: 0, p2: 1};
 const TRIM = 20; // a rollout plays only options with at least 1/20 of the favourite's probability (sampling.trimmed) ...
 const ROLL_WIDTH = TRIM; // ... of which there are at most 20
 const pause = () => new Promise(resolve => setImmediate(resolve));
 
 // ------------------------------------------------------------------------------------------------ settings
-const DEFAULTS = {opp_width: 3, worlds: 1, opp_model: 'seat', max_leaves: 150, budget_ms: 0};
+const DEFAULTS = {opp_width: 3, worlds: 1, opp_model: 'seat', max_leaves: 150, budget_ms: 0, preview: 0, preview_worlds: 0};
 
 function settings(cfg) {
 	refuseBattle(cfg, 'the settings');
@@ -69,6 +83,8 @@ function settings(cfg) {
 	whole('worlds', 1, 4);
 	whole('max_leaves', 1, 400);
 	whole('budget_ms', 0, 60000);
+	whole('preview', 0, 3);
+	whole('preview_worlds', 0, 16);
 	if (!['seat', 'predict'].includes(c.opp_model)) throw new Error(`look-ahead: unknown opp_model ${c.opp_model}`);
 	if (!['string', 'number'].includes(typeof c.seed) || c.seed === '') throw new Error('look-ahead: a seed is required');
 	if (!(c.value >= 0 && c.value <= 1)) throw new Error(`look-ahead: value must be the root's win chance, got ${c.value}`);
@@ -118,8 +134,8 @@ function draw(actions, answer, rng) {
 // ------------------------------------------------------------------------------------------------ the engine
 const holds = new Map(); // calculator add-on -> the identity of the bucket table look-ahead uses it with
 const copyOf = x => (x.copy ? x.copy() : clone(x)); // (a closed seat, or an observer)
-function open({calc, encoder, evaluate, table: given = null, odds: setOdds = null, hideNames = false, timing = null}) {
-	for (const [k, x] of Object.entries({calc, encoder, table: given, odds: setOdds, timing})) refuseBattle(x, k);
+function open({calc, encoder, evaluate, table: given = null, odds: setOdds = null, hideNames = false, timing = null, rust = null}) {
+	for (const [k, x] of Object.entries({calc, encoder, table: given, odds: setOdds, timing, rust})) refuseBattle(x, k);
 	if (typeof evaluate !== 'function') throw new Error('look-ahead: evaluate must be a function');
 	const table = given || odds.loadTable();
 	const held = holds.get(calc.addonPath);
@@ -156,6 +172,11 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 	/** A world with its observers and the opponent's position in it, or {unsupported}. */
 	function makeWorld(root, c, w) {
 		const s = streams(c.seed, w);
+		if (root.request.teamPreview) {
+			// team preview: Showdown's own battle at both players' preview, the opponent's spreads drawn (preview.js)
+			if (root.rules !== 'open' || root.beliefs) return {unsupported: 'preview-closed'};
+			return clock('world', () => ({battle: quicken(previewWorld(root, new Rng(s.hidden), s.battle, table).battle), hidden: null, streams: s}));
+		}
 		if (root.beliefs && !setOdds) return {unsupported: 'closed-sheets:no-odds'};
 		return clock('world', () => {
 			let hidden;
@@ -172,10 +193,22 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 		});
 	}
 
+	/** The world on the Rust engine, as this player imagines it; null when it stays on Showdown. */
+	function onRust(root, c, {battle, streams: {battle: seed}}) {
+		if (!rust || (c.depth > 1 && !root.request.teamPreview)) return null;
+		try {
+			return clock('world', () => (root.request.teamPreview ? rust.engine.preview(teamsOf(battle), seed, rust.player) : rust.player.world(worldText(battle), seed)));
+		} catch { // (a rule it does not have, or a number it has no room for: `rust` in the result counts the worlds it took)
+			return null;
+		}
+	}
+
 	/** The opponent's position in a world and the model row that asks for its mix (none: it has one option). */
 	function seatOf(root, c, world) {
 		const {battle, hidden} = world;
 		Object.assign(world, clock('seat', () => {
+			// (at team preview both observers stand where the real ones do: the opponent's reads its own request below)
+			if (root.request.teamPreview) return {mine: Observer4.restore(root.observer), theirs: Shadow.restore(root.shadow).seat()};
 			const rng = new Rng(world.streams.seats);
 			return root.beliefs ? require('./closed').seats(root, battle, hidden, rng, {table, odds: setOdds}) : seats(root, battle, hidden, rng, table);
 		}));
@@ -191,7 +224,7 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 
 	async function search(rootText, c, stop, stopped) {
 		const t0 = performance.now();
-		const out = {cand: c.cand, worlds: [], rows: 0, steps: 0, finished: 0, refused: 0, cut: null, skipped: null, ms: 0};
+		const out = {cand: c.cand, worlds: [], rows: 0, steps: 0, finished: 0, refused: 0, cut: null, skipped: null, ms: 0, rust: 0};
 		const timer = c.budget_ms ? setTimeout(() => stop.now('budget'), c.budget_ms) : null;
 		const halted = () => {
 			if (c.budget_ms && performance.now() - t0 >= c.budget_ms) stop.now('budget');
@@ -217,6 +250,7 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 			const me = root.side, opp = OPP[me];
 			const legal = legalActions(root.request, {exclude: root.refused}).actions;
 			if (c.cand.some(i => i >= legal.length)) throw new Error(`look-ahead: a candidate is not in the legal list of ${legal.length}`);
+			if (root.request.teamPreview) c = {...c, depth: c.preview || 1, worlds: c.preview_worlds || c.worlds};
 
 			// the worlds and the opponent's options in each
 			const perCell = 1 + 2 * (c.depth - 1);
@@ -232,6 +266,8 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 					unsupported = world.unsupported;
 					continue;
 				}
+				world.rust = onRust(root, c, world);
+				if (world.rust) out.rust++;
 				const row = seatOf(root, c, world);
 				worlds.push(world);
 				mixes.push(row ? send([row]) : null);
@@ -291,6 +327,7 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 			/** Plays the cell's next turn; the rows to ask, or null when its value is known. */
 			function step(cell, turn, last) {
 				const {world} = cell;
+				if (world.rust) return stepRust(cell, turn, last);
 				if (turn === 1) {
 					clock('copy', () => { cell.battle = clone(world.battle); });
 					cell.rng = new Rng(world.streams.play); // the same draws in every cell
@@ -312,11 +349,35 @@ function open({calc, encoder, evaluate, table: given = null, odds: setOdds = nul
 					cell.theirs.update(shown(battle, from, opp));
 				});
 				const mine = at(battle, me, cell.mine, root.remaining);
-				if (last) {
-					cell.battle = cell.mine = cell.theirs = null; // (many leaves can be waiting)
+				return rowsOf(cell, mine, last ? null : at(battle, opp, cell.theirs, null));
+			}
+
+			/** The same on the Rust engine. */
+			function stepRust(cell, turn, last) {
+				if (turn === 1) {
+					cell.turn = clock('copy', () => cell.world.rust.cell(cell.world.streams.play, false));
+					cell.rng = {float: () => cell.turn.draw()};
+				}
+				const score = clock('step', () => cell.turn.play(cell.choices.p1, cell.choices.p2));
+				out.steps++;
+				if (score) {
+					out[score.length ? 'finished' : 'refused']++;
+					cell.set(score.length ? score[SIDE[me]] : cell.fallback);
+					return null;
+				}
+				const seat = side => {
+					const {choices, places, block} = clock('position', () => cell.turn.position(SIDE[side]));
+					return {block, n: choices.length, actions: choices.map(choice => ({choice})), tk: places};
+				};
+				return rowsOf(cell, seat(me), last ? null : seat(opp));
+			}
+
+			/** The rows of a position both sides have come to; without the opponent's it is the last. */
+			function rowsOf(cell, mine, theirs) {
+				if (!theirs) {
+					cell.battle = cell.mine = cell.theirs = cell.turn = null; // (many leaves can be waiting)
 					return [{want: 'value', block: mine.block, n: mine.n, m: 0}];
 				}
-				const theirs = at(battle, opp, cell.theirs, null);
 				cell.actions = [mine.actions, theirs.actions];
 				const rows = [{want: 'both', block: mine.block, n: mine.n, m: Math.min(ROLL_WIDTH, mine.n)}];
 				if (theirs.n > 1) rows.push({want: 'policy', block: theirs.block, n: theirs.n, m: Math.min(ROLL_WIDTH, theirs.n)});

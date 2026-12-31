@@ -10,7 +10,7 @@ is exactly the brain without it.
     serve(server, conn)                                  one client's frames, for BrainServer: decisions first, then the rows
                                                          that are waiting, one forward pass between two looks at the socket
 
-What goes over the link, for a turn decision (g, q). The raw policy has answered it before any of this, as at depth 0: the
+What goes over the link, for a turn decision (g, q), and for the team-preview decision when `preview` is above 0. The raw policy has answered it before any of this, as at depth 0: the
 win chance that is said and saved is the raw one, and so is the move whenever something is missing.
 
     decide {..., "look": true}  ->  la {g, q, cand, value, seed, i, chat}      i: the raw policy's move
@@ -95,7 +95,8 @@ class Looks:
         if g not in self.driver.games:
             seed = int.from_bytes(hashlib.sha256(f"{self.brain.seed}|{g}".encode()).digest()[:6], "big")
             self.driver.open({"g": g, "seed": seed}, {SIDE: self.cfg})
-        frame = self.driver.decide({"g": g, "s": SIDE, "q": q, "w": 0, "kind": "move"}, line["probs"], reply["value"],
+        kind = "preview" if line["kind"] == "preview" else "move"
+        frame = self.driver.decide({"g": g, "s": SIDE, "q": q, "w": 0, "kind": kind}, line["probs"], reply["value"],
                                    self.brain.mode, raw=reply["i"], entry=played)
         if not isinstance(frame, dict):                  # skip_top_prob
             self.brain.write(g, {**line, "look_ahead": {"reason": "top_prob"}})
