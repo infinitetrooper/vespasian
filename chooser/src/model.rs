@@ -165,9 +165,7 @@ struct Scorer {
     token: [Linear; 3], // actor, target, switch-in
     props: Linear,
     fact: Linear,
-    in_ln: Norm,
-    mlp: Mlp,
-    out_ln: Norm,
+    feed: Feed,
     score: Linear,
     u: Linear,
     v: Linear,
@@ -175,8 +173,7 @@ struct Scorer {
 
 struct Preview {
     ctx: Vec<f32>,
-    mlp: Mlp,
-    out_ln: Norm,
+    feed: Feed,
     lead: Linear,
     back: Linear,
     u: Linear,
@@ -199,9 +196,7 @@ pub struct Model {
     hot: [Hot; 9], // mon, move, hmon, act, turn, field, hfield, fact, opt
     mon_small: Linear,
     mv_small: Linear,
-    mv_ln: Norm,
-    mv_mlp: Mlp,
-    mv_out_ln: Norm,
+    mv_feed: Feed,
     mv_pool: Linear,
     hmon: Linear,
     mon_ln: Norm,
@@ -217,8 +212,7 @@ pub struct Model {
     fact_desc: Vec<f32>, // [description rows, DF]
     fact_att: Linear,
     fact_tgt: Linear,
-    fact_ln: Norm,
-    fact_mlp: Mlp,
+    fact_feed: Feed,
     ftok_lin: Linear,
     ftok_type: Vec<f32>,
     ftok_count: Vec<f32>,
@@ -245,22 +239,20 @@ extern "C" {
     fn half_free(h: *mut c_void);
     fn half_room() -> *mut c_void;
     fn half_room_free(r: *mut c_void);
-    fn half_mlp_new(x: *const f32) -> *mut c_void;
+    fn half_mlp_new(x: *const f32, d: i32, before: i32, after: i32) -> *mut c_void;
     fn half_mlp_free(m: *mut c_void);
     fn half_mlp(m: *const c_void, room: *mut c_void, rows: i32, x: *mut f32);
     fn half_layers(h: *const c_void, room: *mut c_void, n: i32, z: *mut f32);
 }
 
-/// half.c's copy of the transformer (its layers and the norm after them) and of three feed-forwards, each with the norm after it.
-/// Only read once made, so threads share it.
-struct Half {
-    layers: *mut c_void,
-    moves: *mut c_void,
-    options: *mut c_void,
-    preview: *mut c_void,
-}
+/// half.c's copy of the transformer: its layers and the norm after them. Only read once made, so threads share it.
+struct Half(*mut c_void);
+/// Its copy of a feed-forward.
+struct HalfMlp(*mut c_void);
 unsafe impl Send for Half {}
 unsafe impl Sync for Half {}
+unsafe impl Send for HalfMlp {}
+unsafe impl Sync for HalfMlp {}
 struct Room(*mut c_void);
 
 impl Room {
@@ -270,38 +262,33 @@ impl Room {
     }
 }
 
+fn put(x: &mut Vec<f32>, norm: &Norm, products: &[&Linear]) {
+    x.extend([&norm.w[..], &norm.b[..]].concat());
+    products.iter().for_each(|p| x.extend([&p.w[..], &p.b[..]].concat()));
+}
+
 impl Half {
-    fn new(layers: &[Layer], norm: &Norm, moves: (&Mlp, &Norm), options: (&Mlp, &Norm), preview: (&Mlp, &Norm)) -> Half {
-        fn put(x: &mut Vec<f32>, norm: &Norm, products: &[&Linear]) {
-            x.extend([&norm.w[..], &norm.b[..]].concat());
-            products.iter().for_each(|p| x.extend([&p.w[..], &p.b[..]].concat()));
-        }
+    fn new(layers: &[Layer], norm: &Norm) -> Half {
         let mut x = vec![];
         for l in layers {
             put(&mut x, &l.ln1, &[&l.qkv, &l.proj]);
             put(&mut x, &l.ln2, &[&l.ff1, &l.ff2]);
         }
         put(&mut x, norm, &[]);
-        let mlp = |(m, out): (&Mlp, &Norm)| {
-            let mut x = vec![];
-            put(&mut x, &m.ln, &[&m.fc1, &m.fc2]);
-            put(&mut x, out, &[]);
-            assert!(m.fc1.k == D);
-            // SAFETY: x holds what half_mlp_new reads, in its order.
-            unsafe { half_mlp_new(x.as_ptr()) }
-        };
         // SAFETY: x holds what half_new reads, in its order.
-        let layers = unsafe { half_new(x.as_ptr(), layers.len() as i32) };
-        Half { layers, moves: mlp(moves), options: mlp(options), preview: mlp(preview) }
+        Half(unsafe { half_new(x.as_ptr(), layers.len() as i32) })
     }
 }
 impl Drop for Half {
     fn drop(&mut self) {
-        // SAFETY: made by half_new and half_mlp_new, freed once.
-        unsafe {
-            half_free(self.layers);
-            [self.moves, self.options, self.preview].into_iter().for_each(|m| half_mlp_free(m));
-        }
+        // SAFETY: made by half_new, freed once.
+        unsafe { half_free(self.0) }
+    }
+}
+impl Drop for HalfMlp {
+    fn drop(&mut self) {
+        // SAFETY: made by half_mlp_new, freed once.
+        unsafe { half_mlp_free(self.0) }
     }
 }
 impl Drop for Room {
@@ -311,17 +298,37 @@ impl Drop for Room {
     }
 }
 
-/// norm(mlp(x)) of `rows` rows, in half precision when there is a copy of the two for it
-#[allow(clippy::too_many_arguments)]
-fn feed(half: Option<*mut c_void>, room: &mut Option<Room>, mlp: &Mlp, norm: &Norm, rows: usize, x: &mut [f32], a: &mut Vec<f32>,
-        b: &mut Vec<f32>) {
-    if let Some(half) = half {
-        assert!(x.len() >= rows * D);
-        // SAFETY: x holds the rows, and the room is this thread's own.
-        unsafe { half_mlp(half, Room::of(room), rows as i32, x.as_mut_ptr()) }
-    } else {
-        mlp.add_to(rows, x, a, b);
-        layer_norm_in_place(&mut x[..rows * D], &norm.w, &norm.b);
+/// A feed-forward with the norms next to it.
+struct Feed {
+    before: Option<Norm>,
+    mlp: Mlp,
+    after: Option<Norm>,
+    half: Option<HalfMlp>, // when half precision is asked for
+}
+
+impl Feed {
+    fn new(before: Option<Norm>, mlp: Mlp, after: Option<Norm>, half: bool) -> Feed {
+        let half = half.then(|| {
+            let mut x = vec![];
+            before.iter().for_each(|n| put(&mut x, n, &[]));
+            put(&mut x, &mlp.ln, &[&mlp.fc1, &mlp.fc2]);
+            after.iter().for_each(|n| put(&mut x, n, &[]));
+            assert!(mlp.fc1.k <= D && mlp.fc1.k % 32 == 0);
+            // SAFETY: x holds what half_mlp_new reads, in its order.
+            HalfMlp(unsafe { half_mlp_new(x.as_ptr(), mlp.fc1.k as i32, before.is_some() as i32, after.is_some() as i32) })
+        });
+        Feed { before, mlp, after, half }
+    }
+    /// `rows` rows of x, in place
+    fn run(&self, room: &mut Option<Room>, rows: usize, x: &mut [f32], a: &mut Vec<f32>, b: &mut Vec<f32>) {
+        let x = &mut x[..rows * self.mlp.fc1.k];
+        if let Some(half) = &self.half {
+            // SAFETY: x holds the rows, and the room is this thread's own.
+            return unsafe { half_mlp(half.0, Room::of(room), rows as i32, x.as_mut_ptr()) };
+        }
+        self.before.iter().for_each(|n| layer_norm_in_place(x, &n.w, &n.b));
+        self.mlp.add_to(rows, x, a, b);
+        self.after.iter().for_each(|n| layer_norm_in_place(x, &n.w, &n.b));
     }
 }
 
@@ -349,10 +356,39 @@ fn row_mut(x: &mut [f32], i: usize, d: usize) -> &mut [f32] {
     &mut x[i * d..(i + 1) * d]
 }
 
-/// The batch's distinct moves, each embedded once: rows [U, D], and for every position its 48 moves' rows (0: none, else 1 + row).
-pub struct Moves {
+/// What many places of a batch share, worked out once.
+pub struct Shared {
+    moves: Vec<f32>,               // the distinct moves, embedded: [U, D]
+    move_of: Vec<[u32; 4 * T]>,    // every position's 48 moves' rows (0: none, else 1 + row)
+    mons: Once,                    // what a Pokémon's names and descriptions add to its token, and the token's biases
+    mon_of: Vec<[u32; T]>,
+    past: Once,                    // what its last and locked moves' names add
+    past_of: Vec<[u32; T]>,
+    acts: Once,                    // what an action's move name adds
+    act_of: Vec<[u32; 8]>,
+    picks: Once,                   // what an option's move name and description add
+    pick_of: Vec<[u32; 52]>,
+}
+
+/// Rows of D numbers, each made the first time its key is asked for.
+#[derive(Default)]
+struct Once {
+    seen: HashMap<[u16; 16], u32, std::hash::BuildHasherDefault<Mix>>,
     rows: Vec<f32>,
-    of: Vec<[u32; 4 * T]>,
+}
+impl Once {
+    fn at(&mut self, key: [u16; 16], make: impl FnOnce(&mut [f32])) -> u32 {
+        let next = self.seen.len();
+        let i = *self.seen.entry(key).or_insert(next as u32);
+        if i as usize == next {
+            self.rows.resize((next + 1) * D, 0.0);
+            make(&mut self.rows[next * D..]);
+        }
+        i
+    }
+    fn row(&self, i: u32) -> &[f32] {
+        row(&self.rows, i as usize, D)
+    }
 }
 
 const MOVE_KEY: usize = 2 * MOVE_C + 4 * MOVE_N;
@@ -364,12 +400,26 @@ impl std::hash::Hasher for Mix {
         self.0
     }
     fn write(&mut self, b: &[u8]) {
-        for c in b.chunks(8) {
+        // (two halves at once, 32 bytes a step: each step folds a 128-bit product)
+        let word = |c: &[u8]| {
             let mut w = [0; 8];
             w[..c.len()].copy_from_slice(c);
-            self.0 = (self.0.rotate_left(23) ^ u64::from_le_bytes(w)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            u64::from_le_bytes(w)
+        };
+        let fold = |a: u64, b: u64| {
+            let p = a as u128 * b as u128;
+            p as u64 ^ (p >> 64) as u64
+        };
+        let (mut x, mut y) = (self.0 ^ 0x9E37_79B9_7F4A_7C15, self.0 ^ 0xD6E8_FEB8_6659_FD93);
+        let mut steps = b.chunks_exact(32);
+        for c in &mut steps {
+            x = fold(x ^ word(&c[..8]), 0xA076_1D64_78BD_642F ^ word(&c[8..16]));
+            y = fold(y ^ word(&c[16..24]), 0xE703_7ED1_A0B4_28DB ^ word(&c[24..]));
         }
-        self.0 ^= self.0 >> 29;
+        for c in steps.remainder().chunks(8) {
+            x = fold(x ^ word(c), 0xA076_1D64_78BD_642F);
+        }
+        self.0 = fold(x ^ y.rotate_left(32), 0x8EBC_6AF0_9C88_C6E3);
     }
 }
 
@@ -428,7 +478,8 @@ impl Model {
         let w = |h: &[Hot; 9], i: usize| h[i].width();
         let mon_small = r.linear(w(&hot, 0), D, true);
         let mv_small = r.linear(w(&hot, 1), D, true);
-        let (mv_ln, mv_mlp, mv_out_ln, mv_pool) = (r.norm(D), r.mlp(D), r.norm(D), r.linear(D, D, true));
+        let mv_feed = Feed::new(Some(r.norm(D)), r.mlp(D), Some(r.norm(D)), half);
+        let mv_pool = r.linear(D, D, true);
         let (hmon, mon_ln) = (r.linear(w(&hot, 2), D, true), r.norm(D));
         let act_small = r.linear(w(&hot, 3) + 6, D, true);
         let turn_small = r.linear(w(&hot, 4), D, true);
@@ -440,7 +491,8 @@ impl Model {
         r.linear(D, DF, false).apply(moves, &names[moves_at * D..], &mut fact_move);
         let fact_desc = of_desc(&r.linear(SQ, DF, false));
         let (fact_att, fact_tgt) = (r.linear(D, DF, false), r.linear(D, DF, false));
-        let (fact_ln, fact_mlp, ftok_lin) = (r.norm(DF), r.mlp(DF), r.linear(DF, D, true));
+        let fact_feed = Feed::new(Some(r.norm(DF)), r.mlp(DF), None, half);
+        let ftok_lin = r.linear(DF, D, true);
         let (ftok_type, ftok_count, ftok_ln) = (r.take(K * D), r.take(D), r.norm(D));
         let layers: Vec<Layer> = (0..layers)
             .map(|_| Layer {
@@ -461,31 +513,26 @@ impl Model {
             token: std::array::from_fn(|_| r.linear(D, D, false)),
             props: r.linear(D, D, false),
             fact: r.linear(DF, D, false),
-            in_ln: r.norm(D),
-            mlp: r.mlp(D),
-            out_ln: r.norm(D),
+            feed: Feed::new(Some(r.norm(D)), r.mlp(D), Some(r.norm(D)), half),
             score: r.linear(D, 1, true),
             u: r.linear(D, RANK, false),
             v: r.linear(D, RANK, false),
         };
         let preview = Preview {
             ctx: r.take(D),
-            mlp: r.mlp(D),
-            out_ln: r.norm(D),
+            feed: Feed::new(None, r.mlp(D), Some(r.norm(D)), half),
             lead: r.linear(D, 1, true),
             back: r.linear(D, 1, true),
             u: r.linear(D, RANK, false),
             v: r.linear(D, RANK, false),
         };
         let (value0, value2) = (r.linear(D, D, true), r.linear(D, 1, true));
-        let half = half.then(|| {
-            Half::new(&layers, &norm, (&mv_mlp, &mv_out_ln), (&policy.mlp, &policy.out_ln), (&preview.mlp, &preview.out_ln))
-        });
+        let half = half.then(|| Half::new(&layers, &norm));
         assert!(r.x.is_empty() && r.plan.is_empty(), "weights left over");
         Model {
             head, active, names, moves_at, gain, mon_names, hist_names, move_names, act_name, mon_desc_cols, mon_desc, move_desc,
-            hot, mon_small, mv_small, mv_ln, mv_mlp, mv_out_ln, mv_pool, hmon, mon_ln, act_small, turn_small, act_to_mon,
-            act_to_field, field_small, hfield, field_ln, fact_small, fact_move, fact_desc, fact_att, fact_tgt, fact_ln, fact_mlp,
+            hot, mon_small, mv_small, mv_feed, mv_pool, hmon, mon_ln, act_small, turn_small, act_to_mon,
+            act_to_field, field_small, hfield, field_ln, fact_small, fact_move, fact_desc, fact_att, fact_tgt, fact_feed,
             ftok_lin, ftok_type, ftok_count, ftok_ln, layers, half, norm, ctx_proj, policy, preview, value0, value2,
         }
     }
@@ -502,7 +549,51 @@ impl Model {
         }
     }
 
-    pub fn moves(&self, blocks: &[Block], s: &mut Scratch) -> Moves {
+    pub fn shared(&self, blocks: &[Block], s: &mut Scratch) -> Shared {
+        let n = blocks.len();
+        let (mut mons, mut past, mut acts, mut picks) = (Once::default(), Once::default(), Once::default(), Once::default());
+        let (mut mon_of, mut past_of, mut act_of, mut pick_of) = (vec![[0; T]; n], vec![[0; T]; n], vec![[0; 8]; n], vec![[0; 52]; n]);
+        for (i, b) in blocks.iter().enumerate() {
+            for t in 0..T {
+                let mut key = [0; 16];
+                for (k, (c, ..)) in key.iter_mut().zip(self.mon_names.iter().chain(&self.mon_desc_cols)) {
+                    *k = b.mon_cat.at(t * MON_C + c) as u16;
+                }
+                mon_of[i][t] = mons.at(key, |y| {
+                    self.add_names(&self.mon_names, &b.mon_cat, t * MON_C, y);
+                    for ((col, _, _), table) in self.mon_desc_cols.iter().zip(&self.mon_desc) {
+                        add(y, row(table, b.mon_cat.at(t * MON_C + col), D));
+                    }
+                    add(y, &self.hmon.b);
+                    add(y, &self.mv_pool.b);
+                });
+                let mut key = [0; 16];
+                for (k, (c, ..)) in key.iter_mut().zip(&self.hist_names) {
+                    *k = b.hmon_cat.at(t * HMON_C + c) as u16;
+                }
+                past_of[i][t] = past.at(key, |y| self.add_names(&self.hist_names, &b.hmon_cat, t * HMON_C, y));
+            }
+            for (j, of) in act_of[i].iter_mut().enumerate() {
+                let mut key = [0; 16];
+                key[0] = b.act_cat.at(j * ACT_C + self.act_name.0) as u16;
+                *of = acts.at(key, |y| self.add_names(std::slice::from_ref(&self.act_name), &b.act_cat, j * ACT_C, y));
+            }
+            for (o, of) in pick_of[i].iter_mut().enumerate().take(b.slot[0] + b.slot[1]) {
+                let (id, vec) = (b.sopt_cat.at(o * OPT_C + 2), b.sopt_cat.at(o * OPT_C + 3));
+                let mut key = [0; 16];
+                (key[0], key[1]) = (id as u16, vec as u16);
+                *of = picks.at(key, |y| {
+                    add_product(y, row(&self.names, self.moves_at + id, D), &self.policy.move_gain);
+                    add(y, row(&self.policy.desc, vec, D));
+                });
+            }
+        }
+        assert!(self.mon_names.len() + self.mon_desc_cols.len() <= 16);
+        let (moves, move_of) = self.moves(blocks, s);
+        Shared { moves, move_of, mons, mon_of, past, past_of, acts, act_of, picks, pick_of }
+    }
+
+    fn moves(&self, blocks: &[Block], s: &mut Scratch) -> (Vec<f32>, Vec<[u32; 4 * T]>) {
         let mut seen: HashMap<[u8; MOVE_KEY], u32, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
         let mut first: Vec<(usize, usize)> = vec![];
         let mut of = vec![[0u32; 4 * T]; blocks.len()];
@@ -533,16 +624,15 @@ impl Model {
             self.add_names(&self.move_names, c, m * MOVE_C, x);
             add(x, row(&self.move_desc, c.at(m * MOVE_C + 1), D));
         }
-        layer_norm_in_place(&mut rows, &self.mv_ln.w, &self.mv_ln.b);
-        feed(self.half.as_ref().map(|h| h.moves), &mut s.half, &self.mv_mlp, &self.mv_out_ln, n, &mut rows, a, b);
-        Moves { rows, of }
+        self.mv_feed.run(&mut s.half, n, &mut rows, a, b);
+        (rows, of)
     }
 
     /// The scores (width numbers a position, -inf past its options) and win chances of blocks[from..from + value.len()].
-    pub fn choose(&self, blocks: &[Block], from: usize, mv: &Moves, width: usize, logits: &mut [f32], value: &mut [f32],
+    pub fn choose(&self, blocks: &[Block], from: usize, sh: &Shared, width: usize, logits: &mut [f32], value: &mut [f32],
                   s: &mut Scratch) {
         let n = value.len();
-        let (bl, mo) = (&blocks[from..from + n], &mv.of[from..from + n]);
+        let (bl, mo) = (&blocks[from..from + n], &sh.move_of[from..from + n]);
         let [a, b, c, z, h, ctx, facts, toks, e, pt0, pt1, pt2, pprops, x] = &mut s.b;
 
         // ---- the Pokémon tokens ----
@@ -564,18 +654,12 @@ impl Model {
         let mean = zeros(a, n * T * D);
         for (i, k) in bl.iter().enumerate() {
             for t in 0..T {
-                let y = row_mut(x, i * T + t, D);
-                add(y, &self.hmon.b);
-                add(y, &self.mv_pool.b);
-                self.add_names(&self.mon_names, &k.mon_cat, t * MON_C, y);
-                self.add_names(&self.hist_names, &k.hmon_cat, t * HMON_C, y);
-                for ((col, _, _), table) in self.mon_desc_cols.iter().zip(&self.mon_desc) {
-                    add(y, row(table, k.mon_cat.at(t * MON_C + col), D));
-                }
+                add_all(row_mut(x, i * T + t, D), &[sh.mons.row(sh.mon_of[from + i][t]), sh.past.row(sh.past_of[from + i][t])]);
                 let m = row_mut(mean, i * T + t, D);
-                for j in 0..k.moves[t] {
-                    add_scaled(m, row(&mv.rows, mo[i][t * 4 + j] as usize - 1, D), 1.0 / k.moves[t] as f32);
-                }
+                let rows: [&[f32]; 4] = std::array::from_fn(|j| if j < k.moves[t] { row(&sh.moves, mo[i][t * 4 + j] as usize - 1, D) } else { &NONE });
+                add_all(m, &rows[..k.moves[t]]);
+                let s = 1.0 / k.moves[t].max(1) as f32;
+                m.iter_mut().for_each(|x| *x *= s);
             }
         }
         self.mv_pool.add_to(n * T, mean, x);
@@ -601,13 +685,11 @@ impl Model {
         }
         self.act_small.apply(n * 8, input, c);
         let sum = zeros(e, n * D);
-        for (i, k) in bl.iter().enumerate() {
+        for i in 0..n {
             for j in 0..8 {
-                let y = row_mut(c, i * 8 + j, D);
-                self.add_names(std::slice::from_ref(&self.act_name), &k.act_cat, j * ACT_C, y);
-                add(y, row(b, i * 2 + j / 4, D));
-                add(row_mut(sum, i, D), y);
+                add_all(row_mut(c, i * 8 + j, D), &[sh.acts.row(sh.act_of[from + i][j]), row(b, i * 2 + j / 4, D)]);
             }
+            add_all(row_mut(sum, i, D), &std::array::from_fn::<_, 8, _>(|j| row(c, i * 8 + j, D)));
         }
         zeros(b, n * 8 * D);
         self.act_to_mon.add_to(n * 8, c, b);
@@ -670,17 +752,13 @@ impl Model {
         for ((i, f, _), y) in read.iter().zip(facts.chunks_exact_mut(DF)) {
             let (i, at) = (*i as usize, *f as usize * FACT_C);
             let cat = &bl[i].fact_cat;
-            add(y, row(&self.fact_move, cat.at(at + 3), DF));
-            add(y, row(&self.fact_desc, cat.at(at + 4), DF));
-            for (col, who) in [(1, &*b), (2, &*c)] {
-                let t = cat.at(at + col);
-                if (1..=T).contains(&t) {
-                    add(y, row(who, i * T + t - 1, DF));
-                }
-            }
+            let who = |col: usize, who| match cat.at(at + col) {
+                t @ 1..=T => row(who, i * T + t - 1, DF),
+                _ => &NONE[..DF],
+            };
+            add_all(y, &[row(&self.fact_move, cat.at(at + 3), DF), row(&self.fact_desc, cat.at(at + 4), DF), who(1, b), who(2, c)]);
         }
-        layer_norm_in_place(facts, &self.fact_ln.w, &self.fact_ln.b);
-        self.fact_mlp.add_to(read.len(), facts, a, b);
+        self.fact_feed.run(&mut s.half, read.len(), facts, a, b);
         let pooled = zeros(a, n * K * DF);
         let mut count = vec![0f32; n * K];
         for ((i, _, t), y) in read.iter().zip(facts.chunks_exact(DF)) {
@@ -707,7 +785,7 @@ impl Model {
         // ---- the transformer ----
         if let Some(half) = &self.half {
             // SAFETY: z holds n positions, and the room is this thread's own.
-            unsafe { half_layers(half.layers, Room::of(&mut s.half), n as i32, z.as_mut_ptr()) }
+            unsafe { half_layers(half.0, Room::of(&mut s.half), n as i32, z.as_mut_ptr()) }
             std::mem::swap(h, z);
         } else {
             let mut shift = [0f32; D]; // what every token row still lacks: the biases the layers would add to each
@@ -753,7 +831,7 @@ impl Model {
             let ho = &self.hot[8];
             let wo = ho.width() + 2;
             let mut needs = [Needed::new(n * TOK), Needed::new(n * TOK), Needed::new(n * TOK)];
-            let mut need_mv = Needed::new(mv.rows.len() / D);
+            let mut need_mv = Needed::new(sh.moves.len() / D);
             let mut from_tok: Vec<[u32; 3]> = Vec::with_capacity(opts.len());
             let mut from_mv: Vec<[u32; 4]> = Vec::with_capacity(opts.len());
             let input = zeros(a, opts.len() * wo);
@@ -792,24 +870,23 @@ impl Model {
             for ((need, l), out) in needs.iter().zip(&p.token).zip([&mut *pt0, &mut *pt1, &mut *pt2]) {
                 need.project(h, l, toks, out);
             }
-            need_mv.project(&mv.rows, &p.props, toks, pprops);
+            need_mv.project(&sh.moves, &p.props, toks, pprops);
+            for (y, x) in zeros(a, n * D).chunks_exact_mut(D).zip(ctx.chunks_exact(D)) {
+                add_product(y, x, &p.ctx);
+            }
             for (q, ((i, o, _), y)) in opts.iter().zip(e.chunks_exact_mut(D)).enumerate() {
                 let (i, o) = (*i as usize, *o as usize);
-                for (t, out) in from_tok[q].iter().zip([&*pt0, &*pt1, &*pt2]) {
-                    if *t > 0 {
-                        add(y, row(out, *t as usize - 1, D));
-                    }
+                let mut rows: [&[f32]; 9] = [&NONE; 9];
+                (rows[0], rows[1]) = (sh.picks.row(sh.pick_of[from + i][o]), row(a, i, D));
+                let mut k = 2;
+                let tokens = from_tok[q].iter().zip([&*pt0, &*pt1, &*pt2]);
+                for (at, of) in tokens.chain(from_mv[q].iter().map(|m| (m, &*pprops))).filter(|x| *x.0 > 0) {
+                    rows[k] = row(of, *at as usize - 1, D);
+                    k += 1;
                 }
-                for m in from_mv[q].iter().filter(|m| **m > 0) {
-                    add(y, row(pprops, *m as usize - 1, D));
-                }
-                let cat = &bl[i].sopt_cat;
-                add_product(y, row(&self.names, self.moves_at + cat.at(o * OPT_C + 2), D), &p.move_gain);
-                add(y, row(&p.desc, cat.at(o * OPT_C + 3), D));
-                add_product(y, row(ctx, i, D), &p.ctx);
+                add_all(y, &rows[..k]);
             }
-            layer_norm_in_place(e, &p.in_ln.w, &p.in_ln.b);
-            feed(self.half.as_ref().map(|h| h.options), &mut s.half, &p.mlp, &p.out_ln, opts.len(), e, a, b);
+            p.feed.run(&mut s.half, opts.len(), e, a, b);
             p.score.apply(opts.len(), e, a);
             a.iter_mut().for_each(|x| *x = soft_cap(*x));
             p.u.apply(opts.len(), e, b);
@@ -843,7 +920,7 @@ impl Model {
             }
         }
         let rows = pre.len() * T;
-        feed(self.half.as_ref().map(|h| h.preview), &mut s.half, &p.mlp, &p.out_ln, rows, e, a, b);
+        p.feed.run(&mut s.half, rows, e, a, b);
         let (lead, back, u, v) = (&mut *a, &mut *b, &mut *c, &mut *toks);
         p.lead.apply(rows, e, lead);
         p.back.apply(rows, e, back);

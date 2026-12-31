@@ -62,7 +62,7 @@ typedef struct { half *w; int k, f; } Product;             // panels of 64 featu
 typedef struct { half w[D], b[D]; } Norm;
 typedef struct { Norm ln1, ln2; Product q, k, v, proj, ff1, ff2; } Layer;
 typedef struct { int layers; Layer *l; Norm last; } Half;
-typedef struct { Norm ln, out; Product fc1, fc2; } Mlp;      // 224 -> 448 -> 224
+typedef struct { int d, before, after; Norm first, ln, out; Product fc1, fc2; } Mlp;      // d -> 2d -> d, with a norm before or after it
 
 static void *room(size_t n) {
     void *p;
@@ -131,12 +131,12 @@ static inline h8 all(float x) { half v = (half)x; return (h8){v, v, v, v, v, v, 
 static inline h8 bigger(h8 a, h8 b) { return __builtin_elementwise_max(a, b); }
 static inline h8 smaller(h8 a, h8 b) { return __builtin_elementwise_min(a, b); }
 
-// layer norm of every token (a column) of x into y
-static void norm(const Norm *n, int T, const half *x, half *y) {
+// layer norm of every token (a column of `width` features) of x into y
+static void norm(const Norm *n, int width, int T, const half *x, half *y) {
     for (int t = 0; t < T; t += 32) {
         f4 one[8] = {0}, two[8] = {0};
         h8 ones = all(1), mean[4], s[4];
-        for (int d = 0; d < D; d++) {
+        for (int d = 0; d < width; d++) {
             const h8 *r = (const h8 *)(x + (size_t)d * STRIDE + t);
             for (int i = 0; i < 4; i++) {
                 h8 v = r[i];
@@ -147,14 +147,14 @@ static void norm(const Norm *n, int T, const half *x, half *y) {
         for (int i = 0; i < 4; i++) {
             half m[8], q[8];
             for (int j = 0; j < 8; j++) {
-                float a = one[2 * i + j / 4][j % 4] / D, b = two[2 * i + j / 4][j % 4] / D;
+                float a = one[2 * i + j / 4][j % 4] / width, b = two[2 * i + j / 4][j % 4] / width;
                 m[j] = (half)a;
                 q[j] = (half)(1.0f / __builtin_sqrtf(b - a * a + 1e-5f));
             }
             memcpy(&mean[i], m, 16);
             memcpy(&s[i], q, 16);
         }
-        for (int d = 0; d < D; d++) {
+        for (int d = 0; d < width; d++) {
             const h8 *r = (const h8 *)(x + (size_t)d * STRIDE + t);
             h8 *o = (h8 *)(y + (size_t)d * STRIDE + t);
             h8 w = all(n->w[d]), b = all(n->b[d]);
@@ -164,8 +164,8 @@ static void norm(const Norm *n, int T, const half *x, half *y) {
 }
 
 // z += x (after the product and not inside it: each of its many sums would be rounded to what z holds)
-static void join(int T, const half *x, half *z) {
-    for (int d = 0; d < D; d++)
+static void join(int width, int T, const half *x, half *z) {
+    for (int d = 0; d < width; d++)
         for (int t = 0; t < T; t += 8) *(h8 *)(z + (size_t)d * STRIDE + t) += *(const h8 *)(x + (size_t)d * STRIDE + t);
 }
 
@@ -266,38 +266,38 @@ static inline void turn(h8 r[8]) {                          // 8 rows of 8, tran
     }
 }
 
-// x [rows][D] in full precision -> z on its side
-static void enter(int rows, const float *x, half *z) {
+// x [rows][width] in full precision -> z on its side
+static void enter(int width, int rows, const float *x, half *z) {
     int t = 0;
     for (; t + 8 <= rows; t += 8)
-        for (int d = 0; d < D; d += 8) {
+        for (int d = 0; d < width; d += 8) {
             h8 r[8];
-            for (int i = 0; i < 8; i++) r[i] = __builtin_convertvector(*(const u8 *)(x + (size_t)(t + i) * D + d), h8);
+            for (int i = 0; i < 8; i++) r[i] = __builtin_convertvector(*(const u8 *)(x + (size_t)(t + i) * width + d), h8);
             turn(r);
             for (int i = 0; i < 8; i++) *(h8 *)(z + (size_t)(d + i) * STRIDE + t) = r[i];
         }
     for (; t < rows; t++)
-        for (int d = 0; d < D; d++) z[(size_t)d * STRIDE + t] = (half)x[(size_t)t * D + d];
+        for (int d = 0; d < width; d++) z[(size_t)d * STRIDE + t] = (half)x[(size_t)t * width + d];
 }
 
 // and back
-static void leave(int rows, const half *z, float *x) {
+static void leave(int width, int rows, const half *z, float *x) {
     int t = 0;
     for (; t + 8 <= rows; t += 8)
-        for (int d = 0; d < D; d += 8) {
+        for (int d = 0; d < width; d += 8) {
             h8 r[8];
             for (int i = 0; i < 8; i++) r[i] = *(const h8 *)(z + (size_t)(d + i) * STRIDE + t);
             turn(r);
-            for (int i = 0; i < 8; i++) *(u8 *)(x + (size_t)(t + i) * D + d) = __builtin_convertvector(r[i], u8);
+            for (int i = 0; i < 8; i++) *(u8 *)(x + (size_t)(t + i) * width + d) = __builtin_convertvector(r[i], u8);
         }
     for (; t < rows; t++)
-        for (int d = 0; d < D; d++) x[(size_t)t * D + d] = (float)z[(size_t)d * STRIDE + t];
+        for (int d = 0; d < width; d++) x[(size_t)t * width + d] = (float)z[(size_t)d * STRIDE + t];
 }
 
 // ---------------------------------------------------------------- weights
-static const float *read_norm(Norm *n, const float *x) {
-    for (int i = 0; i < D; i++) n->w[i] = (half)x[i], n->b[i] = (half)x[D + i];
-    return x + 2 * D;
+static const float *read_norm(Norm *n, int width, const float *x) {
+    for (int i = 0; i < width; i++) n->w[i] = (half)x[i], n->b[i] = (half)x[width + i];
+    return x + 2 * width;
 }
 // w [k][f of `all`], b [all]: the f columns from `from`, times `by`
 static Product pack(const float *w, const float *b, int k, int whole, int from, int f, float by) {
@@ -314,31 +314,33 @@ void *half_new(const float *x, int layers) {
     h->layers = layers;
     h->l = room(layers * sizeof(Layer));
     for (Layer *l = h->l; l < h->l + layers; l++) {
-        x = read_norm(&l->ln1, x);
+        x = read_norm(&l->ln1, D, x);
         const float *b = x + 3 * D * D;
         l->q = pack(x, b, D, 3 * D, 0, D, 0.17677669529663687f);                     // 1 / sqrt(32), the scores' scale
         l->k = pack(x, b, D, 3 * D, D, D, 1);
         l->v = pack(x, b, D, 3 * D, 2 * D, D, 1);
         x = b + 3 * D;
         l->proj = pack(x, x + D * D, D, D, 0, D, 1);
-        x = read_norm(&l->ln2, x + D * D + D);
+        x = read_norm(&l->ln2, D, x + D * D + D);
         l->ff1 = pack(x, x + D * WIDE, D, WIDE, 0, WIDE, 1);
         x += D * WIDE + WIDE;
         l->ff2 = pack(x, x + WIDE * D, WIDE, D, 0, D, 1);
         x += WIDE * D + D;
     }
-    read_norm(&h->last, x);
+    read_norm(&h->last, D, x);
     return h;
 }
 
-// x: ln, fc1, fc2, and the norm after them
-void *half_mlp_new(const float *x) {
+// x: the norm before it if there is one, ln, fc1, fc2, and the norm after it if there is one
+void *half_mlp_new(const float *x, int d, int before, int after) {
     Mlp *m = room(sizeof *m);
-    x = read_norm(&m->ln, x);
-    m->fc1 = pack(x, x + D * 2 * D, D, 2 * D, 0, 2 * D, 1);
-    x += D * 2 * D + 2 * D;
-    m->fc2 = pack(x, x + 2 * D * D, 2 * D, D, 0, D, 1);
-    read_norm(&m->out, x + 2 * D * D + D);
+    m->d = d, m->before = before, m->after = after;
+    if (before) x = read_norm(&m->first, d, x);
+    x = read_norm(&m->ln, d, x);
+    m->fc1 = pack(x, x + d * 2 * d, d, 2 * d, 0, 2 * d, 1);
+    x += d * 2 * d + 2 * d;
+    m->fc2 = pack(x, x + 2 * d * d, 2 * d, d, 0, d, 1);
+    if (after) read_norm(&m->out, d, x + 2 * d * d + d);
     return m;
 }
 
@@ -364,9 +366,12 @@ typedef struct {
     half z[(D + 1) * STRIDE], a[(D + 1) * STRIDE], q[D * STRIDE], k[D * STRIDE], o[(D + 32) * STRIDE], h[(WIDE + 1) * STRIDE];
     half g[(2 * D + 1) * STRIDE], v[(SOME + 32) * 256], s[PLACES][TOK][32];
 } Room;
+static void ones(half *x, int row) {
+    for (int t = 0; t < STRIDE; t++) x[(size_t)row * STRIDE + t] = 1;
+}
 void *half_room(void) {
     Room *r = room(sizeof *r);
-    for (int t = 0; t < STRIDE; t++) r->a[D * STRIDE + t] = r->o[D * STRIDE + t] = r->h[WIDE * STRIDE + t] = r->g[2 * D * STRIDE + t] = 1;
+    ones(r->a, D), ones(r->o, D), ones(r->h, WIDE);
     return r;
 }
 void half_room_free(void *r) { free(r); }
@@ -377,43 +382,46 @@ void half_layers(const void *model, void *work, int n, float *z) {
     Room *r = work;
     for (int at = 0; at < n; at += PLACES, z += SOME * D) {
         int here = n - at < PLACES ? n - at : PLACES, rows = here * TOK, T = (rows + 31) / 32 * 32;
-        enter(rows, z, r->z);
+        enter(D, rows, z, r->z);
         SET();
         for (const Layer *l = m->l; l < m->l + m->layers; l++) {
-            norm(&l->ln1, T, r->z, r->a);
+            norm(&l->ln1, D, T, r->z, r->a);
             product(&l->q, T, r->a, r->q);
             product(&l->k, T, r->a, r->k);
             upright(&l->v, T, r->a, r->v);
             for (int i = 0; i < D; i += HD) attend(here, r->q + i * STRIDE, r->k + i * STRIDE, r->v + i, r->o + i * STRIDE, r->s);
             product(&l->proj, T, r->o, r->a);
-            join(T, r->a, r->z);
-            norm(&l->ln2, T, r->z, r->a);
+            join(D, T, r->a, r->z);
+            norm(&l->ln2, D, T, r->z, r->a);
             product(&l->ff1, T, r->a, r->h);
             gelu(WIDE, T, r->h);
             product(&l->ff2, T, r->h, r->a);
-            join(T, r->a, r->z);
+            join(D, T, r->a, r->z);
         }
         CLR();
-        norm(&m->last, T, r->z, r->a);
-        leave(rows, r->a, z);
+        norm(&m->last, D, T, r->z, r->a);
+        leave(D, rows, r->a, z);
     }
 }
 
-// x [rows][D] -> out(x + fc2(gelu(fc1(ln(x))))), in place
+// x [rows][d] -> x + fc2(gelu(fc1(ln(x)))), with the norm before and after it, in place
 void half_mlp(const void *model, void *work, int rows, float *x) {
     const Mlp *m = model;
     Room *r = work;
-    for (int at = 0; at < rows; at += SOME, x += SOME * D) {
+    int d = m->d;
+    ones(r->a, d), ones(r->g, 2 * d);
+    for (int at = 0; at < rows; at += SOME, x += SOME * d) {
         int here = rows - at < SOME ? rows - at : SOME, T = (here + 31) / 32 * 32;
-        enter(here, x, r->z);
+        enter(d, here, x, r->z);
         SET();
-        norm(&m->ln, T, r->z, r->a);
+        if (m->before) norm(&m->first, d, T, r->z, r->z);
+        norm(&m->ln, d, T, r->z, r->a);
         product(&m->fc1, T, r->a, r->g);
-        gelu(2 * D, T, r->g);
+        gelu(2 * d, T, r->g);
         product(&m->fc2, T, r->g, r->a);
-        join(T, r->a, r->z);
+        join(d, T, r->a, r->z);
         CLR();
-        norm(&m->out, T, r->z, r->a);
-        leave(here, r->a, x);
+        if (m->after) norm(&m->out, d, T, r->z, r->z);
+        leave(d, here, r->z, x);
     }
 }
