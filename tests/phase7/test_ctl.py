@@ -161,7 +161,7 @@ def test_what_is_refused(project):
     _make(project, "final")
     _make(project, "v2")
     assert "exists already" in refused("start.sh", "--new", "runs/final")
-    assert "--config is for a new run" in refused("start.sh", "runs/final", "--config", "x.json")
+    assert "--config and --model are for a new run" in refused("start.sh", "runs/final", "--config", "x.json")
     for script in SCRIPTS:
         assert "runs/final, runs/v2" in refused(script)
     assert _live(project) == []
