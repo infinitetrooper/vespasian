@@ -1,0 +1,22 @@
+[package]
+name = "vespasian_battles_node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The napi-rs binding of look-ahead's simulated turns (loaded by engine/src/lookahead/rust.js)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+vespasian_battles = { path = "../core" }
+vespasian_inputs = { path = "../../inputs/core" }
+
+[build-dependencies]
+napi-build = "2"
+sha2 = "0.10"

@@ -4,7 +4,8 @@
 //
 //   new LookAhead({brain, settings, now = Date.now})      brain: client.js tcpBrain; settings: its .lookAhead, the engine's
 //                                                         settings with budget_ms, the longest a turn may take
-//     .wants(out) -> whether this is a decision to look ahead at: a turn with more than one option
+//     .wants(out) -> whether this is a decision to look ahead at: a turn with more than one option, and team preview when
+//         the settings' `preview` is above 0 (open sheets; with closed sheets the engine answers 'unsupported:preview-closed')
 //     .decide({pipe, request, refused, out, head, t0}) -> Promise<{reply, look}>
 //         reply: the brain's answer, as without a look-ahead: {i, value, chat}; look: for decisions.jsonl, {reason: null when
 //         the move is the look-ahead's, raw: the raw policy's move, ms, rows}. It is there before t0 + budget_ms whatever the
@@ -30,7 +31,7 @@ class LookAhead {
 	}
 
 	wants(out) {
-		return out.kind === 'move' && out.n > 1;
+		return out.n > 1 && (out.kind === 'move' || (out.kind === 'preview' && this.settings.preview > 0));
 	}
 
 	async decide({pipe, request, refused, out, head, t0}) {

@@ -398,6 +398,7 @@ impl Dex {
 }
 
 /// The names of one game: the Dex's, and those it does not have.
+#[derive(Clone)]
 pub struct Ids {
     pub dex: Arc<Dex>,
     more: Vec<String>,

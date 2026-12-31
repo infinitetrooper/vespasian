@@ -65,6 +65,7 @@ pub fn holder_in(cmd: &str, ability: Option<&str>, has_of: bool) -> Holder {
     }
 }
 
+#[derive(Clone)]
 pub struct Revealed {
     closed: bool,
     /// by side and sheet index

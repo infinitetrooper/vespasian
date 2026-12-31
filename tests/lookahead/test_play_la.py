@@ -78,6 +78,24 @@ def test_the_other_settings(model, block):
     check_records(keep, block)
 
 
+def test_team_preview_is_looked_ahead_too(model):
+    keep, block = [], {"depth": 1, "preview": 3, "preview_worlds": 2, "max_leaves": 400}
+    sched = schedule.schedule(SEED + 5, "final", 0, 2)
+    kw = {"pool": "top25", "record": True, "look_ahead": {"A": block, "B": None}}
+    r = play.play_games(model, model, sched, max_in_flight=4, keep=keep, **kw)
+    previews = [x for x in keep if x["worlds"] and x["worlds"][0]["opp"][0].startswith("team ")]
+    assert len(previews) == 4 and all(x["reason"] is None and len(x["worlds"]) == 2 for x in previews)       # one a game of side A
+    assert all(len(x["cand"]) == 6 and x["rows"] <= 2 * (1 + 6 * 3 * 5) for x in previews)
+    assert r["onepass"]["passed"] and not r["look_ahead"]["errors"] and r["look_ahead"]["lost"] == 0
+    check_records(keep, block)
+    again = []
+    rb = play.play_games(model, model, sched, max_in_flight=1, keep=again, **kw)
+    assert games_of(rb) == games_of(r) and rb["scores"] == r["scores"]
+    off = []
+    play.play_games(model, model, sched, max_in_flight=4, keep=off, pool="top25", look_ahead={"A": {"depth": 1}, "B": None})
+    assert not [x for x in off if x["worlds"] and x["worlds"][0]["opp"][0].startswith("team ")]
+
+
 def test_too_small_a_max_leaves_leaves_the_raw_policy(model):
     r = play.play_games(model, "random", schedule.schedule(SEED + 2, "final", 0, 1), max_in_flight=2, pool="top25",
                         look_ahead={"A": {"depth": 3, "max_leaves": 12}, "B": None})     # 5 rows a cell: one candidate at most

@@ -16,6 +16,8 @@
     average_worlds(tables, sigmas) -> q float64[K]   the mean over the worlds of each world's q. The opponent's options
         may differ from world to world; "reweight" and "best_reply" take the result as improved(policy, cand, [1.0],
         q[:, None])
+    foreseen(policy, cand, sigma, table, share) -> sigma    the opponent's mix when `share` of it looks ahead too: it knows my
+        policy (trimmed, as I would play it) and reweights its own mix by what each option leaves me
     target(cand, probs) -> (int16[K], float32[K])    what training stores
 """
 from __future__ import annotations
@@ -24,6 +26,7 @@ import numpy as np
 
 ROUNDS = 600                                            # regret matching+ for the equilibrium
 TIE = 1e-12                                             # averages this close are equal up to rounding
+OPP_TEMPERATURE = 0.03                                  # of an opponent that looks ahead: as ours by default
 TRIM_INVERSE = 20.0                                     # 1 / sampling.TRIM_RATIO, exact
 
 
@@ -111,6 +114,16 @@ def average_worlds(tables, sigmas) -> np.ndarray:
     if not len(tables) or len(tables) != len(sigmas) or len({len(t) for t in tables}) != 1:
         raise ValueError("each world needs a table and a sigma, and every table the same candidates")
     return np.mean([_values(s, t)[0] for t, s in zip(tables, sigmas)], axis=0)
+
+
+def foreseen(policy, cand, sigma, table, share: float) -> np.ndarray:
+    sigma = np.asarray(sigma, np.float64)
+    _, table = _values(sigma, table)
+    mine = trimmed(np.asarray(policy, np.float64)[np.asarray(cand)])
+    with np.errstate(divide="ignore"):
+        w = np.log(sigma) - mine @ table / OPP_TEMPERATURE
+    theirs = np.exp(w - w.max())
+    return share * theirs / theirs.sum() + (1 - share) * sigma
 
 
 def target(cand, probs) -> tuple[np.ndarray, np.ndarray]:

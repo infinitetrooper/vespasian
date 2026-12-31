@@ -11,6 +11,7 @@ unsafe_code = "forbid"
 [dependencies]
 pikapro = { path = "../../sim/engine" }
 pikapro-protocol = { path = "../../sim/protocol" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 vespasian_encoder = { path = "../../encoder/core" }
 vespasian_inputs = { path = "../../inputs/core" }

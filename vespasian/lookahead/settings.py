@@ -16,6 +16,7 @@ from vespasian.models import SHARE, _fail, _number, _object, _one_of
 
 RULES = ("reweight", "best_reply", "equilibrium")
 OPP_MODELS = ("seat", "predict")
+ENGINES = ("js", "rust")
 
 
 def _whole(low: int, high: int):
@@ -38,7 +39,13 @@ PLAY = {
     **BOTH,
     "rule": ("reweight", _one_of(*RULES)),              # select.improved
     "opp_model": ("seat", _one_of(*OPP_MODELS)),        # where the opponent's mix comes from
+    "opp_looks": (0.0, _number(0, 1)),                  # share of the opponent's mix that looks ahead too (select.foreseen); not for `equilibrium`
     "budget_ms": (0, _whole(0, 60_000)),                # 0 = no time limit
+    "engine": ("js", _one_of(*ENGINES)),                # where the simulated turns run: Showdown or the Rust engine; the same results
+    # Team preview (open sheets only; docs/look-ahead.md). preview: 0 off; 1 both sides choose and the leads come in; 2, 3:
+    # one or two turns are then played on by the model's own policy, as the deeper turns of `depth` are
+    "preview": (0, _whole(0, 3)),
+    "preview_worlds": (0, _whole(0, 16)),               # sampled worlds a team-preview decision; 0: as `worlds`
 }
 TRAIN = {
     **BOTH,

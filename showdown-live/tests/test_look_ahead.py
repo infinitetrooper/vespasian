@@ -143,7 +143,8 @@ def test_a_look_ahead_over_the_link(brains, bot_rows):
     b, link = brains("on")
     off.send({"t": "profile"}), link.send({"t": "profile"})
     assert "look_ahead" not in off.read()[0]
-    assert link.read()[0]["look_ahead"] == {"depth": 1, "opp_width": 3, "worlds": 1, "opp_model": "seat", "max_leaves": 150, "budget_ms": 5000}
+    assert link.read()[0]["look_ahead"] == {"depth": 1, "opp_width": 3, "worlds": 1, "opp_model": "seat", "max_leaves": 150, "budget_ms": 5000,
+                                           "preview": 0, "preview_worlds": 0, "engine": "js"}
     off.send(_decide("g1", 1, r)), link.send(_decide("g1", 1, r, look=True))
     raw, la = off.read()[0], link.read()[0]
     assert la["t"] == "la" and len(la["cand"]) == 6
@@ -228,7 +229,8 @@ def test_rows_of_many_cells_share_passes_and_a_decision_goes_first(brains, bot_r
 
 # ------------------------------------------------------------------------------------------ games on the local server
 @pytest.mark.parametrize("look,games,closed,looked", [("depth=1,my_width=3,opp_width=2", 2, False, True), ("depth=1,budget_ms=1", 1, False, False),
-                                                     ("depth=1", 1, True, False)])
+                                                     ("depth=1", 1, True, False),
+                                                     ("depth=1,my_width=3,opp_width=2,preview=2,preview_worlds=2", 1, False, True)])
 def test_games(golden_file, tmp_path, look, games, closed, looked):
     from livetest import look_ahead_check
     from livetest.session import LocalSession, TEAMS
