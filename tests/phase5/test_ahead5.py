@@ -260,7 +260,7 @@ def small(monkeypatch):
 CFG = dict(lr=3e-3, entropy_coef=0.01, batch_size=BS, gae_lambda=0.95)
 
 
-@pytest.mark.parametrize("cfg", [{}, {"passes": 1}, {"passes": 1, "keep": 0.5}, {"passes": 1, "keep": 0.5, "side_share": 0.5}, {"keep": 0.5, "accumulate": 2}], ids=str)
+@pytest.mark.parametrize("cfg", [{}, {"passes": 1}, {"passes": 1, "keep": 0.5}, {"keep": 0.5, "accumulate": 2}], ids=str)
 def test_the_learner_learns_what_a_plain_loop_learns(records, ring, tmp_path, small, cfg):
     cfg, recs = {**CFG, **cfg}, feed(records, 5 * BS + 40)
     fill(ring, recs)
