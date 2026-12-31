@@ -49,9 +49,15 @@ This is asked of three kinds of opponent, because the answer differs a lot:
 
 (Share of whole turns guessed right.) V2 reads itself and its neighbours, and others much less. So a switch that moves the fixed sets only may have
 changed the style and not the skill. The share right also depends on how random the player being read is, so compare the *loss above a
-perfect reader*, against itself (I3 0.703, I11 0.620; lower is better) and against the panel (1.672 and 1.485).
+perfect reader*.
 
-**The mark that counts for a trial** is that loss against the panel, players from outside the run. `switches` and the table lead with it. The
+**Too sure.** Trained by self-play, a model grows too sure of its guesses against players it never met. The plain loss punishes that more than it
+rewards knowing more: models of 22,000 games had 2.18 against the panel and the same runs at 40,000 games 2.41, though those are 129 rating points
+stronger and guess 12.3% of turns right, not 8.1%. So each model's scores are first divided by the one number that suits it best, fitted on
+half of the team pairs and measured on the other half. What is left is what it knows. What that took off stands in its own row, `too sure`; it
+decides nothing, but look-ahead at play can use the same number to correct the model.
+
+**The mark that counts for a trial** is that loss, after the softening, against the panel: players from outside the run. `switches` and the table lead with it. The
 same figure against itself stands beside it and decides nothing, because self-play flatters it.
 
 **Judge.** The squared miss of the win estimate (0 is perfect, 0.25 a coin flip):

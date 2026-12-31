@@ -60,6 +60,20 @@ def test_a_pokemon_with_one_option_is_not_counted():
     assert (g["mons"], g["mon_hits"]) == (1, 1)
 
 
+def test_being_too_sure_is_taken_out_of_what_a_model_knows():
+    """The same knowledge, said twice as surely: a worse loss, the same `known`. A model that knows nothing gains nothing."""
+    rng, rows = np.random.default_rng(1), {k: np.zeros((400, len(measure.COLUMNS))) for k in ("right", "sure", "none")}
+    for i in range(400):
+        p = rng.dirichlet(np.ones(8))
+        choice = int(rng.choice(8, p=p))
+        for k, scores in (("right", np.log(p)), ("sure", 2 * np.log(p)), ("none", np.zeros(8))):
+            measure.add_guess(rows[k][i], measure.guess(scores, p, choice, None), False)
+    unit = np.arange(400) // 2
+    excess, known = ({k: f(r).mean() for k, r in rows.items()} for f in (lambda r: r[:, measure.AT["turn_excess"]], lambda r: measure.known(r, unit)))
+    assert excess["sure"] > .1 and known["sure"] == pytest.approx(0, abs=1e-9) and known["right"] == pytest.approx(0, abs=1e-9)
+    assert known["none"] == pytest.approx(excess["none"]) and known["none"] > .3
+
+
 def test_a_perfect_reader_has_no_excess_loss():
     p = np.array([.7, .3])
     assert measure.guess(np.log(p), p, 0, None)["excess"] == pytest.approx(0)
@@ -103,7 +117,7 @@ def test_the_effect_of_a_switch_comes_back_from_a_crossed_trial(tmp_path):
 
 def test_the_switches_lead_with_the_guess_against_the_panel():
     row = {"a": (0.1, 0.05)}
-    lines = report.switches_table({"other": row, "itself_guess_excess": row, "rating": row, "guess_excess": row}).splitlines()[4:]
+    lines = report.switches_table({"other": row, "itself_guess_known": row, "rating": row, "guess_known": row}).splitlines()[4:]
     assert [x.split(":")[0].split(" |")[0].strip("| ") for x in lines] == ["Panel", "Rating", "Itself", "other"]
 
 
@@ -182,7 +196,7 @@ def test_a_trial_folder_from_end_to_end(tiny, tmp_path):
     assert set(got) == {"run-a/final", "run-b/final", "run-a/part25", "run-b/part25"}
     r = got["run-a/final"]
     assert r["games"] == 16 and r["rating"]["low"] < r["rating"]["value"] < r["rating"]["high"] and set(r["members"]) == {"M1", "M2"}
-    assert {"rating", "rating_open", "rating_closed", "between", "fixed_judge_M1", "fixed_judge_M2", "itself_guess_excess", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
+    assert {"rating", "rating_open", "rating_closed", "between", "fixed_judge_M1", "fixed_judge_M2", "itself_guess_known", "guess_known", "guess_too_sure", "guess_turn", "guess_mon", "guess_excess", "judge", "fixed_judge", "fixed_guess_turn"} <= set(r)
     before = {p: p.stat().st_mtime_ns for p in (tmp_path / "out").rglob("*.npz") if p.name != "units.npz"}
     assert report.run(trial, panel, tmp_path / "out", **args) == got       # finished games are kept, not played again
     assert before == {p: p.stat().st_mtime_ns for p in before}
