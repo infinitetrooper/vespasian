@@ -20,9 +20,7 @@ pass is then in full precision, and nothing else changes. Learning stays in full
 - The matrix products run on the M1's matrix unit: through Apple's Accelerate in full precision, and by its own instructions in
   half precision (`chooser/src/half.c`). Apple does not document those instructions, and an M4 or later does not have them.
 - It reads the encoder's blocks directly. PyTorch's path first turns them into tensors.
-- 64 positions go through together, and 320 of their tokens at a time in the half-precision layers, so the numbers stay in the
-  processor's cache.
-- A model with `skip_empty` (off by default) shows its layers only the live tokens: about 15 of 20 on MD V2's real choices.
+- 64 positions go through together, and 16 in the half-precision layers, so the numbers stay in the processor's cache.
 
 **A change to the model goes into both** `vespasian/model5/net.py` and `chooser/src/`. The library refuses weights it does not
 know, and the tests compare the two.
@@ -53,10 +51,8 @@ precision on the GPU, and V3's game maker had two threads. Two rounds each.
 | Choosing alone, PyTorch | | 9.9 | |
 | Choosing alone, full precision | | 4.6 | |
 | Choosing alone, half precision | | 2.4, 2.4 | |
-| The same, empty slots left out (`skip_empty`) | | 2.2, 2.2 | |
 | All three flat out, half precision | 5.1, 5.3 | 3.6, 5.2 | 2.5, 3.8 |
-| The same, empty slots left out | 5.3, 5.4 | 4.4, 4.9 | 3.5, 3.9 |
-| The same, all slots, two threads choosing | 5.5, 5.5 | 4.2, 4.2 | 4.3, 4.3 |
+| The same, two threads choosing | 5.5, 5.5 | 4.2, 4.2 | 4.3, 4.3 |
 | **Each held to 5.5**, half precision | 5.5, 5.5 | 5.5, 5.5 | 5.5, 5.5 |
 
 So the three keep 5.5 together: 100 million games in 6.4 days without pauses. The jobs did not hand work to each other, and no
@@ -72,5 +68,5 @@ for a whole core), and sharing the choices between GPU and processor (the GPU th
 ## Tests
 
 `tests/phase5/test_chooser5.py`: the same answers for turns, previews, and any batch size; new weights are noticed; whole self-play
-games replayed with the same moves; half precision within its marks; a model with `skip_empty`, from 12 to 20 tokens (and fewer) mixed in one batch. Away from a Mac, plain C stands in for the matrix unit, so a
+games replayed with the same moves; half precision within its marks. Away from a Mac, plain C stands in for the matrix unit, so a
 change of `half.c` also needs the tests run on the Mac.
