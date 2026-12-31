@@ -179,6 +179,9 @@ def _measures(rows: np.ndarray, unit: np.ndarray) -> dict:
     def of(num, den):
         return measure.ratio(np.bincount(unit, num, size), np.bincount(unit, den, size))
     out = {k: of(_column(rows, a), _column(rows, n)) for k, (a, n) in _SUMS.items()}
+    known = measure.known(rows, unit)
+    out["guess_known"] = of(known, _column(rows, "turn_n"))
+    out["guess_too_sure"] = of(_column(rows, "turn_excess") - known, _column(rows, "turn_n"))
     for sheets, which in (("open", 0), ("closed", 1)):
         on = _column(rows, "closed") == which
         if on.any():
@@ -259,9 +262,11 @@ def run(trial, folder, out, *, pairs: int, part_pairs: int, between: int, bot_pa
             unit = np.arange(len(every)) // 2        # (both games of a team pair)
             found |= {f"fixed_{n}": v for n, v in _measures(every, unit).items()}
             whose = np.concatenate([[s.split("-", 1)[1].rsplit("-", 1)[0]] * len(x) for s, x in by_set.items()])
+            known = measure.known(every, unit)
             for name in sorted(set(whose)):
                 on = whose == name
-                for n, (num, den) in {"judge": (_judged(every, "sq"), _judged(every, "n")), "guess_turn": (_column(every, "turn_hit"), _column(every, "turn_n"))}.items():
+                for n, (num, den) in {"judge": (_judged(every, "sq"), _judged(every, "n")), "guess_turn": (_column(every, "turn_hit"), _column(every, "turn_n")),
+                                      "guess_known": (known, _column(every, "turn_n"))}.items():
                     found[f"fixed_{n}_{name}"] = measure.ratio(np.bincount(unit, num * on), np.bincount(unit, den * on))
         if ((k, "finished"), 0) in got:
             e = got[(k, "finished"), 0]
@@ -285,11 +290,13 @@ def run(trial, folder, out, *, pairs: int, part_pairs: int, between: int, bot_pa
     return json.loads((out / "scores.json").read_text())
 
 
-SHOWN = (("guess_excess", "Panel: guess, loss above a perfect reader (the mark, lower is better)", 1, 3), ("rating", "Rating", 1, 0),
+SHOWN = (("fixed_guess_known", "Fixed: guess, loss above a perfect reader (the mark, lower is better)", 1, 3), ("rating", "Rating", 1, 0),
+         ("fixed_guess_known_I2", "The mark on I2's games", 1, 3), ("fixed_guess_known_I10", "The mark on I10's games", 1, 3),
+         ("fixed_guess_too_sure", "Fixed: guess, loss from being too sure", 1, 3),
          ("guess_turn", "Panel: guess, turn %", 100, 1), ("guess_mon", "Panel: guess, each Pokémon %", 100, 1),
-         ("itself_guess_excess", "Itself: guess, loss above a perfect reader", 1, 3), ("itself_guess_turn", "Itself: guess, turn %", 100, 1),
+         ("itself_guess_known", "Itself: guess, loss above a perfect reader", 1, 3), ("itself_guess_turn", "Itself: guess, turn %", 100, 1),
          ("itself_guess_mon", "Itself: guess, each Pokémon %", 100, 1),
-         ("fixed_guess_turn", "Fixed: guess, turn %", 100, 1), ("fixed_guess_mon", "Fixed: guess, each Pokémon %", 100, 1), ("fixed_guess_loss", "Fixed: guess loss", 1, 3),
+         ("fixed_guess_turn", "Fixed: guess, turn %", 100, 1), ("fixed_guess_mon", "Fixed: guess, each Pokémon %", 100, 1),
          ("fixed_judge", "Fixed: judge's miss", 1, 4), ("judge_error", "Judge error without luck", 1, 4), ("judge_less_reference", "Judge's miss less the reference's", 1, 4),
          ("said_less_won", "Said less won, points", 100, 1), ("right_when_sure", "Right when 95% sure, %", 100, 1), ("maxdamage", "Wins against max-damage %", 100, 0))
 
@@ -341,7 +348,7 @@ def switches_table(found: dict) -> str:
     order = {n: i for i, (n, *_) in enumerate(SHOWN)}
     title = {n: t for n, t, *_ in SHOWN}
     for n, of in sorted(found.items(), key=lambda kv: order.get(kv[0], len(order))):
-        by, d = scale.get(n, (100, 1) if "guess" in n and "loss" not in n and "excess" not in n else (1, 4))
+        by, d = scale.get(n, (100, 1) if "guess" in n and "loss" not in n and "excess" not in n and "known" not in n and "too_sure" not in n else (1, 4))
         rows.append(f"| {title.get(n, n)} | " + " | ".join(f"{by * v:+.{d}f} ({by * e:.{d}f})" for v, e in of.values()) + " |")
     return "\n".join(rows)
 

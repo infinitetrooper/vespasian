@@ -49,10 +49,19 @@ This is asked of three kinds of opponent, because the answer differs a lot:
 
 (Share of whole turns guessed right.) V2 reads itself and its neighbours, and others much less. So a switch that moves the fixed sets only may have
 changed the style and not the skill. The share right also depends on how random the player being read is, so compare the *loss above a
-perfect reader*, against itself (I3 0.703, I11 0.620; lower is better) and against the panel (1.672 and 1.485).
+perfect reader*.
 
-**The mark that counts for a trial** is that loss against the panel, players from outside the run. `switches` and the table lead with it. The
-same figure against itself stands beside it and decides nothing, because self-play flatters it.
+**Too sure.** Trained by self-play, a model grows too sure of its guesses against players it never met. The plain loss punishes that more than it
+rewards knowing more: models of 22,000 games had 2.18 against the panel and the same runs at 40,000 games 2.41, though those are 129 rating points
+stronger and guess 12.3% of turns right, not 8.1%. So each model's scores are first divided by the one number that suits it best, fitted on
+half of the team pairs and measured on the other half. What is left is what it knows. What that took off stands in its own row, `too sure`; it
+decides nothing, but look-ahead at play can use the same number to correct the model.
+
+**The mark that counts for a trial** is that loss, after the softening, on the fixed games: turns of I2's and I10's games, players from outside
+the run, the same turns for every model. `switches` and the table lead with it, and show it for I2 and I10 apart. In a model's own games against
+the panel the figure is not comparable between models of different strength: a weak one meets turns in which the member is less decided, and
+those are easier (someone who knows nothing has 2.67 to 2.72 there at 22,000 games and 2.79 to 2.82 at 40,000). The figure against itself decides
+nothing either, because self-play flatters it. Models of V2's own family are the exception: for them the fixed games mostly show whose style they have.
 
 **Judge.** The squared miss of the win estimate (0 is perfect, 0.25 a coin flip):
 - `Judge's miss less the reference's`: I10 judges the very same positions of the model's own games. Below 0 is better than I10;

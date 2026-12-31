@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const {createHash} = require('node:crypto');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {spawnSync} = require('node:child_process');
 const {Teams, TeamValidator} = require('pokemon-showdown');
 const {FORMAT_ID} = require('../src/config');

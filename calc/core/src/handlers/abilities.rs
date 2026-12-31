@@ -444,7 +444,7 @@ pub fn modify_type(ctx: &mut Ctx) {
 
 /// The attacker's ModifyMove handlers (runEvent('ModifyMove')). Returns the attacker after Stance Change's forme
 /// change (Aegislash -> Aegislash-Blade for a damaging move, -> Aegislash for King's Shield), if it changes.
-pub fn modify_move(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
+pub fn modify_move(ctx: &mut Ctx) -> Result<Option<Box<Mon>>, String> {
     if att_has(ctx, ids::MOLDBREAKER) {
         ctx.mv.ignore_ability = true;
     }
@@ -474,7 +474,7 @@ pub fn modify_move(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
 /// Stance Change's onModifyMove: `attacker.formeChange(targetForme)` (not permanent): Pokemon.setSpecies sets the
 /// stats from the new forme's base stats and the set (the Champions statModify), and the types (setType, which also
 /// clears an added type). The HP and the ability stay.
-fn stance_change(ctx: &Ctx) -> Result<Option<Mon>, String> {
+fn stance_change(ctx: &Ctx) -> Result<Option<Box<Mon>>, String> {
     let a = ctx.attacker;
     if !att_has(ctx, ids::STANCECHANGE) || a.transformed || !is_species(a, &[ids::AEGISLASH, ids::AEGISLASHBLADE]) {
         return Ok(None);
@@ -510,7 +510,7 @@ fn stance_change(ctx: &Ctx) -> Result<Option<Mon>, String> {
     if (1..6).any(|i| stat(&now.base, i) != current[i - 1]) {
         return Err("Stance Change: the stat formula does not give the attacker's stats in its current forme".to_string());
     }
-    let mut m = a.clone();
+    let mut m = Box::new(a.clone());
     m.species_id = forme;
     let b = &sp.base;
     m.stats = Some(crate::input::Stats { atk: stat(b, 1), def: stat(b, 2), spa: stat(b, 3), spd: stat(b, 4), spe: stat(b, 5) });
@@ -523,7 +523,7 @@ fn stance_change(ctx: &Ctx) -> Result<Option<Mon>, String> {
 /// runEvent('PrepareHit', attacker, target, move): Protean / Libero (the attacker becomes the move's type, once per
 /// time on the field), Parental Bond (a single-target damaging move hits twice). `spread` is move.spreadHit. Returns
 /// the attacker after a type change, if any.
-pub fn prepare_hit(ctx: &mut Ctx, spread: bool) -> Option<Mon> {
+pub fn prepare_hit(ctx: &mut Ctx, spread: bool) -> Option<Box<Mon>> {
     let a = ctx.attacker;
     let traits = dex::move_traits_of(ctx.mv.id);
     if att_has(ctx, ids::PARENTALBOND)
@@ -552,7 +552,7 @@ pub fn prepare_hit(ctx: &mut Ctx, spread: bool) -> Option<Mon> {
         return None;
     }
     // setType: refused for Arceus / Silvally and a Terastallized Pokémon, none of which is in Champions
-    let mut m = a.clone();
+    let mut m = Box::new(a.clone());
     m.types = vec![t];
     m.added_type = Sym::EMPTY;
     Some(m)
@@ -570,7 +570,7 @@ item, stat stages or place, which its accuracy reads (Showdown runs the reflecte
 /// move: 'not computed' when the reflected move can change the attacker's ability, item, stat stages or place
 /// (CAUSE_MAGIC_BOUNCE); otherwise nothing the original move's values or accuracy read changes. Returns the target
 /// after a heal or a stat raise, if any.
-pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
+pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Box<Mon>>, String> {
     let t = ctx.target;
     if ctx.att == ctx.tgt {
         return Ok(None); // every ability TryHit here starts with `target !== source` or does nothing to its user
@@ -592,8 +592,8 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         }
         return Ok(None);
     }
-    let boost = |stat: StatId| -> Option<Mon> {
-        let mut m = t.clone();
+    let boost = |stat: StatId| -> Option<Box<Mon>> {
+        let mut m = Box::new(t.clone());
         let b = match stat {
             StatId::Atk => &mut m.boosts.atk,
             StatId::Spa => &mut m.boosts.spa,
@@ -605,7 +605,7 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
         *b += 1;
         Some(m)
     };
-    let heal = || -> Option<Mon> {
+    let heal = || -> Option<Box<Mon>> {
         // Battle.heal(target.baseMaxhp / 4): trunc, at least 1; nothing at 0 HP or full HP (Pokemon.heal).
         // Battle.heal runs runEvent('TryHeal') first: Heal Block's volatile (Moves.healblock.condition.onTryHeal,
         // given by Psychic Noise) returns false for an ability's heal, so nothing is healed (found by the clean
@@ -619,7 +619,7 @@ pub fn try_hit(ctx: &mut Ctx) -> Result<Option<Mon>, String> {
             return None;
         }
         let amount = (trunc_f(maxhp as f64 / 4.0, 0) as i32).max(1);
-        let mut m = t.clone();
+        let mut m = Box::new(t.clone());
         let new_hp = (hp + amount).min(maxhp);
         m.hp = Some(new_hp);
         m.hp_percent = Some(((100.0 * new_hp as f64 / maxhp as f64).floor() as i32).max(1));
@@ -827,8 +827,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             if att_has(ctx, ids::RECKLESS) && traits & (move_traits::RECOIL | move_traits::CRASH_DAMAGE) != 0 {
                 push(out, 23, A::Chain(4915, 4096));
             }
-            for holder in holders(ctx, ids::STEELYSPIRIT) {
-                if holder.0 == ctx.att.0 && move_is(ctx, type_idx!("Steel")) {
+            if move_is(ctx, type_idx!("Steel")) {
+                for _ in holders(ctx, ids::STEELYSPIRIT).filter(|holder| holder.0 == ctx.att.0) {
                     push(out, 22, A::ChainF(1.5));
                 }
             }
@@ -851,8 +851,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                     push(out, 21, A::Chain(5325, 4096));
                 }
             }
-            let sand = battle::field_effective_weather(ctx.input) == ids::SANDSTORM;
-            if att_has(ctx, ids::SANDFORCE) && sand && (move_is(ctx, type_idx!("Rock")) || move_is(ctx, type_idx!("Ground")) || move_is(ctx, type_idx!("Steel"))) {
+            let sand = || battle::field_effective_weather(ctx.input) == ids::SANDSTORM;
+            if att_has(ctx, ids::SANDFORCE) && sand() && (move_is(ctx, type_idx!("Rock")) || move_is(ctx, type_idx!("Ground")) || move_is(ctx, type_idx!("Steel"))) {
                 push(out, 21, A::Chain(5325, 4096));
             }
             let sf = ctx.mv.abil.has_sheer_force || dex::move_traits_of(ctx.mv.id) & move_traits::SHEER_FORCE_BOOST != 0;
@@ -941,8 +941,8 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
                         push(out, 5, A::ChainF(1.5));
                     }
                 }
-                let w = battle::field_effective_weather(ctx.input);
-                if att_has(ctx, ids::SOLARPOWER) && (w == ids::SUNNYDAY || w == ids::DESOLATELAND) {
+                let sun = || [ids::SUNNYDAY, ids::DESOLATELAND].contains(&battle::field_effective_weather(ctx.input));
+                if att_has(ctx, ids::SOLARPOWER) && sun() {
                     push(out, 5, A::ChainF(1.5));
                 }
             }
@@ -1013,11 +1013,11 @@ pub fn listeners(ctx: &Ctx, ev: Ev, out: &mut Vec<(Key, H)>) -> Result<(), Strin
             }
         }
         Ev::ModifyAccuracy => {
-            let w = battle::field_effective_weather(ctx.input);
-            if tgt_has(ctx, ids::SANDVEIL) && w == ids::SANDSTORM {
+            let weather = || battle::field_effective_weather(ctx.input);
+            if tgt_has(ctx, ids::SANDVEIL) && weather() == ids::SANDSTORM {
                 push(out, -1, A::Chain(3277, 4096));
             }
-            if tgt_has(ctx, ids::SNOWCLOAK) && (w == ids::SNOWSCAPE || opt_sym!("hail") == Some(w)) {
+            if tgt_has(ctx, ids::SNOWCLOAK) && (weather() == ids::SNOWSCAPE || opt_sym!("hail") == Some(weather())) {
                 push(out, -1, A::Chain(3277, 4096));
             }
             if tgt_has(ctx, ids::TANGLEDFEET) && has_volatile(t, ids::CONFUSION) {

@@ -728,13 +728,13 @@ const SEMI_INVULNERABLE_MOVES: [Sym; 5] = [ids::FLY, ids::DIG, ids::DIVE, ids::B
 /// Battle.boost: the ChangeBoost event (Contrary -1, Simple +2; Ripen acts on berries only), the cap at 6 stages, and
 /// a TryBoost event whose handlers all let a Pokemon's own raise or drop through. Power Herb (ChargeMove) and Utility
 /// Umbrella are not in the pinned Champions data (engine/test/calc_electroshot.test.js checks both lists).
-pub fn try_move(ctx: &Ctx) -> Option<Mon> {
+pub fn try_move(ctx: &Ctx) -> Option<Box<Mon>> {
     let a = ctx.attacker;
     if SEMI_INVULNERABLE_MOVES.contains(&ctx.mv.id) {
         if !has_volatile(a, ctx.mv.id) || plant(829) {
             return None;
         }
-        let mut m = a.clone();
+        let mut m = Box::new(a.clone());
         m.volatiles.retain(|v| v.id != ctx.mv.id);
         return Some(m);
     }
@@ -752,7 +752,7 @@ pub fn try_move(ctx: &Ctx) -> Option<Mon> {
     } else {
         1
     };
-    let mut m = a.clone();
+    let mut m = Box::new(a.clone());
     m.boosts.spa = (m.boosts.spa + by).clamp(-6, 6);
     Some(m)
 }

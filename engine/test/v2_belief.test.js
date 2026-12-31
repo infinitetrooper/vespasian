@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {Dex} = require('pokemon-showdown');
 const B = require('../src/belief');
 const {ANNOUNCED} = require('../src/belief/announced');

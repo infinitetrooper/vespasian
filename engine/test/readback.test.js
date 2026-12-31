@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+require('./helpers/tmp'); // os.tmpdir() is in the repo's tmp/
 const {spawn} = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../..');

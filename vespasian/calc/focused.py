@@ -20,6 +20,9 @@ the old Showdown installed.
 A fourth entry, V3_BASIS (2026-12-30): V3's calculator, which shares work between guesses, in place of the build SPEED_BASIS
 approved. The same thirteen checks as SPEED_BASIS.
 
+A fifth entry, V3_LESS_BASIS (2026-12-31): the same calculator doing less work, in place of the build V3_BASIS approved. The same
+thirteen checks.
+
 DIRECTORY/attempts.json, the ledger: one entry per run of a check, written BEFORE the run starts and finished after it:
     {check, n, build_hash, seed, started, finished, status: "started" | "finished" | "error", error, evidence: "<id>-<n>.json",
      classifications: [{class, reason, reviewer, test_fault, at}]}
@@ -51,6 +54,7 @@ BASIS = "focused re-check, user decision 2026-12-22"
 SPEED_BASIS = "speed re-check, user decision 2026-12-24"
 SHOWDOWN_BASIS = "the same build on another Showdown commit, user decision 2026-12-26"
 V3_BASIS = "V3's calculator, user decision 2026-12-31"
+V3_LESS_BASIS = "V3's calculator with less work, user decision 2026-12-31"
 EACH_MOVE = 300
 APPROVED = {
     BASIS: {
@@ -149,6 +153,14 @@ APPROVED[V3_BASIS] = {
     "left_out": APPROVED[SHOWDOWN_BASIS]["left_out"],
     "reviewed_files": APPROVED[SPEED_BASIS]["reviewed_files"],
     "notes": (*NOTES, APPROVED[SPEED_BASIS]["notes"][-2]),
+}
+
+APPROVED[V3_LESS_BASIS] = {
+    **APPROVED[V3_BASIS],
+    "from_build": APPROVED[V3_BASIS]["to_build"],
+    "to_build": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
+    "old_commit": "63b9b14f1b64f8d7c239b5e07611553596b259e7",
+    "reviewed_commit": "85f2228654fa151670726e49d5c8b7b7b0f034f7",
 }
 
 
@@ -419,8 +431,9 @@ JUDGES[SHOWDOWN_BASIS] = {"showdown-games": _same(False), "showdown-control": _s
                           "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[SHOWDOWN_BASIS]["left_out"])}
 JUDGES[SPEED_BASIS] = {**{c: _oldnew(SPEED_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")},
                        **JUDGES[BASIS]}
-JUDGES[V3_BASIS] = {**{c: _oldnew(V3_BASIS, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")}, **JUDGES[BASIS],
-                    "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[V3_BASIS]["left_out"])}
+for _basis in (V3_BASIS, V3_LESS_BASIS):
+    JUDGES[_basis] = {**{c: _oldnew(_basis, c) for c in ("oldnew-legal", "oldnew-diff", "oldnew-games", "oldnew-control")}, **JUDGES[BASIS],
+                      "calc-fast-tests": lambda ev, bh, root: _fast(ev, bh, root, APPROVED[V3_BASIS]["left_out"])}
 
 
 def judge(basis: str, check: str, evidence: bytes, build_hash: str, root, seed=None) -> str | None:
