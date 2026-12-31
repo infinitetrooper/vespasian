@@ -29,9 +29,11 @@ a record is copied before its write position is published under the lock, and re
 """
 from __future__ import annotations
 
+import json
 import struct
 import time
 from multiprocessing import shared_memory
+from pathlib import Path
 
 _HDR = struct.Struct("<QQQQQQ")   # write_pos, read_pos, rec_w, rec_r, dec_w, dec_r
 HDR_BYTES = 64
@@ -185,3 +187,24 @@ class Ring:
                 h[3] += recs
                 h[5] += taken
                 self._set(h)
+
+
+def remove_stale(record: Path) -> str | None:
+    """The shared memory named in a run folder's trainer/ring.json by a session that was killed: removed (its process is gone;
+    only this run folder's own record is read). Returns the name removed, or None."""
+    try:
+        name = json.loads(record.read_text()).get("name")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        shm = shared_memory.SharedMemory(name=name, track=False)
+    except FileNotFoundError:
+        removed = None
+    else:
+        shm.close()
+        shm.unlink()
+        removed = name
+    record.unlink(missing_ok=True)
+    return removed

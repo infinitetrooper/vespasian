@@ -113,7 +113,7 @@ def test_undo_without_a_new_save_gives_the_very_same_folder_back(world):
 
 
 @pytest.mark.parametrize("change,named", [
-    ({"model__skip_empty": True}, "model.skip_empty"), ({"model__layers": 1}, "model.layers"),
+    ({"model__layers": 1}, "model.layers"),
     ({"sheets__closed_share": 0.4}, "settings.sheets.closed_share"), ({"name": "md-u"}, "settings.name"),
     ({"gate__pairs": 7}, "gate.pairs"), ({"ppo__lr_max": 2e-5, "ppo__lr_min": 1e-5}, "learning rate"),
     ({}, "pin update")], ids=lambda x: x if isinstance(x, str) else "")

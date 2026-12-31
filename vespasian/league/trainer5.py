@@ -113,29 +113,6 @@ def _atomic_json(path: Path, obj) -> None:
     os.replace(tmp, path)
 
 
-def _remove_stale_ring(record: Path) -> str | None:
-    """A shared-memory ring named in this run folder's trainer/ring.json by an earlier session that was killed: removed
-    (its process is gone; only this run folder's own record is read). Returns the name removed, or None."""
-    from multiprocessing import shared_memory
-
-    try:
-        name = json.loads(record.read_text()).get("name")
-    except (OSError, ValueError):
-        return None
-    if not isinstance(name, str) or not name:
-        return None
-    try:
-        shm = shared_memory.SharedMemory(name=name, track=False)
-    except FileNotFoundError:
-        removed = None
-    else:
-        shm.close()
-        shm.unlink()
-        removed = name
-    record.unlink(missing_ok=True)
-    return removed
-
-
 def _program_class():
     from vespasian.league import mix_rules
     from vespasian.model.sampling import mode_for
@@ -247,6 +224,7 @@ class Trainer5:
         from vespasian.model5.net import PARAM_RANGE, arch_param_count
         from vespasian.selfplay.actor import check_options, subseed
         from vespasian.selfplay.learner import LearnerProc, check_learner_options
+        from vespasian.selfplay import ring
         from vespasian.selfplay.ring import Ring
         from vespasian.train.ppo import PPOConfig
         from vespasian.verify.thresholds5 import THRESHOLDS as T5
@@ -320,7 +298,7 @@ class Trainer5:
         self._last_good = self._last_skipped = 0
         self.ctx = mp.get_context("spawn")
         self.ring_record = self.tdir / "ring.json"
-        self.stale_ring_removed = _remove_stale_ring(self.ring_record)
+        self.stale_ring_removed = ring.remove_stale(self.ring_record)
         self.model = model_api.build(self.config, seed=0)      # (the actor's copy; it gets the learner's weights below)
         self.ring = Ring.create(ring_bytes(self.bs, self.max_in_flight), self.ctx, extra=weights.room(self.model.state_dict()))
         self.shared = weights.SharedWeights(self.ring, self.model.state_dict())

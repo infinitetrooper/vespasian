@@ -128,6 +128,16 @@ class Supervisor:
         except (OSError, ValueError, AttributeError):
             return None
 
+    def _free_ring(self) -> None:
+        """The shared memory of a run that was killed (1.2 GB for V3) stays taken until someone removes it by name."""
+        from vespasian.selfplay import ring
+
+        try:
+            if name := ring.remove_stale(self.run_dir / "trainer" / "ring.json"):
+                self._event("memory_freed", name=name)
+        except OSError as e:
+            self._event("memory_not_freed", error=repr(e))
+
     def _wait(self, child) -> int:
         """The run's exit code; a run that stands still is killed first."""
         last, since = self._progress(), float(self.clock())
@@ -169,6 +179,7 @@ class Supervisor:
             self._event("start", pid=child.pid)
             code = self._wait(child)
             self._kill_group(child.pid, signal.SIGKILL)       # anything the run left in its own group
+            self._free_ring()
             with self._lock:
                 stopping = self._stopping
                 if self._timer is not None:
