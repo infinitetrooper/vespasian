@@ -1,7 +1,7 @@
 # The move chooser on the processor
 
 `chooser/` is the model's forward pass for choosing moves, written by hand in Rust for one processor core. With it the GPU is free
-to learn. **It is off by default**: MD V2 does not use it, and nothing is chosen for MD V3.
+to learn. **It is off by default**: MD V2 does not use it. MD V3 does, in half precision (`models/md-v3.json`).
 
 | Setting in `models/<name>.json`, beside `"actor_device": "cpu"` | What it does |
 | --- | --- |

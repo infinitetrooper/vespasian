@@ -5,16 +5,18 @@ New to the project? See [How Vespasian teaches itself Pokémon](https://claude.a
 | Read this | For |
 | --- | --- |
 | [setup.md](setup.md) | Installing it, and fixing problems |
-| [play.md](play.md) | Playing against it on Pokémon Showdown |
+| [play.md](play.md) | Playing against it on your computer or on Pokémon Showdown, and running the bot |
 | [goal.md](goal.md) | What the project is trying to do |
 | [architecture.md](architecture.md) | How the parts work |
 | [learn-rl/index.html](learn-rl/index.html) | An interactive course on self-play. Download it and open it in a browser. |
 | [team-builder.md](team-builder.md) | Finding strong teams with a trained model |
+| [architecture.md, "What MD V3 changes"](architecture.md#what-md-v3-changes) | How the code that trains MD V3 differs from MD V2's |
 | [../sim/README.md](../sim/README.md) | The Rust battle engine for V3: what it is, its tests, and moving it to another Showdown |
-| [realistic-teams.md](realistic-teams.md) | Making MD V2's training teams from public replays and usage statistics |
-| [v2-runbook.md](v2-runbook.md) | Making the next model, MD V2, step by step |
+| [realistic-teams.md](realistic-teams.md) | Making the training teams of MD V2 and MD V3 from public replays and usage statistics |
+| [v2-runbook.md](v2-runbook.md) | Making a model step by step: MD V2, and [MD V3](v2-runbook.md#launching-v3) with its later changes |
 | [battles.md](battles.md) | MD V3's games in Rust: how to use them, how they were checked, and their speed |
 | [inputs.md](inputs.md) | How MD V3's input rows are made from what a player sees, and how that was checked |
+| [chooser.md](chooser.md) | How MD V3 chooses its training moves on the processor, in Rust |
 | [scoring.md](scoring.md) | Giving every trial model of MD V3 the same scores |
 | [look-ahead.md](look-ahead.md) | Letting a model think 1 to 3 turns ahead: settings, commands, costs |
 | [look-ahead-bot.md](look-ahead-bot.md) | V8 with look-ahead on Showdown: how to start it, and how its rating is judged |

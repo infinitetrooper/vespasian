@@ -15,10 +15,11 @@ local games on the CPU, no training). Windows, Intel Macs and Linux on ARM have 
 | Node | 22.18 or newer | |
 | [pnpm](https://pnpm.io/installation) | 10.28 or newer | Tried with 10.28.0 and 11.29.1. Older ones may refuse the lock file. |
 | Rust | a recent stable release | `cargo` and `rustc` on your PATH. On a Mac: `brew install rust`. Anywhere else, or if you prefer it: [rustup](https://rustup.rs). |
+| clang | any recent one | For the move chooser (`chooser/`). On a Mac it comes with Apple's command line tools: `xcode-select --install`. |
 | git | any | |
 
-Setup never installs or updates any of these. It tells you which one is missing. Python 3.15 is the exception: uv
-downloads it if you don't have it.
+Setup never installs or updates any of these. It tells you which one is missing (clang apart: without it the
+move chooser's build fails). Python 3.15 is the exception: uv downloads it if you don't have it.
 
 You also need the network for the first setup, and about 6 GB of disk on Linux (most of it is PyTorch; not measured on a Mac).
 
@@ -32,10 +33,11 @@ uv run python -m vespasian.ops.bootstrap
 The second command does these steps in order and skips whatever is already in place, so it is safe to run again:
 
 1. Installs the Node packages, Showdown among them, at the versions in `pnpm-lock.yaml`.
-2. Downloads the Rust packages in both `Cargo.lock` files into `.cache/cargo`.
+2. Downloads the Rust packages of `calc/`, `encoder/` and `battles/` into `.cache/cargo`.
 3. Builds the damage calculator.
 4. Builds the encoder.
-5. Builds the move chooser (`chooser/`, needs `clang`) and V3's games (`battles/`).
+5. Builds the move chooser (`chooser/`, needs `clang`).
+6. Builds MD V3's games (`battles/`, with `sim/` and `inputs/` in it).
 
 It took about 3 minutes in the Linux container.
 
@@ -95,7 +97,7 @@ commit with the pin's fingerprint still load.
 2. Run `node engine/tools/showdown_rules.js`, and compare the fingerprint with the old pin's. **If it differs, stop.** The rules
    changed, so older models can't simply be carried over, and the calculator needs a full check.
 3. If it is the same, run it again with `--record`.
-4. Run `node engine/tools/dict_build.js` and `node engine/tools/calc_gen.js`. Only `calc/data/sources.json` should change.
+4. Run `node engine/tools/dict_build.js`, `node engine/tools/calc_gen.js` and `node engine/tools/inputs_gen.js`. Only `calc/data/sources.json` should change.
 5. Play the same games on both versions: `node engine/src/harness/showdown_same.js --old <checkout with the old Showdown>`.
 6. Check the calculator again and write its manifest: `python -m vespasian.verify.phase3_focused --basis showdown`.
-7. Move the Rust engine: [sim/README.md](../sim/README.md#moving-to-another-showdown).
+7. Move the Rust engine: [sim/README.md](../sim/README.md#moving-to-another-showdown). Then run setup again, which builds what changed.

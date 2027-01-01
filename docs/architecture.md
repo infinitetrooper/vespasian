@@ -1,8 +1,8 @@
 # Architecture
 
-How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). One question is still open for the user: the plan's check 4.5 on team variety, which was written for the old team sampler and conflicts with the new generator (see section 11). Everything else is decided. B5 and B8 are settled by rules the user fixed on 2026-12-14; B7 was replaced on the same day, after Phase 0 measured both existing code paths, by **B7 amended**: facts come from our own Rust calculator, ported from Showdown's damage code. The build applies the two rules to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
+How Vespasian is built. For what we're building and why, see [goal.md](goal.md). Every setting here comes from [decisions.md](decisions.md); IDs in square brackets (like **[C6]**) point to the decision. The build order and every check are in [implementation-plan.md](implementation-plan.md). B5 and B8 are settled by rules the user fixed on 2026-12-14; B7 was replaced on the same day, after Phase 0 measured both existing code paths, by **B7 amended**: facts come from our own Rust calculator, ported from Showdown's damage code. The build applies the two rules to Phase 0's measurements by itself and carries on into Phase 1 without waiting for sign-off (see "Settings chosen by rule from Phase 0's measurements" below).
 
-Last brought in line with decisions.md on 2026-12-14. "What MD V2 changes" was added on 2026-12-24.
+The page describes MD V1 first, as it was built. [What MD V2 changes](#what-md-v2-changes-user-decisions-2026-12-24) and [What MD V3 changes](#what-md-v3-changes) come after it, and win where they differ. The code on `main` trains MD V3 (2027-01-01) and can still train MD V2.
 
 ## The training loop
 
@@ -199,7 +199,7 @@ The model's input is a fixed "form" filled in every decision, built only from th
 - The split is drawn per team, each team independently. C15 words it as a share of games; drawing per team is the build's reading, logged for the user. It gives about 49% of games random against random, 42% mixed and 9% archetype against archetype.
 - **Unusual spreads [C17]:** 10% of Pokémon in every team get a plausible unusual spread (66 Stat Points at random across HP, Defense, Sp. Def, Speed and the attacking stat its moves use; the nature never lowers that stat), so the model doesn't assume every opponent is standard.
 - The same generator supplies training, gate, yardstick and test-page teams.
-- **Open question for the user.** The plan's check 4.5 (at least 99% of 100,000 generated teams distinct; teammates go together more often than chance) was written for the old stats-based sampler. C15 replaced that sampler and C18 did not rewrite the check. With 30% of teams drawn from 100 fixed archetype teams it can't pass as written unless spreads count as a difference, and Showdown's random generator doesn't use teammate data. The build may not loosen a check, so it will stop in Phase 4 and ask unless the user answers first. The options are in [implementation-plan.md](implementation-plan.md), Phase 4.
+- **Check 4.5 on team variety, settled by the user on 2026-12-14** ([decisions.md](decisions.md), row C15a): at least 99% of 100,000 teams distinct applies to the random generator's teams only, and teammates going together is reported, not judged.
 
 ### 12. Operations
 - **Recovery [A11]:** a safe checkpoint every 10 minutes; a supervisor restarts crashed processes and stops with an alert after 5 crashes in 10 minutes. GPU work that macOS drops in the move chooser is computed again without a restart (`vespasian/selfplay/gpufault.py`).
@@ -237,13 +237,46 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
   PASS is published.
 - **A later model** is a new settings file and data: "Making V3" in the [runbook](v2-runbook.md#making-v3).
 
+## What MD V3 changes
+
+MD V3 keeps MD V2's network, inputs, teams, odds, kinds of team sheets and gate. Its settings are in `models/md-v3.json`, each with its reason in
+[decisions.md](decisions.md#v3s-settings-file-2027-01-01). What is new is how games are played and learned from: three jobs run side by side, and none waits for a worker process.
+
+```mermaid
+flowchart LR
+    subgraph G [Playing: 2 threads, Rust]
+        SIM[Battle engine<br/>sim/] --> INP[Each player's view<br/>to input rows<br/>inputs/]
+        CALC[Damage calculator<br/>calc/] --> INP
+    end
+    INP -->|half of the games wait| CH[Choosing moves<br/>processor, Rust and C<br/>chooser/]
+    CH -->|the other half play on| SIM
+    G -->|finished games| RING[Records]
+    RING --> L[Learning<br/>GPU, PyTorch and<br/>our Metal kernels]
+    L -->|new weights| CH
+```
+
+- **Battle engine (`sim/`, [README](../sim/README.md)):** a Rust copy of pikapro-engine's core, maintained here. It gives the same lines, requests and random draws as the pinned Showdown:
+  0 of 100,000 games played by MD V2 differ ([engine.md](verification/v3/engine.md)). An ability or item with no rule stops the battle instead of being skipped.
+- **Games (`battles/`, [battles.md](battles.md)):** 2,048 training games at once, played by two threads inside the trainer's process. Half of them play on while the moves of the other half are chosen.
+- **Inputs (`inputs/`, [inputs.md](inputs.md)):** one path in Rust from the lines and requests a player is shown to the same input format as MD V2's, with open and with closed sheets.
+- **Choosing moves (`chooser/`, [chooser.md](chooser.md)):** the network's forward pass by hand in Rust and C on one processor core, mostly in half precision. The GPU is left to the learner.
+- **Learning (`vespasian/train/`, `vespasian/model5/metal.py`):** still PPO in PyTorch, with Metal kernels of our own where PyTorch is slow, in half precision. Each batch of 8,192 decisions is learned from
+  once, not twice, and only from a share of it (`ppo.keep`), picked by how much a decision teaches. The learning rate is steady, and the exploration bonus is twice MD V2's.
+- **Two stages:** the run started with three in four decisions and a rate of 0.0003. From 1,000,000 games on it learns from half, at 0.0001. From 10,000,000 games on, decided games may end early.
+  Settings like these are changed at a restart with `vespasian.ops.switch`, which keeps the training and can be undone: [the runbook](v2-runbook.md#other-settings-while-it-trains).
+- **Self-tests:** after a number of updates, not hours: five early ones, then one every 2,000 updates, about 1.2 million games. Games between two models with these inputs run on the Rust engine too. One test in three also plays
+  the two bots, MD V2 and MD V1, for the record.
+- **Stop:** 10 failed checks in a row, or a rating that rose by less than 20 points in each of two doublings of the training games, read from 5 million games on.
+- **Still on Showdown in Node:** games against the two bots and against MD V1, the bot on Showdown and vgc.bot, and local play. Look-ahead runs there too, unless its `engine` setting says `rust` ([look-ahead.md](look-ahead.md)).
+- **Scoring trial models:** one command gives every trial the same scores ([scoring.md](scoring.md)).
+
 ## Key architectural decisions
 
 | # | Decision | Why |
 |---|---|---|
-| 1 | Use Showdown's simulator rather than writing our own engine | It's the most accurate engine available. Writing our own would take months and still have bugs. |
-| 2 | Node only for the engine; Rust only for the fact calculator; Python for everything else | Showdown is JavaScript. The ML ecosystem is Python. The facts need more speed than JavaScript paths gave, with exact integer arithmetic **[B7 amended]**. |
-| 3 | Central batched inference | Per-game model calls would waste the M1; batching serves hundreds of games per call. |
+| 1 | Use Showdown's simulator rather than writing our own engine *(amended 2026-12-30: MD V3 trains on `sim/`, our copy of a Rust port)* | It's the most accurate engine available. Writing our own would take months and still have bugs. The port was accepted only because it plays exactly as Showdown does. |
+| 2 | Node only for the engine; Rust only for the fact calculator; Python for everything else *(amended: the encoder is in Rust too, and so are MD V3's games, inputs and move choices)* | Showdown is JavaScript. The ML ecosystem is Python. The facts need more speed than JavaScript paths gave, with exact integer arithmetic **[B7 amended]**. |
+| 3 | Central batched inference *(MD V3: on the processor, in the trainer's process)* | Per-game model calls would waste the M1; batching serves hundreds of games per call. |
 | 4 | One network with policy + value | Standard for PPO-style self-play. One shared understanding of the board serves both outputs. |
 | 5 | Transformer over per-Pokémon tokens, compact input | It handles 12 Pokémon plus field naturally and keeps the speed the ~5M model was measured at. |
 | 6 | One joint choice per turn, scored by what each action is | The two Pokémon's actions depend on each other; scoring by content lets knowledge about a move transfer across slots and Pokémon. |
@@ -253,7 +286,7 @@ Everything above describes V1. V2 keeps the engine, the calculator, the network'
 | 10 | Input ready for closed sheets and new data from day one | Avoids network "surgery" later (OpenAI Five: it works but is costly and plateaued lower). |
 | 11 | PPO from random weights, win/loss reward, no discount | Pure self-play as chosen; the value stays a true win chance. |
 | 12 | League + two-part gate + yardsticks + rating | Stops strategy cycling (AlphaStar), gives a promotion rule (AlphaGo Zero used 55%), and tracks progress in plain numbers that keep moving. |
-| 13 | Adaptive learning rate and rollback | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
+| 13 | Adaptive learning rate and rollback *(MD V3: a steady rate, changed once by hand)* | Keeps each update's policy change near its target and recovers from drift without anyone watching. |
 | 14 | Look-ahead at decision time is a setting, off by default *(amended 2026-12-24; before: none)* | Off: instant answers; DeepNash also played without search. On (1 to 3 turns): a small test model scored 72% against itself; V1 and V2 are to be measured ([look-ahead.md](look-ahead.md)). |
 
 ## Throughput

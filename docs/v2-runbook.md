@@ -1,5 +1,7 @@
 # Making MD V2 on the Mac
 
+**For MD V3,** go to [Launching V3](#launching-v3) and what follows it. The steps before that are MD V2's.
+
 Every command from the end of V1's training to the published V2, in order. Run everything from the project folder, in one Terminal window. Each step says what it decides and what to do when it fails. A time is given only where something was
 measured. The plan behind this is [v2-plan.md](v2-plan.md); what was and was not tested is in [verification/v2/report.md](verification/v2/report.md).
 
@@ -370,6 +372,9 @@ To let the Showdown bot play it by name, add a line to `showdown-live/models.jso
 
 ## Making V3
 
+This was written before MD V3 and shows how to make any next model. MD V3 itself took a shorter way: it has no pack of its own, but MD V2's teams and odds
+(`data/packs/md-v2/`), and no judge. Its settings are in `models/md-v3.json`, with reasons in [decisions.md](decisions.md#v3s-settings-file-2027-01-01).
+
 A new model is a settings file and data. No code changes. `tests/v2/test_next_model.py` takes a stand-in `md-v3` through the odds, the stamp, a real configuration, a
 small training run and a benchmark against a stand-in V2.
 
@@ -427,6 +432,8 @@ Looking ahead before a move is an optional `look_ahead` block in the same file. 
 ### Launching V3
 
 `main` holds the settings, the tag is on that commit, and the Mac's folder is at it. Setup builds what is missing.
+MD V3 was launched on 1 January 2027 from the tag `MD-V3`. Since then `models/md-v3.json` holds the [second stage's](#v3s-second-stage)
+settings, so a new run from zero needs `ppo.keep` 0.75 and `ppo.lr` 0.0003 put back first.
 After the second line, commit `config/md-v3-run-config.json` and its hash file.
 
 ```sh
@@ -463,7 +470,7 @@ learn in smaller steps, from half of the decisions. This is one planned settings
 
 - **When:** `./status.sh runs/md-v3` says `Second stage: DUE`, from 1,000,000 training games on. An earlier sign in the
   log (`approx_kl` above 0.04 in most updates) held in the trials with `ppo.entropy_coef` 0.01, but not once in those with 0.02, V3's value.
-- **What:** in `models/md-v3.json`, `ppo.keep` 0.5 and `ppo.lr` 0.0001. Nothing else.
+- **What:** in `models/md-v3.json`, `ppo.keep` 0.5 and `ppo.lr` 0.0001. Nothing else. The file on `main` has held these since 1 January 2027.
 - **How:** the commands above, with `--reason "second stage"`. The training is kept, and `switch undo` takes the change back.
 
 ### Ending decided games early

@@ -14,7 +14,7 @@ It should show a **win chance** with its recommendations, so you can see how muc
 It teaches itself by playing. There's no human game data and no hand-written strategy:
 
 1. **I0** (iteration 0) is random.
-2. The model plays VGC doubles against itself and past versions, millions of times, using the Pokémon Showdown battle simulator. There's no UI; it's pure computation.
+2. The model plays VGC doubles against itself and past versions, millions of times, by the rules of the Pokémon Showdown battle simulator (MD V3 plays them on a Rust copy of it). There's no UI; it's pure computation.
 3. Every move is graded by how much it changed the model's own predicted win chance (reinforcement learning, self-play).
 4. Every so often a snapshot is tested. It becomes the next iteration (**I1, I2, I3…**; V1's run calls them V1, V2, V3) only if it beats the current best and doesn't badly lose to any older one.
 5. This repeats until improvement plateaus.
@@ -33,6 +33,8 @@ It teaches itself by playing. There's no human game data and no hand-written str
 
 ## Scope of the first training run
 
+This was MD V1. MD V2 and MD V3 go further: all 289 legal Pokémon of Regulation M-D, and half of the games with closed team sheets. What each changed is in [architecture.md](architecture.md#what-md-v2-changes-user-decisions-2026-12-24).
+
 | In scope | Later / out of scope |
 |---|---|
 | Pokémon Champions regulation (the Showdown format with the most data) | Other formats |
@@ -41,7 +43,7 @@ It teaches itself by playing. There's no human game data and no hand-written str
 | Single games (Bo1) | Best-of-3 sets |
 | Playing the model on a local Showdown; the same bot on the real Showdown ladder when you start it | The in-match recommendation tool |
 
-The model's input is designed so the closed-team-sheet training can be added later without starting over (see [architecture.md](architecture.md)).
+The model's input was designed so that closed team sheets could be added later (see [architecture.md](architecture.md)). MD V2 added them.
 
 ## Related docs
 - [decisions.md](decisions.md): every decision and setting we've agreed on

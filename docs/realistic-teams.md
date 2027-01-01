@@ -1,7 +1,7 @@
 # Realistic teams from public team data
 
-MD V2 trains on realistic Regulation M-D teams instead of teams picked by V1 (decided 2026-12-27, see
-[decisions.md](decisions.md)). `vespasian/realteams` makes them in batches. Public data decides which teams are played.
+MD V2 and MD V3 train on realistic Regulation M-D teams instead of teams picked by V1 (decided 2026-12-27, see
+[decisions.md](decisions.md)), both on the same pack, `data/packs/md-v2/`. `vespasian/realteams` makes them in batches. Public data decides which teams are played.
 The model still learns only from its own games.
 
 ## What it reads

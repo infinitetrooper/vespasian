@@ -1,6 +1,6 @@
-"""THIRD_PARTY_NOTICES.md: every package in the four lock files that is installed here, with its version and licence.
+"""THIRD_PARTY_NOTICES.md: every package in the lock files that is installed here, with its version and licence.
 
-    python tools/release/notices.py            rewrite the file (needs the packages installed: vespasian.ops.bootstrap)
+    python tools/release/notices.py            rewrite its tables (needs the packages installed: vespasian.ops.bootstrap)
     python tools/release/notices.py --check    exit 1 if a Rust or Node package in a lock file is missing from it
 
 The Python table names the direct dependencies only: what PyTorch brings along differs between systems.
@@ -17,21 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "THIRD_PARTY_NOTICES.md"
 PYTHON = ("torch", "numpy", "pytest")
-HEAD = """# Third-party notices
-
-Vespasian's own code is under the [MIT licence](LICENSE). It builds on the work below, which keeps its own licences.
-
-## Material that is part of this repository
-
-| What | Where | Terms |
-| --- | --- | --- |
-| [Pokémon Showdown](https://github.com/smogon/pokemon-showdown), the simulator | The Rust damage calculator (`calc/`) is a port of its code. The tables in `calc/data/` and `data/dictionary.json` are made from its data. | MIT, copyright (c) 2011-2026 Guangcong Luo and other contributors. The full notice is in [LICENSE](LICENSE). |
-| [Smogon usage statistics](https://www.smogon.com/stats/), September to November 2026 | `data/stats-table.json.gz`, `data/bucket-table.json.gz` | Compiled by Smogon from games on Pokémon Showdown. We found no licence statement for them, and use them with credit. |
-| [Qwen3-Embedding-8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B) | `data/desc-vectors.npy` is this model's output for Showdown's text descriptions. The model itself is not included. | Apache 2.0 |
-
-Pokémon and all related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan
-project. It is not affiliated with or endorsed by them, Smogon or Pokémon Showdown.
-"""
+TABLES = "\n## Python packages (direct)\n"           # everything above it is written by hand and kept
 
 
 def node_locked() -> set:
@@ -43,8 +29,8 @@ def node_locked() -> set:
 
 def rust_locked() -> set:
     out = set()
-    for ws in ("calc", "encoder"):
-        for p in tomllib.loads((ROOT / ws / "Cargo.lock").read_text())["package"]:
+    for lock in ROOT.glob("*/Cargo.lock"):
+        for p in tomllib.loads(lock.read_text())["package"]:
             if "source" in p:
                 out.add((p["name"], p["version"]))
     return out
@@ -85,7 +71,7 @@ def build() -> str:
         m = md.metadata(n)
         lic = m.get("License-Expression") or (m.get("License") or "see the package").splitlines()[0]
         py.append((n, m["Version"].split("+")[0], lic))
-    return (HEAD + table("Python packages (direct)", py)
+    return (OUT.read_text().split(TABLES)[0] + table("Python packages (direct)", py)
             + table("Rust packages", [(n, v, rl.get((n, v), other)) for n, v in rust_locked()])
             + table("Node packages", [(n, v, nl.get(n, other)) for n, v in node_locked()]))
 

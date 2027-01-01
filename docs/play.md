@@ -75,7 +75,8 @@ showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2
 - Capitals and hyphens do not matter: `mdv1 v7`, `MD-V1-V7` and `MD-V1 --v7` are the same. Without a name it is the first model of the list, without a
   number its latest one.
 - **The list of models is `showdown-live/models.json`**: each model's name and its training run's folder, the default first. A new
-  model needs one more line there, such as `"MD-V3": "runs/md-v3"`. A run has something to play after its first self-test.
+  model needs one more line there, such as `"MD-V3": "runs/md-v3"`. The folder has to be on this computer, so without a training run of your
+  own use `--model-file`. A run has something to play after its first self-test.
 - `--model-file .cache/models/<name>.safetensors` plays a downloaded model instead.
 
 Before it connects, it checks the account file, the team and the model, and says what is wrong if something is. It also
@@ -101,8 +102,8 @@ Useful options:
 | `--chat-win-chance` | Says "I think I win X%" in the battle chat, and names anything in your team that it rarely saw in training |
 | `--top` | Always plays the move it likes best, instead of sometimes choosing another good one |
 
-It was trained with open team sheets only. In best of one an opponent can keep theirs closed: the bot then plays on what
-it sees, and those games are reported apart. In best of three the sheets are always open.
+MD V2 and MD V3 train with open and closed team sheets, MD V1 with open ones only. In best of one an opponent can keep theirs closed: the
+bot then plays on what it sees, and those games are reported apart. In best of three the sheets are always open.
 
 These options, `--max-games`, `--chat-win-chance` and `--top` apart, are about Showdown only. `--max-games` counts each site by itself.
 

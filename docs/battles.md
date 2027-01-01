@@ -4,7 +4,7 @@
 model's input rows (`inputs/`), and the damage calculator (`calc/`). One call plays many games on and hands back every decision the model
 has to make, with its input rows, in one piece of memory.
 
-A development run can train on it ([below](#in-a-training-run)); a real run can't yet. MD V2 and the Showdown bot keep their Node workers.
+MD V3 trains on it ([below](#in-a-training-run)). MD V2's training and the Showdown bot keep their Node workers.
 
 ## Using it
 

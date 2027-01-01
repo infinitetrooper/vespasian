@@ -8,7 +8,8 @@ damage numbers, but no human games and no strategy.
 
 **New here? Start with that presentation.** It explains the idea from the beginning, with no machine learning background needed.
 
-**[Vespasian MD V2](https://huggingface.co/infinitetrooper/vespasian-md)** is the newest release.
+**[Vespasian MD V2](https://huggingface.co/infinitetrooper/vespasian-md)** is the newest release. The code here now trains the next
+model, MD V3: [what changed for it](#what-changed-for-md-v3).
 
 ## Models
 
@@ -28,7 +29,7 @@ A model's name says what it plays, then its version: "MD" is Regulation M-D, and
 ## What it does
 
 You give it a team. It picks which four Pokémon to bring and which two to lead, then chooses both Pokémon's actions
-every turn. It also says how likely it thinks it is to win.
+every turn. It also says how likely it thinks it is to win. This is MD V2:
 
 | | |
 | --- | --- |
@@ -42,7 +43,7 @@ every turn. It also says how likely it thinks it is to win.
 
 ## Set it up
 
-You need [uv](https://docs.astral.sh/uv/), Node 22.18 or newer, [pnpm](https://pnpm.io/installation), Rust and git.
+You need [uv](https://docs.astral.sh/uv/), Node 22.18 or newer, [pnpm](https://pnpm.io/installation), Rust, clang and git.
 
 ```sh
 git clone https://github.com/infinitetrooper/vespasian.git
@@ -71,28 +72,49 @@ With this repository already on your computer, `./play.sh` does the same. For MD
 ## How it learns
 
 1. The first iteration plays at random.
-2. It plays against itself in the real [Pokémon Showdown](https://github.com/smogon/pokemon-showdown) simulator. One game in five is against a past iteration.
+2. It plays against itself by the exact rules of [Pokémon Showdown](https://github.com/smogon/pokemon-showdown). One game in five is against a past iteration.
 3. Moves that raised its chance of winning become more likely.
-4. About every two hours it plays 1,000 test games against its best iteration. It takes over if it wins about 55% and does not do badly against older ones.
-5. Training ends after 20 tests in a row without a new best iteration (12 for MD V1).
+4. Every so often it plays 1,000 test games against its best iteration. It takes over if it wins about 55% and does not do badly against older ones.
+5. Training ends after a number of tests in a row without a new best iteration: 12 for MD V1, 20 for MD V2, and 10 for MD V3. MD V3 also stops when its rating has nearly stopped rising.
 
 The models that a training run makes on the way are called iterations: I0, I1, I2 and so on. A version is a release, such as Vespasian MD V2. So "MD V2, I8" is iteration 8 of the training of MD V2. (MD V1's run was started before this, and calls its iterations V0, V1, V2.)
+
+## What changed for MD V3
+
+MD V3 has the same size, inputs and training teams as MD V2, and it also starts from random moves. What changed is how fast it can play and learn on the same laptop.
+
+| Job | MD V2 | MD V3 |
+| --- | --- | --- |
+| Playing the games | Showdown's simulator, in 8 Node processes | A Rust engine that plays exactly as Showdown does, in 2 threads (`sim/`, `battles/`) |
+| Writing the model's input | Several steps in JavaScript and Rust | One step in Rust (`inputs/`) |
+| Choosing moves | PyTorch on the processor | Our own Rust and C code on the processor, mostly in half precision (`chooser/`) |
+| Learning | PyTorch on the GPU, twice from every decision | PyTorch with GPU code of our own, in half precision, once from the decisions that teach the most |
+| Games running at once | 256 | 2,048 |
+
+The three jobs run side by side, so the slowest one sets the pace. The engine was compared with Showdown on 100,000 games played by MD V2, and none
+differed ([the checks](docs/verification/v3/engine.md)). Showdown itself still runs the online bot, local play and the test games against the simple bots.
+
+Every setting is in [`models/md-v3.json`](models/md-v3.json), and [docs/decisions.md](docs/decisions.md#v3s-settings-file-2027-01-01) has the reason for each.
+[docs/architecture.md](docs/architecture.md#what-md-v3-changes) explains how the parts fit together.
 
 ## What is in this repository
 
 | Folder | What it holds |
 | --- | --- |
 | `vespasian/` | The model, training, self-tests and the commands (Python) |
-| `engine/` | Running Showdown games, and teams (JavaScript) |
-| `showdown-live/` | The bot on Pokémon Showdown (Python and JavaScript) |
+| `models/` | One settings file for each model: its teams, inputs, training and tests |
+| `sim/` | The battle engine for MD V3, a maintained copy of pikapro's core (Rust) |
+| `battles/` | MD V3's training games: many battles at once, with their inputs (Rust) |
+| `inputs/` | From what a player sees to the model's input in one step, for MD V3 (Rust) |
+| `chooser/` | The model's move choices on the processor, for MD V3 (Rust and C) |
 | `calc/` | The damage calculator, checked against Showdown's own (Rust) |
-| `encoder/` | Turns a battle into the model's input (Rust) |
-| `inputs/` | The same in one faster step, for the next model (Rust) |
-| `battles/` | The next model's games: many battles at once, with their inputs. Not used yet (Rust) |
+| `encoder/` | The format of the model's input, for every model (Rust) |
+| `engine/` | Running games on Showdown itself, and teams (JavaScript) |
+| `showdown-live/` | The bot on Pokémon Showdown and vgc.bot, and local play (Python and JavaScript) |
 | `data/` | Usage statistics, teams and tables |
 | `docs/` | Design, decisions and test reports. [Start here.](docs/README.md) |
 
-Showdown is pinned to one version, because the calculator was checked against exactly that one.
+Showdown is pinned to one version, because the calculator and the battle engine were checked against exactly that one.
 
 ## Limits
 
@@ -102,8 +124,19 @@ Showdown is pinned to one version, because the calculator was checked against ex
 
 ## Licence and credits
 
-The code is under the [MIT licence](LICENSE). Vespasian would not exist without Pokémon Showdown and Smogon's usage
-statistics. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists everything it builds on.
+The code is under the [MIT licence](LICENSE). Vespasian would not exist without the work of others:
+
+| Project | What Vespasian owes to it |
+| --- | --- |
+| [Pokémon Showdown](https://github.com/smogon/pokemon-showdown), by Guangcong Luo and contributors | The rules of every game. The damage calculator is a port of its code, and the battle engine is checked against it. |
+| [pikapro-engine](https://github.com/spedr/pikapro-engine), by the pikapro contributors | MD V3's battle engine. `sim/` is a copy of its core, changed and maintained here. |
+| [sr-randbats9](https://github.com/samhippie/sr-randbats9), by Sam | Starting a battle in the middle, in `sim/`. |
+| [corsix/amx](https://github.com/corsix/amx), by Peter Cawley | How to use the M1's undocumented matrix unit, which `chooser/` runs on. |
+| [Smogon's usage statistics](https://www.smogon.com/stats/), public Showdown replays and [Limitless](https://play.limitlesstcg.com/) tournament standings | What people really play: the training teams and the likely sets. |
+| [Qwen3-Embedding-8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B) | Turning the descriptions of moves, items and abilities into numbers. |
+| [PyTorch](https://pytorch.org) | The model and its training. |
+
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licence of each, and every package used.
 
 ### Pokémon trademarks
 
