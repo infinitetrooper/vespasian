@@ -50,6 +50,7 @@ def planted(tmp_path_factory):
         shutil.copy2(ROOT / "vespasian" / f, w.proj / "vespasian" / f)
     s = models.load(ROOT / "models/md-v3.json")
     s["name"] = "md-t"
+    s["ppo"].update(lr=3e-4, keep=0.75)                 # as MD V3 began
     s["model"].update(config="tiny", params_min=1)
     del s["speed"]["actor"]
     (w.proj / FILE).write_text(models.dumps(s))
