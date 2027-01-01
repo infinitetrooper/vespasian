@@ -77,8 +77,8 @@ def test_a_name_and_a_development_option_do_not_go_together(argv, tmp_path, caps
 
 
 def test_the_list_in_the_repository():
-    listed = models.read_models()
-    assert next(iter(listed.items())) == ("MD-V1", str(ROOT / "runs" / "final"))
+    listed = {"MD-V3": "md-v3", "MD-V2": "md-v2", "MD-V1": "final"}           # the newest first: the one a double click plays
+    assert list(models.read_models().items()) == [(k, str(ROOT / "runs" / v)) for k, v in listed.items()]
 
 
 @pytest.mark.parametrize("text", ["", "[]", "{}", '{"MD-V1": 3}', '{"MD-V1": "a", "mdv1": "b"}', '{"V7": "a"}', '{"I7": "a"}', '{"latest": "a"}'])
