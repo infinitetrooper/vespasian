@@ -276,7 +276,9 @@ def test_only_the_trainers_restore_writes_through_data():
             code = line.split("#")[0]
             if re.search(r"\b(p|q|param|weight|bias|tensor|t)\.data\b(?!\()", code) and "`" not in code:
                 found.append((p.relative_to(model_api.ROOT).as_posix(), code.strip()))
-    assert found == [("vespasian/train/ppo5.py",
+    assert found == [("vespasian/train/kerneladam.py",        # gives a parameter another tensor: a new data_ptr, so the tables' key changes
+                      "p.data = self._weights[start:start + p.numel()].view(p.shape).copy_(p)"),
+                     ("vespasian/train/ppo5.py",
                       "torch._foreach_copy_([p.data for p in self.params], self._saved_params)")]
 
 
