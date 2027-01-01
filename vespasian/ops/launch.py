@@ -84,6 +84,7 @@ def _settings(cfg: dict, root) -> None:
     from vespasian.ops import audit, run
 
     try:
+        run.check_early_ending(cfg, 0)
         run.check_settings(cfg, root)
         audit.assert_no_cache(cfg, root)
     except Exception as e:  # noqa: BLE001  every refusal of the run's own checks is a refusal here

@@ -170,6 +170,20 @@ def test_status_after_a_real_rollback_shows_the_restored_rate(tmp_path):
     assert status.status(tmp_path)["learning_rate"]["lr"] == r.trainer.lr
 
 
+@pytest.mark.parametrize("trainer,games,said", [
+    ({}, 20_000_000, None),                                                                  # V1, V2
+    ({"rust_game_threads": 2}, 9_999_999, "due at 10,000,000 games, now 9,999,999"),
+    ({"rust_game_threads": 2}, 10_000_000, "DUE. Steps: docs/v2-runbook.md, \"Ending decided games early\""),
+    ({"rust_game_threads": 2, "end_decided": 0.95}, 10_000_000, "on, at 95%")])
+def test_it_says_when_decided_games_may_end_early(tmp_path, trainer, games, said):
+    from vespasian.ops import status
+
+    (tmp_path / "run-config.json").write_text(json.dumps({"trainer": trainer}))
+    (tmp_path / "league.json").write_text(json.dumps({"trainer": {"games": games}, "run_time_s": 9.0}))
+    line = [x for x in status.render(status.status(tmp_path)).splitlines() if x.startswith("Ending decided")]
+    assert line == ([] if said is None else [f"Ending decided games early: {said}"])
+
+
 @pytest.mark.parametrize("ppo,games,said", [
     ({"lr_schedule": "adaptive", "lr": 3e-4}, 2_000_000, None),                              # V1, V2
     ({"lr_schedule": "fixed", "lr": 3e-4}, None, "due at 1,000,000 games, now 0"),

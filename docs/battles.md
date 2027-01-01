@@ -62,8 +62,8 @@ them in Rust too (`battles/core/src/batch.rs`), beside the thread that feeds the
 itself at least 95% and the other gives itself at most 5%. The turn is not played. Each side's record ends with its own estimate as the result, so the
 choices before it are judged by the position they led to. The leader counts as the winner in the win rates against past versions. One game in
 5, by its seed, is played out all the same, so endings stay in the training data and the estimates stay tested. Self-test games are always played out, and so are
-games that keep a full log. It changes what is learned. V3 starts without it; it may come on
-with the second stage ([v2-runbook.md](v2-runbook.md#v3s-second-stage)).
+games that keep a full log. It changes what is learned. V3 starts without it, and
+switches it on at 10,000,000 games ([v2-runbook.md](v2-runbook.md#ending-decided-games-early)).
 MD V2 I11 against itself, 700 games each way (31 December 2026): 58% of the games ended early, moves chosen for the model 18.2 to 16.0 a game, moves learned
 from 18.2 to 14.8. In 900 games played to the end, the side ahead at such a moment lost 5 of 615 (I2: 8 of 589).
 

@@ -309,6 +309,16 @@ def check_actor_settings(cfg: dict) -> None:
                       "another (speed.actor)")
 
 
+def check_early_ending(cfg: dict, games: int) -> None:
+    """Refused when a real run would end decided games early ("end_decided") before it has EARLY_ENDING_FROM training games (user
+    decision 2027-01-01). Asked where a run's settings are chosen: at its launch, with 0 games, and by ops.switch."""
+    from vespasian.ops.status import EARLY_ENDING_FROM
+
+    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None and games < EARLY_ENDING_FROM:
+        raise Refused(f"speed.end_decided: V3 plays its games out until it has {EARLY_ENDING_FROM:,} training games, and this run has "
+                      f"{games:,} (docs/v2-runbook.md, \"Ending decided games early\")")
+
+
 def check_learner_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
     may only name what a run without them does, or what its model settings ask for ("speed", vespasian/models): the others

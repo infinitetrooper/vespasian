@@ -18,7 +18,7 @@ from vespasian.bridge import server
 from vespasian.league import model_api, play, schedule, trainer5, versions
 from vespasian.model.sampling import TRIM_RATIO, fixed_distributions, full_probs, trimmed
 from vespasian.model5 import pack
-from vespasian.ops import disk, run, runcfg
+from vespasian.ops import disk, launch, run, runcfg
 from vespasian.rsbattles.build import LIBRARY, build_hash
 from vespasian.rsenc.build import ROOT
 from vespasian.selfplay.actor import Actor
@@ -189,7 +189,13 @@ def test_ending_decided_games_is_a_setting():
     assert run.trainer_options(cfg)["end_decided"] == 0.95
     real = models.load(run.ROOT / "models/md-v3.json")
     real["speed"]["end_decided"] = 0.95
-    assert run.trainer_options(models.render(real, run_seed=1, k_updates=2, dev=False))["end_decided"] == 0.95
+    real = models.render(real, run_seed=1, k_updates=2, dev=False)
+    assert run.trainer_options(real)["end_decided"] == 0.95
+    run.check_early_ending(real, 10_000_000)
+    for check in (lambda: run.check_early_ending(real, 9_999_999), lambda: launch._settings(real, run.ROOT)):
+        with pytest.raises((run.Refused, launch.Refused), match="until it has 10,000,000 training games"):
+            check()
+    run.check_early_ending(cfg, 0)                                      # a development run may, for tests
     assert "end_decided" not in run.trainer_options(models.render(with_speed(rust_game_threads=1), run_seed=1, k_updates=2, dev=True))
     with pytest.raises(models.SettingsError, match="speed.end_decided"):
         models.check(with_speed(end_decided=0.95))
