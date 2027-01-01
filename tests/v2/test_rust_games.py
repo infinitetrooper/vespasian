@@ -184,18 +184,18 @@ def test_a_game_the_model_failed_in_is_not_learned_from(tmp_path, scripted, monk
 
 
 # ------------------------------------------------------------------------------------------------ ending decided games
-def test_ending_decided_games_is_a_setting_of_development_runs():
+def test_ending_decided_games_is_a_setting():
     cfg = models.render(with_speed(rust_game_threads=1, end_decided=0.95), run_seed=1, k_updates=2, dev=True)
     assert run.trainer_options(cfg)["end_decided"] == 0.95
+    real = models.load(run.ROOT / "models/md-v3.json")
+    real["speed"]["end_decided"] = 0.95
+    assert run.trainer_options(models.render(real, run_seed=1, k_updates=2, dev=False))["end_decided"] == 0.95
     assert "end_decided" not in run.trainer_options(models.render(with_speed(rust_game_threads=1), run_seed=1, k_updates=2, dev=True))
     with pytest.raises(models.SettingsError, match="speed.end_decided"):
         models.check(with_speed(end_decided=0.95))
     for bad in (0.5, 1, True, "0.95"):
         with pytest.raises(models.SettingsError, match="speed.end_decided"):
             models.check(with_speed(rust_game_threads=1, end_decided=bad))
-    del cfg["trainer"]["rust_game_threads"]
-    with pytest.raises(run.Refused, match="end_decided"):
-        run.check_game_settings({**cfg, "dev": False})
 
 
 def lopsided(decided: float, games: int = 60, from_round: int = 7, record: bool = False, values=(0.97, 0.02)) -> tuple:

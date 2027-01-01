@@ -62,9 +62,18 @@ them in Rust too (`battles/core/src/batch.rs`), beside the thread that feeds the
 itself at least 95% and the other gives itself at most 5%. The turn is not played. Each side's record ends with its own estimate as the result, so the
 choices before it are judged by the position they led to. The leader counts as the winner in the win rates against past versions. One game in
 5, by its seed, is played out all the same, so endings stay in the training data and the estimates stay tested. Self-test games are always played out, and so are
-games that keep a full log. It changes what is learned, so a real run refuses it until its learning test has passed; if it fails, it goes.
+games that keep a full log. It changes what is learned. V3 starts without it; it may come on
+with the second stage ([v2-runbook.md](v2-runbook.md#v3s-second-stage)).
 MD V2 I11 against itself, 700 games each way (31 December 2026): 58% of the games ended early, moves chosen for the model 18.2 to 16.0 a game, moves learned
 from 18.2 to 14.8. In 900 games played to the end, the side ahead at such a moment lost 5 of 615 (I2: 8 of 589).
+
+Its tests, all against the same recipe with every game played out (1 January 2027):
+
+- **Pace on the Mac**, second-stage settings and MD V2's weights: 6.31 to 5.22 s per 1,000 games.
+- **From MD V2's save, a strong model** (two runs against four, cloud). After the same 1,000,000 games: rating 981 and 986 against a mean of 973,
+  opponent guess 1.322 and 1.331 against 1.329. After the same training time, which the saving (estimated at 14% more games then) fills with more games: 979 and 971,
+  1.329 and 1.331. It judges positions from turn 7 on as well (0.082 both). All within the noise: no harm seen, and no gain in strength shown from the extra games.
+- **From zero** (cloud, the same training time): rating -1 +-21, opponent guess 0.04 +-0.05 worse. Not settled, so a young model plays its games out.
 
 **Seeing who waits.** Every learner update adds a line to `trainer/waits.jsonl`: how long each job worked, and how long it waited for
 the others. `python -m vespasian.league.waits RUN_DIR` gives the run's seconds per 1,000 games. A development run started with

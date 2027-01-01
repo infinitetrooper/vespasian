@@ -309,12 +309,6 @@ def check_actor_settings(cfg: dict) -> None:
                       "another (speed.actor)")
 
 
-def check_game_settings(cfg: dict) -> None:
-    """Refused when a real run asks for decided games to end early ("end_decided"): its learning test has not passed."""
-    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None:
-        raise Refused("trainer end_decided: ending decided games early is for development runs until its learning test has passed")
-
-
 def check_learner_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
     may only name what a run without them does, or what its model settings ask for ("speed", vespasian/models): the others
@@ -394,7 +388,6 @@ def check_settings(cfg: dict, root=ROOT) -> None:
             raise Refused(f"trainer {key} is {tb.get(key)!r}; the run's trainer is Phase 5's training system with its "
                           f"fast learner ({key} {want!r})")
     check_actor_settings(cfg)
-    check_game_settings(cfg)
     check_learner_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:

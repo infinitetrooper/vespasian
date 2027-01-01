@@ -120,6 +120,27 @@ def test_the_second_stage_is_one_change_at_a_restart(world):
     assert rate() == 1e-4
 
 
+def test_early_ending_can_come_on_with_the_second_stage_and_go_again(world):
+    from vespasian.ops import run, runcfg
+
+    first = runcfg.load(world.rd / "run-config.json")
+    assert "end_decided" not in first["trainer"]                        # V3 starts with every game played out
+    _set(world, ppo__keep=0.5, ppo__lr=1e-4, speed__rust_game_threads=2, speed__end_decided=0.95)
+    p = _to(world)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "trainer.end_decided: not set -> 0.95" in p.stdout
+    cfg = runcfg.load(world.rd / "run-config.json")
+    assert run.trainer_options(cfg)["end_decided"] == 0.95
+    world.train()
+    s = json.loads((world.proj / FILE).read_text())
+    del s["speed"]["end_decided"]
+    (world.proj / FILE).write_text(json.dumps(s, indent=2) + "\n")
+    _git(world.proj, "commit", "-qam", "every game played out again")
+    p = _to(world)
+    assert p.returncode == 0 and "trainer.end_decided: 0.95 -> not set" in p.stdout, p.stdout + p.stderr
+    world.train()
+
+
 def test_half_precision_can_be_switched_off_and_on_again(world):
     from vespasian.ops import runcfg
 
