@@ -74,13 +74,35 @@ static void *room(size_t n) {
 // ---------------------------------------------------------------- products
 // out[f][t] = sum_k w[k][f] x[k][t] + bias
 static void product(const Product *m, int T, const half *x, half *out) {
-    for (int f = 0; f < m->f; f += 64) {
-        const half *w = m->w + (size_t)f * (m->k + 1);
-        int two = m->f - f > 32;
+    const int K = m->k, F = m->f;                           // (kept in registers: the unit's instructions make the compiler read m again)
+    const half *W = m->w;
+    for (int f = 0; f < F; f += 64) {
+        const half *w = W + (size_t)f * (K + 1);
+        int two = F - f > 32;
+        if (!two) {                                         // a lone panel of 32: two runs of tokens at once, one in each tile
+            for (int t = 0; t < T; t += 64) {
+                int both = t + 32 < T;
+                half *o = out + (size_t)f * STRIDE + t;
+                uint64_t fresh = FRESH;
+                for (int k = 0; k <= K; k++) {
+                    LDX(x + (size_t)k * STRIDE + t);
+                    if (both) LDX((uint64_t)(x + (size_t)k * STRIDE + t + 32) | R1);
+                    LDY(w + (size_t)k * 64);
+                    FMA(fresh);
+                    if (both) FMA(fresh | TILE | X1);
+                    fresh = 0;
+                }
+                for (int j = 0; j < 32; j++) {
+                    STZ(o + j * STRIDE, 2 * j);
+                    if (both) STZ(o + j * STRIDE + 32, 2 * j + 1);
+                }
+            }
+            continue;
+        }
         for (int t = 0; t < T; t += 32) {
             half *o = out + (size_t)f * STRIDE + t;
             uint64_t fresh = FRESH;
-            for (int k = 0; k <= m->k; k++) {
+            for (int k = 0; k <= K; k++) {
                 LDX(x + (size_t)k * STRIDE + t);
                 LDY((uint64_t)(w + (size_t)k * 64) | PAIR);
                 FMA(fresh);
@@ -97,12 +119,33 @@ static void product(const Product *m, int T, const half *x, half *out) {
 
 // the same, upright: out[t][f], rows of 256
 static void upright(const Product *m, int T, const half *x, half *out) {
-    for (int f = 0; f < m->f; f += 64) {
-        const half *w = m->w + (size_t)f * (m->k + 1);
-        int two = m->f - f > 32;
+    const int K = m->k, F = m->f;                           // (kept in registers: the unit's instructions make the compiler read m again)
+    const half *W = m->w;
+    for (int f = 0; f < F; f += 64) {
+        const half *w = W + (size_t)f * (K + 1);
+        int two = F - f > 32;
+        if (!two) {
+            for (int t = 0; t < T; t += 64) {
+                int both = t + 32 < T;
+                uint64_t fresh = FRESH;
+                for (int k = 0; k <= K; k++) {
+                    LDY(x + (size_t)k * STRIDE + t);
+                    if (both) LDY((uint64_t)(x + (size_t)k * STRIDE + t + 32) | R1);
+                    LDX(w + (size_t)k * 64);
+                    FMA(fresh);
+                    if (both) FMA(fresh | TILE | Y1);
+                    fresh = 0;
+                }
+                for (int j = 0; j < 32; j++) {
+                    STZ(out + (size_t)(t + j) * 256 + f, 2 * j);
+                    if (both) STZ(out + (size_t)(t + 32 + j) * 256 + f, 2 * j + 1);
+                }
+            }
+            continue;
+        }
         for (int t = 0; t < T; t += 32) {
             uint64_t fresh = FRESH;
-            for (int k = 0; k <= m->k; k++) {
+            for (int k = 0; k <= K; k++) {
                 LDY(x + (size_t)k * STRIDE + t);
                 LDX((uint64_t)(w + (size_t)k * 64) | PAIR);
                 FMA(fresh);
