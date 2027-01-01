@@ -65,7 +65,7 @@ It opens a window that shows what the bot does. It passes options on, such as `s
 Name the model, then one of the iterations its training made, such as I8. V1's training run calls them V7 or V8:
 
 ```sh
-showdown-live/start.command MD-V1 --latest     # the newest promoted one; also what a double click plays
+showdown-live/start.command MD-V3 --latest     # the newest promoted one; also what a double click plays
 showdown-live/start.command MD-V1 V7           # number 7, and it stays with it
 showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2
 ```
@@ -75,7 +75,7 @@ showdown-live/start.command MD-V2 I8           # iteration 8 of MD V2
 - Capitals and hyphens do not matter: `mdv1 v7`, `MD-V1-V7` and `MD-V1 --v7` are the same. Without a name it is the first model of the list, without a
   number its latest one.
 - **The list of models is `showdown-live/models.json`**: each model's name and its training run's folder, the default first. A new
-  model needs one more line there, such as `"MD-V2": "runs/md-v2"`.
+  model needs one more line there, such as `"MD-V3": "runs/md-v3"`. A run has something to play after its first self-test.
 - `--model-file .cache/models/<name>.safetensors` plays a downloaded model instead.
 
 Before it connects, it checks the account file, the team and the model, and says what is wrong if something is. It also
