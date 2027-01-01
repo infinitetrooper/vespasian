@@ -1,1 +1,0 @@
-{"plain": {"ppo": {"keep": 1}}, "fast": {"ppo": {"keep": 0.75, "lr_schedule": "fixed", "target_kl": null, "lr_min": null, "lr_max": null}}}
