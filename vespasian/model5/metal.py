@@ -3,10 +3,12 @@
 fp32 in another order, so results agree to rounding, not to the bit.
 
     norm(x, w, b, half=False)        layer norm over rows x [..., D] (fp32 or fp16): fp32 inside, the result fp16 when `half`
+    norm_and(x, w, b, half=False)    the same, and x: what adds x back later should add this one, so that both gradients come in one pass
                                      (what autocast makes of it anyway, one conversion less)
     attention(qkv, heads)            qkv [B, T, 3 D] -> [B, T, D]: softmax(q k^T / sqrt(d)) v for each head
     read_sum(x, idx, none=True)      x [R, D], idx Long[K, P] -> [P, D] in fp32: x[idx[0]] + ... + x[idx[K - 1]]. none: row 0 of x
                                      is "nothing", a constant, and gets no gradient (many places read it)
+    linear(layer, x)                 layer(x) for a linear layer, its weights' gradient made in PARTS parts of the rows
     wide(layer, x)                   layer(x) for a linear layer and any number of rows (WIDE)
     pairs(a, b, ix)                  a, b [B, S, 1 + r] (score | vector) of slot a's and b's options, ix [2, B, N] ->
                                      [3, B, N]: score of row i's option a, of its option b, and their vectors' product (0 for an
@@ -22,6 +24,8 @@ Why these (30 Dec 2026, M1, 1,024 positions a step, half precision; milliseconds
     table of zeros made for each read;
   - the option pairs were read by one-hot products, 20 million comparisons and then broadcast multiplications: about 50;
   - a matrix product over more than 2^15 rows (WIDE) runs at a fifth of the speed.
+And since 31 Dec 2026: the weights' gradient of a matrix product, g^T x, took twice the time of the product itself over 20,480 rows
+(224 to 672 numbers, full precision: 8.2 ms against 3.6; 6.5 in 32 parts).
 """
 from __future__ import annotations
 
@@ -32,7 +36,7 @@ import torch.nn.functional as F
 
 EPS = 1e-5                      # nn.LayerNorm's
 WIDE = 30720                    # rows one matrix product takes: past 2^15 the M1 falls to a fifth of its speed or less
-CHUNKS = 64                     # layer norm's weight gradients: rows are added up in this many parts, then the parts
+LANES = 32                      # threads of one SIMD group: layer norm's weight gradients are added up over so many rows, then over the parts
 
 SOURCE = r"""
 #include <metal_stdlib>
@@ -60,51 +64,48 @@ kernel void norm_fw(device const I* x [[buffer(0)]], device const float* w [[buf
     st[2 * r + 1] = k;
 }
 
-template <typename I, typename O>
+// Back, with the weights' gradients in the same pass over the rows. ADD: rest, the gradient of x's other use, is added to x's.
+// One group of LANES threads, a row each, adds its rows up in out [group, 2, D]: w's gradient, then b's
+template <typename I, typename O, bool ADD>
 kernel void norm_bw(device const O* g [[buffer(0)]], device const I* x [[buffer(1)]], device const float* w [[buffer(2)]],
-                    device const float* st [[buffer(3)]], device I* gx [[buffer(4)]], constant uint& D [[buffer(5)]],
-                    uint r [[thread_position_in_grid]]) {
+                    device const float* st [[buffer(3)]], device I* gx [[buffer(4)]], device float4* out [[buffer(5)]],
+                    constant uint& D [[buffer(6)]], device const I* rest [[buffer(7)]], uint r [[thread_position_in_grid]],
+                    uint at [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
     typedef vec<I, 4> I4;
     typedef vec<O, 4> O4;
     device const O4* g4 = (device const O4*)(g + r * D);
     device const I4* p = (device const I4*)(x + r * D);
+    device const I4* more = (device const I4*)(rest + r * D);
     device const float4* w4 = (device const float4*)w;
-    device I4* out = (device I4*)(gx + r * D);
+    device I4* q = (device I4*)(gx + r * D);
     const uint n = D / 4;
     const float m = st[2 * r], k = st[2 * r + 1];
     float4 s = 0, t = 0;
     for (uint c = 0; c < n; c++) {
-        float4 e = float4(g4[c]) * w4[c];
-        s += e;
-        t += e * (float4(p[c]) - m) * k;
+        const float4 e = float4(g4[c]), z = (float4(p[c]) - m) * k;
+        const float4 gw = simd_sum(e * z), gb = simd_sum(e);
+        if (lane == 0) {
+            out[2 * at * n + c] = gw;
+            out[(2 * at + 1) * n + c] = gb;
+        }
+        s += e * w4[c];
+        t += e * w4[c] * z;
     }
     const float gm = (s.x + s.y + s.z + s.w) / D, gn = (t.x + t.y + t.z + t.w) / D;
-    for (uint c = 0; c < n; c++) out[c] = I4(k * (float4(g4[c]) * w4[c] - gm - (float4(p[c]) - m) * k * gn));
-}
-
-// the weights' gradients: out [CHUNKS, 2, D], each part the sum over its share of the R rows
-template <typename I, typename O>
-kernel void norm_wb(device const O* g [[buffer(0)]], device const I* x [[buffer(1)]], device const float* st [[buffer(2)]],
-                    device float* out [[buffer(3)]], constant uint& D [[buffer(4)]], constant uint& R [[buffer(5)]],
-                    uint2 at [[thread_position_in_grid]]) {
-    typedef vec<I, 4> I4;
-    typedef vec<O, 4> O4;
-    float4 gw = 0, gb = 0;
-    for (uint r = at.y; r < R; r += CHUNKS) {
-        float4 e = float4(*(device const O4*)(g + r * D + 4 * at.x));
-        gb += e;
-        gw += e * (float4(*(device const I4*)(x + r * D + 4 * at.x)) - st[2 * r]) * st[2 * r + 1];
+    for (uint c = 0; c < n; c++) {
+        float4 y = k * (float4(g4[c]) * w4[c] - gm - (float4(p[c]) - m) * k * gn);
+        if (ADD) y += float4(more[c]);
+        q[c] = I4(y);
     }
-    *(device float4*)(out + 2 * at.y * D + 4 * at.x) = gw;
-    *(device float4*)(out + (2 * at.y + 1) * D + 4 * at.x) = gb;
 }
 
-// norm_wb's parts added up: out [2, D]
-kernel void norm_sum(device const float* p [[buffer(0)]], device float4* out [[buffer(1)]], constant uint& D [[buffer(2)]],
-                     uint i [[thread_position_in_grid]]) {
+// N numbers of each of P parts added up
+template <typename I>
+kernel void part_sum(device const vec<I, 4>* p [[buffer(0)]], device vec<I, 4>* out [[buffer(1)]], constant uint& P [[buffer(2)]],
+                     constant uint& N [[buffer(3)]], uint i [[thread_position_in_grid]]) {
     float4 s = 0;
-    for (uint c = 0; c < CHUNKS; c++) s += ((device const float4*)(p + 2 * c * D))[i];
-    out[i] = s;
+    for (uint c = 0; c < P; c++) s += float4(p[c * (N / 4) + i]);
+    out[i] = vec<I, 4>(s);
 }
 
 // attention, one threadgroup of T threads per position b and head h: each thread copies its token's rows into the group's memory, so a
@@ -266,6 +267,7 @@ kernel void pairs_bw(device const float* t [[buffer(0)]], device const float* a 
 }
 """
 _WMAX = 33                       # the widest option vector pairs() takes, its score included
+PARTS, MANY = 32, 8192          # linear: the parts its weights' gradient is added up in, and from how many rows on
 TOKENS, HEAD = 20, 32           # attention: the trunk's tokens (12 Pokémon, field, 7 facts) and numbers per head
 _NAME = {torch.float32: "float", torch.float16: "half"}
 
@@ -277,12 +279,13 @@ def _instances() -> str:
         return f'template [[host_name("{"_".join((k, *t))}")]] [[kernel]] decltype({use}) {use};'
 
     types = tuple(_NAME.values())
-    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw") for i in types]
-                     + [line(k, i, o) for k in ("norm_fw", "norm_bw", "norm_wb") for i in types for o in types])
+    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw", "part_sum") for i in types]
+                     + [line(k, i, o) for k in ("norm_fw",) for i in types for o in types]
+                     + [line("norm_bw", i, o, add) for i in types for o in types for add in ("false", "true")])
 
 
 def source() -> str:
-    head = f"#define EPS {EPS}f\n#define CHUNKS {CHUNKS}\n#define TOKENS {TOKENS}\n#define HEAD {HEAD}\n#define WMAX {_WMAX}\n"
+    head = f"#define EPS {EPS}f\n#define TOKENS {TOKENS}\n#define HEAD {HEAD}\n#define WMAX {_WMAX}\n"
     return head + SOURCE + _instances()
 
 
@@ -301,37 +304,47 @@ def _on(x: torch.Tensor) -> bool:
 
 # ------------------------------------------------------------------------------------------------------------- layer norm
 class _Norm(torch.autograd.Function):
+    """-> the normed rows, and x again for its other use (the way round a block): the two gradients come back in one pass."""
     @staticmethod
     def forward(ctx, x, w, b, half):
-        x = x.contiguous()
+        ctx.set_materialize_grads(False)
+        rows = x.contiguous()
         D = x.shape[-1]
         R = x.numel() // D
-        y = torch.empty_like(x, dtype=torch.float16 if half else torch.float32)
+        y = torch.empty_like(rows, dtype=torch.float16 if half else torch.float32)
         st = torch.empty(R, 2, device=x.device)
-        _run(f"norm_fw_{_NAME[x.dtype]}_{_NAME[y.dtype]}", x, w, b, y, st, D, threads=R)
-        ctx.save_for_backward(x, w, st)
-        return y
+        _run(f"norm_fw_{_NAME[x.dtype]}_{_NAME[y.dtype]}", rows, w, b, y, st, D, threads=R)
+        ctx.save_for_backward(rows, w, st)
+        return y, x.view_as(x)
 
     @staticmethod
-    def backward(ctx, g):
+    def backward(ctx, g, rest):
+        if g is None:
+            return rest, None, None, None
         x, w, st = ctx.saved_tensors
         g = g.contiguous()
         D = x.shape[-1]
         R = x.numel() // D
-        kind = f"{_NAME[x.dtype]}_{_NAME[g.dtype]}"
-        gx, part, out = torch.empty_like(x), torch.empty(CHUNKS, 2, D, device=x.device), torch.empty(2, D, device=x.device)
-        _run(f"norm_bw_{kind}", g, x, w, st, gx, D, threads=R)
-        _run(f"norm_wb_{kind}", g, x, st, part, D, R, threads=(D // 4, CHUNKS))
-        _run("norm_sum", part, out, D, threads=D // 2)
+        P = -(-R // LANES)
+        gx, part, out = torch.empty_like(x), torch.empty(P, 2, D, device=x.device), torch.empty(2, D, device=x.device)
+        add = rest is not None
+        _run(f"norm_bw_{_NAME[x.dtype]}_{_NAME[g.dtype]}_{'true' if add else 'false'}", g, x, w, st, gx, part, D,
+             rest.contiguous() if add else x, threads=R, group=LANES)
+        _run("part_sum_float", part, out, P, 2 * D, threads=D // 2)
         return gx, *out.unbind(0), None
 
 
 def norm(x, w, b, half: bool = False):
+    return norm_and(x, w, b, half)[0]
+
+
+def norm_and(x, w, b, half: bool = False):
+    """norm(x), and x for what else reads it."""
     if _on(x) and x.shape[-1] % 4 == 0 and x.numel():
         return _Norm.apply(x, w, b, half)
     with torch.autocast(device_type=x.device.type, enabled=False):
         y = F.layer_norm(x.float(), (x.shape[-1],), w, b, EPS)
-    return y.half() if half else y
+    return (y.half() if half else y), x
 
 
 # -------------------------------------------------------------------------------------------------------------- attention
@@ -365,13 +378,48 @@ def attention(qkv, heads: int):
 
 
 # -------------------------------------------------------------------------------------------------- linear layers, many rows
+class _Linear(torch.autograd.Function):
+    """F.linear over rows x [R, I]. Going back, g^T x is PARTS products of R / PARTS rows, then their sum."""
+    @staticmethod
+    def forward(ctx, x, w, b):
+        ctx.save_for_backward(x, w)
+        ctx.bias = b is not None
+        return F.linear(x, w, b)
+
+    @staticmethod
+    def backward(ctx, g):
+        x, w = ctx.saved_tensors
+        (R, I), O = x.shape, w.shape[0]
+        n = R // PARTS
+        k = n * PARTS
+        part = torch.bmm(g[:k].reshape(PARTS, n, O).transpose(1, 2), x[:k].reshape(PARTS, n, I))
+        if _on(part) and I * O % 4 == 0:
+            gw = torch.empty(O, I, device=part.device, dtype=part.dtype)
+            _run(f"part_sum_{_NAME[part.dtype]}", part, gw, PARTS, I * O, threads=I * O // 4)
+        else:
+            gw = part.sum(0)
+        if k < R:
+            gw = gw + g[k:].t() @ x[k:]
+        return g @ w, gw, g.sum(0) if ctx.bias else None
+
+
+def linear(layer, x):
+    if not (_on(x) and torch.is_grad_enabled() and MANY <= x.numel() // x.shape[-1] <= WIDE):
+        return layer(x)
+    w, b = layer.weight, layer.bias
+    y = x.reshape(-1, x.shape[-1])
+    if torch.is_autocast_enabled(x.device.type):
+        y, w, b = y.half(), w.half(), None if b is None else b.half()
+    return _Linear.apply(y, w, b).view(*x.shape[:-1], -1)
+
+
 def wide(layer, x):
     """layer(x) with x [R, D] cut into parts of at most WIDE rows on the Mac's GPU. (For more than 2^15 rows torch 2.15 leaves
     Apple's matrix product for a plain loop in the backward pass, because Apple's gives wrong numbers there on an M1 or M2, and the
     forward one is slow too: 61,440 rows took 12.1 ms instead of 4.0, 40,960 wider ones 118 instead of 36.)"""
     if _on(x) and x.dim() == 2 and x.shape[0] > WIDE:
-        return torch.cat([layer(p) for p in x.split(WIDE)])
-    return layer(x)
+        return torch.cat([linear(layer, p) for p in x.split(WIDE)])
+    return linear(layer, x)
 
 
 # ------------------------------------------------------------------------------------------------------ rows read by index
@@ -435,4 +483,4 @@ def pairs(a, b, ix):
     return torch.stack([ra[..., 0], rb[..., 0], (ra[..., 1:] * rb[..., 1:]).sum(-1)])
 
 
-__all__ = ["norm", "attention", "read_sum", "pairs", "wide", "WIDE", "source"]
+__all__ = ["norm", "norm_and", "linear", "attention", "read_sum", "pairs", "wide", "WIDE", "source"]

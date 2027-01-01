@@ -55,7 +55,7 @@ KIND = "full5"
 POOL_SEED = 60410
 POOL_GAMES = 5
 
-_KEYS = {"kind", "width", "layers", "predict", "ff"}
+_KEYS = {"kind", "width", "layers", "predict"}
 
 
 def standard_config() -> dict:
@@ -89,7 +89,7 @@ def _check_config(config: dict) -> dict:
 
 def arch_of(config: dict) -> dict:
     cfg = _check_config(config)
-    return {k: cfg[k] for k in ("width", "layers", "ff") if k in cfg}
+    return {"width": cfg["width"], "layers": cfg["layers"]}
 
 
 def build(config: dict, seed: int):

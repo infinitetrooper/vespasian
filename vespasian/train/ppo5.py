@@ -120,25 +120,23 @@ SCALE_LOSS = False      # half precision only: see LOSS_SCALE
 LOSS_SCALE = 1024.0
 
 
-def lean_losses(out, actions, old_logp, adv, ret, label, weight=None, policy=None):
+def lean_losses(out, actions, old_logp, adv, ret, label, weight=None):
     """ppo.ppo_losses, the same eight numbers and gradients to the last bit, in fewer operations: nothing is computed twice,
-    masked twice or multiplied by one. weight: what each row counts (ppo.pick_rows); None = all the same. policy: what each counts
-    in the policy's parts (loss, entropy, KL, clipped share), on top of that; 0 = not learned from there."""
+    masked twice or multiplied by one. weight: what each row counts (ppo.pick_rows); None = all the same."""
     mean = torch.mean if weight is None else lambda x: (x * weight).mean()
-    p_mean = mean if policy is None else lambda x: mean(x * policy)
     logits = out.logits.float()
     zero = _net._const("zero", logits.device, lambda d: torch.zeros((), device=d))
     logp_all = F.log_softmax(logits, dim=-1)
     diff = logp_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1) - old_logp
     safe = torch.where(logits - logits == 0, logp_all, zero)            # (x - x is 0 exactly when x is finite)
-    entropy = -p_mean((safe.exp() * safe).sum(-1))
+    entropy = -mean((safe.exp() * safe).sum(-1))
     ratio = torch.exp(diff)
-    pg = -p_mean(torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv))
+    pg = -mean(torch.minimum(ratio * adv, ratio.clamp(1.0 - CLIP, 1.0 + CLIP) * adv))
     value_loss = mean((out.value.float() - ret).pow(2))
     with torch.no_grad():
         off = ratio - 1.0
-        approx_kl = p_mean(off - diff)
-        clip_frac = p_mean((off.abs() > CLIP).float())
+        approx_kl = mean(off - diff)
+        clip_frac = mean((off.abs() > CLIP).float())
     pl = out.pred_logits
     if pl is None or pl.shape[-1] == 0:
         z = value_loss.new_zeros(())
@@ -215,7 +213,6 @@ class Prepared:
     share: tuple | None          # the sample the prediction's share of the gradient is measured on: (batch, t)
     perms: torch.Tensor          # Long[passes, n]
     ready: object                # its inputs, worked out (INPUTS_ONCE)
-    parts: dict                  # policy_share, below_share: what each decision counts there ("policy", "below"), 0 or 1 / its chance
     before: torch.Tensor         # the generator's state before this update's draws
     sent: tuple | None = None    # send()'s copies
 
@@ -223,7 +220,7 @@ class Prepared:
         """What the update's first step reads, copied to the GPU without waiting: (whole numbers, floats, order)."""
         if self.sent is None:
             actions, old_logp, adv, ret, label = self.t
-            floats = [old_logp, adv, ret] + ([] if self.weight is None else [self.weight]) + list(self.parts.values())
+            floats = [old_logp, adv, ret] + ([] if self.weight is None else [self.weight])
             self.sent = tuple(x.to(dev, non_blocking=True) for x in (torch.stack([actions, label]), torch.stack(floats), self.perms))
             if isinstance(self.ready, _inputs.InputsAhead):
                 self.ready.now.send()
@@ -246,19 +243,13 @@ class FastPPOTrainer(PPOTrainer):
         self._eager = not compile
         self.while_gpu_works = lambda: None     # called when an update's last job is queued, before its results are waited for
 
-    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, weight=None, policy=None, below=None):
+    def _loss_eager(self, batch, actions, old_logp, adv, ret, label, entropy_coef, la=None, weight=None):
         if not LEAN_LOSS:
-            if weight is not None or policy is not None:
+            if weight is not None:
                 raise ValueError("learning from a share of the decisions (keep) needs LEAN_LOSS")
             return super()._loss_eager(batch, actions, old_logp, adv, ret, label, entropy_coef, la)
-        if below is not None:
-            self.model.below = below
-        try:
-            out = self.model(batch)
-        finally:
-            if below is not None:
-                self.model.below = None
-        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight, policy)
+        out = self.model(batch)
+        parts = lean_losses(out, actions, old_logp, adv, ret, label, weight)
         total = _lean_total(parts, entropy_coef)
         if la is not None:
             extra, stats = ppo._advice_parts(out.logits, actions, old_logp, *la)
@@ -359,16 +350,6 @@ class FastPPOTrainer(PPOTrainer):
             batch, t, n = batch.index(kept), tuple(x[kept] for x in t), m
         elif hasattr(batch, "whole"):                                    # (blocks not decoded yet: learner.RawBatch)
             batch = batch.whole()
-        parts = {}
-        teach = t[2].abs() * (1.0 - t[1].exp()) * (1.0 if weight is None else weight)
-        for name, part, score in (("policy", self.cfg.policy_share, teach), ("below", self.cfg.below_share, torch.ones(n))):
-            if part < 1.0 and (few := int(part * n)) > 0:
-                if rollout.la is not None:
-                    raise ValueError(f"{name}_share does not go with look-ahead targets")
-                at, w = pick_rows(score.nan_to_num(1e6, 1e6), few, self.gen)
-                parts[name] = torch.zeros(n).index_copy(0, at, w * (n / few))
-        if "below" in parts and not self._inputs_once(batch):
-            raise ValueError("below_share needs the inputs worked out ahead (INPUTS_ONCE)")
         perms = torch.stack([torch.randperm(n, generator=self.gen) for _ in range(self.cfg.passes)])
         # each minibatch's index lists (padded to the fixed-shape grid), so the model never stops the GPU to find them:
         # all found now, or (PLAN_AHEAD off) at each step from the whole rollout's masks
@@ -377,7 +358,7 @@ class FastPPOTrainer(PPOTrainer):
             ready = _inputs.InputsAhead(batch, perms[0], size, self.cfg.accumulate, dev)
         elif self._inputs_once(batch):
             ready = _inputs.RolloutInputs(batch, perms, size, dev, send=False)
-        return Prepared(batch, t, weight, rollout.la, share, perms, ready, parts, before)
+        return Prepared(batch, t, weight, rollout.la, share, perms, ready, before)
 
     def _run(self, p: Prepared) -> dict:
         dev, size, n, perms_cpu, ready = self.device, self.cfg.minibatch or MINIBATCH, len(p.batch), p.perms, p.ready
@@ -427,7 +408,7 @@ class FastPPOTrainer(PPOTrainer):
                     act, lab = whole.index_select(1, idx).unbind(0)
                     old, gain, won, *each = floats.index_select(1, idx).unbind(0)
                     total, parts = self._step_loss(mb, act, old, gain, won, lab, self.cfg.entropy_coef, *more,
-                                                   **dict(zip(([] if weight is None else ["weight"]) + list(p.parts), each)))
+                                                   **({"weight": each[0]} if each else {}))
                 by = share * scale
                 (total if by == 1 else total * by).backward()
                 gnorm = total.new_zeros(())

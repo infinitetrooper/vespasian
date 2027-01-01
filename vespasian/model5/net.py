@@ -75,7 +75,6 @@ from vespasian.model5.layout import N_TOKENS
 # ---------------------------------------------------------------------------------------------------- settings
 # DEFAULT_ARCH: width 224 (7 heads of 32) at 4 layers: 5,014,343 parameters (check 5.1a; decisions.md, Phase 5 block).
 DEFAULT_ARCH = {"width": 224, "layers": 4}
-FF = ("all", "split", "mons", "both")           # trial: whose the blocks' feed-forward is (Block)
 ARCH_KEYS = frozenset(DEFAULT_ARCH)     # the attempt menu may change these two only
 PARAM_RANGE = (4_500_000, 5_500_000)    # [B6] about 5M
 HEAD_DIM = 32
@@ -83,7 +82,6 @@ RANK = 16                               # the interaction terms' rank
 SQUEEZE = 64                            # description vectors are squeezed to this many numbers [C5]
 FACT_WIDTH = 64                         # fact rows are embedded narrow (up to 288 per position), then pooled
 N_FACT_TOKENS = 7
-N_ALL = N_TOKENS + 1 + N_FACT_TOKENS      # the tokens: Pokémon, field, facts
 LOGIT_CAP = 30.0
 DESC_DIM = 1024
 NAME_VOCABS = ("species", "items", "abilities", "types", "moves")
@@ -286,46 +284,31 @@ class MLP(nn.Module):
 class Block(nn.Module):
     """Pre-norm transformer block: self-attention over the 20 tokens, then a 4x feed-forward."""
 
-    def __init__(self, width: int, heads: int, ff: str = "all"):
+    def __init__(self, width: int, heads: int):
         super().__init__()
-        self.heads, self.ff = heads, ff
+        self.heads = heads
         self.scale = (width // heads) ** -0.5
         self.ln1 = nn.LayerNorm(width)
         self.qkv = nn.Linear(width, 3 * width)
         self.proj = nn.Linear(width, width)
         self.ln2 = nn.LayerNorm(width)
-        # one for all tokens, or ("mons") for the Pokémon and field tokens only, or two half as wide: ("split") the Pokémon's and
-        # the other tokens', or ("both") the own Pokémon's and the opponent's with the field's, none for the fact tokens
-        self.cuts = {"all": (N_ALL,), "mons": (N_TOKENS + 1,), "split": (N_TOKENS, N_ALL), "both": (N_TOKENS // 2, N_TOKENS + 1)}[ff]
-        if len(self.cuts) > 1:
-            self.ff1, self.ff2 = (nn.ModuleList([nn.Linear(a, b), nn.Linear(a, b)]) for a, b in ((width, 2 * width), (2 * width, width)))
-        else:
-            self.ff1 = nn.Linear(width, 4 * width)
-            self.ff2 = nn.Linear(4 * width, width)
-
-    def _feed(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """x + the feed-forward of y, x's layer norm."""
-        if self.ff == "all":
-            return x + self.ff2(F.gelu(self.ff1(y)))
-        if self.ff == "mons":
-            z = [self.ff2(F.gelu(self.ff1(y[:, :self.cuts[0]])))]
-        else:
-            n, m = self.cuts
-            z = [b(F.gelu(a(q))) for a, b, q in zip(self.ff1, self.ff2, (y[:, :n], y[:, n:m]))]
-        n = self.cuts[-1]
-        return torch.cat([x[:, :n] + (torch.cat(z, dim=1) if len(z) > 1 else z[0]), x[:, n:]], dim=1)
+        self.ff1 = nn.Linear(width, 4 * width)
+        self.ff2 = nn.Linear(4 * width, width)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, D = x.shape
         if FAST_GPU:
-            x = x + self.proj(metal.attention(self.qkv(_ln(self.ln1, x, True)), self.heads))
-            return self._feed(x, _ln(self.ln2, x, True))
+            half = torch.is_autocast_enabled(x.device.type)
+            y, x = metal.norm_and(x, self.ln1.weight, self.ln1.bias, half)
+            x = x + metal.linear(self.proj, metal.attention(metal.linear(self.qkv, y), self.heads))
+            y, x = metal.norm_and(x, self.ln2.weight, self.ln2.bias, half)
+            return x + metal.linear(self.ff2, F.gelu(metal.linear(self.ff1, y)))
         q, k, v = self.qkv(self.ln1(x)).view(B, T, 3, self.heads, D // self.heads).permute(2, 0, 3, 1, 4)
         # attention written out (softmax(q k^T / sqrt(d)) v, the same maths as F.scaled_dot_product_attention):
         # on the Mac's GPU its backward took 17 ms per layer at B = 512 against 25 ms for the fused call
         a = torch.softmax((q @ k.transpose(-1, -2)) * self.scale, dim=-1) @ v
         x = x + self.proj(a.transpose(1, 2).reshape(B, T, D))
-        return self._feed(x, self.ln2(x))
+        return x + self.ff2(F.gelu(self.ff1(self.ln2(x))))
 
 
 class MultiHot(nn.Module):
@@ -903,18 +886,14 @@ class PreviewScorer(nn.Module):
 class FullNet(nn.Module):
     reads_inputs = True             # forward takes inputs.make_inputs' result as well as a batch
 
-    below = None                    # what each position counts in the lower half of the blocks and under them, going back (ppo5: below)
-
-    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"], ff: str = "all"):
+    def __init__(self, width: int = DEFAULT_ARCH["width"], layers: int = DEFAULT_ARCH["layers"]):
         super().__init__()
         if width <= 0 or width % HEAD_DIM:
             raise ArchError(f"width must be a positive multiple of {HEAD_DIM}, got {width}")
         if layers < 1:
             raise ArchError(f"layers must be at least 1, got {layers}")
         D, Df = width, FACT_WIDTH
-        if ff not in FF:
-            raise ArchError(f"ff must be one of {FF}, got {ff!r}")
-        self.width, self.layers, self.ff = width, layers, ff
+        self.width, self.layers = width, layers
         dic = _dictionary()
         # ---- shared layers ----
         self.register_buffer("desc_table", torch.from_numpy(_desc_table().copy()), persistent=False)
@@ -982,7 +961,7 @@ class FullNet(nn.Module):
         self.ftok_count = nn.Parameter(torch.randn(D))
         self.ftok_ln = nn.LayerNorm(D)
         # transformer
-        self.blocks = nn.ModuleList([Block(D, D // HEAD_DIM, ff) for _ in range(layers)])
+        self.blocks = nn.ModuleList([Block(D, D // HEAD_DIM) for _ in range(layers)])
         self.norm = nn.LayerNorm(D)
         self.ctx_proj = nn.Linear(4 * D, D)        # the position summary every head reads
         self._heads = ("policy", "preview_head", "value_head", "pred_turn", "pred_preview")
@@ -1181,11 +1160,7 @@ class FullNet(nn.Module):
         z = torch.cat([x, f, ft], dim=1)
         # (as many positions at a time as one matrix product takes)
         parts = z.split(metal.WIDE // z.shape[1]) if FAST_GPU and z.device.type == "mps" else (z,)
-        below = None if self.below is None or not torch.is_grad_enabled() else self.below.split([len(q) for q in parts])
-        for k, blk in enumerate(self.blocks):
-            if below is not None and k == self.layers // 2:
-                for q, w in zip(parts, below):
-                    q.register_hook(lambda g, w=w.view(-1, 1, 1): g * w.to(g.dtype))
+        for blk in self.blocks:
             parts = [blk(q) for q in parts]
         z = torch.cat(parts) if len(parts) > 1 else parts[0]
         h, f, ft = _ln(self.norm, z).split([T, 1, K], dim=1)
@@ -1391,17 +1366,17 @@ class FullNet(nn.Module):
 def _arch(arch: Optional[dict]) -> dict:
     a = dict(DEFAULT_ARCH)
     if arch:
-        extra = set(arch) - ARCH_KEYS - {"ff"}
+        extra = set(arch) - ARCH_KEYS
         if extra:
             raise ArchError(f"arch keys {sorted(extra)} are not on the attempt menu (only width and layers)")
-        a.update({k: v if k == "ff" else int(v) for k, v in arch.items()})
+        a.update({k: int(v) for k, v in arch.items()})
     return a
 
 
 def arch_param_count(arch: Optional[dict] = None) -> int:
     a = _arch(arch)
     with torch.device("meta"):
-        m = FullNet(width=a["width"], layers=a["layers"], ff=a.get("ff", "all"))
+        m = FullNet(width=a["width"], layers=a["layers"])
     return m.param_count()
 
 
@@ -1422,7 +1397,7 @@ def make_model5(seed: int, arch: Optional[dict] = None, *, any_size: bool = Fals
     state = torch.random.get_rng_state()
     torch.manual_seed(int(seed))
     try:
-        return FullNet(width=a["width"], layers=a["layers"], ff=a.get("ff", "all"))
+        return FullNet(width=a["width"], layers=a["layers"])
     finally:
         torch.random.set_rng_state(state)
 

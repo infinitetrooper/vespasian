@@ -103,6 +103,35 @@ def test_settings_change_and_training_goes_on_and_undo_brings_them_back(world):
     assert world.seq() > seq
 
 
+def test_the_second_stage_is_one_change_at_a_restart(world):
+    from vespasian.ops import run, runcfg
+    from vespasian.ops.ckpt import RollingStore
+    from vespasian.train.ppo import saved_lr
+
+    rate = lambda: saved_lr(RollingStore(world.rd / "rolling").latest()[1]["trainer"]["optimizer"])
+    assert rate() == 3e-4
+    _set(world, ppo__keep=0.5, ppo__lr=1e-4)                            # docs/v2-runbook.md, "V3's second stage"
+    p = _to(world)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "learning rate 0.0001, was 0.0003)" in p.stdout
+    cfg = runcfg.load(world.rd / "run-config.json")
+    assert (cfg["ppo"]["keep"], cfg["ppo"]["lr"]) == (0.5, 1e-4) and run.check_lr_settings({**cfg, "dev": False}) is None
+    world.train()
+    assert rate() == 1e-4
+
+
+def test_half_precision_can_be_switched_off_and_on_again(world):
+    from vespasian.ops import runcfg
+
+    assert runcfg.load(world.rd / "run-config.json")["trainer"]["amp"] is True
+    for on in (False, True):
+        _set(world, speed__learn_half=on)
+        p = _to(world)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert runcfg.load(world.rd / "run-config.json")["trainer"].get("amp", False) is on
+        world.train()
+
+
 def test_undo_without_a_new_save_gives_the_very_same_folder_back(world):
     before = _files(world.rd)
     _set(world, ppo__keep=0.5)
@@ -115,7 +144,7 @@ def test_undo_without_a_new_save_gives_the_very_same_folder_back(world):
 @pytest.mark.parametrize("change,named", [
     ({"model__layers": 1}, "model.layers"),
     ({"sheets__closed_share": 0.4}, "settings.sheets.closed_share"), ({"name": "md-u"}, "settings.name"),
-    ({"gate__pairs": 7}, "gate.pairs"), ({"ppo__lr_max": 2e-5, "ppo__lr_min": 1e-5}, "learning rate"),
+    ({"gate__pairs": 7}, "gate.pairs"), ({"ppo__lr_schedule": "adaptive", "ppo__target_kl": 0.015, "ppo__lr_max": 2e-5, "ppo__lr_min": 1e-5, "ppo__lr": 2e-5}, "learning rate"),
     ({}, "pin update")], ids=lambda x: x if isinstance(x, str) else "")
 def test_what_may_not_change_is_refused_and_changes_nothing(world, change, named):
     if change:
