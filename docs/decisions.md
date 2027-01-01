@@ -1314,15 +1314,17 @@ Built after the owner's go for the V3 plan. **It chooses nothing for V3 and chan
 
 ### V3's settings file (draft, 2026-12-31)
 
-`models/md-v3.json`, with a reason for each value that is not MD V2's. The values are placeholders that are safe to start with. Each
-changes only when a test proves another one, and its row then names that test. The user reviews the file before V3 starts.
+`models/md-v3.json`, with a reason for each value that is not MD V2's. Each changes
+only when a test proves another one, and its row then names that test. The user reviews the file before V3 starts.
 
 | Setting | Value | Why | Source |
 | --- | --- | --- | --- |
 | `ppo.passes` | 1 | Learning is 1.7 times as fast. | V3's plan; its learning trial is open |
-| `ppo.keep` | 0.75 | Learning from three in four decisions takes 10.86 s per 1,000 games on the Mac, from all of them 14.16. Learning from half made the model read the opponent worse. | trials of 2026-12-31: three in four passed at equal training time in the cloud; a longer proof on the Mac is running |
+| `ppo.keep` | 0.75 | Learning from three in four decisions takes 10.86 s per 1,000 games on the Mac, from all of them 14.16. Learning from half, from the start, made the model read the opponent worse. With the steady rate below it beat every decision with an adaptive rate (floor 0.0001) after the same 74 minutes: 53.6% (53.1 to 54.1) of 30,000 games, in all three pairs (55.3, 53.0, 52.5). It guessed the opponent as well. | the proof on the Mac, night of 2026-12-31; three runs each in the cloud |
 | `ppo.minibatch` | 1,024 | The same step, 4 to 5% faster on the M1. | "V3's trainer: settings only" and PR 46's Mac tests |
-| `ppo.lr_min` | 0.0001 (MD V2: 0.00001) | MD V2's rate fell to 0.000026 by update 2,000 and stayed there. The launch rehearsal reached this floor by update 300. | MD V2's records; the trial that went on from MD V2's save; the rehearsal of 2026-12-31 |
+| `ppo.lr_schedule`, `ppo.lr` | `fixed`, 0.0003 (MD V2: adaptive) | MD V2's rate fell to 0.000026 by update 2,000 and stayed there. This departs from the user's decision of 2026-12-22 that the adaptive rule alone sets the rate, so he sees it on the review page before V3 starts. | the same proof; it goes with `ppo.keep` 0.75, which did worse with the adaptive rate |
+| `ppo.entropy_coef` | 0.02 (MD V2: 0.01) | The model guesses the opponent better and is far less often too sure, and it is no weaker. The proof on the Mac used 0.01. | six pairs of runs from zero, in the cloud only |
+| Second stage, later, by one settings change | `ppo.keep` 0.5, `ppo.lr` 0.0001 | For a model that has learned a while, the high rate costs strength (33 +-11 rating points from MD V2's save), and half of the decisions are enough. When: [v2-runbook.md](v2-runbook.md#v3s-second-stage). About 6.8 s per 1,000 games on the Mac then, 8.7 before. | cloud runs from 625,000 games (rate +9 +-17, then half +10 +-10) and from MD V2's save; not yet on the Mac from V3's own save |
 | `opponent_mix.redraw_every` | 1,000 | With 2,048 games at once, a shorter one changes the loaded versions before their games end. | "V3's trainer: settings only" |
 | K, `gate.first_updates` | 2,000; 170, 170, 330, 670, 670 | A self-test every 1.2M games, and five early ones. | the user, 2026-12-31 (tests by number of games) |
 | `gate.record_every`, `benchmark.gate_also` | 3; MD V2 and MD V1 | Both published models every 3.6M games. | the user, 2026-12-31 |
