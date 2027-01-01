@@ -10,6 +10,13 @@ damage numbers, but no human games and no strategy.
 
 **[Vespasian MD V2](https://huggingface.co/infinitetrooper/vespasian-md)** is the newest release.
 
+## How it was built
+
+Two articles go through how Vespasian was built, step by step. Read them in this order:
+
+1. [On Training a Model to Play Pokémon VGC on an M1 MacBook Air](https://infinitetrooper.com/blog/on-training-rl-on-a-macbook-air/) covers MD V1 and MD V2, from the damage calculator to the full training system.
+2. [On Speeding Up Self-Play Training for a Pokémon VGC Model on an M1 MacBook Air](https://infinitetrooper.com/blog/on-speeding-up-self-play-training/) covers how training became 6.6 times faster for MD V3.
+
 ## Models
 
 The models are published on Hugging Face, not kept in this repository.
