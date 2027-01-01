@@ -140,6 +140,6 @@
       "scale_loss": true
     },
     "learn_half": true,
-    "rust_game_threads": 1
+    "rust_game_threads": 2
   }
 }

@@ -1332,7 +1332,7 @@ only when a test proves another one, and its row then names that test. The user 
 | `gate.record_every`, `benchmark.gate_also` | 3; MD V2 and MD V1 | Both published models every 3.6M games. | the user, 2026-12-31 |
 | `gate.plateau` | 10 | Stop after 10 missed self-tests in a row. | the user, 2026-12-31 |
 | `gate.min_gain` | 20 points, 2 doublings, from 5M games, over 3 self-tests | Stops a run that no longer gains. One reading is some 11 points off; the mean of 3 makes a false stop unlikely. | proposed; for the user's review |
-| `speed.rust_game_threads` | 1 | V3's engine. One thread keeps up, and leaves more of the processor to the learner: 14.01 s per 1,000 games against 14.16 with two. | the user, 2026-12-30 (engine); Mac timing, 2026-12-31 |
+| `speed.rust_game_threads` | 2 | V3's engine. Since moves are chosen faster, the chooser waits for games: two threads take 5.84 s per 1,000 games, one 6.21, three the same as two (learning from half, MD V2's weights). Before that, one was as fast. | the user, 2026-12-30 (engine); Mac timing, 2027-01-01 |
 | `speed.actor` | in Rust, half precision | Moves are chosen on the processor and the GPU only learns. | the user's tentative yes, 2026-12-31 |
 | `speed.learn_half`, `speed.learner.scale_loss` | on | Less time per game at the same strength. | the user, 2026-12-31 ("V3 learns in half precision") |
 | `speed.learner.fast_gpu` | on | Our GPU kernels, the same results. | PR 46's Mac tests |
