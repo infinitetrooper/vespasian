@@ -48,7 +48,7 @@
     "params_max": 5500000
   },
   "ppo": {
-    "lr": 0.0003,
+    "lr": 0.0001,
     "clip": 0.2,
     "discount": 1,
     "entropy_coef": 0.02,
@@ -61,7 +61,7 @@
     "opp_pred_weight": 0.1,
     "passes": 1,
     "minibatch": 1024,
-    "keep": 0.75
+    "keep": 0.5
   },
   "opponent_mix": {
     "past_share": 0.2,
