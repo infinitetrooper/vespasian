@@ -26,6 +26,7 @@ ITEMS = tuple(THRESHOLDS["7.8"]["status_items"])
 MAX_LINES = THRESHOLDS["7.8"]["status_max_lines"]
 MAX_WIDTH = THRESHOLDS["7.8"]["status_max_width"]
 MAX_ALERTS = 10
+SECOND_STAGE = (1_000_000, 1e-4)        # V3's planned settings change: from so many training games on, to this steady rate
 SELF_TESTS = 3              # newest self-tests whose match against the published model is shown
 
 
@@ -67,6 +68,17 @@ def _learning_rate(rd: Path, cfg, league: dict, hb) -> dict | None:
     p = (cfg.get("ppo") if isinstance(cfg, dict) else None) or {}
     return {"lr": lr, "last_update": row.get("step"), "change": v.get("lr_change"), "kl": v.get("approx_kl"),
             "target_kl": p.get("target_kl"), "lr_min": p.get("lr_min"), "lr_max": p.get("lr_max")}
+
+
+def _second_stage(cfg, games) -> str | None:
+    """Whether the change of docs/v2-runbook.md, "V3's second stage", is due. None for a run without a steady rate."""
+    p = (cfg.get("ppo") if isinstance(cfg, dict) else None) or {}
+    at, rate = SECOND_STAGE
+    if p.get("lr_schedule") != "fixed":
+        return None
+    if p["lr"] <= rate:
+        return "on"
+    return "DUE. Steps: docs/v2-runbook.md, \"V3's second stage\"" if (games or 0) >= at else f"due at {at:,} games, now {games or 0:,}"
 
 
 def _code(rd: Path) -> str | None:
@@ -130,6 +142,7 @@ def status(run_dir, now=time.time) -> dict:
                           for b in (c["benchmark"], *c.get("benchmark_also", []))][-SELF_TESTS:],
             "plateau_count": state.get("consecutive_failures") if state else None,
             "learning_rate": _learning_rate(rd, cfg, league, hb),
+            "second_stage": _second_stage(cfg, games),
             "rollbacks": state.get("rollbacks") if state else None,
             "throughput": throughput, "weekly_report": reports[-1].name if reports else None,
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
@@ -195,6 +208,8 @@ def render(d: dict) -> str:
                          + f", rate {lr['change']}")
     else:
         lines.append("Learning rate: none yet")
+    if d.get("second_stage"):
+        lines.append(f"Second stage: {d['second_stage']}")
     lines.append(f"Throughput: {_fmt(tp['games_per_s'], '.1f') + ' games learned a second, on average over the run' if tp else 'none yet'}")
     lines.append(f"Weekly report: {_fmt(d.get('weekly_report'))}")
     if d.get("caching") == "off":

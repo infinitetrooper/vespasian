@@ -168,3 +168,18 @@ def test_status_after_a_real_rollback_shows_the_restored_rate(tmp_path):
     assert r.go() == 0 and r.league.checks[-1]["actions"] == ["rollback"]
     assert r.trainer.last_losses["lr_next"] != r.trainer.lr                # the learner had moved on before it
     assert status.status(tmp_path)["learning_rate"]["lr"] == r.trainer.lr
+
+
+@pytest.mark.parametrize("ppo,games,said", [
+    ({"lr_schedule": "adaptive", "lr": 3e-4}, 2_000_000, None),                              # V1, V2
+    ({"lr_schedule": "fixed", "lr": 3e-4}, None, "due at 1,000,000 games, now 0"),
+    ({"lr_schedule": "fixed", "lr": 3e-4}, 999_999, "due at 1,000,000 games, now 999,999"),
+    ({"lr_schedule": "fixed", "lr": 3e-4}, 1_000_000, "DUE. Steps: docs/v2-runbook.md, \"V3's second stage\""),
+    ({"lr_schedule": "fixed", "lr": 1e-4}, 2_000_000, "on")])
+def test_it_says_when_v3s_second_stage_is_due(tmp_path, ppo, games, said):
+    from vespasian.ops import status
+
+    (tmp_path / "run-config.json").write_text(json.dumps({"ppo": ppo}))
+    (tmp_path / "league.json").write_text(json.dumps({"trainer": {"games": games}, "run_time_s": 9.0}))
+    line = [x for x in status.render(status.status(tmp_path)).splitlines() if x.startswith("Second stage")]
+    assert line == ([] if said is None else [f"Second stage: {said}"])
