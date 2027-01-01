@@ -183,6 +183,53 @@ def test_mps_read_sum(monkeypatch, dtype, none):
 
 
 @mps
+@pytest.mark.parametrize("rounds", [0, 1, 99])
+def test_mps_rows_that_add_to_the_same_row(monkeypatch, rounds):
+    monkeypatch.setattr(metal, "ROUNDS", rounds)
+    metal._lib.cache_clear()
+    try:
+        for P in (5, 32, 4077):
+            key = (torch.rand(P) ** 3 * 40).long()                                 # (many to the first rows)
+            assert _against_pytorch(monkeypatch, lambda x: metal.add_rows(x, key.to("mps"), 41), torch.randn(P, 64)) < NEAR[torch.float32]
+    finally:
+        metal._lib.cache_clear()
+
+
+def _names_args(P=3001, V=300):
+    cols = torch.tensor([2, 3, 3, 4])
+    r = (torch.rand(P, 4) ** 3 * V).long()
+    return torch.randn(V, 224), torch.randn(6, 224), r + (cols - 2) * V, cols
+
+
+def test_names_are_the_tables_rows():
+    table, gain, idx, cols = _names_args()
+    whole = (table.unsqueeze(0) * gain.unsqueeze(1)).reshape(-1, 224)[2 * len(table):]
+    assert torch.allclose(metal.names(table, gain, idx, cols, 2), torch.nn.functional.embedding_bag(idx, whole, mode="sum"), atol=1e-5)
+
+
+@mps
+def test_mps_names(monkeypatch):
+    table, gain, idx, cols = _names_args()
+    assert _against_pytorch(monkeypatch, lambda t, m: metal.names(t, m, idx.to("mps"), cols.to("mps"), 2), table, gain) < NEAR[torch.float32]
+
+
+@mps
+@KINDS
+@pytest.mark.parametrize("same", [True, False])
+@pytest.mark.parametrize("rows", [1, 45, 5000])
+def test_mps_what_a_fact_row_reads_and_its_norm(monkeypatch, dtype, same, rows):
+    F = metal.FACT
+    at = [(torch.rand(n) ** 3 * 200).long().to("mps") for n in (rows, rows, 2 * rows)]
+
+    def f(h, a, b, t, w, bias):                                                   # (row 0 of the last table is "nothing")
+        return metal.read_norm(h, (a, b, torch.cat([t.new_zeros(1, F), t])), at, w, bias)
+
+    kind = dtype if same else torch.float32
+    args = [torch.randn(rows, F).to(dtype), torch.randn(200, F).to(dtype), torch.randn(200, F).to(kind), torch.randn(199, F).to(dtype)]
+    assert _against_pytorch(monkeypatch, f, *args, torch.randn(F), torch.randn(F)) < NEAR[dtype]
+
+
+@mps
 def test_mps_pairs_also_outside_the_range(monkeypatch):
     ix = torch.randint(-1, 28, (2, 40, 384))
     assert _against_pytorch(monkeypatch, lambda a, b: metal.pairs(a, b, ix.to("mps")), torch.randn(40, 26, 17),

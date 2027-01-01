@@ -974,6 +974,7 @@ class FullNet(nn.Module):
         self.has_pred = True
         self._c = {t: _cols(t) for t in ("move_cat", "hist_act_cat", "fact_cat")}
         self._name_parts = [n * len({g for _, _, g, _ in spec}) for spec in (MON_NAMES, MOVE_NAMES, ACT_NAMES)]
+        self._move_gains, self._act_gains = GAIN_KEYS.index("move"), GAIN_KEYS.index("act_move")     # the parts' first gains
         self._group_active = _schema()["vocabs"]["fact_group"].index("active")
         self._link_cols = (_cols("sopt_cat")["fact_link1"], _cols("sopt_cat")["fact_link2"])
 
@@ -1101,16 +1102,22 @@ class FullNet(nn.Module):
         desc = self.desc_squeeze(self.desc_table) if kept is None else kept[0]
         B, D = i["B"], self.width
         T, K = N_TOKENS, N_FACT_TOKENS
-        names = self._name_table() if kept is None else kept[1]
+        # (learning, our kernel reads the names where they are, without the table)
+        ours = FAST_GPU and kept is None and i.get("mon_off") is None and i.get("mv_off") is None
+        names = None if ours else self._name_table() if kept is None else kept[1]
         # Pokémon, moves and actions read different gains' rows of the table: each its own part, so that each one's gradient
         # is as large as its part and they are joined instead of added
-        with torch.autocast(device_type=names.device.type, enabled=False):
-            mon_t, mv_t, act_t = names.split(self._name_parts)
-            mon_n, mv_n = (F.embedding_bag(i[k], t, mode="sum") if i.get(o) is None else
-                           F.embedding_bag(i[k].reshape(-1), t, i[o], mode="sum")
-                           for k, o, t in (("mon_names", "mon_off", mon_t), ("mv_names", "mv_off", mv_t)))
-            act_n = (F.embedding(i["act_names"].reshape(-1), act_t) if LEAN_PLAY and not torch.is_grad_enabled() else
-                     F.embedding_bag(i["act_names"], act_t, mode="sum"))
+        with torch.autocast(device_type=self.gain.device.type, enabled=False):
+            if ours:
+                mon_n, mv_n, act_n = (metal.names(self.names.weight, self.gain, i[f"{k}_names"], c, base) for k, c, base in
+                                      (("mon", self.mon_gain, 0), ("mv", self.move_gain, self._move_gains), ("act", self.act_gain, self._act_gains)))
+            else:
+                mon_t, mv_t, act_t = names.split(self._name_parts)
+                mon_n, mv_n = (F.embedding_bag(i[k], t, mode="sum") if i.get(o) is None else
+                               F.embedding_bag(i[k].reshape(-1), t, i[o], mode="sum")
+                               for k, o, t in (("mon_names", "mon_off", mon_t), ("mv_names", "mv_off", mv_t)))
+                act_n = (F.embedding(i["act_names"].reshape(-1), act_t) if LEAN_PLAY and not torch.is_grad_enabled() else
+                         F.embedding_bag(i["act_names"], act_t, mode="sum"))
         x = (mon_n.view(B, T, D)
              + torch.einsum("btck,ckd->btd", metal.read_sum(desc, i["mon_desc"].reshape(1, -1), none=False).view(B, T, 3, SQUEEZE)
                             if FAST_GPU else F.embedding(i["mon_desc"], desc), self.mon_desc)
@@ -1146,14 +1153,13 @@ class FullNet(nn.Module):
         who = torch.cat([att.new_zeros(B, 1, FACT_WIDTH), att, self.fact_tgt(x)], dim=1).reshape(-1, FACT_WIDTH)
         move_t, desc_t = (self.fact_move(self._move_table()), self.fact_desc(desc)) if kept is None else kept[2:]
         if FAST_GPU:
-            rows = (metal.wide(self.fact_small.lin, i["f_in"]) + metal.read_sum(move_t, i["f_move"].unsqueeze(0), none=False)
-                    + metal.read_sum(desc_t, i["f_vec"].unsqueeze(0), none=False)
-                    + metal.read_sum(who, i["f_who"].view(2, -1)))
+            rows = metal.read_norm(metal.wide(self.fact_small.lin, i["f_in"]), (move_t, desc_t, who), (i["f_move"], i["f_vec"], i["f_who"]),
+                                   self.fact_ln.weight, self.fact_ln.bias)
         else:
-            rows = (self.fact_small.lin(i["f_in"]) + F.embedding(i["f_move"], move_t) + F.embedding(i["f_vec"], desc_t)
+            rows = self.fact_ln(self.fact_small.lin(i["f_in"]) + F.embedding(i["f_move"], move_t) + F.embedding(i["f_vec"], desc_t)
                     + _sum0(who.index_select(0, i["f_who"]).view(2, -1, FACT_WIDTH)))
-        rows = self.fact_mlp(_ln(self.fact_ln, rows))
-        acc = torch.zeros(B * K + 1, FACT_WIDTH, dtype=torch.float32, device=rows.device).index_add(0, i["f_key"], rows.float())
+        rows = self.fact_mlp(rows)
+        acc = metal.add_rows(rows, i["f_key"], B * K + 1)
         pooled = (acc[:B * K].view(B, K, -1) / i["f_cnt1"]).to(rows.dtype)
         ft = _ln(self.ftok_ln, self.ftok_lin(pooled) + self.ftok_type
                  + torch.log1p(i["f_cnt"].to(rows.dtype)) * self.ftok_count)
