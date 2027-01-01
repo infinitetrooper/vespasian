@@ -120,6 +120,40 @@ def test_the_second_stage_is_one_change_at_a_restart(world):
     assert rate() == 1e-4
 
 
+def test_early_ending_can_come_on_at_a_restart_and_go_again(world):
+    from vespasian.ops import run, runcfg
+
+    first = runcfg.load(world.rd / "run-config.json")
+    assert "end_decided" not in first["trainer"]                        # V3 starts with every game played out
+    _set(world, speed__end_decided=0.95)                                 # docs/v2-runbook.md, "Ending decided games early"
+    p = _to(world)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "trainer.end_decided: not set -> 0.95" in p.stdout
+    cfg = runcfg.load(world.rd / "run-config.json")
+    assert run.trainer_options(cfg)["end_decided"] == 0.95
+    world.train()
+    s = json.loads((world.proj / FILE).read_text())
+    del s["speed"]["end_decided"]
+    (world.proj / FILE).write_text(json.dumps(s, indent=2) + "\n")
+    _git(world.proj, "commit", "-qam", "every game played out again")
+    p = _to(world)
+    assert p.returncode == 0 and "trainer.end_decided: 0.95 -> not set" in p.stdout, p.stdout + p.stderr
+    world.train()
+
+
+def test_early_ending_before_ten_million_games_is_refused_and_changes_nothing(world):
+    """The run here is a development run, which may: so its code is made to ask as for a real one."""
+    p = world.proj / "vespasian/ops/run.py"
+    was = 'if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided")'
+    assert p.read_text().count(was) == 1
+    p.write_text(p.read_text().replace(was, 'if (cfg.get("trainer") or {}).get("end_decided")'))
+    _set(world, speed__end_decided=0.95)
+    before = _files(world.rd)
+    p = _to(world)
+    assert p.returncode == 2 and "until it has 10,000,000 training games" in p.stdout + p.stderr, p.stdout + p.stderr
+    assert _files(world.rd) == before
+
+
 def test_half_precision_can_be_switched_off_and_on_again(world):
     from vespasian.ops import runcfg
 

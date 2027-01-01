@@ -27,6 +27,7 @@ MAX_LINES = THRESHOLDS["7.8"]["status_max_lines"]
 MAX_WIDTH = THRESHOLDS["7.8"]["status_max_width"]
 MAX_ALERTS = 10
 SECOND_STAGE = (1_000_000, 1e-4)        # V3's planned settings change: from so many training games on, to this steady rate
+EARLY_ENDING_FROM = 10_000_000          # training games a real run needs before decided games may end early (run.check_early_ending)
 SELF_TESTS = 3              # newest self-tests whose match against the published model is shown
 
 
@@ -79,6 +80,16 @@ def _second_stage(cfg, games) -> str | None:
     if p["lr"] <= rate:
         return "on"
     return "DUE. Steps: docs/v2-runbook.md, \"V3's second stage\"" if (games or 0) >= at else f"due at {at:,} games, now {games or 0:,}"
+
+
+def _early_ending(cfg, games) -> str | None:
+    """The same for docs/v2-runbook.md, "Ending decided games early". None for a run whose games are not played in Rust."""
+    at, t = EARLY_ENDING_FROM, (cfg.get("trainer") if isinstance(cfg, dict) else None) or {}
+    if t.get("rust_game_threads") is None:
+        return None
+    if t.get("end_decided") is not None:
+        return f"on, at {100 * t['end_decided']:g}%"
+    return "DUE. Steps: docs/v2-runbook.md, \"Ending decided games early\"" if (games or 0) >= at else f"due at {at:,} games, now {games or 0:,}"
 
 
 def _code(rd: Path) -> str | None:
@@ -143,6 +154,7 @@ def status(run_dir, now=time.time) -> dict:
             "plateau_count": state.get("consecutive_failures") if state else None,
             "learning_rate": _learning_rate(rd, cfg, league, hb),
             "second_stage": _second_stage(cfg, games),
+            "early_ending": _early_ending(cfg, games),
             "rollbacks": state.get("rollbacks") if state else None,
             "throughput": throughput, "weekly_report": reports[-1].name if reports else None,
             "alerts": alerts_mod.read_alerts(rd / "alerts"),
@@ -210,6 +222,8 @@ def render(d: dict) -> str:
         lines.append("Learning rate: none yet")
     if d.get("second_stage"):
         lines.append(f"Second stage: {d['second_stage']}")
+    if d.get("early_ending"):
+        lines.append(f"Ending decided games early: {d['early_ending']}")
     lines.append(f"Throughput: {_fmt(tp['games_per_s'], '.1f') + ' games learned a second, on average over the run' if tp else 'none yet'}")
     lines.append(f"Weekly report: {_fmt(d.get('weekly_report'))}")
     if d.get("caching") == "off":

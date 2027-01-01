@@ -31,8 +31,8 @@ puts all into the run's trainer block; without them it says nothing about them, 
 the more games wait for one, the larger its batches. {"actor": {"rust": true}}, with actor_device "cpu": the model's pass for
 choosing moves in Rust (chooser/); "half": true beside it, most of it in half precision (the user's tentative yes, 2026-12-31).
 {"rust_game_threads": 2} has the training games played in Rust by that many threads (vespasian/rsbattles). {"end_decided": 0.95}
-beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md), in development runs only: it
-changes what is learned.
+beside it ends most of those games once both players' win estimates agree on 95% (docs/battles.md): it
+changes what is learned, so a real run takes it only from 10,000,000 games on (ops/run.check_early_ending).
 Other optional keys (absent = as MD V2): ppo.passes (1 or 2) and ppo.accumulate (train/ppo.py), opponent_mix.floor, .half_life and
 .redraw_every (league/mix.py), gate.min_gain (a stop rule: league/rating.gains).
 The checks are the table SPEC below. A sha256 is always that of the file's bytes. Paths are relative to the project.

@@ -236,6 +236,7 @@ def _check(conf_dir: str, run_dir: str) -> dict:
     LeagueState.from_json(doc["state"])
     guard.assert_finite(tr["weights"], "the save's weights")
     guard.assert_finite(tr["optimizer"], "the save's optimiser state")
+    getattr(run, "check_early_ending", lambda *_: None)(cfg, int((tr["state"] or {}).get("games") or 0))      # (undo: older code)
     ppo = runcfg.ppo_config(cfg["ppo"])
     lr = saved_lr(tr["optimizer"])
     if ppo.lr_schedule == "adaptive" and not ppo.lr_min <= lr <= ppo.lr_max:

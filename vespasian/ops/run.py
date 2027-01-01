@@ -309,10 +309,14 @@ def check_actor_settings(cfg: dict) -> None:
                       "another (speed.actor)")
 
 
-def check_game_settings(cfg: dict) -> None:
-    """Refused when a real run asks for decided games to end early ("end_decided"): its learning test has not passed."""
-    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None:
-        raise Refused("trainer end_decided: ending decided games early is for development runs until its learning test has passed")
+def check_early_ending(cfg: dict, games: int) -> None:
+    """Refused when a real run would end decided games early ("end_decided") before it has EARLY_ENDING_FROM training games (user
+    decision 2027-01-01). Asked where a run's settings are chosen: at its launch, with 0 games, and by ops.switch."""
+    from vespasian.ops.status import EARLY_ENDING_FROM
+
+    if not cfg.get("dev") and (cfg.get("trainer") or {}).get("end_decided") is not None and games < EARLY_ENDING_FROM:
+        raise Refused(f"speed.end_decided: V3 plays its games out until it has {EARLY_ENDING_FROM:,} training games, and this run has "
+                      f"{games:,} (docs/v2-runbook.md, \"Ending decided games early\")")
 
 
 def check_learner_settings(cfg: dict) -> None:
@@ -394,7 +398,6 @@ def check_settings(cfg: dict, root=ROOT) -> None:
             raise Refused(f"trainer {key} is {tb.get(key)!r}; the run's trainer is Phase 5's training system with its "
                           f"fast learner ({key} {want!r})")
     check_actor_settings(cfg)
-    check_game_settings(cfg)
     check_learner_settings(cfg)
     mk = (cfg.get("model") or {}).get("kind")
     if mk != model_api.KIND:
