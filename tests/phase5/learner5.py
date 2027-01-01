@@ -60,6 +60,7 @@ def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) 
     import subprocess
 
     from vespasian.model5.opp import opp_arrays, token_keys
+    from vespasian.model5.pack import _compact
     from vespasian.rsenc import client, wire
 
     if facts not in (None, "production", "verify"):
@@ -94,6 +95,7 @@ def real_pool(n: int, seed: int, rules: str = "open", facts: str | None = None) 
             opp = opp_arrays(wire.decode(base64.b64decode(o["rs"])), token_keys(o["obs4"]), token_keys(r["obs4"]),
                              len(o["opts"]))
             label = rng.randrange(len(o["opts"]))
+            opp = _compact(opp, label, i)
         out.append((block, n_i, opp, rng.randrange(n_i), -math.log(n_i), 0.5, rng.gauss(0.0, 1.0),
                     rng.choice((0.0, 0.5, 1.0)), label, math.log(n_i)))
     return out

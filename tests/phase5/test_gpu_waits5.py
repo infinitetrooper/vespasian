@@ -12,7 +12,7 @@ import random
 import pytest
 import torch
 
-from tests.phase5 import tape5
+from tests.phase5 import learner5, tape5
 from tests.phase5.test_actor_tape5 import same
 from tests.phase5.step_ops import Count, as_on_a_gpu
 from vespasian.model5 import inputs, net
@@ -126,6 +126,7 @@ def test_no_preview_no_preview_scorer(model, real_arrays, monkeypatch):
     turns = [a for a in real_arrays if not a["preview_mask"].any()]
     pre = [a for a in real_arrays if a["preview_mask"].any()]
     rng = random.Random(SEED)
+    off = 0 if learner5.cpu_rounds_ends_alike() else 1e-6      # (an M1's processor rounds the end of a tensor differently)
     with as_on_a_gpu():
         for rows, skips in ((rng.sample(turns, 3), True), (rng.sample(turns, 2) + pre[:1], False), (pre[:3], False),
                             (rng.choices(turns, k=60), True)):
@@ -146,7 +147,8 @@ def test_no_preview_no_preview_scorer(model, real_arrays, monkeypatch):
                 ref = model(b, predict=False)
                 monkeypatch.setattr(net, "MERGE_INPUTS", True)
             for x in (o, w):
-                assert torch.equal(x.logits, ref.logits) and torch.equal(x.value, ref.value)
+                torch.testing.assert_close(x.logits, ref.logits, rtol=0, atol=off)
+                torch.testing.assert_close(x.value, ref.value, rtol=0, atol=off)
     i = inputs.make_inputs(collate5(rng.sample(turns, 3)))
     model.zero_grad()
     s = model(i).logits
