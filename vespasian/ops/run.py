@@ -318,8 +318,8 @@ def check_game_settings(cfg: dict) -> None:
 def check_learner_settings(cfg: dict) -> None:
     """Refused unless the trainer block's optional "learner_options" are the learner's speed switches. A real configuration
     may only name what a run without them does, or what its model settings ask for ("speed", vespasian/models): the others
-    that are off wait for a trial on this Mac (docs/decisions.md, "Learner speed work"). adam_kernel is refused even when the
-    settings ask: nobody has timed it in the learner."""
+    that are off wait for a trial on this Mac (docs/decisions.md, "Learner speed work"). adam_kernel and scorer_kernel are
+    refused even when the settings ask: nobody has timed them in the learner."""
     from vespasian.selfplay.learner import check_learner_options, learner_options
 
     opts = (cfg.get("trainer") or {}).get("learner_options")
@@ -329,8 +329,9 @@ def check_learner_settings(cfg: dict) -> None:
         opts = check_learner_options(opts)
     except ValueError as e:
         raise Refused(f"trainer learner_options: {e}") from None
-    if opts.get("adam_kernel") and not cfg.get("dev"):
-        raise Refused("trainer learner_options sets adam_kernel: it is for development runs until it is timed in the learner")
+    for k in ("adam_kernel", "scorer_kernel"):
+        if opts.get(k) and not cfg.get("dev"):
+            raise Refused(f"trainer learner_options sets {k}: it is for development runs until it is timed in the learner")
     asked = _speed(cfg).get("learner") or {}
     changed = {k: v for k, v in opts.items() if v not in (learner_options()[k], asked.get(k))}
     if changed and not cfg.get("dev"):

@@ -395,7 +395,8 @@ LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_
                    "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
                    "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
                    "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS"),
-                   "fast_gpu": ("vespasian.model5.net", "FAST_GPU"), "scale_loss": ("vespasian.train.ppo5", "SCALE_LOSS")}
+                   "fast_gpu": ("vespasian.model5.net", "FAST_GPU"),
+                   "scorer_kernel": ("vespasian.model5.net", "SCORER_KERNEL"), "scale_loss": ("vespasian.train.ppo5", "SCALE_LOSS")}
 
 
 def learner_options() -> dict:
@@ -414,6 +415,8 @@ def check_learner_options(options: dict | None) -> dict:
             raise ValueError(f"learner option {k} must be true or false, got {v!r}")
     if out.get("adam_kernel") and not out.get("flat_adam"):
         raise ValueError("learner option adam_kernel needs flat_adam")
+    if out.get("scorer_kernel") and not out.get("fast_gpu"):
+        raise ValueError("learner option scorer_kernel needs fast_gpu")
     return out
 
 
