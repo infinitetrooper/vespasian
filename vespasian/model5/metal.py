@@ -13,8 +13,6 @@ fp32 in another order, so results agree to rounding, not to the bit.
     pairs(a, b, ix)                  a, b [B, S, 1 + r] (score | vector) of slot a's and b's options, ix [2, B, N] ->
                                      [3, B, N]: score of row i's option a, of its option b, and their vectors' product (0 for an
                                      index outside 0..S-1)
-    scorer_read(...), scorer_sum(...)    the option scorer's input: what comes before its one matrix product, and what after it, the
-                                     layer norm included (net.SCORER_KERNEL)
 
 On any other device each is the PyTorch expression it stands for: that is the reference the kernels are tested against
 (tests/phase5/test_metal5.py, the kernels themselves only on a Mac).
@@ -222,132 +220,6 @@ kernel void read_bw(device const float* g [[buffer(0)]], device const long* idx 
     }
 }
 
-// The option scorer's input. First one row for its matrix product: [move rows added up | two fact rows added up | description |
-// numbers | zeros]. shape: the widths D, F, S, N of the four and W of the whole (a multiple of 4), and K, the moves per option.
-// Row 0 of the moves and of the facts is "none". An option's moves are named by their places in mv_at, which holds the rows
-template <typename I>
-kernel void scorer_read(device const float* moves [[buffer(0)]], device const float* facts [[buffer(1)]],
-                        device const I* desc [[buffer(2)]], device const float* num [[buffer(3)]],
-                        device const long* mv_at [[buffer(4)]], device const long* mv [[buffer(5)]],
-                        device const long* f1 [[buffer(6)]], device const long* f2 [[buffer(7)]],
-                        device const long* text [[buffer(8)]], device float* x [[buffer(9)]], constant uint* shape [[buffer(10)]],
-                        uint2 at [[thread_position_in_grid]]) {
-    typedef vec<I, 4> I4;
-    const uint D = shape[0], F = shape[1], S = shape[2], N = shape[3], W = shape[4], K = shape[5], r = at.y, c = 4 * at.x;
-    float4 s = 0;
-    if (c < D) {
-        for (uint k = 0; k < K; k++) s += *(device const float4*)(moves + uint(mv_at[uint(mv[r * K + k])]) * D + c);
-    } else if (c < D + F) {
-        const uint j = c - D;
-        s = *(device const float4*)(facts + uint(f1[r]) * F + j) + *(device const float4*)(facts + uint(f2[r]) * F + j);
-    } else if (c < D + F + S) {
-        s = float4(*(device const I4*)(desc + uint(text[r]) * S + (c - D - F)));
-    } else {
-        const uint j = c - D - F - S;
-        for (uint q = 0; q < 4; q++)
-            if (j + q < N) s[q] = num[r * N + j + q];
-    }
-    *(device float4*)(x + r * W + c) = s;
-}
-
-kernel void scorer_read_bw(device const float* g [[buffer(0)]], device atomic_float* moves [[buffer(1)]],
-                           device atomic_float* facts [[buffer(2)]], device atomic_float* desc [[buffer(3)]],
-                           device const long* mv_at [[buffer(4)]], device const long* mv [[buffer(5)]],
-                           device const long* f1 [[buffer(6)]], device const long* f2 [[buffer(7)]],
-                           device const long* text [[buffer(8)]], constant uint* shape [[buffer(9)]],
-                           uint2 at [[thread_position_in_grid]]) {
-    const uint D = shape[0], F = shape[1], S = shape[2], W = shape[4], K = shape[5], r = at.y, c = at.x;
-    const float e = g[r * W + c];
-    if (c < D) {
-        for (uint k = 0; k < K; k++) {
-            const uint i = uint(mv_at[uint(mv[r * K + k])]);
-            if (i) atomic_fetch_add_explicit(moves + i * D + c, e, memory_order_relaxed);
-        }
-    } else if (c < D + F) {
-        const uint i = uint(f1[r]), j = uint(f2[r]);
-        if (i) atomic_fetch_add_explicit(facts + i * F + (c - D), e, memory_order_relaxed);
-        if (j) atomic_fetch_add_explicit(facts + j * F + (c - D), e, memory_order_relaxed);
-    } else {
-        atomic_fetch_add_explicit(desc + uint(text[r]) * S + (c - D - F), e, memory_order_relaxed);
-    }
-}
-
-// Then that product e, with what has the model's width already added to it: three token rows (1 + the row, 0 for "none"), the move's
-// name x a gain, the position's summary x a gain; and the layer norm of it. e is written over with the sum. shape: P, D
-template <typename I>
-kernel void scorer_sum(device float* e [[buffer(0)]], device const I* toks [[buffer(1)]], device const float* names [[buffer(2)]],
-                       device const I* pos [[buffer(3)]], device const long* tok [[buffer(4)]], device const long* move [[buffer(5)]],
-                       device const long* of [[buffer(6)]], device const float* name_gain [[buffer(7)]],
-                       device const float* pos_gain [[buffer(8)]], device const float* w [[buffer(9)]],
-                       device const float* b [[buffer(10)]], device float* y [[buffer(11)]], device float* st [[buffer(12)]],
-                       constant uint* shape [[buffer(13)]], uint r [[thread_position_in_grid]]) {
-    typedef vec<I, 4> I4;
-    const uint P = shape[0], D = shape[1], n = D / 4;
-    const uint t0 = uint(tok[r]), t1 = uint(tok[P + r]), t2 = uint(tok[2 * P + r]);
-    device float4* p = (device float4*)(e + r * D);
-    device const I4* t4 = (device const I4*)toks;
-    device const float4* m4 = (device const float4*)(names + uint(move[r]) * D);
-    device const I4* c4 = (device const I4*)(pos + uint(of[r]) * D);
-    device const float4* mg = (device const float4*)name_gain;
-    device const float4* cg = (device const float4*)pos_gain;
-    device const float4* w4 = (device const float4*)w;
-    device const float4* b4 = (device const float4*)b;
-    device float4* q = (device float4*)(y + r * D);
-    float4 s = 0;
-    for (uint c = 0; c < n; c++) {
-        float4 v = p[c] + m4[c] * mg[c] + float4(c4[c]) * cg[c];
-        if (t0) v += float4(t4[(t0 - 1) * n + c]);
-        if (t1) v += float4(t4[(t1 - 1) * n + c]);
-        if (t2) v += float4(t4[(t2 - 1) * n + c]);
-        p[c] = v;
-        s += v;
-    }
-    const float m = (s.x + s.y + s.z + s.w) / D;
-    s = 0;
-    for (uint c = 0; c < n; c++) { float4 d = p[c] - m; s += d * d; }
-    const float k = 1.0f / sqrt((s.x + s.y + s.z + s.w) / D + EPS);
-    for (uint c = 0; c < n; c++) q[c] = (p[c] - m) * k * w4[c] + b4[c];
-    st[2 * r] = m;
-    st[2 * r + 1] = k;
-}
-
-// Back from the sum's gradient g (norm_bw makes it): to the rows that were read, and the gains' gradients added up by LANES rows, as
-// norm_bw does: out [group, 2, D], the names' gain, then the summary's
-template <typename I>
-kernel void scorer_sum_bw(device const float* g [[buffer(0)]], device const float* names [[buffer(1)]],
-                          device const I* pos [[buffer(2)]], device const long* tok [[buffer(3)]],
-                          device const long* move [[buffer(4)]], device const long* of [[buffer(5)]],
-                          device const float* name_gain [[buffer(6)]], device const float* pos_gain [[buffer(7)]],
-                          device atomic_float* gt [[buffer(8)]], device atomic_float* gm [[buffer(9)]],
-                          device atomic_float* gc [[buffer(10)]], device float4* out [[buffer(11)]],
-                          constant uint* shape [[buffer(12)]], uint r [[thread_position_in_grid]],
-                          uint at [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
-    typedef vec<I, 4> I4;
-    const uint P = shape[0], D = shape[1], n = D / 4;
-    const uint t0 = uint(tok[r]), t1 = uint(tok[P + r]), t2 = uint(tok[2 * P + r]), i = uint(move[r]) * D, j = uint(of[r]) * D;
-    device const float4* g4 = (device const float4*)(g + r * D);
-    device const float4* m4 = (device const float4*)(names + i);
-    device const I4* c4 = (device const I4*)(pos + j);
-    device const float4* mg = (device const float4*)name_gain;
-    device const float4* cg = (device const float4*)pos_gain;
-    for (uint c = 0; c < n; c++) {
-        const float4 e = g4[c], em = e * mg[c], ec = e * cg[c];
-        const float4 a = simd_sum(e * m4[c]), b = simd_sum(e * float4(c4[c]));
-        if (lane == 0) {
-            out[2 * at * n + c] = a;
-            out[(2 * at + 1) * n + c] = b;
-        }
-        for (uint q = 0; q < 4; q++) {
-            const uint o = 4 * c + q;
-            if (t0) atomic_fetch_add_explicit(gt + (t0 - 1) * D + o, e[q], memory_order_relaxed);
-            if (t1) atomic_fetch_add_explicit(gt + (t1 - 1) * D + o, e[q], memory_order_relaxed);
-            if (t2) atomic_fetch_add_explicit(gt + (t2 - 1) * D + o, e[q], memory_order_relaxed);
-            atomic_fetch_add_explicit(gm + i + o, em[q], memory_order_relaxed);
-            atomic_fetch_add_explicit(gc + j + o, ec[q], memory_order_relaxed);
-        }
-    }
-}
-
 // shape: S, N, B, 1 + r
 kernel void pairs_fw(device const float* a [[buffer(0)]], device const float* b [[buffer(1)]], device const short* ix [[buffer(2)]],
                      device float* y [[buffer(3)]], constant uint* shape [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
@@ -407,8 +279,7 @@ def _instances() -> str:
         return f'template [[host_name("{"_".join((k, *t))}")]] [[kernel]] decltype({use}) {use};'
 
     types = tuple(_NAME.values())
-    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw", "part_sum", "scorer_read", "scorer_sum", "scorer_sum_bw")
-                      for i in types]
+    return "\n".join([line(k, i) for k in ("att_fw", "att_bw", "read_fw", "part_sum") for i in types]
                      + [line(k, i, o) for k in ("norm_fw",) for i in types for o in types]
                      + [line("norm_bw", i, o, add) for i in types for o in types for add in ("false", "true")])
 
@@ -533,12 +404,9 @@ class _Linear(torch.autograd.Function):
 
 
 def linear(layer, x):
-    return _product(x, layer.weight, layer.bias)
-
-
-def _product(x, w, b):
     if not (_on(x) and torch.is_grad_enabled() and MANY <= x.numel() // x.shape[-1] <= WIDE):
-        return F.linear(x, w, b)
+        return layer(x)
+    w, b = layer.weight, layer.bias
     y = x.reshape(-1, x.shape[-1])
     if torch.is_autocast_enabled(x.device.type):
         y, w, b = y.half(), w.half(), None if b is None else b.half()
@@ -546,16 +414,12 @@ def _product(x, w, b):
 
 
 def wide(layer, x):
-    return wide_product(x, layer.weight, layer.bias)
-
-
-def wide_product(x, w, b):
-    """F.linear(x, w, b) with x [R, D] cut into parts of at most WIDE rows on the Mac's GPU. (For more than 2^15 rows torch 2.15 leaves
+    """layer(x) with x [R, D] cut into parts of at most WIDE rows on the Mac's GPU. (For more than 2^15 rows torch 2.15 leaves
     Apple's matrix product for a plain loop in the backward pass, because Apple's gives wrong numbers there on an M1 or M2, and the
     forward one is slow too: 61,440 rows took 12.1 ms instead of 4.0, 40,960 wider ones 118 instead of 36.)"""
     if _on(x) and x.dim() == 2 and x.shape[0] > WIDE:
-        return torch.cat([_product(p, w, b) for p in x.split(WIDE)])
-    return _product(x, w, b)
+        return torch.cat([linear(layer, p) for p in x.split(WIDE)])
+    return linear(layer, x)
 
 
 # ------------------------------------------------------------------------------------------------------ rows read by index
@@ -619,75 +483,4 @@ def pairs(a, b, ix):
     return torch.stack([ra[..., 0], rb[..., 0], (ra[..., 1:] * rb[..., 1:]).sum(-1)])
 
 
-# -------------------------------------------------------------------------------------------------- the option scorer's input
-class _ScorerRead(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, moves, facts, desc, num, *at):
-        moves, facts, desc, num, *at = (t.contiguous() for t in (moves, facts, desc, num, *at))
-        (P, N), D, F_, S = num.shape, moves.shape[1], facts.shape[1], desc.shape[1]
-        W = -(-(D + F_ + S + N) // 4) * 4
-        shape = [D, F_, S, N, W, at[1].numel() // P]
-        x = torch.empty(P, W, device=num.device)
-        _run(f"scorer_read_{_NAME[desc.dtype]}", moves, facts, desc, num, *at, x, shape, threads=(W // 4, P))
-        ctx.save_for_backward(*at)
-        ctx.shape, ctx.tables, ctx.dtype = shape, (moves.shape, facts.shape, desc.shape), desc.dtype
-        return x
-
-    @staticmethod
-    def backward(ctx, g):
-        gm, gf, gd = (torch.zeros(s, device=g.device) for s in ctx.tables)
-        _run("scorer_read_bw", g.contiguous(), gm, gf, gd, *ctx.saved_tensors, ctx.shape, threads=(sum(ctx.shape[:3]), g.shape[0]))
-        return gm, gf, gd.to(ctx.dtype), *[None] * 6
-
-
-def scorer_read(moves, facts, desc, num, mv_at, mv, f1, f2, text):
-    """The rows [P, W] of the option scorer's one matrix product, in fp32: moves[mv_at[mv]] (mv Long[P], or [P, K] for the sum of K) |
-    facts[f1] + facts[f2] | desc[text] | num [P, N] | zeros up to a multiple of 4. Row 0 of moves and facts is "none"."""
-    moves, facts, num = moves.float(), facts.float(), num.float()
-    if _on(num) and not any(t.shape[1] % 4 for t in (moves, facts, desc)) and num.numel():
-        return _ScorerRead.apply(moves, facts, desc, num, mv_at, mv, f1, f2, text)
-    parts = [read_sum(moves, mv_at.index_select(0, mv.reshape(-1)).view(mv.shape[0], -1).t()), read_sum(facts, torch.stack([f1, f2])),
-             read_sum(desc, text.unsqueeze(0), none=False), num]
-    return F.pad(torch.cat(parts, dim=1), (0, -sum(t.shape[1] for t in parts) % 4))
-
-
-class _ScorerSum(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, e, toks, names, pos, name_gain, pos_gain, w, b, *at):
-        toks, names, pos, *at = (t.contiguous() for t in (toks, names, pos, *at))
-        y, st = torch.empty_like(e), torch.empty(e.shape[0], 2, device=e.device)
-        _run(f"scorer_sum_{_NAME[toks.dtype]}", e, toks, names, pos, *at, name_gain, pos_gain, w, b, y, st, list(e.shape),
-             threads=e.shape[0])
-        ctx.save_for_backward(e, st, w, names, pos, name_gain, pos_gain, *at)
-        ctx.toks = toks.shape
-        return y
-
-    @staticmethod
-    def backward(ctx, g):
-        e, st, w, names, pos, name_gain, pos_gain, *at = ctx.saved_tensors
-        g = g.contiguous()
-        R, D = e.shape
-        P = -(-R // LANES)
-        ge, part, wb, gains = torch.empty_like(e), e.new_empty(P, 2, D), e.new_empty(2, D), e.new_empty(2, D)
-        _run("norm_bw_float_float_false", g, e, w, st, ge, part, D, e, threads=R, group=LANES)
-        _run("part_sum_float", part, wb, P, 2 * D, threads=D // 2)
-        gt, gm, gc = (torch.zeros(s, device=e.device) for s in (ctx.toks, names.shape, pos.shape))
-        part = torch.empty_like(part)
-        _run(f"scorer_sum_bw_{_NAME[pos.dtype]}", ge, names, pos, *at, name_gain, pos_gain, gt, gm, gc, part, [R, D], threads=R,
-             group=LANES)
-        _run("part_sum_float", part, gains, P, 2 * D, threads=D // 2)
-        return ge, gt.to(pos.dtype), gm, gc.to(pos.dtype), *gains.unbind(0), *wb.unbind(0), None, None, None
-
-
-def scorer_sum(e, toks, names, pos, name_gain, pos_gain, w, b, tok, move, of):
-    """Layer norm (w, b) of e [P, D] + toks' rows tok Long[3, P] (1 + the row; 0: none) + (names * name_gain)[move] +
-    (pos * pos_gain)[of], in fp32. e must be a product nothing else reads: the kernel writes the sum over it."""
-    if _on(e) and e.shape[1] % 4 == 0 and e.numel():
-        return _ScorerSum.apply(e, toks, names, pos.to(toks.dtype), name_gain, pos_gain, w, b, tok, move, of)
-    e = (e + read_sum(torch.cat([toks.new_zeros(1, toks.shape[1]), toks]), tok)
-         + read_sum(names * name_gain, move.unsqueeze(0), none=False) + (pos * pos_gain).index_select(0, of))
-    return norm(e, w, b)
-
-
-__all__ = ["norm", "norm_and", "linear", "attention", "read_sum", "pairs", "wide", "wide_product", "scorer_read", "scorer_sum", "WIDE",
-           "source"]
+__all__ = ["norm", "norm_and", "linear", "attention", "read_sum", "pairs", "wide", "WIDE", "source"]

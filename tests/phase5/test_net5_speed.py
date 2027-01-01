@@ -162,22 +162,6 @@ def test_cpu_fp32_odd_batches(model, tbatch):
         assert r["out"] <= TOL and r["loss"] <= TOL and r["grad"] <= TOL, r
 
 
-def _scorer_kernel(monkeypatch):
-    """The option scorers' input by the kernels' layout (on the CPU by PyTorch, tests/phase5/test_metal5.py)."""
-    import vespasian.model5.net as net
-
-    for k in ("FAST_GPU", "SCORER_KERNEL"):
-        monkeypatch.setattr(net, k, True)
-
-
-def test_cpu_fp32_with_the_scorers_kernel_layout(model, tbatch, monkeypatch):
-    _scorer_kernel(monkeypatch)
-    for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 10), **_edge_batches(tbatch)}.items():
-        r = _compare(model, b, "cpu")
-        print("cpu fp32 scorer kernel", name, r)
-        assert r["out"] <= TOL and r["loss"] <= TOL and r["grad"] <= TOL, (name, r)
-
-
 def _subset(batch, keep):
     from vespasian.model5.batch import Batch5
 
@@ -282,15 +266,6 @@ def test_mps_fp32_same_outputs_losses_and_gradients(model, tbatch):
                 r = _compare(model, b, "mps")
                 print("mps fp32", "packed" if pack else "unpacked", name, r)
                 assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)
-
-
-@mps
-def test_mps_fp32_with_the_scorers_kernels(model, tbatch, monkeypatch):
-    _scorer_kernel(monkeypatch)
-    for name, b in {"real": tbatch, "odd": _odd(tbatch, SEED_SPEED_DATA + 20), **_edge_batches(tbatch)}.items():
-        r = _compare(model, b, "mps")
-        print("mps fp32 scorer kernel", name, r)
-        assert r["out"] <= 10 * TOL and r["loss"] <= 10 * TOL and r["grad"] <= 10 * TOL, (name, r)
 
 
 @mps

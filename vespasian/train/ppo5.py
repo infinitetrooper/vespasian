@@ -48,8 +48,6 @@ What is faster (none of it changes a number the reference computes, except where
     CPU, so on the GPU they may differ from the reference's in the last bit.
   - LEAN_LOSS (on): the same losses and statistics with fewer operations (lean_losses).
   - net.FAST_GPU (off): our own GPU kernels in the model (vespasian/model5/metal.py), the same numbers up to rounding.
-  - net.SCORER_KERNEL (off, waiting for a trial in the learner on the Mac; needs FAST_GPU): the option scorers' input as such
-    kernels too, the same numbers up to rounding.
   - PPOConfig.keep (1 = all): not the same training. Learn from this share of a batch, the decisions that teach most, each
     weighted so that the average step is that of the whole batch (ppo.pick_rows).
   - SCALE_LOSS (off): not for speed. With half precision, keeps small gradients from being rounded away (LOSS_SCALE).

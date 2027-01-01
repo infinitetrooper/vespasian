@@ -684,24 +684,6 @@ def test_the_adam_kernel_is_a_setting_of_development_runs(stamped):
             models.check(s)
 
 
-def test_the_scorer_kernel_is_a_setting_of_development_runs(stamped):
-    """docs/decisions.md, "The option scorers' input as GPU kernels": not for a real run until it is timed in the learner."""
-    from vespasian import models
-    from vespasian.ops import run
-
-    s, asked = models.load(stamped), {"fast_gpu": True, "scorer_kernel": True}
-    s["speed"] = {"learner": asked}
-    dev = models.render(s, run_seed=5, k_updates=7, dev=True)
-    assert run.trainer_options(dev)["learner_options"] == asked
-    run.check_learner_settings(dev)
-    with pytest.raises(run.Refused, match="scorer_kernel"):   # even though the settings ask
-        run.check_learner_settings(models.render(s, run_seed=5, k_updates=7))
-    for other in ({"scorer_kernel": True}, {"fast_gpu": False, "scorer_kernel": True}):
-        s["speed"] = {"learner": other}
-        with pytest.raises(models.SettingsError, match="speed.learner.scorer_kernel"):
-            models.check(s)
-
-
 def test_a_real_run_learns_in_half_precision_only_when_the_settings_ask(stamped, monkeypatch):
     from vespasian import models
     from vespasian.league import model_api

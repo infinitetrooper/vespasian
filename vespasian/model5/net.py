@@ -498,11 +498,6 @@ LEAN_PLAY = True
 # same outputs and gradients up to rounding (tests/phase5/test_metal5.py). Only on worked-out inputs.
 FAST_GPU = False
 
-# The option scorers' input as kernels of our own too (switch, default off, waiting for a trial in the learner on the Mac; needs
-# FAST_GPU; decisions.md "The option scorers' input as GPU kernels"): one kernel reads every option's rows side by side, one matrix
-# product stands for four, and one kernel adds the rest and norms it. The same up to rounding (tests/phase5/test_metal5.py).
-SCORER_KERNEL = False
-
 
 def _sum0(x: torch.Tensor) -> torch.Tensor:
     """x[0] + x[1] (+ x[2]), added in that order, in x's own precision."""
@@ -755,17 +750,15 @@ class OptionScorer(nn.Module):
              + (p["ctx"] * self.ctx).index_select(0, b_of))
         return self.mlp(self.in_ln(e))
 
-    def _rows_in(self, p: dict, i: dict, k: str) -> torch.Tensor:
-        """Every option's parts added up and normed, for a batch's worked-out inputs i, head k: what the MLP reads, [P, D]."""
-        h = p["h"]
+    def forward_in(self, p: dict, i: dict, k: str) -> torch.Tensor:
+        """forward for a batch's worked-out inputs i, head k (inputs.HEADS): [3, B, N], the three parts before their soft
+        cap."""
+        h, S, ix = p["h"], i[k + "_S"], i[k + "_ix"]
         B, _, D = h.shape
         # the actor's, target's and switch-in's tokens and the linked fact rows, each "none" a row of zeros
         if FAST_GPU:        # one product for the three projections; a token's three rows then lie side by side
             toks = F.linear(h, torch.cat([self.actor.weight, self.target.weight, self.switch.weight])).reshape(-1, D)
-            tok = _side_by_side(i[k + "_tok"]).view(3, -1)
-            if SCORER_KERNEL:
-                return self._rows_by_kernels(toks, tok, p, i, k)
-            e_tok = metal.read_sum(torch.cat([toks.new_zeros(1, D), toks]), tok)
+            e_tok = metal.read_sum(torch.cat([toks.new_zeros(1, D), toks]), _side_by_side(i[k + "_tok"]).view(3, -1))
         else:
             actor = self.actor(h)
             toks = torch.cat([actor.new_zeros(B, 1, D), actor, self.target(h), self.switch(h)], dim=1)
@@ -793,24 +786,7 @@ class OptionScorer(nn.Module):
              + move
              + self.desc(vec)
              + (p["ctx"] * self.ctx).index_select(0, i[k + "_of"]))
-        return _ln(self.in_ln, e)
-
-    def _rows_by_kernels(self, toks: torch.Tensor, tok: torch.Tensor, p: dict, i: dict, k: str) -> torch.Tensor:
-        """_rows_in's from the token rows on (SCORER_KERNEL), all of it in fp32 as the props must be (embed)."""
-        small = self.small.lin
-        with torch.autocast(device_type=toks.device.type, enabled=False):
-            x = metal.scorer_read(p["mv_z"], p["rows_z"], p["desc"], i[k + "_in"], p["mv_at"], i[k + "_mv"], i[k + "_f1"],
-                                  i[k + "_f2"], i[k + "_vec"])
-            w = torch.cat([self.props.weight, self.fact.weight, self.desc.weight, small.weight], dim=1)
-            e = metal.wide_product(x, F.pad(w, (0, x.shape[1] - w.shape[1])), small.bias)
-            return metal.scorer_sum(e, toks, p["move_table"], p["ctx"], self.move_gain, self.ctx, self.in_ln.weight, self.in_ln.bias,
-                                    tok, i[k + "_move"], i[k + "_of"])
-
-    def forward_in(self, p: dict, i: dict, k: str) -> torch.Tensor:
-        """forward for a batch's worked-out inputs i, head k (inputs.HEADS): [3, B, N], the three parts before their soft
-        cap."""
-        B, S, ix = p["h"].shape[0], i[k + "_S"], i[k + "_ix"]
-        e = self.mlp(self._rows_in(p, i, k)).float()
+        e = self.mlp(_ln(self.in_ln, e)).float()
         with torch.autocast(device_type=e.device.type, enabled=False):
             e = _ln(self.out_ln, e)
             suv = torch.cat([self.score(e), torch.where(i[k + "_b"], self.v(e), self.u(e))], dim=-1)
