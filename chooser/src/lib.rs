@@ -63,7 +63,7 @@ pub unsafe extern "C" fn chooser_run(m: *const Model, blocks: *const *const u8, 
             }
         }
         let mut s = Scratch::default();
-        let mv = m.moves(&read, &mut s);
+        let shared = m.shared(&read, &mut s);
         let logits = std::slice::from_raw_parts_mut(logits, n * width);
         let value = std::slice::from_raw_parts_mut(value, n);
         let parts: Vec<_> = logits.chunks_mut(CHUNK * width).zip(value.chunks_mut(CHUNK)).map(|p| Mutex::new(Some(p))).collect();
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn chooser_run(m: *const Model, blocks: *const *const u8, 
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(p) = parts.get(i) else { break };
             let (l, v) = p.lock().unwrap().take().unwrap();
-            m.choose(&read, i * CHUNK, &mv, width, l, v, s);
+            m.choose(&read, i * CHUNK, &shared, width, l, v, s);
         };
         std::thread::scope(|scope| {
             for _ in 1..threads {

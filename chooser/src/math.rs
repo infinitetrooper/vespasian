@@ -48,6 +48,23 @@ pub fn add(y: &mut [f32], x: &[f32]) {
     }
 }
 
+/// y += all the rows, 32 numbers at a time: y goes through memory once
+#[inline]
+pub fn add_all(y: &mut [f32], rows: &[&[f32]]) {
+    assert!(y.len() % 32 == 0 && rows.iter().all(|r| r.len() == y.len()));
+    for (i, y) in y.chunks_exact_mut(32).enumerate() {
+        let mut s: [f32; 32] = (&*y).try_into().unwrap();
+        for r in rows {
+            // SAFETY: every row is as long as y.
+            let r = unsafe { r.get_unchecked(i * 32..i * 32 + 32) };
+            for j in 0..32 {
+                s[j] += r[j];
+            }
+        }
+        y.copy_from_slice(&s);
+    }
+}
+
 /// y += x * s
 #[inline]
 pub fn add_scaled(y: &mut [f32], x: &[f32], s: f32) {
