@@ -78,12 +78,16 @@ class FlatAdam(torch.optim.Adam):
                   flush=True)
         return super().step(closure)
 
+    def _rooms(self, params) -> list[int]:
+        """How many numbers of a flat tensor each parameter gets."""
+        return [p.numel() for p in params]
+
     def _bind(self, params) -> None:
         """Makes every parameter's moments views of the flat tensors, with the values they have (zeros when it has none)."""
         if self._flat is None:
-            sizes = [p.numel() for p in params]
+            sizes = self._rooms(params)
             self._flat = tuple(torch.zeros(sum(sizes), dtype=params[0].dtype, device=params[0].device) for _ in range(2))
-            self._views = [tuple(x.view(p.shape) for x in pair)
+            self._views = [tuple(x[:p.numel()].view(p.shape) for x in pair)
                            for p, *pair in zip(params, *(f.split(sizes) for f in self._flat))]
         for p, views in zip(params, self._views):
             st = self.state[p]
@@ -95,14 +99,18 @@ class FlatAdam(torch.optim.Adam):
                 elif st[k] is not view:
                     st[k] = view.copy_(st[k])
 
+    def _begin(self, params) -> float:
+        """Binds the state and counts the step -> its number."""
+        self._bind(params)
+        steps = [self.state[p]["step"] for p in params]
+        torch._foreach_add_(steps, torch.tensor(1.0, device="cpu"), alpha=1.0)
+        return float(steps[0])
+
     @torch.no_grad()
     def step_flat(self, grad: torch.Tensor) -> None:
         g = self.param_groups[0]
         params = g["params"]
-        self._bind(params)
-        steps = [self.state[p]["step"] for p in params]
-        torch._foreach_add_(steps, torch.tensor(1.0, device="cpu"), alpha=1.0)
-        step, (beta1, beta2), (m, v) = float(steps[0]), g["betas"], self._flat
+        step, (beta1, beta2), (m, v) = self._begin(params), g["betas"], self._flat
         m.lerp_(grad, 1 - beta1)
         v.mul_(beta2)
         v.addcmul_(grad, grad, value=1 - beta2)

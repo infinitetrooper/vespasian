@@ -37,6 +37,8 @@ What is faster (none of it changes a number the reference computes, except where
   - FLAT_ADAM (off, waiting for a trial on the M1): the clip's scaling and Adam's step run on flat tensors, one GPU kernel
     per operation instead of one per parameter (vespasian/train/flatadam.py). The same numbers, bit for bit, on x86 and the M1's GPU;
     there is nothing to gain there.
+  - ADAM_KERNEL (off, waiting for a trial in the learner on the Mac; needs FLAT_ADAM): on the Mac's GPU the clip and Adam's step
+    are three GPU kernels of our own (vespasian/train/kerneladam.py), the same numbers up to rounding. Elsewhere it changes nothing.
   - INPUTS_ONCE (on): everything the model computes from the batch alone (one-hot rows, scaled numbers, masks, index
     arithmetic) is worked out once per update, on the CPU, for the whole rollout (vespasian/model5/inputs.py), and a
     minibatch reads its rows of it, in every pass. The rollout's own tensors then stay on the CPU. With one pass, each
@@ -68,6 +70,7 @@ from vespasian.model5 import net as _net
 from vespasian.model5.net import MOVE_FIRST, MOVE_INV, unique_move_rows
 from vespasian.train import ppo
 from vespasian.train.flatadam import FlatAdam
+from vespasian.train.kerneladam import KernelAdam
 from vespasian.train.ppo import (ADV_EPS, CLIP, MAX_GRAD_NORM, MINIBATCH, POLICY_WEIGHT, PPO_PASSES, PRED_WEIGHT,
                                  VALUE_WEIGHT, PPOConfig, PPOTrainer, Rollout, _Advised, pick_rows, step_part)
 
@@ -96,12 +99,14 @@ def _clip_grad_norm(params, max_norm: float, scale: float = 1.0) -> torch.Tensor
 
 def _clip_and_step(params, opt, max_norm: float, scale: float = 1.0) -> torch.Tensor:
     """The gradient clip and the optimiser's step -> the total norm. A FlatAdam gets the scaled gradients as one tensor and
-    the parameters' own .grad stay as backward left them (nothing reads them after this)."""
+    the parameters' own .grad stay as backward left them (nothing reads them after this). A KernelAdam does the clip too."""
     grad = opt.flat_grad() if isinstance(opt, FlatAdam) else None
     if grad is None:
         total = _clip_grad_norm(params, max_norm, scale)
         opt.step()
         return total
+    if isinstance(opt, KernelAdam):
+        return opt.step_flat(grad, max_norm, scale)
     total, coef = _clip_scale([p.grad for p in params], max_norm, scale)
     opt.step_flat(grad.mul_(coef))
     return total
@@ -111,6 +116,7 @@ def _clip_and_step(params, opt, max_norm: float, scale: float = 1.0) -> torch.Te
 PLAN_AHEAD = True
 DEFER_STATS = True
 FLAT_ADAM = False
+ADAM_KERNEL = False     # with FLAT_ADAM, on the Mac's GPU
 INPUTS_ONCE = True      # needs net.MERGE_INPUTS, PLAN_AHEAD, an eager trainer and a FullNet; else the batch goes the old way
 LEAN_LOSS = True
 SCALE_LOSS = False      # half precision only: see LOSS_SCALE
@@ -235,7 +241,7 @@ class FastPPOTrainer(PPOTrainer):
                  seed: int | None = None):
         super().__init__(model, cfg, device=device, amp=amp, compile=compile, seed=seed)
         if FLAT_ADAM:
-            self.opt = FlatAdam(self.params, lr=cfg.lr)
+            self.opt = (KernelAdam if ADAM_KERNEL and self.device.type == "mps" else FlatAdam)(self.params, lr=cfg.lr)
         elif self.device.type == "mps":
             self.opt = torch.optim.Adam(self.params, lr=cfg.lr, foreach=True)
         self._saved_params = None   # the guard's buffers, allocated at the first update

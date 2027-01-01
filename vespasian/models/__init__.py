@@ -25,6 +25,7 @@ The optional block "look_ahead" is vespasian/lookahead/settings.py's; nothing of
 The optional block "speed" says how a run computes, not what it learns: {"actor_device": "cpu"} puts the whole move chooser on the
 processor while the learner stays on the GPU, {"learner": {"flat_adam": true}} is the learner's switch of that name; so are
 "fast_gpu", our own GPU kernels, and "scale_loss", which half precision needs to keep small gradients (docs/decisions.md).
+"adam_kernel", with "flat_adam": the clip and Adam's step as our own GPU kernels too, in development runs only.
 {"learn_half": true}, with "scale_loss": learning in half precision (the user's yes, 2026-12-31). render()
 puts all into the run's trainer block; without them it says nothing about them, and the code's defaults hold.
 {"games_in_flight": 2048} is how many training games run at once: without actor_device the learner's GPU chooses the moves, and
@@ -179,7 +180,7 @@ def _look_ahead(v, key):
 SHEETS = _object({"closed_share": SHARE, "closed_facts": _one_of("neutral", "believed")})
 SLICE_FLOOR = _object({"open": SHARE, "closed": SHARE})
 # only what the owner has decided a real run may use (docs/decisions.md, "MD V2 runs the whole move chooser on the processor")
-LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "fast_gpu", "scale_loss")})
+LEARNER_SPEED = _object({}, {k: _one_of(True, False) for k in ("flat_adam", "adam_kernel", "fast_gpu", "scale_loss")})
 SPEED = _object({}, {"actor_device": _one_of("cpu"), "actor": _object({}, {"rust": _one_of(True, False), "half": _one_of(True, False)}),
                      "games_in_flight": _whole(8), "learner": LEARNER_SPEED, "learn_half": _one_of(True, False), "rust_game_threads": _whole(1), "end_decided": _number(0.5, 1, above=True, below=True)})
 
@@ -302,6 +303,8 @@ def check(settings: dict) -> dict:
         _fail("speed.rust_game_threads", "games in Rust fill in the likeliest hidden sets, so sheets.closed_facts must be 'believed'")
     if _get(settings, "speed.learn_half") and not _get(settings, "speed.learner.scale_loss"):
         _fail("speed.learn_half", "needs speed.learner.scale_loss: without it half precision rounds small gradients away")
+    if _get(settings, "speed.learner.adam_kernel") and not _get(settings, "speed.learner.flat_adam"):
+        _fail("speed.learner.adam_kernel", "needs speed.learner.flat_adam: it is another way to do that step")
     if _get(settings, "speed.end_decided") is not None and _get(settings, "speed.rust_game_threads") is None:
         _fail("speed.end_decided", "only the games in Rust can end early, so speed.rust_game_threads must be set")
     for k in ("odds.sets", "start_from"):

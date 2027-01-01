@@ -666,6 +666,24 @@ def test_the_learners_new_switches_can_be_asked_for(stamped, tmp_path):
             run.check_learner_settings(dict(plain, trainer=dict(plain["trainer"], learner_options={k: True})))
 
 
+def test_the_adam_kernel_is_a_setting_of_development_runs(stamped):
+    """docs/decisions.md, "The clip and Adam's step as three GPU kernels": not for a real run until it is timed in the learner."""
+    from vespasian import models
+    from vespasian.ops import run
+
+    s, asked = models.load(stamped), {"flat_adam": True, "adam_kernel": True}
+    s["speed"] = {"learner": asked}
+    dev = models.render(s, run_seed=5, k_updates=7, dev=True)
+    assert run.trainer_options(dev)["learner_options"] == asked
+    run.check_learner_settings(dev)
+    with pytest.raises(run.Refused, match="adam_kernel"):   # even though the settings ask
+        run.check_learner_settings(models.render(s, run_seed=5, k_updates=7))
+    for other in ({"adam_kernel": True}, {"flat_adam": False, "adam_kernel": True}):
+        s["speed"] = {"learner": other}
+        with pytest.raises(models.SettingsError, match="speed.learner.adam_kernel"):
+            models.check(s)
+
+
 def test_a_real_run_learns_in_half_precision_only_when_the_settings_ask(stamped, monkeypatch):
     from vespasian import models
     from vespasian.league import model_api

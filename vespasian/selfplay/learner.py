@@ -390,7 +390,8 @@ def make_rollout5(payloads):
 # The learner's speed switches by name: (module, attribute). None changes what is learned (decisions.md "Learner speed work").
 # They are module-level, so an option holds in the learner's own process and the move chooser's model is not touched.
 LEARNER_OPTIONS = {"plan_ahead": ("vespasian.train.ppo5", "PLAN_AHEAD"), "defer_stats": ("vespasian.train.ppo5", "DEFER_STATS"),
-                   "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "fast_collate": (__name__, "FAST_COLLATE"),
+                   "flat_adam": ("vespasian.train.ppo5", "FLAT_ADAM"), "adam_kernel": ("vespasian.train.ppo5", "ADAM_KERNEL"),
+                   "fast_collate": (__name__, "FAST_COLLATE"),
                    "props_single": ("vespasian.model5.net", "PROPS_SINGLE"),
                    "merge_inputs": ("vespasian.model5.net", "MERGE_INPUTS"),
                    "inputs_once": ("vespasian.train.ppo5", "INPUTS_ONCE"), "lean_loss": ("vespasian.train.ppo5", "LEAN_LOSS"),
@@ -411,6 +412,8 @@ def check_learner_options(options: dict | None) -> dict:
     for k, v in out.items():
         if not isinstance(v, bool):
             raise ValueError(f"learner option {k} must be true or false, got {v!r}")
+    if out.get("adam_kernel") and not out.get("flat_adam"):
+        raise ValueError("learner option adam_kernel needs flat_adam")
     return out
 
 
