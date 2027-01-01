@@ -1,0 +1,193 @@
+{
+ "config": {
+  "battles_build_hash": "c49e5cc06fd15aae4d9cad75642fb9b9bf2e7e35ce73a184b81ca1bac2680076",
+  "caching": "off",
+  "calculator_build_hash": "d0b57944822843141f5bf87211c8afd75ba0d902641661ae98a6065aae6dd35e",
+  "checkpoint_every_s": 600,
+  "chooser_build_hash": "01b3fd7a79936e1d12aa3deadae5d070dbfd96958015b7e5d586134fcb2be521",
+  "dev": false,
+  "disk": {
+   "cap_bytes": 50000000000,
+   "min_free_bytes": 10000000000
+  },
+  "encoder_build_hash": "b7e6c994fefdb0c32640e5fcbcda583454a0c38f17a923208a7ae8b22cd0b2d1",
+  "format": "vespasian-run-config/1",
+  "frozen": {
+   "draw_value": 0.5,
+   "e0": 651.6,
+   "f": 800,
+   "format_id": "gen9championsvgc2026regmd",
+   "l0": 651.9,
+   "operating_point": "full-load",
+   "ppo_passes": 2,
+   "s0": 5828,
+   "showdown_commit": "54ec6f0868122a11932f820f89494ad6acb0f733",
+   "transport": "tcp-loopback",
+   "turn_cap": 150,
+   "workers": 8
+  },
+  "gate": {
+   "eval_pairs": 500,
+   "first_updates": [
+    170,
+    170,
+    330,
+    670,
+    670
+   ],
+   "pairs": 500,
+   "rating_pairs": 500,
+   "record_every": 3,
+   "references": [
+    0,
+    5,
+    15
+   ]
+  },
+  "k_updates": 2000,
+  "model": {
+   "config": "standard",
+   "kind": "full5",
+   "layers": null,
+   "params_max": 5500000,
+   "params_min": 4500000,
+   "width": null
+  },
+  "opponent_mix": {
+   "max_loaded": 4,
+   "past_share": 0.2,
+   "redraw_every": 1000,
+   "weighting": "struggle"
+  },
+  "pool": {
+   "name": "pack:data/packs/md-v2/pack.json.gz",
+   "names_hidden_share": 0.25,
+   "species": 289
+  },
+  "ppo": {
+   "batch_size": 8192,
+   "clip": 0.2,
+   "discount": 1,
+   "entropy_coef": 0.02,
+   "gae_lambda": 0.95,
+   "keep": 0.75,
+   "lr": 0.0003,
+   "lr_max": null,
+   "lr_min": null,
+   "lr_schedule": "fixed",
+   "minibatch": 1024,
+   "opp_pred_weight": 0.1,
+   "passes": 1,
+   "target_kl": null
+  },
+  "run_seed": 7101800007108960880,
+  "settings": {
+   "first_updates": [
+    170,
+    170,
+    330,
+    670,
+    670
+   ],
+   "gate_benchmark": {
+    "opponent": "md-v2",
+    "opponent_weights_sha256": "d253d041510d490546187c4e50605407862411a52c736596517ce551867820ce",
+    "pairs": 250,
+    "sheets": "mixed",
+    "teams": "pack:data/packs/md-v2/pack.json.gz"
+   },
+   "gate_benchmark_also": [
+    {
+     "opponent": "md-v1",
+     "opponent_weights_sha256": "5ba0f8209bfc622dc8efbbb73d2ffeaaef9d205fc7914340d76d20702fa3a3b5",
+     "pairs": 250,
+     "sheets": "open",
+     "teams": "full"
+    }
+   ],
+   "min_gain": {
+    "checks": 3,
+    "doublings": 2,
+    "first_games": 5000000,
+    "points": 20
+   },
+   "name": "md-v3",
+   "plateau": 10,
+   "profile": {
+    "buckets": "data/packs/md-v2/buckets.json.gz",
+    "buckets_sha256": "4d61b3b8483848eee828f47679a36351ce1b5b8bfe4449c54425022dff651274",
+    "closed": "believed",
+    "name": "md-v3",
+    "sets": "data/packs/md-v2/sets.json.gz",
+    "sets_sha256": "da216fd869cde76700cfb10305e520393d43edcb935d9e43687808dec0538d9c"
+   },
+   "record_every": 3,
+   "sha256": "489203930d8e682cbfb5d936e86ccd71d23f70f5883f0c9373c309a7bfa5317e",
+   "sheets": {
+    "closed_facts": "believed",
+    "closed_share": 0.5
+   },
+   "slice_floor": {
+    "closed": 0.45,
+    "open": 0.45
+   },
+   "speed": {
+    "actor": {
+     "half": true,
+     "rust": true
+    },
+    "actor_device": "cpu",
+    "games_in_flight": 2048,
+    "learn_half": true,
+    "learner": {
+     "fast_gpu": true,
+     "flat_adam": true,
+     "scale_loss": true
+    },
+    "rust_game_threads": 2
+   },
+   "start_from": null,
+   "teams": {
+    "mix": {
+     "legal": 0.0,
+     "mutant": 0.1,
+     "top": 0.9
+    },
+    "pack": "data/packs/md-v2/pack.json.gz",
+    "pack_sha256": "fa08321f2b09290d0cc9ede8b497e20abb470970697a01b32ef42bb1dc009ccc",
+    "source": "pack",
+    "spreads": {
+     "own": 0.7,
+     "species": 0.2,
+     "unusual": 0.1
+    }
+   }
+  },
+  "trainer": {
+   "actor": {
+    "half": true,
+    "rust": true
+   },
+   "actor_device": "cpu",
+   "amp": true,
+   "compile": false,
+   "device": "mps",
+   "games_in_flight": 2048,
+   "kind": "phase5",
+   "learner": "fast",
+   "learner_options": {
+    "fast_gpu": true,
+    "flat_adam": true,
+    "scale_loss": true
+   },
+   "lockstep": false,
+   "rust_game_threads": 2
+  }
+ },
+ "final": true,
+ "format": "vespasian-final-run-config/1",
+ "sources": {
+  "settings": "md-v3, sha256 489203930d8e682cbfb5d936e86ccd71d23f70f5883f0c9373c309a7bfa5317e"
+ },
+ "unconfirmed": {}
+}
