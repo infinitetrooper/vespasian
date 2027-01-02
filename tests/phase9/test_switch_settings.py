@@ -51,6 +51,7 @@ def planted(tmp_path_factory):
     s = models.load(ROOT / "models/md-v3.json")
     s["name"] = "md-t"
     s["ppo"].update(lr=3e-4, keep=0.75)                 # as MD V3 began
+    s["speed"].pop("end_decided", None)
     s["model"].update(config="tiny", params_min=1)
     del s["speed"]["actor"]
     (w.proj / FILE).write_text(models.dumps(s))
